@@ -46,6 +46,12 @@ import { loadSeenMarks, saveSeenMarks } from "./editing_focus";
 // orientation, until the page goes away, and comes back at mounted(). A
 // view left as fitted, or Fit pressed, keeps nothing: the next mount fits.
 //
+// The flow fits its viewport until the user moves the view: a ResizeObserver
+// on the viewport and the world refits when either changes size, whether a
+// tab's panes or columns moved or the server drew a wider flow. While a step
+// is picked, the panel beside it narrows the viewport, and the view pans to
+// keep the step in sight instead (reveal).
+//
 // A patch from the server (a save of the pipeline redraws it, a click
 // opens the drawer) re-renders data-orientation and the world's style, so
 // updated() puts the view back as it was. A click on a [data-flow-node]
@@ -130,7 +136,20 @@ const FIT_MARGIN = 0.9;
 const STEP = 1.2;
 const DRAG_THRESHOLD = 4;
 
+// The room reveal() leaves around a node.
+const REVEAL_MARGIN = 24;
+
 const views = new Map();
+
+// How far to shift a box from `start` to `end` to bring it inside `from`
+// to `to` on one axis; its start wins when it is too long to fit.
+function panBy(start, end, from, to) {
+  if (start < from + REVEAL_MARGIN) return from + REVEAL_MARGIN - start;
+  if (end > to - REVEAL_MARGIN) {
+    return Math.max(to - REVEAL_MARGIN - end, from + REVEAL_MARGIN - start);
+  }
+  return 0;
+}
 
 function readOrientation() {
   try {
@@ -243,23 +262,23 @@ export default {
     this.applyResultSize();
     if (!this.restoreView()) this.fit();
 
-    // data-flow-refit: the canvas opens inside something still taking its
-    // size (the test editor's modal), so it follows the viewport's size
-    // until the user has moved the view.
-    if ("flowRefit" in this.el.dataset) {
-      this.onMoved = () => this.refit && this.refit.disconnect();
-      this.el.addEventListener("pointerdown", this.onMoved);
-      this.el.addEventListener("wheel", this.onMoved, { passive: true });
-      this.refit = new ResizeObserver(() => this.fit());
-      this.refit.observe(this.viewport);
-    }
+    // The flow keeps fitting its viewport as either changes size (see the
+    // top), once layout has settled.
+    this.sized = new ResizeObserver(() => {
+      cancelAnimationFrame(this.sizedFrame);
+      this.sizedFrame = requestAnimationFrame(() => this.sizeChanged());
+    });
+    this.observeSizes();
   },
 
   updated() {
     this.viewport = this.el.querySelector("[data-flow-viewport]");
+    const selectedBefore = this.selected;
     this.selected = this.el.dataset.flowSelected || null;
     this.applyOrientation();
     this.apply();
+    this.observeSizes();
+    if (this.selected && this.selected !== selectedBefore) requestAnimationFrame(() => this.reveal());
     // Editing a test opens the right column, which narrows the canvas.
     const testEditing = this.el.dataset.testEditing || null;
     if (testEditing !== this.testEditing) {
@@ -280,7 +299,8 @@ export default {
   destroyed() {
     if (this.onMarkSeen) this.el.removeEventListener("click", this.onMarkSeen);
     this.keepView();
-    if (this.refit) this.refit.disconnect();
+    this.sized.disconnect();
+    cancelAnimationFrame(this.sizedFrame);
     this.endMove(false);
     this.resizeUp();
     window.removeEventListener("pointerup", this.onResultResized);
@@ -397,7 +417,7 @@ export default {
   },
 
   // Null for a flow with nothing to go by (a new pipeline) and for the test
-  // editor's canvas, which follows its modal's size (data-flow-refit).
+  // editor's canvas (data-flow-refit), which opens fitted to its modal.
   viewKey() {
     const pipeline = this.el.dataset.flowView;
     if (!pipeline || "flowRefit" in this.el.dataset) return null;
@@ -515,6 +535,38 @@ export default {
     this.apply();
   },
 
+  // A patch can replace the viewport and the world, so they are looked up
+  // again after each one.
+  observeSizes() {
+    const world = this.world();
+    if (this.observed && this.observed.viewport === this.viewport && this.observed.world === world) return;
+    this.sized.disconnect();
+    this.observed = { viewport: this.viewport, world };
+    if (this.viewport) this.sized.observe(this.viewport);
+    if (world) this.sized.observe(world);
+  },
+
+  // With a step picked its panel takes the viewport's room: scaling the flow
+  // under the user at every pick would lose their place, so it only pans.
+  // Closing the panel fits again.
+  sizeChanged() {
+    if (this.selected) this.reveal();
+    else if (!this.moved) this.fit();
+  },
+
+  // Pans just far enough to show the selected node, which does not count as
+  // the user moving the view: a flow left as fitted goes on fitting.
+  reveal() {
+    const node = this.selected && this.el.querySelector(`[data-flow-node="${CSS.escape(this.selected)}"]`);
+    if (!node || !this.viewport) return;
+    const view = this.viewport.getBoundingClientRect();
+    const box = node.getBoundingClientRect();
+    if (!view.width || !view.height) return;
+    this.x += panBy(box.left, box.right, view.left, view.right);
+    this.y += panBy(box.top, box.bottom, view.top, view.bottom);
+    this.apply();
+  },
+
   reset() {
     this.scale = 1;
     this.x = 0;
@@ -583,6 +635,8 @@ export default {
       this.selected = node.dataset.flowNode;
       this.markSelected();
       this.pushEventTo(this.el, "select_node", { path: this.selected });
+      // Picked with the panel already open, the viewport keeps its size.
+      this.reveal();
     }
   },
 

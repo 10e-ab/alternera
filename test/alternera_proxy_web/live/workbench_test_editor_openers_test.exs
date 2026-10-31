@@ -131,7 +131,7 @@ defmodule AlterneraProxyWeb.WorkbenchTestEditorOpenersTest do
 
       item = "test:#{ctx.mock.id}"
       assert_push_event(view, "workbench:open", %{item: ^item})
-      refute has_element?(view, "#test-editor-form")
+      refute has_element?(view, "#p0-test-editor-form")
     end
 
     test "the Tests list's New Mock and New Spy open a new test's tab", %{conn: conn} do
@@ -142,7 +142,7 @@ defmodule AlterneraProxyWeb.WorkbenchTestEditorOpenersTest do
 
       view |> element("#new-test-menu-spy") |> render_click()
       assert_push_event(view, "workbench:open", %{item: "test:new?type=spy"})
-      refute has_element?(view, "#test-editor-form")
+      refute has_element?(view, "#p0-test-editor-form")
     end
 
     test "/tests/:id/edit opens the tab and shows the list with its parameters",
@@ -157,7 +157,7 @@ defmodule AlterneraProxyWeb.WorkbenchTestEditorOpenersTest do
       assert URI.parse(path).path == "/tests"
       assert params(path)["tests_name"] == "Opened"
       refute Map.has_key?(params(path), "return_to")
-      refute has_element?(view, "#test-editor-form")
+      refute has_element?(view, "#p0-test-editor-form")
     end
 
     test "/tests/new opens a new test's tab with its seed and shows the list",
@@ -172,7 +172,7 @@ defmodule AlterneraProxyWeb.WorkbenchTestEditorOpenersTest do
       assert URI.parse(path).path == "/tests"
       refute Map.has_key?(params(path), "from_exchange")
       refute Map.has_key?(params(path), "type")
-      refute has_element?(view, "#test-editor-form")
+      refute has_element?(view, "#p0-test-editor-form")
     end
 
     test "Create Mock in the monitor's row menu opens a new test's tab", %{conn: conn} = ctx do
@@ -207,8 +207,8 @@ defmodule AlterneraProxyWeb.WorkbenchTestEditorOpenersTest do
       {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
       render_hook(view, "init", %{"url" => "http://localhost/monitor", "stored" => nil})
       render_hook(view, "open", %{"item" => "trace:#{ctx.exchange.id}"})
-      view |> element("#trace-modal-toggle-#{child.id}") |> render_click()
-      view |> element(menu_item(child, "create_mock", "trace-modal-")) |> render_click()
+      view |> element("#p0-trace-modal-toggle-#{child.id}") |> render_click()
+      view |> element(menu_item(child, "create_mock", "p0-trace-modal-")) |> render_click()
 
       [trace, new] =
         view
@@ -219,7 +219,7 @@ defmodule AlterneraProxyWeb.WorkbenchTestEditorOpenersTest do
 
       assert trace == "trace:#{ctx.exchange.id}"
       assert new =~ ~r/^test:new:/
-      assert has_element?(view, "#test-editor-form")
+      assert has_element?(view, "#p0-test-editor-form")
       refute has_element?(view, "#workbench-pill")
     end
 
@@ -232,7 +232,7 @@ defmodule AlterneraProxyWeb.WorkbenchTestEditorOpenersTest do
       render_hook(workbench, "open", %{"item" => "test:#{ctx.mock.id}"})
 
       workbench
-      |> form("#test-editor-form", %{"test" => %{"name" => "Saved in the Workbench"}})
+      |> form("#p0-test-editor-form", %{"test" => %{"name" => "Saved in the Workbench"}})
       |> render_submit()
 
       await(fn -> render(page) =~ "Saved in the Workbench" end)

@@ -19,6 +19,7 @@ defmodule AlterneraProxy.Partition.Manager do
 
   alias AlterneraProxy.Partition.Naming
   alias AlterneraProxy.Partition.Period
+  alias AlterneraProxy.Partition.RowCounts
   alias AlterneraProxy.Partition.UUIDv7
   alias AlterneraProxy.Repo
 
@@ -218,12 +219,13 @@ defmodule AlterneraProxy.Partition.Manager do
   defp count_default_rows_for_table(table_type, tenant_id) do
     default_name = Naming.tenant_default_partition_name(table_type, tenant_id)
 
-    sql = "SELECT GREATEST(reltuples, 0)::bigint FROM pg_class WHERE relname = $1"
+    case default_name |> RowCounts.exactly() |> RowCounts.total() do
+      {:ok, count} ->
+        count
 
-    case Repo.query(sql, [default_name]) do
-      {:ok, %{rows: [[count]]}} -> count
-      {:ok, %{rows: []}} -> 0
-      {:error, _reason} -> 0
+      {:error, reason} ->
+        Logger.warning("Failed to count rows in #{default_name}: #{inspect(reason)}")
+        0
     end
   end
 

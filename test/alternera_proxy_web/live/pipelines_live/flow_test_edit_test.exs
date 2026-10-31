@@ -951,21 +951,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditTest do
       id = "#" <> Workbench.item_dom_id(key) <> "-flow"
       click(view, "#{id}-test-edit")
 
-      {:ok, view: view, id: id, key: key}
+      {:ok,
+       view: view, id: id, pte: "#p0-" <> Workbench.item_dom_id(key) <> "-flow-pte", key: key}
     end
 
-    test "a step's assertion is added and saved on the test", %{view: view, id: id} = ctx do
+    test "a step's assertion is added and saved on the test",
+         %{view: view, id: id, pte: pte} = ctx do
       assert has_element?(view, "#{id}-test-bar")
       view |> element(id) |> render_hook("select_node", %{"path" => @call_path})
-      click(view, "#{id}-pte-step-add-called")
-      click(view, "#{id}-pte-save")
+      click(view, "#{pte}-step-add-called")
+      click(view, "#{pte}-save")
 
       assert [%{"type" => "step_called"}] = step_assertions(ctx, ctx.saved)
       assert has_element?(view, "#{id}-tests-notice", "Saved test")
     end
 
-    test "closing the tab asks; Discard and close closes it", %{view: view, id: id, key: key} do
-      rename(view, "From the tab", "#{id}-pte-heading-form")
+    test "closing the tab asks; Discard and close closes it", %{
+      view: view,
+      id: id,
+      pte: pte,
+      key: key
+    } do
+      rename(view, "From the tab", "#{pte}-heading-form")
 
       view |> render_hook("close", %{"key" => key})
       assert has_element?(view, "#{id}-test-bar-warning")
@@ -1004,12 +1011,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditTest do
       render_hook(view, "open", %{"item" => key})
       render_async(view, 10_000)
 
-      click(view, "#pte-tabs [data-tab-item][phx-value-tab='expectations']")
+      click(view, "#p0-pte-tabs [data-tab-item][phx-value-tab='expectations']")
       assert render(view) =~ "Called"
       assert render(view) =~ "Step lookup"
 
-      rename(view, "Kept", "#pte-heading-form")
-      click(view, "#pte-save")
+      rename(view, "Kept", "#p0-pte-heading-form")
+      click(view, "#p0-pte-save")
 
       assert stored(ctx, ctx.saved).name == "Kept"
       assert [%{"type" => "step_called", "operator" => "never"}] = step_assertions(ctx, ctx.saved)

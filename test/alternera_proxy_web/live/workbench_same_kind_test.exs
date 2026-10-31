@@ -244,7 +244,7 @@ defmodule AlterneraProxyWeb.WorkbenchSameKindTest do
       view = split_with(conn, keys)
 
       ids = assert_unique_ids(view)
-      assert "pipeline-editor-form" in ids
+      assert "p0-pipeline-editor-form" in ids
       assert "p1-pipeline-editor-form" in ids
       assert "p1-pipeline-step-before-2-source" in ids
       assert has_element?(view, "#workbench-pane-1 #p1-pipeline-preview")
@@ -311,11 +311,11 @@ defmodule AlterneraProxyWeb.WorkbenchSameKindTest do
       view = split_with(conn, Enum.map(traces, fn {root, _child} -> "trace:" <> root.id end))
 
       [{_root_one, child_one}, {_root_two, child_two}] = traces
-      view |> element("#trace-modal-toggle-#{child_one.id}") |> render_click()
+      view |> element("#p0-trace-modal-toggle-#{child_one.id}") |> render_click()
       view |> element("#p1-trace-modal-toggle-#{child_two.id}") |> render_click()
 
       assert_unique_ids(view)
-      assert has_element?(view, "#trace-modal-detail-#{child_one.id}")
+      assert has_element?(view, "#p0-trace-modal-detail-#{child_one.id}")
       assert has_element?(view, "#p1-trace-modal-detail-#{child_two.id}")
     end
 
@@ -404,7 +404,7 @@ defmodule AlterneraProxyWeb.WorkbenchSameKindTest do
       assert length(pane_keys(view)) == 4
       ids = assert_unique_ids(view)
 
-      for prefix <- ["", "p1-", "p2-", "p3-"] do
+      for prefix <- ["p0-", "p1-", "p2-", "p3-"] do
         assert Enum.any?(
                  ids,
                  &(&1 in [prefix <> "pipeline-editor-form", prefix <> "test-editor-form"])
@@ -433,12 +433,12 @@ defmodule AlterneraProxyWeb.WorkbenchSameKindTest do
     end
 
     test "each is in its own session, with its own form and footer", %{view: view} = ctx do
-      assert has_element?(view, "#workbench-pane-0 ##{item_id(ctx.one)} #pipeline-editor-form")
+      assert has_element?(view, "#workbench-pane-0 ##{item_id(ctx.one)} #p0-pipeline-editor-form")
       assert has_element?(view, "#workbench-pane-1 ##{item_id(ctx.two)} #p1-pipeline-editor-form")
 
       assert has_element?(
                view,
-               "#workbench-pane-0-actions #wb-pipeline-editor-save[form='pipeline-editor-form']"
+               "#workbench-pane-0-actions #wb-pipeline-editor-save[form='p0-pipeline-editor-form']"
              )
 
       assert has_element?(
@@ -469,7 +469,11 @@ defmodule AlterneraProxyWeb.WorkbenchSameKindTest do
       # takes the first pane's ids with its draft.
       view |> element("#workbench-pane-0-close") |> render_click()
       assert pane_keys(view) == [[ctx.two]]
-      assert has_element?(view, "#pipeline-editor-form #pipeline_name[value='Two, unsaved']")
+
+      assert has_element?(
+               view,
+               "#p0-pipeline-editor-form #p0-pipeline_name[value='Two, unsaved']"
+             )
 
       view |> element("#workbench-close") |> render_click()
       assert has_element?(view, "#wb-pipeline-editor-close-warning")
@@ -501,15 +505,15 @@ defmodule AlterneraProxyWeb.WorkbenchSameKindTest do
     end
 
     test "the preview's choice changes in one editor only", %{view: view} do
-      assert has_element?(view, "#pipeline-preview-option-opened[aria-pressed='true']")
+      assert has_element?(view, "#p0-pipeline-preview-option-opened[aria-pressed='true']")
       assert has_element?(view, "#p1-pipeline-preview-option-opened[aria-pressed='true']")
 
       flush_persisted(view)
       view |> element("#p1-pipeline-preview-option-source") |> render_click()
 
       assert has_element?(view, "#p1-pipeline-preview-option-source[aria-pressed='true']")
-      assert has_element?(view, "#pipeline-preview-option-opened[aria-pressed='true']")
-      refute has_element?(view, "#pipeline-preview-option-source[aria-pressed='true']")
+      assert has_element?(view, "#p0-pipeline-preview-option-opened[aria-pressed='true']")
+      refute has_element?(view, "#p0-pipeline-preview-option-source[aria-pressed='true']")
 
       assert_push_event(view, "workbench:persist", %{items: items})
       [stored_one, stored_two] = Enum.map(items, & &1.key)
@@ -518,13 +522,13 @@ defmodule AlterneraProxyWeb.WorkbenchSameKindTest do
     end
 
     test "a section's fold menu folds that editor's cards only", %{view: view} do
-      assert has_element?(view, "#pipeline-step-before-0-card-body:not(.hidden)")
+      assert has_element?(view, "#p0-pipeline-step-before-0-card-body:not(.hidden)")
       assert has_element?(view, "#p1-pipeline-step-before-0-card-body:not(.hidden)")
 
       view |> element("#p1-pipeline-section-before-fold-steps-collapse") |> render_click()
 
       assert has_element?(view, "#p1-pipeline-step-before-0-card-body.hidden")
-      assert has_element?(view, "#pipeline-step-before-0-card-body:not(.hidden)")
+      assert has_element?(view, "#p0-pipeline-step-before-0-card-body:not(.hidden)")
     end
 
     test "Escape asks in the focused pane, then closes the other's tab there",
@@ -585,7 +589,7 @@ defmodule AlterneraProxyWeb.WorkbenchSameKindTest do
 
       assert pane_keys(view) == [[saved]]
       refute new_key == saved
-      assert has_element?(view, "#test-editor-form")
+      assert has_element?(view, "#p0-test-editor-form")
     end
   end
 end

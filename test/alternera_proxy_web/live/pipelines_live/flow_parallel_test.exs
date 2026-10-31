@@ -218,8 +218,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallelTest do
 
       view |> element("#{flow}-layout-parallel") |> render_click()
 
-      assert has_element?(view, "#{flow}-parallel #pipeline-editor-form")
-      assert has_element?(view, "#{flow}-parallel-save[form='pipeline-editor-form']")
+      assert has_element?(view, "#{flow}-parallel #p0-pipeline-editor-form")
+      assert has_element?(view, "#{flow}-parallel-save[form='p0-pipeline-editor-form']")
 
       # Back to the canvas (the hook pushes it to the tab's component).
       view |> element(flow) |> render_hook("flow_layout", %{"layout" => "canvas"})
@@ -239,7 +239,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallelTest do
       render_hook(view, "open", %{"item" => key})
       view |> element("#{flow}-layout-parallel") |> render_click()
 
-      form = "#{flow}-parallel #pipeline-editor-form"
+      form = "#{flow}-parallel #p0-pipeline-editor-form"
       view |> form(form, %{"pipeline" => %{"priority" => "70"}}) |> render_change()
       assert has_element?(view, "#{flow}-parallel-save:not([disabled])")
 
@@ -268,7 +268,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallelTest do
       render_hook(view, "open", %{"item" => key})
       view |> element("#{flow}-layout-parallel") |> render_click()
 
-      form = "#{flow}-parallel #pipeline-editor-form"
+      form = "#{flow}-parallel #p0-pipeline-editor-form"
       view |> form(form, %{"pipeline" => %{"priority" => "70"}}) |> render_change()
       render(view)
       render_hook(view, "close", %{"key" => key})

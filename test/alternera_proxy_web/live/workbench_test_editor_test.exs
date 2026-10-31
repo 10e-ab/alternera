@@ -108,7 +108,7 @@ defmodule AlterneraProxyWeb.WorkbenchTestEditorTest do
 
   defp type_name(view, name) do
     view
-    |> form("#test-editor-form", %{"test" => %{"name" => name}})
+    |> form("#p0-test-editor-form", %{"test" => %{"name" => name}})
     |> render_change()
   end
 
@@ -147,7 +147,7 @@ defmodule AlterneraProxyWeb.WorkbenchTestEditorTest do
       key = "test:" <> ctx.one.id
       assert tab_keys(view) == [key]
       assert tab_title(view, key) == "Edit · " <> ctx.one.name
-      assert has_element?(view, "#workbench-item-test-#{ctx.one.id} #test-editor-form")
+      assert has_element?(view, "#workbench-item-test-#{ctx.one.id} #p0-test-editor-form")
       assert has_element?(view, "#wb-test-editor-save")
       assert has_element?(view, "#workbench-close")
     end
@@ -171,7 +171,7 @@ defmodule AlterneraProxyWeb.WorkbenchTestEditorTest do
       assert [key] = tab_keys(view)
       assert key =~ ~r/^test:new:[0-9a-f-]{36}$/
       assert tab_title(view, key) == "New test"
-      assert has_element?(view, "#test-editor-form")
+      assert has_element?(view, "#p0-test-editor-form")
 
       # The same seed again is the same tab; another seed is another.
       open(view, "test:new?type=spy")
@@ -195,7 +195,7 @@ defmodule AlterneraProxyWeb.WorkbenchTestEditorTest do
 
       assert [_key] = tab_keys(view)
       assert render(view) =~ "seeded.example.test"
-      refute has_element?(view, "#wb-test-editor-notice")
+      refute has_element?(view, "#p0-wb-test-editor-notice")
     end
 
     test "a seed the exchange cannot give opens a blank test and says why", %{conn: conn} do
@@ -206,7 +206,7 @@ defmodule AlterneraProxyWeb.WorkbenchTestEditorTest do
       end)
 
       assert [_key] = tab_keys(view)
-      assert has_element?(view, "#wb-test-editor-notice", "Request not found.")
+      assert has_element?(view, "#p0-wb-test-editor-notice", "Request not found.")
     end
 
     test "a member who may not create tests gets no new test", %{conn: conn} = ctx do
@@ -306,10 +306,10 @@ defmodule AlterneraProxyWeb.WorkbenchTestEditorTest do
 
       assert has_element?(
                view,
-               "#wb-test-editor-close-save[type='submit'][form='test-editor-form'][name='close'][value='true']"
+               "#wb-test-editor-close-save[type='submit'][form='p0-test-editor-form'][name='close'][value='true']"
              )
 
-      view |> form("#test-editor-form") |> render_submit(%{"close" => "true"})
+      view |> form("#p0-test-editor-form") |> render_submit(%{"close" => "true"})
 
       assert_push_event(view, "notification", %{message: "Test updated successfully"})
       assert stored(ctx, ctx.one).name == "Saved on the way out"
@@ -370,13 +370,13 @@ defmodule AlterneraProxyWeb.WorkbenchTestEditorTest do
       key = "test:" <> ctx.one.id
       type_name(view, "Renamed")
 
-      view |> form("#test-editor-form") |> render_submit()
+      view |> form("#p0-test-editor-form") |> render_submit()
 
       assert_push_event(view, "notification", %{message: "Test updated successfully"})
       assert stored(ctx, ctx.one).name == "Renamed"
       assert tab_keys(view) == [key]
       assert tab_title(view, key) == "Edit · Renamed"
-      assert has_element?(view, "#test-editor-form")
+      assert has_element?(view, "#p0-test-editor-form")
     end
 
     test "a new test saved and kept open becomes test:<id> in place", %{conn: conn} = ctx do
@@ -390,7 +390,7 @@ defmodule AlterneraProxyWeb.WorkbenchTestEditorTest do
       assert [^one, new_key, ^two] = tab_keys(view)
 
       view
-      |> form("#test-editor-form", %{"test" => %{"name" => "Brand new mock"}})
+      |> form("#p0-test-editor-form", %{"test" => %{"name" => "Brand new mock"}})
       |> render_submit()
 
       assert_push_event(view, "notification", %{message: "Test created successfully"})
@@ -402,7 +402,7 @@ defmodule AlterneraProxyWeb.WorkbenchTestEditorTest do
       assert Ash.get!(Test, id, authorize?: false, tenant: ctx.tenant.id).name == "Brand new mock"
 
       settle(view, ctx.tenant, saved_key)
-      assert has_element?(view, "#workbench-item-test-#{id} #test-editor-form")
+      assert has_element?(view, "#workbench-item-test-#{id} #p0-test-editor-form")
       assert [_] = clients(ctx.tenant, saved_key)
     end
   end
@@ -432,7 +432,7 @@ defmodule AlterneraProxyWeb.WorkbenchTestEditorTest do
       settle(view, ctx.tenant, one)
       assert [_] = clients(ctx.tenant, one)
       assert clients(ctx.tenant, "test:" <> ctx.two.id) == []
-      assert view |> element("#test_name") |> render() =~ "Draft across a switch"
+      assert view |> element("#p0-test_name") |> render() =~ "Draft across a switch"
     end
 
     test "a new test's draft stays across a switch", %{conn: conn} = ctx do
@@ -449,7 +449,7 @@ defmodule AlterneraProxyWeb.WorkbenchTestEditorTest do
       select_tab(view, key)
       settle(view, ctx.tenant, key)
       assert [_] = clients(ctx.tenant, key)
-      assert view |> element("#test_name") |> render() =~ "New, kept"
+      assert view |> element("#p0-test_name") |> render() =~ "New, kept"
     end
 
     test "is left when the tab closes and when the Workbench minimises", %{conn: conn} = ctx do
@@ -508,7 +508,7 @@ defmodule AlterneraProxyWeb.WorkbenchTestEditorTest do
       assert selected_key(view) == new_key
       assert tab_title(view, new_key) == "New test"
       settle(view, ctx.tenant, new_key)
-      assert view |> element("#test_name") |> render() =~ "Survives a reload"
+      assert view |> element("#p0-test_name") |> render() =~ "Survives a reload"
     end
   end
 end

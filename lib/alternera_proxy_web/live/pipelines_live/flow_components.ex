@@ -372,8 +372,53 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         />
         <span class="flex-1"></span>
         <%!-- The browser's alone (`FlowCanvas`): orientation, zoom, fit,
-             fullscreen. --%>
+             fullscreen. The layout group goes last, so it stays put when
+             Parallel and Text hide the zoom buttons before it. --%>
         <div id={"#{@id}-controls"} phx-update="ignore" class="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            data-flow-action="zoom-out"
+            class="alternera-icon-btn"
+            aria-label="Zoom out"
+            title="Zoom out (-)"
+          >
+            <.icon name="hero-minus" class="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            data-flow-action="reset"
+            data-flow-zoom-label
+            class="alternera-btn alternera-btn-outline alternera-btn-xs min-w-[3.5rem] tabular-nums"
+            title="Actual size (0)"
+          >
+            100%
+          </button>
+          <button
+            type="button"
+            data-flow-action="zoom-in"
+            class="alternera-icon-btn"
+            aria-label="Zoom in"
+            title="Zoom in (+)"
+          >
+            <.icon name="hero-plus" class="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            data-flow-action="fit"
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+            title="Fit to view (F)"
+          >
+            <.icon name="hero-arrows-pointing-in" class="w-4 h-4 mr-1" /> Fit
+          </button>
+          <button
+            type="button"
+            data-flow-action="fullscreen"
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+            title="Fullscreen"
+          >
+            <.icon name="hero-arrows-pointing-out" class="w-4 h-4 mr-1" />
+            <span data-flow-fullscreen-label>Fullscreen</span>
+          </button>
           <div class="alternera-segmented" role="radiogroup" aria-label="Orientation">
             <button
               type="button"
@@ -429,50 +474,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               <.icon name="hero-code-bracket" class="w-4 h-4 mr-1" /> Text
             </button>
           </div>
-          <button
-            type="button"
-            data-flow-action="zoom-out"
-            class="alternera-icon-btn"
-            aria-label="Zoom out"
-            title="Zoom out (-)"
-          >
-            <.icon name="hero-minus" class="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            data-flow-action="reset"
-            data-flow-zoom-label
-            class="alternera-btn alternera-btn-outline alternera-btn-xs min-w-[3.5rem] tabular-nums"
-            title="Actual size (0)"
-          >
-            100%
-          </button>
-          <button
-            type="button"
-            data-flow-action="zoom-in"
-            class="alternera-icon-btn"
-            aria-label="Zoom in"
-            title="Zoom in (+)"
-          >
-            <.icon name="hero-plus" class="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            data-flow-action="fit"
-            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-            title="Fit to view (F)"
-          >
-            <.icon name="hero-arrows-pointing-in" class="w-4 h-4 mr-1" /> Fit
-          </button>
-          <button
-            type="button"
-            data-flow-action="fullscreen"
-            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-            title="Fullscreen"
-          >
-            <.icon name="hero-arrows-pointing-out" class="w-4 h-4 mr-1" />
-            <span data-flow-fullscreen-label>Fullscreen</span>
-          </button>
         </div>
       </div>
 

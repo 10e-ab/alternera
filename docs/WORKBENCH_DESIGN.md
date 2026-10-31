@@ -223,8 +223,9 @@ editor) navigates the page behind and leaves the Workbench open.
   Workbench minimised), Forward returns, neither opens or closes a tab,
   and an entry whose tab was closed is stepped over. An entry of a page
   navigation minimises the Workbench, so that page shows; reload
-  restores the Workbench from sessionStorage; deep links open their item
-  in it.
+  restores the Workbench from sessionStorage, and any other full load
+  (a link, an address typed) restores it minimised, so that page shows;
+  deep links open their item in it.
 - **A link to a page-owned dialog** (during the migration) navigates the
   page behind and minimises the Workbench, so the dialog shows.
 
@@ -331,9 +332,9 @@ up to four panes.
   every pane draws its selected tab, two of a kind too (two pipeline
   editors, two test editors, two traces). Each item is given its pane
   (`pane`) and puts the pane's prefix before every DOM id it draws
-  (`Workbench.dom_prefix/1`): nothing in the first pane, so an item there
-  (and every page that hosts the same editors and viewers) keeps today's
-  ids, and `p1-`, `p2-`, `p3-` in the others. The item hands the prefix
+  (`Workbench.dom_prefix/1`): `p0-`, `p1-`, `p2-`, `p3-`. The first pane
+  has one too, because the page under the Workbench hosts the same editors
+  and viewers without a prefix. The item hands the prefix
   down as a `dom_prefix` attribute (the editors, `trace_modal_body/1`,
   the exchange details' and executions' id prefixes), and each component
   passes it to the function components it draws. A footer's ids go

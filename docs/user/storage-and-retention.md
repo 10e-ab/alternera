@@ -68,13 +68,14 @@ lower the retention and use **Run Cleanup Now**. This card's own **Refresh Stats
 **Database Storage** appears once the figures have loaded. Its header
 carries a **Weekly partitions** pill (Daily or Monthly only with the
 gated partition interval) and the note
-"Estimated counts from PostgreSQL catalog"; three tiles give **Total
+"Estimated counts from PostgreSQL statistics"; three tiles give **Total
 Rows (est.)**, **Database Size** and **Tables with Data**, and a
 **Total** row closes the table. The table lists the ten partitioned
 tables with **Rows (est.)**, **Disk Size** and **Retention**. The
-counts are catalogue estimates, not `COUNT(*)`, which is why
+counts come from PostgreSQL's statistics, not `COUNT(*)`, which is why
 they carry a `~`; after a drop or truncate from this tab the tenant's
-tables are analysed so the estimate catches up. Retention shows the
+tables are analysed so the estimate catches up. The **Requests** card at
+the top of the tenant page shows the same figure for HTTP exchanges. Retention shows the
 period that applies, or `—` for a table kept forever; without
 `advanced_retention` that is the one retention value, in weeks, for
 every table.

@@ -133,25 +133,25 @@ defmodule AlterneraProxyWeb.WorkbenchCalledDraftsTest do
   # The caller's preview (the first pane's ids carry no prefix): its Call
   # step's row names the pipeline the call ran, which is the draft's name
   # once the draft runs.
-  defp caller_preview(view), do: view |> element("#pipeline-preview") |> render()
+  defp caller_preview(view), do: view |> element("#p0-pipeline-preview") |> render()
 
   test "a draft change in the called pipeline re-runs the caller's preview on it", ctx do
     view = side_by_side(ctx, ctx.callee)
     pause_over(view)
-    refute has_element?(view, "#pipeline-preview-called-drafts")
+    refute has_element?(view, "#p0-pipeline-preview-called-drafts")
     assert caller_preview(view) =~ ctx.callee.name
 
     rename(view, "Callee, unsaved")
     settle(view, ctx.tenant, [ctx.callee])
 
     # Not before the pause.
-    refute has_element?(view, "#pipeline-preview-called-drafts")
+    refute has_element?(view, "#p0-pipeline-preview-called-drafts")
 
     pause_over(view)
 
     assert has_element?(
              view,
-             "#pipeline-preview-called-drafts",
+             "#p0-pipeline-preview-called-drafts",
              "Calls the unsaved draft of «Callee, unsaved»"
            )
 
@@ -164,7 +164,7 @@ defmodule AlterneraProxyWeb.WorkbenchCalledDraftsTest do
     view |> element("#wb-pipeline-editor-pane-1-close-keep") |> render_click()
     pause_over(view)
 
-    refute has_element?(view, "#pipeline-preview-called-drafts")
+    refute has_element?(view, "#p0-pipeline-preview-called-drafts")
     refute caller_preview(view) =~ "Callee, unsaved"
     assert caller_preview(view) =~ ctx.callee.name
   end
@@ -177,7 +177,7 @@ defmodule AlterneraProxyWeb.WorkbenchCalledDraftsTest do
     settle(view, ctx.tenant, [ctx.other])
     pause_over(view)
 
-    refute has_element?(view, "#pipeline-preview-called-drafts")
+    refute has_element?(view, "#p0-pipeline-preview-called-drafts")
     refute caller_preview(view) =~ "Other, unsaved"
 
     # The caller's editor was given nothing new, so its preview did not run again.
@@ -229,9 +229,9 @@ defmodule AlterneraProxyWeb.WorkbenchCalledDraftsTest do
       view = side_by_side(%{ctx | caller: ctx.endpoint}, ctx.wrapper)
       pause_over(view)
 
-      way_out = "#pipeline-preview-way-out-#{ctx.wrapper.id}"
+      way_out = "#p0-pipeline-preview-way-out-#{ctx.wrapper.id}"
       assert has_element?(view, way_out, ctx.wrapper.name)
-      refute has_element?(view, "#pipeline-preview-wrapper-drafts")
+      refute has_element?(view, "#p0-pipeline-preview-wrapper-drafts")
 
       rename(view, "Wrapper, unsaved")
       settle(view, ctx.tenant, [ctx.wrapper])
@@ -239,11 +239,11 @@ defmodule AlterneraProxyWeb.WorkbenchCalledDraftsTest do
 
       assert has_element?(
                view,
-               "#pipeline-preview-wrapper-drafts",
+               "#p0-pipeline-preview-wrapper-drafts",
                "Runs the unsaved draft of «Wrapper, unsaved» around this one"
              )
 
-      refute has_element?(view, "#pipeline-preview-called-drafts")
+      refute has_element?(view, "#p0-pipeline-preview-called-drafts")
       assert has_element?(view, way_out, "Wrapper, unsaved")
       assert has_element?(view, way_out <> "-draft", "unsaved draft")
 
@@ -251,7 +251,7 @@ defmodule AlterneraProxyWeb.WorkbenchCalledDraftsTest do
       view |> element("#wb-pipeline-editor-pane-1-close-keep") |> render_click()
       pause_over(view)
 
-      refute has_element?(view, "#pipeline-preview-wrapper-drafts")
+      refute has_element?(view, "#p0-pipeline-preview-wrapper-drafts")
       assert has_element?(view, way_out, ctx.wrapper.name)
       refute has_element?(view, way_out, "Wrapper, unsaved")
       refute has_element?(view, way_out <> "-draft")

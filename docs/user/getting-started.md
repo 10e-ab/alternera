@@ -277,7 +277,8 @@ pages you visit while the tabs are open.
   minimise the Workbench.
 - The tabs belong to the browser tab: a reload brings them back, in
   their panes and with the lines between them where you left them, and
-  switching tenant or signing out closes them. **Back** goes to what you
+  opening a link or typing an address shows that page with the tabs
+  minimised. Switching tenant or signing out closes them. **Back** goes to what you
   were looking at before you switched tabs or opened one: the tab you
   came from, or the page, with the Workbench minimised. **Forward**
   returns. Back to a page you visited earlier minimises the Workbench

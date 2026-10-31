@@ -273,7 +273,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Layout do
   phx-no-format block on every run. The rules find the editor by its data
   attributes (`data-pipeline-editor`, `data-editor-fields`,
   `data-editor-with-preview`), not its ids, which carry the Workbench
-  pane's prefix (`Workbench.dom_prefix/1`) outside the first pane.
+  pane's prefix (`Workbench.dom_prefix/1`) in a tab.
   """
   def editor_columns_style(assigns) do
     ~H"""

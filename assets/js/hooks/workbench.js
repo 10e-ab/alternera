@@ -37,6 +37,8 @@
 //     user's id and handed back on mount ("init"). "workbench:clear" drops
 //     them (the account was disabled or signed out everywhere), and the
 //     sign-in page drops them too: a session that ended takes its tabs.
+//     A load that came for a URL of its own (a link, an address typed)
+//     hands them back minimised, so that page shows (`S.forLoad`).
 //   * Panes. Split, the server draws each pane's tab strip
 //     (`[data-workbench-strip]`) and its selected tab, up to four panes in
 //     nested splits. A tab is dragged (HTML drag and drop) within its strip
@@ -123,6 +125,18 @@ function readStored(userId) {
   } catch (_e) {
     return null;
   }
+}
+
+// How this document was loaded, once: a Workbench mounted again later in the
+// same document (a live navigation across sessions) restores as it was.
+let loadHandled = false;
+
+function storedOnLoad(userId) {
+  const stored = readStored(userId);
+  if (loadHandled) return stored;
+  loadHandled = true;
+  const [entry] = performance.getEntriesByType("navigation");
+  return S.forLoad(stored, entry && entry.type);
 }
 
 function writeStored(userId, payload) {
@@ -288,7 +302,7 @@ const Workbench = {
     };
     for (const type of USER_MOVES) this.el.addEventListener(type, this.onUserMove, true);
 
-    this.pushEvent("init", { url: window.location.href, stored: readStored(this.userId) });
+    this.pushEvent("init", { url: window.location.href, stored: storedOnLoad(this.userId) });
     // Events on one channel arrive in order, so what waited goes after init.
     this.ready = true;
     queued.splice(0).forEach((item) => this.pushEvent("open", { item }));

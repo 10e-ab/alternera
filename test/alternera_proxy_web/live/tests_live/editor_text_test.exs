@@ -172,6 +172,26 @@ defmodule AlterneraProxyWeb.TestsLive.EditorTextTest do
     refute draft(ctx).dirty
   end
 
+  test "a draft older than a field still saves", ctx do
+    open(ctx)
+    pid = Sessions.lookup(ctx.key)
+    DynamicSupervisor.terminate_child(AlterneraProxy.Editing.SessionSupervisor, pid)
+
+    AlterneraProxy.Repo.query!(
+      "UPDATE editing_drafts SET document = document - 'answer_over_pipeline' " <>
+        "WHERE document_id = $1",
+      [ctx.mock.id]
+    )
+
+    view = open_text(ctx)
+    change_text(view, String.replace(opened_text(view), "priority: 50", "priority: 51"))
+
+    view |> form("#test-editor-form") |> render_submit()
+
+    assert stored(ctx).priority == 51
+    assert stored(ctx).answer_over_pipeline == false
+  end
+
   test "the save's check is marked on its line, and the change still goes in", ctx do
     view = open_text(ctx)
     text = opened_text(view)

@@ -197,7 +197,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
       assert params(path)["pipelines_view"] == "table"
       refute Map.has_key?(params(path), "return_to")
       refute Map.has_key?(params(path), "exchange")
-      refute has_element?(view, "#pipeline-editor-form")
+      refute has_element?(view, "#p0-pipeline-editor-form")
     end
 
     test "/pipelines/new opens a new pipeline's tab with its seed and shows the list",
@@ -212,7 +212,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
       assert URI.parse(path).path == "/pipelines"
       refute Map.has_key?(params(path), "from_exchange")
       refute Map.has_key?(params(path), "return_to")
-      refute has_element?(view, "#pipeline-editor-form")
+      refute has_element?(view, "#p0-pipeline-editor-form")
     end
 
     test "/pipelines/new is refused, as before, for a member who may not write",
@@ -266,14 +266,14 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
 
       view = mount_workbench(conn, "http://localhost/monitor")
       render_hook(view, "open", %{"item" => "trace:#{ctx.exchange.id}"})
-      view |> element("#trace-modal-toggle-#{child.id}") |> render_click()
-      view |> element(menu_item(child, "create_pipeline", "trace-modal-")) |> render_click()
+      view |> element("#p0-trace-modal-toggle-#{child.id}") |> render_click()
+      view |> element(menu_item(child, "create_pipeline", "p0-trace-modal-")) |> render_click()
 
       assert [trace, new] = tab_keys(view)
       assert trace == "trace:#{ctx.exchange.id}"
       assert new =~ ~r/^pipeline:new:/
-      assert has_element?(view, "#pipeline-editor-form")
-      assert has_element?(view, "#pipeline_host_pattern[value='wbpipeedit.example.test']")
+      assert has_element?(view, "#p0-pipeline-editor-form")
+      assert has_element?(view, "#p0-pipeline_host_pattern[value='wbpipeedit.example.test']")
       refute has_element?(view, "#workbench-pill")
     end
 
@@ -287,7 +287,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
 
       assert has_element?(
                view,
-               "#wb-pipeline-execution-card-#{execution.id}-pipeline" <>
+               "#p0-wb-pipeline-execution-card-#{execution.id}-pipeline" <>
                  "[data-workbench-open='pipeline-flow:#{ctx.pipeline.id}?exchange=#{ctx.exchange.id}&pipeline_tab=executions']"
              )
 
@@ -297,7 +297,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
       assert tab_keys(view) == [executions, flow]
       canvas = Workbench.item_dom_id(flow) <> "-flow"
       assert has_element?(view, "##{canvas}")
-      refute has_element?(view, "#pipeline-editor-form")
+      refute has_element?(view, "#p0-pipeline-editor-form")
 
       refute has_element?(view, "#workbench-pill")
     end
@@ -311,10 +311,10 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
       render_hook(workbench, "open", %{"item" => "pipeline:#{ctx.pipeline.id}"})
 
       workbench
-      |> form("#pipeline-editor-form", %{"pipeline" => %{"name" => new_name}})
+      |> form("#p0-pipeline-editor-form", %{"pipeline" => %{"name" => new_name}})
       |> render_change(%{"_target" => ["pipeline", "name"]})
 
-      workbench |> form("#pipeline-editor-form") |> render_submit()
+      workbench |> form("#p0-pipeline-editor-form") |> render_submit()
 
       await(fn -> render(page) =~ new_name end)
     end

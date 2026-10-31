@@ -144,6 +144,14 @@ export function fromStored(raw, userId) {
   };
 }
 
+// What a page load does with the stored tabs. A reload, or Back and Forward
+// into the page, puts things back as they were. Any other load came for this
+// URL (a link, an address typed), so the page shows, the tabs minimised.
+export function forLoad(stored, navigationType) {
+  if (!stored || navigationType !== "navigate") return stored;
+  return { ...stored, minimised: true };
+}
+
 function normalizeItems(items) {
   if (!Array.isArray(items)) return [];
   return items

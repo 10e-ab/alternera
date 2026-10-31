@@ -256,3 +256,11 @@ test("only an entry the Workbench marked names a tab", () => {
   assert.equal(S.historyKey({ [S.HISTORY_FIELD]: 3 }), null);
   assert.equal(S.historyKey(null), null);
 });
+
+test("forLoad: a load for a URL of its own minimises, a reload does not", () => {
+  const stored = { items: [{ key: "trace:a" }], minimised: false };
+  assert.equal(S.forLoad(stored, "navigate").minimised, true);
+  assert.equal(S.forLoad(stored, "reload").minimised, false);
+  assert.equal(S.forLoad(stored, "back_forward").minimised, false);
+  assert.equal(S.forLoad(null, "navigate"), null);
+});

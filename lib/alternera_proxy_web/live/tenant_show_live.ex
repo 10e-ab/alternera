@@ -11,6 +11,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
   alias AlterneraProxy.Accounts.{ProxyUser, Tenant, TenantRole, UserTenantMembership}
   alias AlterneraProxy.Assistant.ConversationServer
   alias AlterneraProxy.Partition.Manager, as: PartitionManager
+  alias AlterneraProxy.Partition.RowCounts
 
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.SSL.TenantCertificate
@@ -56,18 +57,6 @@ defmodule AlterneraProxyWeb.TenantShowLive do
 
   # Memory check interval (5 seconds)
   @memory_check_interval 30_000
-
-  # One definition of "this tenant's partitions in pg_class", shared by the two
-  # estimates below: the Storage tab wants a row per partition with its size,
-  # the header stat card only the total, so the projections differ and the
-  # predicate must not. `$1` is the partition-name pattern.
-  @tenant_partitions """
-  FROM pg_class c
-  JOIN pg_namespace n ON n.oid = c.relnamespace
-  WHERE c.relname LIKE $1
-    AND c.relkind = 'r'
-    AND n.nspname = 'public'
-  """
 
   # Tabs that exist only while their licensed feature is on. Unlicensed they
   # are hidden, whatever rows the tenant still holds: those rows stay stored
@@ -398,7 +387,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     end
   end
 
-  # Async data stats loading for storage tab - uses pg_class estimated counts + disk sizes
+  # Async data stats loading for storage tab - uses Partition.RowCounts + disk sizes
   defp load_data_stats_async(tenant, _current_user, analyze?) do
     alias AlterneraProxy.Partition.Naming
 
@@ -439,21 +428,15 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     # Single query: get estimated row counts + disk sizes for ALL tenant partitions
     pattern = "%_tenant_#{short_id}%"
 
-    # After bulk deletes, run ANALYZE so pg_class.reltuples reflects the actual row count
+    # After bulk deletes, run ANALYZE so a fallback on pg_class.reltuples
+    # reflects the actual row count
     if analyze? do
       analyze_tenant_partitions(pattern)
     end
 
-    sql = """
-    SELECT c.relname,
-           GREATEST(c.reltuples, 0)::bigint AS estimated_rows,
-           pg_total_relation_size(c.oid) AS total_bytes
-    #{@tenant_partitions}
-    """
-
     partition_data =
-      case AlterneraProxy.Repo.query(sql, [pattern]) do
-        {:ok, %{rows: rows}} ->
+      case RowCounts.partitions(pattern) do
+        {:ok, rows} ->
           rows
 
         {:error, error} ->
@@ -539,8 +522,8 @@ defmodule AlterneraProxyWeb.TenantShowLive do
         _ -> 0
       end
 
-    # Same pg_class estimate the Storage tab shows, so the card and the tab
-    # agree; the tab re-syncs the card after it ANALYZEs the partitions.
+    # The figure the Storage tab shows (`RowCounts`), so the card and the tab
+    # agree; the tab re-syncs the card whenever it loads.
     %{
       member_count: 0,
       proxy_user_count: proxy_user_count,
@@ -555,13 +538,8 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     pattern =
       "#{Naming.table_prefix(:http_exchanges)}_tenant_#{Naming.short_tenant_id(tenant.id)}%"
 
-    sql = """
-    SELECT COALESCE(SUM(GREATEST(c.reltuples, 0)), 0)::bigint
-    #{@tenant_partitions}
-    """
-
-    case AlterneraProxy.Repo.query(sql, [pattern]) do
-      {:ok, %{rows: [[count]]}} ->
+    case RowCounts.total(pattern) do
+      {:ok, count} ->
         count
 
       {:error, error} ->
