@@ -120,7 +120,8 @@ cover them do not count; remove the rule and the change comes back.
 To see what a mock's dismissals are hiding, expand its row on the
 [tests list](tests.md#the-tests-list) and open **Dismissed changes**. It
 lists every dismissal that still hides a change, newest first, with when
-and why it was dismissed. **Restore** takes one back: the candidate is
+and why it was dismissed, plus older dismissals made before changes could
+be compared, which hide nothing. **Restore** takes one back: the candidate is
 pending again, the mock shows **Updates Available**, and later checks
 offer that change again. A restore does not count against
 `staleness_max_pending_candidates`, so it can take a mock past the cap;

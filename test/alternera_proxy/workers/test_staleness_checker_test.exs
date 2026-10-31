@@ -1427,6 +1427,19 @@ defmodule AlterneraProxy.Workers.TestStalenessCheckerTest do
       {mock, candidate, changed}
     end
 
+    test "lists a dismissal from before fingerprints, and it restores", %{
+      tenant: tenant,
+      opts: opts
+    } do
+      mock = create_mock_test(tenant)
+      candidate = insert_pending_candidate!(tenant, mock)
+      {:ok, _} = Review.dismiss_candidate(candidate.id, "User dismissed", opts)
+
+      assert {:ok, [%{id: id}]} = Review.dismissed_candidates(mock.id, opts)
+      assert id == candidate.id
+      assert {:ok, %{dismissed_at: nil}} = Review.restore_candidate(candidate.id, opts)
+    end
+
     test "lists the dismissals that hide changes, and restoring brings the change back",
          %{tenant: tenant, opts: opts} do
       {mock, candidate, changed} = dismissed_change(tenant, opts)

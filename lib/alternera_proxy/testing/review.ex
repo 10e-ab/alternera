@@ -653,10 +653,11 @@ defmodule AlterneraProxy.Testing.Review do
   end
 
   @doc """
-  The test's dismissals that still hide changes from the staleness check:
-  dismissed by a person (not by the ignore-rule sweeper) against the mock as
-  it is now — a dismissal made before the mock was edited hides nothing.
-  Newest first.
+  The test's dismissals that can be taken back: dismissed by a person (not by
+  the ignore-rule sweeper) against the mock as it is now — a dismissal made
+  before the mock was edited hides nothing. A candidate from before
+  fingerprints has no mock to compare, so it hides nothing either, but it is
+  listed all the same: this is the only way back to it. Newest first.
   """
   @spec dismissed_candidates(String.t(), opts()) :: {:ok, [struct()]} | {:error, term()}
   def dismissed_candidates(test_id, opts) do
@@ -676,7 +677,12 @@ defmodule AlterneraProxy.Testing.Review do
              tenant_id == ^tenant_id and test_id == ^test_id and not is_nil(dismissed_at) and
                is_nil(applied_at) and
                (is_nil(dismissed_reason) or dismissed_reason != ^swept) and
-               fragment("(? -> 'fingerprint' ->> 'mock') = ?", diff_summary, ^digest)
+               fragment(
+                 "(? -> 'fingerprint' ->> 'mock') = ? OR ? -> 'fingerprint' IS NULL",
+                 diff_summary,
+                 ^digest,
+                 diff_summary
+               )
            )
            |> Ash.Query.sort(dismissed_at: :desc)
            |> Ash.Query.limit(DismissedChanges.load_limit())
