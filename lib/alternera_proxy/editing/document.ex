@@ -547,10 +547,6 @@ defmodule AlterneraProxy.Editing.Document do
 
   # ── nodes ───────────────────────────────────────────────────────────────
 
-  # A node inserted by a client: string keys, an id when it has none (a
-  # step's `default_id/2`, a container's `choice-<n>`/`try-<n>`), every
-  # branch, catch and condition in it given an editing id, its plugins
-  # checked against the section it goes to.
   # The steps of an inline For each run as a called pipeline's, which has
   # no pivot: `FlowCheck` refuses one on the save, this as it is placed.
   defp check_loop_pivot(doc, path, node) do
@@ -571,6 +567,10 @@ defmodule AlterneraProxy.Editing.Document do
     |> Enum.any?(fn loop -> loop["steps"] |> Node.steps_in() |> Enum.any?(&Flow.pivot?/1) end)
   end
 
+  # A node inserted by a client: string keys, an id when it has none (a
+  # step's `default_id/2`, a container's `choice-<n>`/`try-<n>`), every
+  # branch, catch and condition in it given an editing id, its plugins
+  # checked against the section it goes to.
   defp prepare_node(doc, node, section) do
     with :ok <- check_new_node(node, section),
          :ok <- check_new_ids(doc, node) do
