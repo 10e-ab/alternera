@@ -11,6 +11,25 @@ defmodule AlterneraProxy.Pipelines do
   dependency cycle.
   """
 
+  use AlterneraProxy.DomainBoundary,
+    top_level?: true,
+    deps: [AlterneraProxy, AlterneraProxy.Proxy],
+    dirty_xrefs: [
+      AlterneraProxy.ExportImport.Exporter,
+      AlterneraProxy.Plugins,
+      AlterneraProxy.Plugins.ForEach,
+      AlterneraProxy.Plugins.Script,
+      AlterneraProxy.Plugins.Script.Reads,
+      AlterneraProxy.Plugins.Script.Sandbox,
+      AlterneraProxy.Testing.Assertions.Evaluator,
+      AlterneraProxy.Testing.Assertions.IgnoreFields,
+      AlterneraProxy.Testing.Assertions.StepSpyAssertion,
+      AlterneraProxy.Testing.BodyMatch,
+      AlterneraProxy.Testing.ExchangeSnapshot,
+      AlterneraProxy.Testing.VariableSubstitutor
+    ],
+    exports: :all
+
   use Ash.Domain,
     validate_config_inclusion?: false,
     extensions: [AshAdmin.Domain, AshJsonApi.Domain, AshPaperTrail.Domain]

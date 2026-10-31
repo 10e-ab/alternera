@@ -7,6 +7,11 @@ defmodule AlterneraProxy.Seeds do
   install, which is exactly where a regression is most expensive.
   """
 
+  use Boundary,
+    top_level?: true,
+    deps: [AlterneraProxy, AlterneraProxy.{SSL, Workers}],
+    exports: :all
+
   require Ash.Query
 
   alias AlterneraProxy.Accounts.Tenant

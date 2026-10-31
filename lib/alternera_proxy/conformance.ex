@@ -73,6 +73,14 @@ defmodule AlterneraProxy.Conformance do
   unexecuted case as "fixed".
   """
 
+  use Boundary,
+    top_level?: true,
+    deps: [AlterneraProxy, AlterneraProxy.Proxy],
+    dirty_xrefs: [
+      AlterneraProxy.Observatory
+    ],
+    exports: :all
+
   alias AlterneraProxy.Observatory
 
   @suites [

@@ -80,8 +80,11 @@ The proxy names neither family. `Proxy.Interceptors.PipelineHook` and
 `Proxy.Interceptors.TestHook` are behaviours the proxy owns, and the codecs,
 the recorder and the supervisors call them as ordinary modules: nothing
 under `proxy/` or `reverse_proxy/` refers to a module under `pipelines/`,
-`plugins/`, `testing/` or `review/`, and `Proxy.InterceptorsTest` reads every
-proxy module's BEAM import table to keep it so. From the plugin SDK the proxy
+`plugins/`, `testing/` or `review/`. The `Proxy` boundary has neither family in
+its deps, so such a reference fails the compile
+(xref:appendix.adoc#appendix-boundaries[Boundaries]), and
+`Proxy.InterceptorsTest` reads every proxy module's BEAM import table as a
+second check, the one that also limits the SDK calls below. From the plugin SDK the proxy
 calls `Plugin.Body` and, behind `HttpUtils`, `Plugin.Variables`; neither calls
 any of them, and what `Plugin.Variables` needs from pipelines it asks of
 `Plugin.Host`. The dependency runs one way: pipelines and tests call the

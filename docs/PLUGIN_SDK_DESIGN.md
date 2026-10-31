@@ -35,8 +35,10 @@ Each step is one mechanical commit that keeps the suite green.
    keeps a delegate as well.
 4. Move `Plugins.Location` to `Plugin.Location`.
 5. Add a test that fails when a module under `AlterneraProxy.Plugin.*` names
-   `AlterneraProxy.Pipelines.*`, so the cycle cannot come back. A nested
-   Boundary replaces it once the inner boundaries exist.
+   `AlterneraProxy.Pipelines.*`, so the cycle cannot come back. The package
+   took the place of the nested Boundary this step expected: the SDK is an
+   application of its own, so the compiler's boundaries do not cover it and the
+   test stays the guard.
 
 ## Left after this
 

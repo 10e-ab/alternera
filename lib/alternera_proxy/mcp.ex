@@ -3,6 +3,29 @@ defmodule AlterneraProxy.Mcp do
   MCP Domain for AlterneraProxy tools
   """
 
+  use AlterneraProxy.DomainBoundary,
+    top_level?: true,
+    deps: [
+      AlterneraProxy,
+      AlterneraProxy.{
+        Assistant,
+        Conformance,
+        Download,
+        Editing,
+        ExportImport,
+        Observatory,
+        Pipelines,
+        Plugins,
+        Proxy,
+        Review,
+        SSL,
+        Search,
+        Testing,
+        Workers
+      }
+    ],
+    exports: :all
+
   use Ash.Domain,
     extensions: [AshAi],
     validate_config_inclusion?: false

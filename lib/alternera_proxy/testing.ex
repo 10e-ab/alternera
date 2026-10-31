@@ -3,6 +3,20 @@ defmodule AlterneraProxy.Testing do
   Domain for testing functionality including mocks and assertions.
   """
 
+  use AlterneraProxy.DomainBoundary,
+    top_level?: true,
+    deps: [AlterneraProxy, AlterneraProxy.{Conformance, Pipelines, Proxy, Telemetry}],
+    dirty_xrefs: [
+      AlterneraProxy.Editing.TestDocument,
+      AlterneraProxy.Plugins.Script.Lua,
+      AlterneraProxy.Plugins.Script.Reads,
+      AlterneraProxy.Plugins.Script.Sandbox,
+      AlterneraProxy.Plugins.Script.Settings,
+      AlterneraProxy.Workers.CandidateSweepWorker,
+      AlterneraProxy.Workers.TestStalenessChecker
+    ],
+    exports: :all
+
   use Ash.Domain,
     extensions: [AshJsonApi.Domain, AshPaperTrail.Domain]
 

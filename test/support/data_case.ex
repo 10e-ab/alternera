@@ -14,6 +14,10 @@ defmodule AlterneraProxy.DataCase do
   this option is not recommended for other databases.
   """
 
+  # Test support reaches across the boundaries, so it is a boundary of its
+  # own that is not checked (see `AlterneraProxy.MaskingFixtures`).
+  use Boundary, top_level?: true, check: [in: false, out: false]
+
   use ExUnit.CaseTemplate
 
   alias AlterneraProxy.Pipelines

@@ -16,11 +16,36 @@ defmodule AlterneraProxyWeb do
   below. Instead, define additional modules and import
   those modules here.
 
-  `AlterneraProxyWeb.*` is a boundary that may use the core
-  (`AlterneraProxy`) and not the other way round; see `AlterneraProxy`.
+  `AlterneraProxyWeb.*` is a boundary that may use the core (`AlterneraProxy`
+  and the boundaries above it) and not the other way round; see
+  `AlterneraProxy`.
   """
 
-  use Boundary, deps: [AlterneraProxy], exports: :all
+  use Boundary,
+    deps: [
+      AlterneraProxy,
+      AlterneraProxy.{
+        Assistant,
+        CompiledVersionPruner,
+        Conformance,
+        Download,
+        Editing,
+        ExportImport,
+        Mcp,
+        Observatory,
+        Pipelines,
+        Plugins,
+        Proxy,
+        ReverseProxy,
+        Review,
+        SSL,
+        Search,
+        Telemetry,
+        Testing,
+        Workers
+      }
+    ],
+    exports: :all
 
   def static_paths, do: ~w(assets fonts images favicon.ico robots.txt)
 

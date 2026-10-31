@@ -3,6 +3,16 @@ defmodule AlterneraProxy.Proxy do
   The Proxy domain for handling HTTP/HTTPS proxy requests and responses.
   """
 
+  use AlterneraProxy.DomainBoundary,
+    top_level?: true,
+    deps: [AlterneraProxy, AlterneraProxy.SSL],
+    dirty_xrefs: [
+      AlterneraProxy.ReverseProxy.SiteCache,
+      AlterneraProxy.Search.MaskedSearch,
+      AlterneraProxy.Search.QueryBuilder
+    ],
+    exports: :all
+
   use Ash.Domain,
     validate_config_inclusion?: false,
     extensions: [AshAdmin.Domain, AshJsonApi.Domain]
