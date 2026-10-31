@@ -144,6 +144,7 @@ defmodule AlterneraProxy.MixProject do
       {:gettext, "~> 1.0"},
       {:jason, "~> 1.2"},
       {:alternera_plugin_sdk, path: "packages/alternera_plugin_sdk"},
+      {:alternera_plugin_map, path: "packages/alternera_plugin_map"},
       # JSON Schema for the Validate plugin and the test body assertions;
       # also a dependency of ash_json_api, made direct because lib/ calls it.
       {:json_xema, "~> 0.6"},

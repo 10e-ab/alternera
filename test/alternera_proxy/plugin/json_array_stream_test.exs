@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.JsonArrayStreamTest do
+defmodule AlterneraProxy.Plugin.JsonArrayStreamTest do
   @moduledoc """
   `JsonArrayStream` splits a top-level JSON array arriving in pieces into
   its elements' text, however the pieces are cut; a body that is not an
@@ -7,7 +7,7 @@ defmodule AlterneraProxy.Plugins.JsonArrayStreamTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias AlterneraProxy.Plugins.JsonArrayStream, as: ArrayStream
+  alias AlterneraProxy.Plugin.JsonArrayStream, as: ArrayStream
 
   # Feeds `pieces` and returns the elements, or the first non-ok answer.
   defp run(pieces) do

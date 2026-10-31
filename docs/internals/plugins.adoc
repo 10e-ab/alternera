@@ -14,3 +14,5 @@ plugin's chapter is the `docs/internals.adoc` next to its code, so a plugin
 that moves to a project of its own takes its chapter with it.
 
 include::../../lib/alternera_proxy/plugins/script/docs/internals.adoc[]
+
+include::../../packages/alternera_plugin_map/docs/internals.adoc[]

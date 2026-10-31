@@ -57,7 +57,7 @@ defmodule AlterneraProxy.Plugins do
   ]
 
   # Map (declarative JSON-to-JSON mapping) needs more work before it ships;
-  # its code and tests stay, and it is installed only with
+  # it lives in `packages/alternera_plugin_map` and is installed only with
   # `:experimental_plugins` set (the test suite sets it).
   @experimental [AlterneraProxy.Plugins.Map]
 

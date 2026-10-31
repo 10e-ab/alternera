@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.JsonArrayStream do
+defmodule AlterneraProxy.Plugin.JsonArrayStream do
   @moduledoc """
   Splits a top-level JSON array that arrives in pieces into its elements'
   text, so a step can work on a large array an element at a time: the Map

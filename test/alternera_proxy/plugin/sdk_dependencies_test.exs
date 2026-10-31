@@ -13,23 +13,25 @@ defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
   @application "Elixir.AlterneraProxy"
   @sdk "Elixir.AlterneraProxy.Plugin"
 
-  defp sdk_modules do
-    {:ok, modules} = :application.get_key(:alternera_plugin_sdk, :modules)
+  defp modules(app) do
+    {:ok, modules} = :application.get_key(app, :modules)
     modules
   end
 
-  defp forbidden?(called) do
+  defp sdk_modules, do: modules(:alternera_plugin_sdk)
+
+  defp forbidden?(called, own) do
     name = Atom.to_string(called)
 
-    String.starts_with?(name, @application) and name != @sdk and
-      not String.starts_with?(name, @sdk <> ".")
+    String.starts_with?(name, @application) and called not in own and
+      name != @sdk and not String.starts_with?(name, @sdk <> ".")
   end
 
-  defp forbidden_calls(module) do
+  defp forbidden_calls(module, own) do
     path = :code.which(module)
     {:ok, {^module, [imports: imports]}} = :beam_lib.chunks(path, [:imports])
 
-    for {called, _function, _arity} <- imports, forbidden?(called), uniq: true, do: called
+    for {called, _function, _arity} <- imports, forbidden?(called, own), uniq: true, do: called
   end
 
   test "the SDK's header name rule is the proxy's token rule" do
@@ -48,6 +50,7 @@ defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
     for module <- [
           AlterneraProxy.Plugin.Body,
           AlterneraProxy.Plugin.Input,
+          AlterneraProxy.Plugin.JsonArrayStream,
           AlterneraProxy.Plugin.Location,
           AlterneraProxy.Plugin.StepOutputs,
           AlterneraProxy.Plugin.ValueType,
@@ -58,7 +61,14 @@ defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
   end
 
   test "no SDK module calls the application" do
-    assert Map.new(sdk_modules(), &{&1, forbidden_calls(&1)})
+    assert Map.new(sdk_modules(), &{&1, forbidden_calls(&1, [])})
+           |> Map.filter(fn {_module, calls} -> calls != [] end) == %{}
+  end
+
+  test "the Map plugin calls only itself and the SDK" do
+    own = modules(:alternera_plugin_map)
+
+    assert Map.new(own, &{&1, forbidden_calls(&1, own)})
            |> Map.filter(fn {_module, calls} -> calls != [] end) == %{}
   end
 end

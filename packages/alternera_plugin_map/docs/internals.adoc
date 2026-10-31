@@ -1,0 +1,52 @@
+[[map-plugin]]
+== Map
+
+`Plugins.Map.Settings.init/1` compiles the settings into plain data the
+compiler can embed: `each` split into segments (`nil` when absent, so the
+root object is mapped; `[]` for `""` or `$`, so the root is the array),
+`output` (`:array` or `:in_place`), `missing` (`:null` or `:omit`), and
+`tree`, the output object in key order. Each field's `to` path is
+inserted into the tree as nested `{key, {:object, subtree}}` entries,
+the first field to name an object fixing its place; a leaf is
+`{:from, segments, :none | {:default, value}}` or `{:value, literal}`.
+A duplicate `to`, a `to` that runs into another field's (`price` then
+`price.list`, or the other way round), a field with neither or both of
+`from` and `value`, a `default` on a `value` field, an unknown key, or an
+`output` or `missing` outside its values is refused with the field's
+1-based position and its `to`.
+
+`Plugins.Map.Mapper.run/2` decodes the body, finds the array (`each`) or
+takes the root object, and builds one `OrderedObject` per element by
+walking the tree: a `from` leaf reads its path with `JsonPath.fetch/2`
+(the first occurrence of a repeated key), a missing or null value takes
+the default, and what is still null is written (`:null`, the
+default) or dropped with its key (`:omit`, and then an object left
+empty is dropped too). `:in_place` puts the mapped list back at the
+`each` path; `:array` makes it the body. The result is encoded with
+`Jason.encode_to_iodata!/1`. Skips are `:not_json`, `:each_not_an_array`
+and, without `each`, `:not_an_object`; the summary is `%{items: n}` with
+`each` and `%{}` without.
+
+With `each` over the root array (`each: []`) the step streams
+(xref:index.adoc#streaming-steps[streaming steps]); without `each`, or with an array inside the body,
+it holds, since the scanner gets no key before its value.
+`Plugin.JsonArrayStream` splits the array as it arrives into each
+element's text, tracking only strings (with escapes), the depth and the
+top-level commas and closing bracket, so memory is bounded by the largest
+element. A streamed body passes no hold cap, and an element is decoded whole
+in memory, so one over `:max_element_bytes` (16 MiB, the per-stream
+send-queue cap), or more whitespace than that before the array, is refused
+with `:element_too_large`, a `malformed_body` failure like the others. Each
+element is decoded with `JsonPath.decode/1` and mapped by
+`Mapper.element/2`, the held path's own functions, so the output is the
+same bytes. The filter sends `[` once the opening bracket is read, `,`
+between elements and `]` at the end. A body whose first byte that is not
+whitespace is not `[` goes on as it came (summary `skipped:
+"each_not_an_array"`, or `"not_json"` for an empty one), as the held path
+skips it. An element that does not decode, an empty element, text after
+the array and a body that ends inside it fail the step with
+`{:error, :malformed_body, message}`, the message naming the scanner's
+reason (`element_not_json` for an element that does not decode). OTP's
+incremental `json` decoder was the first choice and is not used: its
+callbacks keep their accumulator inside an opaque state, so a mapped
+element could not be handed out between pieces.

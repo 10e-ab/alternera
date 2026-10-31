@@ -41,8 +41,8 @@ defmodule AlterneraProxy.Plugins.Map do
       "Maps a JSON body to a new shape with a list of fields: renames, projects and restructures without code.",
     feature: nil
 
+  alias AlterneraProxy.Plugin.JsonArrayStream, as: ArrayStream
   alias AlterneraProxy.Plugin.JsonPath
-  alias AlterneraProxy.Plugins.JsonArrayStream, as: ArrayStream
   alias AlterneraProxy.Plugins.Map.Mapper
   alias AlterneraProxy.Plugins.Map.Settings
 

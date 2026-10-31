@@ -2,7 +2,7 @@ defmodule AlterneraProxy.Plugins.JsonPathSeek do
   @moduledoc """
   Finds, in a JSON body that arrives in pieces, where the array a path of
   object keys names begins, so a step can stream that array
-  (`Plugins.JsonArrayStream`) and send everything before it on as it
+  (`Plugin.JsonArrayStream`) and send everything before it on as it
   came: a Script whose `stream` line names an array inside the body
   (`Plugins.Script`).
 
