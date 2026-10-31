@@ -259,10 +259,13 @@ FROM final-base AS final-1
 
 # The conformance runner shells out to testssl.sh, which needs `hexdump`
 # and a DNS client present even for a --nodns scan. They are installed only
-# in the runner-bearing variant so the slim image stays slim.
+# in the runner-bearing variant so the slim image stays slim. final-base ends
+# as nobody, which cannot install packages.
+USER root
 RUN apt-get update \
   && apt-get install -y --no-install-recommends procps bsdextrautils dnsutils \
   && rm -rf /var/lib/apt/lists/*
+USER nobody
 
 COPY --from=runner /usr/local/lib /usr/local/lib
 COPY --from=runner /usr/local/bin /usr/local/bin
