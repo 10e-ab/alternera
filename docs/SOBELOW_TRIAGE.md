@@ -398,7 +398,7 @@ positives, so none changes the code.
 - **Body handles (2)** — `CallInputs.read_bodies/1` and `Runner.read_result/3`
   read the path of a `{:file, path, size}` handle. Stored settings are JSON and
   cannot hold a tuple; see "Body handles" in the third pass.
-- **Response cache (8)** — `ResponseFill` works under
+- **Response cache (7)** — `ResponseFill` works under
   `{storage}/tenants/<tenant>/cache/<hash>/`. The tenant is an internal id, the
   directory is a truncated SHA-256 of the store's reference and the file name
   is a unique integer, so the cache's keys never reach a path. `pin/2` links to
