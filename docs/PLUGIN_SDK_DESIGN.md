@@ -63,8 +63,76 @@ Map is the first plugin in a project of its own,
 
 What Map did not settle is the step editor. `MapEditor` is a LiveComponent
 built on `AlterneraProxyWeb` and the pipeline editor, so it stays in the proxy
-and `editor/0` names it by id. A plugin that leaves with its editor needs the
-SDK to offer an editor contract, and that contract does not exist yet.
+and `editor/0` names it by id. See "The step editor" below.
+
+## The step editor
+
+A plugin that leaves without its editor is still tied to the proxy, which
+keeps depending on it for the editor's sake. So an editor has to be able to
+leave with its plugin. `editor/0` can already return a LiveComponent module,
+and `step_editor/1` passes it on; what is missing is what such a module builds
+on. Today's editors show how little that is.
+
+### What an editor uses today
+
+Measured over the 13 editors under `pipelines_live/plugins/`:
+
+- **The protocol is two functions.** `PipelinesLive.Editor` is named 27 times,
+  all of them `notify_step_settings_changed/2` (24) or `request_step_input/3`
+  (3, Script only). Both are one `send_update/2` to the `notify` assign, so
+  nothing in them needs the editor itself.
+- **The props are the rest of the protocol.** `StepBodies` passes every editor
+  the same 24 assigns, of which an editor reads what it needs. Map reads
+  `settings`, `prefix`, `id` and `read_only`, plus `notify` and `node_key`
+  through the notify.
+  The list is a contract nobody has written down.
+- **Shared parts are the real dependency.** `LocationPicker` (657 lines) is
+  named in 8 files and `TargetList` (523) in 5. `Editor.StepFields` is named
+  in 10, but they call only two of its functions, `section_toggle` and
+  `disclosure`. Map uses none of them; Script uses all three.
+- **`use AlterneraProxyWeb, :live_component`** brings `Phoenix.LiveComponent`
+  plus every imported component. Map needs `<.icon>` alone, and its other
+  styling is plain classes.
+
+### Two costs outside Elixir
+
+- **Tailwind** scans `lib/alternera_proxy_web`, `assets/css` and `assets/js`
+  (`assets/css/app.css`). A utility class that appears only in a package is
+  not generated, and `<.icon>`'s `hero-*` classes come from the same scan. The
+  packages need an `@source`.
+- **JS hooks.** Script's editor uses the `LuaEditor` hook from `assets/js`. A
+  package has no way to bring a hook today. Map has none, so this waits for
+  Script.
+
+### The choice
+
+The three candidates were a package holding the editor protocol and shared
+components, a declarative form the proxy draws from a plugin's description, and
+both. A declarative form fits neither Map's field rows nor Script's code
+editor, so it would not move the plugins this work is for.
+
+The contract is therefore **a package, `packages/alternera_plugin_editor`**,
+depending on `phoenix_live_view`. It is apart from the SDK so that the runtime
+SDK keeps Jason as its only dependency. It starts as:
+
+1. `AlterneraProxy.Plugin.Editor`, with `notify_step_settings_changed/2`, and a
+   documented list of the props. `PipelinesLive.Editor` delegates to it.
+2. `<.icon>`, by way of the `hero-*` span it already is.
+
+### Steps
+
+1. Create the package with the above. Add the Tailwind `@source`.
+2. Move `MapEditor` into `packages/alternera_plugin_map`, the plugin's
+   `editor/0` returns the module, and the `:map` clause in `step_editor/1`
+   goes. This proves the contract on an editor with no shared parts.
+3. Move what Script needs when Script moves: `LocationPicker`, `TargetList`,
+   the two `StepFields` components, and a way to bring a JS hook.
+   These modules name `Pipelines`, `EditorTree`, `EditingInside` and
+   `EditingPresence`, which stay in the proxy, so those references need
+   sorting out first; that work is not measured yet.
+
+Core plugins keep their editors in the proxy. Only a plugin that leaves needs
+any of this.
 
 ## Cost
 
