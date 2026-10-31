@@ -4465,6 +4465,22 @@ a call**, **Add** or remove a context row; the dry run runs again, and
 **Reset to the recorded values** takes them back. A masked value is
 shown masked and runs as recorded. The changes are for the preview
 only, and go when the Preview switches to another exchange.
+
+**Inputs**, in the bar beside the exchange, opens the **Request** end
+wherever you are in the flow. Above the inputs it has the request
+itself: change the method, the URL, the headers or the body, and the
+match and the steps run on what you typed. A value left as shown keeps
+the recorded value, so a masked header or query runs as recorded until
+you type over it. A body too large to edit, or that is not text, runs as
+recorded and says so. Nothing is sent: the response stays the recorded
+one. While anything differs from the recording, **Inputs** and the
+**Request** end say *edited*, the **Request** end shows the method you
+chose, and **Back to recorded** takes every change back.
+
+With **Inline diff** on, a selected Call step's card on the diagram
+lists the **Inputs** it gave the pipeline it called, as `name = value`,
+masked as they are in the step's details.
+
 **Response** first lists what the dry run wrote **out of the
 pipeline**: the variables it set. Its **What the pipeline changed**
 has the editor's sampling of a large response body, and **Run on the

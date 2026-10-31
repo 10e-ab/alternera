@@ -43,6 +43,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowInputs
   alias AlterneraProxyWeb.PipelinesLive.FlowParallel
+  alias AlterneraProxyWeb.PipelinesLive.FlowRequest
   alias AlterneraProxyWeb.PipelinesLive.FlowRuns
   alias AlterneraProxyWeb.PipelinesLive.FlowStepChanges
   alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
@@ -1164,6 +1165,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
         # the pipeline and the calls the exchange recorded.
         runs: FlowRuns.load(state.pipeline, id, not is_nil(setup.copy_at), user, tenant_id),
         dry: nil,
+        # The recorded request and what the viewer may see of it, for the
+        # Request end's form (`FlowRequest`).
+        request_base: FlowRequest.base(setup.exchange, tenant_id, user),
         # What the Inputs and the sampling changed (`FlowInputs`), the
         # sampling kept from the exchange before, and whether the result
         # shown ran on the whole body.

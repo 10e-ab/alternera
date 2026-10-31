@@ -11,6 +11,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChanges do
 
   use Phoenix.Component
 
+  alias AlterneraProxy.Pipelines.PreviewInputs
   alias AlterneraProxy.Testing.ResponseDiffer
   alias AlterneraProxyWeb.Components.BeforeAfterComponents
 
@@ -255,27 +256,54 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChanges do
   defp header(_headers, _name), do: nil
 
   @doc """
-  What the canvas draws inside a step's box (`FlowComponents`): its
-  `changes` and its error, from the dry run's outcomes of that step, as
-  rows `%{label, lines, more}` (`lines` `{:del | :add | :note, text}`, at
-  most `#{@canvas_lines}`, `more` the changed lines left out). Worked out
-  once per dry run (`FlowState`), not on every render. Empty when the step
-  changed nothing.
+  What the canvas draws inside a step's box (`FlowComponents`): the inputs
+  a Call step passed, its error and its `changes`, from the dry run's
+  outcomes of that step, as rows `%{label, lines, more}` (`lines`
+  `{:del | :add | :note, text}`, at most `#{@canvas_lines}`, `more` the
+  lines left out). Worked out once per dry run (`FlowState`), not on every
+  render. Empty when the step passed nothing and changed nothing.
+
+  The inputs are the outcome's own `inputs`, which `Preview.mask/3` masked
+  for the viewer before they get here.
   """
   @spec compact([map()]) :: [map()]
   def compact(steps) do
-    Enum.flat_map(steps, fn step ->
-      error =
-        case {Map.get(step, :outcome), Map.get(step, :error)} do
-          {:failed, error} when is_binary(error) ->
-            [%{label: "Failed", lines: [{:del, cut(error)}], more: 0}]
+    input_rows(steps) ++ Enum.flat_map(steps, &outcome_rows/1)
+  end
 
-          _ok ->
-            []
-        end
+  # One step can have an outcome per phase, each with the same inputs.
+  defp input_rows(steps) do
+    inputs =
+      steps
+      |> Enum.map(&Map.get(&1, :inputs))
+      |> Enum.filter(&is_map/1)
+      |> Enum.reduce(%{}, &Map.merge(&2, &1))
 
-      error ++ change_rows(Map.get(step, :changes))
-    end)
+    if inputs == %{} do
+      []
+    else
+      {lines, more} =
+        inputs
+        |> Enum.map(fn {name, value} -> "#{name} = #{PreviewInputs.text(value)}" end)
+        |> Enum.sort()
+        |> Enum.map(&{:note, cut(&1)})
+        |> take_lines()
+
+      [%{label: "Inputs", lines: lines, more: more}]
+    end
+  end
+
+  defp outcome_rows(step) do
+    error =
+      case {Map.get(step, :outcome), Map.get(step, :error)} do
+        {:failed, error} when is_binary(error) ->
+          [%{label: "Failed", lines: [{:del, cut(error)}], more: 0}]
+
+        _ok ->
+          []
+      end
+
+    error ++ change_rows(Map.get(step, :changes))
   end
 
   defp change_rows(%{kind: :body, side: side, body: body} = changes) do

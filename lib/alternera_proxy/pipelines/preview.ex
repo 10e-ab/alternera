@@ -245,7 +245,10 @@ defmodule AlterneraProxy.Pipelines.Preview do
   pipeline another calls: the preview then runs it as a Call runs it
   (`as_call/3`), so the values are bound as a call binds them (a failure
   is the Call's `input_error`), its result is the response, and the
-  steps listed are its own.
+  steps listed are its own; `request` (any of `:method`, `:url`,
+  `:headers`, `:body`) what is typed over the recorded request: the match
+  and the steps run on it, what it leaves out stays as recorded, and the
+  response side stays the recorded response, as nothing is sent.
   `:called_drafts` (pipeline id => pipeline, in the form this function
   takes) are the pipelines this one calls, at any depth, as their editors
   hold them, saved or not: a call to one of them, by id or by name, runs
@@ -282,6 +285,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
     tenant_id = Map.get(pipeline, :tenant_id) || Map.get(exchange, :tenant_id)
     inputs = Keyword.get(opts, :inputs) || %{}
     call = Map.get(inputs, :call)
+    exchange = with_given_request(exchange, Map.get(inputs, :request))
 
     prepared =
       pipeline
@@ -894,6 +898,44 @@ defmodule AlterneraProxy.Pipelines.Preview do
   # The request the run starts from, with the run's own token, as a door
   # mints one per exchange: a step played for real, and "call upstream
   # now", resolve what the steps stamped with it.
+  # The request typed over the recorded one (`:inputs`' `request`). The head
+  # goes where the client's own head is kept (`Proxy.OriginalRequest`), which
+  # everything here reads first; a given body stands in for the stored one
+  # (`stored_body/2`), its head saying its length as a client's would.
+  defp with_given_request(exchange, %{} = given) when map_size(given) > 0 do
+    recorded = recorded_head(exchange)
+    head = Map.merge(recorded, Map.take(given, [:method, :url, :headers]))
+
+    exchange
+    |> Map.put(:original_request, with_given_length(head, given))
+    |> with_given_body(given)
+  end
+
+  defp with_given_request(exchange, _none), do: exchange
+
+  defp with_given_length(head, %{body: body}) do
+    length = Integer.to_string(byte_size(body))
+
+    headers =
+      Map.new(head.headers || %{}, fn {name, value} ->
+        if String.downcase(to_string(name)) == "content-length",
+          do: {name, length},
+          else: {name, value}
+      end)
+
+    %{head | headers: headers}
+  end
+
+  defp with_given_length(head, _no_body), do: head
+
+  defp with_given_body(exchange, %{body: body}) do
+    exchange
+    |> Map.put(:given_request_body, body)
+    |> Map.put(:request_body_size, byte_size(body))
+  end
+
+  defp with_given_body(exchange, _no_body), do: exchange
+
   defp preview_request(exchange, tenant_id, request_body, inputs) do
     exchange
     |> request_from_exchange(tenant_id, request_body)
@@ -1391,14 +1433,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
   # pipelines' own effect; otherwise the recorded head, which then is the
   # original.
   defp request_from_exchange(exchange, tenant_id, body) do
-    head =
-      OriginalRequest.of_exchange(exchange) ||
-        %{
-          method: Map.get(exchange, :method),
-          url: Map.get(exchange, :url),
-          headers: Map.get(exchange, :request_headers)
-        }
-
+    head = recorded_head(exchange)
     url = head.url || ""
     uri = URI.parse(url)
     query_string = uri.query || ""
@@ -1419,6 +1454,15 @@ defmodule AlterneraProxy.Pipelines.Preview do
       body: body_or_empty(body),
       has_body: (Map.get(exchange, :request_body_size) || 0) > 0 or body_or_empty(body) != ""
     }
+  end
+
+  defp recorded_head(exchange) do
+    OriginalRequest.of_exchange(exchange) ||
+      %{
+        method: Map.get(exchange, :method),
+        url: Map.get(exchange, :url),
+        headers: Map.get(exchange, :request_headers)
+      }
   end
 
   defp decode_query(""), do: %{}
@@ -2603,6 +2647,8 @@ defmodule AlterneraProxy.Pipelines.Preview do
   # body recorded only in part, stored still content-encoded, or whose file
   # cannot be read (or lies outside the tenant's storage) is reported
   # rather than previewed as if it were the whole body.
+  defp stored_body(%{given_request_body: body}, :request), do: {:ok, body}
+
   defp stored_body(exchange, side) do
     case RecordedBody.read(exchange, side) do
       {:ok, body} -> {:ok, body}

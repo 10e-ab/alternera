@@ -29,9 +29,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
       end (`PreviewPanel.panel/1`'s), the dry run again.
     * `preview_inputs_change` (`inputs[…]`), `preview_inputs_reset`,
       `preview_context_add`, `preview_context_remove` (`index`): the
-      Request end's Inputs (`PreviewPanel.inputs/1`); `preview_sampling`
-      (`sampling[…]`) and `preview_full_body`: the Response end's sampling
-      (`FlowInputs`). Each runs the dry run again.
+      Request end's Inputs (`PreviewPanel.inputs/1`);
+      `preview_request_change` (`request[…]`), `preview_request_header_add`,
+      `preview_request_header_remove` (`index`): the Request end's request
+      (`FlowRequest`); `preview_sampling` (`sampling[…]`) and
+      `preview_full_body`: the Response end's sampling (`FlowInputs`). Each
+      runs the dry run again.
+    * `preview_open_inputs`: the bar's Inputs button, the Request end
+      selected whatever was, as a click on it does.
     * `flow_test_pick` (`id`) and `flow_tests_run`: the
       Tests mode (`FlowTests`); the host starts the run.
     * `flow_execution_pick` and `flow_execution_connect` (`exchange`),
@@ -84,7 +89,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
              add_node_condition flow_container flow_set_part flow_set_cache
              run_step use_recorded_call forget_step_output
              preview_inputs_change preview_inputs_reset preview_context_add
-             preview_context_remove preview_sampling preview_full_body
+             preview_context_remove preview_request_change preview_request_header_add
+             preview_request_header_remove preview_open_inputs preview_sampling preview_full_body
              flow_test_accept flow_test_delete flow_test_history flow_test_staleness
              flow_tests_run_saved flow_tests_save_preview flow_tests_dismiss
              flow_tests_schedule flow_tests_schedule_change flow_tests_schedule_save
@@ -378,8 +384,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
       when event in ~w(run_step use_recorded_call forget_step_output),
       do: odd(event, params, state)
 
-  def handle("preview_inputs_change", %{"inputs" => %{} = params}, state, _user),
-    do: state |> FlowInputs.change(params) |> FlowState.dry_run_again()
+  def handle("preview_inputs_change", %{"inputs" => %{} = params}, state, user),
+    do:
+      state
+      |> FlowInputs.change(params)
+      |> FlowInputs.settle(FlowState.preview_pipeline(state), user)
+      |> FlowState.dry_run_again()
 
   def handle("preview_inputs_reset", _params, state, _user),
     do: state |> FlowInputs.reset() |> FlowState.dry_run_again()
@@ -392,10 +402,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
 
   def handle("preview_context_remove", %{"index" => index} = params, state, user) do
     case FlowInputs.remove_context(state, index, FlowState.preview_pipeline(state), user) do
-      {:ok, state} -> FlowState.dry_run_again(state)
-      :error -> odd("preview_context_remove", params, state)
+      {:ok, state} ->
+        state
+        |> FlowInputs.settle(FlowState.preview_pipeline(state), user)
+        |> FlowState.dry_run_again()
+
+      :error ->
+        odd("preview_context_remove", params, state)
     end
   end
+
+  def handle("preview_request_change", %{"request" => %{} = params}, state, _user),
+    do: state |> FlowInputs.change_request(params) |> FlowState.dry_run_again()
+
+  def handle("preview_request_header_add", _params, state, _user),
+    do: state |> FlowInputs.add_request_header() |> FlowState.dry_run_again()
+
+  def handle("preview_request_header_remove", %{"index" => index} = params, state, _user) do
+    case FlowInputs.remove_request_header(state, index) do
+      {:ok, state} -> FlowState.dry_run_again(state)
+      :error -> odd("preview_request_header_remove", params, state)
+    end
+  end
+
+  def handle("preview_open_inputs", _params, state, user),
+    do: FlowState.select(state, "request", user)
 
   def handle("preview_sampling", %{"sampling" => %{} = params}, state, _user),
     do: state |> FlowInputs.set_sampling(params) |> FlowState.dry_run_again()
@@ -404,7 +435,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
     do: state |> FlowInputs.full_body() |> FlowState.dry_run_again()
 
   def handle(event, params, state, _user)
-      when event in ~w(preview_inputs_change preview_context_remove preview_sampling),
+      when event in ~w(preview_inputs_change preview_context_remove preview_request_change
+                       preview_request_header_remove preview_sampling),
       do: odd(event, params, state)
 
   # A branch's, catch's or cache list's condition picker

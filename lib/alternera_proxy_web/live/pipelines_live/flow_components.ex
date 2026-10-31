@@ -43,6 +43,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   alias AlterneraProxyWeb.PipelinesLive.FlowMatchPanel
   alias AlterneraProxyWeb.PipelinesLive.FlowParallel
   alias AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel
+  alias AlterneraProxyWeb.PipelinesLive.FlowRequest
+  alias AlterneraProxyWeb.PipelinesLive.FlowRequestForm
   alias AlterneraProxyWeb.PipelinesLive.FlowRuns
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowStepChanges
@@ -225,6 +227,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           test_facts: FlowTestFacts.build(assigns.state),
           test_method: FlowTestFacts.method(assigns.state),
           canvas: selected_result(assigns.state),
+          preview_edited?: preview_edited?(assigns.state),
+          preview_method: preview_method(assigns.state),
           target: assigns.target,
           test_result: FlowTests.shown_run(assigns.state),
           adding:
@@ -495,6 +499,29 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           current_user={@current_user}
           target={@target || "##{@id}"}
         />
+        <%!-- The way to what the dry run takes, wherever the selection is. --%>
+        <.alternera_button
+          :if={
+            @state.details_tab not in [:tests, :history] and
+              @state.preview not in [nil, :none]
+          }
+          id={"#{@id}-inputs-button"}
+          variant="outline"
+          size="xs"
+          phx-click="preview_open_inputs"
+          phx-target={@target || "##{@id}"}
+        >
+          Inputs
+          <.alternera_badge
+            :if={FlowInputs.edited?(@state.preview)}
+            id={"#{@id}-inputs-edited"}
+            color="amber"
+            variant="small"
+            class="ml-1"
+          >
+            edited
+          </.alternera_badge>
+        </.alternera_button>
         <span class="flex-1"></span>
         <%!-- A private pipeline is never wrapped: nothing to say. --%>
         <%= if @state.wrappers == [] and not FlowState.private?(@state) do %>
@@ -973,6 +1000,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     </span>
     """
   end
+
+  # The preview runs on something typed in (`FlowInputs`): said on the
+  # Request end, which in Tests and History is not the preview's.
+  defp preview_edited?(%{details_tab: tab}) when tab in [:tests, :history], do: false
+  defp preview_edited?(state), do: FlowInputs.edited?(state.preview)
+
+  defp preview_method(%{details_tab: tab}) when tab in [:tests, :history], do: nil
+  defp preview_method(state), do: FlowRequest.method(state.preview)
 
   # The ends' names: a request and its response, or for a private
   # pipeline a call into it and what it returns.
@@ -2102,7 +2137,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           (@side == "request" and not @ctx.private? and is_nil(@ctx.test_method) and @ctx.timings) &&
             @ctx.timings.method
         }
-        method={@ctx.timings.method}
+        method={@ctx.preview_method || @ctx.timings.method}
       />
       <HttpExchangeComponents.status_badge
         :if={(@side == "response" and @ctx.timings) && @ctx.timings.status}
@@ -2111,6 +2146,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       />
       <%!-- Tests: the test's method, in place of the previewed exchange's,
            and how its run ended. --%>
+      <.alternera_badge
+        :if={@side == "request" and @ctx.preview_edited?}
+        id={"#{@ctx.id}-request-edited"}
+        color="amber"
+        variant="small"
+      >
+        edited
+      </.alternera_badge>
       <span :if={@side == "request" and @ctx.test_method} id={"#{@ctx.id}-test-method"}>
         <HttpExchangeComponents.method_badge method={@ctx.test_method} />
       </span>
@@ -2210,6 +2253,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <%= case @flow.preview do %>
           <% %{} = preview -> %>
             <.preview_exchange_line id={@id} preview={preview} />
+            <FlowRequestForm.section
+              :if={@flow.selected.side == :request and is_map(Map.get(preview, :request_base))}
+              id={@id}
+              preview={preview}
+              target={@target || "##{@id}"}
+            />
             <.flow_inputs
               :if={@flow.selected.side == :request and Map.has_key?(preview, :setup)}
               id={@id}
