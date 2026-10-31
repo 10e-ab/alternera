@@ -754,7 +754,7 @@ defmodule AlterneraProxy.Editing.Session do
   defp from_draft(state, draft) do
     %{
       state
-      | document: draft.document,
+      | document: draft_document(state, draft),
         rev: draft.rev,
         dirty: draft.dirty,
         base_updated_at: draft.base_updated_at,
@@ -768,6 +768,14 @@ defmodule AlterneraProxy.Editing.Session do
             %{by: draft.diverged_by, at: draft.diverged_at, version_id: nil}
     }
   end
+
+  # A draft outlives releases: one started before a field existed has no key
+  # for it, and a nil there is a value the save refuses. Such a field takes the
+  # stored document's value, which is no change to the draft.
+  defp draft_document(%{stored: nil}, draft), do: draft.document
+
+  defp draft_document(state, draft),
+    do: state.stored |> document_of(state).from_stored() |> Map.merge(draft.document)
 
   # A draft found at load whose stored document moved while no session ran.
   defp check_base(state, nil), do: state
