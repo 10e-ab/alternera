@@ -597,6 +597,12 @@ The side panels' widths are the hook's too: dragging a
 the test editor's `data-flow-widths` wrapper that also holds its form,
 which the panels' CSS reads, kept out of patches and stored per browser
 (`pipeline-flow-panel-widths`). The server never sees them.
+The hook keeps the diagram in view with a `ResizeObserver` on the viewport
+and the world, which covers a side panel, a Workbench split and a world
+that grows as nodes measure. On a size change it pans a selected node into
+view, keeping the zoom, and otherwise fits again unless the user has moved
+the view; picking a step pans the same way, so a click never rescales the
+diagram under the pointer.
 The linked exchange is the draft's (`FlowState.linked_exchange_id/1`,
 which the Preview's options read too): `FlowEditing.link_exchange/3`
 checks a pasted id is an exchange of the tenant the user may read and
