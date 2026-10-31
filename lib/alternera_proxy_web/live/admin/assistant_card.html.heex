@@ -1,7 +1,7 @@
 <div
   id="system-assistant-card"
   data-palette-section="Assistant"
-  class="alternera-card overflow-hidden"
+  class="alternera-card overflow-clip"
 >
   <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
     <div class="flex items-center justify-between gap-4">
@@ -377,9 +377,15 @@
         </div>
       </div>
 
-      <%!-- Where the other settings forms put them: bottom right, Cancel
-           first (alternera_inline_form's actions). --%>
-      <div class="flex justify-end space-x-3" data-palette-section="Actions">
+      <%!-- The form runs for several screens, so this is the page's bottom bar,
+           as in Pipelines (`overflow-clip` on the card lets it stick). The
+           buttons sit where the other settings forms put them: bottom right,
+           Cancel first (alternera_inline_form's actions). --%>
+      <div
+        id="system-assistant-actions"
+        class="alternera-card sticky bottom-0 z-10 flex justify-end space-x-3 px-3 py-2"
+        data-palette-section="Actions"
+      >
         <.alternera_button
           :if={@collapsible?}
           type="button"
