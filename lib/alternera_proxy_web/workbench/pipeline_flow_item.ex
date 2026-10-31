@@ -402,6 +402,20 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     """
   end
 
+  @impl AlterneraProxyWeb.Workbench.Item
+  # Called like `actions/1`.
+  def title_center(assigns) do
+    ~H"""
+    <FlowComponents.frame_presence
+      id={Workbench.item_dom_id(key(@state)) <> "-flow"}
+      state={@state}
+    />
+    """
+  end
+
+  @impl AlterneraProxyWeb.Workbench.Item
+  def title_center?(state), do: FlowComponents.frame_presence?(state)
+
   # ---- Component -----------------------------------------------------------
 
   @impl Phoenix.LiveComponent
@@ -425,6 +439,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
       |> assign(:state, tab.state)
       |> assign(:current_user, assigns.current_user)
       |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))
+      |> assign(:presence_in_frame?, Map.get(assigns, :in_frame?, false))
 
     # A flow switched to another exchange (`reopen/2`) reads its Preview
     # again. A tab shown (again) reads itself again: the pipeline may have
@@ -546,6 +561,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
         dom_prefix={@dom_prefix}
         sync_url="browser"
         url_orientation={Map.get(@state, :url_orientation)}
+        presence_in_frame?={@presence_in_frame?}
       />
     </div>
     """

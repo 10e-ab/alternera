@@ -148,6 +148,11 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
       "content beside the title, such as who else is in the document: one row, " <>
         "cut off rather than wrapped"
 
+  slot :title_center,
+    doc:
+      "content centred on the panel in the title's row, whatever the title's " <>
+        "length; below the title in a narrow panel (`alternera-modal-title-row`)"
+
   slot :body,
     required: true,
     doc: "modal body content; scrolls on its own when taller than the screen"
@@ -263,8 +268,9 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
               <div
                 :if={@has_title or (@close_row && !@float_header)}
                 class={[
-                  "flex shrink-0 items-center gap-4 bg-white dark:bg-gray-800 px-4 pt-4 sm:px-6",
-                  if(@has_title, do: "justify-between", else: "justify-end")
+                  "flex shrink-0 items-center gap-x-4 gap-y-2 bg-white dark:bg-gray-800 px-4 pt-4 sm:px-6",
+                  if(@has_title, do: "justify-between", else: "justify-end"),
+                  @title_center != [] && "alternera-modal-title-row flex-wrap"
                 ]}
               >
                 <%!-- A title of one long word (a URL, the Workbench's exchange
@@ -272,7 +278,10 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
                      button out of the panel. --%>
                 <h2
                   :if={@has_title}
-                  class="min-w-0 [overflow-wrap:anywhere] text-base md:text-lg font-semibold leading-6 text-gray-900 dark:text-gray-100"
+                  class={[
+                    "min-w-0 [overflow-wrap:anywhere] text-base md:text-lg font-semibold leading-6 text-gray-900 dark:text-gray-100",
+                    @title_center != [] && "alternera-modal-title-side"
+                  ]}
                   id={"#{@id}-title"}
                 >
                   {@title}
@@ -284,7 +293,20 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
                 >
                   {render_slot(@title_extra)}
                 </div>
-                <div class="ml-auto flex shrink-0 items-center gap-1">
+                <div
+                  :if={@title_center != []}
+                  id={"#{@id}-title-center"}
+                  class="alternera-modal-title-center flex justify-center"
+                >
+                  {render_slot(@title_center)}
+                </div>
+                <div class={[
+                  "ml-auto flex items-center gap-1",
+                  if(@title_center != [],
+                    do: "alternera-modal-title-side justify-end",
+                    else: "shrink-0"
+                  )
+                ]}>
                   <.modal_assistant_toggle id={@id} />
                   <button
                     :if={@close_row}

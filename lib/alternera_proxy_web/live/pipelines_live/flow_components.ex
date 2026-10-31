@@ -114,6 +114,36 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   defp revision_string(_none), do: nil
 
+  @doc "Whether anyone but the user is in the flow's draft, for `frame_presence/1`."
+  @spec frame_presence?(map()) :: boolean()
+  def frame_presence?(state) do
+    case frame_collab(state, nil) do
+      nil -> false
+      collab -> Enum.any?(collab.clients, &(&1.id != collab.me))
+    end
+  end
+
+  attr :id, :string, required: true, doc: "the flow's id"
+  attr :state, :map, required: true
+
+  @doc "Who is in the draft, for the Workbench's title row."
+  def frame_presence(assigns) do
+    assigns = assign(assigns, :collab, frame_collab(assigns.state, assigns.id))
+
+    ~H"""
+    <EditingPresence.header
+      id_prefix={"#{@id}-editing"}
+      clients={@collab.clients}
+      me={@collab.me}
+      noun="pipeline"
+    />
+    """
+  end
+
+  defp frame_collab(state, id) do
+    if not FlowParallel.parallel?(state), do: FlowState.collab(state, nil, "#{id}-editing")
+  end
+
   attr :id, :string, required: true, doc: "the DOM id of the hook element, and every id's prefix"
   attr :state, :map, required: true
   attr :target, :any, default: nil
@@ -141,6 +171,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   attr :url_orientation, :string,
     default: nil,
     doc: "`horizontal` or `vertical` when the URL named it, over the browser's remembered one"
+
+  attr :presence_in_frame?, :boolean,
+    default: false,
+    doc: "the frame draws `frame_presence/1` in its title row (the Workbench, unsplit)"
 
   def flow_view(assigns) do
     assigns =
@@ -224,13 +258,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <%!-- What the step details and the diagram show: the steps as set,
              or what they did on the preview exchange (`FlowState.preview`,
              chosen as the editor chooses it, in the row below). --%>
-        <EditingPresence.header
+        <%!-- In the Workbench's title row (`frame_presence/1`), it is here
+             for fullscreen only, which shows this element and nothing around
+             it. --%>
+        <div
           :if={@ctx.collab}
-          id_prefix={"#{@id}-editing"}
-          clients={@ctx.collab.clients}
-          me={@ctx.collab.me}
-          noun="pipeline"
-        />
+          class={["min-w-0", @presence_in_frame? && "alternera-flow-fullscreen-only"]}
+        >
+          <EditingPresence.header
+            id_prefix={"#{@id}#{if(@presence_in_frame?, do: "-fullscreen")}-editing"}
+            clients={@ctx.collab.clients}
+            me={@ctx.collab.me}
+            noun="pipeline"
+          />
+        </div>
         <div id={"#{@id}-mode"} class="alternera-segmented" role="radiogroup" aria-label="Show">
           <button
             type="button"

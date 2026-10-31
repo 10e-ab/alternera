@@ -73,6 +73,26 @@ defmodule AlterneraProxyWeb.EditingCuesInLayoutsTest do
   end
 
   describe "the canvas" do
+    test "a Workbench tab shows who is in the draft in the frame's title row", ctx do
+      set_feature_flag(:workbench_enabled, true)
+      {:ok, view, _html} = live_isolated(ctx.conn, AlterneraProxyWeb.WorkbenchLive, session: %{})
+
+      render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
+      render_hook(view, "open", %{"item" => "pipeline-flow:#{ctx.pipeline.id}"})
+
+      refute has_element?(view, "#workbench-modal-title-center")
+
+      agent_joins(ctx.key, ctx.ada)
+
+      assert eventually(fn ->
+               has_element?(view, "#workbench-modal-title-center [data-editing-client]")
+             end)
+
+      # The tabs stay in the toolbar; fullscreen hides the frame.
+      assert has_element?(view, ".alternera-flow-header [id$='-flow-mode-tests']")
+      assert has_element?(view, ".alternera-flow-fullscreen-only [data-editing-client]")
+    end
+
     test "shows who is in the draft and on which step, and what they changed until seen", ctx do
       {:ok, view, _html} = live(ctx.conn, ~p"/pipelines/#{ctx.pipeline}/flow")
       assert render(view)

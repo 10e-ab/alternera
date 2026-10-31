@@ -305,6 +305,11 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
             </button>
           </nav>
         </:tab_bar>
+        <:title_center :if={
+          title_center?(@selected, @split?) and @selected.type.title_center?(@selected.state)
+        }>
+          {@selected.type.title_center(%{state: @selected.state})}
+        </:title_center>
         <:body>
           <%= if @split? do %>
             <.layout_node
@@ -322,6 +327,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
               id={"workbench-item:" <> @selected.key}
               tab={@selected}
               pane={0}
+              in_frame?={title_center?(@selected, false)}
               current_user={@current_user}
               timezone={@timezone}
               return_to={@page_url}
@@ -975,6 +981,9 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
     do: if(implements?(module, :heading, 1), do: module.heading(state), else: title)
 
   # An item with a heading of its own (an editor): no frame title above it.
+  defp title_center?(_tab, true = _split?), do: false
+  defp title_center?(%{type: module}, _split?), do: implements?(module, :title_center, 1)
+
   defp own_heading?(%{type: module}),
     do: implements?(module, :own_heading?, 0) and module.own_heading?()
 

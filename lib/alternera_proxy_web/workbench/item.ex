@@ -88,6 +88,8 @@ defmodule AlterneraProxyWeb.Workbench.Item do
                       pins_frame?: 0,
                       own_heading?: 0,
                       heading: 1,
+                      title_center: 1,
+                      title_center?: 1,
                       editing_key: 1
 
   @typedoc """
@@ -159,6 +161,17 @@ defmodule AlterneraProxyWeb.Workbench.Item do
   heading row that repeats the tab's label above the item's.
   """
   @callback own_heading?() :: boolean()
+
+  @doc """
+  What the frame's title row shows in its centre, called as `actions/1` is,
+  while `title_center?/1` says there is something to show. Unsplit only;
+  split in panes the frame has no title, and the component is not told
+  `in_frame?: true`, so it draws this itself.
+  """
+  @callback title_center(assigns :: map()) :: Phoenix.LiveView.Rendered.t()
+
+  @doc "Whether `title_center/1` has anything to show."
+  @callback title_center?(state :: term()) :: boolean()
 
   @doc "The key of the editing session the tab's editor joins (`Editing.Sessions.key/3`)."
   @callback editing_key(tab :: map()) :: term()

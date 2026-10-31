@@ -468,6 +468,38 @@
   .alternera-flow:fullscreen {
     @apply flex flex-col rounded-none;
   }
+  /* A modal title row with something in its centre (`title_center`): on the
+   * panel's centre, whatever the title's length, which takes equal sides.
+   * The panel's width decides, not the screen's: the docked Assistant
+   * narrows it. */
+  .alternera-modal-title-row {
+    container-type: inline-size;
+  }
+  .alternera-modal-title-side {
+    flex: 1 1 auto;
+  }
+  .alternera-modal-title-center {
+    order: 1;
+    width: 100%;
+  }
+  @container (min-width: 60rem) {
+    .alternera-modal-title-row > .alternera-modal-title-side {
+      flex: 1 1 0%;
+    }
+    .alternera-modal-title-row > .alternera-modal-title-center {
+      order: 0;
+      flex-shrink: 0;
+      width: auto;
+    }
+  }
+  /* Who is in the draft, which a Workbench frame shows in its title row:
+   * fullscreen hides the frame (`frame_presence/1`). */
+  .alternera-flow-fullscreen-only {
+    display: none;
+  }
+  .alternera-flow:fullscreen .alternera-flow-fullscreen-only {
+    display: flex;
+  }
   .alternera-flow:fullscreen .alternera-flow-body {
     @apply min-h-0 flex-1;
   }
