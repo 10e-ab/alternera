@@ -413,7 +413,7 @@ An Implementation of the pipeline's own steps is a plain service: its
 steps make the response and nothing is forwarded, not even on a site
 with an upstream, and no inner pipeline runs. The response is what its
 steps write to **Response body**, **Response status** and **Response
-headers**. A [Script](#the-script-plugin) writes what it returns there
+headers**. A [Script](plugin-script.md) writes what it returns there
 by default (with its content type); one whose To list is empty
 (`"targets": []`) writes nothing and keeps its outputs for the steps
 after it. A [Request](#as-the-response) or a
@@ -629,12 +629,12 @@ format, with `Content-Language: en`:
 ```
 
 - `code` is the error's [type](#when-a-step-fails), or a Fail step's own
-  (a script's [`fail(...)`](#failing-on-purpose)'s).
+  (a script's [`fail(...)`](plugin-script.md#failing-on-purpose)'s).
 - `target`, only when a [Fail](#the-fail-plugin) step's **Error target**
   resolved to text, is what in the request the error is about (`q`). It
   never names a pipeline, a step or a URL.
 - `message` is a [Fail](#the-fail-plugin) step's message, or a script's
-  [`fail(...)`](#failing-on-purpose)'s, which you wrote for the client, at
+  [`fail(...)`](plugin-script.md#failing-on-purpose)'s, which you wrote for the client, at
   every level. For any other error it is a fixed
   sentence per type that names nothing internal, unless the tenant's
   detail level is raised (below).
@@ -877,7 +877,7 @@ caused by a spent budget can still be answered.
 ## Sources, targets and variables
 
 A [Transform](#from-and-to) step reads a value from a **source** and
-writes the result to a **target**; a [Script](#the-script-plugin) step
+writes the result to a **target**; a [Script](plugin-script.md) step
 reads the whole exchange and writes one target; a
 [Request](#the-request-plugin) step writes a list of them, one per thing
 its call returned. Through the API or an import, a Transform or Script
@@ -1005,9 +1005,9 @@ A later step reads one as a From, **Step output** in the picker
 text is written as JSON, a missing one as nothing, and each value in a
 Request's URL is percent-encoded), in a **Step output** condition of a
 choice or a catch, and in a script as
-[`steps`](#what-a-script-reads). A [Request](#the-request-plugin) step
+[`steps`](plugin-script.md#what-a-script-reads). A [Request](#the-request-plugin) step
 with no row in its To list only keeps its outputs, so the step after it
-can read the body it got, and so does a [Script](#what-a-script-writes)
+can read the body it got, and so does a [Script](plugin-script.md#what-a-script-writes)
 whose To list is empty (`"targets": []`): it writes nothing, and the
 steps after it read what it returned as `steps.<id>.body` and what it
 set as `steps.<id>.outputs.<name>`.
@@ -1337,7 +1337,7 @@ The steps read a value three ways:
   `${path}` alone stays the whole request path;
 - the source **Path parameter** (`{"in": "path", "name": "id"}`), read
   only;
-- `req.path_params.id` in a [script](#what-a-script-reads).
+- `req.path_params.id` in a [script](plugin-script.md#what-a-script-reads).
 
 A value written into a [Request URL](#the-request-plugin) is encoded
 again, `/` included, since it was one segment: `x/y` goes out as `x%2Fy`.
@@ -1621,7 +1621,7 @@ body kept until the response.
 A Transform step whose actions change the body's format (a **Replace**
 that puts JSON in place of XML) names the new `Content-Type` in
 **Content type**, stored as `content_type`: one header value, checked as
-the [Script's second return value](#the-script-plugin) is and written
+the [Script's second return value](plugin-script.md) is and written
 into the head the same way, where the header stood, or added when the
 message had none. Left empty, the header stays as it was. It goes with a
 write of the step's own body, whole or at a path in it; a step pointed
@@ -1666,7 +1666,7 @@ when you save it.
 
 A Transform step on its own body whose actions are all **Replace**,
 **Append** and **Prepend** works on the body as it passes, and so does a
-[Script with `each`](#a-script-per-record). When every
+[Script with `each`](plugin-script.md#a-script-per-record). When every
 body step of a side does so, the proxy does not hold that body: the
 upstream or the client gets it as it arrives, with the values added
 before and after it (or in its place, for Replace), and with its length
@@ -1880,849 +1880,6 @@ a pipeline rewrote has an **After pipelines** / **Before pipelines**
 switch above that body, and the pipeline's execution shows the two side
 by side. Both
 are masked like any recorded body.
-
-## The Script plugin
-
-A **Script** step runs a script in Lua that reads the exchange and
-writes one place of it. It is for what Transform's actions cannot
-express: renaming and projecting fields, conditions, computed values,
-filtering, reshaping by data, values built from several headers, and
-edits to a body that is not JSON at all (XML, text, a form, CSV).
-
-```json
-{"plugin": "script", "settings": {"language": "lua",
-  "source": "return string.upper(res.body)"}}
-```
-
-`language` is `lua`, the only language today. The source is a Lua 5.3
-chunk of at most 64 KiB; it is compiled when you save it, and a syntax
-error refuses the step with its line (`line 3: syntax error before:
-'='`). The editor checks the source while you type and shows the same
-message under it.
-
-A Script step has a **mode**, chosen at the top of its configuration:
-
-- **Full body**: the whole body is read first, up to the tenant's limit,
-  and the script runs once on `res.body` (`req.body` on the request).
-- **Stream**: the body is never held whole. The script defines
-  `each(item)`, called for every element of a JSON array as it arrives
-  ([a script per record](#a-script-per-record)), and may define `head`
-  and `tail` for the keys around it.
-
-A note under the choice says which of the two holds the body, and the
-step's header says **streams** or **holds the body**. A script that
-reads and writes no body (it reads only headers or variables and writes
-only variables, headers or the status) runs on the head, before the body
-arrives, and holds nothing in either mode: its header says **runs on the
-head** instead. A Stream script
-never has its whole body and writes only the body it streams: one that
-reads `res.body` (`req.body` on the request), or uses `res` in a way the
-proxy cannot follow, is refused with a message saying so, and its **To**
-list is grayed out on the step's own body. A Stream step can still hold
-the body when another step on the same side needs it whole; the header
-then says so, with that reason. The source must fit the mode: a
-Stream script without `each`, or a Full body one with it, is refused
-with a message saying so. Switching the mode keeps a source that fits
-the new one; otherwise the source is replaced by a generated one for the
-mode (from the exchange, as **Generate from** with **step input** does),
-and the switch asks first when the script is your own. **Generate from**
-writes for the mode that is chosen. A new step starts in Full body; switch to Stream to stream it. In settings the mode is
-`"mode": "stream"` or `"full_body"`; a step saved without one is Stream
-when its source defines `each`, Full body otherwise.
-
-A short summary of what a script reads and returns sits under **Help**
-above the controls, closed until you open it; your browser remembers
-whether you left it open. The source is edited in a code editor with
-line numbers and Lua colouring; the line a syntax error names is marked
-in it. **Ctrl-Space** lists completions: `req`, `res`, `vars` and the
-helpers below, the members of `req`, `res`, `json`, `xml`, `time`,
-`random`, `string`, `table`, `math` and `utf8` after their dot, a few snippets (`pairs` and
-`ipairs` loops, `if`, `function`), and, when the pipeline has an
-exchange to [preview](#previewing-against-the-recorded-exchange)
-against, the field names of that exchange's JSON body on the step's side
-after `input.` (key names only, as recorded, before any step). On a
-`stream { … }` line and in `json.encode(v, { … })` it lists the keys not
-yet written, then their values: `none`, `objects`, `arrays` and `all`
-inside `omit_nulls = "`, `true` and `false` after `omit_empty = `, and
-inside `from = "` the paths of the arrays in that JSON body (`$.rows`).
-The list also opens by itself after such a dot, and at those keys and
-values. Resting the pointer on a helper, a member such as `json.encode`, a
-Stream hook (`each`, `head`, `tail`) or an option key shows its signature
-and what it does. **Enter** or **Tab** takes the
-highlighted completion. Otherwise **Tab** indents; to move the focus out
-of the editor with the keyboard, press **Esc** and then **Tab**.
-
-### What a script reads
-
-The step's **Direction** says when it runs, as for a Transform step: on
-the **Request**, where it reads the request and the variables, or on the
-**Response**, where it reads the response too. A script gets these
-globals:
-
-| Global | What it holds |
-|--------|---------------|
-| `req` | The request: `req.headers` (values by name, names in lower case; a header sent twice as its values joined with `, `), `req.query` (parameters by name, joined the same way), `req.body` and `req.content_type`; and what a template reads of it: `req.path` (`${path}`, without the query), `req.method` (`${method}`), `req.request_id` (`${request_id}`), `req.timestamp` (`${timestamp}`, Unix seconds, a number), `req.client_ip` (`${client_ip}`), `req.path_params` (the values of the pipeline's [path template](#path-templates) by name, `${path.<name>}`; an empty table without one) and `req.allowed_methods` (a list, `${allowed_methods}`: see [Answering 405](#answering-405-when-the-path-takes-another-method)). On a response step, the request as it was forwarded |
-| `res` | On a response step, the response: `res.headers`, `res.body` and `res.content_type`. `nil` on a request step |
-| `vars` | This pipeline's [variables](#sources-targets-and-variables), by name |
-| `context` | The [context](#context) the pipelines around this one (and this one) wrote, by name; a copy |
-| `steps` | The [outputs](#step-outputs) of the earlier steps of the pipeline, read only: `steps["item"].body` (a table when the body is JSON), `.status`, `.headers["etag"]`, `.outputs.ids`; `steps.ghost` is `nil` for a step that did not run, and writing to `steps` stops the script |
-| `tenant.var("NAME")`, `tenant.secret("NAME")` | The tenant's [variables](#tenant-variables-and-secrets): a plain one's value, and a secret one's reference text `{{secret.NAME}}`, which the proxy resolves where it sends a request; a name it does not define, or one of the other kind, stops the script and fails the step with `unresolved_variable` |
-
-A body is a Lua string: its bytes as they are, whatever the content type
-(Lua strings hold any bytes). It is the one the proxy holds for body
-steps: decompressed when it came compressed, and within the tenant's
-`body_inspect_max_bytes`. The proxy never decodes it for the script; a
-script that works on JSON decodes it itself. `content_type` is the
-`Content-Type` header, such as `text/csv; charset=utf-8`, or `nil`
-without one; after an earlier body step that set one, that one.
-Changing any of these tables changes nothing: what the script returns is
-what is written.
-
-`req.path` and the other request facts are the values the same
-templates give at the same step, read from the same request: `req.path`
-is the path after an earlier Rewrite of it in the exchange, not the path
-the client sent, as `${path}` in a later step is. `req.timestamp` is the
-time the script starts. Reading them holds no body, in a Stream script
-too, and a script that only needs the path no longer has to stamp it
-into a header with a Rewrite first.
-
-Which bodies a step holds is worked out from its text when it is saved,
-not by running it. A step holds its section's body when its text
-names `req.body` (on the request) or `res.body` (on the response), or
-when it writes that body; otherwise it runs before the body is read and
-holds none, so a request script that sets a header from `req.headers`
-does not hold or delay the request. A response script that names
-`req.body` has the request body kept until the response. When the text
-uses `req` or `res` in a way that cannot be followed (`local r = req`,
-`req[name]`) the step holds every body its section allows. A `local`,
-a function parameter or a loop variable you name `req` or `res` is your
-own variable, not the exchange's: `local res = err.response` and then
-`res.body` in an On error script reads the failed call's response and
-holds no body. Under the
-code, **Reads** says what the step reads: `req.headers, res.body`, or
-"anything" for one that cannot be followed. The step outputs it names
-(`steps.langs.body`, `steps["langs"].status`) are read the same way, so
-only those are kept; `steps[name]` with a computed name keeps every
-step's outputs, and holds no body. `req.body` is `nil` when the
-body is not held.
-
-### What a script writes
-
-**To** is where the result goes: the side's whole body unless you pick
-another [location](#sources-targets-and-variables), stored as `target`;
-among the Implementation's
-[own steps](#an-implementation-of-its-own) the response body, so what
-the script returns is the response, with its second value (or
-the type `json.encode` gives) as its `Content-Type`. A step with no
-`target` and no `targets` shows that default as one **Result** row.
-What the chunk returns is written there:
-
-| Returned | Result |
-|----------|--------|
-| a string | written as it is, byte for byte, to a body, a header or a query parameter; to a variable as a JSON string |
-| a table, a number, a boolean | to a variable, as the JSON value; a number to **Response status**; to anything else the step fails (`script must return a string (use json.encode(...) for JSON) or nil; got a table`) |
-| a value and a second string | the value as above; for a body target the second is the message's new `Content-Type`, for any other target it is ignored, so a script written for a body can be pointed at a variable as it is |
-| nothing, or `nil` | the target as it was; the values set in `outputs` are still written and kept |
-
-A script can also hand over named values: it sets them in the global
-table `outputs`, and **To**, a [list](#the-request-plugin) like a
-Request step's, says where each goes:
-
-```
-local order = json.decode(res.body)
-outputs.order_id = order.id
-outputs.priority = order.total > 1000
-return res.body
-```
-
-```json
-"targets": [
-  {"output": "body", "to": {"in": "response_body"}},
-  {"output": "outputs", "key": "order_id", "to": {"in": "vars", "name": "order_id"}},
-  {"output": "outputs", "key": "priority", "to": {"in": "vars", "name": "priority"}}
-]
-```
-
-A **Result** row is where the returned value goes, at most one; an
-**Output** row names one value of `outputs` by its key. The editor
-suggests the names the script sets with `outputs.<name> =`; a name set
-another way (`outputs["order-id"]`) can still be typed. A value is
-converted as a returned value written to a variable is: any JSON value,
-a table becoming an object or an array; a function or another value JSON
-cannot hold fails the step. A name the script did not set writes
-nothing. A list with Output rows and no Result row throws the returned
-value away, so such a step holds no body for it and runs on the head.
-Removing every row leaves an empty list, stored as `"targets": []`,
-and the editor says under **To** that the step writes nothing: it only
-keeps what it returned and set in `outputs` for the steps after it
-([step outputs](#step-outputs), `steps.<id>.body` and
-`steps.<id>.outputs.<name>`). An empty list never means the default
-body; **Add target** on it brings the default **Result** row back.
-On the response side such a step can set the status: an Output row to
-**Response status** (`{"in": "response_status"}`) writes the value as
-the status code, `outputs.status = 503`. A step that holds the body runs
-after the status line is set and cannot. A script that fails writes
-none of its outputs. A
-[record script](#a-script-per-record) (`each`) takes no Output rows.
-
-`return res.body` on a response step sends the body on unchanged. The
-proxy writes a new `Content-Length` for a new body, and compresses it
-again when the body came compressed. Without a second value the
-`Content-Type` header stays what it was, with one exception: a body that
-is exactly what `json.encode` or `xml.encode` returned in the script
-gets `application/json` or `application/xml`, unless the header already
-names that kind (`application/json`, `text/json` or a `+json` type for
-JSON, `application/xml`, `text/xml` or a `+xml` type for XML), which
-then stays as it was, charset included. So an XML body turned into JSON
-with `return json.encode(output)` goes on as `application/json`, and
-the step's outcome says the header came from `json.encode`. A body the
-script builds or edits after the encode keeps the header it had, so a
-script that turns one format into another that way names the new one:
-
-```
-return json.encode(rows), "application/json"
-```
-
-A second value always wins.
-
-The header is replaced where it stands, its name written as it was
-(`Content-Type`, `content-type`), and added when the message had none.
-The value must be one header value: not empty, at most 256 bytes, no
-line break, tab or other control character, no leading or trailing
-space. Anything else fails the step, as does a second value that is not
-a string or `nil`, or a content type returned with a `nil` body
-(`a content type needs a body string`); the message then goes on as it
-was. When several
-body steps set one, the last one wins, and each later step's
-`content_type` is the one set before it. On the request side the head is
-held until the body steps have run on every path, so the upstream always
-gets the new header. The exchange records the head as it was sent, with
-the `Content-Type` before the steps kept as the original, so
-[**Changes on this exchange**](#step-outcomes) shows it as a changed
-header; as with a [Rewrite](#the-rewrite-and-transform-plugins) step
-that sets the header, the recorded body is still the one that came in.
-
-A request header built from two others, with **To** set to a request
-header (the step holds no body):
-
-```
-return req.headers["x-tenant"] .. "/" .. req.headers["x-user-id"]
-```
-
-A plain-text body made upper case:
-
-```
-return string.upper(res.body)
-```
-
-A form field changed in place (`string.gsub` returns the new string and
-a count; the parentheses keep the string only):
-
-```
-return (string.gsub(res.body, "qty=%d+", "qty=5"))
-```
-
-The second column of a CSV body doubled, line by line:
-
-```
-return (string.gsub(res.body, "([^,\n]*),(%d+)", function(name, n)
-  return name .. "," .. string.format("%d", tonumber(n) * 2)
-end))
-```
-
-A CSV body of `name,count` lines turned into JSON, with its new type
-(`tonumber` gives a float here, which JSON would write as `1.0`;
-`math.tointeger` makes it `1`):
-
-```
-local rows = {}
-string.gsub(res.body, "([^,\n]+),(%d+)", function(name, count)
-  rows[#rows + 1] = obj("name", name, "count", math.tointeger(tonumber(count)))
-end)
-return json.encode(rows), "application/json"
-```
-
-### JSON in a script
-
-`json.decode(res.body)` turns a JSON body into Lua values, and
-`json.encode(value)` turns them back into the string to return. A
-weather response reduced to the temperature series, renamed:
-
-```
-local payload = json.decode(res.body)
-local hourly = payload.hourly or {}
-
-return json.encode(obj(
-  "latitude", payload.latitude,
-  "longitude", payload.longitude,
-  "times", hourly.time,
-  "temperatures", hourly["temperature_2m"]
-))
-```
-
-A body that is not JSON makes `json.decode` raise an error, which skips
-the step; test `res.content_type`, or call `json.decode` under `pcall`, when
-a step sees both kinds:
-
-```
-local ok, payload = pcall(json.decode, res.body)
-if not ok then return res.body end
-payload.seen = true
-return json.encode(payload)
-```
-
-| JSON | Lua |
-|------|-----|
-| object | a table with string keys |
-| array | a table with keys 1..n |
-| string, number, `true`, `false` | string, number (64-bit integer or float), boolean |
-| `null` | `json.null`, a value that is not `nil` |
-
-Reading a field that is not there gives `nil`, so `if item.discount then`
-works. `json.null` is a table, and so true in a condition: test for it
-with `item.x == json.null`. An object `json.decode` builds keeps its key
-order through `json.encode`; keys the script adds come after the
-original ones. A table a script builds itself is an array when its keys
-are exactly 1..n and an object otherwise, and an empty one is an object.
-
-`tonumber` returns an integer for integer text (`tonumber("42")` is `42`,
-and `json.encode` writes `42`), as Lua 5.3 does; decimal and exponent
-text stays a float.
-
-Plain Lua table constructors lose key order and drop keys whose value is
-`nil`. That is right for Lua and wrong for an API mapping, so the script
-gets helpers:
-
-| Helper | Purpose |
-|--------|---------|
-| `obj("k1", v1, "k2", v2, ...)` | An object with the keys in this order. A `nil` value becomes JSON null and the key is kept; an `omit_blank(...)` value that was blank leaves the key out |
-| `arr(...)`, `arr()` | An array of the arguments (`nil` is null, a blank `omit_blank(...)` is left out); `arr()` is an empty array |
-| `blank(v)` | `true` for `nil`, `json.null`, and a string that is empty or only whitespace; `false` for anything else, `false` and `0` included |
-| `omit_blank(v)` | `v`, or, when `v` is blank, a value that `obj` and `arr` leave out: `"pushed", omit_blank(build.pushed)` writes `pushed` only when it has a value. An argument list takes no `if`, so this is how a key is left out inline. Anywhere else (a plain table, a return value) an omitted value fails the step, saying so |
-| `map(list, fn)` | An array of `fn(element, index)` for each element of `list`; an element for which `fn` returns `nil` is left out, so `map` also filters |
-| `merge(a, b, ...)` | A new object: `a`'s keys in order, then the keys of the later tables `a` does not have. On a key both have the later value wins, in the place the key first had, and two objects under one key are merged the same way (deep); arrays and other values are replaced. `nil` arguments are skipped, the tables given are left as they were |
-| `fail(type, message, status)` | Ends the script and fails its step with that error, as a [Fail](#the-fail-plugin) step does: see [Failing on purpose](#failing-on-purpose) |
-| `now()`, `now("ms")`, `now("unix")` | The time now: ISO 8601 text in UTC to the second (`"2026-10-23T18:50:03Z"`), or Unix milliseconds or seconds as integers |
-| `time.add(t, seconds)` | `t` moved by `seconds` (negative goes back): ISO 8601 text gives ISO text back, a Unix number a number. `time.add(now(), 3600)` is an hour from now |
-| `uuid()` | A random UUID (version 4) |
-| `random.int(min, max)`, `random.pick(list)`, `random.string(n, alphabet)` | A random integer in `min..max` (both included), a random element of a non-empty array, and `n` random characters (letters and digits unless `alphabet` is given) |
-| `random.seed(v)` | Seeds the random helpers, `uuid()` included, from `v` (text or a number) for the rest of the run: the same `v` gives the same values, so `random.seed(req.path)` is random but stable per path |
-| `json.null` | JSON null |
-| `json.decode(s)`, `json.encode(v)` | A JSON string to Lua values, and Lua values to a JSON string |
-| `json.encode(v, { omit_nulls = "objects", omit_empty = true })` | The same, leaving things out. `omit_nulls` says where a null is dropped: `"none"` (as when left out) keeps every null, `"objects"` drops an object key whose value is null, `"arrays"` a null element of an array, `"all"` both. `omit_empty = true` then also drops an object or array left empty (or empty to begin with), innermost first, so `{"status": "UP", "error": {"type": null}}` with both becomes `{"status": "UP"}`. The value itself always stays, `{}` at worst. A starter writes both options with their defaults, so they are in view |
-
-A mapping that turns each element of the `resultSet1` array into an
-object of three renamed fields, and makes that array the body:
-
-```
-local payload = json.decode(res.body)
-
-return json.encode(map(payload.resultSet1, function(item)
-  return obj(
-    "company_code", item.CompanyCode,
-    "item_number", item.ItemNumber,
-    "list_price", item.ItemListPrice)
-end))
-```
-
-### XML in a script
-
-`xml.decode(res.body)` parses an XML body into an element tree, and
-`xml.encode(tree)` writes one back as the string to return. An element
-is a table of three fields:
-
-| Field | Holds |
-|-------|-------|
-| `name` | The element's name as written, prefix included: `"order"`, `"soap:Envelope"` |
-| `attrs` | The attributes, name to value, in the document's order (like `obj`) |
-| `children` | The child elements and the text between them, in document order; text is a string |
-
-```
-<order id="7"><item sku="a">2</item>
-</order>
-```
-
-decodes to an `order` element whose `attrs` are `id = "7"` and whose
-`children` are the `item` element and the string `"\n"`. Whitespace
-between elements is text like any other, kept so the document comes back
-as it was. Namespaces are not resolved: `xmlns` and `xmlns:x` are
-attributes like the others. `xml.decode` answers the root element; the
-XML declaration is not part of the tree.
-
-| Helper | Purpose |
-|--------|---------|
-| `xml.decode(s)` | An XML string to its root element |
-| `xml.encode(node)`, `xml.encode(node, {declaration = true})` | An element to an XML string; with `declaration`, it starts with `<?xml version="1.0" encoding="UTF-8"?>` and a line break |
-| `xml.element(name, attrs, children)` | A new element; `attrs` is an `obj(...)` or `nil`, `children` a table or `nil` |
-| `xml.find(node, "a/b")` | The first element at that path of child names below `node`, or `nil`; `*` matches any name |
-| `xml.findall(node, "a/*")` | All the elements at that path, as an array |
-| `xml.text(node)` | The element's text, its descendants' included, concatenated |
-| `xml.attr(node, name)` | The attribute's value, or `nil` |
-| `xml.totable(node)`, `xml.totable(node, {arrays = {"item"}})` | The element as a table for `json.encode` (below) |
-
-The elements `xml.find` and `xml.findall` return are part of the tree:
-change one and `xml.encode` writes the change. An order's `id` changed,
-its total replaced, and an element added:
-
-```
-local input = xml.decode(res.body)
-input.attrs.id = "8"
-local total = xml.find(input, "total")
-total.children = { "6" }
-table.insert(input.children, xml.element("note", obj("lang", "en"), { "thanks" }))
-return xml.encode(input)
-```
-
-An attribute set to `nil` or `json.null` is left out, and numbers are
-written as text. In `children`, a `nil` or an empty string is left out,
-and an array, such as the one `map` returns, is spliced in where it
-stands, so `{ title, map(rows, fn) }` writes the title and then each row. A plain table works as an element too
-(`{ name = "a", children = { "x" } }`), but its attributes come out in
-Lua's order; use `obj` to choose it.
-
-`xml.totable` turns an element into a table `json.encode` writes, so an
-XML response can be served as JSON:
-
-```
-local input = xml.decode(res.body)
-return json.encode(xml.totable(input)), "application/json"
-```
-
-The rules, applied to every element:
-
-- The result is `{ [root name] = value }`.
-- An element with no attributes and no child elements is its text
-  (`""` when empty): `<total>5</total>` is `"total": "5"`.
-- Any other element is an object: each attribute as `"@name"`, then
-  `"#text"` with its text when that is not only whitespace, then each
-  child element's name with its value, names in the order they first
-  appear.
-- A name that appears once is one value; a name that appears more than
-  once is an array. So one `<item>` gives an object where two give an
-  array; list the names that must always be arrays in `arrays`
-  (`xml.totable(input, {arrays = {"item"}})`).
-- Mixed content, text with elements between it, puts all its text in
-  `"#text"` and loses where the elements stood.
-
-```
-<order id="7"><item sku="a">2</item><item sku="b">3</item><total>5</total></order>
-```
-
-becomes
-
-```
-{"order":{"@id":"7","item":[{"@sku":"a","#text":"2"},{"@sku":"b","#text":"3"}],"total":"5"}}
-```
-
-`xml.encode(xml.decode(res.body))` gives the body back byte for byte when
-it is written the way `xml.encode` writes, and otherwise normalises it:
-
-- The XML declaration is gone; `{declaration = true}` writes the
-  standard one.
-- Comments and processing instructions are dropped.
-- A CDATA section becomes escaped text: `<![CDATA[<b>]]>` is written
-  `&lt;b&gt;`.
-- An empty element is written `<a/>`, `<a></a>` included; attributes are
-  double-quoted; spaces inside tags are dropped.
-- Text escapes `&`, `<` and `>`, so `x > y` is written `x &gt; y`;
-  attribute values escape `&`, `<`, `>`, `"`, tab and line breaks
-  (`&#9;`, `&#10;`). Character references (`&#65;`) are written as the
-  character.
-- XML turns a line break in an attribute value into a space and
-  `\r\n` in text into a line feed, before the script sees either.
-- Namespace declarations come first among an element's attributes.
-- Whitespace before and after the root element is dropped.
-- Whatever the document's encoding, the strings, and so the output, are
-  UTF-8.
-
-`xml.decode` refuses a document with a `DOCTYPE`: no DTD is read, no
-entity is declared or expanded, and nothing is fetched, so a document
-that names a file or a URL, or expands an entity a billion times, is a
-Lua error rather than a risk. So is a document that is not well-formed
-(the error names its line, never its content), one with content after
-the root element, and one nested deeper than 256 elements. As with
-`json.decode`, a step that sees other bodies too can call it under
-`pcall`. `xml.encode` raises an error for a name that is not an XML name
-and for text with characters XML cannot hold.
-
-### A script per record
-
-A script that defines a function `each` at its top level is called once
-for each element of a JSON array body, or for each child element of an
-XML body's root, instead of once for the whole body:
-
-```lua
-local currency = vars.currency          -- runs once, before the first record
-
-function each(record)
-  if record.status == "deleted" then return nil end   -- left out
-  return obj("id", record.Id, "price", record.Price, "currency", currency)
-end
-```
-
-The code outside `each` runs once, before the first record: it can read
-the headers, `vars` and the other message, but not the body. `each` gets
-one element, decoded, and returns what goes in its place; `nil` (or
-nothing) leaves the element out. The body becomes a JSON array of what
-`each` returned, in order, with `Content-Type: application/json` unless
-the message already says JSON.
-
-Such a step [streams](#streaming-the-body): the proxy does not hold the
-array, it calls `each` on the elements as they arrive and sends what it
-returns on, so a large array costs only the memory of one element. It
-holds the body as before, with the same result, when another step of the
-side holds it, and when the script also reads its whole body (`res.body`
-or `req.body`) or writes somewhere other than its body.
-While the script defines `each`, the Script editor shows under it **How
-the body goes through the script**: each part of the body in order (the
-keys before the array, each element, the keys after it), the function
-that gets it, decoded, and that what it returns is encoded and sent in
-its place, or that the part is sent unchanged. A starter script opens
-with a short comment listing the three functions and what each gets.
-
-- An XML body's records are the child elements of its root. `each` gets
-  one as [`xml.decode`](#xml-in-a-script) gives an element, and returns
-  an element (written as `xml.encode` writes one), a string (written as
-  it is) or `nil`. Everything else stays as it came: the XML declaration,
-  the root's start and end tags, and the text and comments between the
-  records, including the whitespace around a record left out. The
-  content type becomes `application/xml` unless the message already says
-  XML. A record that uses a namespace prefix the root declares keeps the
-  prefix in its name, as `xml.decode` keeps it.
-- When the array is inside a JSON object, as in
-  `{"customers": [...], "total": 3}`, the script names it with a
-  `stream` line at its top:
-
-  ```lua
-  stream { from = "$.customers", as = "people" }
-  ```
-
-  `from` is where the array is: `$.customers`, or `$.data.items` for one
-  deeper down (jq's `.customers[]` and `$.customers[*]` are read the
-  same; object keys only, no array positions); `$`, or no `stream` line,
-  is the body itself. `as` is the name the array is sent under, its own
-  when left out; `as = "$"` sends the array alone and drops everything
-  around it. Both must be written as plain strings: the proxy reads them
-  before the body arrives. `omit_nulls` and `omit_empty` may be given
-  there too, with the values `json.encode` takes (above), and apply to
-  everything `each`, `head` and `tail` return; an element left a null or
-  empty that they would drop is left out of the array and counted as
-  dropped, and the objects on the way to the array stay even when left
-  empty. `each` is then called for each element of that
-  array, which streams as above. The keys before and after it are left
-  out, unless `head` and `tail` below return them: with neither,
-  `{"customers": [...], "total": 3}` becomes `{"customers": [...]}` (in
-  the objects on the way, for an array deeper down). When keys after the
-  array were left out this way, the step's result says so with
-  `keys_after_left_out: true` next to its `records` and `dropped`
-  counts. The content type
-  follows the same rule. A body
-  without that array (a key missing, or not an array) goes on unchanged,
-  and the step is recorded as skipped (`records_not_found`). The editor
-  warns when the step's exchange has no array at `from`.
-- With the array inside the body, the script can also change the keys
-  around it, with two more functions:
-
-  ```lua
-  local currency                   -- set by head, read by each
-
-  function head(h)                 -- once, before the first record
-    currency = h.invoice_amount_currency
-    return obj("invoice", h.invoice_number, "amount", h.invoice_amount)
-  end
-
-  function each(row)               -- each element of $.rows, as it arrives
-    return obj("account", row.account, "amount", row.amount, "currency", currency)
-  end
-
-  function tail(t, stats, h)       -- once, after the last record
-    local outer = merge(h, t)      -- every key outside the array
-    return obj("file", outer.file_name, "row_count", stats.records)
-  end
-  ```
-
-  `head(h)` gets the keys that come before the array, decoded: the
-  objects on the way to it with the keys before it (for `data.items`,
-  `h.data` holds the keys of `data` before `items`). What it returns is
-  sent in their place, and the array follows it. `tail(t, stats)` gets
-  the keys after the array the same way, and `stats.records` and
-  `stats.dropped`, what `each` did; what it returns is sent after the
-  array. `tail(t, stats, h)` also gets `h`, the keys before the array as
-  `head` got them (not what it returned); `merge(h, t)` gives every key
-  outside the array in one object, nested objects merged (for
-  `data.items`, `outer.data` holds `data`'s keys from both sides). Either returning `nil`, or not
-  being defined, leaves its keys out, as `nil` from `each` leaves an
-  element out; to keep them, return them (`return h`, `return t`), which
-  writes them again compactly. What they return must be an object that keeps every object on the
-  way to the array (`data` for `data.items`), and must not hold the
-  array's own key: the array goes last in each object before it, and its
-  key is written there. Anything else fails the step (`invalid_result`).
-  The proxy holds the bytes before the array until it starts, at most
-  16 MiB: a body without the array, or whose array begins later than
-  that, goes on unchanged. It holds the bytes after it until the body
-  ends for a script with `tail`, again at most 16 MiB;
-  the array itself still
-  streams. `head` runs after the code outside the functions, before the
-  first record, and what it sets survives the reset every 1,000 records
-  below. Both need an array inside the body; a script that defines one
-  without it is refused, and with `as = "$"` `tail` is refused and
-  `head` may only set locals (it must return `nil`). The starter writes them for the keys of its sample. Which
-  keys each gets is decided by where they come in that body, so they only
-  work if the upstream sends its fields in the same order every time: a
-  key that comes before the array in one response and after it in the
-  next goes to `head` in the first and to `tail` in the second.
-- A body that is neither a JSON array nor XML goes on unchanged, and the
-  step is recorded as skipped.
-- Every 1,000 records the script goes back to the state it had just
-  after its top-level code (and `head`) ran: what they set stays,
-  changes `each` made are lost. Do not count or collect across records in
-  globals; `tail` gets the counts in `stats`.
-- The step's **Timeout** applies to the records of each piece of the
-  body as it arrives; the whole body may take at most the tenant's read
-  timeout. The memory limit applies to the records being mapped, not to
-  the body.
-- A script with `each` cannot call `pipeline.call`: saving one is
-  refused.
-- An XML body is split at its root only: records deeper in the document
-  (a SOAP body's items) are not reached. A `DOCTYPE` is refused.
-- An error in `each`, or a limit, after records already went out cannot
-  get an error status any more: a response is cut off where it stopped,
-  a request's client gets the proxy's error, and on HTTP/2 the stream is
-  reset. The execution records the step failed with its type
-  (`script_error`, `timeout`), as described in
-  [Streaming the body](#streaming-the-body).
-
-### Limits and failures
-
-A script runs without `io`, `file`, `os`, `package`, `require`, `load`,
-`loadfile`, `loadstring`, `dofile`, `print`, `eprint`, `debug`,
-`collectgarbage` and `string.dump`: it sees `req`, `res`, `vars`,
-`tenant` and, in a catch or On error, `err`, and nothing else, not the method, the path
-or the status; it writes its **To** and, for a body, the content type,
-and may [call another pipeline](#calling-another-pipeline-from-a-script). Each
-call starts from the prepared script, so a global one request sets is
-gone in the next. A call has limits:
-
-- **Time**: the step's [timeout](#timeouts-and-the-deadline) (10
-  seconds unless set), or the pipeline's budget left when that is less.
-  A script still running then is stopped.
-- **Memory**: sixteen machine words per byte of what it gets (the bodies,
-  the variables, the earlier steps' outputs and the inputs), at least
-  128 MiB, for everything the call holds. A single string operation
-  (`string.rep`, `table.concat`, `string.format`, `string.gsub`,
-  `json.encode`, `xml.encode`) that would build a string larger than a quarter of that
-  stops with an error before it starts, and so does a returned string
-  that large. The body itself counts once against the limit, and the
-  string limit is at least 32 times the body, so the body and a result
-  several times its size always fit.
-
-A script stopped by its time fails with `timeout`; one stopped by the
-memory limit or by a runtime error (reported with its line, `line 3:
-…`) fails with `script_error`; a result its target cannot take fails
-with `invalid_result`, with the message above. The step's
-[On failure](#when-a-step-fails) decides what follows; its target is
-left as it was. The [execution](#step-outcomes) records the type and the
-message, and the proxy's log names the tenant, the pipeline and the
-step, never the body. A script that returns nothing is skipped
-(`no_result`). When it ran, the step records its run time (`time_us`),
-the script's run with the pipelines it called. The step's own time in
-the [execution](#step-outcomes) leaves those pipelines out and covers
-preparing the script's input and taking its result. Its reductions
-include the work of the process the script runs in, and leave out the
-pipelines it called too.
-
-### The error a script handles
-
-In a catch or On error a script reads the error it handles as `err`:
-`err.type`, `err.message`, `err.status`, `err.step_id`,
-`err.attempt`, `err.target`, `err.outputs` and [its details](#the-errors-details),
-`err.step`, `err.request`, `err.response` and `err.answer` (nil when the
-error has none). (`error` stays Lua's own function.) Elsewhere `err` is `nil`.
-
-### Failing on purpose
-
-A script that finds something wrong fails its step with an error of its
-own with `fail(type, message, status)`, as a [Fail](#the-fail-plugin)
-step does, without a choice and a Fail step after it:
-
-```lua
-for _, dependency in ipairs(input.health or {}) do
-  if dependency.status ~= "UP" then
-    fail("dependency_down", dependency.name .. " is down", 503)
-  end
-end
-```
-
-The script stops there and the step fails with that type, message and
-status: a [try](#choice-and-try)'s catch or [On error](#on-error) matches
-it by its type, and a Respond there answers with `${error.status}`. When
-nothing answers it, the client gets the [error answer](#the-error-answer)
-with that status and message, as for a Fail step, so write the message
-for the client. The
-type is a slug (lowercase letters, digits, `-` and `_`, at most 64),
-`failed` when `nil`; the message is text of at most 2000 bytes, `failed
-on purpose` when `nil`; the status, optional, a number from 100 to 599.
-Anything else fails the step with `script_error`, as an error in the
-script does. Lua's own `error(...)` also fails the step, always as
-`script_error`, so `fail` is how a script tells a deliberate failure from
-a fault in itself. `pcall(fail, ...)` catches it, as `pcall` catches any
-error. In a script per record the step fails with the type and message;
-the body is already on its way out by then, so the status does not
-apply.
-
-### Calling another pipeline from a script
-
-`pipeline.call("name")` runs another pipeline of the tenant, named or by
-id, as a [Call pipeline](#the-call-pipeline-plugin) step would: its
-Before, own Implementation steps and After, on the side the script's
-step stands on.
-It runs on the exchange as the step started it, plus what earlier calls
-in the same script wrote, not on the script's own changes to `req` or
-`res`; afterwards the script reads `req` and `res` as the call left
-them, and what the called pipeline wrote to them stays on the exchange
-whatever the script returns. The called pipeline's variables are its
-own: each call starts with none, and the script's `vars` are the same
-after the call as before it. What the called pipeline works out comes
-back as its result.
-
-```lua
-pipeline.call("tax")
-return req.headers["x-tax"]
-```
-
-A table as the second argument passes inputs, which the called pipeline
-reads as [its inputs](#inputs-and-the-result), and the call returns the
-called pipeline's result (a table when it is JSON):
-
-```lua
-local part = pipeline.call("get item", {item_number = req.path_params.id})
-return part.PartNo
-```
-
-A called pipeline with no result returns `true`, so `if
-pipeline.call("tax") then … end` works either way. In a called pipeline
-a script reads its inputs from the global `input` (`input.item_number`,
-`nil` when the caller did not pass it; empty outside a call). A called
-pipeline that [declares its parameters](#declared-parameters) checks the
-table as it does a Call step's inputs: defaults filled, values
-converted, and a missing required one or a name it does not declare
-raised as an `input_error`. The table is checked only when the call
-runs; a save cannot read it.
-
-A failure of the called pipeline is raised as a Lua
-error naming the pipeline and its message; a script that does not catch
-it with `pcall` fails with the called pipeline's error type. The call
-counts against the step's time, and one made after it is spent is
-refused. A called pipeline that answers (a Respond step) fails the call:
-a script cannot answer, use a Call pipeline step.
-
-### Starter scripts
-
-When the pipeline has an exchange to [preview](#previewing-against-the-recorded-exchange)
-against, a new Script step starts with a script generated from its
-input instead of `return req.body` (`return res.body` on the response).
-A starter reads its own side, `req` on a request step and `res` on a
-response step; the examples here are a response step's. The input is
-the body the step will
-get: the exchange's body on the step's side as the earlier enabled steps
-on that side leave it, run as the preview runs them (with body
-transformations off for the tenant, an earlier body step does not run,
-and neither does the script, so there is no input to build from). For a
-step in **Full body** mode (a new step's) the script decodes the body
-into `local input`, builds `local output` with an `obj(...)` per object, keys in the input's
-order, and a `map(...)` per array of objects (`map(input, …)` for a body
-that is itself an array), and returns it through `json.encode`. In
-**Stream** mode the script is a [record script](#a-script-per-record)
-over the body's array: `function each(item)` returns each element
-rebuilt with `obj(...)`; for an object holding exactly one array of
-objects (reached through keys that are plain names, as `customers` or
-`data.items`) its `stream` line names that array (`as` set to its own
-name, ready to change), and `head`/`tail` rebuild the keys around it.
-For a body with no such array, Stream gives a record script that
-returns each element as it is, saying to set `from`. In Full body the
-script sets no content type, and as written it returns its input
-unchanged, every field there to rename, drop or compute. Only key names go into it, never values. A key that is not a
-Lua name is read with brackets (`input["temperature 2m"]`), and each
-nested object is read once into a `local` with `or {}`, so a body
-without it gives nulls rather than an error.
-
-For an XML input the script decodes it with `xml.decode` and rebuilds
-the document's structure with `xml.element`, element names and
-attribute names only, never text or values, and returns
-`xml.encode(output)`:
-
-```
-<order id="7"><customer>Ann</customer><item sku="a">1</item><item sku="b">2</item></order>
-```
-
-gives
-
-```
-local input = xml.decode(res.body)
-local customer = xml.find(input, "customer")
-
-local output = xml.element("order", obj("id", xml.attr(input, "id")), {
-  customer and xml.element("customer", nil, { xml.text(customer) }),
-  map(xml.findall(input, "item"), function(item)
-    return xml.element("item", obj("sku", xml.attr(item, "sku")), { xml.text(item) })
-  end)
-})
-
-return xml.encode(output)
-```
-
-- Attributes are `obj(...)` of `xml.attr` reads, in the document's
-  order, namespace declarations included.
-- An element with text gets `{ xml.text(element) }`; an empty one no
-  children.
-- A child element that appears once is read into a `local` and written
-  as `customer and xml.element(...)`, so a body without it leaves it out
-  rather than raising an error.
-- Same-named elements side by side are a `map` over
-  `xml.findall`, covering every attribute and child any of them has. The
-  array `map` returns is spliced into the children where it stands, and
-  a `nil` child is left out.
-- An element whose children cannot be rebuilt in their order, text among
-  its elements, or a name repeated apart (`<a/><b/><a/>`), copies them as
-  they are (`p.children`), with a comment saying why.
-- `{declaration = true}` is passed when the input starts with an XML
-  declaration.
-
-As written, the script returns the input as `xml.encode` writes it (see
-[the normalisations](#xml-in-a-script)), with the whitespace between the
-elements it rebuilds dropped: indentation goes, text inside an element
-stays, and an element whose children are copied keeps its whitespace.
-Elements one `map` rebuilds share one attribute list, so their
-attributes come in the order first seen. A document whose script would
-be over the 64 KiB a step takes gets `local output = input` instead,
-which returns the tree as it is. An input that is not XML, or has a
-`DOCTYPE`, gets `return res.body`. For any other input (text, a form,
-bytes that are not text, JSON with no object in it) the script is
-`return res.body`, which sends it on as it is, and so it is when there is
-no input body at all.
-
-**Generate from**, beside the language, builds that script again from
-the body picked beside it: **step input** (the default), the step's input
-as the steps before it are now, or the **recorded request body** or
-**recorded response body**, the exchange's body as it was recorded. The
-script reads the step's own side whichever body it is built from, so a
-recorded body is a sample of the shape to expect. It asks first when the
-source holds something else, and says why under the button when there is
-no body to build from (none recorded, empty, over the cap, not stored as
-text, or body transformations off). After **Call upstream now**, a response
-step's input is the response from your call, so a response recorded
-only in part still gives a full script once you have called the
-upstream; the JSON field suggestions for the response follow the same
-body. Switching **Request** and
-**Response** swaps the generated script for the other side's (or
-`return res.body`, when that side has no body) as long as you have not
-edited it; an edited source stays.
-
-On a JSON body a Script step that decodes and encodes it costs about
-twice what decoding and writing the JSON costs, most of it moving the
-data into Lua and back, so prefer a Transform step where its actions
-are enough. A script that works on `res.body` as a string pays for no
-decoding.
 
 ## The Configuration plugin [pro]
 
@@ -3015,7 +2172,7 @@ It is the answer's `target` and `${error.target}` in a catch or On
 error. Like the message it takes plain variables (`${var.field}`), never
 a secret, and when it resolves to nothing there is no target. A Fail step with **On failure: Go on** is recorded as
 failed and the steps after it run, like any failed step. A script fails
-the same way with [`fail(type, message, status)`](#failing-on-purpose),
+the same way with [`fail(type, message, status)`](plugin-script.md#failing-on-purpose),
 when the decision is easier to make in the script; unanswered, a
 script's failure is answered as any step's, 502 and a fixed message at
 the default detail level.
@@ -3142,7 +2299,7 @@ checkout: remove those calls first, or disable it"), and saving a call
 to a pipeline the tenant does not have is refused. An export carries the
 called pipeline's name next to its id, and an import into another tenant
 points the call at the pipeline of that name. A Script can do the same
-with [`pipeline.call`](#calling-another-pipeline-from-a-script); a
+with [`pipeline.call`](plugin-script.md#calling-another-pipeline-from-a-script); a
 script that names the pipeline in quotes, `pipeline.call("tax")`,
 counts as a caller too, but one that builds the name while it runs does
 not, so deleting the pipeline is not refused for it. The MCP tool
@@ -3264,7 +2421,7 @@ When a pipeline declares its parameters:
   not declare fails the Call step with `input_error`, naming the
   parameter and the pipeline. A Try around the Call catches it, as any
   failure of the call. The same holds for
-  [`pipeline.call`](#calling-another-pipeline-from-a-script) in a script.
+  [`pipeline.call`](plugin-script.md#calling-another-pipeline-from-a-script) in a script.
 - **Only an omitted input is missing.** An empty text is a value and
   replaces the default. To give a default its turn when the value is
   empty, as with `?lang=`, tick **Leave out when empty** on the Call's
@@ -4732,7 +3889,7 @@ starts with the default for the door the exchange came in by, and one
 created through the API or MCP without an `implementation` with the
 default for its host. A new Script step starts with a
 script that returns the body as it is ([generated from its
-input](#the-script-plugin) when it has one), a Respond step with status
+input](plugin-script.md) when it has one), a Respond step with status
 200 and the preview exchange's response content type, a Transform step
 with its side's ([Content type](#content-type)), a
 [Request](#the-request-plugin) step with a `GET` to `https://`
@@ -4803,7 +3960,7 @@ A plugin step then shows its plugin's own form under **Configuration**,
 open at first; its chevron folds the form to that line while you work on
 the rest of the card. The form is the [Rewrite or
 Transform](#the-rewrite-and-transform-plugins) list, the
-[Script](#the-script-plugin) source, the
+[Script](plugin-script.md) source, the
 [Configuration](#the-configuration-plugin) fields, or the
 [Respond](#the-respond-plugin) (**Status**, **Headers**, **Body**, **Body
 from**, **Content type**), [Fail](#the-fail-plugin) (**Error type**,

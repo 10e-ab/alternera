@@ -30,6 +30,7 @@ defmodule AlterneraProxyWeb.UserDocs.Builder do
   @section_names [
     "Basics",
     "Traffic control",
+    "Plugins",
     "Testing",
     "Tenant administration",
     "Installation administration",
@@ -80,6 +81,18 @@ defmodule AlterneraProxyWeb.UserDocs.Builder do
     build(slug, markdown,
       source: "generated page #{slug}",
       generated_allowed?: true
+    )
+  end
+
+  @doc """
+  Renders the page a plugin brought (`AlterneraProxyWeb.UserDocs.PluginPages`).
+  Same rules as a file.
+  """
+  @spec build_plugin_page(String.t(), String.t()) :: Page.t()
+  def build_plugin_page(slug, markdown) do
+    build(slug, markdown,
+      source: "plugin page #{slug}",
+      generated_allowed?: false
     )
   end
 

@@ -17,6 +17,7 @@ defmodule AlterneraProxyWeb.UserDocs.Generated.Plugins do
 
   alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxyWeb.UserDocs.Generated.Markdown
+  alias AlterneraProxyWeb.UserDocs.PluginPages
 
   @side_labels %{
     request: "Request side",
@@ -96,6 +97,7 @@ defmodule AlterneraProxyWeb.UserDocs.Generated.Plugins do
     "## #{meta.name}#{marker}\n\n" <>
       meta.description <>
       "\n\n" <>
+      page_link(plugin, meta) <>
       Markdown.table(["Plugin id", "Licence feature", "Stands on", "Phases", "Reaches outside"], [
         [
           Markdown.code(meta.id),
@@ -105,6 +107,12 @@ defmodule AlterneraProxyWeb.UserDocs.Generated.Plugins do
           if(Catalogue.side_effect?(plugin), do: "yes, can be run", else: "no")
         ]
       ]) <> settings_section(meta, documented_fields(plugin, meta))
+  end
+
+  defp page_link(plugin, meta) do
+    if PluginPages.page?(plugin),
+      do: "See [#{meta.name}](#{PluginPages.slug(plugin)}.md).\n\n",
+      else: ""
   end
 
   @doc """

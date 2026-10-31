@@ -11,7 +11,7 @@ loaded into another. The format is versioned (`format_version: 7`); a
 file without the field is read as version 1, a newer one is refused with
 "Unsupported format version N. This system supports up to version 7."
 An older file is brought up to date as it is read, one version at a
-time. From version 1, a [Script](pipelines.md#the-script-plugin)
+time. From version 1, a [Script](plugin-script.md)
 step written when scripts read the body as `body` and `content_type` gets
 a first line that binds them from its side
 (`local body, content_type = req.body, req.content_type`, `res.` on a

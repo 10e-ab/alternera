@@ -81,6 +81,7 @@ defmodule AlterneraProxy.Plugins.Script do
 
   use AlterneraProxy.Plugin,
     id: "script",
+    docs: "script/docs/user.md",
     directional: true,
     name: "Script",
     description:

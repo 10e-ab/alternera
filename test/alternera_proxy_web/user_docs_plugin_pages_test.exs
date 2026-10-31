@@ -1,0 +1,106 @@
+defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
+  @moduledoc """
+  A plugin's page reaches the guide through `use AlterneraProxy.Plugin,
+  docs: …`, whichever project the plugin lives in, and every shipped plugin
+  has one or is listed in `Coverage.plugins_without_page/0`.
+  """
+  use ExUnit.Case, async: true
+
+  alias AlterneraProxy.Plugins
+  alias AlterneraProxyWeb.UserDocs
+  alias AlterneraProxyWeb.UserDocs.{Coverage, PluginPages}
+
+  @page """
+  ---
+  title: Outside
+  section: Plugins
+  order: 1
+  summary: A plugin from another project.
+  verified: "0.1.0"
+  ---
+
+  ## Using it
+
+  Text.
+  """
+
+  defmodule Outside do
+    use AlterneraProxy.Plugin, id: "outside_doc", name: "Outside", description: "Outside."
+    def init(settings), do: {:ok, settings}
+    def editor, do: __MODULE__
+    def describe(_settings), do: "outside"
+    def user_doc, do: AlterneraProxyWeb.UserDocsPluginPagesTest.page()
+  end
+
+  defmodule Gated do
+    use AlterneraProxy.Plugin,
+      id: "gated_doc",
+      name: "Gated",
+      description: "Gated.",
+      feature: :auth_profiles
+
+    def init(settings), do: {:ok, settings}
+    def editor, do: __MODULE__
+    def describe(_settings), do: "gated"
+    def user_doc, do: AlterneraProxyWeb.UserDocsPluginPagesTest.page()
+  end
+
+  defmodule Misfiled do
+    use AlterneraProxy.Plugin, id: "misfiled_doc", name: "Misfiled", description: "Misfiled."
+    def init(settings), do: {:ok, settings}
+    def editor, do: __MODULE__
+    def describe(_settings), do: "misfiled"
+
+    def user_doc,
+      do: String.replace(AlterneraProxyWeb.UserDocsPluginPagesTest.page(), "Plugins", "Basics")
+  end
+
+  defmodule Silent do
+    use AlterneraProxy.Plugin, id: "silent_doc", name: "Silent", description: "Silent."
+    def init(settings), do: {:ok, settings}
+    def editor, do: __MODULE__
+    def describe(_settings), do: "silent"
+  end
+
+  def page, do: @page
+
+  test "a plugin outside the repository gets a page in the Plugins section" do
+    page = PluginPages.page(Outside)
+
+    assert page.slug == "plugin-outside_doc"
+    assert page.section == "Plugins"
+    assert page.licensed == nil
+  end
+
+  test "a plugin with a feature gates its page" do
+    assert PluginPages.page(Gated).licensed == :auth_profiles
+  end
+
+  test "a page outside the Plugins section is refused" do
+    assert_raise ArgumentError, ~r/section must be "Plugins"/, fn ->
+      PluginPages.page(Misfiled)
+    end
+  end
+
+  test "a plugin without a page brings none" do
+    assert PluginPages.pages([Silent, Outside]) |> Enum.map(& &1.slug) == ["plugin-outside_doc"]
+  end
+
+  test "the guide serves the Script plugin's page" do
+    assert {:ok, %{section: "Plugins", title: "Script"}} = UserDocs.fetch("plugin-script")
+  end
+
+  test "every documented plugin has a page or is listed as waiting for one" do
+    missing =
+      for plugin <- Plugins.documented(),
+          not PluginPages.page?(plugin),
+          do: plugin.__plugin__().id
+
+    assert Enum.sort(missing) == Enum.sort(Map.keys(Coverage.plugins_without_page()))
+  end
+
+  test "the reference links a plugin to its page" do
+    {:ok, reference} = UserDocs.fetch("reference-plugins")
+    assert Enum.any?(reference.chunks, &String.contains?(inspect(&1), "plugin-script"))
+  end
+end

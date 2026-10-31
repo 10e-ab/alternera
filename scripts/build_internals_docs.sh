@@ -40,7 +40,7 @@ mkdir -p "$OUT" "$IMAGES"
   -a imagesoutdir="$IMAGES" \
   -a diagram-cachedir="$OUT/.asciidoctor/diagram" \
   -D "$OUT" \
-  "$SRC/index.adoc"
+  "$SRC/index.adoc" "$SRC/plugins.adoc"
 
 echo "diagrams: $(ls "$IMAGES"/*.svg | wc -l | tr -d ' ') svg in $IMAGES"
-echo "built $OUT/index.html"
+echo "built $OUT/index.html and $OUT/plugins.html"

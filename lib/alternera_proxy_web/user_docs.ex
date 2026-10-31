@@ -12,7 +12,8 @@ defmodule AlterneraProxyWeb.UserDocs do
   generators under `AlterneraProxyWeb.UserDocs.Generated` emit Markdown from
   the code (tenant settings, MCP tools, JSON:API routes, licensed features,
   installed plugins)
-  and it goes through the same builder, so those pages cannot drift.
+  and it goes through the same builder, so those pages cannot drift. A
+  plugin brings its own page (`UserDocs.PluginPages`), read from its module.
 
   Each file starts with a YAML front matter block:
 
@@ -69,7 +70,8 @@ defmodule AlterneraProxyWeb.UserDocs do
   @behaviour AlterneraProxy.UserGuide
 
   alias AlterneraProxy.Licensing
-  alias AlterneraProxyWeb.UserDocs.{Builder, Generated, Page, Search, Written}
+  alias AlterneraProxy.Plugins
+  alias AlterneraProxyWeb.UserDocs.{Builder, Generated, Page, PluginPages, Search, Written}
 
   # Every token colour in xcode_style is at least 5:1 on its background;
   # tango's yellow (attribute names, flags) was 2.4:1.
@@ -96,7 +98,8 @@ defmodule AlterneraProxyWeb.UserDocs do
   @built (Written.pages() ++
             Enum.map(@generators, fn {slug, mod} ->
               Builder.build_page_from_string(slug, mod.markdown())
-            end))
+            end) ++
+            PluginPages.pages(Plugins.documented()))
          |> Enum.sort_by(&{Map.fetch!(@section_order, &1.section), &1.order, &1.title})
   @slugs Enum.map(@built, & &1.slug)
 

@@ -473,6 +473,10 @@ defmodule AlterneraProxy.Plugin do
         }
 
   @callback __plugin__() :: metadata()
+  # The plugin's page of the user guide as Markdown, or nil. `docs:` on
+  # `use AlterneraProxy.Plugin`, a path relative to the plugin's file, embeds
+  # it here (`AlterneraProxyWeb.UserDocs.PluginPages`).
+  @callback user_doc() :: String.t() | nil
   @callback init(settings()) :: {:ok, opts()} | {:error, [String.t()]}
   @callback load(settings()) :: {:ok, opts(), skipped :: [String.t()]} | {:error, [String.t()]}
   @callback requirements(opts()) :: [phase()]
@@ -540,8 +544,22 @@ defmodule AlterneraProxy.Plugin do
     description = Keyword.fetch!(opts, :description)
     feature = Keyword.get(opts, :feature)
     directional = Keyword.get(opts, :directional, false)
+    docs = Keyword.get(opts, :docs)
+
+    user_doc =
+      if docs do
+        path = Path.expand(docs, Path.dirname(__CALLER__.file))
+
+        quote do
+          @external_resource unquote(path)
+          @impl AlterneraProxy.Plugin
+          def user_doc, do: unquote(File.read!(path))
+        end
+      end
 
     quote do
+      unquote(user_doc)
+
       @behaviour AlterneraProxy.Plugin
       @before_compile AlterneraProxy.Plugin
 
@@ -621,6 +639,11 @@ defmodule AlterneraProxy.Plugin do
     phases = if Module.defines?(env.module, {:request, 3}), do: [:request], else: []
 
     defaults = [
+      {{:user_doc, 0},
+       quote do
+         @impl AlterneraProxy.Plugin
+         def user_doc, do: nil
+       end},
       {{:requirements, 1},
        quote do
          @impl AlterneraProxy.Plugin
