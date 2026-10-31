@@ -9,7 +9,7 @@ defmodule AlterneraProxy.Plugins.JsonArrayStream do
   It tracks only what the array's shape needs: strings (with escapes), the
   nesting depth, and the commas and the closing bracket at the top level.
   Each element's text is handed back whole, without the whitespace around
-  it, for the caller to decode (`Plugins.JsonPath.decode/1`), which judges
+  it, for the caller to decode (`Plugin.JsonPath.decode/1`), which judges
   it: `[1 2]` is one element, `1 2`, that does not decode. The scanner
   judges the array: an empty element (`[1,]`, `[,1]`), a `}` at the top
   level (`[1}`), anything but

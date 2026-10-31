@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Pipelines.StepOutputs do
+defmodule AlterneraProxy.Plugin.StepOutputs do
   @moduledoc """
   The values a step leaves in the exchange under its id, for later steps
   of the same pipeline to read (spec 056 S2): a Request's `body`, `status`
@@ -14,7 +14,7 @@ defmodule AlterneraProxy.Pipelines.StepOutputs do
   a value between pipelines.
 
   A later step reads one by a location (`{"in": "steps", "id": …,
-  "output": …}`, `Plugins.Location`), a template (`${steps.<id>.<output>}`,
+  "output": …}`, `Plugin.Location`), a template (`${steps.<id>.<output>}`,
   `template_refs/1`), a `step` condition (`Pipelines.Matcher`) or a
   script's `steps` table (`Plugins.Script.Lua`). `fetch/3` is the one read
   all of them share: an output's value, then a key or a JSON path inside
@@ -26,11 +26,11 @@ defmodule AlterneraProxy.Pipelines.StepOutputs do
   The runner keeps a step's `body` and `outputs` only when a later step
   reads them (`Runner.prepare/2` collects the references, `refs/1`); its
   other outputs always, since they are small. Each value is held up to the
-  variable cap (`Plugins.Location`'s `var_bytes`): past it the step fails
+  variable cap (`Plugin.Location`'s `var_bytes`): past it the step fails
   with `step_output_too_large` (`check_size/3`).
   """
 
-  alias AlterneraProxy.Plugins.JsonPath
+  alias AlterneraProxy.Plugin.JsonPath
 
   @typedoc "One step's outputs: output name to value."
   @type values :: %{String.t() => term()}
@@ -129,7 +129,7 @@ defmodule AlterneraProxy.Pipelines.StepOutputs do
   end
 
   defp size(value) when is_binary(value), do: byte_size(value)
-  # A body the runner holds as a handle (`Pipelines.Body`), by its length.
+  # A body the runner holds as a handle (`Plugin.Body`), by its length.
   defp size({:inline, body}) when is_binary(body), do: byte_size(body)
   defp size({:file, _path, bytes}) when is_integer(bytes), do: bytes
 

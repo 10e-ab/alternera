@@ -26,8 +26,8 @@ defmodule AlterneraProxy.Testing.ExchangeSnapshot do
 
   require Logger
 
-  alias AlterneraProxy.Pipelines.Body
   alias AlterneraProxy.Pipelines.PipelineExecution
+  alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.HttpExchange
 
   # 64KB

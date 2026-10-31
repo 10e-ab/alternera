@@ -34,7 +34,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   alias AlterneraProxy.Pipelines.DeletedNames
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.StepVars
-  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias AlterneraProxyWeb.Components.BeforeAfterComponents
   alias AlterneraProxyWeb.Components.ExchangeChanges
@@ -1778,7 +1778,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   `vars_scope` when one is given (the tenant id, as the executions views
   mask everything), or as they come when the caller masked them already
   (the editor's preview, `Pipelines.Preview.mask/2`). Its outputs
-  (`outputs` on its entries, `Pipelines.StepOutputs`) are shown the same
+  (`outputs` on its entries, `Plugin.StepOutputs`) are shown the same
   way, the `headers` output's entries masked each as its header. A step
   that failed because the tenant has body transformations off links to the
   tenant's Proxy Settings, where they are turned on, when `settings_tenant_id`
@@ -2102,7 +2102,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         </div>
         <%!-- The variables, the context the step wrote (spec 063, each as
              `context.<name>`) and the values it left for the later steps
-             of its pipeline (`Pipelines.StepOutputs`): `step_values/1`. --%>
+             of its pipeline (`Plugin.StepOutputs`): `step_values/1`. --%>
         <.step_values
           :if={row.vars != []}
           id={"#{@id}-#{row.position}-vars"}
@@ -2671,7 +2671,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     end)
   end
 
-  # The step's outputs (`Pipelines.StepOutputs`) after its last phase that
+  # The step's outputs (`Plugin.StepOutputs`) after its last phase that
   # left them, sorted by name, as text: each a value, masked under `scope`
   # as a variable is (`StepVars.shown/4`), and the `headers` output's
   # entries each as the header it is.

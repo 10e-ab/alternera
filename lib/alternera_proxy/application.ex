@@ -53,6 +53,10 @@ defmodule AlterneraProxy.Application do
     # the boot instead of being discovered by the first request that needed it.
     TrustedProxies.configure!(Application.get_env(:alternera_proxy, :web_trusted_proxies))
 
+    # A misconfigured plugin stops the boot instead of surfacing as an
+    # uninstalled step in the first pipeline that names it.
+    AlterneraProxy.Plugins.check_configured!()
+
     # Resolve and cache this instance's stable identity (INSTANCE_ID env var,
     # falling back to node()). Must run before anything that stamps rows with
     # it or scopes a sweep to it.

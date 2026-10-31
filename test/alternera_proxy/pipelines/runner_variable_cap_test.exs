@@ -11,7 +11,7 @@ defmodule AlterneraProxy.Pipelines.RunnerVariableCapTest do
 
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Result
-  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Plugin.Location
 
   # Writes `value` (its settings) to variable `big`.
   defmodule Put do
@@ -20,7 +20,7 @@ defmodule AlterneraProxy.Pipelines.RunnerVariableCapTest do
       name: "Put",
       description: "Writes a value to a variable."
 
-    alias AlterneraProxy.Plugins.Location
+    alias AlterneraProxy.Plugin.Location
 
     @impl true
     def init(%{"bytes" => bytes}), do: {:ok, %{bytes: bytes}}

@@ -917,7 +917,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
     """
   end
 
-  # An earlier step's output (`Pipelines.StepOutputs`): the step and the
+  # An earlier step's output (`Plugin.StepOutputs`): the step and the
   # output picked from `steps_before`, a key for an output that takes one
   # (a header, a named output), a path inside it, then as a variable.
   defp fields(%{condition: %{"type" => "step"}} = assigns) do

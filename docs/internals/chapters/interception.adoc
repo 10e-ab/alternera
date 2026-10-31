@@ -30,7 +30,7 @@ pattern-matched dispatch instead of a loop over the tenant's definitions.
   On error, budgets and pipeline calls; plans and runs a streamed body
   (<<streaming-steps>>).
 
-| `Pipelines.Body`, `Proxy.BodySpool`
+| `Plugin.Body`, `Proxy.BodySpool`
 | A body the steps hold, in memory or in a file, and the spool that
   keeps it in memory up to the spool threshold and on disk past it
   (<<body-hold>>).
@@ -299,7 +299,7 @@ The values are read as `${path.<name>}` (`HttpUtils.resolve_variables/2`,
 after `${allowed_methods}` and before `${steps...}`; `${path}` stays the
 whole request path; a name with no value reads empty, as an unset
 variable does), as the read-only location kind
-`path` (`Plugins.Location`), and as Lua `req.path_params`
+`path` (`Plugin.Location`), and as Lua `req.path_params`
 (`Plugins.Script`). A Request step encodes a `${path.<name>}` value in
 its URL with `/` included, `x/y` as `x%2Fy`, since it was one segment;
 its other template values keep `/`. A Rewrite of the path writes the
@@ -616,7 +616,7 @@ Map, Validate, Request) the direction of its side when it prepares it:
 `request` in Before, `response` in After, and `answer` for the
 Implementation's own steps (`Flow.direction/1`,
 `Runner.side_direction/2`), which run as request steps but may write the
-response they make (`Plugins.Location.allowed/3`; a Script's and a
+response they make (`Plugin.Location.allowed/3`; a Script's and a
 Request's own output go there by default). `Pipelines.FlowCheck` holds a
 write to this shape at every depth, naming errors
 `"<before|implementation|after|on_error> step <id or path>: …"`, run
@@ -879,15 +879,15 @@ location's `read` and `write` lists are the sides on which a save
 accepts the access (`request`, `answer`, `response`, `on_error`), so On
 error is listed as a request step, as `FlowCheck` checks it.
 
-A `{:halt, response, extras}` result, a WebSocket-message phase and
-plugins outside the release are reserved; the runner treats a halt as an
-invalid result.
+A `{:halt, response, extras}` result and a WebSocket-message phase are
+reserved; the runner treats a halt as an invalid result.
 
-`AlterneraProxy.Plugins` is the registry: two compiled-in lists. The
+`AlterneraProxy.Plugins` is the registry: two compiled-in lists and one
+configured list. The
 shipped plugins, `shipped/0`, are `Plugins.Rewrite`, `Plugins.Transform`,
 `Plugins.Script`, `Plugins.Configuration`, `Plugins.Authorize`,
 `Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`, `Plugins.Return`,
-`Plugins.Validate`, `Plugins.Request`, `Plugins.Continue` and
+`Plugins.Validate`, `Plugins.Store`, `Plugins.Request`, `Plugins.Continue` and
 `Plugins.Upstream`, in that order. The experimental ones,
 `Plugins.Map` today, are in the code base with their tests but not
 shipped: they are installed only while the application env key
@@ -906,6 +906,17 @@ one of its steps refused as not installed, a stored step of it shown as
 not installed and recorded `unavailable` when it would run. The
 generated `reference-plugins` page lists `shipped/0`, so it never
 documents one.
+
+The application env key `:alternera_proxy, :plugins` lists plugin modules
+outside those two lists, for a plugin in another Mix project. `all/0`
+appends them last, `shipped/0` leaves them out, so the
+`reference-plugins` page and the MCP pipeline guide do not describe them.
+`Plugins.check_configured!/0` runs at the top of `Application.start/2` and
+raises on a module without `__plugin__/0` or on an id another installed
+plugin holds, because `fetch/1` takes the first match. The core has no
+clause for such a plugin's editor, so its `editor/0` returns its
+LiveComponent module, and `Editor.StepBodies.step_editor/1` passes any
+atom it has no clause for straight through.
 
 * *Rewrite* (`rewrite`) and *Transform* (`transform`), no feature, are
   split by what they change: Rewrite the message head, Transform the
@@ -966,7 +977,7 @@ documents one.
   the view, and `Rewrite` puts the view's context on the request (on the
   response, with the request facts, as `:pipeline_context`) for the
   resolve and takes it off again. Transform takes two more optional keys, `source`
-  and `target`, `Plugins.Location` objects that default to the
+  and `target`, `Plugin.Location` objects that default to the
   direction's whole body, and refuses one the direction may not read or
   write (`Location.allowed/3`). With both defaults (`in_place?`) it is the
   step it always was: `request_body/3` / `response_body/3` run
@@ -1342,7 +1353,7 @@ condition is refused on save and never holds here), plus `var`,
 `response_status`, `response_header` and `error`
 (`Matcher.node_condition_types/0`). A `header` or `headers` condition
 therefore reads the request in every section; `response_header` reads
-the response's headers through `Plugins.Location.headers/1` (names
+the response's headers through `Plugin.Location.headers/1` (names
 lower-cased, repeats joined with `", "`) and never holds without a
 response. The
 branch is decided the first time the choice is reached and kept in the
@@ -1855,7 +1866,7 @@ before its callee, one file at a time, ends with the call working.
 A `request` step (`Plugins.Request`) calls a service as a proxy user of
 the tenant. The URL's scheme, host and port are fixed at `init/1`; the
 path and query and the header values are resolved against the view
-(`Plugins.Template.resolve/2`) when it runs. `source` is the body sent.
+(`Plugin.Template.resolve/2`) when it runs. `source` is the body sent.
 The step registers three outputs (`outputs/0`): `body` (the default),
 `status` and `headers`, keyed. Its To list (`"targets"`,
 `Targets.parse/3`) takes at least one row and the body to one place at
@@ -1990,7 +2001,7 @@ secrets, report: {pid, ref}}`, nil on every client connection:
 sees that type too.
 
 The request body goes after the head: a binary in one write, a
-`Pipelines.Body` handle a chunk at a time (`send_parts/3`). A handle
+`Plugin.Body` handle a chunk at a time (`send_parts/3`). A handle
 whose file cannot be read is logged and fails the call `connection`; the
 file is the caller's exchange's until its phase ends, so it is there
 while the step runs. The
@@ -2023,7 +2034,7 @@ response file that a later step replaces in the exchange is not released
 by the exchange; `TempFileCleanup` removes it.
 
 The plugin says `body_handles?/1`, so the runner hands it its body and
-its view's bodies as `Pipelines.Body` handles, unread (<<body-hold>>).
+its view's bodies as `Plugin.Body` handles, unread (<<body-hold>>).
 `Location.read/2` returns a whole body held in a file as its handle, and
 `outgoing_body/2` puts that handle in the call: `ForwardCall` writes it a
 chunk at a time with its size as `content-length`, so the body never
@@ -2567,7 +2578,7 @@ recorded with them; `Location.write/3` writes it by name (whole, the
 whole map held to the variable cap as one variable), and a read of it
 is refused. A wrapper reads it as `input` (`Runner`'s `call_input/1`),
 so the `input` location, condition, `${input.<name>}` and Lua's `input`
-reach it, and a Script's `vars` table leaves the key out. `Plugins.Location` names those
+reach it, and a Script's `vars` table leaves the key out. `Plugin.Location` names those
 places: a parsed location is `%{in: kind, name: n}` for `:query`,
 `:request_headers`, `:response_headers` and `:vars`, and `%{in: kind,
 path: segments | nil}` for `:request_body` and `:response_body` (nil is
@@ -2757,7 +2768,7 @@ exchange's (`DataMasker.shown_url/3` under the same `vars_scope`).
 ===== Step outputs
 
 A step leaves what it produced in the exchange under its id, for the
-later steps of the same pipeline (`Pipelines.StepOutputs`). A plugin
+later steps of the same pipeline (`Plugin.StepOutputs`). A plugin
 returns it as `values` in its extras, output name to value, beside its
 `writes`: Request `body`, `status`, `headers` (`written_and_values/2`),
 Script `body` (what it returned) and `outputs` (`put_values/5`, also
@@ -3177,7 +3188,7 @@ pipeline test run's scope is never swept this way
 (`Sweeper.sweep_loaded_versions/1` skips a `Scope.scoped?/1` key): the
 run prepared its pipelines at a version the engine need not hold, and it
 drops its scope itself when it ends. An entry whose value holds a
-`Pipelines.Body` file under `"body"` (a cached response, spec 062 S3)
+`Plugin.Body` file under `"body"` (a cached response, spec 062 S3)
 releases the file when it is replaced, evicted, expired, deleted or
 cleared. When the sweeper starts it removes every `tenants/*/cache`
 directory under the body storage root: the files of entries that died
@@ -3559,7 +3570,7 @@ so.
 during a long download takes only the store's name, `TempFileCleanup`
 sweeps a link a crash left behind, and `Body.stream/2` keeps it fresh
 while it is read. A body gone before the link is a miss. The hit's
-answer carries the body (`binary() | Pipelines.Body.t()`: `check_answer`,
+answer carries the body (`binary() | Plugin.Body.t()`: `check_answer`,
 `Result.answer`, `LocalAnswer` and `MockResponseSteps` take both) and
 its trailers. HTTP/1.1 `serve_pipeline_answer/4` sends a handle as
 `{:stream, head, pieces}` with `Content-Length`, or chunked with the
@@ -4511,7 +4522,7 @@ reads it there when it builds the hold's `spool` options (its
 `BodySpool` is `Proxy.BodyTee`'s spill path read back: `open/1` starts a
 tee in `:memory` mode with `on_overflow: :spill_to_file` at the
 threshold, `feed/2` appends, and `to_body/1` closes the file and returns
-a `Pipelines.Body` handle, `{:inline, binary}` at or under the threshold
+a `Plugin.Body` handle, `{:inline, binary}` at or under the threshold
 and `{:file, path, size}` over it. The file is
 `BodyStorage.generate_file_path/4`'s, in the tenant's date directory,
 under the record id `"<exchange>-held-<side>"` (`request`, `response`,
@@ -5129,7 +5140,7 @@ a Script's `json.decode` decodes what the script hands it, with
 does not decode; `json.decode` raises a Lua error): objects stay
 `Jason.OrderedObject`, which keeps key order and a key that appears twice,
 and decoding into ordered objects is faster than
-into maps. `Plugins.JsonPath` holds what they share with Transform: a
+into maps. `Plugin.JsonPath` holds what they share with Transform: a
 path is dot-separated keys, a non-negative integer segment indexes an
 array, a leading `$.` is dropped and `$` or blank is the root; a literal
 is a setting's text read as JSON, or the text itself when it is not JSON.
@@ -5373,7 +5384,7 @@ cue whatever its section does.
 
 A Script step is `{"direction", "language": "lua", "source", "mode",
 "target"}`; the source is at most 64 KiB and `target` a
-`Plugins.Location`, the direction's whole body when absent, refused when
+`Plugin.Location`, the direction's whole body when absent, refused when
 the direction may not write it. `Plugins.Script.Settings.init/1` parses
 the source with `Script.Lua.check/1` (the compile `prepare/1` uses) and
 refuses a syntax error with its line, and returns `%{direction, source, hash, target, reads}`, the
@@ -5612,7 +5623,7 @@ Without a view (a step that reads only its own body) only its own side is
 set. The request facts come from `HttpUtils.request_fact/2`, the function
 `${path}`, `${method}`, `${request_id}`, `${timestamp}` and
 `${client_ip}` resolve through, on the view's request, the map
-`Plugins.Template.resolve/3` reads: `req.path` is the path without the
+`Plugin.Template.resolve/3` reads: `req.path` is the path without the
 query as the exchange holds it at the step, after any earlier Rewrite
 (`Transform.Head` puts the new path on the request), the same string
 `${path}` gives a Respond or Fail there. `timestamp` is

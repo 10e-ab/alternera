@@ -49,14 +49,14 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   """
 
   require Logger
-  require AlterneraProxy.Pipelines.Body
+  require AlterneraProxy.Plugin.Body
 
   alias AlterneraProxy.Compression
-  alias AlterneraProxy.Pipelines.Body
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.StepOutcomes
   alias AlterneraProxy.Pipelines.WireSecrets
+  alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.ExchangeMetadata
   alias AlterneraProxy.Proxy.HeldBytesBudget
@@ -265,7 +265,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   the cap (forward the original bytes and head), or `{:skip, reason}` when
   the steps did not run.
 
-  `entity` is a binary or a `Pipelines.Body` handle, and the encoded and
+  `entity` is a binary or a `Plugin.Body` handle, and the encoded and
   decoded results come back in the form given. A file-backed entity the
   steps left as it was comes back as the same handle, unread here; a body
   a step changed comes back inline.
@@ -662,7 +662,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   (`Pipelines.WireSecrets`): a Request step's call, which arrives over the
   loopback unresolved (`Proxy.ForwardCall`), stamped with its parent
   exchange's token, which the call's exchange takes as its own. The
-  entity (a binary, or the body as the codec held it, `Pipelines.Body`) is
+  entity (a binary, or the body as the codec held it, `Plugin.Body`) is
   decoded within `cap`, resolved and encoded again with the same coding;
   the result is a binary. `:unchanged`
   when it holds no reference; `{:skip, reason}` when it cannot be decoded

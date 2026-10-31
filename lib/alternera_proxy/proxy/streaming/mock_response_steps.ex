@@ -8,7 +8,7 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseSteps do
   The codecs that serve mocks (`H1PoolForwarder`, `H2HolderCodec`) hand over
   the mock response as they are about to send it: its status, its header
   list (framing headers already gone) and its whole body, after the
-  serve-time re-compression; the body is a binary, or a `Pipelines.Body`
+  serve-time re-compression; the body is a binary, or a `Plugin.Body`
   handle (a response cache's hit of a body kept in a file), which the body
   steps get under the usual hold: within it the body is read and held,
   past it they run without the body (`BodyRewrite.unheld/5`). The header phase runs first
@@ -37,9 +37,9 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseSteps do
 
   require Logger
 
-  alias AlterneraProxy.Pipelines.Body
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.StepOutcomes
+  alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.ExchangeMetadata
   alias AlterneraProxy.Proxy.OriginalResponse

@@ -3,7 +3,7 @@ defmodule AlterneraProxy.Proxy.RewrittenBodiesStoreTest do
   `RewrittenBodies.store/4`: the bodies a pipeline rewrote, kept next to an
   exchange's own and under the same rules. A large body for a host on the
   tenant's file-storage list is a file; for any other host only its start
-  is kept. A body held in a file (`Pipelines.Body`, spooled while the steps
+  is kept. A body held in a file (`Plugin.Body`, spooled while the steps
   ran) is renamed into place rather than copied, unless the tenant redacts
   bodies: then it is read, redacted and written like any other.
 

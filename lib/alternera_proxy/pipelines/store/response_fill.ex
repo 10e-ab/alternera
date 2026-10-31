@@ -34,7 +34,7 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseFill do
   releases that file when the entry is replaced, evicted or deleted
   (`Store.Writer`); `Store.Sweeper` removes every `tenants/*/cache` at
   boot (D1). A hit reads the file through a hard link of its own
-  (`Pipelines.Body.link/1`), so an eviction during a long download does
+  (`Plugin.Body.link/1`), so an eviction during a long download does
   not take the bytes away.
 
   The headers are kept without the ones that frame or belong to the
@@ -47,9 +47,9 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseFill do
   require Logger
 
   alias AlterneraProxy.BodyStorage
-  alias AlterneraProxy.Pipelines.Body
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.Store.Flight
+  alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.BodyTee
   alias AlterneraProxy.Proxy.HeldBytesBudget
 
@@ -235,9 +235,9 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseFill do
   hard link of the hit's own: an eviction or a replacement while the body
   streams to the client removes only the store's name. The link is a held
   file (`Proxy.BodySpool.held_file?/1`) in the tenant's body directory, so
-  the door releases it when the response is out (`Pipelines.Body.release/1`)
+  the door releases it when the response is out (`Plugin.Body.release/1`)
   and `TempFileCleanup` takes one a crash left behind; reading it keeps it
-  fresh (`Pipelines.Body.stream/2`). `:gone` when the file went before the
+  fresh (`Plugin.Body.stream/2`). `:gone` when the file went before the
   link was made.
   """
   @spec pin(map(), String.t()) :: {:ok, map()} | :gone

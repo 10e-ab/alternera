@@ -211,7 +211,7 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
 
     # The record keeps a cut copy of a large value (`StepVars.cut/1`): the
     # summary copies the variables after every step that wrote, and its
-    # outputs (`Pipelines.StepOutputs`) are cut alike.
+    # outputs (`Plugin.StepOutputs`) are cut alike.
     # A Call step's inputs (spec 059) and a step's context writes (spec 063)
     # are values like the variables.
     base

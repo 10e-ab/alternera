@@ -77,7 +77,7 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseStepsTest do
 
   defp body_op(action, attrs), do: Map.merge(%{"type" => "body", "action" => action}, attrs)
 
-  # Transform steps with a source and a target (`Plugins.Location`): a
+  # Transform steps with a source and a target (`Plugin.Location`): a
   # request header into a variable, the variable into a response header,
   # and a field of the mock's body into another response header.
   defp exchange_steps(tenant) do

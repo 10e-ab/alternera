@@ -2,7 +2,7 @@ defmodule AlterneraProxy.Proxy.HttpUtilsStepsTemplateTest do
   @moduledoc """
   `${steps.<id>.<output>}` and `${steps.<id>.<output>.<key-or-json-path>}`
   (spec 056 S2, `contracts/step-outputs.md`, research R3): resolved against
-  the view's `steps` (`Plugins.Template.resolve/3`, through
+  the view's `steps` (`Plugin.Template.resolve/3`, through
   `HttpUtils.resolve_variables/2`). A value that is not a string is written
   as JSON, a missing one as `""`, and in a Request's URL each value is
   percent-encoded on its own.
@@ -13,8 +13,8 @@ defmodule AlterneraProxy.Proxy.HttpUtilsStepsTemplateTest do
   use ExUnit.Case, async: false
 
   alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Plugins.Location
-  alias AlterneraProxy.Plugins.Template
+  alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Template
 
   defmodule StubCall do
     @moduledoc false

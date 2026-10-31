@@ -9,10 +9,10 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseFillTest do
   # async: false — one test lowers the instance's held-bytes budget.
   use AlterneraProxy.DataCase, async: false
 
-  alias AlterneraProxy.Pipelines.Body
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.Store.Flight
   alias AlterneraProxy.Pipelines.Store.ResponseFill
+  alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.HeldBytesBudget
 

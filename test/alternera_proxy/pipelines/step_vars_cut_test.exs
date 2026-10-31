@@ -11,7 +11,7 @@ defmodule AlterneraProxy.Pipelines.StepVarsCutTest do
 
   alias AlterneraProxy.Pipelines.StepOutcomes
   alias AlterneraProxy.Pipelines.StepVars
-  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Plugin.Location
 
   @limit StepVars.recorded_bytes()
 

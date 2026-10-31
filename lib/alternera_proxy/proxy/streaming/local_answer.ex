@@ -35,14 +35,14 @@ defmodule AlterneraProxy.Proxy.Streaming.LocalAnswer do
   """
 
   alias AlterneraProxy.MediaType
-  alias AlterneraProxy.Pipelines.Body
   alias AlterneraProxy.Pipelines.StepOutcomes
+  alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.ExchangeMetadata
 
   @type answer :: %{
           required(:status) => 100..599,
           required(:headers) => [{String.t(), String.t()}],
-          required(:body) => binary() | AlterneraProxy.Pipelines.Body.t(),
+          required(:body) => binary() | AlterneraProxy.Plugin.Body.t(),
           optional(:trailers) => [{String.t(), String.t()}],
           optional(:content_type) => String.t() | nil
         }

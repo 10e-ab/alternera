@@ -12,7 +12,7 @@ defmodule AlterneraProxy.Pipelines.PreviewInputsWrapperParametersTest do
 
   alias AlterneraProxy.Pipelines.PreviewInputs
   alias AlterneraProxy.Pipelines.VarRefs
-  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Plugin.Location
 
   @key Location.outer_key()
 

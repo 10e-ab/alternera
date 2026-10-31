@@ -200,7 +200,7 @@ defmodule AlterneraProxy.Plugins.Validate do
   # A step prepared before outputs has no rows.
   defp rows(opts), do: Map.get(opts, :targets, [])
 
-  # `valid` and `errors` are the step's outputs too (`Pipelines.StepOutputs`).
+  # `valid` and `errors` are the step's outputs too (`Plugin.StepOutputs`).
   defp settle(body, opts, summary, values) do
     case Targets.writes(rows(opts), values) do
       [] -> {:ok, body, summary, %{values: values}}

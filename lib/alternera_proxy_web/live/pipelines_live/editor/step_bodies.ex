@@ -1015,6 +1015,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   # A plugin names its step editor (`editor/0`); the LiveComponent for each
   # name lives here, on the web side. Clauses rather than a module
   # attribute, so the editors are runtime references, not compile-time ones.
+  # A plugin configured outside this repository has no clause here, so its
+  # `editor/0` returns its LiveComponent module and the last clause passes it on.
   @doc "The LiveComponent that edits a plugin's settings (`plugin.editor/0`)."
   @spec step_editor(module()) :: module()
   def step_editor(plugin), do: editor_module(plugin.editor())
@@ -1032,6 +1034,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   defp editor_module(:store), do: StoreEditor
   defp editor_module(:transform), do: TransformEditor
   defp editor_module(:validate), do: ValidateEditor
+  defp editor_module(module) when is_atom(module), do: module
 
   # What a folded branch or catch holds.
   defp part_summary(part) do

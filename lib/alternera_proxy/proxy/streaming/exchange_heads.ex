@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.Proxy.Streaming.ExchangeHeads do
   @moduledoc """
   Carries header writes a body-phase step made to the exchange's view of a
-  head (`Pipelines.Runner.exchange/1`, `Plugins.Location`) onto the header
+  head (`Pipelines.Runner.exchange/1`, `Plugin.Location`) onto the header
   list a codec forwards.
 
   The view holds a head's headers as a map; a codec holds them as a list

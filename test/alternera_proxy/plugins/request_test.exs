@@ -374,7 +374,7 @@ defmodule AlterneraProxy.Plugins.RequestTest do
   end
 
   # A response the call read into a file (`Proxy.ForwardCall` spools one
-  # over the tenant's threshold) comes back as a `Pipelines.Body` handle.
+  # over the tenant's threshold) comes back as a `Plugin.Body` handle.
   describe "a spooled response" do
     setup do
       dir = Path.join(System.tmp_dir!(), "request_spool_#{System.unique_integer([:positive])}")

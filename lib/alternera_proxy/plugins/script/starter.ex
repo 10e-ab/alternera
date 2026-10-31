@@ -138,7 +138,7 @@ defmodule AlterneraProxy.Plugins.Script.Starter do
   the body as it is, JSON or not, byte for byte.
   """
 
-  alias AlterneraProxy.Plugins.JsonPath
+  alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugins.Script.Reads
   alias AlterneraProxy.Plugins.Script.Settings
   alias AlterneraProxy.Plugins.Script.Xml

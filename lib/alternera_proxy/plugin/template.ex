@@ -1,11 +1,11 @@
-defmodule AlterneraProxy.Plugins.Template do
+defmodule AlterneraProxy.Plugin.Template do
   @moduledoc """
   Resolves a template a step's settings hold (a Respond body or header,
-  a Fail message) against the exchange view (`Plugins.Location.view/0`),
+  a Fail message) against the exchange view (`Plugin.Location.view/0`),
   the way a Rewrite value is resolved (`HttpUtils.resolve_variables/2`):
   `${var.<name>}` from the view's variables (`${var.<name>.<path>}` a value inside one), `${error.<name>}` from the
   error a catch or On error handles, `${steps.<id>.<output>}` from the
-  view's step outputs (`Pipelines.StepOutputs`, with an optional key or
+  view's step outputs (`Plugin.StepOutputs`, with an optional key or
   path after it), `${input.<name>}` from the inputs of the call the
   pipeline runs in (`Pipelines.CallInputs`), and the request's `${method}`,
   `${path}`, `${client_ip}`, `${request_id}` and `${timestamp}`, a value

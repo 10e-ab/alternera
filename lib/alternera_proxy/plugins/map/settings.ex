@@ -33,14 +33,14 @@ defmodule AlterneraProxy.Plugins.Map.Settings do
   and `[]` for `""` or `"$"` (the root is the array). `tree` is the output
   object in key order: every `to` path split into nested objects, the first
   field to name an object fixing its place. Paths and literals are parsed
-  here once (`Plugins.JsonPath`), so a request only walks the tree.
+  here once (`Plugin.JsonPath`), so a request only walks the tree.
 
   A message names the field by its 1-based position and its `to`
   (`field 3 (price.list): …`); `Pipelines.Changes.ValidateSteps` puts the
   step's position in front of it.
   """
 
-  alias AlterneraProxy.Plugins.JsonPath
+  alias AlterneraProxy.Plugin.JsonPath
 
   @directions ~w(request response)
   @outputs ~w(array in_place)

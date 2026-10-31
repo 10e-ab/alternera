@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.PipelinesLive.Plugins.LocationPickerOuterTest do
+defmodule AlterneraProxyWeb.PipelinesLive.Plugin.LocationPickerOuterTest do
   @moduledoc """
   `LocationPicker`'s inner parameters (spec 059 Q10): a target only,
   offered on every side and never as a source, a name and no path, and

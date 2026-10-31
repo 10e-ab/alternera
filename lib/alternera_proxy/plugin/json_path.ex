@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.Plugins.JsonPath do
+defmodule AlterneraProxy.Plugin.JsonPath do
   @moduledoc """
   The JSON paths and literals the body plugins share (`Plugins.Transform`,
-  `Plugins.Map`, `Plugins.Location`).
+  `Plugins.Map`, `Plugin.Location`).
 
   A path is dot-separated keys (`user.address.city`); a leading `$.` is
   accepted and ignored, and `""` or `$` alone name the root. A segment that
@@ -26,10 +26,10 @@ defmodule AlterneraProxy.Plugins.JsonPath do
   Splits a path into segments. Anything that is not a string has no
   segments.
 
-      iex> AlterneraProxy.Plugins.JsonPath.segments("$.items.0.price")
+      iex> AlterneraProxy.Plugin.JsonPath.segments("$.items.0.price")
       ["items", "0", "price"]
 
-      iex> AlterneraProxy.Plugins.JsonPath.segments("$")
+      iex> AlterneraProxy.Plugin.JsonPath.segments("$")
       []
   """
   @spec segments(term()) :: segments()
@@ -98,7 +98,7 @@ defmodule AlterneraProxy.Plugins.JsonPath do
   def fetch(_scalar, _segments), do: :error
 
   @doc """
-  The value at `segments` inside a variable's value (`Plugins.Location`'s
+  The value at `segments` inside a variable's value (`Plugin.Location`'s
   `vars` with a path, a `${var.name.path}` template): as `fetch/2`, except
   that text is read as JSON first, as a body path reads the body, so a
   variable holding JSON as text can be walked. Text that is not JSON has

@@ -6,7 +6,7 @@ defmodule AlterneraProxy.Plugins.Return do
       %{"value" => "part ${input.item_number}"}
 
   One of the two: `from`, a location read as a step's source is
-  (`Plugins.Location`), or `value`, a template (`Plugins.Template`). The
+  (`Plugin.Location`), or `value`, a template (`Plugin.Template`). The
   value becomes the result of the Call step that runs the pipeline (its
   `body` output, `Plugins.Call`), and the steps after Return do not run:
   not the rest of its section, nor the sections after it.
@@ -29,8 +29,8 @@ defmodule AlterneraProxy.Plugins.Return do
       "Ends a called pipeline's flow: its value (a template, or a place it reads) is the result of the Call step that ran the pipeline. Outside a call it ends the current side's steps.",
     feature: nil
 
-  alias AlterneraProxy.Plugins.Location
-  alias AlterneraProxy.Plugins.Template
+  alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Template
 
   @keys ~w(from value direction)
   @max_value_bytes 8_000

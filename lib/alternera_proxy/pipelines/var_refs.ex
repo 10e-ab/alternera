@@ -20,14 +20,14 @@ defmodule AlterneraProxy.Pipelines.VarRefs do
   (`Location.outer_key/0`) is never one.
 
   `step_reads/1` does the same for the outputs a pipeline's steps read of
-  each other (`Pipelines.StepOutputs`): `{"in": "steps"}` locations,
+  each other (`Plugin.StepOutputs`): `{"in": "steps"}` locations,
   `${steps.…}` templates and `step` conditions
   (`StepOutputs.settings_refs/1`), and a script's `steps` table
   (`Script.Reads`, `StepOutputs.script_refs/1`).
   """
 
-  alias AlterneraProxy.Pipelines.StepOutputs
-  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.StepOutputs
   alias AlterneraProxy.Plugins.Script.Reads
 
   @lua_dot ~r/\bvars\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)/

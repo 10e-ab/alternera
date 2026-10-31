@@ -71,9 +71,9 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.Compression
   alias AlterneraProxy.DataRedactor
-  alias AlterneraProxy.Pipelines.Body
   alias AlterneraProxy.Pipelines.Store.ResponseFill
   alias AlterneraProxy.Pipelines.WireSecrets
+  alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.BodyTee
   alias AlterneraProxy.Proxy.CredentialRedaction
   alias AlterneraProxy.Proxy.ExchangeMetadata
@@ -2027,7 +2027,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
     end
   end
 
-  # A rewritten body held in a file (`Pipelines.Body`, a spool the codec
+  # A rewritten body held in a file (`Plugin.Body`, a spool the codec
   # releases once the exchange is done) gets a name of its own for the
   # recorder (`Body.link/1`), made here, in the codec's process, before the
   # codec's release; the recorder renames it into place

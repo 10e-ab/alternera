@@ -10,7 +10,7 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
   `lua` when absent; `source` is the script, at most 64 KiB. The source is
   parsed, not run, so a syntax error refuses the write with its line. A
   step without a source (absent or blank) is kept and does nothing, as a
-  Transform step without actions does. `target` (`Plugins.Location`) is
+  Transform step without actions does. `target` (`Plugin.Location`) is
   where the returned value goes, the direction's whole body when absent;
   the direction bounds it (`Location.allowed/3`), and a body target is
   the whole body, never a path in it. `targets` is the To list instead
@@ -55,7 +55,7 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
   """
 
   alias AlterneraProxy.Pipelines.Targets
-  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugins.Script.Lua
   alias AlterneraProxy.Plugins.Script.Omit
   alias AlterneraProxy.Plugins.Script.Reads
@@ -216,7 +216,7 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
   # The To list: its body row is the target, checked as one; the rest are
   # `outputs` rows. Without a list, the single target as it always was.
   # An empty list writes nothing: the step only keeps what it returned and
-  # set in `outputs`, for the steps after it (`Pipelines.StepOutputs`), as
+  # set in `outputs`, for the steps after it (`Plugin.StepOutputs`), as
   # an empty list does for a Request or a Call.
   defp targets(%{"targets" => _rows} = settings, direction, access) do
     with {:ok, rows} <- prefixed(Targets.parse(settings, outputs(), access), "Script: ") do

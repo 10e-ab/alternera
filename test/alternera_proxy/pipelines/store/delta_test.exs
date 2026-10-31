@@ -6,7 +6,7 @@ defmodule AlterneraProxy.Pipelines.Store.DeltaTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Pipelines.Store.Delta
-  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Plugin.Location
 
   @scope {"p", "p"}
 

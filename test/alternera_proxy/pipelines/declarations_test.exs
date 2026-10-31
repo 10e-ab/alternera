@@ -8,7 +8,7 @@ defmodule AlterneraProxy.Pipelines.DeclarationsTest do
 
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.Declarations
-  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Plugin.Location
 
   @greeting [
     %{"name" => "name", "required" => true, "description" => "the name to greet"},

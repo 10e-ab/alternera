@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.PipelinesLive.Plugins.LocationPickerContextTest do
+defmodule AlterneraProxyWeb.PipelinesLive.Plugin.LocationPickerContextTest do
   @moduledoc """
   `LocationPicker`'s Context place (spec 063 FR-020): a source on every
   side, a name and an optional path; a To place only while the pipeline

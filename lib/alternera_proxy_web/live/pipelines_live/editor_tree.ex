@@ -964,7 +964,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
 
   @doc """
   Every plugin step whose outputs the node `key` may read
-  (`Pipelines.StepOutputs`), in flow order: the steps the walk visits
+  (`Plugin.StepOutputs`), in flow order: the steps the walk visits
   before it across Before, Implementation and After (a step inside an
   earlier Choice branch or Try counts; the node's own steps, after it in
   the walk, do not). An On error node reads every step of those three

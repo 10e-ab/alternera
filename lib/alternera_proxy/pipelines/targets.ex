@@ -11,7 +11,7 @@ defmodule AlterneraProxy.Pipelines.Targets do
 
   A row names one registered output, a `key` when the output is keyed
   (one named value of a set, a header) and the location it is written
-  to (`Plugins.Location`). A step that carries a single `"target"`, the
+  to (`Plugin.Location`). A step that carries a single `"target"`, the
   shape every step had before, has one row of the plugin's default
   output; a step carries one or the other, never both.
 
@@ -42,7 +42,7 @@ defmodule AlterneraProxy.Pipelines.Targets do
   failed step's error (`Runner.Error`'s `outputs`).
   """
 
-  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Plugin.Location
 
   @type row :: %{
           output: String.t(),

@@ -2,7 +2,7 @@ defmodule AlterneraProxy.Plugins.JsonPathTest do
   @moduledoc "The paths and literals the Transform and Map plugins share."
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Plugins.JsonPath
+  alias AlterneraProxy.Plugin.JsonPath
   alias Jason.OrderedObject
 
   doctest JsonPath

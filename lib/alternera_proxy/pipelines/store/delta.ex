@@ -20,12 +20,12 @@ defmodule AlterneraProxy.Pipelines.Store.Delta do
   does. The variable holding what inner pipelines wrote for their
   wrappers (`Location.outer_key/0`) is a map and is diffed per key.
 
-  A body or value held in a file (`Pipelines.Body`) is read: an entry
+  A body or value held in a file (`Plugin.Body`) is read: an entry
   outlives the exchange whose files it would name.
   """
 
-  alias AlterneraProxy.Pipelines.Body
-  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Plugin.Body
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Proxy.HeaderUtils
 
   require Body

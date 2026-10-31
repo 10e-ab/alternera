@@ -411,7 +411,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
         </code>
       </p>
 
-      <%!-- The outputs the steps read of earlier steps (`Pipelines.StepOutputs`):
+      <%!-- The outputs the steps read of earlier steps (`Plugin.StepOutputs`):
            what a step leaves for the ones after it. A step that reads
            one not before it is refused on save (`Pipelines.FlowCheck`). --%>
       <p

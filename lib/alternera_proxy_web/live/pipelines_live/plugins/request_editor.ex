@@ -391,7 +391,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
   defp side(_settings), do: "request"
 
   # What a Request with no To row does, in every section: it only keeps its
-  # outputs for the steps after it (`Pipelines.StepOutputs`). Among an
+  # outputs for the steps after it (`Plugin.StepOutputs`). Among an
   # Implementation's own steps rows to the response make it the response.
   defp empty_targets_note("answer"),
     do:

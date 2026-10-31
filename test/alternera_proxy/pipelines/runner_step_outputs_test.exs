@@ -13,7 +13,7 @@ defmodule AlterneraProxy.Pipelines.RunnerStepOutputsTest do
   import ExUnit.CaptureLog
 
   alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Pipelines.StepOutputs
+  alias AlterneraProxy.Plugin.StepOutputs
 
   defmodule StubCall do
     @moduledoc false

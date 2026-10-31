@@ -7,7 +7,7 @@ defmodule AlterneraProxy.Proxy.HttpUtilsResolveVariablesTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Pipelines.Runner.Error
-  alias AlterneraProxy.Plugins.JsonPath
+  alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Proxy.HttpUtils
 
   @data %{client_ip: "10.1.2.3", request_id: "req-1", method: "POST", path: "/api"}

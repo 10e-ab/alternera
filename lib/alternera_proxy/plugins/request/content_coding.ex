@@ -13,7 +13,7 @@ defmodule AlterneraProxy.Plugins.Request.ContentCoding do
       `{:error, "unsupported_encoding", message}`.
 
   A body in memory is decoded in memory; one the call spooled to a file
-  (`Pipelines.Body`) is decoded a chunk at a time into a new file beside
+  (`Plugin.Body`) is decoded a chunk at a time into a new file beside
   it, and the coded file is removed. The decoded size is held to `cap`
   bytes (the call's cap), so a small coded body cannot unpack into an
   unbounded one; past it the step fails `unsupported_encoding` too, since
@@ -22,7 +22,7 @@ defmodule AlterneraProxy.Plugins.Request.ContentCoding do
 
   require Logger
 
-  alias AlterneraProxy.Pipelines.Body
+  alias AlterneraProxy.Plugin.Body
 
   @chunk_bytes 65_536
 

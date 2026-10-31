@@ -44,10 +44,10 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     Termination
   }
 
-  alias AlterneraProxy.Pipelines.Body
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.StepOutcomes
   alias AlterneraProxy.Pipelines.Store.ResponseFill
+  alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.AuthRenewal
   alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.HeldBytesBudget
@@ -2391,7 +2391,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
 
   # Stream ended while still under the cap: evaluate the spy on the full
   # buffered body and flush head + body + terminator in one write. `held`,
-  # when the body spooled, is its `Pipelines.Body` (`spool_spy_chunk/5`);
+  # when the body spooled, is its `Plugin.Body` (`spool_spy_chunk/5`);
   # the files go once the response is out.
   defp spy_flush_final(state, bytes, sb, held \\ nil) do
     body = held || [bytes | sb.buf] |> Enum.reverse() |> IO.iodata_to_binary()
@@ -2782,7 +2782,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     do: %{body: bytes, content_type: content_type}
 
   # The exchange after the response body steps, and the response headers
-  # they wrote (`Plugins.Location`), for `apply_response_head_changes/2`.
+  # they wrote (`Plugin.Location`), for `apply_response_head_changes/2`.
   defp put_exchange_after_body(state, new_exchange) do
     changes =
       case {state.exchange.response, new_exchange.response} do

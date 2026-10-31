@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.LocationContextTest do
+defmodule AlterneraProxy.Plugin.LocationContextTest do
   @moduledoc """
   The `context` place (spec 063 FR-021, FR-021b, FR-022, FR-025, FR-026):
   read by name with an optional path, written whole by name only, once,
@@ -7,7 +7,7 @@ defmodule AlterneraProxy.Plugins.LocationContextTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Plugin.Location
 
   defp location(settings) do
     {:ok, location} = Location.parse(Map.put(settings, "in", "context"))

@@ -1,6 +1,6 @@
 defmodule AlterneraProxyWeb.Components.PipelineStepOutputsDisplayTest do
   @moduledoc """
-  A step's outputs (`Pipelines.StepOutputs`) as `step_outcomes/1` shows
+  A step's outputs (`Plugin.StepOutputs`) as `step_outcomes/1` shows
   them: beside its variables, folded the same way, masked as values with
   the `headers` output's entries masked each as its header; and the
   preview's saved-output line saying when a replayed call left no body.

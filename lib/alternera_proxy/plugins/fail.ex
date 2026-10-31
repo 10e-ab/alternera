@@ -30,8 +30,8 @@ defmodule AlterneraProxy.Plugins.Fail do
     feature: nil
 
   alias AlterneraProxy.Pipelines.Runner.Error
-  alias AlterneraProxy.Plugins.Location
-  alias AlterneraProxy.Plugins.Template
+  alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Template
 
   @keys ~w(type message status error_target)
   @max_message_bytes 2_000

@@ -118,16 +118,16 @@ defmodule AlterneraProxy.Plugins.Request do
   require Logger
 
   alias AlterneraProxy.Licensing
-  alias AlterneraProxy.Pipelines.Body
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.SavedStepOutputs
   alias AlterneraProxy.Pipelines.SecretParts
   alias AlterneraProxy.Pipelines.Targets
   alias AlterneraProxy.Pipelines.WireSecrets
-  alias AlterneraProxy.Plugins.JsonPath
-  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Plugin.Body
+  alias AlterneraProxy.Plugin.JsonPath
+  alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Template
   alias AlterneraProxy.Plugins.Request.ContentCoding
-  alias AlterneraProxy.Plugins.Template
   alias AlterneraProxy.Proxy.ForwardCall
   alias AlterneraProxy.Proxy.RecordedBody
   alias AlterneraProxy.Settings
@@ -383,7 +383,7 @@ defmodule AlterneraProxy.Plugins.Request do
   defp written(opts, response), do: opts |> written_and_values(response) |> elem(0)
 
   # The writes, and the step's outputs (`extras.values`,
-  # `Pipelines.StepOutputs`): the status and the headers always, the body
+  # `Plugin.StepOutputs`): the status and the headers always, the body
   # only when a later step reads it (`keep_body?`, set by the runner): JSON
   # when it is, as a variable takes it, else the text. Reading it for an
   # output reads a spooled body into memory.
@@ -1300,7 +1300,7 @@ defmodule AlterneraProxy.Plugins.Request do
   defp whole_body?(_target), do: false
 
   # A whole body takes the response as it came (a spooled one as its file,
-  # `Pipelines.Body`, which the exchange then holds); a JSON path or a
+  # `Plugin.Body`, which the exchange then holds); a JSON path or a
   # variable takes JSON when the body is JSON, a spooled one read whole,
   # bounded by the call's cap, and its file removed.
   defp written_value(%{in: kind, path: nil}, response)
@@ -1411,7 +1411,7 @@ defmodule AlterneraProxy.Plugins.Request do
   defp port_part(port) when is_integer(port), do: ":#{port}"
   defp port_part(_port), do: ""
 
-  # The query by name, as `Plugins.Location` reads one: a parameter sent
+  # The query by name, as `Plugin.Location` reads one: a parameter sent
   # twice is its values joined with ", ". Built while the step reports a
   # failure, so it never raises: a component that is not valid
   # percent-encoding (`%zz`, from the setting or a template) is kept as

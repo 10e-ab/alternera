@@ -1,0 +1,58 @@
+# Breaking the Location cycle
+
+Design note, 2026-10-31, follows `docs/MODULARIZATION_RESEARCH.md`
+("Extracting pipeline plugins", step 1). The goal is an SDK under
+`AlterneraProxy.Plugin.*` that depends on no `Pipelines` module.
+
+## The cycle
+
+`Plugins.Location` is the shared language of steps: parsing a location,
+reading and writing it against the exchange view. Nineteen files outside
+`plugins/` call it, including the runner, so it belongs in the SDK. It uses
+very little of `Pipelines`:
+
+| Location uses | Which functions | That module depends on |
+|---|---|---|
+| `Pipelines.Body` | `read/1`, `t/0` | nothing internal |
+| `Pipelines.StepOutputs` | `fetch/3`, `scope/0` | `Plugin.JsonPath` |
+| `Pipelines.CallInputs` | `name?/1`, `fetch/3` | `Flow`, `Node`, `Location`, `Script.Reads` |
+| `Pipelines.ContextDeclarations` | `convert/2`, a delegate to `Declarations` | `CallInputs`, `Declarations` |
+
+The back edges come from the last two. `CallInputs` and `Declarations` use
+`Location` to parse and read inputs, and that direction is right: pipelines
+depend on the SDK. The two functions `Location` needs from each are small
+and pure, so the cycle goes by moving them.
+
+## Steps
+
+Each step is one mechanical commit that keeps the suite green.
+
+1. Move `Pipelines.Body` to `Plugin.Body` and `Pipelines.StepOutputs` to
+   `Plugin.StepOutputs`.
+2. Add `Plugin.Input` with the name pattern, `name?/1` and `fetch/3`, taken
+   from `CallInputs`, which keeps a delegate for its callers.
+3. Add `Plugin.ValueType` with `convert/2`, taken from `Declarations`, which
+   keeps a delegate as well.
+4. Move `Plugins.Location` to `Plugin.Location`.
+5. Add a test that fails when a module under `AlterneraProxy.Plugin.*` names
+   `AlterneraProxy.Pipelines.*`, so the cycle cannot come back. A nested
+   Boundary replaces it once the inner boundaries exist.
+
+## Left after this
+
+These edges remain and do not block the cycle:
+
+- `Plugin.Template` calls `Proxy.HttpUtils`, which aliases
+  `Pipelines.TenantVars`. Variable resolution has to move into the SDK
+  before the check in step 5 covers `Proxy.*`.
+- `Location` matches `%Proxy.Response{}`. `Proxy.Response` has no internal
+  dependencies, so it can become `Plugin.Response` or stay allow-listed.
+- `Location` uses `H1Grammar.token?/1` and `Settings.Defaults`.
+- `Script.Reads` and `Script.Sandbox` are used by core and the mock scripts.
+  They are the next step towards extracting Script.
+
+## Cost
+
+`Body` and `StepOutputs` are named in 58 files. The parked External plugin
+branch touches the same code and needs a rebase after each move, so it is
+cheaper to land this series together than one step at a time across weeks.

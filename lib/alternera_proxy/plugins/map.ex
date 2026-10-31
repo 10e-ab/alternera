@@ -41,13 +41,13 @@ defmodule AlterneraProxy.Plugins.Map do
       "Maps a JSON body to a new shape with a list of fields: renames, projects and restructures without code.",
     feature: nil
 
+  alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugins.JsonArrayStream, as: ArrayStream
-  alias AlterneraProxy.Plugins.JsonPath
   alias AlterneraProxy.Plugins.Map.Mapper
   alias AlterneraProxy.Plugins.Map.Settings
 
   # The mapped body, which later steps read as the step's `body` output
-  # (`Pipelines.StepOutputs`); a Map step has no To list.
+  # (`Plugin.StepOutputs`); a Map step has no To list.
   @impl true
   def outputs do
     [

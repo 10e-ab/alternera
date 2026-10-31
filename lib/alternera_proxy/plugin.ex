@@ -133,9 +133,9 @@ defmodule AlterneraProxy.Plugin do
   the step is stopped, not waited for; the Request step).
 
   `body_handles?/1` (optional, false when absent) says the step takes the
-  bodies as the runner holds them, `Pipelines.Body` handles in memory or
+  bodies as the runner holds them, `Plugin.Body` handles in memory or
   in a file, instead of binaries: its body phase gets the body as a
-  handle, its view's bodies are handles, and `Plugins.Location.read/2`
+  handle, its view's bodies are handles, and `Plugin.Location.read/2`
   hands back a whole body held in a file as it is (a path reads it, at
   most 16 MiB). The step may return the handle it got, unchanged. The
   Request step says it, so a large source is sent from its file and never
@@ -197,10 +197,10 @@ defmodule AlterneraProxy.Plugin do
   ## The exchange
 
   A step that reads or writes other places of the exchange than the
-  message its phase hands it (a source and a target, `Plugins.Location`)
+  message its phase hands it (a source and a target, `Plugin.Location`)
   says so with `exchange?/1` for its prepared settings; the default is
   false. Only then does its context carry `:view`, the
-  `t:AlterneraProxy.Plugins.Location.view/0` of the exchange as the earlier
+  `t:AlterneraProxy.Plugin.Location.view/0` of the exchange as the earlier
   steps left it: the request (as forwarded, in the later phases), the
   response head, the bodies the forwarder holds and the exchange's
   variables. The step reads its source with `Location.read/2` and returns
@@ -214,7 +214,7 @@ defmodule AlterneraProxy.Plugin do
   A step also returns what it produced as `values` in its extras, output
   name to value (`%{"body" => …, "status" => 200, "headers" => %{…}}`), its
   outputs whether or not a To row takes them. The runner keeps them in the
-  exchange under the step's id (`Pipelines.StepOutputs`), for the later
+  exchange under the step's id (`Plugin.StepOutputs`), for the later
   steps of the same pipeline to read: the view's `:steps` (the current
   pipeline's outputs, by step id), `{"in": "steps"}` locations,
   `${steps.<id>.<output>}` templates and `step` conditions. It keeps a
@@ -292,7 +292,7 @@ defmodule AlterneraProxy.Plugin do
   the client or into an error). The save checks those texts, the runner
   loads the tenant's variables for a step only when they reference one,
   and puts them in the context as `:tenant_vars` (and on the view as
-  `tenant_vars`, for `Plugins.Template.resolve/3`). A step that reads
+  `tenant_vars`, for `Plugin.Template.resolve/3`). A step that reads
   variables by a name it only knows when it runs (a script's
   `tenant.var/1`) says so with the optional `tenant_vars?/1`.
 
@@ -334,7 +334,7 @@ defmodule AlterneraProxy.Plugin do
           optional(:dry_run?) => boolean(),
           optional(:error) => AlterneraProxy.Pipelines.Runner.Error.t() | nil,
           optional(:content_type) => String.t() | nil,
-          optional(:view) => AlterneraProxy.Plugins.Location.view()
+          optional(:view) => AlterneraProxy.Plugin.Location.view()
         }
 
   @typedoc "Handling instructions for the forwarder. Earliest step wins per key."
@@ -347,7 +347,7 @@ defmodule AlterneraProxy.Plugin do
         }
 
   @typedoc "Locations a step writes besides its phase's message (see \"The exchange\")."
-  @type writes :: [{AlterneraProxy.Plugins.Location.t(), term()}]
+  @type writes :: [{AlterneraProxy.Plugin.Location.t(), term()}]
 
   @type extras :: %{
           optional(:directives) => directives(),
@@ -480,7 +480,8 @@ defmodule AlterneraProxy.Plugin do
   @callback response(map(), opts(), context()) :: head_result()
   @callback request_body(binary(), opts(), context()) :: body_result()
   @callback response_body(binary(), opts(), context()) :: body_result()
-  # The id of the step editor for the plugin's settings; the web layer
+  # The id of the step editor for the plugin's settings, or for a plugin
+  # configured under `:alternera_proxy, :plugins` its LiveComponent; the web layer
   # maps it to the LiveComponent, so plugins do not reference web modules.
   @callback editor() :: atom()
   @callback describe(settings()) :: String.t()

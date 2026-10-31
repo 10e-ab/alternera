@@ -1,5 +1,5 @@
 defmodule AlterneraProxy.Proxy.Streaming.H1TransformSourceTargetTest do
-  # A Transform step with a source and a target (`Plugins.Location`)
+  # A Transform step with a source and a target (`Plugin.Location`)
   # through the H1 codec: the exchange (`Pipelines.Runner.exchange/1`)
   # travels from the request phase to the response phases, a body step's
   # header writes reach the head that is forwarded, and a variable set on

@@ -74,7 +74,7 @@ defmodule AlterneraProxy.Pipelines.PreviewInputs do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.Pipelines.StepVars
-  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Proxy.TrafficQuery
 
   @type state :: :ok | :cut | :redacted

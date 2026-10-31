@@ -7,7 +7,7 @@ defmodule AlterneraProxy.Plugins.Script.OmitTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Plugins.JsonPath
+  alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugins.Script.Omit
 
   defp pruned(json, nulls, empty \\ nil) do

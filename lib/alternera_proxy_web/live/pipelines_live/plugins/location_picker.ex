@@ -2,7 +2,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker do
   @moduledoc """
   The From and To of a step editor (`TransformEditor`, `ScriptEditor`,
   `RequestEditor`): a
-  place of the exchange (`AlterneraProxy.Plugins.Location`) picked as a
+  place of the exchange (`AlterneraProxy.Plugin.Location`) picked as a
   kind (a select) and, for it, a name or a JSON path (a text field, with
   the source exchange's header and query names or body paths as
   suggestions, `hints/2`).
@@ -26,7 +26,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker do
   its kind is the one stored.
 
   A source may also name an earlier step's output (`{"in": "steps", "id":
-  …, "output": …}`, `Pipelines.StepOutputs`): the steps before this one
+  …, "output": …}`, `Plugin.StepOutputs`): the steps before this one
   (`steps_before`, from `EditorTree.steps_before/2`) each give an option
   per output of their plugin (`outputs/0`), in a "Step output" group of the
   kind select, valued `steps:<id>:<output>`. An output that takes a key
@@ -58,7 +58,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker do
 
   import AlterneraProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
 
-  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Plugin.Location
 
   @kinds [
     {"query", "Query parameter"},
@@ -77,7 +77,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker do
   # takes the path only when read).
   @named_values ["vars", "context"]
   # The kinds a step reads only, and the ones it writes only
-  # (`Plugins.Location.allowed/3`).
+  # (`Plugin.Location.allowed/3`).
   @read_only ["path"]
   @write_only ["outer"]
   # The kinds that keep a name while it is empty (`put/6`).
@@ -89,7 +89,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker do
   step's direction (`Runner.side_direction/2`): `"request"` in Before
   reads and writes the request only, `"response"` in After writes the
   response only, `"answer"` (the own Implementation steps, which make
-  the response) reads and writes both (`Plugins.Location.allowed/3`).
+  the response) reads and writes both (`Plugin.Location.allowed/3`).
   """
   @spec kinds(String.t(), String.t()) :: [{String.t(), String.t()}]
   def kinds("source", "response"), do: readable(@kinds)
@@ -104,7 +104,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker do
   @doc """
   The kind a role names when nothing is stored: the side's whole body, and
   for an `answer` step the request body it reads and the response body it
-  writes (`Plugins.Location.own_body/1`).
+  writes (`Plugin.Location.own_body/1`).
   """
   @spec default_body(String.t(), String.t()) :: String.t()
   def default_body("source", "answer"), do: "request_body"
@@ -306,7 +306,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker do
   `Script target: …`, or `Transform: a request step cannot read …` /
   `… cannot write …` for one its direction does not allow, and a Request
   step's as `Request: source: …` / `Request: target…`
-  (`Plugins.Location.allowed/3`), and a row of its To list's as
+  (`Plugin.Location.allowed/3`), and a row of its To list's as
   `Request: To row 2 (…): …` (`Pipelines.Targets`; a Validate's or a
   Script's row after `Validate: ` or `Script: `), a target shown at its
   row by `TargetList`. The pipeline editor leaves these out of

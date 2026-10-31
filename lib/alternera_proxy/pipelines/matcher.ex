@@ -18,10 +18,10 @@ defmodule AlterneraProxy.Pipelines.Matcher do
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.Runner.Error
-  alias AlterneraProxy.Pipelines.StepOutputs
   alias AlterneraProxy.Pipelines.TenantVars
-  alias AlterneraProxy.Plugins.JsonPath
-  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Plugin.JsonPath
+  alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.StepOutputs
   alias AlterneraProxy.Proxy.HttpUtils
   alias AlterneraProxy.RegexCache
 
@@ -284,7 +284,7 @@ defmodule AlterneraProxy.Pipelines.Matcher do
   Whether every condition of a `choice` branch or a `try` catch holds
   (`Pipelines.Runner`). `subject` holds what they read: `:request`,
   `:response` (nil before the response), `:vars`, `:steps` (the current
-  scope's step outputs, `Pipelines.StepOutputs`), `:input` (the inputs of
+  scope's step outputs, `Plugin.StepOutputs`), `:input` (the inputs of
   the call the pipeline runs in, `Pipelines.CallInputs`) and `:error` (nil
   outside a catch or On error). An empty list holds.
 
@@ -298,7 +298,7 @@ defmodule AlterneraProxy.Pipelines.Matcher do
       `not_empty`, `contains`, `regex`), `value`. A value that is not text
       is compared as its JSON; `not_empty` holds for a value that is
       there and is not `""`, `[]` or `{}`;
-    * `step` — an earlier step's output (`Pipelines.StepOutputs`): `id`,
+    * `step` — an earlier step's output (`Plugin.StepOutputs`): `id`,
       `output`, an optional `key` (a header, a named output) or `path`
       inside it, then `operator` and `value` as for `var`; a step that did
       not run is absent;
@@ -312,7 +312,7 @@ defmodule AlterneraProxy.Pipelines.Matcher do
       response;
     * `response_header` — `name` (any case), `operator` and `value` as
       for `var`; a header sent more than once is its values joined with
-      `", "` (`Plugins.Location.headers/1`); never holds without a
+      `", "` (`Plugin.Location.headers/1`); never holds without a
       response;
     * `error` — `name` (`type`, `message`, `step_id`, `status`,
       `attempt`, or `outputs` with a `key`: a value the failed step's To

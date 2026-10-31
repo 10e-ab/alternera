@@ -4,7 +4,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
   mounted by the pipeline editor once per step: **Status** (a number, or a
   template such as `${error.status}`; blank is 200), **Headers** (name and
   value rows, values are templates), **Body from** (a place of the exchange
-  to read the body from, `Plugins.Location`; none: the **Body** text, a
+  to read the body from, `Plugin.Location`; none: the **Body** text, a
   template) and **Content type**.
 
   The Body is edited in the code editor the Script step uses (the

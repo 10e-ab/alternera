@@ -20,7 +20,7 @@ defmodule AlterneraProxy.Pipelines.RunnerCallInputsTest do
   import ExUnit.CaptureLog
 
   alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Settings
 
   defmodule StubCall do

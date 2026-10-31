@@ -1,6 +1,6 @@
 defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
   @moduledoc """
-  A body phase takes a `Pipelines.Body` handle as well as a binary. A
+  A body phase takes a `Plugin.Body` handle as well as a binary. A
   file-backed body reaches a step as a binary, read inside the step's own
   process (never the exchange's), under a heap limit sized from the
   handle; a body no step changed comes back as the same handle, unread; a
@@ -12,7 +12,7 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
   import ExUnit.CaptureLog
 
   alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Settings
 
   defmodule Probe do
