@@ -845,5 +845,51 @@ defmodule AlterneraProxy.Integration.ReverseProxyH1Test do
       assert ours =~ ~r/^alternera-total;dur=\d+\.\d{3}, /
       assert ours =~ ~r/alternera-upstream;dur=\d+\.\d{3}$/
     end
+
+    test "a Configuration step turns Server-Timing on for a site that has it off", ctx do
+      configure_server_timing!(ctx, true)
+
+      assert {:ok, %{status: 200} = response} =
+               h1_request(ctx.http_port, "GET", "/timing", [{"Host", ctx.host}])
+
+      assert [ours] = values(response.headers, "server-timing")
+      assert ours =~ ~r/^alternera-total;dur=\d+\.\d{3}, /
+      assert ours =~ ~r/alternera-upstream;dur=\d+\.\d{3}$/
+    end
+
+    test "a Configuration step turns Server-Timing off for a site that has it on", ctx do
+      update_reverse_site!(ctx.site, %{send_server_timing: true})
+      configure_server_timing!(ctx, false)
+
+      assert {:ok, %{status: 200} = response} =
+               h1_request(ctx.http_port, "GET", "/timing", [{"Host", ctx.host}])
+
+      assert values(response.headers, "server-timing") == []
+    end
+  end
+
+  # The listener's processes are not this test's, so the licence goes in
+  # the application env rather than `Licensing.put_test_override/2`.
+  defp configure_server_timing!(ctx, value) do
+    features = Application.get_env(:alternera_proxy, :features, %{})
+
+    Application.put_env(
+      :alternera_proxy,
+      :features,
+      Map.put(Map.new(features), :configuration_plugin, true)
+    )
+
+    on_exit(fn -> Application.put_env(:alternera_proxy, :features, features) end)
+
+    insert_pipeline(%{
+      tenant_id: ctx.tenant.id,
+      name: "server timing",
+      host_pattern: ctx.host,
+      enabled: true,
+      priority: 10,
+      steps: [%{"plugin" => "configuration", "settings" => %{"send_server_timing" => value}}]
+    })
+
+    Pipelines.Engine.clear_cache(ctx.tenant.id)
   end
 end

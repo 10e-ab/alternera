@@ -79,7 +79,8 @@ defmodule AlterneraProxy.Plugins.Request do
   Every call joins the exchange's trace (`Proxy.TraceContext`): the
   exchange's own id, or the trace it is in. `trace_context` decides whether
   the call also carries it on the wire as a W3C `traceparent`: `"tenant"`
-  (the default) follows the tenant's `pipeline_calls_send_traceparent`,
+  (the default) follows the `pipeline_calls_send_traceparent` of a
+  Configuration step that ran before it in the exchange, else the tenant's,
   `"send"` always, `"off"` never. When sent, the proxy owns `traceparent`
   and `tracestate`: a value the step's headers give them is replaced
   (`Proxy.ForwardCall`).
@@ -511,12 +512,17 @@ defmodule AlterneraProxy.Plugins.Request do
   end
 
   # Whether the call carries the trace on the wire: the step's choice, or
-  # the tenant's for "tenant" (read at the call, from the settings cache).
+  # for "tenant" an earlier Configuration step's, else the tenant's (read at
+  # the call, from the settings cache).
   defp send_traceparent?(%{trace_context: "send"}, _context), do: true
   defp send_traceparent?(%{trace_context: "off"}, _context), do: false
 
-  defp send_traceparent?(_opts, context),
-    do: Settings.get_pipeline_calls_send_traceparent(Map.get(context, :tenant_id))
+  defp send_traceparent?(_opts, context) do
+    case context do
+      %{directives: %{pipeline_calls_send_traceparent: value}} -> value
+      _ -> Settings.get_pipeline_calls_send_traceparent(Map.get(context, :tenant_id))
+    end
+  end
 
   defp authorize(settings) do
     case Map.get(settings, "authorize", false) do
@@ -1812,7 +1818,7 @@ defmodule AlterneraProxy.Plugins.Request do
         required: false,
         values: @trace_contexts,
         description:
-          "Whether the call carries the exchange's trace as a W3C `traceparent` header, so the called service's logs can be matched to the proxy's recordings: `tenant` (the default) follows the tenant's \"Send a traceparent on pipeline calls\" setting, `send` always, `off` never. When sent, the proxy writes `traceparent` and `tracestate`; the step's own values for them are replaced."
+          "Whether the call carries the exchange's trace as a W3C `traceparent` header, so the called service's logs can be matched to the proxy's recordings: `tenant` (the default) follows an earlier Configuration step's `pipeline_calls_send_traceparent`, else the tenant's \"Send a traceparent on pipeline calls\" setting, `send` always, `off` never. When sent, the proxy writes `traceparent` and `tracestate`; the step's own values for them are replaced."
       }
     ]
   end

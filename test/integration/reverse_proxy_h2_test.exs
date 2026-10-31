@@ -314,6 +314,17 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
       :ssl.close(sock)
     end
 
+    test "a Configuration step turns Server-Timing on for a site that has it off", ctx do
+      assert [timing] = server_timing_with_step(ctx, true)
+      assert timing =~ ~r/^alternera-total;dur=\d+\.\d{3}, /
+      assert timing =~ ~r/alternera-upstream;dur=\d+\.\d{3}$/
+    end
+
+    test "a Configuration step turns Server-Timing off for a site that has it on", ctx do
+      RP.update_reverse_site!(ctx.site_a, %{send_server_timing: true})
+      assert server_timing_with_step(ctx, false) == []
+    end
+
     test "a client's traceparent goes as it came", ctx do
       RP.update_reverse_site!(ctx.site_a, %{send_traceparent: true})
       client = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
@@ -739,6 +750,49 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
 
   # Value of a header in a RAW request head (the upstream's bytes), by
   # lowercased name. `header_value/2` takes decoded H2 header lists instead.
+  # The `server-timing` values on a stream a Configuration step matched. The
+  # listener's processes are not this test's, so the licence goes in the
+  # application env rather than `Licensing.put_test_override/2`.
+  defp server_timing_with_step(ctx, value) do
+    features = Application.get_env(:alternera_proxy, :features, %{})
+
+    Application.put_env(
+      :alternera_proxy,
+      :features,
+      Map.put(Map.new(features), :configuration_plugin, true)
+    )
+
+    on_exit(fn -> Application.put_env(:alternera_proxy, :features, features) end)
+
+    insert_pipeline(%{
+      tenant_id: ctx.tenant.id,
+      name: "server timing",
+      host_pattern: ctx.host_a,
+      enabled: true,
+      priority: 10,
+      steps: [%{"plugin" => "configuration", "settings" => %{"send_server_timing" => value}}]
+    })
+
+    Pipelines.Engine.clear_cache(ctx.tenant.id)
+
+    {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+    pair = H2HpackCodecPair.new(4096, 4096)
+
+    pair =
+      send_request(sock, pair, 1, [
+        {":method", "GET"},
+        {":scheme", "https"},
+        {":authority", ctx.host_a},
+        {":path", "/h2-timing-step"}
+      ])
+
+    {status, headers, _ps, _pair} = read_response_head(sock, ps, pair, 1)
+    assert status == "200"
+    :ssl.close(sock)
+
+    for {"server-timing", v} <- headers, do: v
+  end
+
   defp raw_head_value(head, lname) do
     head
     |> String.split("\r\n")

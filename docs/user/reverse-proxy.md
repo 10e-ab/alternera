@@ -142,7 +142,10 @@ view:
 A metric with nothing to measure is left out. A `Server-Timing` header
 the upstream sent is kept; the proxy's comes as a field of its own after
 it. The values describe how the proxy works and how long the upstream
-took, so a site that serves the public may not want to show them.
+took, so a site that serves the public may not want to show them. A
+[Configuration step](pipelines.md#the-configuration-plugin) can
+decide this per pipeline, in place of the site's switch: for example,
+keep the switch off and turn the header on for an internal path.
 
 #### Which upstreams a site may front
 

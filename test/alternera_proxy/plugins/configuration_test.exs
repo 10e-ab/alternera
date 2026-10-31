@@ -61,6 +61,7 @@ defmodule AlterneraProxy.Plugins.ConfigurationTest do
                  "record_exchange" => false,
                  "record_execution" => "on",
                  "response_decompression" => "false",
+                 "send_server_timing" => "on",
                  "redact_headers" => ["X-Api-Key"],
                  "redact_request_body" => ["secret=\\w+"]
                })
@@ -69,6 +70,7 @@ defmodule AlterneraProxy.Plugins.ConfigurationTest do
                record_exchange: false,
                record_execution: true,
                response_decompression: false,
+               send_server_timing: true,
                redact_headers: ["X-Api-Key"],
                redact_request_body: ["secret=\\w+"]
              }

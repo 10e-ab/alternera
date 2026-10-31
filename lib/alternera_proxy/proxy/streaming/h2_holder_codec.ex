@@ -3794,8 +3794,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # no `:status` and gets none. `total` runs from the stream's arrival,
   # `upstream` from its HEADERS' dispatch (`note_upstream_sent/2`) to the
   # upstream's response head.
-  defp put_server_timing(%{reverse: %{send_server_timing: true}} = state, sid, decoded) do
-    with status when is_binary(status) <- find_pseudo(decoded, ":status"),
+  defp put_server_timing(state, sid, decoded) do
+    with true <- ReverseHeaders.server_timing?(state.reverse, stream_directives(state, sid)),
+         status when is_binary(status) <- find_pseudo(decoded, ":status"),
          false <- String.starts_with?(status, "1"),
          %{rec: %Recording.Accumulator{} = rec} = entry <- Map.get(state.streams, sid),
          value when is_binary(value) <- server_timing_value(state, sid, entry, rec) do
@@ -3804,8 +3805,6 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       _ -> decoded
     end
   end
-
-  defp put_server_timing(_state, _sid, decoded), do: decoded
 
   defp server_timing_value(state, sid, entry, rec) do
     now = System.monotonic_time(:microsecond)
@@ -9497,18 +9496,20 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
   defp apply_reverse_trace_headers(headers, _state, _meta), do: headers
 
-  defp note_upstream_sent(%{reverse: %{send_server_timing: true}} = state, sid) do
+  defp note_upstream_sent(state, sid) do
     case state.pending_meta do
       %{^sid => meta} ->
-        meta = Map.put(meta, :upstream_sent_mono, System.monotonic_time(:microsecond))
-        %{state | pending_meta: Map.put(state.pending_meta, sid, meta)}
+        if ReverseHeaders.server_timing?(state.reverse, stream_directives(state, sid)) do
+          meta = Map.put(meta, :upstream_sent_mono, System.monotonic_time(:microsecond))
+          %{state | pending_meta: Map.put(state.pending_meta, sid, meta)}
+        else
+          state
+        end
 
       _ ->
         state
     end
   end
-
-  defp note_upstream_sent(state, _sid), do: state
 
   # `host_header_policy: :rewrite` — the upstream sees its own name:
   # `:authority` (and any regular `host` header) is replaced with the

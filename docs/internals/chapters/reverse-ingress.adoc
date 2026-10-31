@@ -344,7 +344,9 @@ them, as it does before the trio.
   the buffered head, `H2HolderCodec` in `do_emit_response_headers/4` and
   `send_spy_buffer/7`, and `Bridge.H1ToH2Translator` on both of its heads,
   from a `:server_timing` option the owner passes. Answers a pipeline or a
-  mock gives carry none.
+  mock gives carry none. A matched Configuration step's
+  `send_server_timing` directive decides in place of the flag, either way
+  (`ReverseHeaders.server_timing?/2`).
 
 The reverse path always streams. The ingress hands `PathSelector` the full
 outbound protocol set, because the upstream is site configuration rather

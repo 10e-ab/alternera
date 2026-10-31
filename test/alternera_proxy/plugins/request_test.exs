@@ -10,6 +10,7 @@ defmodule AlterneraProxy.Plugins.RequestTest do
   """
   use ExUnit.Case, async: false
 
+  alias AlterneraProxy.Licensing
   alias AlterneraProxy.Pipelines.BodyMatch
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
@@ -93,6 +94,24 @@ defmodule AlterneraProxy.Plugins.RequestTest do
       %{id: "p", name: "t", tenant_id: "tenant-1"},
       Runner.prepare(%{section => [step]}, Map.merge(%{tenant_id: "tenant-1"}, identity))
     )
+  end
+
+  defp configuration_step(value) do
+    %{
+      "plugin" => "configuration",
+      "id" => "configure",
+      "settings" => %{"pipeline_calls_send_traceparent" => value}
+    }
+  end
+
+  defp configured_pipeline(value, settings) do
+    steps = [
+      configuration_step(value),
+      %{"plugin" => "request", "id" => "call-service", "settings" => settings}
+    ]
+
+    prepared = Runner.prepare(%{on_receive: steps}, %{tenant_id: "tenant-1"})
+    Map.merge(%{id: "p", name: "t", tenant_id: "tenant-1"}, prepared)
   end
 
   @request %{
@@ -246,6 +265,72 @@ defmodule AlterneraProxy.Plugins.RequestTest do
       assert_received {:called, %{send_traceparent?: false}}
 
       run(settings())
+      assert_received {:called, %{send_traceparent?: false}}
+    end
+
+    test "a Configuration step before the call replaces the tenant's traceparent setting" do
+      Licensing.put_test_override(:features, %{configuration_plugin: true})
+      on_exit(fn -> Licensing.delete_test_override(:features) end)
+      script([{:ok, 200, "ok"}])
+
+      Runner.run_request(configured_pipeline(true, settings()), @request)
+      assert_received {:called, %{send_traceparent?: true}}
+    end
+
+    test "the Configuration step reaches the pipelines after it" do
+      Licensing.put_test_override(:features, %{configuration_plugin: true})
+      on_exit(fn -> Licensing.delete_test_override(:features) end)
+      script([{:ok, 200, "ok"}])
+
+      first = Runner.prepare(%{on_receive: [configuration_step(true)]}, %{tenant_id: "tenant-1"})
+      first = Map.merge(%{id: "first", name: "first", tenant_id: "tenant-1"}, first)
+      %Result{message: request} = Runner.run_request(first, @request)
+
+      run(settings(), request)
+      assert_received {:called, %{send_traceparent?: true}}
+    end
+
+    test "the Configuration step reaches a call in the response phase" do
+      Licensing.put_test_override(:features, %{configuration_plugin: true})
+      on_exit(fn -> Licensing.delete_test_override(:features) end)
+      script([{:ok, 200, "ok"}])
+
+      first = Runner.prepare(%{on_receive: [configuration_step(true)]}, %{tenant_id: "tenant-1"})
+      first = Map.merge(%{id: "first", name: "first", tenant_id: "tenant-1"}, first)
+      %Result{message: request} = Runner.run_request(first, @request)
+
+      Runner.run_response(
+        [pipeline(:on_send, settings())],
+        %{status: 200, headers: %{}},
+        Runner.exchange(request)
+      )
+
+      assert_received {:called, %{send_traceparent?: true}}
+    end
+
+    test "a step's own off beats the Configuration step" do
+      Licensing.put_test_override(:features, %{configuration_plugin: true})
+      on_exit(fn -> Licensing.delete_test_override(:features) end)
+      script([{:ok, 200, "ok"}])
+
+      pipeline = configured_pipeline(true, settings(%{"trace_context" => "off"}))
+      Runner.run_request(pipeline, @request)
+      assert_received {:called, %{send_traceparent?: false}}
+    end
+
+    test "a call made before the Configuration step follows the tenant" do
+      Licensing.put_test_override(:features, %{configuration_plugin: true})
+      on_exit(fn -> Licensing.delete_test_override(:features) end)
+      script([{:ok, 200, "ok"}])
+
+      steps = [
+        %{"plugin" => "request", "id" => "call-service", "settings" => settings()},
+        configuration_step(true)
+      ]
+
+      prepared = Runner.prepare(%{on_receive: steps}, %{tenant_id: "tenant-1"})
+      pipeline = Map.merge(%{id: "p", name: "t", tenant_id: "tenant-1"}, prepared)
+      Runner.run_request(pipeline, @request)
       assert_received {:called, %{send_traceparent?: false}}
     end
 

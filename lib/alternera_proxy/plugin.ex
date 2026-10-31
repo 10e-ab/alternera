@@ -332,6 +332,7 @@ defmodule AlterneraProxy.Plugin do
           optional(:body_max_bytes) => non_neg_integer() | nil,
           optional(:provisional?) => boolean(),
           optional(:dry_run?) => boolean(),
+          optional(:directives) => directives(),
           optional(:error) => AlterneraProxy.Pipelines.Runner.Error.t() | nil,
           optional(:content_type) => String.t() | nil,
           optional(:view) => AlterneraProxy.Plugin.Location.view()

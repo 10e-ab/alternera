@@ -158,6 +158,8 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
                "large_body_recording": "file|truncate",
                "record_exchange": true|false, "record_execution": true|false,
                "response_decompression": true|false,
+               "send_server_timing": true|false,
+               "pipeline_calls_send_traceparent": true|false,
                "redact_headers": [names], "redact_query_params": [names],
                "redact_request_body": [regexes], "redact_response_body": [regexes]}
     large_body_recording replaces the tenant's large-payload file domains:
@@ -165,7 +167,9 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     its first part only. record_exchange false keeps a served exchange out
     of the recording (still counted; a failed one is recorded anyway);
     record_execution replaces the compile option; response_decompression
-    the tenant's. The redact_* lists add to the tenant's redaction, even
+    the tenant's; send_server_timing the reverse site's, and does nothing
+    on the forward path; pipeline_calls_send_traceparent the tenant's, for
+    Request steps after it. The redact_* lists add to the tenant's redaction, even
     while it is off, body patterns per side; they are combined across
     matched steps, every other key is first-wins.
     On an installation without its licence feature a new or changed

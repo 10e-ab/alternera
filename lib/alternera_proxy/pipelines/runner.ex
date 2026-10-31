@@ -1946,7 +1946,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
       var_scopes: %{},
       var_owner: nil,
       test_run?: false,
-      call_ordinals: %{}
+      call_ordinals: %{},
+      directives: %{}
     }
   end
 
@@ -2025,7 +2026,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
       # pipeline whose steps run (`var_owner`), `var_scopes` the others'
       # (`enter_vars/1`).
       var_scopes: Map.get(state, :var_scopes, %{}),
-      var_owner: Map.get(state, :var_owner)
+      var_owner: Map.get(state, :var_owner),
+      # The directives set so far, across the pipelines: the forwarder reads
+      # the merged ones when the pipelines are done, a step that acts while
+      # they run reads these (`context.directives`).
+      directives: Map.get(state, :directives, %{})
     }
   end
 
@@ -2238,7 +2243,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     # (spec 063), and the other pipelines' variables (S3).
     state =
       Enum.reduce(
-        [:steps, :path_params, :context, :cascade, :var_scopes, :call_ordinals],
+        [:steps, :path_params, :context, :cascade, :var_scopes, :call_ordinals, :directives],
         state,
         fn key, acc ->
           put_nonempty(acc, key, Map.get(frame.ex, key))
@@ -5379,7 +5384,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
     # The step reads the parts as the exchange holds them before it runs: a
     # Request step builds its call from them (`SecretParts.of_call/4`), and
     # what the step itself is about to write is not in its call.
-    context = Map.put(context, :secrets, Map.get(frame.ex, :secrets, []))
+    context =
+      context
+      |> Map.put(:secrets, Map.get(frame.ex, :secrets, []))
+      |> Map.put(:directives, Map.get(frame.ex, :directives, %{}))
 
     # Before the step's outcome: a step that failed half-way may have
     # written what it meant to.
@@ -5963,11 +5971,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp applied_head_writes(step, frame, new_message, extras) do
     summary = Map.get(extras, :summary, %{})
     directives = merge_step_directives(extras, frame.directives, frame.phase)
+    # What the later steps read, the response phases' Request steps too.
+    seen = merge_step_directives(extras, Map.get(frame.ex, :directives, %{}), frame.phase)
+    frame = %{frame | directives: directives, ex: Map.put(frame.ex, :directives, seen)}
 
     case Map.get(extras, :writes, []) do
       [] ->
-        {:applied, %{frame | msg: new_message, directives: directives},
-         outcome(step, frame, :applied, summary, nil)}
+        {:applied, %{frame | msg: new_message}, outcome(step, frame, :applied, summary, nil)}
 
       writes ->
         case write_all(with_limits(head_view(frame, new_message), frame), writes, frame) do
@@ -5975,7 +5985,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
             written = new_context(frame.ex, view)
 
             frame =
-              %{frame | directives: directives}
+              frame
               |> from_head_view(view)
               |> note_building(frame, step)
 

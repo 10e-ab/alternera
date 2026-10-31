@@ -1047,7 +1047,7 @@ variables and `${allowed_methods}` need the running pipelines, so
   `describe/1` reads `Response: each of resultSet1 → 30 fields` and
   `Response: Lua, 12 lines`.
 * *Configuration* (`configuration`, feature `configuration_plugin`) holds
-  up to twelve keys parsed by `Plugins.Configuration.Overrides`. Five
+  up to fourteen keys parsed by `Plugins.Configuration.Overrides`. Five
   replace a forwarding or storage setting:
   `retry_policy` (`disabled`, `safe`, `idempotent`, `all_methods`),
   `timeout_ms` (1000 to 600000), `protocol_preference` (`http1` or
@@ -1062,6 +1062,14 @@ variables and `${allowed_methods}` need the running pipelines, so
   version's `record_execution?/0`) and `response_decompression` (in place
   of the tenant's `enable_response_decompression`); each reads `true`,
   `false` and the strings `true`, `false`, `on`, `off`, `yes`, `no`.
+  `send_server_timing`, a fourth boolean read the same way, stands in for
+  the reverse site's flag (`ReverseHeaders.server_timing?/2`) and has no
+  effect on the forward path. A fifth, `pipeline_calls_send_traceparent`,
+  stands in for the tenant's setting. The Request step reads it while the
+  pipelines run: the runner carries the directives set so far on the
+  exchange (`exchange.directives`, kept across pipelines in
+  `:pipeline_state`) and passes them as `context.directives`, so a call
+  made before the Configuration step runs follows the tenant.
   Four lists add to the tenant's redaction: `redact_headers` and
   `redact_query_params` (names), `redact_request_body` and
   `redact_response_body` (regexes, each compiled on `init/1` and refused
@@ -1993,8 +2001,8 @@ secrets, report: {pid, ref}}`, nil on every client connection:
   Request step from the exchange's pipeline request. The handler takes it
   ahead of a `traceparent` in the call's own headers (`put_trace/2`), so
   every call at every depth is in the client exchange's trace. When the
-  step (`trace_context`) or the tenant (`pipeline_calls_send_traceparent`)
-  says so, `ForwardCall.request_parts/4` also writes `traceparent:
+  step (`trace_context`), an earlier Configuration step or the tenant
+  (`pipeline_calls_send_traceparent`) says so, `ForwardCall.request_parts/4` also writes `traceparent:
   00-<trace>-<parent-id>-<flags>` on the call, the parent-id being the
   right-most 8 bytes of the call's own exchange id and the flags the
   adopted ones or `01`, plus an adopted `tracestate`; the step's own

@@ -37,6 +37,26 @@ defmodule AlterneraProxy.Proxy.ReverseHeadersTest do
     assert ReverseHeaders.request_start(at) == "t=1793275200123456"
   end
 
+  describe "server_timing?/2" do
+    test "a Configuration step's directive decides over the site's flag, either way" do
+      assert ReverseHeaders.server_timing?(%{send_server_timing: true}, %{})
+      refute ReverseHeaders.server_timing?(%{send_server_timing: false}, %{})
+
+      assert ReverseHeaders.server_timing?(%{send_server_timing: false}, %{
+               send_server_timing: true
+             })
+
+      refute ReverseHeaders.server_timing?(%{send_server_timing: true}, %{
+               send_server_timing: false
+             })
+    end
+
+    test "the forward path never sends it" do
+      refute ReverseHeaders.server_timing?(nil, %{})
+      refute ReverseHeaders.server_timing?(nil, %{send_server_timing: true})
+    end
+  end
+
   describe "server_timing/1" do
     test "writes each known duration in milliseconds with three decimals" do
       assert ReverseHeaders.server_timing(%{
