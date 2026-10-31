@@ -243,7 +243,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestStatus do
       <span
         :for={{bucket, n} <- @pills}
         data-tests={bucket}
-        class={["ap-pill text-[10px]", pill(bucket)]}
+        class={["alternera-pill text-[10px]", pill(bucket)]}
       >
         {label(bucket, n)}
       </span>
@@ -252,7 +252,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestStatus do
         id={"#{@id}-updates"}
         data-updates={@updates}
         title="Tests whose saved answers newer recorded traffic contradicts"
-        class="ap-pill ap-pill-amber text-[10px]"
+        class="alternera-pill alternera-pill-amber text-[10px]"
       >
         {updates_label(@updates)}
       </span>
@@ -281,7 +281,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestStatus do
       id={"pipelines-tree-node-tests-#{@path}"}
       data-failing={@failing}
       title="Tests failing in their latest stored run, in the pipelines of this group"
-      class={["ap-pill text-[10px]", pill(:failed)]}
+      class={["alternera-pill text-[10px]", pill(:failed)]}
     >
       {@failing} failing
     </span>
@@ -290,7 +290,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestStatus do
       id={"pipelines-tree-node-updates-#{@path}"}
       data-updates={@updates}
       title="Tests with pending updates to their saved answers, in the pipelines of this group"
-      class="ap-pill ap-pill-amber text-[10px]"
+      class="alternera-pill alternera-pill-amber text-[10px]"
     >
       {updates_label(@updates)}
     </span>

@@ -82,8 +82,8 @@ defmodule AlterneraProxyWeb.Filters.AlterneraFilterTextInput do
           max={@max}
           step={@step}
           class={[
-            "ap-input w-full h-[38px] text-sm",
-            @error && "ap-input-error"
+            "alternera-input w-full h-[38px] text-sm",
+            @error && "alternera-input-error"
           ]}
           {@rest}
         />

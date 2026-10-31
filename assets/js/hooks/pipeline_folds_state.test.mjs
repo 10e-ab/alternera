@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import * as S from "./pipeline_folds_state.js";
 
 test("one key per pipeline", () => {
-  assert.equal(S.storageKey("p1"), "ap-pipeline-folds:p1");
+  assert.equal(S.storageKey("p1"), "alternera-pipeline-folds:p1");
 });
 
 test("nothing, junk and a wrong shape read as nothing remembered", () => {

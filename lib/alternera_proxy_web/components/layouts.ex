@@ -188,7 +188,7 @@ defmodule AlterneraProxyWeb.Layouts do
         >
           <span
             :if={@navbar_hibernating}
-            class="ap-pill ap-pill-green font-mono animate-pulse"
+            class="alternera-pill alternera-pill-green font-mono animate-pulse"
             title="Just woke from hibernation - memory was compacted"
           >
             <.icon name="hero-sun" class="w-3 h-3 mr-1" />
@@ -196,7 +196,7 @@ defmodule AlterneraProxyWeb.Layouts do
           </span>
           <span
             :if={!@navbar_hibernating}
-            class="ap-pill ap-pill-gray font-mono"
+            class="alternera-pill alternera-pill-gray font-mono"
             title="LiveView process memory"
           >
             <.icon name="hero-cpu-chip" class="w-3 h-3 mr-1" />
@@ -944,7 +944,7 @@ defmodule AlterneraProxyWeb.Layouts do
       <button
         type="button"
         phx-click={JS.dispatch("rp:reload")}
-        class="ap-btn ap-btn-secondary ap-btn-xs ml-auto"
+        class="alternera-btn alternera-btn-secondary alternera-btn-xs ml-auto"
       >
         Reload
       </button>
@@ -994,7 +994,7 @@ defmodule AlterneraProxyWeb.Layouts do
       data-shortcut={@shortcut}
       class={[
         "inline-flex items-center px-2 py-2 rounded-md text-sm font-medium whitespace-nowrap",
-        @active && "ap-pill-blue",
+        @active && "alternera-pill-blue",
         !@active &&
           "text-gray-700 hover:text-gray-900 hover:bg-gray-100 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700"
       ]}

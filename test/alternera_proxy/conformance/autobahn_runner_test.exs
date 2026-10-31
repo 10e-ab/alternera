@@ -85,9 +85,9 @@ defmodule AlterneraProxy.Conformance.AutobahnRunnerTest do
     end
 
     test "mounts config and reports and names the container", %{paths: paths} do
-      args = AutobahnRunner.docker_run_args("ap-autobahn-x", "image:tag", paths)
+      args = AutobahnRunner.docker_run_args("alternera-autobahn-x", "image:tag", paths)
 
-      assert ["run", "--rm", "--name", "ap-autobahn-x" | rest] = args
+      assert ["run", "--rm", "--name", "alternera-autobahn-x" | rest] = args
       assert "/tmp/work/config:/config" in rest
       assert "/tmp/work/reports:/reports" in rest
       assert List.last(args) == "image:tag"

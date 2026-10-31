@@ -319,8 +319,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.MapEditor do
 
   defp fields(_settings), do: []
 
-  @input_class "ap-input-sm w-full"
-  @select_class "ap-input-xs"
+  @input_class "alternera-input-sm w-full"
+  @select_class "alternera-input-xs"
 
   @impl true
   def render(assigns) do
@@ -577,7 +577,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.MapEditor do
             id={"#{@prefix}-paste-apply"}
             phx-click="paste"
             phx-target={@myself}
-            class="ap-btn ap-btn-primary ap-btn-sm"
+            class="alternera-btn alternera-btn-primary alternera-btn-sm"
           >
             Append rows
           </button>

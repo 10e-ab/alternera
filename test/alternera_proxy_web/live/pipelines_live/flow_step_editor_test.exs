@@ -324,7 +324,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
       {:ok, client_id, _snapshot} = Session.join(session, user)
 
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?exchange=#{exchange.id}")
-      assert has_element?(view, "[id='pipeline-flow-node-before/0'] .ap-pill", "failed")
+      assert has_element?(view, "[id='pipeline-flow-node-before/0'] .alternera-pill", "failed")
 
       {:ok, _rev} =
         Session.apply(session, client_id, %{
@@ -338,7 +338,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
       # The dry run runs again off the page's process (`FlowState.take_dry_run/2`).
       render_async(view)
 
-      assert has_element?(view, "[id='pipeline-flow-node-before/0'] .ap-pill", "disabled")
+      assert has_element?(view, "[id='pipeline-flow-node-before/0'] .alternera-pill", "disabled")
       render_hook(view, "select_node", %{"path" => "before/0"})
       assert has_element?(view, "#pipeline-flow-preview-kind", "A dry run of your draft")
     end
@@ -417,7 +417,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
 
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{caller}/flow")
       view |> element("#pipeline-flow-calls") |> render_click()
-      assert has_element?(view, "[id='pipeline-flow-node-implementation/0'].ap-flow-call")
+      assert has_element?(view, "[id='pipeline-flow-node-implementation/0'].alternera-flow-call")
 
       {:ok, _rev} =
         Session.apply(session, client_id, %{
@@ -429,8 +429,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
 
       settle(view.pid)
 
-      refute has_element?(view, "[id='pipeline-flow-node-implementation/0'].ap-flow-call")
-      assert has_element?(view, "[id='pipeline-flow-node-implementation/1'].ap-flow-call")
+      refute has_element?(view, "[id='pipeline-flow-node-implementation/0'].alternera-flow-call")
+      assert has_element?(view, "[id='pipeline-flow-node-implementation/1'].alternera-flow-call")
     end
 
     test "a Workbench flow tab redraws as the user's draft changes while it is shown", %{

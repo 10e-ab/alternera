@@ -559,7 +559,7 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
         <.link
           navigate={SpanLink.path("http", "connection_id", @conn.id, @conn, @timezone)}
           id={"conn-http-link-#{@conn.id}"}
-          class="ap-btn ap-btn-primary ap-btn-sm"
+          class="alternera-btn alternera-btn-primary alternera-btn-sm"
         >
           <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> HTTP Traffic
         </.link>
@@ -568,14 +568,14 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
             SpanLink.path("websocket_sessions", "inbound_connection_id", @conn.id, @conn, @timezone)
           }
           id={"conn-ws-link-#{@conn.id}"}
-          class="ap-btn ap-btn-primary ap-btn-sm"
+          class="alternera-btn alternera-btn-primary alternera-btn-sm"
         >
           <.icon name="hero-arrows-right-left" class="w-4 h-4 mr-1" /> WebSocket Sessions
         </.link>
         <.link
           navigate={SpanLink.path("ssl_errors", "inbound_connection_id", @conn.id, @conn, @timezone)}
           id={"conn-ssl-link-#{@conn.id}"}
-          class="ap-btn ap-btn-danger ap-btn-sm"
+          class="alternera-btn alternera-btn-danger alternera-btn-sm"
         >
           <.icon name="hero-shield-exclamation" class="w-4 h-4 mr-1" /> SSL Errors
         </.link>
@@ -591,7 +591,7 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
           phx-value-connection-id={@conn.id}
           phx-value-type="inbound"
           phx-value-tab="http"
-          class="ap-btn ap-btn-primary ap-btn-sm"
+          class="alternera-btn alternera-btn-primary alternera-btn-sm"
           data-no-expand="true"
         >
           <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> HTTP Traffic
@@ -603,7 +603,7 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
           phx-value-connection-id={@conn.id}
           phx-value-type="inbound"
           phx-value-tab="websocket"
-          class="ap-btn ap-btn-primary ap-btn-sm"
+          class="alternera-btn alternera-btn-primary alternera-btn-sm"
           data-no-expand="true"
         >
           <.icon name="hero-arrows-right-left" class="w-4 h-4 mr-1" /> WebSocket Sessions
@@ -615,7 +615,7 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
           phx-value-connection-id={@conn.id}
           phx-value-type="inbound"
           phx-value-tab="ssl_errors"
-          class="ap-btn ap-btn-danger ap-btn-sm"
+          class="alternera-btn alternera-btn-danger alternera-btn-sm"
           data-no-expand="true"
         >
           <.icon name="hero-shield-exclamation" class="w-4 h-4 mr-1" /> SSL Errors
@@ -799,7 +799,7 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
         <.link
           navigate={SpanLink.path("http", "connection_id", @conn.id, @conn, @timezone)}
           id={"conn-http-link-#{@conn.id}"}
-          class="ap-btn ap-btn-primary ap-btn-sm"
+          class="alternera-btn alternera-btn-primary alternera-btn-sm"
         >
           <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> HTTP Traffic
         </.link>
@@ -812,7 +812,7 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
           phx-value-connection-id={@conn.id}
           phx-value-type="outbound"
           phx-value-tab="http"
-          class="ap-btn ap-btn-primary ap-btn-sm"
+          class="alternera-btn alternera-btn-primary alternera-btn-sm"
           data-no-expand="true"
         >
           <.icon name="hero-document-text" class="w-4 h-4 mr-1" /> HTTP Traffic
@@ -834,12 +834,12 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
     <span class={[
       "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
       case @type_str do
-        "https" -> "ap-pill-green"
-        "http2" -> "ap-pill-blue"
-        "http" -> "ap-pill-gray"
-        "websocket" -> "ap-pill-purple"
-        "passthrough" -> "ap-pill-amber"
-        _ -> "ap-pill-gray"
+        "https" -> "alternera-pill-green"
+        "http2" -> "alternera-pill-blue"
+        "http" -> "alternera-pill-gray"
+        "websocket" -> "alternera-pill-purple"
+        "passthrough" -> "alternera-pill-amber"
+        _ -> "alternera-pill-gray"
       end
     ]}>
       {String.upcase(@type_str)}
@@ -880,14 +880,14 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
       tls_to_proxy && fingerprint ->
         %{
           label: "mTLS",
-          class: "ap-pill-green",
+          class: "alternera-pill-green",
           title: "Client connected to the proxy over TLS with a client certificate"
         }
 
       tls_to_proxy ->
         %{
           label: "TLS",
-          class: "ap-pill-blue",
+          class: "alternera-pill-blue",
           title: "Client connected to the proxy over TLS"
         }
 
@@ -917,9 +917,9 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
     <span class={[
       "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
       case @type_str do
-        "http2" -> "ap-pill-blue"
-        "http1" -> "ap-pill-gray"
-        _ -> "ap-pill-gray"
+        "http2" -> "alternera-pill-blue"
+        "http1" -> "alternera-pill-gray"
+        _ -> "alternera-pill-gray"
       end
     ]}>
       {String.upcase(@type_str)}
@@ -934,11 +934,11 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
   def connection_status_badge(assigns) do
     ~H"""
     <%= if @disconnected_at do %>
-      <span class="ap-pill ap-pill-round ap-pill-gray">
+      <span class="alternera-pill alternera-pill-round alternera-pill-gray">
         Closed
       </span>
     <% else %>
-      <span class="ap-pill ap-pill-round ap-pill-green">
+      <span class="alternera-pill alternera-pill-round alternera-pill-green">
         <span class="w-1.5 h-1.5 mr-1.5 rounded-full bg-green-500 animate-pulse"></span> Active
       </span>
     <% end %>

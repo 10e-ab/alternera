@@ -10,10 +10,10 @@ defmodule AlterneraProxyWeb.ObservatoryLive.StatusColoursTest do
   alias AlterneraProxyWeb.ObservatoryLive.StatusColours
 
   test "pass and fail are the sky and orange pair, an error fuchsia" do
-    for s <- [:passed, :pass], do: assert(StatusColours.status_pill(s) == "ap-pill-sky")
-    for s <- [:failed, :fail], do: assert(StatusColours.status_pill(s) == "ap-pill-orange")
-    assert StatusColours.status_pill(:error) == "ap-pill-fuchsia"
-    assert StatusColours.status_pill(:cancelled) == "ap-pill-gray"
+    for s <- [:passed, :pass], do: assert(StatusColours.status_pill(s) == "alternera-pill-sky")
+    for s <- [:failed, :fail], do: assert(StatusColours.status_pill(s) == "alternera-pill-orange")
+    assert StatusColours.status_pill(:error) == "alternera-pill-fuchsia"
+    assert StatusColours.status_pill(:cancelled) == "alternera-pill-gray"
   end
 
   test "a regression looks like a failure and a fix like a pass" do

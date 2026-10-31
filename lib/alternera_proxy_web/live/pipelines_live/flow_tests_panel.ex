@@ -57,7 +57,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
       )
 
     ~H"""
-    <aside id={"#{@id}-tests-panel"} class="ap-flow-tests-list" aria-label="Tests">
+    <aside id={"#{@id}-tests-panel"} class="alternera-flow-tests-list" aria-label="Tests">
       <div class="flex items-start gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-700">
         <div class="min-w-0 flex-1">
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">Tests</h2>
@@ -71,7 +71,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
           phx-click="flow_tests_run"
           phx-target={@target}
           disabled={@tests.running? or @tests.list == []}
-          class="ap-btn ap-btn-secondary ap-btn-xs shrink-0"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
         >
           <.icon
             name="hero-arrow-path"
@@ -133,7 +133,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
             :if={@can_write? and @updates > 0}
             id={"#{@id}-tests-review-updates"}
             navigate={"/pipelines?" <> URI.encode_query(%{"test_review" => "updates", "test_review_from" => review_from(@id), "test_review_pipeline" => @pipeline_id})}
-            class="ap-btn ap-btn-outline ap-btn-xs"
+            class="alternera-btn alternera-btn-outline alternera-btn-xs"
             title="Review what newer traffic answers differently, on the Pipelines page"
           >
             Review {@updates} {if @updates == 1, do: "update", else: "updates"}
@@ -156,7 +156,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
             type="button"
             phx-click="flow_tests_dismiss"
             phx-target={@target}
-            class="ap-icon-btn"
+            class="alternera-icon-btn"
             aria-label="Dismiss"
           >
             <.icon name="hero-x-mark" class="w-3.5 h-3.5" />
@@ -315,7 +315,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
     <div id={"#{@id}-test-panel"} class="mt-3 space-y-4 text-sm">
       <div class="space-y-4">
         <section class="space-y-1">
-          <h3 class="ap-flow-details-heading">Last run</h3>
+          <h3 class="alternera-flow-details-heading">Last run</h3>
           <.result_pill
             id={"#{@id}-test-panel-result"}
             test={@test}
@@ -387,7 +387,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
           class="flex flex-wrap items-center gap-2 text-xs text-gray-700 dark:text-gray-300"
         >
           <span class="tabular-nums">{format_time(row.run_at, @timezone)}</span>
-          <span data-outcome={row.outcome} class={["ap-pill", TestsPanel.outcome_pill(row.outcome)]}>
+          <span
+            data-outcome={row.outcome}
+            class={["alternera-pill", TestsPanel.outcome_pill(row.outcome)]}
+          >
             {TestsPanel.outcome_label(row.outcome)}
           </span>
           <span :if={row.version}>version {row.version}</span>
@@ -443,7 +446,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
             phx-value-do="remove"
             phx-target={@target}
             data-confirm="Remove this pipeline's test schedule?"
-            class="ap-btn ap-btn-danger-outline ap-btn-xs"
+            class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
           >
             Remove
           </button>
@@ -470,13 +473,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
 
   defp result_pill(%{test: %{enabled: false}} = assigns) do
     ~H"""
-    <span id={@id} class="ap-pill ap-pill-gray shrink-0">Test disabled</span>
+    <span id={@id} class="alternera-pill alternera-pill-gray shrink-0">Test disabled</span>
     """
   end
 
   defp result_pill(%{result: nil} = assigns) do
     ~H"""
-    <span id={@id} class="ap-pill ap-pill-gray shrink-0">
+    <span id={@id} class="alternera-pill alternera-pill-gray shrink-0">
       {if @running?, do: "Running…", else: "Not run"}
     </span>
     """
@@ -487,7 +490,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
     <span
       id={@id}
       data-outcome={@result.outcome}
-      class={["ap-pill shrink-0", TestsPanel.outcome_pill(@result.outcome)]}
+      class={["alternera-pill shrink-0", TestsPanel.outcome_pill(@result.outcome)]}
     >
       {TestsPanel.outcome_label(@result.outcome)}
     </span>

@@ -368,7 +368,7 @@ defmodule AlterneraProxyWeb.Components.AdvancedSearch do
           name="field"
           size="1"
           aria-label="Condition field"
-          class="ap-input-sm w-full h-9"
+          class="alternera-input-sm w-full h-9"
         >
           <option
             :for={{field_key, label, selected?} <- field_options(@fields, @condition["field"])}
@@ -395,7 +395,7 @@ defmodule AlterneraProxyWeb.Components.AdvancedSearch do
             name="operator"
             size="1"
             aria-label="Condition operator"
-            class="ap-input-sm w-full h-9"
+            class="alternera-input-sm w-full h-9"
           >
             <option
               :for={
@@ -430,7 +430,7 @@ defmodule AlterneraProxyWeb.Components.AdvancedSearch do
               aria-label="Condition key"
               value={condition_value(@condition["value"], "key", "")}
               placeholder="Key (optional)"
-              class="ap-input-sm flex-1 min-w-[100px] max-w-[150px] h-9"
+              class="alternera-input-sm flex-1 min-w-[100px] max-w-[150px] h-9"
             />
             <span class="flex-shrink-0 text-gray-500 dark:text-gray-300">=</span>
             <input
@@ -439,7 +439,7 @@ defmodule AlterneraProxyWeb.Components.AdvancedSearch do
               aria-label="Condition value"
               value={condition_value(@condition["value"], "value", @condition["value"] || "")}
               placeholder="Value (optional)"
-              class="ap-input-sm flex-1 min-w-[100px] max-w-[150px] h-9"
+              class="alternera-input-sm flex-1 min-w-[100px] max-w-[150px] h-9"
             />
           </div>
         </form>
@@ -460,7 +460,7 @@ defmodule AlterneraProxyWeb.Components.AdvancedSearch do
                 name="value[]"
                 multiple
                 aria-label="Condition values"
-                class="ap-input w-full text-sm"
+                class="alternera-input w-full text-sm"
                 size="3"
               >
                 <option
@@ -487,7 +487,7 @@ defmodule AlterneraProxyWeb.Components.AdvancedSearch do
                 name="value"
                 size="1"
                 aria-label="Condition value"
-                class="ap-input-sm w-full h-9"
+                class="alternera-input-sm w-full h-9"
               >
                 <option value="">Select...</option>
                 <option
@@ -524,7 +524,7 @@ defmodule AlterneraProxyWeb.Components.AdvancedSearch do
                   operator(@condition["operator"])
                 )
               }
-              class="ap-input-sm w-full h-9"
+              class="alternera-input-sm w-full h-9"
             />
           </form>
         <% end %>
@@ -596,7 +596,7 @@ defmodule AlterneraProxyWeb.Components.AdvancedSearch do
         phx-value-filter-key={if @key, do: @key, else: ""}
         phx-value-filter-value={@value}
         phx-value-operator={@include_op}
-        class="ap-icon-btn"
+        class="alternera-icon-btn"
         title={"Include: add filter for this #{@field}"}
       >
         <.icon name="hero-magnifying-glass-plus" class="w-4 h-4" />
@@ -608,7 +608,7 @@ defmodule AlterneraProxyWeb.Components.AdvancedSearch do
         phx-value-filter-key={if @key, do: @key, else: ""}
         phx-value-filter-value={@value}
         phx-value-operator={@exclude_op}
-        class="ap-icon-btn"
+        class="alternera-icon-btn"
         title={"Exclude: add NOT filter for this #{@field}"}
       >
         <.icon name="hero-magnifying-glass-minus" class="w-4 h-4" />

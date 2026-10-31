@@ -1,7 +1,7 @@
 <div id="advanced-search-tab" phx-hook="AdvancedSearchTab" data-palette-section="Filters">
   <%!-- Advanced Search Component --%>
   <div class={[
-    "ap-card mb-6 transition-all",
+    "alternera-card mb-6 transition-all",
     if(@search_filters_collapsed, do: "px-3 py-1.5", else: "")
   ]}>
     <% advanced_condition_count =
@@ -59,8 +59,8 @@
               name="filters[date_from]"
               value={@filters["date_from"] || ""}
               class={[
-                "ap-input-xs",
-                Map.get(@filter_errors, :date_from) && "ap-input-error"
+                "alternera-input-xs",
+                Map.get(@filter_errors, :date_from) && "alternera-input-error"
               ]}
             />
             <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">To</label>
@@ -70,8 +70,8 @@
               name="filters[date_to]"
               value={@filters["date_to"] || ""}
               class={[
-                "ap-input-xs",
-                Map.get(@filter_errors, :date_to) && "ap-input-error"
+                "alternera-input-xs",
+                Map.get(@filter_errors, :date_to) && "alternera-input-error"
               ]}
             />
           </form>
@@ -110,7 +110,7 @@
             phx-target={@myself}
             disabled={map_size(@filter_errors) > 0}
             class={[
-              "ap-icon-btn ap-filter-icon-btn ap-icon-btn-primary",
+              "alternera-icon-btn alternera-filter-icon-btn alternera-icon-btn-primary",
               @search_loading && "opacity-75"
             ]}
             title={
@@ -131,7 +131,7 @@
           phx-click="toggle_search_mode"
           phx-target={@myself}
           aria-label="Search: Simple"
-          class="ap-tab px-4 py-3 -mb-px"
+          class="alternera-tab px-4 py-3 -mb-px"
         >
           Search
         </button>
@@ -139,7 +139,7 @@
           type="button"
           aria-label="Search: Advanced"
           aria-current="true"
-          class="ap-tab ap-tab-active px-4 py-3 -mb-px cursor-default"
+          class="alternera-tab alternera-tab-active px-4 py-3 -mb-px cursor-default"
         >
           Advanced Search
         </button>
@@ -203,7 +203,7 @@
               type="button"
               phx-click="show_save_dialog"
               phx-target={@myself}
-              class="ap-btn ap-btn-primary ap-btn-sm text-sm sm:px-3"
+              class="alternera-btn alternera-btn-primary alternera-btn-sm text-sm sm:px-3"
             >
               <.icon name="hero-bookmark" class="w-4 h-4" />
               <span class="hidden sm:inline sm:ml-1">
@@ -290,7 +290,7 @@
                       disabled={not (@timeline_loading or @search_loading)}
                       aria-label="Cancel Search"
                       title="Cancel Search"
-                      class="ap-btn ap-filter-btn ap-btn-neutral"
+                      class="alternera-btn alternera-filter-btn alternera-btn-neutral"
                     >
                       <.icon name="hero-stop-circle" class="w-4 h-4 sm:mr-1" />
                       <span class="hidden sm:inline">Cancel</span>
@@ -300,7 +300,7 @@
                       phx-click="advanced_search"
                       aria-label="Run Search"
                       class={[
-                        "ap-btn ap-filter-btn ap-btn-primary",
+                        "alternera-btn alternera-filter-btn alternera-btn-primary",
                         @search_loading && "opacity-75"
                       ]}
                     >
@@ -353,7 +353,7 @@
                   (@current_saved_search && @current_saved_search.name) || ""
               }
               required
-              class="ap-input w-full"
+              class="alternera-input w-full"
               placeholder="Enter search name"
             />
           </div>
@@ -365,7 +365,7 @@
               aria-label="Description"
               name="description"
               rows="3"
-              class="ap-input w-full"
+              class="alternera-input w-full"
               placeholder="Optional description"
             >{@save_form[:description].value || (@current_saved_search && @current_saved_search.description) || ""}</textarea>
           </div>
@@ -420,7 +420,7 @@
       <button
         type="submit"
         form="save-search-form"
-        class="ap-btn ap-btn-primary"
+        class="alternera-btn alternera-btn-primary"
       >
         {if @current_saved_search, do: "Update", else: "Save"}
       </button>
@@ -452,7 +452,7 @@
                     {search.name}
                   </h4>
                   <%= if search.shared and AlterneraProxy.Licensing.feature_enabled?(:multi_tenant) do %>
-                    <span class="ap-pill ap-pill-blue">
+                    <span class="alternera-pill alternera-pill-blue">
                       <.icon name="hero-user-group" class="w-3 h-3 mr-1" /> Shared
                     </span>
                   <% end %>
@@ -472,7 +472,7 @@
                   phx-click="load_search"
                   phx-value-id={search.id}
                   phx-target={@myself}
-                  class="ap-btn ap-btn-primary ap-btn-sm text-sm"
+                  class="alternera-btn alternera-btn-primary alternera-btn-sm text-sm"
                 >
                   Load
                 </button>

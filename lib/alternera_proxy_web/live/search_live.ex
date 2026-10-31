@@ -7003,13 +7003,13 @@ defmodule AlterneraProxyWeb.SearchLive do
               <span class="ml-auto inline-flex items-center gap-2 flex-shrink-0">
                 <span
                   :if={group.error_count > 0}
-                  class="ap-pill ap-pill-round ap-pill-red search-tree-error-count"
+                  class="alternera-pill alternera-pill-round alternera-pill-red search-tree-error-count"
                   title={"#{group.error_count} error response(s) (status >= 400)"}
                 >
                   {group.error_count}
                 </span>
                 <span
-                  class="ap-pill ap-pill-round ap-pill-gray search-tree-count"
+                  class="alternera-pill alternera-pill-round alternera-pill-gray search-tree-count"
                   title={"#{group.count} exchange(s) in this group"}
                 >
                   {group.count}

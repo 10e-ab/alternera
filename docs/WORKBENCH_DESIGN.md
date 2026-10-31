@@ -146,7 +146,7 @@ today, where Back closes a viewer dialog (spec 066).
 ### Coexisting with `ModalStack`
 
 During the migration both run. An item moved into the Workbench stops being
-a `alternera_modal` with a `stack_key`; links to items that have not moved
+an `alternera_modal` with a `stack_key`; links to items that have not moved
 yet keep navigating as today. A Workbench item's link to a dialog that is
 still page-owned (in the spike, the trace's links to a pipeline or test
 editor) navigates the page behind and leaves the Workbench open.
@@ -318,7 +318,7 @@ up to four panes.
   0.15..0.85): the split's `WorkbenchSplit` hook moves it in the browser
   while dragged (arrow keys, double-click for half and half) and pushes
   `resize_split` {path, ratio} when let go, the path being the split's
-  children from the root. The ratio is `--ap-wb-ratio` on the split's
+  children from the root. The ratio is `--alternera-wb-ratio` on the split's
   element, read by its first child's wrapper; a nested split sets its
   own.
 - **A pane goes when it empties** (its last tab closed or dragged away):
@@ -427,7 +427,7 @@ an unsaved edit in the callee shows in the caller's preview.
   is switched away.
 - The editors' Linked Exchange Show exists only with the Workbench on;
   the Tests page's failure-review View Exchange still goes to Search.
-- The editors' Close-warning buttons now use `ap-btn` classes, on the
+- The editors' Close-warning buttons now use `alternera-btn` classes, on the
   pages too (a small visual change with the flag off).
 - A peeked masked value is switched in the page by its ref
   (`peek_value`), so one exchange shown in two panes (its own tab and a

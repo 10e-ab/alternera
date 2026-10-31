@@ -5,10 +5,10 @@ defmodule AlterneraProxyWeb.Components.FilterActions do
   passthrough hosts table, Search), full size or, with `compact`, as the
   icon-only buttons of a collapsed panel's header.
 
-  Full size they are `ap-btn ap-filter-btn` plus a colour: Pause and Clear
-  `ap-btn-neutral`, Resume `ap-btn-paused`, Refresh `ap-btn-primary`; a
+  Full size they are `alternera-btn alternera-filter-btn` plus a colour: Pause and Clear
+  `alternera-btn-neutral`, Resume `alternera-btn-paused`, Refresh `alternera-btn-primary`; a
   disabled one turns gray. The label hides below `sm`, so each button also
-  carries an `aria-label`. Compact they are `ap-icon-btn ap-filter-icon-btn`.
+  carries an `aria-label`. Compact they are `alternera-icon-btn alternera-filter-icon-btn`.
   Being paused never rests on the amber alone: the icon (play/pause) and the
   name (Resume/Pause) change with it.
 
@@ -51,10 +51,10 @@ defmodule AlterneraProxyWeb.Components.FilterActions do
       type="button"
       class={[
         if(@compact,
-          do: ["ap-icon-btn ap-filter-icon-btn", @paused && "ap-icon-btn-paused"],
+          do: ["alternera-icon-btn alternera-filter-icon-btn", @paused && "alternera-icon-btn-paused"],
           else: [
-            "ap-btn ap-filter-btn",
-            if(@paused, do: "ap-btn-paused", else: "ap-btn-neutral")
+            "alternera-btn alternera-filter-btn",
+            if(@paused, do: "alternera-btn-paused", else: "alternera-btn-neutral")
           ]
         ),
         @class
@@ -107,8 +107,8 @@ defmodule AlterneraProxyWeb.Components.FilterActions do
       disabled={@disabled}
       class={[
         if(@compact,
-          do: "ap-icon-btn ap-filter-icon-btn ap-icon-btn-primary",
-          else: "ap-btn ap-filter-btn ap-btn-primary"
+          do: "alternera-icon-btn alternera-filter-icon-btn alternera-icon-btn-primary",
+          else: "alternera-btn alternera-filter-btn alternera-btn-primary"
         ),
         @class
       ]}
@@ -145,8 +145,8 @@ defmodule AlterneraProxyWeb.Components.FilterActions do
       disabled={@disabled}
       class={[
         if(@compact,
-          do: "ap-icon-btn ap-filter-icon-btn",
-          else: "ap-btn ap-filter-btn ap-btn-neutral"
+          do: "alternera-icon-btn alternera-filter-icon-btn",
+          else: "alternera-btn alternera-filter-btn alternera-btn-neutral"
         ),
         @class
       ]}

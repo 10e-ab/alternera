@@ -50,7 +50,7 @@ defmodule AlterneraProxyWeb.ReverseSitesTabConnectionCapTest do
 
     defaults = %{
       name: "Capped Site #{tag}",
-      hostnames: ["capped-#{tag}.ap-test.example"],
+      hostnames: ["capped-#{tag}.alternera-test.example"],
       upstream_scheme: :http,
       upstream_host: "origin.example",
       upstream_port: 8080
@@ -67,7 +67,7 @@ defmodule AlterneraProxyWeb.ReverseSitesTabConnectionCapTest do
     Map.merge(
       %{
         "name" => "Form Site #{tag}",
-        "hostnames" => "form-#{tag}.ap-test.example",
+        "hostnames" => "form-#{tag}.alternera-test.example",
         "upstream_scheme" => "http",
         "upstream_host" => "upstream.internal",
         "upstream_port" => "8080"

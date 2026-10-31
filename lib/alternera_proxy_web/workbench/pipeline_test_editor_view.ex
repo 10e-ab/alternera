@@ -88,7 +88,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
             placeholder="Test name"
             disabled={@read_only}
             phx-debounce="300"
-            class="ap-input w-full sm:w-80 text-base font-semibold"
+            class="alternera-input w-full sm:w-80 text-base font-semibold"
           />
         </.form>
         <span class="text-sm text-gray-600 dark:text-gray-300">
@@ -123,7 +123,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
         <span
           :for={{[key, value], index} <- Enum.with_index(@labels)}
           id={@dom_prefix <> "pte-label-#{index}"}
-          class="ap-pill ap-pill-gray inline-flex items-center gap-1"
+          class="alternera-pill alternera-pill-gray inline-flex items-center gap-1"
         >
           <span class="font-mono">{key}{if value != "", do: "=#{value}"}</span>
           <button
@@ -156,7 +156,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
             value={@new_label["key"]}
             placeholder="key"
             aria-label="Label key"
-            class="ap-input-xs w-28 font-mono"
+            class="alternera-input-xs w-28 font-mono"
           />
           <input
             type="text"
@@ -165,12 +165,12 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
             value={@new_label["value"]}
             placeholder="value"
             aria-label="Label value"
-            class="ap-input-xs w-28 font-mono"
+            class="alternera-input-xs w-28 font-mono"
           />
           <button
             type="submit"
             id={@dom_prefix <> "pte-label-add"}
-            class="ap-btn ap-btn-outline ap-btn-xs"
+            class="alternera-btn alternera-btn-outline alternera-btn-xs"
           >
             Add
           </button>
@@ -179,7 +179,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
             id={@dom_prefix <> "pte-label-cancel"}
             phx-click="label_cancel"
             phx-target={@target}
-            class="ap-btn ap-btn-secondary ap-btn-xs"
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
           >
             Cancel
           </button>
@@ -241,7 +241,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
       <span
         :if={@dirty}
         id={@dom_prefix <> "pte-dirty"}
-        class="ap-pill ap-pill-amber"
+        class="alternera-pill alternera-pill-amber"
       >
         Unsaved changes
       </span>
@@ -253,7 +253,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           phx-target={@target}
           disabled={@running}
           title="Run the draft, unsaved, against the pipelines"
-          class="ap-btn ap-btn-outline ap-btn-sm"
+          class="alternera-btn alternera-btn-outline alternera-btn-sm"
         >
           <.icon
             name={if @running, do: "hero-arrow-path", else: "hero-play"}
@@ -267,7 +267,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           phx-target={@target}
           disabled={not @can_take}
           title="Make what the last run observed the test's expectations"
-          class="ap-btn ap-btn-outline ap-btn-sm"
+          class="alternera-btn alternera-btn-outline alternera-btn-sm"
         >
           Take result as expectations
         </button>
@@ -277,7 +277,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           phx-click="discard"
           phx-target={@target}
           disabled={not @dirty}
-          class="ap-btn ap-btn-danger-outline ap-btn-sm"
+          class="alternera-btn alternera-btn-danger-outline alternera-btn-sm"
         >
           Discard
         </button>
@@ -286,7 +286,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           id={@dom_prefix <> "pte-save"}
           phx-click="save"
           phx-target={@target}
-          class="ap-btn ap-btn-primary ap-btn-sm"
+          class="alternera-btn alternera-btn-primary alternera-btn-sm"
         >
           Save
         </button>
@@ -347,7 +347,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
             name="input[method]"
             id={@dom_prefix <> "pte-input-method"}
             aria-label="Method"
-            class="ap-input-sm w-28"
+            class="alternera-input-sm w-28"
           >
             <option :for={method <- @methods} value={method} selected={method == @method}>
               {method}
@@ -361,7 +361,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
             aria-label="URL"
             placeholder="https://api.example.com/v1/parts/1"
             phx-debounce="300"
-            class="ap-input-sm min-w-0 flex-1 font-mono"
+            class="alternera-input-sm min-w-0 flex-1 font-mono"
           />
         </div>
         <div>
@@ -388,7 +388,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
             id={@dom_prefix <> "pte-input-body"}
             rows="6"
             phx-debounce="300"
-            class="ap-input-sm w-full font-mono"
+            class="alternera-input-sm w-full font-mono"
           >{@input["body"]}</textarea>
         </div>
       </fieldset>
@@ -462,7 +462,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           name="step"
           id={@dom_prefix <> "pte-add-call"}
           aria-label="Add call answer"
-          class="ap-input-sm w-full sm:w-auto"
+          class="alternera-input-sm w-full sm:w-auto"
         >
           <option value="" selected>+ Add call answer…</option>
           <option :for={{step, index} <- Enum.with_index(@steps)} value={index}>
@@ -494,7 +494,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
       |> assign(:call?, assigns.stub["kind"] == "call")
 
     ~H"""
-    <div id={@id} class="ap-card p-3">
+    <div id={@id} class="alternera-card p-3">
       <div class="flex flex-wrap items-center gap-2">
         <h5 class="text-sm font-semibold text-gray-900 dark:text-gray-100">
           {if @call?, do: "Call answer", else: "Upstream answer"}
@@ -515,7 +515,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           phx-target={@target}
           title="Remove this call answer"
           aria-label="Remove this call answer"
-          class="ap-icon-btn ml-auto"
+          class="alternera-icon-btn ml-auto"
         >
           <.icon name="hero-trash" class="w-4 h-4" />
         </button>
@@ -532,7 +532,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           min="100"
           max="599"
           phx-debounce="300"
-          class="ap-input-sm w-24"
+          class="alternera-input-sm w-24"
         />
       </div>
       <div class="mt-2">
@@ -563,7 +563,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           aria-label="Body"
           rows="5"
           phx-debounce="300"
-          class="ap-input-sm w-full font-mono"
+          class="alternera-input-sm w-full font-mono"
         >{@stub["response_text_body"]}</textarea>
       </div>
     </div>
@@ -595,7 +595,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           <div
             :for={{row, index} <- Enum.with_index(@draft["store_seed"] || [])}
             id={@dom_prefix <> "pte-seed-#{index}"}
-            class="ap-card p-3"
+            class="alternera-card p-3"
           >
             <div class="flex flex-wrap items-center gap-2">
               <input
@@ -605,7 +605,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
                 placeholder="store"
                 aria-label="Store"
                 phx-debounce="300"
-                class="ap-input-sm w-40 font-mono"
+                class="alternera-input-sm w-40 font-mono"
               />
               <input
                 type="text"
@@ -614,7 +614,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
                 placeholder="key"
                 aria-label="Key"
                 phx-debounce="300"
-                class="ap-input-sm min-w-0 flex-1 font-mono"
+                class="alternera-input-sm min-w-0 flex-1 font-mono"
               />
               <label class="text-xs text-gray-600 dark:text-gray-300">age ms</label>
               <input
@@ -623,7 +623,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
                 value={row["age_ms"]}
                 min="0"
                 aria-label="Age in milliseconds"
-                class="ap-input-sm w-24"
+                class="alternera-input-sm w-24"
               />
               <label class="text-xs text-gray-600 dark:text-gray-300">ttl ms</label>
               <input
@@ -632,7 +632,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
                 value={row["ttl_ms"]}
                 min="0"
                 aria-label="TTL in milliseconds"
-                class="ap-input-sm w-24"
+                class="alternera-input-sm w-24"
               />
               <button
                 :if={not @read_only}
@@ -644,7 +644,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
                 phx-target={@target}
                 aria-label="Remove this entry"
                 title="Remove this entry"
-                class="ap-icon-btn"
+                class="alternera-icon-btn"
               >
                 <.icon name="hero-trash" class="w-4 h-4" />
               </button>
@@ -655,7 +655,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
               aria-label="Value (JSON)"
               rows="3"
               phx-debounce="300"
-              class="ap-input-sm mt-2 w-full font-mono"
+              class="alternera-input-sm mt-2 w-full font-mono"
             >{row["value"]}</textarea>
           </div>
         </fieldset>
@@ -667,7 +667,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
         phx-click="add_row"
         phx-value-list="seed"
         phx-target={@target}
-        class="ap-btn ap-btn-outline ap-btn-xs"
+        class="alternera-btn alternera-btn-outline alternera-btn-xs"
       >
         + Add entry
       </button>
@@ -688,7 +688,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
   def suggestions(assigns) do
     ~H"""
     <section :if={@suggested != []} id={@dom_prefix <> "pte-suggestions"} class="mb-3">
-      <h4 class="ap-flow-details-heading">Suggested</h4>
+      <h4 class="alternera-flow-details-heading">Suggested</h4>
       <div class="flex flex-wrap gap-1.5">
         <button
           :for={{suggestion, index} <- Enum.with_index(@suggested)}
@@ -699,7 +699,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           phx-target={@target}
           data-source={suggestion.source}
           title={suggestion_source(suggestion.source)}
-          class="ap-btn ap-btn-outline ap-btn-xs max-w-full truncate"
+          class="alternera-btn alternera-btn-outline alternera-btn-xs max-w-full truncate"
         >
           <.icon name="hero-plus" class="w-3 h-3 mr-1" /> {suggestion.label}
         </button>
@@ -828,7 +828,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
             placeholder={@placeholder}
             aria-label={@title}
             phx-debounce="300"
-            class="ap-input-sm min-w-0 flex-1 font-mono"
+            class="alternera-input-sm min-w-0 flex-1 font-mono"
           />
           <button
             :if={not @read_only}
@@ -840,7 +840,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
             phx-target={@target}
             aria-label="Remove"
             title="Remove"
-            class="ap-icon-btn"
+            class="alternera-icon-btn"
           >
             <.icon name="hero-x-mark" class="w-4 h-4" />
           </button>
@@ -854,7 +854,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
         phx-click="add_row"
         phx-value-list={@list}
         phx-target={@target}
-        class="mt-2 ap-btn ap-btn-outline ap-btn-xs"
+        class="mt-2 alternera-btn alternera-btn-outline alternera-btn-xs"
       >
         + Add
       </button>
@@ -888,7 +888,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
       |> assign(:counts, result && counts(result))
 
     ~H"""
-    <aside id={@dom_prefix <> "pte-last-run"} class="ap-card p-4 text-sm">
+    <aside id={@dom_prefix <> "pte-last-run"} class="alternera-card p-4 text-sm">
       <h4 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Last run</h4>
       <p
         :if={@running}
@@ -917,7 +917,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           <span
             id={@dom_prefix <> "pte-outcome"}
             data-outcome={@outcome}
-            class={["ap-pill", TestsPanel.outcome_pill(@outcome)]}
+            class={["alternera-pill", TestsPanel.outcome_pill(@outcome)]}
           >
             {TestsPanel.outcome_label(@outcome)}
           </span>
@@ -1042,7 +1042,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           placeholder="name"
           aria-label="Header name"
           phx-debounce="300"
-          class="ap-input-sm w-1/3 min-w-0 font-mono"
+          class="alternera-input-sm w-1/3 min-w-0 font-mono"
         />
         <input
           type="text"
@@ -1051,7 +1051,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           placeholder="value"
           aria-label="Header value"
           phx-debounce="300"
-          class="ap-input-sm min-w-0 flex-1 font-mono"
+          class="alternera-input-sm min-w-0 flex-1 font-mono"
         />
         <button
           :if={not @read_only}
@@ -1064,7 +1064,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           phx-target={@target}
           aria-label="Remove this header"
           title="Remove this header"
-          class="ap-icon-btn"
+          class="alternera-icon-btn"
         >
           <.icon name="hero-x-mark" class="w-4 h-4" />
         </button>

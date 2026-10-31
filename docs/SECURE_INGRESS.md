@@ -61,11 +61,11 @@ generated certificate's database row.
 
 ```bash
 openssl req -x509 -newkey rsa:2048 -nodes -days 365 \
-  -keyout /tmp/ap_endpoint.key.pem -out /tmp/ap_endpoint.cert.pem \
+  -keyout /tmp/alternera_endpoint.key.pem -out /tmp/alternera_endpoint.cert.pem \
   -subj "/CN=localhost"
 
-SECURE_INGRESS_CERTFILE=/tmp/ap_endpoint.cert.pem \
-SECURE_INGRESS_KEYFILE=/tmp/ap_endpoint.key.pem \
+SECURE_INGRESS_CERTFILE=/tmp/alternera_endpoint.cert.pem \
+SECURE_INGRESS_KEYFILE=/tmp/alternera_endpoint.key.pem \
 iex --name alternera_proxy@127.0.0.1 --cookie alternera_proxy_secret -S mix phx.server
 ```
 

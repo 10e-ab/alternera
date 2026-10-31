@@ -81,7 +81,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel do
 
     ~H"""
     <%!-- Narrower than a step's details: the versions take the left. --%>
-    <aside id={"#{@id}-history"} class="ap-flow-details sm:w-80" aria-label="Pipeline history">
+    <aside id={"#{@id}-history"} class="alternera-flow-details sm:w-80" aria-label="Pipeline history">
       <div class="flex items-start gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-700">
         <div class="min-w-0 flex-1">
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">
@@ -112,7 +112,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel do
             <%!-- The Text layout's comparison is always the text. --%>
             <div
               :if={@flow.layout != :text}
-              class="ap-segmented"
+              class="alternera-segmented"
               role="radiogroup"
               aria-label="Show the comparison as"
             >
@@ -123,7 +123,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel do
                 aria-checked={to_string(not @history.text?)}
                 phx-click={if @history.text?, do: "flow_history_text"}
                 phx-target={@target}
-                class="ap-segment px-3"
+                class="alternera-segment px-3"
                 title="The comparison marked on the diagram, or in Parallel on the editor"
               >
                 UI
@@ -135,7 +135,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel do
                 aria-checked={to_string(@history.text?)}
                 phx-click={if not @history.text?, do: "flow_history_text"}
                 phx-target={@target}
-                class="ap-segment px-3"
+                class="alternera-segment px-3"
               >
                 Text
               </button>
@@ -153,7 +153,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel do
           <.diff_summary id={@id} diff={@diff} />
         <% else %>
           <section :if={@version} id={"#{@id}-history-version"}>
-            <h3 class="ap-flow-details-heading">This save</h3>
+            <h3 class="alternera-flow-details-heading">This save</h3>
             <p class="text-xs text-gray-600 dark:text-gray-300">
               {format_at(@version.at)} · {@version.action}
             </p>
@@ -197,7 +197,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel do
 
     ~H"""
     <section id={"#{@id}-history-diff"} class="space-y-2">
-      <h3 class="ap-flow-details-heading">What changed</h3>
+      <h3 class="alternera-flow-details-heading">What changed</h3>
       <p
         :if={@diff.nodes == %{} and @diff.removed == [] and @diff.meta == [] and not @diff.match?}
         class="text-xs text-gray-500 dark:text-gray-400"
@@ -253,7 +253,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel do
     assigns = assign(assigns, lines: history.text || [], older: older, newer: newer)
 
     ~H"""
-    <div id={"#{@id}-history-text-diff"} class="ap-flow-history-text">
+    <div id={"#{@id}-history-text-diff"} class="alternera-flow-history-text">
       <p class="mb-2 text-xs text-gray-500 dark:text-gray-400">
         Revision {@older} → {@newer}, as the export writes them (without the tests).
       </p>

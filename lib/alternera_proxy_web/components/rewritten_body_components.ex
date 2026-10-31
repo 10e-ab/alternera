@@ -192,14 +192,14 @@ defmodule AlterneraProxyWeb.Components.RewrittenBodyComponents do
           <div
             role="group"
             aria-label="Body version"
-            class="ap-segmented"
+            class="alternera-segmented"
           >
             <button
               type="button"
               id={"#{@id}-show-after-pipelines"}
               aria-pressed="true"
               phx-click={show_version(@id, "after-pipelines", "before-pipelines")}
-              class="ap-segment py-0.5"
+              class="alternera-segment py-0.5"
             >
               After pipelines
             </button>
@@ -208,7 +208,7 @@ defmodule AlterneraProxyWeb.Components.RewrittenBodyComponents do
               id={"#{@id}-show-before-pipelines"}
               aria-pressed="false"
               phx-click={show_version(@id, "before-pipelines", "after-pipelines")}
-              class="ap-segment py-0.5"
+              class="alternera-segment py-0.5"
             >
               Before pipelines
             </button>

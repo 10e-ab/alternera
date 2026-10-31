@@ -5,7 +5,7 @@ defmodule AlterneraProxyWeb.ProxyMonitorCollapsedValidationTest do
 
   Covers in collapsed state:
   - Switching to custom fills default dates (non-empty)
-  - Clearing a date shows a red border on that input (ap-input-error)
+  - Clearing a date shows a red border on that input (alternera-input-error)
   - Refresh button is disabled when there are validation errors
   - Dates persist from URL params in collapsed state
   """
@@ -73,7 +73,7 @@ defmodule AlterneraProxyWeb.ProxyMonitorCollapsedValidationTest do
       |> render_change()
 
       html = render(view)
-      assert html =~ "ap-input-error"
+      assert html =~ "alternera-input-error"
     end
 
     test "refresh button disabled when validation error in collapsed bar", %{
@@ -154,7 +154,7 @@ defmodule AlterneraProxyWeb.ProxyMonitorCollapsedValidationTest do
       |> render_change()
 
       html = render(view)
-      assert html =~ "ap-input-error"
+      assert html =~ "alternera-input-error"
     end
   end
 
@@ -202,7 +202,7 @@ defmodule AlterneraProxyWeb.ProxyMonitorCollapsedValidationTest do
       |> render_change()
 
       html = render(view)
-      assert html =~ "ap-input-error"
+      assert html =~ "alternera-input-error"
     end
 
     test "refresh button disabled when validation error in collapsed bar", %{
@@ -285,7 +285,7 @@ defmodule AlterneraProxyWeb.ProxyMonitorCollapsedValidationTest do
       |> render_change()
 
       html = render(view)
-      assert html =~ "ap-input-error"
+      assert html =~ "alternera-input-error"
     end
 
     test "refresh button disabled when validation error in collapsed bar", %{
@@ -337,7 +337,7 @@ defmodule AlterneraProxyWeb.ProxyMonitorCollapsedValidationTest do
       |> render_change()
 
       html = render(view)
-      assert html =~ "ap-input-error"
+      assert html =~ "alternera-input-error"
     end
 
     test "refresh button disabled when validation error in collapsed bar", %{
@@ -411,7 +411,7 @@ defmodule AlterneraProxyWeb.ProxyMonitorCollapsedValidationTest do
       |> render_change()
 
       html = render(view)
-      assert html =~ "ap-input-error"
+      assert html =~ "alternera-input-error"
     end
   end
 
@@ -453,7 +453,7 @@ defmodule AlterneraProxyWeb.ProxyMonitorCollapsedValidationTest do
       |> render_change()
 
       html = render(view)
-      assert html =~ "ap-input-error"
+      assert html =~ "alternera-input-error"
     end
   end
 end

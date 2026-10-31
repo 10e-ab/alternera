@@ -13,7 +13,7 @@ PR #66 (instance identity + orphan sweeps) made safe.
 
 ```
                  ┌──────────────────────────────┐
-  curl/browser ─▶│ HAProxy (ap_ha_lb)           │
+  curl/browser ─▶│ HAProxy (alternera_ha_lb)           │
    :8888 proxy   │  :8888 tcp, send-proxy,      │
    :4000 UI      │        leastconn             │
    :8404 stats   │  :4000 http, cookie sticky   │
@@ -61,9 +61,9 @@ dev server first; the two cannot run at the same time.
 **Failover** — kill a node mid-traffic:
 
 ```bash
-docker stop ap_ha_rp1      # SIGTERM → graceful drain (20s budget)
+docker stop alternera_ha_rp1      # SIGTERM → graceful drain (20s budget)
 # stats page: rp1 goes DOWN after ~2 failed checks; traffic continues on rp2
-docker start ap_ha_rp1     # rp1 returns after 2 green checks
+docker start alternera_ha_rp1     # rp1 returns after 2 green checks
 ```
 
 **Graceful drain** — `docker stop` sends SIGTERM. First the app marks itself
@@ -79,10 +79,10 @@ SIGKILL inside the hold would skip the drain entirely, so size this first.
 (watch connections fall, then SIGTERM):
 
 ```bash
-docker exec ap_ha_rp1 bin/alternera_proxy rpc \
+docker exec alternera_ha_rp1 bin/alternera_proxy rpc \
   'AlterneraProxy.Proxy.HttpProxyServer.start_draining()'
 # /up answers 503 reason "draining"; the node keeps serving. Undo:
-docker exec ap_ha_rp1 bin/alternera_proxy rpc \
+docker exec alternera_ha_rp1 bin/alternera_proxy rpc \
   'AlterneraProxy.Proxy.HttpProxyServer.stop_draining()'
 ```
 
@@ -100,10 +100,10 @@ printf "set server ui_nodes/rp1 state drain\n"    | nc -w 2 localhost 9999
 # stats page now shows rp1 as DRAIN; all new traffic goes to rp2
 
 # 2. Wait for rp1's active sessions to bleed off (stats page / CSV), then:
-docker stop ap_ha_rp1        # SIGTERM → app's graceful drain handles stragglers
+docker stop alternera_ha_rp1        # SIGTERM → app's graceful drain handles stragglers
 
 # 3. Bring it back — after restart, clear the drain state:
-docker start ap_ha_rp1
+docker start alternera_ha_rp1
 printf "set server proxy_nodes/rp1 state ready\n" | nc -w 2 localhost 9999
 printf "set server ui_nodes/rp1 state ready\n"    | nc -w 2 localhost 9999
 ```

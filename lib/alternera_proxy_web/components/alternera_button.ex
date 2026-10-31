@@ -4,7 +4,7 @@ defmodule AlterneraProxyWeb.AlterneraButton do
 
   Provides consistent styling for primary, secondary, and action buttons with
   support for icons, different variants, and disabled states. The look is
-  the `ap-btn` class family in `assets/css/app.css`, which a hand-written
+  the `alternera-btn` class family in `assets/css/app.css`, which a hand-written
   `<button>` or a link styled as one uses too.
 
   ## Examples
@@ -68,7 +68,7 @@ defmodule AlterneraProxyWeb.AlterneraButton do
       type={@type}
       form={@form}
       disabled={@disabled}
-      class={["ap-btn", variant_class(@variant), size_class(@size), @class]}
+      class={["alternera-btn", variant_class(@variant), size_class(@size), @class]}
       {@rest}
     >
       {render_slot(@inner_block)}
@@ -76,15 +76,15 @@ defmodule AlterneraProxyWeb.AlterneraButton do
     """
   end
 
-  # The `ap-btn` classes in assets/css/app.css. They sit in Tailwind's
+  # The `alternera-btn` classes in assets/css/app.css. They sit in Tailwind's
   # components layer, so a utility in `class` always wins over them.
-  defp size_class("xs"), do: "ap-btn-xs"
-  defp size_class(size) when size in ["sm", "small"], do: "ap-btn-sm"
+  defp size_class("xs"), do: "alternera-btn-xs"
+  defp size_class(size) when size in ["sm", "small"], do: "alternera-btn-sm"
   defp size_class(_medium), do: nil
 
   defp variant_class(variant)
        when variant in ~w(secondary danger success warning outline),
-       do: "ap-btn-#{variant}"
+       do: "alternera-btn-#{variant}"
 
-  defp variant_class(_primary), do: "ap-btn-primary"
+  defp variant_class(_primary), do: "alternera-btn-primary"
 end

@@ -163,7 +163,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorColumnsTest do
     assert has_element?(
              view,
              "#pipeline-editor > #pipeline-editor-heading.sticky.pt-4.z-20" <>
-               "[class*='top-[calc(var(--ap-editor-top,0px)-1rem)]']"
+               "[class*='top-[calc(var(--alternera-editor-top,0px)-1rem)]']"
            )
 
     # Opaque, so what scrolls under them does not show through.

@@ -152,7 +152,7 @@ function sameText(a, b) {
 // The agent-change marks this browser's user has seen ("editing_mark_seen"),
 // kept across visits; a per-viewer convenience, so lost storage only shows
 // a mark again.
-const SEEN_MARKS_KEY = "ap-editing-seen-marks";
+const SEEN_MARKS_KEY = "alternera-editing-seen-marks";
 
 function loadSeenMarks() {
   try {

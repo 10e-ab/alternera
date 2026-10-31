@@ -143,7 +143,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdate do
 
       <div :if={@headers != []}>
         <h4 class="text-xs font-semibold text-gray-900 dark:text-gray-100 mb-1">Headers</h4>
-        <table id="pipeline-test-review-update-headers" class="ap-table ap-table-compact text-xs">
+        <table
+          id="pipeline-test-review-update-headers"
+          class="alternera-table alternera-table-compact text-xs"
+        >
           <thead>
             <tr>
               <th>Header</th>
@@ -211,7 +214,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdate do
                 phx-value-scope="test"
                 phx-target={@target}
                 disabled={@busy}
-                class="ap-btn ap-btn-outline ap-btn-xs"
+                class="alternera-btn alternera-btn-outline alternera-btn-xs"
               >
                 <span>Ignore <span class="font-mono">{field_name(field)}</span> in this test</span>
               </button>
@@ -225,7 +228,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdate do
                 phx-target={@target}
                 disabled={@busy}
                 title="Left out of the body comparison of every test of this tenant, mocks' too"
-                class="ap-btn ap-btn-outline ap-btn-xs"
+                class="alternera-btn alternera-btn-outline alternera-btn-xs"
               >
                 <span>Ignore <span class="font-mono">{field_name(field)}</span> in every test</span>
               </button>

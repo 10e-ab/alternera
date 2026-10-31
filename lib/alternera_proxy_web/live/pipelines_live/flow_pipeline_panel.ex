@@ -87,7 +87,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
       )
 
     ~H"""
-    <aside id={"#{@id}-details"} class="ap-flow-details" aria-label="Pipeline settings">
+    <aside id={"#{@id}-details"} class="alternera-flow-details" aria-label="Pipeline settings">
       <div class="flex items-start gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-700">
         <div class="min-w-0 flex-1">
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">Pipeline</h2>
@@ -108,7 +108,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
           id={"#{@id}-details-close"}
           phx-click="close_node"
           phx-target={@target}
-          class="ap-icon-btn shrink-0"
+          class="alternera-icon-btn shrink-0"
           aria-label="Close the pipeline's settings"
         >
           <.icon name="hero-x-mark" class="w-4 h-4" />
@@ -225,12 +225,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
         <% end %>
 
         <section id={"#{@id}-pipeline-labels"}>
-          <h3 class="ap-flow-details-heading">Labels</h3>
+          <h3 class="alternera-flow-details-heading">Labels</h3>
           <p :if={@labels == [] and not @editing?} class="text-xs text-gray-500 dark:text-gray-400">
             None.
           </p>
           <div :if={not @editing? and @labels != []} class="flex flex-wrap gap-1.5">
-            <span :for={{key, value} <- @labels} class="ap-pill ap-pill-gray font-mono">
+            <span :for={{key, value} <- @labels} class="alternera-pill alternera-pill-gray font-mono">
               {key}{if value not in [nil, ""], do: "=" <> to_string(value)}
             </span>
           </div>
@@ -251,14 +251,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
                 phx-value-key={key}
                 phx-target={@target}
                 aria-label={"Value of label #{key}"}
-                class="ap-input-xs min-w-0 flex-1 font-mono"
+                class="alternera-input-xs min-w-0 flex-1 font-mono"
               />
               <button
                 type="button"
                 phx-click="flow_remove_label"
                 phx-value-key={key}
                 phx-target={@target}
-                class="ap-icon-btn"
+                class="alternera-icon-btn"
                 aria-label={"Remove label #{key}"}
               >
                 <.icon name="hero-trash" class="w-3.5 h-3.5" />
@@ -275,16 +275,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
                 name="label[key]"
                 placeholder="key"
                 aria-label="New label's key"
-                class="ap-input-xs w-1/3 font-mono"
+                class="alternera-input-xs w-1/3 font-mono"
               />
               <input
                 type="text"
                 name="label[value]"
                 placeholder="value"
                 aria-label="New label's value"
-                class="ap-input-xs min-w-0 flex-1 font-mono"
+                class="alternera-input-xs min-w-0 flex-1 font-mono"
               />
-              <button type="submit" class="ap-btn ap-btn-secondary ap-btn-xs">
+              <button type="submit" class="alternera-btn alternera-btn-secondary alternera-btn-xs">
                 <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add
               </button>
             </form>
@@ -299,7 +299,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
                 phx-click="flow_add_path_label"
                 phx-value-path={@suggested_path}
                 phx-target={@target}
-                class="ap-btn ap-btn-outline ap-btn-xs min-w-0"
+                class="alternera-btn alternera-btn-outline alternera-btn-xs min-w-0"
                 title={"Add the label #{PathLabel.key()}: #{@suggested_path}"}
               >
                 <.icon name="hero-plus" class="w-3 h-3 mr-1 flex-shrink-0" />
@@ -310,7 +310,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
         </section>
 
         <section id={"#{@id}-pipeline-match"}>
-          <h3 class="ap-flow-details-heading">Matches</h3>
+          <h3 class="alternera-flow-details-heading">Matches</h3>
           <.alternera_detail_list layout="rows" size="xs">
             <:item label="Host">{HostPatternField.display(@host_pattern)}</:item>
             <:item label="Conditions">{FlowGraph.conditions_text(@conditions, :infinity)}</:item>
@@ -359,7 +359,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
           </form>
         <% else %>
           <section id={"#{@id}-pipeline-declarations"}>
-            <h3 class="ap-flow-details-heading">Declarations</h3>
+            <h3 class="alternera-flow-details-heading">Declarations</h3>
             <.alternera_detail_list layout="rows" size="xs">
               <:item label="Parameters">{list_text(@parameters)}</:item>
               <:item label="Context">{list_text(@context)}</:item>
@@ -394,7 +394,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
 
     ~H"""
     <section id={"#{@id}-linked-exchange"}>
-      <h3 class="ap-flow-details-heading">Connected exchange</h3>
+      <h3 class="alternera-flow-details-heading">Connected exchange</h3>
       <%= if @linked do %>
         <div class="flex items-center gap-2">
           <span
@@ -415,7 +415,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
             id={"#{@id}-linked-exchange-show"}
             data-workbench-open={"exchange:#{@linked}"}
             title="Show this exchange in a Workbench tab"
-            class="ap-btn ap-btn-outline ap-btn-xs shrink-0"
+            class="alternera-btn alternera-btn-outline alternera-btn-xs shrink-0"
           >
             Show
           </button>
@@ -438,12 +438,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
             placeholder="Paste Exchange ID"
             aria-label="Exchange id to connect"
             autocomplete="off"
-            class="ap-input-sm min-w-0 flex-1 basis-40 font-mono"
+            class="alternera-input-sm min-w-0 flex-1 basis-40 font-mono"
           />
           <button
             type="submit"
             id={"#{@id}-linked-exchange-update"}
-            class="ap-btn ap-btn-primary ap-btn-xs"
+            class="alternera-btn alternera-btn-primary alternera-btn-xs"
           >
             Update
           </button>
@@ -460,7 +460,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
                 do: "Connect the exchange this pipeline last matched",
                 else: "No match in the last day"
             }
-            class="ap-btn ap-btn-secondary ap-btn-xs"
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
           >
             Connect last match
           </button>
@@ -471,7 +471,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
             phx-click="flow_clear_link"
             phx-target={@target}
             data-confirm="Clear the connection to this exchange? Its copy goes with it. The preview and the step editors' suggestions will no longer use it."
-            class="ap-btn ap-btn-danger-outline ap-btn-xs"
+            class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
           >
             Clear
           </button>

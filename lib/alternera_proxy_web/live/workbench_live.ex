@@ -223,7 +223,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
         id="workbench-pill"
         phx-click="restore"
         aria-label={"Restore the Workbench (#{length(@tabs.tabs)} open)"}
-        class="ap-btn ap-btn-secondary ap-btn-sm fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] shadow-lg"
+        class="alternera-btn alternera-btn-secondary alternera-btn-sm fixed bottom-4 left-1/2 -translate-x-1/2 z-[60] shadow-lg"
       >
         <.icon name="hero-briefcase" class="w-4 h-4 mr-1.5" /> Workbench · {length(@tabs.tabs)}
       </button>
@@ -261,7 +261,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
                 phx-click="split"
                 phx-value-orientation="right"
                 title="Move the focused pane's tab into a pane on its right"
-                class="ap-btn ap-btn-secondary ap-btn-xs shrink-0"
+                class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
               >
                 <.icon name="hero-view-columns" class="size-3.5 mr-1" /> Split right
               </button>
@@ -271,7 +271,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
                 phx-click="split"
                 phx-value-orientation="down"
                 title="Move the focused pane's tab into a pane below it"
-                class="ap-btn ap-btn-secondary ap-btn-xs shrink-0"
+                class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
               >
                 <.icon name="hero-view-columns" class="size-3.5 mr-1 rotate-90" /> Split down
               </button>
@@ -282,7 +282,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
               id="workbench-unsplit"
               phx-click="unsplit"
               title="Put every tab back in one pane"
-              class="ap-btn ap-btn-secondary ap-btn-xs shrink-0"
+              class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
             >
               <.icon name="hero-arrows-pointing-in" class="size-3.5 mr-1" /> Merge panes
             </button>
@@ -291,7 +291,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
               id="workbench-minimise"
               phx-click="minimise"
               title="Minimise Workbench"
-              class="ap-btn ap-btn-secondary ap-btn-xs shrink-0"
+              class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
             >
               Minimise
             </button>
@@ -299,7 +299,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
               type="button"
               id="workbench-close-all"
               phx-click="close_all"
-              class="ap-btn ap-btn-secondary ap-btn-xs shrink-0"
+              class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0"
             >
               Close all
             </button>
@@ -339,7 +339,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
             type="button"
             id="workbench-close"
             phx-click="close_selected"
-            class="ap-btn ap-btn-secondary w-full sm:w-auto"
+            class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
           >
             Close
           </button>
@@ -428,7 +428,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
 
   # A node of the layout tree (`Tabs`): a pane, or a split of two nodes with
   # a divider between them. A split's ratio (its first child's share) is
-  # `--ap-wb-ratio` on its element, which the first child's wrapper reads;
+  # `--alternera-wb-ratio` on its element, which the first child's wrapper reads;
   # the wrapper sets no ratio of its own, so a split nested inside reads
   # its own. The `WorkbenchSplit` hook on each split moves its divider and
   # pushes the new ratio with the split's path (`data-workbench-split`, the
@@ -477,7 +477,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
       data-workbench-split={@path_value}
       data-split={@orientation}
       data-ratio={@ratio}
-      style={"--ap-wb-ratio: #{@ratio}"}
+      style={"--alternera-wb-ratio: #{@ratio}"}
       class={[
         "flex min-h-0 min-w-0 flex-1",
         if(@down?, do: "flex-col", else: "flex-row")
@@ -485,7 +485,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
     >
       <div
         class="flex min-h-0 min-w-0"
-        style="flex: 0 0 calc(var(--ap-wb-ratio, 0.5) * 100% - 3px)"
+        style="flex: 0 0 calc(var(--alternera-wb-ratio, 0.5) * 100% - 3px)"
       >
         <.layout_node
           node={@first}
@@ -601,7 +601,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
           id={"workbench-pane-#{@index}-close"}
           phx-click="close"
           phx-value-key={@tab.key}
-          class="ap-btn ap-btn-secondary"
+          class="alternera-btn alternera-btn-secondary"
         >
           Close
         </button>

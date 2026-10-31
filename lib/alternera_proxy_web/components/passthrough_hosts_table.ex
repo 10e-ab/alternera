@@ -28,7 +28,7 @@ defmodule AlterneraProxyWeb.Components.PassthroughHostsTable do
           phx-click="record_passthrough_host"
           phx-value-host={@host}
           phx-target={@target}
-          class="ap-menu-item"
+          class="alternera-menu-item"
           title="Add exact host to recorded list"
         >
           <.icon name="hero-check-circle" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
@@ -40,7 +40,7 @@ defmodule AlterneraProxyWeb.Components.PassthroughHostsTable do
           phx-click="record_passthrough_domain"
           phx-value-host={@host}
           phx-target={@target}
-          class="ap-menu-item"
+          class="alternera-menu-item"
           title="Add the domain and every host below it to recorded list (domain and *.domain)"
         >
           <.icon name="hero-globe-alt" class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400" />
@@ -57,7 +57,7 @@ defmodule AlterneraProxyWeb.Components.PassthroughHostsTable do
           phx-click="stop_ignoring_host"
           phx-value-host={@host}
           phx-target={@target}
-          class="ap-menu-item"
+          class="alternera-menu-item"
           title="Remove the Passthrough Hosts entries matching this host to start recording it"
         >
           <.icon name="hero-eye" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
@@ -89,7 +89,7 @@ defmodule AlterneraProxyWeb.Components.PassthroughHostsTable do
     ~H"""
     <%!-- Filter Panel --%>
     <div class={[
-      "ap-card transition-all",
+      "alternera-card transition-all",
       if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
     ]}>
       <%!-- Collapsed State --%>
@@ -293,7 +293,7 @@ defmodule AlterneraProxyWeb.Components.PassthroughHostsTable do
     <%!-- Loading state --%>
     <div
       :if={@loading && (@passthrough_hosts_stream == nil || @passthrough_hosts_stream == [])}
-      class="ap-card px-6 py-12 text-center"
+      class="alternera-card px-6 py-12 text-center"
     >
       <div class="flex justify-center">
         <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-500"></div>
@@ -415,16 +415,16 @@ defmodule AlterneraProxyWeb.Components.PassthroughHostsTable do
   # Helper functions
 
   defp type_badge_class(:https_passthrough),
-    do: "ap-pill ap-pill-green"
+    do: "alternera-pill alternera-pill-green"
 
   defp type_badge_class(:https_fallback),
-    do: "ap-pill ap-pill-yellow"
+    do: "alternera-pill alternera-pill-yellow"
 
   defp type_badge_class(:http_passthrough),
-    do: "ap-pill ap-pill-blue"
+    do: "alternera-pill alternera-pill-blue"
 
   defp type_badge_class(_),
-    do: "ap-pill ap-pill-gray"
+    do: "alternera-pill alternera-pill-gray"
 
   defp format_type(:https_passthrough), do: "HTTPS"
   defp format_type(:https_fallback), do: "Fallback"

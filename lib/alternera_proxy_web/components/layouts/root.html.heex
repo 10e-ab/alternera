@@ -55,7 +55,7 @@
     </script>
     <script nonce={assigns[:csp_nonce]}>
       // Apply saved table column widths before render to prevent flash.
-      // Not to a table that keeps its widths in a layout (.ap-layout-table,
+      // Not to a table that keeps its widths in a layout (.alternera-layout-table,
       // the Search page's LayoutTable hook): the Monitor's table of the same
       // id still keeps its widths here.
       (() => {
@@ -73,7 +73,7 @@
               const elementId = 'resizable-table-' + dataTableId;
               const widths = JSON.parse(localStorage.getItem(key));
               Object.entries(widths).forEach(([colId, width]) => {
-                css += `#${elementId}:not(.ap-layout-table) [data-col-id="${colId}"] { width: ${width}px !important; min-width: ${width}px !important; max-width: ${width}px !important; flex: none !important; } `;
+                css += `#${elementId}:not(.alternera-layout-table) [data-col-id="${colId}"] { width: ${width}px !important; min-width: ${width}px !important; max-width: ${width}px !important; flex: none !important; } `;
               });
             } catch (e) {}
           }

@@ -408,7 +408,7 @@ defmodule AlterneraProxyWeb.ServerCertificatesTabTest do
         :create,
         %{
           name: "Referencing Site",
-          hostnames: ["in-use-#{System.unique_integer([:positive])}.ap-test.example"],
+          hostnames: ["in-use-#{System.unique_integer([:positive])}.alternera-test.example"],
           upstream_scheme: :http,
           upstream_host: "origin.example",
           upstream_port: 8080,
@@ -494,7 +494,7 @@ defmodule AlterneraProxyWeb.ServerCertificatesTabTest do
     }
   end
 
-  # Row elements of a `alternera_simple_table` body, which carry
+  # Row elements of an `alternera_simple_table` body, which carry
   # `data-palette-row` and hang directly off the table's id.
   defp row_count(view, table_selector) do
     view

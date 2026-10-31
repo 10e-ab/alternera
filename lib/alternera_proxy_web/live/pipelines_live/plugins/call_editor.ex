@@ -71,8 +71,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   alias AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker
   alias AlterneraProxyWeb.PipelinesLive.Plugins.TargetList
 
-  @input_class "ap-input-sm w-full"
-  @select_class "ap-input-sm"
+  @input_class "alternera-input-sm w-full"
+  @select_class "alternera-input-sm"
 
   @impl true
   def update(assigns, socket) do
@@ -483,7 +483,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
             name={"#{@prefix}-pipeline"}
             phx-change="change"
             phx-target={@myself}
-            class="ap-input-sm mt-1 w-full"
+            class="alternera-input-sm mt-1 w-full"
           >
             <option value="" selected={is_nil(@selected)}>Choose a pipeline...</option>
             <%!-- Private pipelines (`Pipelines.Private`) first: they run only
@@ -573,7 +573,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
               <span
                 :if={field.required?}
                 id={"#{@prefix}-input-#{field.name}-required"}
-                class="ap-pill ap-pill-blue shrink-0 px-1 py-0 font-sans text-[10px] font-normal uppercase tracking-wide"
+                class="alternera-pill alternera-pill-blue shrink-0 px-1 py-0 font-sans text-[10px] font-normal uppercase tracking-wide"
               >
                 required
               </span>

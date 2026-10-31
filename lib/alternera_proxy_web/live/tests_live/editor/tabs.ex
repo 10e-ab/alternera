@@ -160,7 +160,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
   @doc "The toolbar, as the pipeline flow's: the tabs, the layout at its right end."
   def bar(assigns) do
     ~H"""
-    <div class="ap-card mb-4 flex flex-wrap items-center gap-2 px-3 py-2">
+    <div class="alternera-card mb-4 flex flex-wrap items-center gap-2 px-3 py-2">
       <div
         id={@dom_prefix <> "test-mode"}
         phx-hook="LayoutAddress"
@@ -169,7 +169,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
         data-for={@for}
         data-read={to_string(@read_address)}
         data-event="test_tab"
-        class="ap-segmented"
+        class="alternera-segmented"
         role="radiogroup"
         aria-label="Show"
       >
@@ -185,7 +185,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
           phx-target={@myself}
           disabled={tab != :configuration and not @saved}
           title={title}
-          class="ap-segment px-3"
+          class="alternera-segment px-3"
         >
           {label}
         </button>
@@ -254,7 +254,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
       data-event="test_executions_address"
       data-for={@for}
       data-write={address_event()}
-      class={@beside? && "ap-test-run-canvas"}
+      class={@beside? && "alternera-test-run-canvas"}
     >
       <div class="min-w-0">
         <div class="mb-3 flex flex-wrap items-start justify-between gap-3">
@@ -320,7 +320,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
         </p>
         <table
           :if={@executions && @executions.rows != []}
-          class="ap-table ap-table-compact text-sm"
+          class="alternera-table alternera-table-compact text-sm"
         >
           <thead>
             <tr>
@@ -366,7 +366,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
                   phx-click="test_execution_open"
                   phx-value-id={execution.id}
                   phx-target={@myself}
-                  class="ap-icon-btn"
+                  class="alternera-icon-btn"
                   title="Open this execution's details"
                   aria-label="Open this execution's details"
                 >
@@ -402,7 +402,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
                 dom_prefix={@dom_prefix}
               />
             <% @layout == :text -> %>
-              <div class="ap-test-text-side mt-3">
+              <div class="alternera-test-text-side mt-3">
                 <.code_block id={@id <> "-text"} phx-no-format>{TestText.render(@doc)}</.code_block>
                 <FlowMode.sidebar
                   doc={@doc}

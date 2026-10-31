@@ -366,7 +366,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
         id={@id_prefix <> "-close-stay"}
         phx-click="close_stay"
         phx-target={@target}
-        class="ap-btn ap-btn-secondary"
+        class="alternera-btn alternera-btn-secondary"
       >
         Keep editing
       </button>
@@ -375,7 +375,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
         id={@id_prefix <> "-close-discard"}
         phx-click="close_discard"
         phx-target={@target}
-        class="ap-btn ap-btn-danger"
+        class="alternera-btn alternera-btn-danger"
       >
         Discard and close
       </button>

@@ -222,7 +222,7 @@
           <select
             id="access-certificate-proxy-user"
             name="access_certificate_form[proxy_user_id]"
-            class="ap-input w-full"
+            class="alternera-input w-full"
           >
             <option value="" selected={@certificate_form["proxy_user_id"] in [nil, ""]}>
               Leave unassigned for now
@@ -330,7 +330,7 @@
           <select
             id="generate-access-certificate-proxy-user"
             name="generate_access_certificate_form[proxy_user_id]"
-            class="ap-input w-full"
+            class="alternera-input w-full"
           >
             <option value="" selected={@generate_form["proxy_user_id"] in [nil, ""]}>
               Leave unassigned for now
@@ -431,7 +431,7 @@
             id="generated-cert-pem"
             readonly
             rows="8"
-            class="ap-input w-full font-mono text-xs"
+            class="alternera-input w-full font-mono text-xs"
           >{@generated_certificate.cert_pem}</textarea>
         </div>
 
@@ -456,7 +456,7 @@
             id="generated-key-pem"
             readonly
             rows="8"
-            class="ap-input w-full font-mono text-xs"
+            class="alternera-input w-full font-mono text-xs"
           >{@generated_certificate.private_key_pem}</textarea>
         </div>
 

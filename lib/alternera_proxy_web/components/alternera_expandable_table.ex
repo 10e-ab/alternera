@@ -194,22 +194,22 @@ defmodule AlterneraProxyWeb.Components.AlterneraExpandableTable do
         data-widths-event={@resizable && @widths_event}
         data-palette-table
         class={[
-          "ap-card overflow-hidden",
-          @widths_event && "ap-layout-table"
+          "alternera-card overflow-hidden",
+          @widths_event && "alternera-layout-table"
         ]}
       >
         <div class="overflow-x-auto">
-          <%!-- ap-table-inner and ap-table-head are the LayoutTable hook's:
+          <%!-- alternera-table-inner and alternera-table-head are the LayoutTable hook's:
                it widens the inner box past the window when the columns do
                not fit, and measures the header cells. --%>
-          <div class="ap-table-inner w-full min-w-0">
+          <div class="alternera-table-inner w-full min-w-0">
             <%!-- Header row --%>
             <div class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500 relative">
-              <div class={["ap-table-head flex items-center w-full", @resizable && "pr-6"]}>
+              <div class={["alternera-table-head flex items-center w-full", @resizable && "pr-6"]}>
                 <%!-- The rows start with the expand chevron; the same box
                      here puts each header over its column (the LayoutTable
                      hook also measures it). --%>
-                <div class="ap-head-chevron-spacer flex-shrink-0 pl-2 -mr-2" aria-hidden="true">
+                <div class="alternera-head-chevron-spacer flex-shrink-0 pl-2 -mr-2" aria-hidden="true">
                   <span class="block w-3.5"></span>
                 </div>
                 <div
@@ -313,14 +313,14 @@ defmodule AlterneraProxyWeb.Components.AlterneraExpandableTable do
                   <% is_expanded =
                     @server_side_expansion && row_expanded?(@expanded_ids, row_unique_id) %>
                   <%!-- The transition, the border and both colour states live
-                       in .ap-row in app.css. As Tailwind utilities they were
+                       in .alternera-row in app.css. As Tailwind utilities they were
                        112 bytes of identical text on every row of every
                        diff. --%>
                   <div
                     id={dom_id || "row-#{row_unique_id}"}
                     data-row-id={row_unique_id}
                     data-expanded={is_expanded && "true"}
-                    class={["ap-row group", is_expanded && "row-expanded"]}
+                    class={["alternera-row group", is_expanded && "row-expanded"]}
                   >
                     <%!-- Main row content (click to expand/collapse). Only
                          row-expanded is toggled client-side; the CSS
@@ -400,12 +400,12 @@ defmodule AlterneraProxyWeb.Components.AlterneraExpandableTable do
                  it: the client counts a positive `at:` and `limit:` over
                  every child of a stream container, so a div inside it made a
                  full page keep one row fewer and was eventually removed by
-                 the limit. `.ap-stream-empty` in app.css shows it while the
+                 the limit. `.alternera-stream-empty` in app.css shows it while the
                  container has no rows. --%>
             <div
               :if={@is_stream}
               id={"#{@id}-empty"}
-              class="ap-stream-empty px-4 py-12 text-center text-sm text-gray-500 dark:text-gray-300"
+              class="alternera-stream-empty px-4 py-12 text-center text-sm text-gray-500 dark:text-gray-300"
             >
               {@empty_message}
             </div>

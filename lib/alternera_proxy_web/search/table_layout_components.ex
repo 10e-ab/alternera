@@ -19,7 +19,7 @@ defmodule AlterneraProxyWeb.Search.TableLayoutComponents do
       id="search-columns-button"
       phx-click="open_columns_modal"
       title="Choose, order and size the table's columns"
-      class="ap-btn ap-btn-secondary ap-btn-sm gap-1"
+      class="alternera-btn alternera-btn-secondary alternera-btn-sm gap-1"
     >
       <.icon name="hero-view-columns" class="w-3.5 h-3.5" />
       <span>Columns</span>
@@ -60,7 +60,7 @@ defmodule AlterneraProxyWeb.Search.TableLayoutComponents do
           do: "Save the column changes to \"#{@table_layout.name}\"",
           else: "Save the column changes as a new layout"
       }
-      class="ap-btn ap-btn-primary ap-btn-sm gap-1"
+      class="alternera-btn alternera-btn-primary alternera-btn-sm gap-1"
     >
       <.icon name="hero-check" class="w-3.5 h-3.5" />
       {if @owned?, do: "Save", else: "Save as…"}
@@ -116,7 +116,7 @@ defmodule AlterneraProxyWeb.Search.TableLayoutComponents do
               <span
                 :if={@modified}
                 id="table-layout-modified"
-                class="ap-pill ap-pill-round ap-pill-amber"
+                class="alternera-pill alternera-pill-round alternera-pill-amber"
               >
                 Unsaved changes
               </span>
@@ -302,7 +302,7 @@ defmodule AlterneraProxyWeb.Search.TableLayoutComponents do
               type="button"
               id="table-layout-save"
               phx-click="save_table_layout"
-              class="ap-btn ap-btn-primary ap-btn-sm text-sm"
+              class="alternera-btn alternera-btn-primary alternera-btn-sm text-sm"
             >
               Save to "{@table_layout.name}"
             </button>
@@ -311,7 +311,7 @@ defmodule AlterneraProxyWeb.Search.TableLayoutComponents do
               type="button"
               id="table-layout-discard"
               phx-click="discard_table_layout_changes"
-              class="ap-btn ap-btn-secondary ap-btn-sm text-sm"
+              class="alternera-btn alternera-btn-secondary alternera-btn-sm text-sm"
             >
               Discard changes
             </button>
@@ -328,7 +328,7 @@ defmodule AlterneraProxyWeb.Search.TableLayoutComponents do
                 type="button"
                 id="table-layout-set-default"
                 phx-click="set_default_table_layout"
-                class="ap-btn ap-btn-secondary ap-btn-sm text-sm"
+                class="alternera-btn alternera-btn-secondary alternera-btn-sm text-sm"
               >
                 <.icon name="hero-star" class="w-3.5 h-3.5" /> Use as my default
               </button>
@@ -365,7 +365,7 @@ defmodule AlterneraProxyWeb.Search.TableLayoutComponents do
           type="button"
           id="table-layout-use"
           phx-click="close_columns_modal"
-          class="ap-btn ap-btn-primary"
+          class="alternera-btn alternera-btn-primary"
         >
           Use
         </button>
@@ -418,7 +418,7 @@ defmodule AlterneraProxyWeb.Search.TableLayoutComponents do
       <button
         type="submit"
         id="table-layout-save-as"
-        class="ap-btn ap-btn-primary ap-btn-sm text-sm"
+        class="alternera-btn alternera-btn-primary alternera-btn-sm text-sm"
       >
         Save as new
       </button>

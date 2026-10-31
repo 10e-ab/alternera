@@ -479,13 +479,13 @@ export default {
       if (Math.hypot(e.clientX - move.x, e.clientY - move.y) < DRAG_THRESHOLD) return;
       move.started = true;
       move.ghost = document.createElement("div");
-      move.ghost.className = "ap-flow-ghost";
-      const name = move.node.querySelector(move.kind === "branch" ? ".ap-flow-lane-label" : ".ap-flow-node-name");
+      move.ghost.className = "alternera-flow-ghost";
+      const name = move.node.querySelector(move.kind === "branch" ? ".alternera-flow-lane-label" : ".alternera-flow-node-name");
       move.ghost.textContent = name ? name.textContent : move.path;
       document.body.appendChild(move.ghost);
       // The node's own box (a container's head stands for the container);
       // a branch is its lane.
-      move.box = move.kind === "branch" ? move.node : move.node.closest(".ap-flow-container") || move.node;
+      move.box = move.kind === "branch" ? move.node : move.node.closest(".alternera-flow-container") || move.node;
       move.box.setAttribute("data-flow-moving", "");
       this.el.setAttribute("data-moving", "");
       window.addEventListener("keydown", this.onMoveKey, true);

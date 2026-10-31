@@ -75,7 +75,7 @@ defmodule AlterneraProxyWeb.Components.VariableInput do
           :if={has_variable?(@field_value)}
           class="absolute inset-y-0 right-12 flex items-center pr-2"
         >
-          <span class="ap-pill ap-pill-purple gap-1">
+          <span class="alternera-pill alternera-pill-purple gap-1">
             <.icon name="hero-variable" class="w-3 h-3" /> VAR
           </span>
         </div>

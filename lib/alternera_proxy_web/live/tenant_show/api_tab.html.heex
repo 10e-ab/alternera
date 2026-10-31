@@ -27,7 +27,7 @@
     </:col>
     <:col :let={api_key} label="Client ID" class="w-96 hidden lg:block">
       <div class="flex items-center gap-1">
-        <code class="ap-pill ap-pill-gray font-mono">
+        <code class="alternera-pill alternera-pill-gray font-mono">
           {api_key.id}
         </code>
         <.copy_button
@@ -234,7 +234,7 @@
             <select
               id="edit_api_key_role"
               name="role"
-              class="ap-input mt-1 block w-full"
+              class="alternera-input mt-1 block w-full"
             >
               <%= if @edit_role_key_is_super_admin do %>
                 <option value="super_admin" selected>Super Admin</option>
@@ -268,7 +268,7 @@
       <button
         type="submit"
         form="edit-tenant-api-key-form"
-        class="ap-btn ap-btn-primary"
+        class="alternera-btn alternera-btn-primary"
       >
         Save
       </button>
@@ -276,7 +276,7 @@
         type="button"
         phx-click="cancel_edit_role"
         phx-target={@myself}
-        class="ap-btn ap-btn-secondary"
+        class="alternera-btn alternera-btn-secondary"
       >
         Cancel
       </button>
@@ -314,7 +314,7 @@
               <select
                 id="regen_admin_expires_in_days"
                 name="expires_in_days"
-                class="ap-input mt-1 block w-full"
+                class="alternera-input mt-1 block w-full"
               >
                 <option value="7">7 days</option>
                 <option value="30" selected>30 days</option>
@@ -330,7 +330,7 @@
         <button
           type="submit"
           form="regenerate-admin-api-key-form"
-          class="ap-btn ap-btn-primary"
+          class="alternera-btn alternera-btn-primary"
         >
           Regenerate
         </button>
@@ -338,7 +338,7 @@
           type="button"
           phx-click="cancel_regenerate"
           phx-target={@myself}
-          class="ap-btn ap-btn-secondary"
+          class="alternera-btn alternera-btn-secondary"
         >
           Cancel
         </button>

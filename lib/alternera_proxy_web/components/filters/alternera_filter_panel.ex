@@ -138,7 +138,7 @@ defmodule AlterneraProxyWeb.Filters.AlterneraFilterPanel do
     <div
       data-palette-section={@palette_section}
       class={[
-        "ap-card mb-6 transition-all",
+        "alternera-card mb-6 transition-all",
         if(@collapsed, do: "px-3 py-1.5", else: "p-4"),
         @class
       ]}
@@ -203,7 +203,7 @@ defmodule AlterneraProxyWeb.Filters.AlterneraFilterPanel do
           </span>
         </div>
         <%!-- Collapsed action buttons. Pages pass their full-size action
-             buttons (`ap-filter-btn`'s min-w-[90px], text hidden below `sm`);
+             buttons (`alternera-filter-btn`'s min-w-[90px], text hidden below `sm`);
              on a phone the icon-only buttons drop that minimum so they fit
              beside the toggle. --%>
         <div

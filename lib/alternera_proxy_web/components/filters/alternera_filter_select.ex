@@ -92,7 +92,7 @@ defmodule AlterneraProxyWeb.Filters.AlterneraFilterSelect do
       <select
         id={@id || id_from_name(@name)}
         name={@name}
-        class="ap-input w-full h-[38px] text-sm"
+        class="alternera-input w-full h-[38px] text-sm"
         {@rest}
       >
         <%= if @prompt do %>

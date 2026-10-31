@@ -183,7 +183,7 @@
             <select
               name="key"
               aria-label="Add a grouping level"
-              class="ap-input-xs"
+              class="alternera-input-xs"
             >
               <option value="">+ Add level</option>
               <option :for={key <- unused_keys} value={key}>{key}</option>
@@ -199,7 +199,7 @@
           <select
             name="sort"
             aria-label="Sort page by"
-            class="ap-input-xs"
+            class="alternera-input-xs"
           >
             <option
               :for={{sort, label} <- @target.tree_sorts()}
@@ -218,7 +218,7 @@
                 do: "Ascending — click for descending",
                 else: "Descending — click for ascending"
             }
-            class="ap-btn ap-btn-secondary ap-btn-xs"
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
           >
             <.icon
               name={
@@ -236,7 +236,7 @@
           id="search-tree-collapse-all"
           phx-click="collapse_all_tree_nodes"
           title="Collapse every group in the tree"
-          class="ap-btn ap-btn-secondary ap-btn-xs gap-1"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1"
         >
           <.icon name="hero-chevron-double-up" class="w-3.5 h-3.5" /> Collapse all
         </button>

@@ -36,7 +36,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChanges do
 
     ~H"""
     <section :if={@entries != []} id={"#{@id}-changes"} class="space-y-3">
-      <h3 class="ap-flow-details-heading">What it changed</h3>
+      <h3 class="alternera-flow-details-heading">What it changed</h3>
       <div :for={{step, index} <- @entries} id={"#{@id}-changes-#{index}"} class="space-y-2">
         <p class={BeforeAfterComponents.heading_class()}>
           {phase_label(step.changes)}<span :if={@named?} class="font-mono font-normal"> · {Map.get(
@@ -194,7 +194,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChanges do
     ~H"""
     <section id={"#{@id}-upstream"} class="space-y-3">
       <div :if={@sent} id={"#{@id}-upstream-sent"} class="space-y-2">
-        <h3 class="ap-flow-details-heading">Sent to the upstream</h3>
+        <h3 class="alternera-flow-details-heading">Sent to the upstream</h3>
         <p class="break-all font-mono text-xs text-gray-800 dark:text-gray-100">
           {@sent.method} {@sent.url}
         </p>
@@ -214,7 +214,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChanges do
       <div :if={@response} id={"#{@id}-upstream-response"} class="space-y-2">
         <%!-- The status and headers are the step's outputs, listed above
              with its outcome: only the body here. --%>
-        <h3 class="ap-flow-details-heading">What came back · body</h3>
+        <h3 class="alternera-flow-details-heading">What came back · body</h3>
         <%= cond do %>
           <% is_binary(@came_back) and @came_back != "" -> %>
             <BeforeAfterComponents.body_pane

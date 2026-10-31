@@ -1,6 +1,6 @@
 defmodule AlterneraProxyWeb.Components.HttpMethodSelect do
   @moduledoc """
-  A select of HTTP methods, styled as every other control (`ap-input`).
+  A select of HTTP methods, styled as every other control (`alternera-input`).
 
   The method list and its `selected` logic were written out by hand in the
   test editor, the pipeline test form and the assertion builder. The
@@ -21,7 +21,7 @@ defmodule AlterneraProxyWeb.Components.HttpMethodSelect do
   attr :value, :string, default: nil, doc: "the selected method"
   attr :methods, :list, default: @methods
   attr :prompt, :string, default: nil, doc: "an empty first option's label"
-  attr :class, :any, default: "ap-input w-full", doc: "the select's classes"
+  attr :class, :any, default: "alternera-input w-full", doc: "the select's classes"
   attr :rest, :global, include: ~w(name form disabled required)
 
   def http_method_select(assigns) do

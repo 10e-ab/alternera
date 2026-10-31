@@ -373,7 +373,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TargetList do
           id={"#{@prefix}-to-add"}
           phx-click="add_target"
           phx-target={@target}
-          class="ap-btn ap-btn-secondary ap-btn-xs gap-1"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1"
         >
           <.icon name="hero-plus" class="w-3 h-3" /> Add target
         </button>

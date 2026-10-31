@@ -109,7 +109,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorStep do
         dom_prefix={@dom_prefix}
       />
       <section :if={@mock?} id={@dom_prefix <> "pte-step-mock"}>
-        <h4 class="ap-flow-details-heading">Mock</h4>
+        <h4 class="alternera-flow-details-heading">Mock</h4>
         <View.answers_tab
           draft={@draft}
           only={Enum.map(@stubs, & &1["key"])}
@@ -124,7 +124,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorStep do
           id={@dom_prefix <> "pte-step-add-answer"}
           phx-click="add_step_answer"
           phx-target={@target}
-          class="ap-btn ap-btn-outline ap-btn-xs mt-2"
+          class="alternera-btn alternera-btn-outline alternera-btn-xs mt-2"
         >
           {if @section.upstream?, do: "Add upstream answer", else: "Add call answer"}
         </button>
@@ -143,7 +143,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorStep do
           class="min-w-0 space-y-4"
         >
           <section id={@dom_prefix <> "pte-step-called"}>
-            <h4 class="ap-flow-details-heading">Spy</h4>
+            <h4 class="alternera-flow-details-heading">Spy</h4>
             <p
               :if={@called == [] and @spy == [] and @read_only}
               class="text-xs text-gray-600 dark:text-gray-300"
@@ -165,7 +165,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorStep do
               phx-click="add_step_assertion"
               phx-value-type="step_called"
               phx-target={@target}
-              class="ap-btn ap-btn-outline ap-btn-xs"
+              class="alternera-btn alternera-btn-outline alternera-btn-xs"
             >
               Add Called
             </button>
@@ -193,7 +193,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorStep do
             :if={@others != [] or (@types != [] and not @read_only)}
             id={@dom_prefix <> "pte-step-assertions"}
           >
-            <h4 class="ap-flow-details-heading">
+            <h4 class="alternera-flow-details-heading">
               {if @section.upstream?, do: "Assertions on the request sent", else: "Other assertions"}
             </h4>
             <.row
@@ -235,7 +235,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorStep do
       phx-click="add_step_assertion"
       phx-value-type={@type}
       phx-target={@target}
-      class="ap-btn ap-btn-outline ap-btn-xs"
+      class="alternera-btn alternera-btn-outline alternera-btn-xs"
     >
       <.icon name="hero-plus" class="w-3 h-3 mr-1" /> {@label}
     </button>
@@ -319,14 +319,14 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorStep do
           suggestions={@completions[:request_header_names]}
           placeholder="Header name"
           phx-debounce="300"
-          class="ap-input-sm w-full font-mono"
+          class="alternera-input-sm w-full font-mono"
         />
         <div class="flex items-center gap-2">
           <select
             id={@id <> "-operator"}
             name={@name <> "[operator]"}
             aria-label="Check"
-            class="ap-input-sm w-28"
+            class="alternera-input-sm w-28"
           >
             <option
               :for={{text, value} <- operators(@type)}
@@ -407,7 +407,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorStep do
           id={@id <> "-target"}
           name={@name <> "[target]"}
           aria-label="What to look at"
-          class="ap-input-sm w-full"
+          class="alternera-input-sm w-full"
         >
           <optgroup :for={{group, parts} <- spy_targets()} label={group}>
             <option
@@ -427,7 +427,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorStep do
           suggestions={@completions.header_names}
           placeholder="Header name"
           phx-debounce="300"
-          class="ap-input-sm w-full font-mono"
+          class="alternera-input-sm w-full font-mono"
         />
         <.suggest_input
           :if={@assertion["part"] == "json"}
@@ -437,14 +437,14 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorStep do
           suggestions={@completions.paths}
           placeholder="Key or field, as a JSON path: $.user.email"
           phx-debounce="300"
-          class="ap-input-sm w-full font-mono"
+          class="alternera-input-sm w-full font-mono"
         />
         <div :if={@assertion["part"] == "body"} class="space-y-2">
           <select
             id={@id <> "-operator"}
             name={@name <> "[operator]"}
             aria-label="Check"
-            class="ap-input-sm w-full"
+            class="alternera-input-sm w-full"
           >
             <option
               :for={value <- AssertionBuilder.get_operators_for_type("request_body")}
@@ -474,7 +474,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorStep do
             id={@id <> "-operator"}
             name={@name <> "[operator]"}
             aria-label="Check"
-            class="ap-input-sm w-28"
+            class="alternera-input-sm w-28"
           >
             <option
               :for={{text, value} <- spy_operators()}
@@ -493,7 +493,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorStep do
             placeholder="Expected"
             phx-debounce="300"
             wrapper_class="min-w-0 flex-1"
-            class="ap-input-sm w-full font-mono"
+            class="alternera-input-sm w-full font-mono"
           />
         </div>
         <p
@@ -544,7 +544,10 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorStep do
     <span
       :if={@result}
       id={@id}
-      class={["ap-pill", TestsPanel.outcome_pill(if(@result.passed, do: :passed, else: :failed))]}
+      class={[
+        "alternera-pill",
+        TestsPanel.outcome_pill(if(@result.passed, do: :passed, else: :failed))
+      ]}
     >
       {if @result.passed, do: "Passed", else: "Failed"}
     </span>
@@ -567,7 +570,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorStep do
       phx-value-id={@assertion["id"]}
       phx-target={@target}
       aria-label={"Remove the #{@label} assertion"}
-      class="ap-icon-btn"
+      class="alternera-icon-btn"
     >
       <.icon name="hero-trash" class="w-3.5 h-3.5" />
     </button>
@@ -587,7 +590,12 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorStep do
     assigns = assign(assigns, current: current, known?: known?)
 
     ~H"""
-    <select id={@id} name={@name} aria-label="What the step recorded" class="ap-input-sm w-full">
+    <select
+      id={@id}
+      name={@name}
+      aria-label="What the step recorded"
+      class="alternera-input-sm w-full"
+    >
       <option :if={not @known?} value={@current} selected>{StepRuns.label(@current)}</option>
       <option :for={field <- @fields} value={field.field} selected={field.field == @current}>
         {field.label}{if field.value != "", do: " — " <> String.slice(field.value, 0, 60)}
@@ -606,7 +614,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorStep do
       aria-label="What the step recorded"
       placeholder="Run the test to choose from what the step recorded"
       phx-debounce="300"
-      class="ap-input-sm w-full font-mono"
+      class="alternera-input-sm w-full font-mono"
     />
     """
   end
@@ -621,7 +629,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorStep do
     assigns = assign(assigns, :outcomes, StepOutcomeAssertion.outcomes() ++ ["not run"])
 
     ~H"""
-    <select id={@id} name={@name} aria-label="Outcome" class="ap-input-sm min-w-0 flex-1">
+    <select id={@id} name={@name} aria-label="Outcome" class="alternera-input-sm min-w-0 flex-1">
       <option :for={outcome <- @outcomes} value={outcome} selected={@assertion["value"] == outcome}>
         {outcome}
       </option>
@@ -645,7 +653,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorStep do
       value={@assertion["value"]}
       aria-label="Times"
       phx-debounce="300"
-      class="ap-input-sm w-20"
+      class="alternera-input-sm w-20"
     />
     <span class="text-xs text-gray-600 dark:text-gray-300">times</span>
     """
@@ -661,7 +669,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorStep do
       placeholder="Expected"
       phx-debounce="300"
       wrapper_class="min-w-0 flex-1"
-      class="ap-input-sm w-full font-mono"
+      class="alternera-input-sm w-full font-mono"
     />
     """
   end

@@ -13,7 +13,7 @@ defmodule AlterneraProxyWeb.Components.CopyButton do
   import AlterneraProxyWeb.Components.Icon, only: [icon: 1]
 
   @doc """
-  An icon button (`ap-icon-btn`) that copies to the clipboard.
+  An icon button (`alternera-icon-btn`) that copies to the clipboard.
 
   ## Examples
 
@@ -52,7 +52,7 @@ defmodule AlterneraProxyWeb.Components.CopyButton do
       data-container-id={@container_id}
       data-copy-kv={@copy_kv || nil}
       data-no-expand="true"
-      class={["ap-icon-btn", @class]}
+      class={["alternera-icon-btn", @class]}
       title={@title}
       aria-label={@title}
       {@rest}

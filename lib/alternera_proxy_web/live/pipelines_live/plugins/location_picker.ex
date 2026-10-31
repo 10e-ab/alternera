@@ -589,8 +589,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker do
         aria-invalid={@error && "true"}
         aria-describedby={@error && "#{@prefix}-loc-#{@role}-error"}
         class={[
-          "ap-input-xs",
-          @error && "ap-input-error"
+          "alternera-input-xs",
+          @error && "alternera-input-error"
         ]}
       >
         <option :for={{value, label} <- @kinds} value={value} selected={value == @kind}>

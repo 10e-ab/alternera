@@ -236,7 +236,7 @@ defmodule AlterneraProxyWeb.SearchUrlParamsTest do
 
       html = render(view)
       # Red border class should appear on the date_from input
-      assert html =~ "ap-input-error"
+      assert html =~ "alternera-input-error"
     end
 
     test "custom dates restored when page reloads in collapsed state", %{conn: conn, user: user} do

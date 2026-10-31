@@ -347,7 +347,7 @@ defmodule AlterneraProxyWeb.Live.Shared.TestEditorHost do
       form={@form_id}
       disabled={not (@dirty or @new)}
       title={if(not (@dirty or @new), do: "No changes to save")}
-      class="ap-btn ap-btn-primary"
+      class="alternera-btn alternera-btn-primary"
     >
       <.icon name="hero-check" class="w-4 h-4 sm:mr-1" />
       <span class="hidden sm:inline">
@@ -360,7 +360,7 @@ defmodule AlterneraProxyWeb.Live.Shared.TestEditorHost do
       id={"#{@id_prefix}-cancel"}
       phx-click={@close_event}
       phx-target={@target}
-      class="ap-btn ap-btn-secondary"
+      class="alternera-btn alternera-btn-secondary"
     >
       Close
     </button>
@@ -404,7 +404,7 @@ defmodule AlterneraProxyWeb.Live.Shared.TestEditorHost do
           id={"#{@id_prefix}-close-stay"}
           phx-click={@stay_event}
           phx-target={@target}
-          class="ap-btn ap-btn-secondary shrink-0"
+          class="alternera-btn alternera-btn-secondary shrink-0"
         >
           Keep editing
         </button>
@@ -414,7 +414,7 @@ defmodule AlterneraProxyWeb.Live.Shared.TestEditorHost do
           data-modal-stack-close={@modal_stack}
           phx-click="editing_discard_close"
           phx-target={@discard_target}
-          class="ap-btn ap-btn-danger-outline shrink-0"
+          class="alternera-btn alternera-btn-danger-outline shrink-0"
         >
           Discard and close
         </button>
@@ -425,7 +425,7 @@ defmodule AlterneraProxyWeb.Live.Shared.TestEditorHost do
           data-modal-stack-close={@modal_stack}
           phx-click={@keep_event}
           phx-target={@target}
-          class="ap-btn ap-btn-outline shrink-0"
+          class="alternera-btn alternera-btn-outline shrink-0"
         >
           Close and keep the draft
         </button>
@@ -436,7 +436,7 @@ defmodule AlterneraProxyWeb.Live.Shared.TestEditorHost do
           form={@form_id}
           name="close"
           value="true"
-          class="ap-btn ap-btn-primary shrink-0"
+          class="alternera-btn alternera-btn-primary shrink-0"
         >
           Save and close
         </button>

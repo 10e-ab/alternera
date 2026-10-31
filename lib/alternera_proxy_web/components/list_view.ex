@@ -30,7 +30,7 @@ defmodule AlterneraProxyWeb.Components.ListView do
   def view_toggle(assigns) do
     ~H"""
     <span class="text-xs text-gray-600 dark:text-gray-300">View:</span>
-    <div role="group" aria-label="View" class="ap-segmented">
+    <div role="group" aria-label="View" class="alternera-segmented">
       <button
         type="button"
         id={@id_prefix && "#{@id_prefix}-tree"}
@@ -38,7 +38,7 @@ defmodule AlterneraProxyWeb.Components.ListView do
         phx-target={@target}
         phx-value-mode={@tree_mode}
         aria-pressed={to_string(@mode == @tree_mode)}
-        class="ap-segment px-3 py-1.5"
+        class="alternera-segment px-3 py-1.5"
       >
         <.icon name="hero-bars-3-bottom-left" class="w-3.5 h-3.5 mr-1 inline" /> Tree
       </button>
@@ -49,7 +49,7 @@ defmodule AlterneraProxyWeb.Components.ListView do
         phx-target={@target}
         phx-value-mode="table"
         aria-pressed={to_string(@mode == :table)}
-        class="ap-segment px-3 py-1.5"
+        class="alternera-segment px-3 py-1.5"
       >
         <.icon name="hero-table-cells" class="w-3.5 h-3.5 mr-1 inline" /> Table
       </button>
@@ -79,7 +79,7 @@ defmodule AlterneraProxyWeb.Components.ListView do
           phx-target={@target}
           phx-value-key={key}
           phx-value-label={value}
-          class="ap-pill ap-pill-indigo px-1.5 font-normal hover:bg-indigo-200 dark:hover:bg-indigo-900/50 cursor-pointer"
+          class="alternera-pill alternera-pill-indigo px-1.5 font-normal hover:bg-indigo-200 dark:hover:bg-indigo-900/50 cursor-pointer"
           title={"Filter by #{key}: #{value}"}
         >
           {key}: {value}
@@ -107,7 +107,7 @@ defmodule AlterneraProxyWeb.Components.ListView do
         phx-click="remove_label_filter"
         phx-target={@target}
         phx-value-key={key}
-        class="ap-pill ap-pill-round ap-pill-indigo gap-1 font-normal hover:bg-indigo-200 dark:hover:bg-indigo-900/50 cursor-pointer"
+        class="alternera-pill alternera-pill-round alternera-pill-indigo gap-1 font-normal hover:bg-indigo-200 dark:hover:bg-indigo-900/50 cursor-pointer"
         title={"Remove filter #{key}: #{value}"}
       >
         <span class="font-medium">{key}:</span>

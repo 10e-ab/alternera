@@ -227,7 +227,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.History do
       |> assign(:compared, Enum.sort(assigns.history.compare))
 
     ~H"""
-    <div class="ap-card flex flex-col overflow-hidden sm:flex-row">
+    <div class="alternera-card flex flex-col overflow-hidden sm:flex-row">
       <VersionList.list
         id={@id}
         versions={@history.versions}

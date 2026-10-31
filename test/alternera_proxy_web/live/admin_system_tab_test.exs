@@ -278,8 +278,8 @@ defmodule AlterneraProxyWeb.AdminSystemTabTest do
       |> render_submit()
 
       assert has_element?(view, "#{@form} p", "is required when email is enabled")
-      assert has_element?(view, "#system-email-relay.ap-input-error")
-      refute has_element?(view, "#system-email-sender-address.ap-input-error")
+      assert has_element?(view, "#system-email-relay.alternera-input-error")
+      refute has_element?(view, "#system-email-sender-address.alternera-input-error")
 
       view
       |> form(@form,
@@ -288,7 +288,7 @@ defmodule AlterneraProxyWeb.AdminSystemTabTest do
       |> render_submit()
 
       assert has_element?(view, "#{@form} p", "must contain @")
-      assert has_element?(view, "#system-email-sender-address.ap-input-error")
+      assert has_element?(view, "#system-email-sender-address.alternera-input-error")
 
       # No row was written: the facade still reports the test-env default.
       assert SystemSettings.email().relay == nil
@@ -308,7 +308,7 @@ defmodule AlterneraProxyWeb.AdminSystemTabTest do
       )
       |> render_submit()
 
-      assert has_element?(view, "#system-email-port.ap-input-error")
+      assert has_element?(view, "#system-email-port.alternera-input-error")
       assert SystemSettings.email().relay == nil
     end
   end
@@ -541,7 +541,7 @@ defmodule AlterneraProxyWeb.AdminSystemTabTest do
           ] do
         view |> form(@form, email: Map.put(base, field, bad)) |> render_submit()
 
-        assert has_element?(view, "#{input}.ap-input-error"),
+        assert has_element?(view, "#{input}.alternera-input-error"),
                "expected #{inspect(field)} = #{inspect(bad)} to mark #{input}"
 
         for other <- [
@@ -551,7 +551,7 @@ defmodule AlterneraProxyWeb.AdminSystemTabTest do
               "#system-email-username"
             ],
             other != input do
-          refute has_element?(view, "#{other}.ap-input-error")
+          refute has_element?(view, "#{other}.alternera-input-error")
         end
       end
 
@@ -632,7 +632,7 @@ defmodule AlterneraProxyWeb.AdminSystemTabTest do
         view |> form(@form, email: %{m365_tenant_id: bad}) |> render_change()
         view |> element("#system-email-m365-apply") |> render_click()
 
-        assert has_element?(view, "#system-email-m365-tenant-id.ap-input-error"),
+        assert has_element?(view, "#system-email-m365-tenant-id.alternera-input-error"),
                "expected #{inspect(bad)} to be refused"
 
         assert has_element?(view, "#system-email-oauth-token-url[value='']")

@@ -241,7 +241,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
             phx-click="add_parameter"
             phx-target={@myself}
             disabled={@full?}
-            class="ap-btn ap-btn-primary ap-btn-sm"
+            class="alternera-btn alternera-btn-primary alternera-btn-sm"
           >
             <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add
           </button>
@@ -287,7 +287,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
               phx-change="parameter_change"
               phx-debounce="300"
               phx-target={@myself}
-              class="ap-input-sm grow basis-32 min-w-0 font-mono"
+              class="alternera-input-sm grow basis-32 min-w-0 font-mono"
             />
             <div class="flex grow basis-[26rem] items-center gap-2 min-w-0">
               <select
@@ -296,7 +296,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
                 aria-label="Parameter kind"
                 phx-change="parameter_change"
                 phx-target={@myself}
-                class="ap-input-sm flex-1 min-w-0"
+                class="alternera-input-sm flex-1 min-w-0"
               >
                 {Phoenix.HTML.Form.options_for_select(
                   kind_options(@continue?, row["kind"]),
@@ -309,7 +309,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
                 aria-label="Parameter type"
                 phx-change="parameter_change"
                 phx-target={@myself}
-                class="ap-input-sm w-24 shrink-0"
+                class="alternera-input-sm w-24 shrink-0"
               >
                 {Phoenix.HTML.Form.options_for_select(@types, row["type"] || "text")}
               </select>
@@ -354,7 +354,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
               phx-change="parameter_change"
               phx-debounce="300"
               phx-target={@myself}
-              class="ap-input-sm w-1/3 min-w-0 font-mono"
+              class="alternera-input-sm w-1/3 min-w-0 font-mono"
             />
             <input
               type="text"
@@ -372,7 +372,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
               phx-change="parameter_change"
               phx-debounce="300"
               phx-target={@myself}
-              class="ap-input-sm flex-1 min-w-0"
+              class="alternera-input-sm flex-1 min-w-0"
             />
           </div>
         </div>
@@ -439,7 +439,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
           phx-click="add_context"
           phx-target={@myself}
           disabled={@full?}
-          class="ap-btn ap-btn-primary ap-btn-sm"
+          class="alternera-btn alternera-btn-primary alternera-btn-sm"
         >
           <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add
         </button>
@@ -476,7 +476,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
             phx-change="context_change"
             phx-debounce="300"
             phx-target={@myself}
-            class="ap-input-sm w-40 min-w-0 font-mono"
+            class="alternera-input-sm w-40 min-w-0 font-mono"
           />
           <select
             id={"#{@dom_prefix}pipeline-context-#{index}-type"}
@@ -484,7 +484,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
             aria-label="Context type"
             phx-change="context_change"
             phx-target={@myself}
-            class="ap-input-sm"
+            class="alternera-input-sm"
           >
             {Phoenix.HTML.Form.options_for_select(@types, row["type"] || "text")}
           </select>
@@ -499,7 +499,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
             phx-change="context_change"
             phx-debounce="300"
             phx-target={@myself}
-            class="ap-input-sm flex-1 min-w-0"
+            class="alternera-input-sm flex-1 min-w-0"
           />
           <button
             :if={not @read_only}
@@ -792,8 +792,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
       class={[
         "px-1.5 py-0.5 rounded",
         if(@class == :matches,
-          do: "ap-pill-blue",
-          else: "ap-pill-gray"
+          do: "alternera-pill-blue",
+          else: "alternera-pill-gray"
         )
       ]}
     >

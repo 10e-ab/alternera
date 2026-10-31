@@ -111,7 +111,7 @@ defmodule AlterneraProxyWeb.Components.TimelineChart do
     ~H"""
     <div
       class={[
-        "ap-card mb-4",
+        "alternera-card mb-4",
         @class
       ]}
       data-palette-section="Timeline"
@@ -179,7 +179,7 @@ defmodule AlterneraProxyWeb.Components.TimelineChart do
             class={[
               "px-2 py-0.5 text-xs font-medium rounded transition-colors",
               if(active?,
-                do: "ap-pill-blue",
+                do: "alternera-pill-blue",
                 else:
                   "text-gray-500 dark:text-gray-300 hover:text-gray-700 dark:hover:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
               )
@@ -213,7 +213,7 @@ defmodule AlterneraProxyWeb.Components.TimelineChart do
           </span>
           <span
             :if={@resolution && !@collapsed}
-            class="ap-pill ap-pill-gray"
+            class="alternera-pill alternera-pill-gray"
           >
             {format_resolution(@resolution)}
           </span>
@@ -779,7 +779,7 @@ defmodule AlterneraProxyWeb.Components.TimelineChart do
   defp scope_chip_label(:installation), do: "installation"
 
   defp scope_chip_class(:tenant),
-    do: "ap-pill-amber"
+    do: "alternera-pill-amber"
 
   defp scope_chip_class(:installation),
     do: "bg-gray-200 text-gray-600 dark:bg-gray-600 dark:text-gray-300"

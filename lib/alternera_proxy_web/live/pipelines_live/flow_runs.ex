@@ -209,7 +209,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRuns do
     <%= case {@kind, @runs} do %>
       <% {:outside, %{} = runs} -> %>
         <section id={"#{@id}-runs"}>
-          <h3 class="ap-flow-details-heading">Its call</h3>
+          <h3 class="alternera-flow-details-heading">Its call</h3>
           <NodeCard.step_run
             step_id={@node.step_id}
             run={run_map(@flow, runs, @current_user)}
@@ -254,7 +254,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRuns do
 
     ~H"""
     <section :if={@can? or @called?} id={"#{@id}-upstream-call"}>
-      <h3 class="ap-flow-details-heading">The upstream</h3>
+      <h3 class="alternera-flow-details-heading">The upstream</h3>
       <div class="flex flex-wrap items-center gap-2 text-xs">
         <button
           :if={@can?}
@@ -274,7 +274,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowRuns do
                 "Send the request as the steps above leave it to the upstream, and run the steps below on its response",
               else: upstream_uncallable(@upstream)
           }
-          class="ap-btn ap-btn-secondary ap-btn-xs"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
         >
           <%= cond do %>
             <% @running? -> %>

@@ -135,7 +135,7 @@ defmodule AlterneraProxyWeb.Filters.AlterneraFilterActionBar do
             <button
               type="submit"
               class={[
-                "ap-btn ap-btn-primary whitespace-nowrap flex",
+                "alternera-btn alternera-btn-primary whitespace-nowrap flex",
                 "phx-click-loading:opacity-75 phx-submit-loading:opacity-75",
                 if(@submit_icon, do: "px-3 sm:px-4 sm:min-w-[120px]", else: "px-4 min-w-[120px]")
               ]}

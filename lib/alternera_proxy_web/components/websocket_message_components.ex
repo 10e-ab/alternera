@@ -437,21 +437,21 @@ defmodule AlterneraProxyWeb.Components.WebSocketMessageComponents do
     case direction do
       "client_to_server" ->
         ~H"""
-        <span class="ap-pill ap-pill-round ap-pill-blue">
+        <span class="alternera-pill alternera-pill-round alternera-pill-blue">
           <span class="hero-arrow-up w-3 h-3 mr-1" /> Client → Server
         </span>
         """
 
       "server_to_client" ->
         ~H"""
-        <span class="ap-pill ap-pill-round ap-pill-green">
+        <span class="alternera-pill alternera-pill-round alternera-pill-green">
           <span class="hero-arrow-down w-3 h-3 mr-1" /> Server → Client
         </span>
         """
 
       _ ->
         ~H"""
-        <span class="ap-pill ap-pill-round ap-pill-gray">
+        <span class="alternera-pill alternera-pill-round alternera-pill-gray">
           Unknown
         </span>
         """

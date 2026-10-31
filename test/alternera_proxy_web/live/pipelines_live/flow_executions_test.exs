@@ -201,7 +201,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
 
     assert has_element?(
              view,
-             "#pipeline-flow-execution-#{failed.id} .ap-pill-orange",
+             "#pipeline-flow-execution-#{failed.id} .alternera-pill-orange",
              "502 failed"
            )
 
@@ -227,7 +227,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
 
     assert has_element?(view, "#pipeline-flow-execution-#{picked.id}[aria-current='true']")
     refute has_element?(view, "#pipeline-flow-execution-#{other.id}[aria-current='true']")
-    assert has_element?(view, ~s|[data-flow-node="before/0"] .ap-pill|, "applied")
+    assert has_element?(view, ~s|[data-flow-node="before/0"] .alternera-pill|, "applied")
     assert has_element?(view, "#pipeline-flow-execution-details", "GET /first")
     refute has_element?(view, "#pipeline-flow-executions", "token")
     assert has_element?(view, "#pipeline-flow-results")
@@ -889,7 +889,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
       assert has_element?(view, "#pipeline-flow-execution-pinned[aria-current='true']")
       assert has_element?(view, "#pipeline-flow-execution-connected", "From the copy of")
       assert has_element?(view, "#pipeline-flow-execution-details", "GET /items")
-      assert has_element?(view, ~s|[data-flow-node="before/0"] .ap-pill|, "applied")
+      assert has_element?(view, ~s|[data-flow-node="before/0"] .alternera-pill|, "applied")
 
       assert [%{"path" => "before/0"}] = FlowState.recorded_steps(flow(view))
     end

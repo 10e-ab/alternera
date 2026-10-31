@@ -63,7 +63,7 @@
         type="button"
         phx-click="new_scenario"
         phx-target={@myself}
-        class="ap-btn ap-btn-primary h-[38px]"
+        class="alternera-btn alternera-btn-primary h-[38px]"
       >
         <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Scenario
       </button>
@@ -73,7 +73,7 @@
   <%!-- Scenarios Table --%>
   <div
     data-palette-section="Scenarios"
-    class="ap-card overflow-hidden"
+    class="alternera-card overflow-hidden"
   >
     <div class="overflow-x-auto">
       <table class="w-full table-fixed divide-y divide-gray-200 dark:divide-gray-700">
@@ -127,7 +127,7 @@
                   type="button"
                   phx-click="new_scenario"
                   phx-target={@myself}
-                  class="ap-btn ap-btn-primary mt-4"
+                  class="alternera-btn alternera-btn-primary mt-4"
                 >
                   Create Scenario
                 </button>
@@ -162,7 +162,7 @@
                     </div>
                     <%= if scenario.schedule_enabled do %>
                       <span
-                        class="ap-pill ap-pill-round ap-pill-purple flex-shrink-0 font-semibold"
+                        class="alternera-pill alternera-pill-round alternera-pill-purple flex-shrink-0 font-semibold"
                         title={"Scheduled: #{scenario.cron_schedule}"}
                       >
                         <.icon name="hero-clock" class="w-3 h-3 mr-0.5" />Scheduled
@@ -170,7 +170,7 @@
                     <% end %>
                     <%= if scenario.webhook_enabled do %>
                       <span
-                        class="ap-pill ap-pill-round ap-pill-green flex-shrink-0 font-semibold"
+                        class="alternera-pill alternera-pill-round alternera-pill-green flex-shrink-0 font-semibold"
                         title="Webhook enabled"
                       >
                         <.icon name="hero-link" class="w-3 h-3 mr-0.5" />Webhook
@@ -184,7 +184,7 @@
 
                 <%!-- Steps column --%>
                 <div class="hidden sm:block w-24 flex-shrink-0 px-6 py-4 whitespace-nowrap text-sm text-gray-500 dark:text-gray-300">
-                  <span class="ap-pill ap-pill-round ap-pill-gray">
+                  <span class="alternera-pill alternera-pill-round alternera-pill-gray">
                     {length(scenario.steps || [])} steps
                   </span>
                 </div>
@@ -225,9 +225,9 @@
                     class={[
                       "inline-flex px-2 py-1 text-xs font-semibold rounded-full cursor-pointer",
                       scenario.enabled &&
-                        "ap-pill-green",
+                        "alternera-pill-green",
                       !scenario.enabled &&
-                        "ap-pill-gray"
+                        "alternera-pill-gray"
                     ]}
                   >
                     {if scenario.enabled, do: "Enabled", else: "Disabled"}
@@ -364,7 +364,7 @@
                             phx-click="show_execution_details"
                             phx-target={@myself}
                             phx-value-execution-id={execution.id}
-                            class="ap-btn ap-btn-secondary w-full flex justify-between p-2 cursor-pointer text-left"
+                            class="alternera-btn alternera-btn-secondary w-full flex justify-between p-2 cursor-pointer text-left"
                           >
                             <div class="flex items-center gap-3">
                               <span class={[
@@ -436,16 +436,16 @@
             "px-2 py-1 text-xs font-semibold rounded-full",
             case @selected_execution.execution_result do
               :success ->
-                "ap-pill-blue"
+                "alternera-pill-blue"
 
               :partial_success ->
-                "ap-pill-yellow"
+                "alternera-pill-yellow"
 
               :failure ->
-                "ap-pill-red"
+                "alternera-pill-red"
 
               _ ->
-                "ap-pill-gray"
+                "alternera-pill-gray"
             end
           ]}>
             {@selected_execution.execution_result}
@@ -733,7 +733,7 @@
             name="scenario[name]"
             value={@selected_scenario.name}
             required
-            class="ap-input w-full"
+            class="alternera-input w-full"
           />
         </div>
 
@@ -746,7 +746,7 @@
             aria-label="Description"
             name="scenario[description]"
             rows="2"
-            class="ap-input w-full"
+            class="alternera-input w-full"
           >{@selected_scenario.description}</textarea>
         </div>
 
@@ -758,7 +758,7 @@
           <select
             aria-label="Failure Mode"
             name="scenario[failure_mode]"
-            class="ap-input w-full"
+            class="alternera-input w-full"
           >
             <option
               value="stop_on_first_failure"
@@ -785,7 +785,7 @@
               type="button"
               phx-click="add_step"
               phx-target={@myself}
-              class="ap-btn ap-btn-primary ap-btn-sm text-sm"
+              class="alternera-btn alternera-btn-primary alternera-btn-sm text-sm"
             >
               + Add Step
             </button>
@@ -821,7 +821,7 @@
                       name={"step[#{index}][step_type]"}
                       phx-change="update_step_field"
                       phx-target={@myself}
-                      class="ap-input-sm flex-shrink-0"
+                      class="alternera-input-sm flex-shrink-0"
                     >
                       <option
                         value="enable_mock"
@@ -867,7 +867,7 @@
                       phx-debounce="300"
                       value={step["name"]}
                       placeholder="Step name (optional)"
-                      class="ap-input-sm flex-grow"
+                      class="alternera-input-sm flex-grow"
                     />
 
                     <%!-- Enable/disable checkbox --%>
@@ -905,7 +905,7 @@
                         name={"step[#{index}][test_id]"}
                         phx-change="update_step_field"
                         phx-target={@myself}
-                        class="ap-input-sm w-full"
+                        class="alternera-input-sm w-full"
                       >
                         <option value="">-- Select a test --</option>
                         <%= for test <- tests_for_step_type(@available_tests, step["step_type"]) do %>
@@ -938,7 +938,7 @@
                         phx-debounce="300"
                         value={step["config"]["duration_ms"] || 1000}
                         min="0"
-                        class="ap-input-sm w-24"
+                        class="alternera-input-sm w-24"
                       />
                     </div>
                   <% end %>
@@ -1076,7 +1076,7 @@
               value={@selected_scenario.cron_schedule || ""}
               placeholder="*/5 * * * * (every 5 minutes)"
               required
-              class="ap-input w-full"
+              class="alternera-input w-full"
             />
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               Standard cron format: minute hour day month weekday
@@ -1102,7 +1102,7 @@
                   type="button"
                   phx-click="regenerate_webhook_token"
                   phx-target={@myself}
-                  class="ap-btn ap-btn-secondary px-3"
+                  class="alternera-btn alternera-btn-secondary px-3"
                 >
                   Regenerate
                 </button>

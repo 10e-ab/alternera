@@ -349,7 +349,7 @@ defmodule AlterneraProxyWeb.Components.WebSocketSessionComponents do
           phx-target={@target}
           phx-value-session-id={@session.id}
           data-no-expand
-          class="ap-btn ap-btn-primary"
+          class="alternera-btn alternera-btn-primary"
         >
           View Messages
         </button>
@@ -357,7 +357,7 @@ defmodule AlterneraProxyWeb.Components.WebSocketSessionComponents do
           :if={!@actions}
           navigate={messages_search_path(@session, @timezone)}
           id={"ws-session-messages-link-#{@session.id}"}
-          class="ap-btn ap-btn-primary"
+          class="alternera-btn alternera-btn-primary"
         >
           View Messages
         </.link>
@@ -389,16 +389,16 @@ defmodule AlterneraProxyWeb.Components.WebSocketSessionComponents do
         "px-2 inline-flex text-xs leading-5 font-semibold rounded-full whitespace-nowrap",
         case @status do
           "connected" ->
-            "ap-pill-green"
+            "alternera-pill-green"
 
           "connecting" ->
-            "ap-pill-yellow"
+            "alternera-pill-yellow"
 
           "closed" ->
-            "ap-pill-gray"
+            "alternera-pill-gray"
 
           _ ->
-            "ap-pill-red"
+            "alternera-pill-red"
         end
       ]}>
         {@status}

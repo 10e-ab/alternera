@@ -273,10 +273,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
     # On the Response end, the last box: the exchange's whole time.
     assert has_element?(view, "#pipeline-flow-response-times", "866 ms")
     assert has_element?(view, "#pipeline-flow-response-times", "µs")
-    refute has_element?(view, ~s|[data-flow-node="request"] .ap-pill-purple|)
-    assert has_element?(view, ~s|[data-flow-node="implementation/0"] .ap-pill-purple|, "866 ms")
+    refute has_element?(view, ~s|[data-flow-node="request"] .alternera-pill-purple|)
+
+    assert has_element?(
+             view,
+             ~s|[data-flow-node="implementation/0"] .alternera-pill-purple|,
+             "866 ms"
+           )
+
     # Not on a step that calls nothing.
-    refute has_element?(view, ~s|[data-flow-node="before/0"] .ap-pill-purple|)
+    refute has_element?(view, ~s|[data-flow-node="before/0"] .alternera-pill-purple|)
 
     render_hook(view, "select_node", %{"path" => "implementation/0"})
     assert has_element?(view, "#pipeline-flow-timing", "Time to first byte")
@@ -456,7 +462,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
         )
 
       assert has_element?(view, "#pipeline-flow-preview-bar")
-      assert has_element?(view, ~s|[data-flow-node="before/0"] .ap-pill|, "applied")
+      assert has_element?(view, ~s|[data-flow-node="before/0"] .alternera-pill|, "applied")
       # Its time beside the outcome.
       assert has_element?(view, ~s|[data-flow-node="before/0"]|, "µs")
 
@@ -476,12 +482,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
         )
 
       # Nothing until a step is selected; then, edit mode or not, its card.
-      refute has_element?(view, ".ap-flow-node-result")
+      refute has_element?(view, ".alternera-flow-node-result")
       assert has_element?(view, "#pipeline-flow-results[aria-checked='true']")
       render_hook(view, "select_node", %{"path" => "before/0"})
 
       assert has_element?(view, "[id='pipeline-flow-result-before/0']", "X-Flow: tagged")
-      assert has_element?(view, ~s|.ap-flow-node-anchor [data-flow-node="before/0"]|)
+      assert has_element?(view, ~s|.alternera-flow-node-anchor [data-flow-node="before/0"]|)
       # Only that step's.
       refute has_element?(view, "[id='pipeline-flow-result-after/0']")
 
@@ -492,7 +498,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
       # Off: no card, the step still selected.
       view |> element("#pipeline-flow-results") |> render_click()
       assert has_element?(view, "#pipeline-flow-results[aria-checked='false']")
-      refute has_element?(view, ".ap-flow-node-result")
+      refute has_element?(view, ".alternera-flow-node-result")
       assert has_element?(view, "#pipeline-flow-details")
 
       view |> element("#pipeline-flow-results") |> render_click()

@@ -201,12 +201,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeTest do
       preview(view)
 
       # item_number came from the recorded Call: the choice takes its branch.
-      assert has_element?(view, "[id='pipeline-flow-node-implementation/0'] .ap-pill", "branch 1")
-      refute has_element?(view, "[id='pipeline-flow-node-implementation/0/otherwise/0'] .ap-pill")
+      assert has_element?(
+               view,
+               "[id='pipeline-flow-node-implementation/0'] .alternera-pill",
+               "branch 1"
+             )
+
+      refute has_element?(
+               view,
+               "[id='pipeline-flow-node-implementation/0/otherwise/0'] .alternera-pill"
+             )
 
       assert has_element?(
                view,
-               "[id='pipeline-flow-node-implementation/0/otherwise/0'].ap-flow-node-idle"
+               "[id='pipeline-flow-node-implementation/0/otherwise/0'].alternera-flow-node-idle"
              )
     end
 
@@ -242,7 +250,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeTest do
       preview(view)
       render_hook(view, "select_node", %{"path" => "request"})
 
-      branch = "[id='pipeline-flow-node-implementation/0'] .ap-pill"
+      branch = "[id='pipeline-flow-node-implementation/0'] .alternera-pill"
       assert has_element?(view, branch, "branch 1")
 
       # Another item number: the dry run runs again and takes the otherwise.
@@ -379,7 +387,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeTest do
 
       assert has_element?(
                view,
-               "[id='pipeline-flow-node-c0:implementation/0'] .ap-pill",
+               "[id='pipeline-flow-node-c0:implementation/0'] .alternera-pill",
                "branch 1"
              )
     end
@@ -533,7 +541,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeTest do
       preview(view, canvas)
 
       assert has_element?(view, "##{canvas}-preview-bar", "Linked exchange")
-      assert has_element?(view, "[id='#{canvas}-node-implementation/0'] .ap-pill", "branch 1")
+
+      assert has_element?(
+               view,
+               "[id='#{canvas}-node-implementation/0'] .alternera-pill",
+               "branch 1"
+             )
     end
   end
 

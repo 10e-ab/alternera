@@ -177,7 +177,7 @@ defmodule AlterneraProxyWeb.CertificateErrorComponents do
                 out: {"ease-in duration-75", "opacity-100 scale-100", "opacity-0 scale-95"}
               )
             }
-            class="ap-btn ap-btn-secondary"
+            class="alternera-btn alternera-btn-secondary"
             id={"actions-button-#{@error.id}"}
           >
             Actions <.icon name="hero-chevron-down" class="ml-2 -mr-1 h-4 w-4" />
@@ -373,13 +373,13 @@ defmodule AlterneraProxyWeb.CertificateErrorComponents do
       "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium",
       case @direction do
         :upstream ->
-          "ap-pill-blue"
+          "alternera-pill-blue"
 
         :client_handshake ->
-          "ap-pill-purple"
+          "alternera-pill-purple"
 
         _ ->
-          "ap-pill-gray"
+          "alternera-pill-gray"
       end
     ]}>
       <span class="mr-1">
@@ -402,21 +402,21 @@ defmodule AlterneraProxyWeb.CertificateErrorComponents do
     <span class={[
       "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium",
       case @type do
-        :unknown_ca -> "ap-pill-red"
-        :hostname_mismatch -> "ap-pill-orange"
-        :expired -> "ap-pill-red"
-        :not_yet_valid -> "ap-pill-yellow"
-        :self_signed -> "ap-pill-yellow"
-        :chain_invalid -> "ap-pill-red"
-        :revoked -> "ap-pill-red"
-        :handshake_timeout -> "ap-pill-orange"
-        :protocol_version -> "ap-pill-yellow"
-        :cipher_mismatch -> "ap-pill-yellow"
-        :alert_unknown_ca -> "ap-pill-red"
-        :alert_bad_certificate -> "ap-pill-red"
-        :alert_certificate_expired -> "ap-pill-red"
-        :proxy_client_cert_rejected -> "ap-pill-red"
-        _ -> "ap-pill-gray"
+        :unknown_ca -> "alternera-pill-red"
+        :hostname_mismatch -> "alternera-pill-orange"
+        :expired -> "alternera-pill-red"
+        :not_yet_valid -> "alternera-pill-yellow"
+        :self_signed -> "alternera-pill-yellow"
+        :chain_invalid -> "alternera-pill-red"
+        :revoked -> "alternera-pill-red"
+        :handshake_timeout -> "alternera-pill-orange"
+        :protocol_version -> "alternera-pill-yellow"
+        :cipher_mismatch -> "alternera-pill-yellow"
+        :alert_unknown_ca -> "alternera-pill-red"
+        :alert_bad_certificate -> "alternera-pill-red"
+        :alert_certificate_expired -> "alternera-pill-red"
+        :proxy_client_cert_rejected -> "alternera-pill-red"
+        _ -> "alternera-pill-gray"
       end
     ]}>
       {format_error_type(@type)}

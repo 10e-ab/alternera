@@ -3,7 +3,7 @@
     :if={@multi_user?}
     id="system-email-card"
     data-palette-section="Email"
-    class="ap-card overflow-hidden"
+    class="alternera-card overflow-hidden"
   >
     <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
       <div class="flex items-center justify-between gap-4">
@@ -356,7 +356,7 @@
     :if={@multi_user?}
     id="system-ssrf-allowlist-card"
     data-palette-section="Allowed upstream addresses"
-    class="ap-card overflow-hidden"
+    class="alternera-card overflow-hidden"
   >
     <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
       <h2 class="text-lg font-semibold text-gray-900 dark:text-white flex items-center gap-2">
@@ -397,7 +397,7 @@
         <% else %>
           <ul id="system-ssrf-allowlist-configured-hosts" class="flex flex-wrap gap-1.5">
             <li :for={host <- @ssrf_configured}>
-              <code class="ap-pill ap-pill-gray font-mono">
+              <code class="alternera-pill alternera-pill-gray font-mono">
                 {host}
               </code>
             </li>

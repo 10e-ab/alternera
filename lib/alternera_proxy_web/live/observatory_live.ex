@@ -2674,7 +2674,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
           <% else %>
             <%!-- System Test Chart --%>
             <%= if @active_tab == "system" do %>
-              <div class="ap-card p-6">
+              <div class="alternera-card p-6">
                 <h2 class="text-lg font-medium mb-4">System Test Pass Rate</h2>
                 <%= if @system_trend_empty? do %>
                   <div
@@ -2697,7 +2697,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
 
             <%!-- Conformance Chart --%>
             <%= if @active_tab == "conformance" do %>
-              <div class="ap-card p-6">
+              <div class="alternera-card p-6">
                 <h2 class="text-lg font-medium mb-4">Conformance Cases</h2>
                 <%= if @conformance_trend_empty? do %>
                   <div
@@ -2845,7 +2845,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                 </div>
               </div>
               <%= if @load_trend_empty? do %>
-                <div class="ap-card p-6">
+                <div class="alternera-card p-6">
                   <div
                     class="flex items-center justify-center text-gray-400 text-sm"
                     style="min-height: 250px;"
@@ -2856,7 +2856,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               <% else %>
                 <div class="space-y-4">
                   <%!-- Proxy Overhead Chart --%>
-                  <div class="ap-card p-6">
+                  <div class="alternera-card p-6">
                     <h2 class="text-lg font-medium mb-1">Proxy Overhead</h2>
                     <p class="text-sm text-gray-500 dark:text-gray-300 mb-4">
                       Additional response time added by the proxy (avg - direct avg)
@@ -2871,7 +2871,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                   </div>
 
                   <%!-- Server-Side Protocol Overhead Chart --%>
-                  <div class="ap-card p-6">
+                  <div class="alternera-card p-6">
                     <h2 class="text-lg font-medium mb-1">Server-Side Protocol Overhead</h2>
                     <p class="text-sm text-gray-500 dark:text-gray-300 mb-4">
                       Server-measured overhead per protocol (total request − outbound)
@@ -2886,7 +2886,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                   </div>
 
                   <%!-- CPU per Request Chart --%>
-                  <div class="ap-card p-6">
+                  <div class="alternera-card p-6">
                     <h2 class="text-lg font-medium mb-1">CPU per Request</h2>
                     <%!-- The two views have different legends, so each gets a text
                          that names only what is on screen. --%>
@@ -2921,7 +2921,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                   </div>
 
                   <%!-- Reductions per Request Chart --%>
-                  <div class="ap-card p-6">
+                  <div class="alternera-card p-6">
                     <h2 class="text-lg font-medium mb-1">Reductions per Request</h2>
                     <p
                       :if={@load_trend_multi?}
@@ -2958,7 +2958,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                   </div>
 
                   <%!-- Proxy Memory Chart --%>
-                  <div class="ap-card p-6">
+                  <div class="alternera-card p-6">
                     <h2 class="text-lg font-medium mb-1">Proxy Memory</h2>
                     <p
                       :if={@load_trend_multi?}
@@ -2989,7 +2989,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                   </div>
 
                   <%!-- Response Time Chart --%>
-                  <div class="ap-card p-6">
+                  <div class="alternera-card p-6">
                     <h2 class="text-lg font-medium mb-4">Response Time</h2>
                     <div
                       id="response-time-chart"
@@ -3001,7 +3001,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                   </div>
 
                   <%!-- Throughput Chart --%>
-                  <div class="ap-card p-6">
+                  <div class="alternera-card p-6">
                     <h2 class="text-lg font-medium mb-4">Throughput (Proxy vs Direct)</h2>
                     <div
                       id="throughput-chart"
@@ -3013,7 +3013,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                   </div>
 
                   <%!-- Data Throughput Chart --%>
-                  <div class="ap-card p-6">
+                  <div class="alternera-card p-6">
                     <h2 class="text-lg font-medium mb-4">Data Throughput (MB/s)</h2>
                     <div
                       id="data-throughput-chart"
@@ -3025,7 +3025,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                   </div>
 
                   <%!-- Error Rate Chart --%>
-                  <div class="ap-card p-6">
+                  <div class="alternera-card p-6">
                     <h2 class="text-lg font-medium mb-4">Error Rate (Proxy vs Direct)</h2>
                     <div
                       id="error-chart"
@@ -3083,8 +3083,8 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                 name="date_from"
                 value={@date_from}
                 class={[
-                  "ap-input-xs",
-                  Map.get(@filter_errors, :date_from) && "ap-input-error"
+                  "alternera-input-xs",
+                  Map.get(@filter_errors, :date_from) && "alternera-input-error"
                 ]}
               />
               <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">To</label>
@@ -3094,8 +3094,8 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                 name="date_to"
                 value={@date_to}
                 class={[
-                  "ap-input-xs",
-                  Map.get(@filter_errors, :date_to) && "ap-input-error"
+                  "alternera-input-xs",
+                  Map.get(@filter_errors, :date_to) && "alternera-input-error"
                 ]}
               />
             </form>
@@ -3215,7 +3215,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               phx-click="abort_current"
               data-confirm="Abort the running test? The runner process is killed and the run is recorded as cancelled."
               title="Stop the run that is executing now"
-              class="ap-btn ap-btn-danger h-[38px] flex"
+              class="alternera-btn alternera-btn-danger h-[38px] flex"
             >
               <.icon name="hero-stop-circle" class="w-4 h-4 mr-1" /> Abort current
             </button>
@@ -3225,7 +3225,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               phx-click="abort_queued"
               data-confirm="Cancel the queued runs? Runs that have not started are recorded as cancelled."
               title="Cancel runs that have not started yet"
-              class="ap-btn ap-btn-danger-outline h-[38px]"
+              class="alternera-btn alternera-btn-danger-outline h-[38px]"
             >
               <.icon name="hero-x-circle" class="w-4 h-4 mr-1" /> Abort queued ({abortable.queued})
             </button>
@@ -3234,7 +3234,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
             <%= if MapSet.size(@selected_runs) == 2 do %>
               <.link
                 navigate={build_compare_path(@selected_runs, @url_params)}
-                class="ap-btn ap-btn-primary h-[38px] flex"
+                class="alternera-btn alternera-btn-primary h-[38px] flex"
               >
                 <.icon name="hero-arrows-right-left" class="w-4 h-4 mr-1" /> Compare
               </.link>
@@ -3779,7 +3779,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                             phx-change="change_load_warmup"
                             name="warmup"
                             aria-label="Warmup rounds"
-                            class="ap-input-sm"
+                            class="alternera-input-sm"
                           >
                             <option
                               :for={w <- @warmup_options}
@@ -3803,7 +3803,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                             min="1"
                             max="100"
                             phx-change="change_load_multiplier"
-                            class="ap-input-sm w-16 text-right"
+                            class="alternera-input-sm w-16 text-right"
                           />
                         </div>
                       </div>
@@ -3902,7 +3902,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                 <span
                   :if={axes}
                   id={"run-axes-#{run.id}"}
-                  class="ap-pill ap-pill-indigo"
+                  class="alternera-pill alternera-pill-indigo"
                   title="Pipeline profile · door · mode"
                 >
                   {axes}
@@ -4307,7 +4307,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
             Test Results ({length(@data.test_results)} results)
           </h3>
           <div class="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
-            <table class="ap-table ap-table-compact">
+            <table class="alternera-table alternera-table-compact">
               <thead>
                 <tr>
                   <th>
@@ -4633,7 +4633,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                 </span>
               </:subtitle>
               <div class="overflow-x-auto">
-                <table class="ap-table ap-table-plain text-sm">
+                <table class="alternera-table alternera-table-plain text-sm">
                   <thead>
                     <tr>
                       <th class="pr-4 uppercase tracking-wider">
@@ -4921,7 +4921,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
             Server-Side Timing
           </h3>
           <div class="overflow-x-auto">
-            <table class="ap-table ap-table-plain text-xs">
+            <table class="alternera-table alternera-table-plain text-xs">
               <thead>
                 <tr>
                   <th class="pr-3 uppercase">
@@ -4985,7 +4985,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
             Database
           </h3>
           <div class={["overflow-x-auto", db_rows == [] && "hidden"]}>
-            <table class="ap-table ap-table-plain text-xs">
+            <table class="alternera-table alternera-table-plain text-xs">
               <thead>
                 <tr>
                   <th class="pr-3 uppercase">
@@ -5156,7 +5156,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
     ~H"""
     <div
       id="runner-status-card"
-      class="ap-card p-4"
+      class="alternera-card p-4"
     >
       <h2 class="text-sm font-semibold text-gray-900 dark:text-white mb-2">Test Runner</h2>
       <%= if @runner_available? do %>
@@ -5210,7 +5210,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
     ~H"""
     <div
       id="observatory-targets"
-      class="ap-card overflow-hidden"
+      class="alternera-card overflow-hidden"
     >
       <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
         <h2 class="font-medium text-gray-900 dark:text-white">Targets</h2>
@@ -5218,7 +5218,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
           type="button"
           id="new-target-button"
           phx-click="new_target"
-          class="ap-btn ap-btn-primary ap-btn-sm text-sm h-[30px] flex"
+          class="alternera-btn alternera-btn-primary alternera-btn-sm text-sm h-[30px] flex"
         >
           <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add Target
         </button>
@@ -5226,7 +5226,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
       <%= if @targets == [] do %>
         <p class="px-4 py-6 text-sm text-gray-500 dark:text-gray-300">No targets configured.</p>
       <% else %>
-        <table id="targets-table" class="ap-table">
+        <table id="targets-table" class="alternera-table">
           <thead>
             <tr>
               <th>
@@ -5260,7 +5260,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                   <span class="font-medium text-gray-900 dark:text-gray-100">{target.name}</span>
                   <span
                     :if={target.is_local}
-                    class="ap-pill ap-pill-blue px-1.5 text-[10px]"
+                    class="alternera-pill alternera-pill-blue px-1.5 text-[10px]"
                   >
                     local
                   </span>
@@ -5345,7 +5345,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
       class={[
         "inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium",
         if(@set?,
-          do: "ap-pill-sky",
+          do: "alternera-pill-sky",
           else: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
         )
       ]}
@@ -5361,7 +5361,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
     ~H"""
     <div
       id="observatory-schedules"
-      class="ap-card overflow-hidden"
+      class="alternera-card overflow-hidden"
     >
       <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
         <h2 class="font-medium text-gray-900 dark:text-white">Schedules</h2>
@@ -5369,7 +5369,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
           type="button"
           id="new-schedule-button"
           phx-click="new_schedule"
-          class="ap-btn ap-btn-primary ap-btn-sm text-sm h-[30px] flex"
+          class="alternera-btn alternera-btn-primary alternera-btn-sm text-sm h-[30px] flex"
         >
           <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add Schedule
         </button>
@@ -5379,7 +5379,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
           No schedules configured. Schedules run system or load tests on a cron cadence.
         </p>
       <% else %>
-        <table id="schedules-table" class="ap-table">
+        <table id="schedules-table" class="alternera-table">
           <thead>
             <tr>
               <th>
@@ -5415,7 +5415,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                 {schedule.name}
               </td>
               <td>
-                <code class="ap-pill ap-pill-gray font-mono">
+                <code class="alternera-pill alternera-pill-gray font-mono">
                   {schedule.cron_schedule}
                 </code>
               </td>
@@ -5502,10 +5502,10 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
     <span class={[
       "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
       case @type do
-        :load -> "ap-pill-green"
-        :conformance -> "ap-pill-purple"
-        :download -> "ap-pill-sky"
-        _ -> "ap-pill-blue"
+        :load -> "alternera-pill-green"
+        :conformance -> "alternera-pill-purple"
+        :download -> "alternera-pill-sky"
+        _ -> "alternera-pill-blue"
       end
     ]}>
       {@type}
@@ -5814,14 +5814,14 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
           type="submit"
           id="target-form-submit"
           form="target-form"
-          class="ap-btn ap-btn-primary h-[34px]"
+          class="alternera-btn alternera-btn-primary h-[34px]"
         >
           {if @editing, do: "Save Target", else: "Create Target"}
         </button>
         <button
           type="button"
           phx-click="close_target_modal"
-          class="ap-btn ap-btn-secondary h-[34px]"
+          class="alternera-btn alternera-btn-secondary h-[34px]"
         >
           Cancel
         </button>
@@ -6104,14 +6104,14 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
           type="submit"
           id="schedule-form-submit"
           form="schedule-form"
-          class="ap-btn ap-btn-primary h-[34px]"
+          class="alternera-btn alternera-btn-primary h-[34px]"
         >
           {if @editing, do: "Save Schedule", else: "Create Schedule"}
         </button>
         <button
           type="button"
           phx-click="close_schedule_modal"
-          class="ap-btn ap-btn-secondary h-[34px]"
+          class="alternera-btn alternera-btn-secondary h-[34px]"
         >
           Cancel
         </button>

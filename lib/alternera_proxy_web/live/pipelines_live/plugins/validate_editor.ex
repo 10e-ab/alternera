@@ -33,9 +33,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ValidateEditor do
   alias AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker
   alias AlterneraProxyWeb.PipelinesLive.Plugins.TargetList
 
-  @input_class "ap-input-sm w-full font-mono"
+  @input_class "alternera-input-sm w-full font-mono"
   @row_input_class "w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
-  @select_class "ap-input-sm"
+  @select_class "alternera-input-sm"
 
   @placeholder ~s({"type": "object", "required": ["id"]})
 

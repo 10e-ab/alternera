@@ -384,7 +384,7 @@ defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
       id={"#{@id_prefix}-save"}
       type="submit"
       form={@form_id}
-      class="ap-btn ap-btn-primary flex gap-2"
+      class="alternera-btn alternera-btn-primary flex gap-2"
     >
       Save
     </button>
@@ -394,7 +394,7 @@ defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
       id={"#{@id_prefix}-cancel"}
       phx-click={@close_event}
       phx-target={@target}
-      class="ap-btn ap-btn-secondary"
+      class="alternera-btn alternera-btn-secondary"
     >
       Close
     </button>
@@ -438,7 +438,7 @@ defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
           id={"#{@id_prefix}-close-stay"}
           phx-click={@stay_event}
           phx-target={@target}
-          class="ap-btn ap-btn-secondary shrink-0"
+          class="alternera-btn alternera-btn-secondary shrink-0"
         >
           Keep editing
         </button>
@@ -448,7 +448,7 @@ defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
           data-modal-stack-close={@modal_stack}
           phx-click="editing_discard_close"
           phx-target={@discard_target}
-          class="ap-btn ap-btn-danger-outline shrink-0"
+          class="alternera-btn alternera-btn-danger-outline shrink-0"
         >
           Discard and close
         </button>
@@ -459,7 +459,7 @@ defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
           data-modal-stack-close={@modal_stack}
           phx-click={@keep_event}
           phx-target={@target}
-          class="ap-btn ap-btn-outline shrink-0"
+          class="alternera-btn alternera-btn-outline shrink-0"
         >
           Close and keep the draft
         </button>
@@ -470,7 +470,7 @@ defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
           form={@form_id}
           name="close"
           value="true"
-          class="ap-btn ap-btn-primary shrink-0"
+          class="alternera-btn alternera-btn-primary shrink-0"
         >
           Save and close
         </button>

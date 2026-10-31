@@ -57,7 +57,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallelTest do
 
       assert has_element?(view, "#pipeline-flow[data-layout='parallel']")
       assert has_element?(view, "#pipeline-flow-parallel #pipeline-editor-form")
-      assert has_element?(view, ".ap-flow-viewport.hidden")
+      assert has_element?(view, ".alternera-flow-viewport.hidden")
       # The step selected on the canvas is brought into view.
       assert_push_event(view, "pipeline_scroll_to_node", %{key: _key})
       # The editor's footer: Save submits its form.
@@ -98,7 +98,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallelTest do
       render_hook(view, "flow_layout", %{"layout" => "canvas"})
       refute has_element?(view, "#pipeline-editor-form")
       assert has_element?(view, "#pipeline-flow[data-layout='canvas']")
-      refute has_element?(view, ".ap-flow-viewport.hidden")
+      refute has_element?(view, ".alternera-flow-viewport.hidden")
     end
 
     test "a read-only editor folds and unfolds its sections", %{

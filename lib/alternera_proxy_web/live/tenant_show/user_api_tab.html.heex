@@ -34,7 +34,7 @@
     </:col>
     <:col :let={api_key} label="Client ID" class="w-52 hidden xl:block">
       <div class="flex items-center gap-1">
-        <code class="ap-pill ap-pill-gray font-mono truncate">
+        <code class="alternera-pill alternera-pill-gray font-mono truncate">
           {api_key.id}
         </code>
         <.copy_button
@@ -196,7 +196,7 @@
                 id="edit_api_key_name"
                 name="edit_api_key[name]"
                 value={@edit_api_key.name}
-                class="ap-input mt-1 block w-full"
+                class="alternera-input mt-1 block w-full"
                 placeholder="e.g., Production API Key"
               />
             </div>
@@ -228,7 +228,7 @@
               <select
                 id="edit_api_key_role"
                 name="edit_api_key[role]"
-                class="ap-input mt-1 block w-full"
+                class="alternera-input mt-1 block w-full"
               >
                 <%= for {label, value} <- @edit_form_available_roles do %>
                   <option value={value} selected={value == @edit_form_selected_role}>
@@ -260,7 +260,7 @@
                 <select
                   id="edit_api_key_default_tenant"
                   name="edit_api_key[default_tenant_id]"
-                  class="ap-input mt-1 block w-full"
+                  class="alternera-input mt-1 block w-full"
                 >
                   <option value="" selected={is_nil(@edit_api_key.default_tenant_id)}>
                     None
@@ -288,7 +288,7 @@
         :if={@edit_api_key}
         type="submit"
         form="edit-api-key-form"
-        class="ap-btn ap-btn-primary"
+        class="alternera-btn alternera-btn-primary"
       >
         Save
       </button>
@@ -297,7 +297,7 @@
         type="button"
         phx-click="cancel_edit_api_key"
         phx-target={@myself}
-        class="ap-btn ap-btn-secondary"
+        class="alternera-btn alternera-btn-secondary"
       >
         Cancel
       </button>
@@ -335,7 +335,7 @@
               <select
                 id="regen_expires_in_days"
                 name="expires_in_days"
-                class="ap-input mt-1 block w-full"
+                class="alternera-input mt-1 block w-full"
               >
                 <option value="7">7 days</option>
                 <option value="30" selected>30 days</option>
@@ -351,7 +351,7 @@
         <button
           type="submit"
           form="regenerate-user-api-key-form"
-          class="ap-btn ap-btn-primary"
+          class="alternera-btn alternera-btn-primary"
         >
           Regenerate
         </button>
@@ -359,7 +359,7 @@
           type="button"
           phx-click="cancel_regenerate"
           phx-target={@myself}
-          class="ap-btn ap-btn-secondary"
+          class="alternera-btn alternera-btn-secondary"
         >
           Cancel
         </button>
@@ -424,7 +424,7 @@
                 id="create_api_key_name"
                 name="create_api_key[name]"
                 value={@create_form_name}
-                class="ap-input mt-1 block w-full"
+                class="alternera-input mt-1 block w-full"
                 placeholder="e.g., Production API Key"
               />
             </div>
@@ -440,7 +440,7 @@
                 <select
                   id="create_api_key_tenant"
                   name="create_api_key[tenant_id]"
-                  class="ap-input mt-1 block w-full"
+                  class="alternera-input mt-1 block w-full"
                 >
                   <%= if @current_user.is_super_admin do %>
                     <option value="">— No tenant (Super Admin key) —</option>
@@ -473,7 +473,7 @@
               <select
                 id="create_api_key_role"
                 name="create_api_key[role]"
-                class="ap-input mt-1 block w-full"
+                class="alternera-input mt-1 block w-full"
               >
                 <%= for {label, value} <- @create_form_available_roles do %>
                   <option value={value} selected={value == @create_form_selected_role}>
@@ -505,7 +505,7 @@
                 <select
                   id="create_api_key_default_tenant"
                   name="create_api_key[default_tenant_id]"
-                  class="ap-input mt-1 block w-full"
+                  class="alternera-input mt-1 block w-full"
                 >
                   <option value="">None</option>
                   <%= for membership <- @user_memberships do %>
@@ -529,7 +529,7 @@
                 id="create_api_key_expires"
                 name="create_api_key[expires_in_days]"
                 required
-                class="ap-input mt-1 block w-full"
+                class="alternera-input mt-1 block w-full"
               >
                 <option value="7" selected={@create_form_selected_expires == "7"}>7 days</option>
                 <option value="30" selected={@create_form_selected_expires == "30"}>
@@ -556,7 +556,7 @@
         type="button"
         phx-click="hide_create_modal"
         phx-target={@myself}
-        class="ap-btn ap-btn-primary w-full"
+        class="alternera-btn alternera-btn-primary w-full"
       >
         Close
       </button>
@@ -564,7 +564,7 @@
         :if={!@new_api_key_credentials}
         type="submit"
         form="create-api-key-form"
-        class="ap-btn ap-btn-primary"
+        class="alternera-btn alternera-btn-primary"
       >
         Generate API Key
       </button>
@@ -573,7 +573,7 @@
         type="button"
         phx-click="hide_create_modal"
         phx-target={@myself}
-        class="ap-btn ap-btn-secondary"
+        class="alternera-btn alternera-btn-secondary"
       >
         Cancel
       </button>

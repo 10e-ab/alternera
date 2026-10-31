@@ -172,7 +172,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Show do
         </.link>
 
         <%!-- Header --%>
-        <div class="ap-card p-6 mb-6">
+        <div class="alternera-card p-6 mb-6">
           <div class="flex items-center justify-between mb-4">
             <h1 class="text-xl font-bold">
               {String.capitalize(to_string(@run.type))} Test Run
@@ -182,7 +182,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Show do
               <span
                 :if={PipelineAxes.label(@run)}
                 id="run-pipeline-axes"
-                class="ap-pill ap-pill-indigo ml-2 align-middle font-normal"
+                class="alternera-pill alternera-pill-indigo ml-2 align-middle font-normal"
                 title="Pipeline profile · door · mode"
               >
                 {PipelineAxes.label(@run)}
@@ -194,7 +194,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Show do
                 type="button"
                 phx-click="abort_run"
                 data-confirm="Abort this run? The runner process is killed and the run is recorded as cancelled."
-                class="ap-btn ap-btn-danger-outline gap-1 px-3 py-1"
+                class="alternera-btn alternera-btn-danger-outline gap-1 px-3 py-1"
               >
                 <.icon name="hero-stop-circle" class="w-4 h-4" /> Abort run
               </button>
@@ -262,14 +262,14 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Show do
 
         <%!-- System Test Results --%>
         <%= if @run.type == :system and @test_results != [] do %>
-          <div class="ap-card mb-6 overflow-hidden">
+          <div class="alternera-card mb-6 overflow-hidden">
             <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
               <h2 class="font-medium">
                 Test Results
                 <span class="text-gray-500 dark:text-gray-300 font-normal">({length(@test_results)} files)</span>
               </h2>
             </div>
-            <table class="ap-table">
+            <table class="alternera-table">
               <thead>
                 <tr>
                   <th>
@@ -325,7 +325,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Show do
 
         <%!-- Conformance Results --%>
         <%= if @run.type == :conformance do %>
-          <div class="ap-card grid grid-cols-2 md:grid-cols-4 gap-4 text-sm p-6 mb-6">
+          <div class="alternera-card grid grid-cols-2 md:grid-cols-4 gap-4 text-sm p-6 mb-6">
             <div>
               <div class="text-gray-500 dark:text-gray-300">Total</div>
               <div>{@run.total_tests || 0}</div>
@@ -358,7 +358,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Show do
             <.conformance_diff_block id="conformance-diff" diff={@conformance_diff} />
           </div>
           <%= if @test_results != [] do %>
-            <div class="ap-card mb-6 overflow-hidden">
+            <div class="alternera-card mb-6 overflow-hidden">
               <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
                 <h2 class="font-medium">
                   Cases
@@ -376,7 +376,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Show do
             <.download_summary_block id="download-summary" figures={@download_figures} />
           <% end %>
           <%= if @test_results != [] do %>
-            <div class="ap-card mb-6 overflow-hidden">
+            <div class="alternera-card mb-6 overflow-hidden">
               <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
                 <h2 class="font-medium">
                   Differing artifacts
@@ -394,7 +394,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Show do
             <%= for {scenario_number, scenario_metrics} <- group_metrics(@metrics) do %>
               <% {proxy_metrics, direct_metrics, context_metrics, node_metrics} =
                 split_metrics(scenario_metrics) %>
-              <div class="ap-card overflow-hidden">
+              <div class="alternera-card overflow-hidden">
                 <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
                   <h2 class="font-medium">{scenario_name(scenario_number)}</h2>
                   <%= if context_metrics != [] do %>
@@ -409,7 +409,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Show do
                 </div>
                 <%= if direct_metrics != [] do %>
                   <%!-- Side-by-side Proxy vs Direct layout --%>
-                  <table class="ap-table">
+                  <table class="alternera-table">
                     <thead>
                       <tr>
                         <th>
@@ -443,7 +443,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Show do
                   </table>
                 <% else %>
                   <%!-- Proxy-only layout --%>
-                  <table class="ap-table">
+                  <table class="alternera-table">
                     <thead>
                       <tr>
                         <th>
@@ -483,7 +483,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Show do
                     <h3 class="px-4 py-2 text-sm font-medium bg-gray-50 dark:bg-gray-900">
                       Proxy node
                     </h3>
-                    <table class="ap-table">
+                    <table class="alternera-table">
                       <tbody>
                         <%= for {heading, grouped} <- MetricLabels.group_node_metrics(node_metrics) do %>
                           <tr>
@@ -520,7 +520,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Show do
 
         <%!-- Raw Output --%>
         <%= if @run.raw_output do %>
-          <div class="ap-card overflow-hidden">
+          <div class="alternera-card overflow-hidden">
             <button
               phx-click="toggle_raw_output"
               class="w-full px-4 py-3 text-left text-sm font-medium hover:bg-gray-50 dark:hover:bg-gray-700/50 flex items-center justify-between"

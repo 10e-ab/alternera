@@ -95,8 +95,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
 
   @fixed_origin "The scheme, host and port are fixed; only the path and query take ${…}"
 
-  @input_class "ap-input-sm w-full"
-  @select_class "ap-input-sm"
+  @input_class "alternera-input-sm w-full"
+  @select_class "alternera-input-sm"
 
   @doc """
   The settings a Request step added from a picker starts with: a GET to
@@ -521,7 +521,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
               phx-target={@myself}
               aria-invalid={@url_error && "true"}
               aria-describedby={@url_error && "#{@prefix}-url-error"}
-              class={[@input_class, "font-mono", @url_error && "ap-input-error"]}
+              class={[@input_class, "font-mono", @url_error && "alternera-input-error"]}
             />
           </div>
         </div>
@@ -543,7 +543,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
               id={"#{@prefix}-header-add"}
               phx-click="add_header"
               phx-target={@myself}
-              class="ap-btn ap-btn-secondary ap-btn-xs gap-1"
+              class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1"
             >
               <.icon name="hero-plus" class="w-3 h-3" /> Add header
             </button>

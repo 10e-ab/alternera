@@ -44,7 +44,7 @@ defmodule AlterneraProxyWeb.Components.YamlTextEditor do
         type="button"
         id={@id <> "-suggest"}
         data-text-suggest
-        class="ap-btn ap-btn-outline ap-btn-xs"
+        class="alternera-btn alternera-btn-outline alternera-btn-xs"
         title="Ask the assistant for the text at the cursor (Alt+\); Tab takes it, Esc drops it"
       >
         <.icon name="hero-sparkles" class="w-3.5 h-3.5 mr-1" /> Suggest
@@ -67,7 +67,7 @@ defmodule AlterneraProxyWeb.Components.YamlTextEditor do
         aria-label={@label}
         spellcheck="false"
         readonly={@read_only}
-        class="ap-input font-mono text-xs w-full min-h-[24rem]"
+        class="alternera-input font-mono text-xs w-full min-h-[24rem]"
       >{@text}</textarea>
       <div id={@id <> "-editor"}></div>
     </div>

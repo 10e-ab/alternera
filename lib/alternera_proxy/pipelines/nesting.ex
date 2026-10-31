@@ -190,7 +190,7 @@ defmodule AlterneraProxy.Pipelines.Nesting do
   # word of the wrapper's own pattern could (`/parts/health` under a
   # `/health$` wrapper), and the pair is `:no`. Reaching it with a sample
   # proves nothing about every value, so that stays `:maybe`.
-  @template_samples ["0", "ap-nesting-sample"]
+  @template_samples ["0", "alternera-nesting-sample"]
 
   defp template_pair(wrapper, template) do
     if Enum.any?(@template_samples, fn sample ->

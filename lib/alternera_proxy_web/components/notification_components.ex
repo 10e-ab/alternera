@@ -58,7 +58,7 @@ defmodule AlterneraProxyWeb.Components.NotificationComponents do
           ]}>
             {format_severity(@notification.severity)}
           </span>
-          <span class="ap-pill ap-pill-round ap-pill-gray">
+          <span class="alternera-pill alternera-pill-round alternera-pill-gray">
             {format_category(@notification.category)}
           </span>
           <.recovered_badge
@@ -68,7 +68,7 @@ defmodule AlterneraProxyWeb.Components.NotificationComponents do
           <%= if @notification.acknowledged do %>
             <span
               id={"#{@id_prefix}-#{@notification.id}-acknowledged"}
-              class="ap-pill ap-pill-round ap-pill-green"
+              class="alternera-pill alternera-pill-round alternera-pill-green"
             >
               <.icon name="hero-check" class="w-3 h-3 mr-1" /> Acknowledged
             </span>
@@ -107,7 +107,7 @@ defmodule AlterneraProxyWeb.Components.NotificationComponents do
             phx-click="acknowledge"
             phx-value-id={@notification.id}
             phx-target={@target}
-            class="ap-icon-btn p-1.5 rounded-md hover:text-green-600 hover:bg-green-50 dark:hover:text-green-400 dark:hover:bg-green-900/20"
+            class="alternera-icon-btn p-1.5 rounded-md hover:text-green-600 hover:bg-green-50 dark:hover:text-green-400 dark:hover:bg-green-900/20"
             title="Acknowledge"
             aria-label="Acknowledge notification"
           >
@@ -120,7 +120,7 @@ defmodule AlterneraProxyWeb.Components.NotificationComponents do
           phx-value-id={@notification.id}
           phx-target={@target}
           data-confirm="Delete this notification?"
-          class="ap-icon-btn p-1.5 rounded-md hover:text-red-600 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-900/20"
+          class="alternera-icon-btn p-1.5 rounded-md hover:text-red-600 hover:bg-red-50 dark:hover:text-red-400 dark:hover:bg-red-900/20"
           title="Delete"
           aria-label="Delete notification"
         >
@@ -147,16 +147,16 @@ defmodule AlterneraProxyWeb.Components.NotificationComponents do
   defp severity_text_class(_), do: "text-gray-800 dark:text-gray-200"
 
   defp severity_badge_class(:error),
-    do: "ap-pill-red"
+    do: "alternera-pill-red"
 
   defp severity_badge_class(:warning),
-    do: "ap-pill-amber"
+    do: "alternera-pill-amber"
 
   defp severity_badge_class(:info),
-    do: "ap-pill-blue"
+    do: "alternera-pill-blue"
 
   defp severity_badge_class(_),
-    do: "ap-pill-gray"
+    do: "alternera-pill-gray"
 
   defp format_severity(:error), do: "Error"
   defp format_severity(:warning), do: "Warning"

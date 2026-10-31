@@ -9,7 +9,7 @@
         id="pipelines-stores-refresh"
         phx-click="refresh"
         phx-target={@myself}
-        class="ap-btn ap-btn-secondary ap-btn-sm"
+        class="alternera-btn alternera-btn-secondary alternera-btn-sm"
       >
         <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1" /> Refresh
       </button>
@@ -20,7 +20,7 @@
   <%!-- Tenant totals on this instance --%>
   <div
     id="pipelines-stores-tenant-totals"
-    class="ap-card grid grid-cols-2 md:grid-cols-4 gap-4 p-4"
+    class="alternera-card grid grid-cols-2 md:grid-cols-4 gap-4 p-4"
   >
     <div>
       <div class="text-xs text-gray-500 dark:text-gray-300">Entries</div>
@@ -55,7 +55,7 @@
   </div>
 
   <%!-- Named stores --%>
-  <div class="ap-card">
+  <div class="alternera-card">
     <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between gap-4">
       <h2 class="text-lg font-medium text-gray-900 dark:text-white">Named stores</h2>
       <button
@@ -64,7 +64,7 @@
         id="pipelines-stores-new"
         phx-click="new_store"
         phx-target={@myself}
-        class="ap-btn ap-btn-secondary ap-btn-sm"
+        class="alternera-btn alternera-btn-secondary alternera-btn-sm"
       >
         <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> New store
       </button>
@@ -102,7 +102,7 @@
             maxlength="64"
             autocomplete="off"
             placeholder="letters, digits, _ . -"
-            class="ap-input w-full"
+            class="alternera-input w-full"
           />
         </div>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-x-4">
@@ -117,7 +117,7 @@
               name={@new_form[:default_ttl_seconds].name}
               value={@new_form[:default_ttl_seconds].value}
               min="0"
-              class="ap-input w-full"
+              class="alternera-input w-full"
             />
           </div>
           <div class="mb-2">
@@ -131,7 +131,7 @@
               name={@new_form[:max_entries].name}
               value={@new_form[:max_entries].value}
               min="1"
-              class="ap-input w-full"
+              class="alternera-input w-full"
             />
           </div>
           <div class="mb-2">
@@ -145,7 +145,7 @@
               name={@new_form[:max_value_bytes].name}
               value={@new_form[:max_value_bytes].value}
               min="1"
-              class="ap-input w-full"
+              class="alternera-input w-full"
             />
           </div>
           <div class="mb-2">
@@ -159,7 +159,7 @@
               name={@new_form[:max_bytes].name}
               value={@new_form[:max_bytes].value}
               min="1"
-              class="ap-input w-full"
+              class="alternera-input w-full"
             />
           </div>
         </div>
@@ -188,7 +188,7 @@
             name={@new_form[:description].name}
             value={@new_form[:description].value}
             maxlength="500"
-            class="ap-input w-full"
+            class="alternera-input w-full"
           />
         </div>
         <.callout :if={@new_error} kind={:error} size={:sm}>{@new_error}</.callout>
@@ -198,14 +198,14 @@
             id="pipelines-store-new-cancel"
             phx-click="cancel_new_store"
             phx-target={@myself}
-            class="ap-btn ap-btn-secondary"
+            class="alternera-btn alternera-btn-secondary"
           >
             Cancel
           </button>
           <button
             type="submit"
             id="pipelines-store-new-save"
-            class="ap-btn ap-btn-primary"
+            class="alternera-btn alternera-btn-primary"
           >
             Create store
           </button>
@@ -219,7 +219,7 @@
       </p>
     <% else %>
       <div class="overflow-x-auto">
-        <table id="pipelines-stores-table" class="ap-table">
+        <table id="pipelines-stores-table" class="alternera-table">
           <thead>
             <tr>
               <th>Store</th>
@@ -247,7 +247,7 @@
                 <span
                   :if={store.config && store.config.secret}
                   id={"pipelines-store-secret-#{dom_key(store.name)}"}
-                  class="ap-pill ap-pill-purple ml-2"
+                  class="alternera-pill alternera-pill-purple ml-2"
                 >
                   secret
                 </span>
@@ -294,7 +294,7 @@
     <div
       id="pipelines-store-panel"
       data-store={store.name}
-      class="ap-card"
+      class="alternera-card"
     >
       <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
         <h2 class="text-lg font-medium text-gray-900 dark:text-white font-mono">
@@ -309,7 +309,7 @@
             phx-target={@myself}
             phx-value-name={store.name}
             data-confirm={"Remove every entry of #{store.name} on this instance?"}
-            class="ap-btn ap-btn-danger-outline ap-btn-sm"
+            class="alternera-btn alternera-btn-danger-outline alternera-btn-sm"
           >
             <.icon name="hero-trash" class="w-3.5 h-3.5 mr-1" /> Clear store
           </button>
@@ -348,12 +348,12 @@
                 placeholder="key"
                 autocomplete="off"
                 aria-label="Key"
-                class="ap-input w-full mb-2"
+                class="alternera-input w-full mb-2"
               />
             </div>
             <button
               type="submit"
-              class="ap-btn ap-btn-primary mb-2"
+              class="alternera-btn alternera-btn-primary mb-2"
             >
               Look up
             </button>
@@ -403,7 +403,7 @@
             </p>
           <% else %>
             <div class="overflow-x-auto">
-              <table id="pipelines-store-keys" class="ap-table">
+              <table id="pipelines-store-keys" class="alternera-table">
                 <thead>
                   <tr>
                     <th class="px-2 py-1">Key</th>
@@ -495,7 +495,7 @@
                     name={@config_form[:default_ttl_seconds].name}
                     value={@config_form[:default_ttl_seconds].value}
                     min="0"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                 </div>
                 <div class="mb-2">
@@ -509,7 +509,7 @@
                     name={@config_form[:max_entries].name}
                     value={@config_form[:max_entries].value}
                     min="1"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                 </div>
                 <div class="mb-2">
@@ -523,7 +523,7 @@
                     name={@config_form[:max_value_bytes].name}
                     value={@config_form[:max_value_bytes].value}
                     min="1"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                 </div>
                 <div class="mb-2">
@@ -537,7 +537,7 @@
                     name={@config_form[:max_bytes].name}
                     value={@config_form[:max_bytes].value}
                     min="1"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                 </div>
               </div>
@@ -568,7 +568,7 @@
                   name={@config_form[:description].name}
                   value={@config_form[:description].value}
                   maxlength="500"
-                  class="ap-input w-full"
+                  class="alternera-input w-full"
                 />
               </div>
             </fieldset>
@@ -577,7 +577,7 @@
               <button
                 type="submit"
                 id="pipelines-store-config-save"
-                class="ap-btn ap-btn-primary"
+                class="alternera-btn alternera-btn-primary"
               >
                 Save settings
               </button>
@@ -589,7 +589,7 @@
   <% end %>
 
   <%!-- Private stores of cache containers --%>
-  <div class="ap-card">
+  <div class="alternera-card">
     <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
       <h2 class="text-sm font-medium text-gray-900 dark:text-white">Cache containers</h2>
       <p class="text-xs text-gray-500 dark:text-gray-300">
@@ -605,7 +605,7 @@
       </p>
     <% else %>
       <div class="overflow-x-auto">
-        <table id="pipelines-stores-private-table" class="ap-table text-xs">
+        <table id="pipelines-stores-private-table" class="alternera-table text-xs">
           <thead>
             <tr>
               <th>Pipeline</th>

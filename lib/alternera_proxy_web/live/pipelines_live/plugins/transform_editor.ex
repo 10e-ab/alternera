@@ -624,7 +624,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TransformEditor do
   defp row_label("body"), do: "Body"
   defp row_label(type), do: type || "Transformation"
 
-  @input_class "ap-input-sm w-full"
+  @input_class "alternera-input-sm w-full"
 
   @impl true
   def render(assigns) do
@@ -678,7 +678,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TransformEditor do
               phx-change="add"
               phx-target={@myself}
               aria-label={add_label(@plugin)}
-              class="ap-input-xs"
+              class="alternera-input-xs"
             >
               <option value="" selected>{add_label(@plugin)}</option>
               <option :for={{label, value} <- types(@plugin, @side)} value={value}>

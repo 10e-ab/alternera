@@ -34,7 +34,7 @@ defmodule AlterneraProxyWeb.Components.CopyButtonTest do
     assert attr(button, "data-copy-selector") == "#src"
     assert attr(button, "data-container-id") == "box"
     assert attr(button, "aria-label") == "Copy to clipboard"
-    assert attr(button, "class") =~ "ap-icon-btn"
+    assert attr(button, "class") =~ "alternera-icon-btn"
   end
 
   test "copy_button size :sm draws a 12px icon" do

@@ -102,7 +102,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
       assign(assigns, branches: branches, otherwise?: is_list(assigns.stored["otherwise"]))
 
     ~H"""
-    <h3 class="ap-flow-details-heading">Branches</h3>
+    <h3 class="alternera-flow-details-heading">Branches</h3>
     <p class="text-xs text-gray-500 dark:text-gray-400">
       The first branch whose conditions all hold runs; reorder them by dragging on the diagram.
     </p>
@@ -125,7 +125,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
           data-confirm={"Remove branch #{i + 1} and every step in it from the draft?"}
           title={if length(@branches) == 1, do: "A choice needs a branch", else: "Remove this branch"}
           aria-label={"Remove branch #{i + 1}"}
-          class="ap-icon-btn text-red-600 dark:text-red-400"
+          class="alternera-icon-btn text-red-600 dark:text-red-400"
         >
           <.icon name="hero-trash" class="h-3.5 w-3.5" />
         </button>
@@ -176,7 +176,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
         phx-value-do="add_branch"
         phx-value-path={@node.path}
         phx-target={@target}
-        class="ap-btn ap-btn-secondary ap-btn-xs"
+        class="alternera-btn alternera-btn-secondary alternera-btn-xs"
       >
         <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> Add branch
       </button>
@@ -188,7 +188,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
         phx-value-path={@node.path}
         phx-target={@target}
         data-confirm={@otherwise? && "Remove Otherwise and every step in it from the draft?"}
-        class="ap-btn ap-btn-secondary ap-btn-xs"
+        class="alternera-btn alternera-btn-secondary alternera-btn-xs"
       >
         {if @otherwise?, do: "Remove Otherwise", else: "Add Otherwise"}
       </button>
@@ -208,7 +208,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
     assigns = assign(assigns, :catches, List.wrap(assigns.stored["catches"]))
 
     ~H"""
-    <h3 class="ap-flow-details-heading">Catches</h3>
+    <h3 class="alternera-flow-details-heading">Catches</h3>
     <p class="text-xs text-gray-500 dark:text-gray-400">
       When a step inside fails, the first catch whose errors and conditions match runs its steps.
     </p>
@@ -231,7 +231,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
           data-confirm={"Remove catch #{i + 1} and every step in it from the draft?"}
           title={if length(@catches) == 1, do: "A try needs a catch", else: "Remove this catch"}
           aria-label={"Remove catch #{i + 1}"}
-          class="ap-icon-btn text-red-600 dark:text-red-400"
+          class="alternera-icon-btn text-red-600 dark:text-red-400"
         >
           <.icon name="hero-trash" class="h-3.5 w-3.5" />
         </button>
@@ -286,7 +286,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
       phx-value-do="add_catch"
       phx-value-path={@node.path}
       phx-target={@target}
-      class="ap-btn ap-btn-secondary ap-btn-xs"
+      class="alternera-btn alternera-btn-secondary alternera-btn-xs"
     >
       <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> Add catch
     </button>
@@ -316,7 +316,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
       )
 
     ~H"""
-    <h3 class="ap-flow-details-heading">Cache</h3>
+    <h3 class="alternera-flow-details-heading">Cache</h3>
     <form
       id={"#{@dom}-cache-fields-#{@gen}"}
       phx-change="flow_set_cache"
@@ -421,7 +421,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
       class="space-y-2"
     >
       <input type="hidden" name="path" value={@node.path} />
-      <h3 class="ap-flow-details-heading">Response rules</h3>
+      <h3 class="alternera-flow-details-heading">Response rules</h3>
       <.input
         id={"#{@dom}-cache-statuses"}
         name="statuses"

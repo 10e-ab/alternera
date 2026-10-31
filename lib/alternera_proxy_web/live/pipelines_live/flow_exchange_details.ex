@@ -76,7 +76,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeDetails do
       )
 
     ~H"""
-    <div id={@id} class="ap-flow-exchange text-sm" data-side={@side}>
+    <div id={@id} class="alternera-flow-exchange text-sm" data-side={@side}>
       <p :if={@error} class="text-xs text-gray-500 dark:text-gray-400">{@error}</p>
       <.http_exchange_details
         :if={@exchange}

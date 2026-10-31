@@ -4536,7 +4536,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
       phx-click="toggle_labels_node"
       phx-target={@ctx.myself}
       phx-value-path={@node.group.path}
-      class="ap-pill ap-pill-round ap-pill-red gap-1 px-1.5 cursor-pointer hover:bg-red-200 dark:hover:bg-red-900/50"
+      class="alternera-pill alternera-pill-round alternera-pill-red gap-1 px-1.5 cursor-pointer hover:bg-red-200 dark:hover:bg-red-900/50"
       title={"#{@node.failures} mock(s) in this group are failing"}
     >
       <.icon name="hero-x-circle" class="w-3 h-3" />{@node.failures}
@@ -4546,7 +4546,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
       phx-click="toggle_labels_node"
       phx-target={@ctx.myself}
       phx-value-path={@node.group.path}
-      class="ap-pill ap-pill-round ap-pill-amber gap-1 px-1.5 cursor-pointer hover:bg-amber-200 dark:hover:bg-amber-900/50"
+      class="alternera-pill alternera-pill-round alternera-pill-amber gap-1 px-1.5 cursor-pointer hover:bg-amber-200 dark:hover:bg-amber-900/50"
       title={"#{@node.updates} mock(s) in this group have updates to review"}
     >
       <.icon name="hero-exclamation-circle" class="w-3 h-3" />{@node.updates}
@@ -4578,11 +4578,11 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
         <span class={[
           "flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded",
           @item.type == :mock &&
-            "ap-pill-purple",
+            "alternera-pill-purple",
           @item.type == :spy &&
-            "ap-pill-cyan",
+            "alternera-pill-cyan",
           @item.type not in [:mock, :spy] &&
-            "ap-pill-gray"
+            "alternera-pill-gray"
         ]}>
           {case @item.type do
             :mock -> "Mock"
@@ -4597,13 +4597,13 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
           :if={draft = (@ctx[:drafts] || %{})[to_string(@item.id)]}
           id={"test-tree-draft-#{@item.id}"}
           title={draft_title(draft)}
-          class="ap-pill ap-pill-round ap-pill-amber flex-shrink-0"
+          class="alternera-pill alternera-pill-round alternera-pill-amber flex-shrink-0"
         >
           Draft
         </span>
         <%= if @item.update_available do %>
           <span
-            class="ap-pill ap-pill-round ap-pill-yellow flex-shrink-0 font-semibold"
+            class="alternera-pill alternera-pill-round alternera-pill-yellow flex-shrink-0 font-semibold"
             title="Update available - newer exchange found"
           >
             <.icon name="hero-exclamation-circle" class="w-3 h-3 mr-0.5" />Update
@@ -4619,9 +4619,9 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
             class={[
               "flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full cursor-pointer hover:opacity-80",
               @item.last_execution_result == :error &&
-                "ap-pill-red",
+                "alternera-pill-red",
               @item.last_execution_result == :failure &&
-                "ap-pill-orange"
+                "alternera-pill-orange"
             ]}
             title="View latest execution details"
           >
@@ -4793,7 +4793,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
                 Updates Available:
               </span>
-              <span class="ap-pill ap-pill-round ap-pill-yellow font-semibold">
+              <span class="alternera-pill alternera-pill-round alternera-pill-yellow font-semibold">
                 {length(pending)}
               </span>
             </div>
@@ -4818,7 +4818,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
                     phx-target={@myself}
                     phx-value-candidate-id={candidate.id}
                     phx-value-test-id={@test.id}
-                    class="ap-btn ap-btn-primary ap-btn-xs"
+                    class="alternera-btn alternera-btn-primary alternera-btn-xs"
                   >
                     Review
                   </button>
@@ -5015,7 +5015,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
                 phx-target={@myself}
                 phx-value-candidate-id={candidate.id}
                 phx-value-test-id={@test.id}
-                class="ap-btn ap-btn-secondary ap-btn-xs flex-shrink-0"
+                class="alternera-btn alternera-btn-secondary alternera-btn-xs flex-shrink-0"
               >
                 Restore
               </button>
@@ -6493,7 +6493,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
             phx-click="take_review_proposal"
             phx-target={@myself}
             phx-value-item={@proposal.item}
-            class="ap-btn ap-btn-primary ap-btn-sm"
+            class="alternera-btn alternera-btn-primary alternera-btn-sm"
           >
             Take
           </button>
@@ -6503,7 +6503,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
             phx-click="decline_review_proposal"
             phx-target={@myself}
             phx-value-item={@proposal.item}
-            class="ap-btn ap-btn-secondary ap-btn-sm"
+            class="alternera-btn alternera-btn-secondary alternera-btn-sm"
           >
             Decline
           </button>
@@ -7327,7 +7327,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
 
   defp section_badge(%{state: :ignored} = assigns) do
     ~H"""
-    <span class="ap-pill ap-pill-round ap-pill-gray">
+    <span class="alternera-pill alternera-pill-round alternera-pill-gray">
       <.icon name="hero-eye-slash" class="w-3 h-3 mr-1" /> Covered by ignore rules
     </span>
     """
@@ -7489,25 +7489,25 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
   def format_step_type(type), do: type
 
   def step_type_badge_class("enable_mock"),
-    do: "ap-pill-green"
+    do: "alternera-pill-green"
 
   def step_type_badge_class("disable_mock"),
-    do: "ap-pill-yellow"
+    do: "alternera-pill-yellow"
 
   def step_type_badge_class("run_request"),
-    do: "ap-pill-blue"
+    do: "alternera-pill-blue"
 
   def step_type_badge_class("verify_mock"),
-    do: "ap-pill-purple"
+    do: "alternera-pill-purple"
 
   def step_type_badge_class("verify_spy"),
-    do: "ap-pill-cyan"
+    do: "alternera-pill-cyan"
 
   def step_type_badge_class("wait_ms"),
-    do: "ap-pill-gray"
+    do: "alternera-pill-gray"
 
   def step_type_badge_class(_),
-    do: "ap-pill-gray"
+    do: "alternera-pill-gray"
 
   # The licensed super admin, or a tenant admin (`TestExecutionView.tenant_admin?/2`).
   defp tenant_admin?(user, tenant_id), do: TestExecutionView.tenant_admin?(user, tenant_id)

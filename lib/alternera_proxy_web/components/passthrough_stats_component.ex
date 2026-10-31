@@ -45,7 +45,7 @@ defmodule AlterneraProxyWeb.Components.PassthroughStatsComponent do
           <.passthrough_stat_card
             title="HTTPS Passthrough"
             badge_text="Ignored"
-            badge_color="ap-pill-green"
+            badge_color="alternera-pill-green"
             stats={@stats.intentional}
             empty_message="No HTTPS passthrough traffic"
           >
@@ -61,7 +61,7 @@ defmodule AlterneraProxyWeb.Components.PassthroughStatsComponent do
           <.passthrough_stat_card
             title="HTTP Passthrough"
             badge_text="Ignored"
-            badge_color="ap-pill-blue"
+            badge_color="alternera-pill-blue"
             stats={@stats.http}
             empty_message="No HTTP passthrough traffic"
           >
@@ -290,15 +290,15 @@ defmodule AlterneraProxyWeb.Components.PassthroughStatsComponent do
   end
 
   defp fallback_severity_class(rate) when is_number(rate) and rate >= 10.0 do
-    "ap-pill-red"
+    "alternera-pill-red"
   end
 
   defp fallback_severity_class(rate) when is_number(rate) and rate >= 5.0 do
-    "ap-pill-amber"
+    "alternera-pill-amber"
   end
 
   defp fallback_severity_class(_) do
-    "ap-pill-yellow"
+    "alternera-pill-yellow"
   end
 
   defp fallback_rate_color(rate) when is_number(rate) and rate >= 10.0 do
@@ -371,19 +371,19 @@ defmodule AlterneraProxyWeb.Components.PassthroughStatsComponent do
   defp format_rate_limit_reason(reason), do: to_string(reason)
 
   defp rate_limit_severity_class(count) when count > 100 do
-    "ap-pill-red"
+    "alternera-pill-red"
   end
 
   defp rate_limit_severity_class(count) when count > 10 do
-    "ap-pill-amber"
+    "alternera-pill-amber"
   end
 
   defp rate_limit_severity_class(count) when count > 0 do
-    "ap-pill-yellow"
+    "alternera-pill-yellow"
   end
 
   defp rate_limit_severity_class(_) do
-    "ap-pill-gray"
+    "alternera-pill-gray"
   end
 
   defp rate_limit_percentage_color(percentage) when percentage >= 50.0 do

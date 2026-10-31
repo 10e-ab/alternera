@@ -181,7 +181,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
 
   @error_fields ~w(type message step_id status target attempt outputs step request response cause)
 
-  @input_class "ap-input-sm w-full"
+  @input_class "alternera-input-sm w-full"
 
   @doc """
   The types the match offers, `{label, type}`. `header_type:` names the
@@ -343,7 +343,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
       phx-target={@target}
       name={if @owner, do: "node_condition_type[#{@owner}]", else: "condition_type"}
       aria-label={@aria_label}
-      class="ap-input-xs"
+      class="alternera-input-xs"
     >
       <option value="" selected>Add condition...</option>
       <option :for={{label, value} <- @types} value={value}>
@@ -783,7 +783,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
               do: "JSON path (e.g., $.user.role)",
               else: "XPath (e.g., //user/@role or //*[local-name()='identifier'])"
           }
-          class={@error && "ap-input-error"}
+          class={@error && "alternera-input-error"}
         />
         <p
           :if={@error}
@@ -1222,7 +1222,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
       aria-label={@aria_label}
       phx-change="update_condition_operator"
       phx-target={@opts.target}
-      class="ap-input-sm"
+      class="alternera-input-sm"
     >
       <option :for={{label, value} <- @options} value={value} selected={@value == value}>
         {label}
@@ -1278,7 +1278,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
       aria-label={@label}
       phx-change="update_condition_field"
       phx-target={@opts.target}
-      class="ap-input-sm w-full"
+      class="alternera-input-sm w-full"
     >
       <option :for={{label, value} <- @options} value={value} selected={@value == value}>
         {label}

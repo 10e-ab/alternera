@@ -4,7 +4,7 @@ defmodule AlterneraProxyWeb.Components.Badge do
   "Pending" leaf in the search tree and the "WebSocket (upgraded)" and
   "bridge" tags of an exchange's protocol flow.
 
-  The layout and the size live in the colocated `.ap-badge` rules of
+  The layout and the size live in the colocated `.alternera-badge` rules of
   `badge/1`; the border, the radius and the font weight are Tailwind
   utilities. A caller's `class` is appended last.
   """
@@ -38,27 +38,32 @@ defmodule AlterneraProxyWeb.Components.Badge do
      * whole string travelled the wire on every badge of every row the monitor's
      * stream inserted — seven badges per row, twice per exchange, about a
      * kilobyte of identical bytes per arriving row. As rules they cost one class
-     * name each. The monitor's own badges have since moved to `.ap-tbadge`; these
+     * name each. The monitor's own badges have since moved to `.alternera-tbadge`; these
      * rules serve the few `<.badge>` calls that remain.
      *
      * In @layer components so that Tailwind utilities — including a caller's
      * `class` override — still win over them.
      */
     @layer components {
-      .ap-badge {
+      .alternera-badge {
         display: inline-flex;
         justify-content: center;
         align-items: center;
         gap: 0.375rem; /* gap-1.5 */
       }
-      .ap-badge-extra_small {
+      .alternera-badge-extra_small {
         padding: 1px 0.5rem;
         font-size: 12px;
       }
     }</style>
     <div
       role="status"
-      class={["ap-badge ap-badge-extra_small", @variant, "border rounded font-normal", @class]}
+      class={[
+        "alternera-badge alternera-badge-extra_small",
+        @variant,
+        "border rounded font-normal",
+        @class
+      ]}
     >
       <div class="leading-5">
         {render_slot(@inner_block)}

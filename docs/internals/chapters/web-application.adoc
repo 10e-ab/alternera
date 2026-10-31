@@ -1048,14 +1048,14 @@ kept under `editor_layout_pick`, as the host's assigns are put on the
 socket each time a test opens. Suggest is `TextSuggestions` with kind
 `:test`, under the same two switches as a pipeline's.
 
-`Editor.FlowMode` draws one test on the `FlowCanvas` hook and the `ap-flow`
+`Editor.FlowMode` draws one test on the `FlowCanvas` hook and the `alternera-flow`
 classes of the pipeline flow. It has no `FlowState`: the nodes are worked out
 from `:flow_doc`, the working copy masked as Text's is, refreshed after every
 event and session message, and the outcomes from `:flow_run`, the newest
 execution, read when the layout is picked. `select_node` (the hook's click)
 sets `:flow_selected`, and a node's contents show in the panel beside the
 canvas. Configuration always edits, so the form's fieldset stands in that
-panel's place (`ap-test-flow-edit`), `FlowMode.column/1` picking the
+panel's place (`alternera-test-flow-edit`), `FlowMode.column/1` picking the
 `data-test-column` shown and the rest hidden by CSS, still in the form Save
 submits. A node with nothing to edit (Whoever answers, Response) is column
 `none` and keeps the read panel, as does a reader or watcher
@@ -1568,9 +1568,9 @@ root, `#workbench-panes-<path>` below it, the path being the children
 taken from the root, `1` or `0-1`), its first child's wrapper, its
 divider (`#workbench-divider`, `#workbench-divider-<path>`) and its
 second child's wrapper. The server keeps each ratio (`Tabs.resize/3`,
-clamped to 0.15..0.85) and renders it as `--ap-wb-ratio` and
+clamped to 0.15..0.85) and renders it as `--alternera-wb-ratio` and
 `data-ratio` on the split's element; the first child's wrapper reads the
-nearest `--ap-wb-ratio`, which is its own split's, since a nested split
+nearest `--alternera-wb-ratio`, which is its own split's, since a nested split
 sets its own. While a divider is dragged the hook sets the property
 itself, again after every patch, and pushes `resize_split` {path, ratio}
 when it is let go (a double-click, Home or End push 0.5, an arrow key a
@@ -1660,7 +1660,7 @@ Workbench so the page it lands on shows. A tab closed
 since stays closed: the reply says `closed: true` and the hook goes on
 the way the steps say it went (`history.back()` or `forward()`), so the
 entry is stepped over. The hook mirrors the tab
-keys, each with its pane, to sessionStorage (`ap-workbench`, stamped with
+keys, each with its pane, to sessionStorage (`alternera-workbench`, stamped with
 the user id) with the layout (`Tabs.to_storage/1`: a pane's index, or
 `%{split, ratio, children}`), the root's orientation, the focused pane
 and each pane's selected key, and hands them back on mount, so a reload
@@ -1678,9 +1678,9 @@ the second tab the frame is pinned at the top it had then
 flow, which is edited in place and whose canvas needs the height) is
 open, from its first, the frame sits at the top of the window instead
 (`data-pin-at-top`, `Tabs.at_top?/1`). The hook writes the top to
-`--ap-modal-pin-top` on `<html>`, which no patch touches, and `app.css`
+`--alternera-modal-pin-top` on `<html>`, which no patch touches, and `app.css`
 moves the panel from it. The page-owned modal stack does the
-same with `--ap-modal-stack-top`.
+same with `--alternera-modal-stack-top`.
 
 Only the drawn tabs render, so a tab drawn again is built anew and its
 scroll areas start at the top. The hook keeps each tab's areas instead: a
@@ -1834,13 +1834,13 @@ on the Search page) turns it into CSS on the cells' `data-col-id`: an
 none` for the others, the registered `display` forced on the shown ones
 so they stay on screen at any width, and the widths. A layout change
 re-sends that attribute only. The header of every expandable table
-carries a spacer of the chevron's size (`.ap-head-chevron-spacer`), so
+carries a spacer of the chevron's size (`.alternera-head-chevron-spacer`), so
 header and row cells line up. The Pipelines cell hides with `max-xl:hidden` rather than `hidden
 xl:flex`, so a forced `display: flex` keeps its column direction.
 
 The built-in columns are not edited in place, and the browser keeps no
 widths for this table: the hook reads none from localStorage, and the
-root layout's pre-render width script leaves out `.ap-layout-table`
+root layout's pre-render width script leaves out `.alternera-layout-table`
 tables (the Monitor's HTTP table has the same id and still keeps its
 widths there). The hook pushes `table_column_widths` with the stored
 widths (capped at 4000 pixels, the most a layout stores) after a drag,
@@ -1887,9 +1887,9 @@ column is at its floor does the table overflow, and a stored width is
 then kept (shrinking buys nothing, and a drag would otherwise fall back
 to the floor). Under `scroll` every column keeps its width and a drop
 stores only the dragged one's. When the widths do not fit, the inner box
-(`.ap-table-inner`) gets a `min-width`, so the header and rows extend and
+(`.alternera-table-inner`) gets a `min-width`, so the header and rows extend and
 the wrapper scrolls, and the first column turns `position: sticky` over
-the backgrounds `.ap-layout-table` sets in `app.css`. A `ResizeObserver`
+the backgrounds `.alternera-layout-table` sets in `app.css`. A `ResizeObserver`
 re-renders when the table's width changes.
 
 === Timeline charts
@@ -2088,7 +2088,7 @@ component the step card's Id & description toggle uses too.
 The step cards' folds are remembered apart, per pipeline, by the
 `PipelineFolds` hook (`assets/js/hooks/pipeline_folds.js`, its logic in
 `pipeline_folds_state.js`) on `#pipeline-steps`: one `localStorage`
-entry per pipeline, `ap-pipeline-folds:<pipeline id>`, keyed by step id.
+entry per pipeline, `alternera-pipeline-folds:<pipeline id>`, keyed by step id.
 A card, branch, catch or Otherwise folds on the server, which pushes each
 change as `pipeline_folds`; on mount the hook sends the folded ones back
 as `restore_folds` (`PipelinesLive.Editor.Folds.restore/4`). A card's

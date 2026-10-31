@@ -3,7 +3,7 @@
     <%!-- Verification Mode Section --%>
     <div
       data-palette-section="Certificate Verification"
-      class="ap-card"
+      class="alternera-card"
     >
       <div class="px-4 py-5 sm:p-6">
         <h2 class="text-lg font-medium text-gray-900 dark:text-white mb-4 flex items-center gap-2">
@@ -83,7 +83,7 @@
     <%!-- Hostname Skip List Section --%>
     <div
       data-palette-section="Hostname Skip List"
-      class="ap-card"
+      class="alternera-card"
     >
       <div class="px-4 py-5 sm:p-6">
         <h2 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
@@ -108,7 +108,7 @@
               id="hostnames"
               name="hostnames"
               rows="6"
-              class="ap-input mt-1 block w-full sm:text-sm"
+              class="alternera-input mt-1 block w-full sm:text-sm"
               placeholder={lines_placeholder(["*.dev.example.com", "test.local"])}
             >{Enum.join(@tenant.ssl_skip_verification_hostnames || [], "\n")}</textarea>
             <p class="mt-2 text-sm text-gray-500 dark:text-gray-300">
@@ -120,7 +120,7 @@
           <div class="flex justify-end">
             <button
               type="submit"
-              class="ap-btn ap-btn-primary"
+              class="alternera-btn alternera-btn-primary"
             >
               Save Hostname Skip List
             </button>
@@ -151,7 +151,7 @@
               JS.toggle_class("hidden", to: "#ca-cert-extract-form-#{@id}")
               |> JS.add_class("hidden", to: "#ca-cert-upload-form-#{@id}")
             }
-            class="ap-btn ap-btn-primary whitespace-nowrap"
+            class="alternera-btn alternera-btn-primary whitespace-nowrap"
           >
             Extract from Host
           </button>
@@ -162,7 +162,7 @@
               JS.toggle_class("hidden", to: "#ca-cert-upload-form-#{@id}")
               |> JS.add_class("hidden", to: "#ca-cert-extract-form-#{@id}")
             }
-            class="ap-btn ap-btn-primary whitespace-nowrap"
+            class="alternera-btn alternera-btn-primary whitespace-nowrap"
           >
             Upload CA Certificate
           </button>
@@ -201,7 +201,7 @@
                 value={@extract_form_data["host"]}
                 required
                 placeholder="example.com"
-                class="ap-input mt-1 block w-full sm:text-sm"
+                class="alternera-input mt-1 block w-full sm:text-sm"
               />
             </div>
             <div>
@@ -219,7 +219,7 @@
                 required
                 min="1"
                 max="65535"
-                class="ap-input mt-1 block w-full sm:text-sm"
+                class="alternera-input mt-1 block w-full sm:text-sm"
               />
             </div>
           </div>
@@ -228,13 +228,13 @@
             <button
               type="button"
               phx-click={JS.add_class("hidden", to: "#ca-cert-extract-form-#{@id}")}
-              class="ap-btn ap-btn-secondary"
+              class="alternera-btn alternera-btn-secondary"
             >
               Cancel
             </button>
             <button
               type="submit"
-              class="ap-btn ap-btn-primary"
+              class="alternera-btn alternera-btn-primary"
             >
               Extract Certificate
             </button>
@@ -260,7 +260,7 @@
               id="ca_cert_name"
               name="ca_certificate[name]"
               required
-              class="ap-input mt-1 block w-full sm:text-sm"
+              class="alternera-input mt-1 block w-full sm:text-sm"
             />
           </div>
 
@@ -275,7 +275,7 @@
               type="text"
               id="ca_cert_description"
               name="ca_certificate[description]"
-              class="ap-input mt-1 block w-full sm:text-sm"
+              class="alternera-input mt-1 block w-full sm:text-sm"
             />
           </div>
 
@@ -298,7 +298,7 @@
                   "-----END CERTIFICATE-----"
                 ])
               }
-              class="ap-input mt-1 block w-full font-mono sm:text-sm"
+              class="alternera-input mt-1 block w-full font-mono sm:text-sm"
             ></textarea>
           </div>
 
@@ -306,13 +306,13 @@
             <button
               type="button"
               phx-click={JS.add_class("hidden", to: "#ca-cert-upload-form-#{@id}")}
-              class="ap-btn ap-btn-secondary"
+              class="alternera-btn alternera-btn-secondary"
             >
               Cancel
             </button>
             <button
               type="submit"
-              class="ap-btn ap-btn-primary"
+              class="alternera-btn alternera-btn-primary"
             >
               Upload Certificate
             </button>
@@ -504,7 +504,7 @@
         phx-click="close_ca_cert_modal"
         phx-target={@myself}
         type="button"
-        class="ap-btn ap-btn-primary w-full sm:ml-3 sm:w-auto"
+        class="alternera-btn alternera-btn-primary w-full sm:ml-3 sm:w-auto"
       >
         Close
       </button>
@@ -547,7 +547,7 @@
                   name="name"
                   required
                   value={@extracted_cert_info.subject}
-                  class="ap-input mt-1 block w-full sm:text-sm"
+                  class="alternera-input mt-1 block w-full sm:text-sm"
                 />
               </div>
 
@@ -562,7 +562,7 @@
                   id="cert_description"
                   name="description"
                   rows="2"
-                  class="ap-input mt-1 block w-full sm:text-sm"
+                  class="alternera-input mt-1 block w-full sm:text-sm"
                 >Extracted from {@extracted_cert_info.extracted_from}</textarea>
               </div>
             </div>
@@ -655,14 +655,14 @@
         phx-click="cancel_extracted_certificate"
         phx-target={@myself}
         type="button"
-        class="ap-btn ap-btn-secondary mt-3 w-full sm:mt-0 sm:w-auto"
+        class="alternera-btn alternera-btn-secondary mt-3 w-full sm:mt-0 sm:w-auto"
       >
         Cancel
       </button>
       <button
         type="submit"
         form="extracted-cert-form"
-        class="ap-btn ap-btn-primary w-full sm:ml-3 sm:w-auto"
+        class="alternera-btn alternera-btn-primary w-full sm:ml-3 sm:w-auto"
       >
         Save Certificate
       </button>

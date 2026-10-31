@@ -183,7 +183,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
       <div
         role="group"
         aria-label="Preview against"
-        class="ap-segmented"
+        class="alternera-segmented"
       >
         <button
           :for={option <- @options}
@@ -196,7 +196,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
           aria-pressed={to_string(option.kind == @selected and not disabled?(option))}
           data-exchange-id={option.exchange_id}
           title={option_title(option, @current_user)}
-          class="ap-segment"
+          class="alternera-segment"
         >
           {shown_label(option, option.kind == @selected, @copy_at, @current_user)}
         </button>
@@ -372,7 +372,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
             id={@dom_prefix <> "pipeline-preview-view-exchange"}
             navigate={"/search?exchange_id=#{@exchange_id}"}
             data-workbench-open={"exchange:#{@exchange_id}"}
-            class="ap-btn ap-btn-outline ap-btn-xs"
+            class="alternera-btn alternera-btn-outline alternera-btn-xs"
           >
             <.icon name="hero-arrow-top-right-on-square" class="w-3.5 h-3.5 mr-1" /> View Exchange
           </.link>
@@ -384,7 +384,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
             phx-click="save_pipeline_test"
             phx-target={@target}
             title="Save this exchange as a test of this pipeline"
-            class="ap-btn ap-btn-outline ap-btn-xs"
+            class="alternera-btn alternera-btn-outline alternera-btn-xs"
           >
             <.icon name="hero-check-badge" class="w-3.5 h-3.5 mr-1" /> Save as pipeline test
           </button>
@@ -394,7 +394,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
             phx-click="run_preview"
             phx-target={@target}
             title="Read the exchange again and re-run the preview"
-            class="ap-btn ap-btn-secondary ap-btn-xs py-1"
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs py-1"
           >
             <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1 phx-click-loading:animate-spin" />
             Refresh
@@ -648,8 +648,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
                     phx-debounce="500"
                     aria-invalid={to_string(row.invalid?)}
                     class={[
-                      "ap-input-xs w-full font-mono",
-                      row.invalid? && "ap-input-error",
+                      "alternera-input-xs w-full font-mono",
+                      row.invalid? && "alternera-input-error",
                       row.edited? && "ring-1 ring-blue-400"
                     ]}
                   />
@@ -689,7 +689,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
             id={@dom_prefix <> "pipeline-preview-inputs-reset"}
             phx-click="preview_inputs_reset"
             phx-target={@target}
-            class="ap-btn ap-btn-secondary ap-btn-xs py-1"
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs py-1"
           >
             Reset to the recorded values
           </button>
@@ -841,7 +841,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
                 value={row.text}
                 phx-debounce="500"
                 class={[
-                  "ap-input-xs w-full font-mono",
+                  "alternera-input-xs w-full font-mono",
                   row.edited? && "ring-1 ring-blue-400"
                 ]}
               />
@@ -885,7 +885,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
           id={@dom_prefix <> "pipeline-preview-context-add"}
           phx-click="preview_context_add"
           phx-target={@target}
-          class="ap-btn ap-btn-secondary ap-btn-xs"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
         >
           <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add
         </button>
@@ -910,7 +910,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
             autocomplete="off"
             spellcheck="false"
             phx-debounce="500"
-            class="ap-input-xs w-40 min-w-0 font-mono"
+            class="alternera-input-xs w-40 min-w-0 font-mono"
           />
           <input
             type="text"
@@ -921,7 +921,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
             aria-label={"Value of context #{row.name}"}
             autocomplete="off"
             phx-debounce="500"
-            class="ap-input-xs flex-1 min-w-0 font-mono"
+            class="alternera-input-xs flex-1 min-w-0 font-mono"
           />
           <button
             type="button"
@@ -1383,7 +1383,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
                   <span
                     :if={pipeline[:draft?]}
                     id={"#{@dom_prefix}pipeline-preview-way-out-#{pipeline.id}-draft"}
-                    class="ap-pill ap-pill-gray ml-1"
+                    class="alternera-pill alternera-pill-gray ml-1"
                   >
                     unsaved draft
                   </span>
@@ -1587,13 +1587,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
                 {row.label}
                 <span
                   :if={row.written?}
-                  class="ap-pill ap-pill-blue ml-1 px-1 font-sans text-[10px]"
+                  class="alternera-pill alternera-pill-blue ml-1 px-1 font-sans text-[10px]"
                 >
                   set here
                 </span>
                 <span
                   :if={row.differs?}
-                  class="ap-pill ap-pill-amber ml-1 px-1 font-sans text-[10px]"
+                  class="alternera-pill alternera-pill-amber ml-1 px-1 font-sans text-[10px]"
                 >
                   differs
                 </span>
@@ -1834,8 +1834,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
           class={[
             "px-1.5 py-0.5 rounded text-xs font-medium",
             if(@match.matched?,
-              do: "ap-pill-green",
-              else: "ap-pill-gray"
+              do: "alternera-pill-green",
+              else: "alternera-pill-gray"
             )
           ]}
         >
@@ -2072,7 +2072,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
           max="10000"
           phx-debounce="500"
           disabled={not @sampling.enabled}
-          class="ap-input-xs w-20"
+          class="alternera-input-xs w-20"
         />
       </label>
       <label for={@dom_prefix <> "pipeline-preview-sampling-max-kb"} class="flex flex-col gap-1 mb-2">
@@ -2086,7 +2086,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
           max="16384"
           phx-debounce="500"
           disabled={not @sampling.enabled}
-          class="ap-input-xs w-24"
+          class="alternera-input-xs w-24"
         />
       </label>
     </form>

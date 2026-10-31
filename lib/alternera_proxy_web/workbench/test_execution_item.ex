@@ -82,7 +82,7 @@ defmodule AlterneraProxyWeb.Workbench.TestExecutionItem do
       id={Workbench.pane_id("workbench-test-execution-edit-test", @pane)}
       phx-click="edit_test"
       phx-target={@target}
-      class="ap-btn ap-btn-primary w-full sm:w-auto"
+      class="alternera-btn alternera-btn-primary w-full sm:w-auto"
     >
       <.icon name="hero-eye" class="w-4 h-4 mr-1.5" /> Show in Test
     </button>
@@ -92,7 +92,7 @@ defmodule AlterneraProxyWeb.Workbench.TestExecutionItem do
       id={Workbench.pane_id("workbench-test-execution-view-exchange", @pane)}
       phx-click="view_exchange"
       phx-target={@target}
-      class="ap-btn ap-btn-primary w-full sm:w-auto"
+      class="alternera-btn alternera-btn-primary w-full sm:w-auto"
     >
       <.icon name="hero-arrow-top-right-on-square" class="w-4 h-4 mr-1.5" /> View Exchange
     </button>

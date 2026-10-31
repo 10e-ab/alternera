@@ -61,7 +61,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
       )
 
     ~H"""
-    <aside id={"#{@id}-details"} class="ap-flow-details" aria-label="Match conditions">
+    <aside id={"#{@id}-details"} class="alternera-flow-details" aria-label="Match conditions">
       <div class="flex items-start gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-700">
         <div class="min-w-0 flex-1">
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">Match</h2>
@@ -76,7 +76,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
           id={"#{@id}-details-close"}
           phx-click="close_node"
           phx-target={@target}
-          class="ap-icon-btn shrink-0"
+          class="alternera-icon-btn shrink-0"
           aria-label="Close the match"
         >
           <.icon name="hero-x-mark" class="w-4 h-4" />
@@ -130,7 +130,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
             phx-submit="flow_noop"
           >
             <div class="mb-2 flex items-center justify-between gap-2">
-              <h3 class="ap-flow-details-heading mb-0">Conditions</h3>
+              <h3 class="alternera-flow-details-heading mb-0">Conditions</h3>
               <ConditionEditor.picker
                 id={"#{@id}-match-add-condition"}
                 types={ConditionEditor.match_types()}
@@ -162,7 +162,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
             Private: matches no request, runs only when another pipeline's Call step calls it.
           </p>
           <section id={"#{@id}-match-conditions"}>
-            <h3 class="ap-flow-details-heading">Conditions</h3>
+            <h3 class="alternera-flow-details-heading">Conditions</h3>
             <p :if={@stored == []} class="text-xs text-gray-500 dark:text-gray-400">
               None: every request to the host matches.
             </p>
@@ -182,7 +182,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
           class="space-y-2 border-t border-gray-200 pt-3 dark:border-gray-700"
         >
           <div class="flex items-center gap-2">
-            <h3 class="ap-flow-details-heading mb-0 flex-1">On this exchange</h3>
+            <h3 class="alternera-flow-details-heading mb-0 flex-1">On this exchange</h3>
             <FlowComponents.match_pill matched?={@match.matched?} />
             <span
               id={"#{@id}-match-time"}

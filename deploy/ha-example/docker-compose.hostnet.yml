@@ -62,7 +62,7 @@ x-hostnet-env: &hostnet-env
 services:
   rp1:
     <<: *hostnet-common
-    container_name: ap_ha_rp1
+    container_name: alternera_ha_rp1
     environment:
       <<: *hostnet-env
       INSTANCE_ID: rp1
@@ -71,7 +71,7 @@ services:
 
   rp2:
     <<: *hostnet-common
-    container_name: ap_ha_rp2
+    container_name: alternera_ha_rp2
     environment:
       <<: *hostnet-env
       INSTANCE_ID: rp2

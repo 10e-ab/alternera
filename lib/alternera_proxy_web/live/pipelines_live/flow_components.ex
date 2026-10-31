@@ -5,7 +5,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   (`PipelinesLive.Flow`) and the Workbench's flow tab
   (`Workbench.PipelineFlowItem`).
 
-  The canvas is nested flexbox (`ap-flow-*` in `assets/css/app.css`);
+  The canvas is nested flexbox (`alternera-flow-*` in `assets/css/app.css`);
   panning, zooming, fit, fullscreen and the orientation are the
   `FlowCanvas` hook's (`assets/js/hooks/flow_canvas.js`), which pushes
   `select_node` to whoever owns the canvas. The other events, with
@@ -210,13 +210,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         @state.details_tab == :executions && Jason.encode!(FlowExecutions.shared_params(@state))
       }
       data-test-editing={@test_editing? && "true"}
-      class="ap-flow ap-card"
+      class="alternera-flow alternera-card"
     >
-      <div class="ap-flow-header flex flex-wrap items-center gap-2 border-b border-gray-200 px-3 py-2 dark:border-gray-700">
+      <div class="alternera-flow-header flex flex-wrap items-center gap-2 border-b border-gray-200 px-3 py-2 dark:border-gray-700">
         <%!-- What the step details and the diagram show: the steps as set,
              or what they did on the preview exchange (`FlowState.preview`,
              chosen as the editor chooses it, in the row below). --%>
-        <div id={"#{@id}-mode"} class="ap-segmented" role="radiogroup" aria-label="Show">
+        <div id={"#{@id}-mode"} class="alternera-segmented" role="radiogroup" aria-label="Show">
           <button
             type="button"
             role="radio"
@@ -224,7 +224,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             phx-click="details_tab"
             phx-value-tab="configuration"
             phx-target={@target}
-            class="ap-segment px-3"
+            class="alternera-segment px-3"
           >
             Configuration
           </button>
@@ -244,13 +244,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
                 do: "A new pipeline has no tests until it is created",
                 else: "The pipeline's tests, and each one's run through the flow"
             }
-            class="ap-segment px-3"
+            class="alternera-segment px-3"
           >
             Tests
             <span
               :if={(failing = FlowTests.failing(@state)) > 0}
               id={"#{@id}-mode-tests-failing"}
-              class={["ap-pill ml-1.5", TestsPanel.outcome_pill(:failed)]}
+              class={["alternera-pill ml-1.5", TestsPanel.outcome_pill(:failed)]}
             >
               {failing} failing
             </span>
@@ -274,7 +274,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
                 true -> "The pipeline's last executions, to preview or connect it to"
               end
             }
-            class="ap-segment px-3"
+            class="alternera-segment px-3"
           >
             Executions
           </button>
@@ -296,7 +296,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
                 do: "A new pipeline has no history until it is created",
                 else: "Every save of the pipeline, to compare, restore or open as it was"
             }
-            class="ap-segment px-3"
+            class="alternera-segment px-3"
           >
             History
           </button>
@@ -313,13 +313,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <%!-- The browser's alone (`FlowCanvas`): orientation, zoom, fit,
              fullscreen. --%>
         <div id={"#{@id}-controls"} phx-update="ignore" class="flex flex-wrap items-center gap-2">
-          <div class="ap-segmented" role="radiogroup" aria-label="Orientation">
+          <div class="alternera-segmented" role="radiogroup" aria-label="Orientation">
             <button
               type="button"
               role="radio"
               aria-checked="true"
               data-flow-orientation="horizontal"
-              class="ap-segment px-3"
+              class="alternera-segment px-3"
             >
               <.icon name="hero-arrow-long-right" class="w-4 h-4 mr-1" /> Horizontal
             </button>
@@ -328,7 +328,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               role="radio"
               aria-checked="false"
               data-flow-orientation="vertical"
-              class="ap-segment px-3"
+              class="alternera-segment px-3"
             >
               <.icon name="hero-arrow-long-down" class="w-4 h-4 mr-1" /> Vertical
             </button>
@@ -345,7 +345,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               phx-click="flow_layout"
               phx-value-layout="parallel"
               phx-target={@target}
-              class="ap-segment px-3"
+              class="alternera-segment px-3"
               title="Side by side: in Tests the test's columns, or else the editor's cards"
             >
               <.icon name="hero-view-columns" class="w-4 h-4 mr-1" /> Parallel
@@ -362,7 +362,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               phx-click="flow_layout"
               phx-value-layout="text"
               phx-target={@target}
-              class="ap-segment px-3"
+              class="alternera-segment px-3"
               title="As text (YAML): in Tests the test, or else the pipeline"
             >
               <.icon name="hero-code-bracket" class="w-4 h-4 mr-1" /> Text
@@ -371,7 +371,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           <button
             type="button"
             data-flow-action="zoom-out"
-            class="ap-icon-btn"
+            class="alternera-icon-btn"
             aria-label="Zoom out"
             title="Zoom out (-)"
           >
@@ -381,7 +381,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             type="button"
             data-flow-action="reset"
             data-flow-zoom-label
-            class="ap-btn ap-btn-outline ap-btn-xs min-w-[3.5rem] tabular-nums"
+            class="alternera-btn alternera-btn-outline alternera-btn-xs min-w-[3.5rem] tabular-nums"
             title="Actual size (0)"
           >
             100%
@@ -389,7 +389,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           <button
             type="button"
             data-flow-action="zoom-in"
-            class="ap-icon-btn"
+            class="alternera-icon-btn"
             aria-label="Zoom in"
             title="Zoom in (+)"
           >
@@ -398,7 +398,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           <button
             type="button"
             data-flow-action="fit"
-            class="ap-btn ap-btn-secondary ap-btn-xs"
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
             title="Fit to view (F)"
           >
             <.icon name="hero-arrows-pointing-in" class="w-4 h-4 mr-1" /> Fit
@@ -406,7 +406,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           <button
             type="button"
             data-flow-action="fullscreen"
-            class="ap-btn ap-btn-secondary ap-btn-xs"
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
             title="Fullscreen"
           >
             <.icon name="hero-arrows-pointing-out" class="w-4 h-4 mr-1" />
@@ -489,7 +489,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <div
         :if={FlowState.private?(@state)}
         id={"#{@id}-private"}
-        class="ap-flow-private-band"
+        class="alternera-flow-private-band"
       >
         <.alternera_badge color="indigo">Private</.alternera_badge>
         <span class="flex-1">No request reaches it: it runs only when a Call step calls it.</span>
@@ -529,7 +529,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           id={"#{@id}-unseen-draft-edit"}
           phx-click="flow_edit"
           phx-target={@target}
-          class="ap-btn ap-btn-secondary ap-btn-xs"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
         >
           Edit the draft
         </button>
@@ -552,9 +552,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         target={@target}
         dom_prefix={@dom_prefix}
       />
-      <div class="ap-flow-main">
+      <div class="alternera-flow-main">
         <div class={[
-          "ap-flow-body",
+          "alternera-flow-body",
           (@parallel? and @state.details_tab == :configuration) && "hidden"
         ]}>
           <%!-- History (`FlowHistory`): the versions left of the diagram,
@@ -592,14 +592,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           />
           <div
             class={[
-              "ap-flow-viewport",
+              "alternera-flow-viewport",
               (history_text?(@state) or @parallel? or @test_layout != :canvas) && "hidden"
             ]}
             data-flow-viewport
             tabindex="0"
             aria-label="Pipeline flow. Drag to pan, Ctrl or Cmd and the wheel to zoom."
           >
-            <div class="ap-flow-world" data-flow-world>
+            <div class="alternera-flow-world" data-flow-world>
               <.pipeline_box
                 pipeline={@state.drawn_from}
                 linked={FlowState.linked_exchange_id(@state)}
@@ -607,28 +607,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               />
               <.called_by :if={@ctx.private?} id={@id} callers={@state.callers} flow={@state} />
               <%= if @frames == [] do %>
-                <div class="ap-flow-seq ap-flow-main">
+                <div class="alternera-flow-seq alternera-flow-main">
                   <.terminal side="request" ctx={@ctx} />
-                  <div class="ap-flow-arrow" aria-hidden="true"></div>
+                  <div class="alternera-flow-arrow" aria-hidden="true"></div>
                   <%= if @ctx.private? do %>
                     <.parameters_box pipeline={@state.drawn_from} ctx={@ctx} />
                   <% else %>
                     <.match_box pipeline={@state.drawn_from} ctx={@ctx} />
                   <% end %>
                   <%= for section <- @state.flow.sections do %>
-                    <div class="ap-flow-arrow" aria-hidden="true"></div>
+                    <div class="alternera-flow-arrow" aria-hidden="true"></div>
                     <.flow_section section={section} inner={[]} ctx={@ctx} />
                   <% end %>
-                  <div class="ap-flow-arrow" aria-hidden="true"></div>
+                  <div class="alternera-flow-arrow" aria-hidden="true"></div>
                   <.terminal side="response" ctx={@ctx} />
                 </div>
                 <.flow_section section={@state.flow.on_error} inner={[]} ctx={@ctx} />
               <% else %>
-                <div class="ap-flow-seq ap-flow-main">
+                <div class="alternera-flow-seq alternera-flow-main">
                   <.terminal side="request" ctx={@ctx} />
-                  <div class="ap-flow-arrow" aria-hidden="true"></div>
+                  <div class="alternera-flow-arrow" aria-hidden="true"></div>
                   <.flow_frame frame={hd(@frames)} inner={tl(@frames)} ctx={@ctx} />
-                  <div class="ap-flow-arrow" aria-hidden="true"></div>
+                  <div class="alternera-flow-arrow" aria-hidden="true"></div>
                   <.terminal side="response" ctx={@ctx} />
                 </div>
               <% end %>
@@ -638,7 +638,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
              pick's details share the column, one tab each
              (`FlowHistory.show_panel/2`). Without tabs the wrapper is
              `display: contents`, out of the layout. --%>
-          <div class={if(@tabbed?, do: "ap-flow-details-tabbed", else: "contents")}>
+          <div class={if(@tabbed?, do: "alternera-flow-details-tabbed", else: "contents")}>
             <.alternera_tabs
               :if={execution_tabs?(@state)}
               id={"#{@id}-execution-tabs"}
@@ -742,7 +742,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             dom_prefix={@dom_prefix}
           />
         </div>
-        <div :if={@parallel? and history_text?(@state)} class="ap-flow-parallel">
+        <div :if={@parallel? and history_text?(@state)} class="alternera-flow-parallel">
           <FlowHistoryPanel.text_diff id={@id} flow={@state} />
         </div>
         <div :if={@parallel?} class={["min-w-0 flex-1", history_text?(@state) && "hidden"]}>
@@ -789,20 +789,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
     ~H"""
     <%!-- A settings sheet, not a step: a filled band naming the pipeline
-         over its settings as rows (`ap-flow-sheet`). --%>
+         over its settings as rows (`alternera-flow-sheet`). --%>
     <button
       type="button"
       id={"#{@ctx.id}-node-pipeline"}
       data-flow-node="pipeline"
-      class="ap-flow-sheet"
+      class="alternera-flow-sheet"
       title="The pipeline's own settings"
     >
-      <span class="ap-flow-sheet-band">
-        <span class="ap-flow-sheet-kind">
+      <span class="alternera-flow-sheet-band">
+        <span class="alternera-flow-sheet-kind">
           <.icon name="hero-cog-6-tooth" class="h-3 w-3" /> Pipeline
           <span :if={@ctx.private?}>· Private</span>
         </span>
-        <span class="ap-flow-sheet-name">{@name}</span>
+        <span class="alternera-flow-sheet-name">{@name}</span>
         <FlowHistoryPanel.diff_badge
           :if={@ctx.diff && @ctx.diff.meta != []}
           mark={:changed}
@@ -810,28 +810,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           title={"Changed: " <> Enum.map_join(@ctx.diff.meta, ", ", &to_string/1)}
         />
       </span>
-      <span class="ap-flow-sheet-body">
+      <span class="alternera-flow-sheet-body">
         <span class="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span class={["ap-pill", if(@enabled?, do: "ap-pill-sky", else: "ap-pill-gray")]}>
+          <span class={[
+            "alternera-pill",
+            if(@enabled?, do: "alternera-pill-sky", else: "alternera-pill-gray")
+          ]}>
             {if @enabled?, do: "Enabled", else: "Disabled"}
           </span>
           <%!-- Priority orders matching; a private pipeline matches nothing. --%>
           <span :if={@priority && not @ctx.private?}>
-            <span class="ap-flow-sheet-label">Priority</span> {@priority}
+            <span class="alternera-flow-sheet-label">Priority</span> {@priority}
           </span>
           <span :if={@deadline}>
-            <span class="ap-flow-sheet-label">Deadline</span> {@deadline} ms
+            <span class="alternera-flow-sheet-label">Deadline</span> {@deadline} ms
           </span>
         </span>
         <span id={"#{@ctx.id}-pipeline-linked"} class="block" title={@linked}>
-          <span class="ap-flow-sheet-label">Connected exchange</span>
+          <span class="alternera-flow-sheet-label">Connected exchange</span>
           <span class="font-mono">{if @linked, do: String.slice(@linked, 0, 8), else: "none"}</span>
         </span>
         <span :if={@labels != []} class="flex flex-wrap gap-1">
-          <span :for={{key, value} <- @labels} class="ap-pill ap-pill-gray font-mono">
+          <span :for={{key, value} <- @labels} class="alternera-pill alternera-pill-gray font-mono">
             {key}{if value not in [nil, ""], do: "=" <> to_string(value)}
           </span>
-          <span :if={@more_labels > 0} class="ap-flow-sheet-label">+{@more_labels}</span>
+          <span :if={@more_labels > 0} class="alternera-flow-sheet-label">+{@more_labels}</span>
         </span>
       </span>
     </button>
@@ -897,7 +900,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       type="button"
       id={"#{@ctx.id}-node-match"}
       data-flow-node="match"
-      class="ap-flow-node ap-flow-params"
+      class="alternera-flow-node alternera-flow-params"
       title="What a Call step passes this pipeline"
     >
       <span :if={@ctx.match} class="inline-flex items-center gap-1.5 self-start">
@@ -909,15 +912,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           name="hero-arrow-down-on-square"
           class="h-3.5 w-3.5 flex-none text-gray-500 dark:text-gray-400"
         />
-        <span class="ap-flow-node-name">Parameters</span>
+        <span class="alternera-flow-node-name">Parameters</span>
       </span>
-      <span :if={@ctx.call_params.declared == []} class="ap-flow-node-summary">
+      <span :if={@ctx.call_params.declared == []} class="alternera-flow-node-summary">
         none declared
       </span>
       <span
         :for={param <- @ctx.call_params.declared}
         id={"#{@ctx.id}-param-#{param.name}"}
-        class="ap-flow-node-summary block"
+        class="alternera-flow-node-summary block"
       >
         <span class="font-mono text-gray-800 dark:text-gray-100">{param.name}</span>
         {param.type}{if param.required?, do: " · required"}
@@ -937,8 +940,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   defp called_by(assigns) do
     ~H"""
-    <div id={"#{@id}-called-by"} class="ap-flow-called-by">
-      <span class="ap-flow-sheet-label">Called by</span>
+    <div id={"#{@id}-called-by"} class="alternera-flow-called-by">
+      <span class="alternera-flow-sheet-label">Called by</span>
       <span :if={@callers == []} class="text-gray-500 dark:text-gray-400">
         no pipeline: a Call step names it by id or name
       </span>
@@ -976,7 +979,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       type="button"
       id={"#{@ctx.id}-node-match"}
       data-flow-node="match"
-      class="ap-flow-node ap-flow-match"
+      class="alternera-flow-node alternera-flow-match"
       title={"Host: #{HostPatternField.display(@host)}. " <> FlowGraph.conditions_text(@conditions, :infinity)}
     >
       <span
@@ -995,13 +998,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       />
       <span class="flex items-center gap-1.5">
         <.icon name="hero-funnel" class="h-3.5 w-3.5 flex-none text-gray-500 dark:text-gray-400" />
-        <span class="ap-flow-node-name">Match</span>
-        <span :if={@conditions != []} class="ap-flow-node-id">
+        <span class="alternera-flow-node-name">Match</span>
+        <span :if={@conditions != []} class="alternera-flow-node-id">
           {length(@conditions)} {if length(@conditions) == 1, do: "condition", else: "conditions"}
         </span>
       </span>
-      <span class="ap-flow-node-id">{HostPatternField.display(@host)}</span>
-      <span class="ap-flow-node-summary">
+      <span class="alternera-flow-node-id">{HostPatternField.display(@host)}</span>
+      <span class="alternera-flow-node-summary">
         <%!-- A private pipeline matches nothing (`Pipelines.Private`). --%>
         {cond do
           @private? -> "no request: only called"
@@ -1075,7 +1078,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       phx-click="flow_test_edit"
       phx-value-id={@test.id}
       phx-target={@target}
-      class="ap-btn ap-btn-primary w-full sm:w-auto"
+      class="alternera-btn alternera-btn-primary w-full sm:w-auto"
       title="Change this test, not the pipeline"
     >
       <.icon name="hero-pencil" class="w-4 h-4 mr-1" /> Edit
@@ -1120,7 +1123,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       id={"#{@id}-edit"}
       phx-click="flow_edit"
       phx-target={@target}
-      class="ap-btn ap-btn-primary w-full sm:w-auto"
+      class="alternera-btn alternera-btn-primary w-full sm:w-auto"
       title="Change the pipeline here: the changes go into its draft"
     >
       <.icon name="hero-pencil" class="w-4 h-4 mr-1" /> Edit
@@ -1132,7 +1135,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         phx-click="flow_save"
         phx-target={@target}
         disabled={not @dirty?}
-        class="ap-btn ap-btn-primary w-full sm:w-auto"
+        class="alternera-btn alternera-btn-primary w-full sm:w-auto"
       >
         {if FlowState.new?(@state), do: "Create", else: "Save"}
       </button>
@@ -1146,7 +1149,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         phx-target={@target}
         disabled={not @dirty?}
         data-confirm="Discard the draft's unsaved changes? Everyone editing this pipeline loses them."
-        class="ap-btn ap-btn-danger-outline w-full sm:w-auto"
+        class="alternera-btn alternera-btn-danger-outline w-full sm:w-auto"
       >
         Discard
       </button>
@@ -1184,7 +1187,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           id={"#{@id}-close-stay"}
           phx-click="flow_close_stay"
           phx-target={@target}
-          class="ap-btn ap-btn-secondary shrink-0"
+          class="alternera-btn alternera-btn-secondary shrink-0"
         >
           Keep editing
         </button>
@@ -1193,7 +1196,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           id={"#{@id}-close-discard"}
           phx-click="flow_close_discard"
           phx-target={@target}
-          class="ap-btn ap-btn-danger-outline shrink-0"
+          class="alternera-btn alternera-btn-danger-outline shrink-0"
         >
           Discard and close
         </button>
@@ -1203,7 +1206,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           id={"#{@id}-close-keep"}
           phx-click="flow_close_keep"
           phx-target={@target}
-          class="ap-btn ap-btn-outline shrink-0"
+          class="alternera-btn alternera-btn-outline shrink-0"
         >
           Close and keep the draft
         </button>
@@ -1213,7 +1216,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           id={"#{@id}-close-save"}
           phx-click="flow_close_save"
           phx-target={@target}
-          class="ap-btn ap-btn-primary shrink-0"
+          class="alternera-btn alternera-btn-primary shrink-0"
         >
           Save and close
         </button>
@@ -1261,7 +1264,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       id={"#{@id}-edit-bar"}
       class="flex flex-wrap items-center gap-2 border-b border-gray-200 bg-white px-3 py-1.5 text-xs dark:border-gray-700 dark:bg-gray-800"
     >
-      <span class="ap-pill ap-pill-amber">Editing</span>
+      <span class="alternera-pill alternera-pill-amber">Editing</span>
       <%!-- Leaving the page with changes asks the browser first
            (`UnsavedGuard`); the draft itself stays. --%>
       <div
@@ -1285,7 +1288,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <span
         :if={@problems != []}
         id={"#{@id}-edit-problems"}
-        class="ap-pill ap-pill-orange"
+        class="alternera-pill alternera-pill-orange"
         title={Enum.join(@problems, "\n")}
       >
         {length(@problems)} {if length(@problems) == 1, do: "problem", else: "problems"} to fix before saving
@@ -1308,7 +1311,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         type="button"
         phx-click="flow_dismiss_notice"
         phx-target={@target}
-        class="ap-icon-btn"
+        class="alternera-icon-btn"
         aria-label="Dismiss"
       >
         <.icon name="hero-x-mark" class="w-3.5 h-3.5" />
@@ -1327,30 +1330,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     ~H"""
     <div
       id={"#{@ctx.id}-frame-#{@frame.scope || "self"}"}
-      class={["ap-flow-frame", @frame.target? && "ap-flow-frame-self"]}
+      class={["alternera-flow-frame", @frame.target? && "alternera-flow-frame-self"]}
     >
-      <header class="ap-flow-frame-head">
+      <header class="alternera-flow-frame-head">
         <%= if @frame.target? do %>
-          <span class="ap-flow-node-name">{@frame.pipeline.name}</span>
-          <span class="ap-pill ap-pill-blue">This pipeline</span>
+          <span class="alternera-flow-node-name">{@frame.pipeline.name}</span>
+          <span class="alternera-pill alternera-pill-blue">This pipeline</span>
         <% else %>
           <.link
             navigate={flow_path(@frame.pipeline.id, @ctx.link_exchange, @ctx.view)}
             data-workbench-open={workbench_key(@frame.pipeline.id, @ctx.link_exchange, @ctx.view)}
-            class="ap-flow-node-name hover:underline"
+            class="alternera-flow-node-name hover:underline"
             title="This pipeline's own flow"
           >
             {@frame.pipeline.name}
           </.link>
-          <span class="ap-pill ap-pill-gray" title={frame_class_title(@frame.class)}>
+          <span class="alternera-pill alternera-pill-gray" title={frame_class_title(@frame.class)}>
             {frame_class_label(@frame.class)}
           </span>
         <% end %>
-        <span :if={@frame.class != :call} class="ap-flow-node-id">P{@frame.pipeline.priority}</span>
+        <span :if={@frame.class != :call} class="alternera-flow-node-id">P{@frame.pipeline.priority}</span>
       </header>
-      <div class="ap-flow-seq">
+      <div class="alternera-flow-seq">
         <%= for {section, index} <- Enum.with_index(@frame.flow.sections) do %>
-          <div :if={index > 0} class="ap-flow-arrow" aria-hidden="true"></div>
+          <div :if={index > 0} class="alternera-flow-arrow" aria-hidden="true"></div>
           <.flow_section section={section} scope={@frame.scope} inner={@inner} ctx={@ctx} />
         <% end %>
       </div>
@@ -1374,10 +1377,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     ~H"""
     <section
       id={"#{@ctx.id}-section-#{if @scope, do: "#{@scope}-"}#{@section.key}"}
-      class={["ap-flow-section", @section.key == :on_error && "ap-flow-section-error"]}
+      class={["alternera-flow-section", @section.key == :on_error && "alternera-flow-section-error"]}
       aria-label={@section.label}
     >
-      <header class="ap-flow-section-label">
+      <header class="alternera-flow-section-label">
         {@section.label}
       </header>
       <.flow_seq
@@ -1403,19 +1406,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     assigns = assign(assigns, :slots?, slots?(assigns.ctx, assigns.list, assigns.pivot_list?))
 
     ~H"""
-    <div class="ap-flow-seq" data-flow-list={@slots? && @list}>
-      <div :if={@nodes == []} class="ap-flow-empty">No steps</div>
+    <div class="alternera-flow-seq" data-flow-list={@slots? && @list}>
+      <div :if={@nodes == []} class="alternera-flow-empty">No steps</div>
       <.drop_place :if={@slots?} list={@list} index={0} ctx={@ctx} />
       <%= for {node, index} <- Enum.with_index(@nodes) do %>
-        <div :if={index > 0} class="ap-flow-arrow" aria-hidden="true"></div>
+        <div :if={index > 0} class="alternera-flow-arrow" aria-hidden="true"></div>
         <%= if @slots? and index > 0 do %>
           <.drop_place list={@list} index={index} ctx={@ctx} />
-          <div class="ap-flow-arrow" aria-hidden="true"></div>
+          <div class="alternera-flow-arrow" aria-hidden="true"></div>
         <% end %>
         <%!-- The step being edited carries its live result under it
              (`node_result/1`), anchored to it, out of the layout. --%>
         <%= if Map.has_key?(@ctx.canvas, node.path) do %>
-          <div class="ap-flow-node-anchor">
+          <div class="alternera-flow-node-anchor">
             <.flow_node node={node} inner={@inner} ctx={@ctx} />
             <.node_result id={"#{@ctx.id}-result-#{node.path}"} rows={@ctx.canvas[node.path]} />
           </div>
@@ -1442,7 +1445,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     <button
       type="button"
       id={"#{@ctx.id}-slot-#{@list}-#{@index}"}
-      class="ap-flow-slot"
+      class="alternera-flow-slot"
       data-flow-slot
       data-list={@list}
       data-index={@index}
@@ -1493,9 +1496,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     <div
       id={"#{@ctx.id}-node-#{@node.path}"}
       class={[
-        "ap-flow-container ap-flow-call",
-        @node.note && "ap-flow-node-inactive",
-        idle?(@node, @ctx) && "ap-flow-node-idle"
+        "alternera-flow-container alternera-flow-call",
+        @node.note && "alternera-flow-node-inactive",
+        idle?(@node, @ctx) && "alternera-flow-node-idle"
       ]}
     >
       <div class="flex items-stretch border-b border-gray-200 dark:border-gray-700">
@@ -1504,11 +1507,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           type="button"
           data-flow-node={@node.path}
           data-flow-draggable={draggable?(@node, @ctx) && "true"}
-          class="ap-flow-container-head flex-1 border-b-0 pl-1"
+          class="alternera-flow-container-head flex-1 border-b-0 pl-1"
           title={@node.description || @node.summary}
         >
-          <span class="ap-flow-node-name">{@node.name}</span>
-          <span class="ap-flow-node-id">{@node.id}</span>
+          <span class="alternera-flow-node-name">{@node.name}</span>
+          <span class="alternera-flow-node-id">{@node.id}</span>
           <.outcome_pill outcome={outcome(@node, @ctx)} />
         </button>
       </div>
@@ -1540,9 +1543,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       data-flow-node={@node.path}
       data-flow-draggable={draggable?(@node, @ctx) && "true"}
       class={[
-        "ap-flow-node relative",
-        @node.note && "ap-flow-node-inactive",
-        idle?(@node, @ctx) && "ap-flow-node-idle"
+        "alternera-flow-node relative",
+        @node.note && "alternera-flow-node-inactive",
+        idle?(@node, @ctx) && "alternera-flow-node-idle"
       ]}
       data-diff={diff_mark(@node, @ctx)}
       title={@node.description || "Calls " <> @callee}
@@ -1560,9 +1563,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         class="self-start"
       />
       <.outcome_pill outcome={outcome(@node, @ctx)} call_us={call_us(@node, @ctx)} />
-      <span class="ap-flow-node-name">{@node.name}</span>
-      <span class="ap-flow-node-id">{@node.id}</span>
-      <span class="ap-flow-node-summary">
+      <span class="alternera-flow-node-name">{@node.name}</span>
+      <span class="alternera-flow-node-id">{@node.id}</span>
+      <span class="alternera-flow-node-summary">
         Calls
         <.link
           id={"#{@ctx.id}-callee-#{@node.path}"}
@@ -1574,7 +1577,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           {@callee}
         </.link>
       </span>
-      <span :if={@node.note} class="ap-pill ap-pill-gray mt-1 self-start">{@node.note}</span>
+      <span :if={@node.note} class="alternera-pill alternera-pill-gray mt-1 self-start">{@node.note}</span>
     </div>
     """
   end
@@ -1587,10 +1590,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       data-flow-node={@node.path}
       data-flow-draggable={draggable?(@node, @ctx) && "true"}
       class={[
-        "ap-flow-node",
-        @node.pivot? && "ap-flow-node-pivot",
-        @node.note && "ap-flow-node-inactive",
-        idle?(@node, @ctx) && "ap-flow-node-idle"
+        "alternera-flow-node",
+        @node.pivot? && "alternera-flow-node-pivot",
+        @node.note && "alternera-flow-node-inactive",
+        idle?(@node, @ctx) && "alternera-flow-node-idle"
       ]}
       data-diff={diff_mark(@node, @ctx)}
       title={@node.description || @node.summary}
@@ -1601,14 +1604,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         class="self-start"
       />
       <.outcome_pill outcome={outcome(@node, @ctx)} call_us={call_us(@node, @ctx)} />
-      <span class="ap-flow-node-name">{@node.name}</span>
-      <span class="ap-flow-node-id">{@node.id}</span>
-      <span :if={@node.summary} class="ap-flow-node-summary">{summary(@node, @ctx.called)}</span>
-      <span :if={@node.note} class="ap-pill ap-pill-gray mt-1 self-start">{@node.note}</span>
+      <span class="alternera-flow-node-name">{@node.name}</span>
+      <span class="alternera-flow-node-id">{@node.id}</span>
+      <span :if={@node.summary} class="alternera-flow-node-summary">{summary(@node, @ctx.called)}</span>
+      <span :if={@node.note} class="alternera-pill alternera-pill-gray mt-1 self-start">{@node.note}</span>
       <.test_facts path={@node.path} ctx={@ctx} />
     </button>
     <%= if @node.continue? and @inner != [] do %>
-      <div class="ap-flow-arrow" aria-hidden="true"></div>
+      <div class="alternera-flow-arrow" aria-hidden="true"></div>
       <.flow_frame frame={hd(@inner)} inner={tl(@inner)} ctx={@ctx} />
     <% end %>
     """
@@ -1627,10 +1630,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     <div
       id={"#{@ctx.id}-node-#{@node.path}"}
       class={[
-        "ap-flow-container",
-        @node.pivot? && "ap-flow-node-pivot",
-        @node.disabled? && "ap-flow-node-inactive",
-        idle?(@node, @ctx) && "ap-flow-node-idle"
+        "alternera-flow-container",
+        @node.pivot? && "alternera-flow-node-pivot",
+        @node.disabled? && "alternera-flow-node-inactive",
+        idle?(@node, @ctx) && "alternera-flow-node-idle"
       ]}
       data-diff={diff_mark(@node, @ctx)}
     >
@@ -1638,21 +1641,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         type="button"
         data-flow-node={@node.path}
         data-flow-draggable={draggable?(@node, @ctx) && "true"}
-        class="ap-flow-container-head"
+        class="alternera-flow-container-head"
         title={@node.description}
       >
-        <span class="ap-flow-node-name">{@node.name}</span>
-        <span class="ap-flow-node-id">{@node.id}</span>
-        <span :if={@node.summary} class="ap-flow-node-summary">· {@node.summary}</span>
+        <span class="alternera-flow-node-name">{@node.name}</span>
+        <span class="alternera-flow-node-id">{@node.id}</span>
+        <span :if={@node.summary} class="alternera-flow-node-summary">· {@node.summary}</span>
         <FlowHistoryPanel.diff_badge :if={diff_mark(@node, @ctx)} mark={diff_mark(@node, @ctx)} />
         <.outcome_pill outcome={outcome(@node, @ctx)} />
-        <span :if={@node.note} class="ap-pill ap-pill-gray">{@node.note}</span>
+        <span :if={@node.note} class="alternera-pill alternera-pill-gray">{@node.note}</span>
         <.test_facts path={@node.path} ctx={@ctx} />
       </button>
-      <div class="ap-flow-lanes">
+      <div class="alternera-flow-lanes">
         <div
           :for={lane <- @node.lanes}
-          class="ap-flow-lane"
+          class="alternera-flow-lane"
           data-flow-branch-of={@movable_branches? && lane[:branch] && @node.path}
           data-branch={@movable_branches? && lane[:branch]}
         >
@@ -1662,18 +1665,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
                  branch (`FlowCanvas`), or step it with the arrows. --%>
             <div class="flex max-w-[16rem] items-center gap-1">
               <span
-                class="ap-flow-branch-handle"
+                class="alternera-flow-branch-handle"
                 data-flow-branch-handle
                 title="Drag onto another branch to move this one there"
                 aria-hidden="true"
               >
                 <.icon name="hero-bars-2" class="h-3 w-3" />
               </span>
-              <span class="ap-flow-lane-label" title={lane.title}>{lane.label}</span>
+              <span class="alternera-flow-lane-label" title={lane.title}>{lane.label}</span>
               <button
                 type="button"
                 id={"#{@ctx.id}-branch-#{@node.path}-#{lane.branch}-earlier"}
-                class="ap-flow-branch-arrow"
+                class="alternera-flow-branch-arrow"
                 phx-click="flow_move_branch"
                 phx-value-path={@node.path}
                 phx-value-from={lane.branch}
@@ -1688,7 +1691,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               <button
                 type="button"
                 id={"#{@ctx.id}-branch-#{@node.path}-#{lane.branch}-later"}
-                class="ap-flow-branch-arrow"
+                class="alternera-flow-branch-arrow"
                 phx-click="flow_move_branch"
                 phx-value-path={@node.path}
                 phx-value-from={lane.branch}
@@ -1702,7 +1705,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               </button>
             </div>
           <% else %>
-            <div class="ap-flow-lane-label" title={lane.title}>{lane.label}</div>
+            <div class="alternera-flow-lane-label" title={lane.title}>{lane.label}</div>
           <% end %>
           <.flow_seq
             nodes={lane.nodes}
@@ -1731,7 +1734,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     <button
       type="button"
       id={"#{@ctx.id}-call-toggle-#{@node.path}"}
-      class={["ap-icon-btn p-0.5", @class]}
+      class={["alternera-icon-btn p-0.5", @class]}
       data-flow-call-toggle
       phx-click="toggle_call"
       phx-value-path={@node.path}
@@ -1756,8 +1759,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     assigns = assign(assigns, :facts, Map.get(assigns.ctx.test_facts, assigns.path, []))
 
     ~H"""
-    <span :if={@facts != []} id={"#{@ctx.id}-facts-#{@path}"} class="ap-flow-facts">
-      <span :for={fact <- @facts} class="ap-flow-fact" data-tone={fact.tone}>{fact.text}</span>
+    <span :if={@facts != []} id={"#{@ctx.id}-facts-#{@path}"} class="alternera-flow-facts">
+      <span :for={fact <- @facts} class="alternera-flow-fact" data-tone={fact.tone}>{fact.text}</span>
     </span>
     """
   end
@@ -1773,7 +1776,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       type="button"
       id={"#{@ctx.id}-node-#{@side}"}
       data-flow-node={@side}
-      class="ap-flow-terminal"
+      class="alternera-flow-terminal"
       title={
         if @side == "request",
           do: "What the client sent, on the preview exchange",
@@ -1790,7 +1793,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <span
         :if={@side == "request" and @ctx.private?}
         id={"#{@ctx.id}-call-params"}
-        class="ap-pill ap-pill-indigo"
+        class="alternera-pill alternera-pill-indigo"
       >
         {params_label(@ctx.call_params)}
       </span>
@@ -1812,7 +1815,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         id={"#{@ctx.id}-test-outcome"}
         data-outcome={@ctx.test_result.outcome}
         title={FlowTestFacts.held(@ctx.test_result)}
-        class={["ap-pill", TestsPanel.outcome_pill(@ctx.test_result.outcome)]}
+        class={["alternera-pill", TestsPanel.outcome_pill(@ctx.test_result.outcome)]}
       >
         {TestsPanel.outcome_label(@ctx.test_result.outcome)}
       </span>
@@ -1822,7 +1825,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             (@ctx.timings.user || @ctx.timings.client_ip || @ctx.timings.requested_at)
         }
         id={"#{@ctx.id}-request-facts"}
-        class="ap-flow-terminal-caption"
+        class="alternera-flow-terminal-caption"
       >
         <span
           :if={@ctx.timings.user || @ctx.timings.client_ip}
@@ -1847,7 +1850,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <span
         :if={(@side == "response" and @ctx.timings) && @ctx.timings.response_us}
         id={"#{@ctx.id}-response-times"}
-        class="ap-flow-terminal-caption"
+        class="alternera-flow-terminal-caption"
       >
         <span
           class="tabular-nums text-purple-700 dark:text-purple-400"
@@ -1875,7 +1878,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   defp terminal_details(assigns) do
     ~H"""
-    <aside id={"#{@id}-details"} class="ap-flow-details" aria-label="Exchange details">
+    <aside id={"#{@id}-details"} class="alternera-flow-details" aria-label="Exchange details">
       <div class="flex items-start gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-700">
         <div class="min-w-0 flex-1">
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">
@@ -1893,7 +1896,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           id={"#{@id}-details-close"}
           phx-click="close_node"
           phx-target={@target}
-          class="ap-icon-btn shrink-0"
+          class="alternera-icon-btn shrink-0"
           aria-label="Close the details"
         >
           <.icon name="hero-x-mark" class="w-4 h-4" />
@@ -1919,7 +1922,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               <%= case Map.get(preview, :dry) do %>
                 <% {:ok, _result} = dry -> %>
                   <section id={"#{@id}-pipeline-changes"}>
-                    <h3 class="ap-flow-details-heading">What the pipeline changed</h3>
+                    <h3 class="alternera-flow-details-heading">What the pipeline changed</h3>
                     <PreviewPanel.panel
                       exchange_id={preview.exchange_id}
                       preview={dry}
@@ -1933,7 +1936,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
                 <% _none -> %>
               <% end %>
             <% end %>
-            <h3 class="ap-flow-details-heading mt-4">
+            <h3 class="alternera-flow-details-heading mt-4">
               {if @flow.selected.side == :request, do: "The request", else: "The response"}
             </h3>
             <.live_component
@@ -1976,7 +1979,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
     ~H"""
     <section id={"#{@id}-inputs"}>
-      <h3 class="ap-flow-details-heading">Into the pipeline</h3>
+      <h3 class="alternera-flow-details-heading">Into the pipeline</h3>
       <p
         :if={not FlowInputs.any?(@inputs)}
         id={"#{@id}-inputs-none"}
@@ -2013,7 +2016,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
     ~H"""
     <section id={"#{@id}-outputs"} class="space-y-1">
-      <h3 class="ap-flow-details-heading">Out of the pipeline</h3>
+      <h3 class="alternera-flow-details-heading">Out of the pipeline</h3>
       <p :if={@written == []} class="text-xs text-gray-500 dark:text-gray-400">
         The dry run wrote no variable.
       </p>
@@ -2033,7 +2036,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   defp preview_exchange_line(assigns) do
     ~H"""
     <div class="flex flex-wrap items-center gap-2 text-xs text-gray-600 dark:text-gray-300">
-      <span class="ap-pill ap-pill-gray">{preview_kind_label(@preview.kind)}</span>
+      <span class="alternera-pill alternera-pill-gray">{preview_kind_label(@preview.kind)}</span>
       <span :if={exchange_label(@preview.exchange)} class="min-w-0 truncate font-mono">
         {exchange_label(@preview.exchange)}
       </span>
@@ -2071,7 +2074,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       )
 
     ~H"""
-    <aside id={"#{@id}-details"} class="ap-flow-details" aria-label="Step details">
+    <aside id={"#{@id}-details"} class="alternera-flow-details" aria-label="Step details">
       <div class="border-b border-gray-200 px-4 py-3 dark:border-gray-700">
         <div class="flex items-start gap-2">
           <div class="min-w-0 flex-1">
@@ -2084,16 +2087,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             id={"#{@id}-details-close"}
             phx-click="close_node"
             phx-target={@target}
-            class="ap-icon-btn shrink-0"
+            class="alternera-icon-btn shrink-0"
             aria-label="Close the step's details"
           >
             <.icon name="hero-x-mark" class="w-4 h-4" />
           </button>
         </div>
         <div class="mt-2 flex flex-wrap items-center gap-1.5">
-          <span class="ap-pill ap-pill-gray">{section_label(@node.section)}</span>
-          <span :if={@node.pivot?} class="ap-pill ap-pill-blue">Response source</span>
-          <span :if={@node.note} class="ap-pill ap-pill-gray">{@node.note}</span>
+          <span class="alternera-pill alternera-pill-gray">{section_label(@node.section)}</span>
+          <span :if={@node.pivot?} class="alternera-pill alternera-pill-blue">Response source</span>
+          <span :if={@node.note} class="alternera-pill alternera-pill-gray">{@node.note}</span>
           <%!-- Whether the step runs, as the editor's switch on a step:
                changed in edit mode, on this pipeline's steps; the step
                the response comes from always runs. --%>
@@ -2131,7 +2134,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             phx-value-step="-1"
             phx-target={@target}
             disabled={elem(@position, 0) == 0}
-            class="ap-btn ap-btn-secondary ap-btn-xs"
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
           >
             <.icon name="hero-arrow-left" class="w-3.5 h-3.5 mr-1" /> Move earlier
           </button>
@@ -2143,7 +2146,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             phx-value-step="1"
             phx-target={@target}
             disabled={elem(@position, 0) == elem(@position, 1) - 1}
-            class="ap-btn ap-btn-secondary ap-btn-xs"
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
           >
             Move later <.icon name="hero-arrow-right" class="w-3.5 h-3.5 ml-1" />
           </button>
@@ -2159,7 +2162,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
                 do: "Remove this step from the draft?",
                 else: "Remove this #{@node.name} and every step in it from the draft?"
             }
-            class="ap-btn ap-btn-danger-outline ap-btn-xs"
+            class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
           >
             <.icon name="hero-trash" class="w-3.5 h-3.5 mr-1" /> Remove
           </button>
@@ -2241,7 +2244,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           @node.lanes != [] and
             not (@node.kind in [:choice, :try, :cache] and FlowEditing.node_fields?(@flow, @node))
         }>
-          <h3 class="ap-flow-details-heading">
+          <h3 class="alternera-flow-details-heading">
             {if @node.kind == :choice, do: "Branches", else: "Lanes"}
           </h3>
           <ol class="space-y-1.5">
@@ -2264,7 +2267,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <%!-- Edit mode: the step's error policy and timeout are fields,
                `set_node` as the id and description. --%>
         <section :if={@node.kind == :step and FlowEditing.node_fields?(@flow, @node)}>
-          <h3 class="ap-flow-details-heading">Policy</h3>
+          <h3 class="alternera-flow-details-heading">Policy</h3>
           <form
             id={"#{@id}-node-policy-#{@flow.edit_gen}-#{@node.path}"}
             phx-change="flow_set_node"
@@ -2301,7 +2304,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           </form>
         </section>
         <section :if={@node.kind == :step and not FlowEditing.node_fields?(@flow, @node)}>
-          <h3 class="ap-flow-details-heading">Policy</h3>
+          <h3 class="alternera-flow-details-heading">Policy</h3>
           <.alternera_detail_list layout="rows" size="xs">
             <:item label="On error">
               {if @node.on_error == "continue",
@@ -2329,7 +2332,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <section :if={
           @node.note in ["not installed", "not licensed"] and (@rows != [] or @blocks != [])
         }>
-          <h3 class="ap-flow-details-heading">Settings</h3>
+          <h3 class="alternera-flow-details-heading">Settings</h3>
           <.alternera_detail_list :if={@rows != []} layout="rows" size="xs">
             <:item :for={{label, value} <- @rows} label={label} class="break-all font-mono">
               {value}
@@ -2520,22 +2523,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     ~H"""
     <div
       id={@id}
-      class="ap-flow-node-result"
+      class="alternera-flow-node-result"
       data-flow-result
       role="region"
       aria-label="What this step changed on the preview's exchange"
     >
-      <span class="ap-flow-node-result-head">
+      <span class="alternera-flow-node-result-head">
         <.icon name="hero-eye" class="h-3.5 w-3.5 flex-none text-gray-500 dark:text-gray-400" />
-        <span class="ap-flow-node-name">On this exchange</span>
+        <span class="alternera-flow-node-name">On this exchange</span>
       </span>
       <div :for={row <- @rows}>
-        <span class="ap-flow-node-result-label">{row.label}</span>
+        <span class="alternera-flow-node-result-label">{row.label}</span>
         <span
           :for={{kind, text} <- row.lines}
-          class={["ap-flow-node-result-line", "ap-flow-node-result-" <> Atom.to_string(kind)]}
+          class={[
+            "alternera-flow-node-result-line",
+            "alternera-flow-node-result-" <> Atom.to_string(kind)
+          ]}
         >{line_mark(kind)}{text}</span>
-        <span :if={row.more > 0} class="ap-flow-node-result-more">+{row.more} more in the details</span>
+        <span :if={row.more > 0} class="alternera-flow-node-result-more">+{row.more} more in the details</span>
       </div>
     </div>
     """
@@ -2566,7 +2572,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       ]}
     >
       <div class="flex items-center gap-2">
-        <h3 class="ap-flow-details-heading mb-0 flex-1">On this exchange</h3>
+        <h3 class="alternera-flow-details-heading mb-0 flex-1">On this exchange</h3>
         <span
           :if={@updating?}
           id={"#{@id}-live-updating"}
@@ -2625,7 +2631,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       :if={@call || @pipeline_us || @rows != []}
       id={"#{@id}-timing"}
     >
-      <h3 class="ap-flow-details-heading">Timing</h3>
+      <h3 class="alternera-flow-details-heading">Timing</h3>
       <.alternera_detail_list layout="rows" size="xs">
         <:item :if={@call} label="This step's calls">
           <.response_time
@@ -2778,7 +2784,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <%!-- The outcome's colour comes from a helper that returns a class. --%>
       <span
         :if={@outcome}
-        class={["ap-pill", PipelineExecutionComponents.outcome_class(@outcome.outcome)]}
+        class={["alternera-pill", PipelineExecutionComponents.outcome_class(@outcome.outcome)]}
       >
         {@outcome.label}
       </span>
@@ -2820,7 +2826,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   defp node_time(assigns) do
     ~H"""
-    <span class="ap-flow-node-id tabular-nums" title="Time on this exchange">{@us} µs</span>
+    <span class="alternera-flow-node-id tabular-nums" title="Time on this exchange">{@us} µs</span>
     """
   end
 
@@ -2912,7 +2918,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   attr :can_write?, :boolean, required: true
   attr :exchange_id, :string, default: nil
   attr :step_id, :string, default: nil
-  attr :class, :string, default: "ap-btn ap-btn-secondary ap-btn-sm"
+  attr :class, :string, default: "alternera-btn alternera-btn-secondary alternera-btn-sm"
 
   def edit_link(assigns) do
     ~H"""

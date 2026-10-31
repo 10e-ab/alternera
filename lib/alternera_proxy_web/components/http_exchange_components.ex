@@ -145,7 +145,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
           phx-click="replay_exchange"
           phx-value-request_id={@exchange.id}
           phx-target={@target}
-          class="ap-menu-item"
+          class="alternera-menu-item"
         >
           <.icon
             name="hero-arrow-path-rounded-square"
@@ -162,7 +162,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
           phx-click="create_mock"
           phx-value-request_id={@exchange.id}
           phx-target={@target}
-          class="ap-menu-item"
+          class="alternera-menu-item"
         >
           <.icon name="hero-beaker" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
           <span>Create Mock</span>
@@ -174,7 +174,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
           phx-click="create_assertion"
           phx-value-request_id={@exchange.id}
           phx-target={@target}
-          class="ap-menu-item"
+          class="alternera-menu-item"
         >
           <.icon
             name="hero-clipboard-document-check"
@@ -191,7 +191,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
           phx-click="create_pipeline_test"
           phx-value-request_id={@exchange.id}
           phx-target={@target}
-          class="ap-menu-item"
+          class="alternera-menu-item"
         >
           <.icon
             name="hero-check-badge"
@@ -206,7 +206,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
           phx-click="create_probe"
           phx-value-request_id={@exchange.id}
           phx-target={@target}
-          class="ap-menu-item"
+          class="alternera-menu-item"
         >
           <.icon name="hero-play" class="w-4 h-4 mr-2 text-orange-600 dark:text-orange-400" />
           <span>Create Probe</span>
@@ -220,7 +220,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
           phx-click="create_pipeline"
           phx-value-request_id={@exchange.id}
           phx-target={@target}
-          class="ap-menu-item"
+          class="alternera-menu-item"
         >
           <.icon name="hero-share" class="w-4 h-4 mr-2 text-purple-600 dark:text-purple-400" />
           <span>Create Pipeline</span>
@@ -236,7 +236,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
           phx-click="add_host_to_ignore"
           phx-value-url={display_url(@exchange.url)}
           phx-target={@target}
-          class="ap-menu-item"
+          class="alternera-menu-item"
           data-confirm={"Pass #{@passthrough_host} through? Its requests will be tunnelled without interception or recording. Other hosts of the same domain are not affected. The entry goes to Passthrough Hosts in the tenant settings."}
         >
           <.icon
@@ -254,7 +254,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
           phx-click="ignore_domain"
           phx-value-url={display_url(@exchange.url)}
           phx-target={@target}
-          class="ap-menu-item"
+          class="alternera-menu-item"
           data-confirm={"Pass #{@passthrough_domain} and every host below it through? Their requests will be tunnelled without interception or recording. Passthrough Hosts in the tenant settings gains #{@passthrough_domain} and *.#{@passthrough_domain}."}
         >
           <.icon
@@ -276,7 +276,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
           phx-click="stop_recording_host"
           phx-value-url={display_url(@exchange.url)}
           phx-target={@target}
-          class="ap-menu-item"
+          class="alternera-menu-item"
           data-confirm={"Pass #{@passthrough_host} through? Every Recorded Hosts entry that matches it is removed, a *.domain entry above it included, so its requests will be tunnelled without recording."}
         >
           <.icon name="hero-stop" class="w-4 h-4 mr-2 shrink-0 text-red-600 dark:text-red-400" />
@@ -291,7 +291,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
           phx-click="stop_recording_domain"
           phx-value-url={display_url(@exchange.url)}
           phx-target={@target}
-          class="ap-menu-item"
+          class="alternera-menu-item"
           data-confirm={"Pass #{@passthrough_domain} and every host below it through? Its Recorded Hosts entries are removed (#{@passthrough_domain}, *.#{@passthrough_domain} and hosts below it), so their requests will be tunnelled without recording."}
         >
           <.icon
@@ -315,7 +315,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
           phx-click="add_host_to_file_storage"
           phx-value-url={display_url(@exchange.url)}
           phx-target={@target}
-          class="ap-menu-item"
+          class="alternera-menu-item"
           data-confirm={"Store large payloads from #{@passthrough_host} in files? Bodies over the size limit from this host only will be saved to files instead of being truncated."}
         >
           <.icon
@@ -333,7 +333,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
           phx-click="add_domain_to_file_storage"
           phx-value-url={display_url(@exchange.url)}
           phx-target={@target}
-          class="ap-menu-item"
+          class="alternera-menu-item"
           data-confirm={"Store large payloads from #{@passthrough_domain} and every host below it in files? Bodies over the size limit will be saved to files instead of being truncated. The file-storage domains gain #{@passthrough_domain} and *.#{@passthrough_domain}."}
         >
           <.icon
@@ -359,7 +359,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
           phx-click="extract_cert_from_exchange"
           phx-value-exchange_id={@exchange.id}
           phx-target={@target}
-          class="ap-menu-item"
+          class="alternera-menu-item"
         >
           <.icon name="hero-shield-check" class="w-4 h-4 mr-2 text-green-600 dark:text-green-400" />
           <span>Extract cert from host</span>
@@ -538,7 +538,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
           <span
             :if={!exchange.status_code && is_nil(Map.get(exchange, :termination))}
             id={"status-pending-#{exchange.id}"}
-            class="ap-pill ap-pill-round ap-pill-yellow animate-pulse"
+            class="alternera-pill alternera-pill-round alternera-pill-yellow animate-pulse"
           >
             Pending
           </span>
@@ -546,7 +546,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
             :if={!exchange.status_code && !completed?(exchange)}
             id={"status-no-response-#{exchange.id}"}
             title={termination_label(Map.get(exchange, :termination))}
-            class="ap-pill ap-pill-round ap-pill-yellow"
+            class="alternera-pill alternera-pill-round alternera-pill-yellow"
           >
             No response
           </span>
@@ -1594,9 +1594,9 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
             <span class={[
               "px-2 py-0.5 rounded-full font-medium",
               @mode == :compiled &&
-                "ap-pill-green",
+                "alternera-pill-green",
               @mode == :interpreted &&
-                "ap-pill-blue"
+                "alternera-pill-blue"
             ]}>
               {@mode |> pipeline_mode_label() |> String.upcase()}
             </span>
@@ -1848,9 +1848,9 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
        * they styled nothing, and they HTML-escape to `[&amp;&gt;.indicator]:`,
        * costing three times their own length.
        *
-       * .ap-tbadge carries the border the outlined variants want; the filled
+       * .alternera-tbadge carries the border the outlined variants want; the filled
        * status colours turn it off, which is what border_size/2 did for them. */
-      .ap-tbadge {
+      .alternera-tbadge {
         display: inline-flex;
         justify-content: center;
         align-items: center;
@@ -1865,7 +1865,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
 
       /* Badge put its content in an inner `leading-5` div. The line box decides
        * the pill's height, so it has to stay 1.25rem and not the 1rem above. */
-      .ap-tbadge-text {
+      .alternera-tbadge-text {
         display: block;
         line-height: 1.25rem;
       }
@@ -1873,74 +1873,74 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
       /* A 2xx is the overwhelming, uninteresting majority, so it stays outlined
        * and lets the eye land on the codes that need attention. Was
        * Badge's ("outline", "natural"). */
-      .ap-tbadge-natural {
+      .alternera-tbadge-natural {
         background-color: transparent;
         color: #4b4b4b;
         border-color: #4b4b4b;
       }
-      [data-theme="dark"] .ap-tbadge-natural {
+      [data-theme="dark"] .alternera-tbadge-natural {
         color: #dddddd;
         border-color: #dddddd;
       }
 
       /* Badge's ("default", <colour>): filled, no border. */
-      .ap-tbadge-info,
-      .ap-tbadge-warning,
-      .ap-tbadge-danger,
-      .ap-tbadge-natural-filled {
+      .alternera-tbadge-info,
+      .alternera-tbadge-warning,
+      .alternera-tbadge-danger,
+      .alternera-tbadge-natural-filled {
         border-width: 0;
         color: #ffffff;
       }
-      [data-theme="dark"] .ap-tbadge-info,
-      [data-theme="dark"] .ap-tbadge-warning,
-      [data-theme="dark"] .ap-tbadge-danger,
-      [data-theme="dark"] .ap-tbadge-natural-filled {
+      [data-theme="dark"] .alternera-tbadge-info,
+      [data-theme="dark"] .alternera-tbadge-warning,
+      [data-theme="dark"] .alternera-tbadge-danger,
+      [data-theme="dark"] .alternera-tbadge-natural-filled {
         color: #000000;
       }
 
-      .ap-tbadge-natural-filled {
+      .alternera-tbadge-natural-filled {
         background-color: #4b4b4b;
       }
-      [data-theme="dark"] .ap-tbadge-natural-filled {
+      [data-theme="dark"] .alternera-tbadge-natural-filled {
         background-color: #dddddd;
       }
 
-      .ap-tbadge-info {
+      .alternera-tbadge-info {
         background-color: #0a76a6;
       }
-      [data-theme="dark"] .ap-tbadge-info {
+      [data-theme="dark"] .alternera-tbadge-info {
         background-color: #3eb7ed;
       }
 
-      .ap-tbadge-warning {
+      .alternera-tbadge-warning {
         background-color: #a16207;
       }
-      [data-theme="dark"] .ap-tbadge-warning {
+      [data-theme="dark"] .alternera-tbadge-warning {
         background-color: #fdc034;
       }
 
-      .ap-tbadge-danger {
+      .alternera-tbadge-danger {
         background-color: #de1135;
       }
-      [data-theme="dark"] .ap-tbadge-danger {
+      [data-theme="dark"] .alternera-tbadge-danger {
         background-color: #fc7f79;
       }
 
       /* An aborted exchange keeps its real status code but wears the "client
        * aborted" chip's pale amber. Was the chip's utilities passed through
        * Badge's unknown-variant escape hatch, with border="none". */
-      .ap-tbadge-aborted {
+      .alternera-tbadge-aborted {
         border-width: 0;
         background-color: var(--color-amber-100);
         color: var(--color-amber-800);
       }
-      [data-theme="dark"] .ap-tbadge-aborted {
+      [data-theme="dark"] .alternera-tbadge-aborted {
         background-color: var(--color-amber-900);
         color: var(--color-amber-200);
       }
     }</style>
-    <span role="status" class="ap-tbadge">
-      <span class="ap-tbadge-text">{@method}</span>
+    <span role="status" class="alternera-tbadge">
+      <span class="alternera-tbadge-text">{@method}</span>
     </span>
     """
   end
@@ -1952,8 +1952,8 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
 
   def protocol_badge(assigns) do
     ~H"""
-    <span role="status" class="ap-tbadge font-mono">
-      <span class="ap-tbadge-text">{format_protocol(@protocol)}</span>
+    <span role="status" class="alternera-tbadge font-mono">
+      <span class="alternera-tbadge-text">{format_protocol(@protocol)}</span>
     </span>
     """
   end
@@ -1986,8 +1986,8 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
       )
 
     ~H"""
-    <span role="status" class="ap-tbadge whitespace-nowrap" title={@label}>
-      <span class="ap-tbadge-text">
+    <span role="status" class="alternera-tbadge whitespace-nowrap" title={@label}>
+      <span class="alternera-tbadge-text">
         {if @reverse?, do: "IN", else: "OUT"}
         <span class="sr-only">{@label}</span>
       </span>
@@ -2030,24 +2030,24 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
 
   # No termination = the exchange completed.
   defp termination_chip_classes(nil),
-    do: "ap-pill-green"
+    do: "alternera-pill-green"
 
   defp termination_chip_classes(:client_aborted),
-    do: "ap-pill-amber"
+    do: "alternera-pill-amber"
 
   defp termination_chip_classes(:upstream_aborted),
-    do: "ap-pill-red"
+    do: "alternera-pill-red"
 
   # A refusal is the proxy working correctly — neutral, not alarming. A proxy
   # error is a fault worth chasing, so it shares the red of an upstream abort.
   defp termination_chip_classes(:proxy_refused),
-    do: "ap-pill-gray"
+    do: "alternera-pill-gray"
 
   defp termination_chip_classes(:proxy_error),
-    do: "ap-pill-red"
+    do: "alternera-pill-red"
 
   defp termination_chip_classes(_),
-    do: "ap-pill-gray"
+    do: "alternera-pill-gray"
 
   # nil termination = the exchange completed (also every pre-038 row).
   defp completed?(exchange) when is_map(exchange) do
@@ -2204,8 +2204,8 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
 
     ~H"""
     <span id={@id} title={@title} class="inline-flex">
-      <span role="status" class={["ap-tbadge", status_badge_class(@aborted?, @status_code)]}>
-        <span class="ap-tbadge-text">{format_status_code(@status_code)}</span>
+      <span role="status" class={["alternera-tbadge", status_badge_class(@aborted?, @status_code)]}>
+        <span class="alternera-tbadge-text">{format_status_code(@status_code)}</span>
       </span>
     </span>
     """
@@ -2243,21 +2243,21 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
   # that reads like the method column, leaving the eye to land on the codes that
   # need attention. Everything else is filled.
   #
-  # These name CSS classes rather than Badge variants: see .ap-tbadge in the
+  # These name CSS classes rather than Badge variants: see .alternera-tbadge in the
   # colocated <style> block at the top of method_badge/1 for why the markup no
   # longer goes through <.badge>.
-  defp status_badge_class(true, _code), do: "ap-tbadge-aborted"
-  defp status_badge_class(false, 0), do: "ap-tbadge-danger"
-  defp status_badge_class(false, code) when code in 200..299, do: "ap-tbadge-natural"
-  defp status_badge_class(false, code) when code in 300..399, do: "ap-tbadge-info"
-  defp status_badge_class(false, code) when code in 400..499, do: "ap-tbadge-warning"
+  defp status_badge_class(true, _code), do: "alternera-tbadge-aborted"
+  defp status_badge_class(false, 0), do: "alternera-tbadge-danger"
+  defp status_badge_class(false, code) when code in 200..299, do: "alternera-tbadge-natural"
+  defp status_badge_class(false, code) when code in 300..399, do: "alternera-tbadge-info"
+  defp status_badge_class(false, code) when code in 400..499, do: "alternera-tbadge-warning"
 
   defp status_badge_class(false, code) when is_integer(code) and code >= 500,
-    do: "ap-tbadge-danger"
+    do: "alternera-tbadge-danger"
 
   # No status recorded at all: a filled neutral badge, as Badge's
   # ("default", "natural") pair rendered it.
-  defp status_badge_class(false, _code), do: "ap-tbadge-natural-filled"
+  defp status_badge_class(false, _code), do: "alternera-tbadge-natural-filled"
 
   defp format_status_code(0), do: "Failed"
   defp format_status_code(code), do: to_string(code)
@@ -2934,17 +2934,17 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
           phx-target={@target}
           data-no-expand="true"
           class={[
-            "ap-pill ap-pill-round gap-1 transition-colors",
+            "alternera-pill alternera-pill-round gap-1 transition-colors",
             if(@compact,
               do: "px-1 py-0 text-[10px] leading-tight",
               else: "px-1.5 py-0.5"
             ),
             @pipeline_mode == :compiled &&
-              "ap-pill-green hover:bg-green-200 dark:hover:bg-green-900/50",
+              "alternera-pill-green hover:bg-green-200 dark:hover:bg-green-900/50",
             @pipeline_mode == :interpreted &&
-              "ap-pill-blue hover:bg-blue-200 dark:hover:bg-blue-900/50",
+              "alternera-pill-blue hover:bg-blue-200 dark:hover:bg-blue-900/50",
             @pipeline_mode == nil &&
-              "ap-pill-gray hover:bg-gray-200 dark:hover:bg-gray-700"
+              "alternera-pill-gray hover:bg-gray-200 dark:hover:bg-gray-700"
           ]}
           title={@title}
         >
@@ -3146,8 +3146,8 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
   defp segment_markup({:failure, label, detail}) do
     colours =
       if label == "upstream failure",
-        do: "ap-pill-red",
-        else: "ap-pill-amber"
+        do: "alternera-pill-red",
+        else: "alternera-pill-amber"
 
     [
       ~s(<span data-outcome-failure="),
@@ -3380,7 +3380,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
       id={@exchange_id && "upstream-#{@exchange_id}"}
       data-upstream="failed"
       title="The upstream failed: unreachable, timed out, reset or closed"
-      class="ap-pill ap-pill-round ap-pill-red px-1 text-[10px] leading-tight"
+      class="alternera-pill alternera-pill-round alternera-pill-red px-1 text-[10px] leading-tight"
     >
       Upstream failed
     </span>
@@ -3389,7 +3389,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
       id={@exchange_id && "upstream-#{@exchange_id}"}
       data-upstream="replaced"
       title="The upstream answered and a pipeline replaced its response"
-      class="ap-pill ap-pill-round ap-pill-indigo px-1 text-[10px] leading-tight"
+      class="alternera-pill alternera-pill-round alternera-pill-indigo px-1 text-[10px] leading-tight"
     >
       Replaced
     </span>
@@ -3398,7 +3398,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
       id={@exchange_id && "on-error-#{@exchange_id}"}
       data-on-error="answered"
       title="A pipeline's On error ran and answered the error"
-      class="ap-pill ap-pill-round ap-pill-amber px-1 text-[10px] leading-tight"
+      class="alternera-pill alternera-pill-round alternera-pill-amber px-1 text-[10px] leading-tight"
     >
       On error
     </span>
@@ -3407,7 +3407,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
       id={@exchange_id && "on-error-#{@exchange_id}"}
       data-on-error="ran"
       title="A pipeline's On error ran and did not answer: the error stood"
-      class="ap-pill ap-pill-round ap-pill-amber px-1 text-[10px] leading-tight"
+      class="alternera-pill alternera-pill-round alternera-pill-amber px-1 text-[10px] leading-tight"
     >
       On error ran
     </span>
@@ -3600,11 +3600,11 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
   defp test_result_badge_classes(type, result) do
     cond do
       mock_assertions_failed?(type, result) ->
-        "ap-pill-orange" <>
+        "alternera-pill-orange" <>
           "hover:bg-orange-200 dark:hover:bg-orange-800"
 
       result == :success ->
-        "ap-pill-green" <>
+        "alternera-pill-green" <>
           "hover:bg-green-200 dark:hover:bg-green-800"
 
       # Solid, not pale: a failure must stand apart from the pale success
@@ -3615,7 +3615,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
           "hover:bg-red-800 dark:hover:bg-red-300"
 
       true ->
-        "ap-pill-yellow" <>
+        "alternera-pill-yellow" <>
           "hover:bg-yellow-200 dark:hover:bg-yellow-800"
     end
   end
@@ -3637,15 +3637,15 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
   # colours: the span is no link. Without one, orange stays neutral.
   defp search_test_badge_classes(kind, true = _failed?) when kind in [:mock, :spy] do
     if mock_assertions_failed?(kind, :failure),
-      do: "ap-pill-orange",
+      do: "alternera-pill-orange",
       else: "bg-red-700 text-white dark:bg-red-400 dark:text-gray-950"
   end
 
   defp search_test_badge_classes(_kind, true = _failed?),
-    do: "ap-pill-orange"
+    do: "alternera-pill-orange"
 
   defp search_test_badge_classes(_kind, _failed?),
-    do: "ap-pill-green"
+    do: "alternera-pill-green"
 
   defp search_test_badge_icon(kind, true = _failed?) when kind in [:mock, :spy],
     do: test_result_badge_icon(kind, :failure)
@@ -3776,10 +3776,10 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
             <span class={[
               "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
               case @test_execution.execution_result do
-                :success -> "ap-pill-blue"
-                :failure -> "ap-pill-red"
-                :error -> "ap-pill-yellow"
-                _ -> "ap-pill-gray"
+                :success -> "alternera-pill-blue"
+                :failure -> "alternera-pill-red"
+                :error -> "alternera-pill-yellow"
+                _ -> "alternera-pill-gray"
               end
             ]}>
               <.icon

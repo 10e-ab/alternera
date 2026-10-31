@@ -31,13 +31,13 @@
             tenant would silently download the wrong tenant's tests. --%>
       <a
         href={~p"/export/tests?tenant_id=#{@tenant_id}"}
-        class="ap-btn ap-btn-secondary ap-btn-sm"
+        class="alternera-btn alternera-btn-secondary alternera-btn-sm"
       >
         <span class="hero-arrow-down-tray w-3.5 h-3.5 mr-1" /> Export
       </a>
       <.link
         navigate={~p"/import"}
-        class="ap-btn ap-btn-secondary ap-btn-sm"
+        class="alternera-btn alternera-btn-secondary alternera-btn-sm"
       >
         <span class="hero-arrow-up-tray w-3.5 h-3.5 mr-1" /> Import
       </.link>
@@ -118,7 +118,7 @@
         class="flex flex-wrap items-center gap-2"
       >
         <%= if @compiling do %>
-          <span class="ap-pill ap-pill-round ap-pill-yellow">
+          <span class="alternera-pill alternera-pill-round alternera-pill-yellow">
             <svg
               class="animate-pulse -ml-0.5 mr-1 h-2 w-2"
               fill="currentColor"
@@ -130,7 +130,7 @@
           </span>
         <% end %>
         <%= if @compilation_status && @compilation_status.status == "failed" do %>
-          <span class="ap-pill ap-pill-round ap-pill-red">
+          <span class="alternera-pill alternera-pill-round alternera-pill-red">
             <svg class="-ml-0.5 mr-1 h-2 w-2" fill="currentColor" viewBox="0 0 8 8">
               <circle cx="4" cy="4" r="3" />
             </svg>
@@ -142,7 +142,7 @@
         <%= if !@compiling && tests_need_recompile?(@compilation_status) do %>
           <span
             id="tests-recompile-needed"
-            class="ap-pill ap-pill-round ap-pill-orange"
+            class="alternera-pill alternera-pill-round alternera-pill-orange"
             title={
               "Compiled under matching semantics v#{@compilation_status.semantics_version || "?"}; " <>
                 "the proxy now runs v#{Matching.semantics_version()}. Interpreted until recompiled."
@@ -339,7 +339,7 @@
               value={@compile_form[:name].value}
               placeholder="Optional label, e.g. release-candidate"
               maxlength="100"
-              class="ap-input w-full text-sm"
+              class="alternera-input w-full text-sm"
             />
           </div>
 
@@ -511,7 +511,7 @@
                       </span>
                     <% end %>
                     <%= for {key, value} <- shown_labels do %>
-                      <span class="ap-pill ap-pill-indigo ml-1.5 inline-block shrink-0 max-w-[8rem] truncate">
+                      <span class="alternera-pill alternera-pill-indigo ml-1.5 inline-block shrink-0 max-w-[8rem] truncate">
                         {key}: {value}
                       </span>
                     <% end %>
@@ -564,7 +564,7 @@
         type="button"
         id="compile-options-cancel"
         phx-click="close_compile_modal"
-        class="ap-btn ap-btn-secondary"
+        class="alternera-btn alternera-btn-secondary"
       >
         Cancel
       </button>

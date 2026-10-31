@@ -93,7 +93,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineHistoryItem do
       id="workbench-pipeline-history-edit"
       pipeline_id={@state.pipeline_id}
       can_write?={@state.can_restore?}
-      class="ap-btn ap-btn-primary w-full sm:w-auto"
+      class="alternera-btn alternera-btn-primary w-full sm:w-auto"
     />
     """
   end

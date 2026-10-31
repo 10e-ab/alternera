@@ -27,7 +27,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.ConnectionsSubtabsCollapsedTest do
 
     view |> element("button[phx-value-subtab='outbound']") |> render_click()
     assert_patch(view)
-    assert has_element?(view, "button[phx-value-subtab='outbound'].ap-tab-active")
+    assert has_element?(view, "button[phx-value-subtab='outbound'].alternera-tab-active")
   end
 
   test "sub-tab buttons render with the filter panel expanded too", %{conn: conn} do

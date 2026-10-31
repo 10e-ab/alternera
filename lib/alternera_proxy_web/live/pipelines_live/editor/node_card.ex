@@ -245,7 +245,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
             :if={not @enabled?}
             id={"#{@dom}-disabled"}
             title="Disabled"
-            class="ap-pill ap-pill-gray inline-block min-w-[2rem] shrink-[3] truncate"
+            class="alternera-pill alternera-pill-gray inline-block min-w-[2rem] shrink-[3] truncate"
           >
             Disabled
           </span>
@@ -253,7 +253,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
             :if={@node.kind == :step and Map.get(@node, :on_error) == "continue"}
             id={"#{@dom}-continues"}
             title="Goes on after a failure: a failure of this step is recorded and the exchange goes on"
-            class="ap-pill ap-pill-amber inline-block min-w-[2rem] shrink-[3] truncate"
+            class="alternera-pill alternera-pill-amber inline-block min-w-[2rem] shrink-[3] truncate"
           >
             Goes on after a failure
           </span>
@@ -496,7 +496,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
                 "Send the request as the steps above leave it to the upstream, and run the steps below on its response"
             end
           }
-          class="ap-btn ap-btn-secondary ap-btn-xs"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
         >
           <%= cond do %>
             <% @running? -> %>
@@ -533,7 +533,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
               "This sends #{PreviewPanel.upstream_call(@upstream.forwarded)} to the upstream again. Continue?"
           }
           title="Send the request as the steps above leave it to the upstream, and run the steps below on its response"
-          class="ap-btn ap-btn-secondary ap-btn-xs"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
         >
           <%= if @running? do %>
             <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1 animate-spin" /> Calling…
@@ -621,7 +621,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
                 "Send this step's call for real, record it, and keep its output for later previews"
             end
           }
-          class="ap-btn ap-btn-secondary ap-btn-xs"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
         >
           <%= if @running? do %>
             <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1 animate-spin" /> Running…

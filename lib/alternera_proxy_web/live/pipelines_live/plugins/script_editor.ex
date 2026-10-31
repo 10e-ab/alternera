@@ -521,8 +521,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
       do: "Replace the script with one built from this step's input body?"
   end
 
-  @input_class "ap-input-sm w-full"
-  @select_class "ap-input-sm"
+  @input_class "alternera-input-sm w-full"
+  @select_class "alternera-input-sm"
 
   @impl true
   def render(assigns) do
@@ -608,7 +608,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
         </StepFields.section_toggle>
         <div id={"#{@prefix}-code-content"} class="mt-2 space-y-4 group-data-[collapsed]/code:hidden">
           <div id={"#{@prefix}-mode"} role="radiogroup" aria-label="Mode" class="space-y-1">
-            <div class="ap-segmented">
+            <div class="alternera-segmented">
               <button
                 :for={{mode, label} <- [{"full_body", "Full body"}, {"stream", "Stream"}]}
                 type="button"
@@ -619,7 +619,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
                 phx-value-mode={mode}
                 phx-target={@myself}
                 data-confirm={@mode != mode && mode_confirm(@source, @starter, mode)}
-                class="ap-segment px-3"
+                class="alternera-segment px-3"
               >
                 {label}
               </button>
@@ -649,7 +649,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
                 phx-target={@myself}
                 data-confirm={generate_confirm(@source, @starter)}
                 title="Build a script that returns that body unchanged, as a sample of what this step reads"
-                class="ap-btn ap-btn-outline ap-btn-xs"
+                class="alternera-btn alternera-btn-outline alternera-btn-xs"
               >
                 Generate from
               </button>
@@ -659,7 +659,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
                 phx-change="set_generate_source"
                 phx-target={@myself}
                 aria-label="The body to generate the script from"
-                class="ap-input-xs"
+                class="alternera-input-xs"
               >
                 <option value="step_input" selected={@generate_source == :step_input}>
                   step input
@@ -732,13 +732,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
               and hides the textarea, which stays the form's field: the hook
               writes every edit into it. Its data-* attributes reach the
               editor on each patch; data-fields carries JSON key paths only. --%>
-            <%!-- Resizable by its bottom edge (`ap-code-resize`); the height
+            <%!-- Resizable by its bottom edge (`alternera-code-resize`); the height
               dragged to stays, as the element is the browser's. --%>
             <div
               id={"#{@prefix}-source-cm"}
               phx-update="ignore"
               data-lua-editor
-              class="ap-code-resize"
+              class="alternera-code-resize"
             >
             </div>
             <textarea

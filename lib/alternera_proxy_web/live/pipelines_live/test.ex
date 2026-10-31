@@ -226,7 +226,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Test do
               id="test_protocol"
               name="test_protocol"
               value={@test_protocol}
-              class="ap-input w-full"
+              class="alternera-input w-full"
             >
               <option value="http" selected={@test_protocol == "http"}>HTTP</option>
               <option value="https" selected={@test_protocol == "https"}>HTTPS</option>
@@ -256,7 +256,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Test do
             id="test_host"
             name="test_host"
             value={@test_host}
-            class="ap-input w-full"
+            class="alternera-input w-full"
             placeholder="example.com or example.com:8080"
           />
         </div>
@@ -273,7 +273,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Test do
             id="test_path"
             name="test_path"
             value={@test_path}
-            class="ap-input w-full"
+            class="alternera-input w-full"
             placeholder="/api/endpoint"
           />
         </div>
@@ -290,7 +290,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Test do
             id="test_query_params"
             name="test_query_params"
             value={@test_query_params}
-            class="ap-input w-full"
+            class="alternera-input w-full"
             placeholder="key1=value1&key2=value2"
           />
         </div>
@@ -306,7 +306,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Test do
             id="test_headers"
             name="test_headers"
             rows="3"
-            class="ap-input w-full"
+            class="alternera-input w-full"
             placeholder="Host: example.com&#10;X-Custom-Header: value"
           >{@test_headers}</textarea>
         </div>
