@@ -381,6 +381,17 @@
           run={@flow_run}
           selected={@flow_selected}
           editing={FlowMode.editing?(assigns) and FlowMode.column(@flow_selected) != "none"}
+          collab={
+            EditingFeedback.collab(
+              @editing,
+              @editing_clients,
+              @editing_changes,
+              @editing_feedback,
+              @myself,
+              nil,
+              @dom_prefix <> "test-editing"
+            )
+          }
           user={@current_user}
           myself={@myself}
           dom_prefix={@dom_prefix}

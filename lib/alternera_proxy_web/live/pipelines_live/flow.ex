@@ -517,6 +517,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
     end
   end
 
+  # Who is in the draft, or what it changed: the canvas's chips and marks.
+  def handle_info({:editing_observed_presence, key}, socket) do
+    if key == FlowState.draft_key(socket.assigns.flow) do
+      {:noreply, update(socket, :flow, &FlowState.follow_presence/1)}
+    else
+      {:noreply, socket}
+    end
+  end
+
   def handle_info({:flow_follow_draft, key}, socket) do
     if key == FlowState.draft_key(socket.assigns.flow) do
       user = socket.assigns.current_user

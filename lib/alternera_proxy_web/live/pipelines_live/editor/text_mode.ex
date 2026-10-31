@@ -23,7 +23,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
       not read;
     * a change another member of the draft makes (`after_session_message/2`)
       replaces the text (`"pipeline_text:set"`), so the text never shows an
-      older draft than the session holds.
+      older draft than the session holds;
+    * where the others are and what an agent changed go on the text's lines
+      (`push_marks/1`, `EditingTextMarks`), as a card's chips and pills do.
 
   Branches, catches and conditions carry editing ids in the session's
   document (`Editing.Document`) that the text does not show; each one read
@@ -48,6 +50,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineText
   alias AlterneraProxy.Pipelines.Validation
+  alias AlterneraProxyWeb.EditingTextMarks
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime
   alias AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge
@@ -161,9 +164,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
 
         socket =
           socket
+          |> assign(:text_typed, text)
           |> SessionBridge.show_document(doc)
           |> then(&Editor.put_sections(&1, &1.assigns.sections))
           |> PreviewRuntime.refresh_preview()
+          |> push_marks()
 
         {:noreply, push_diagnostics(socket, PipelineText.diagnostics(text, check(socket, doc)))}
 
@@ -192,7 +197,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
      socket
      |> assign(:text_errors, nil)
      |> push_event("pipeline_text:set", %{id: dom_id(assigns), text: text(assigns)})
-     |> push_event("pipeline_text:schema", %{id: dom_id(assigns), schema: schema(assigns)})}
+     |> push_event("pipeline_text:schema", %{id: dom_id(assigns), schema: schema(assigns)})
+     |> assign(:text_marks, nil)
+     |> push_marks()}
   end
 
   def handle(event, params, socket) do
@@ -360,13 +367,29 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
   end
 
   @doc """
+  Where the others are and what an agent changed, on the text as the
+  browser holds it (`EditingTextMarks`). Nothing outside text mode.
+  """
+  @spec push_marks(Phoenix.LiveView.Socket.t()) :: Phoenix.LiveView.Socket.t()
+  def push_marks(%{assigns: %{text_mode: true} = assigns} = socket) do
+    EditingTextMarks.push(socket, Editor.collab(assigns),
+      id: dom_id(assigns),
+      events: "pipeline_text",
+      text: fn -> assigns[:text_typed] || text(assigns) end,
+      line: &PipelineText.place_line/2
+    )
+  end
+
+  def push_marks(socket), do: socket
+
+  @doc """
   After a message of the editing session, given the session's document
   before it (`before`): when another member's change, or the session's
   copy read again (a save, a draft another instance moved), changed what
   the text shows, the text is replaced. The session also sends this
   client its own changes back, and a save's copy differs from the one
   before in editing ids alone; neither changes the text, so it stays as
-  typed, with the user's layout and their place in it.
+  typed, with the user's layout and their place in it. The marks follow.
   """
   @spec after_session_message(Phoenix.LiveView.Socket.t(), term(), map() | nil) ::
           Phoenix.LiveView.Socket.t()
@@ -375,13 +398,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
     text = text(assigns)
 
     if document(assigns) == before or (before != nil and text == render(assigns, before)) do
-      socket
+      push_marks(socket)
     else
       socket
       |> assign(:text_errors, nil)
       |> push_event("pipeline_text:set", %{id: dom_id(assigns), text: text})
+      |> assign(:text_typed, nil)
+      |> push_marks()
     end
   end
+
+  def after_session_message(socket, message, _before)
+      when is_tuple(message) and elem(message, 0) in [:presence, :changes],
+      do: push_marks(socket)
 
   def after_session_message(socket, _message, _before), do: socket
 
@@ -413,6 +442,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
     >
       <form
         id={@dom_prefix <> "pipeline-editor-form"}
+        phx-hook="EditingFocus"
+        data-presence-id={@dom_prefix <> "editing-presence"}
         phx-target={@myself}
         phx-submit="save"
         class="hidden"

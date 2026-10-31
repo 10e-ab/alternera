@@ -23,6 +23,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
       what it is now) from a step's details; `flow_move_branch`
       (`path` of the choice, `from`, `to`: a branch's lane dragged onto
       another, or its arrows).
+    * `editing_mark_seen` (`keys`): the page's user has seen what an agent
+      changed (`FlowState.marks_seen/2`).
     * `run_preview`: the Refresh of the pipeline's preview on the Response
       end (`PreviewPanel.panel/1`'s), the dry run again.
     * `preview_inputs_change` (`inputs[…]`), `preview_inputs_reset`,
@@ -68,7 +70,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
 
-  @events ~w(flow_edit flow_close_stay flow_save flow_discard flow_dismiss_notice flow_noop flow_layout
+  @events ~w(editing_mark_seen flow_edit flow_close_stay flow_save flow_discard flow_dismiss_notice flow_noop flow_layout
              flow_set_meta flow_add_label flow_add_path_label flow_set_label flow_remove_label flow_add_at
              flow_add_filter flow_add flow_move flow_move_by flow_remove flow_move_branch
              flow_test_pick flow_test_edit flow_test_new flow_test_edit_close flow_test_edit_stay
@@ -117,6 +119,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   def handle("flow_dismiss_notice", _params, state, _user), do: FlowEditing.dismiss_notice(state)
   # Enter in one of the flow's forms: their fields send their own changes.
   def handle("flow_noop", _params, state, _user), do: state
+
+  # What an agent changed, seen on the canvas: joined by "|" from the mark's
+  # Seen, a list from the `FlowCanvas` hook (seen on an earlier visit).
+  def handle("editing_mark_seen", %{"keys" => keys}, state, _user) when is_binary(keys),
+    do: FlowState.marks_seen(state, String.split(keys, "|", trim: true))
+
+  def handle("editing_mark_seen", %{"keys" => keys}, state, _user) when is_list(keys),
+    do: FlowState.marks_seen(state, Enum.filter(keys, &is_binary/1))
 
   # The layout switch: Parallel (the editor's cards), Text (its text), or
   # back to the canvas from Horizontal or Vertical (`FlowParallel`).

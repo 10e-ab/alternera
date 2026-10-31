@@ -352,6 +352,25 @@ tab (`Workbench.PipelineEditorItem`, behind `WORKBENCH_ENABLED`) shares.
 A page that could not reach a session edits without one and saves through
 the action directly, as before.
 
+*Seeing another client on the layouts without cards.* The flow's canvas
+joins no session messages, so the session also tells its observers
+`{:editing_observed_presence, key}` on a `:presence` or a `:changes`, and
+`FlowState.follow_presence/1` reads who is in the draft and what it changed
+without drawing the draft again. `FlowState.collab/3` hands that to the
+canvas: the heading's chips (`EditingPresence.header`), a node's accent and
+`EditingPresence.node_badges/1` (a node is a button, so its pill is not), and
+the node picked opens the before and after with *Seen* in the details
+(`editing_mark_seen`, `FlowEvents`). The test's canvas reads the editor's
+`collab` with the session's places turned into its nodes
+(`FlowMode.on_canvas/2`). In the Text layouts `EditingTextMarks` finds the
+line of each place (`PipelineText.place_line/2`, `TestText.place_line/2`) in
+the text as the browser last sent it, and pushes `"<events>:marks"` when they
+change; the `YamlText` hook has CodeMirror tint the line and draw a flag, and
+a "changed" flag's click is its *Seen*. A mark's title names the place, never
+its values: Text keeps masked values masked. The canvas and Text report no
+position of this client, and neither raises the toasts or `editing:flash`,
+whose targets are cards.
+
 *Seeing another client's change.* `AlterneraProxyWeb.EditingFeedback`, in
 both editors: after another client's operations (`{:ops, rev, entries}`
 carries each entry's `client_id` and `client_kind`) the page pushes

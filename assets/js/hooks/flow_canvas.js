@@ -1,3 +1,5 @@
+import { loadSeenMarks, saveSeenMarks } from "./editing_focus";
+
 // FlowCanvas: the pipeline flow view's canvas (PipelinesLive.Flow), and the
 // test editor's (TestsLive.Editor.FlowMode), which keeps the address itself.
 //
@@ -153,7 +155,22 @@ function writeOrientation(value) {
 }
 
 export default {
+  // What an agent changed and this browser's user has seen, kept across
+  // visits as on the cards (EditingFocus): the pipeline's flow only, the
+  // test's canvas sits in a form whose EditingFocus does it.
+  mountSeenMarks() {
+    if (!this.el.dataset.flowView) return;
+    this.onMarkSeen = (event) => {
+      const button = event.target.closest && event.target.closest("[data-mark-seen]");
+      if (button) saveSeenMarks(button.dataset.markSeen.split("|"));
+    };
+    this.el.addEventListener("click", this.onMarkSeen);
+    const seenBefore = Array.from(loadSeenMarks());
+    if (seenBefore.length > 0) this.pushEventTo(this.el, "editing_mark_seen", { keys: seenBefore });
+  },
+
   mounted() {
+    this.mountSeenMarks();
     this.viewport = this.el.querySelector("[data-flow-viewport]");
     this.testEditing = this.el.dataset.testEditing || null;
     this.scale = 1;
@@ -261,6 +278,7 @@ export default {
   },
 
   destroyed() {
+    if (this.onMarkSeen) this.el.removeEventListener("click", this.onMarkSeen);
     this.keepView();
     if (this.refit) this.refit.disconnect();
     this.endMove(false);

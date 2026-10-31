@@ -26,6 +26,11 @@
 // data-read-only on the element (patched: only its children are ignored)
 // makes the editor read only.
 //
+// "<events>:marks" {id, marks} draws where the others in the draft are and
+// what an agent changed on their lines (AlterneraProxyWeb.EditingTextMarks);
+// a "changed" flag's click is its Seen: "editing_mark_seen" {keys}, kept in
+// this browser as the marks seen on the cards are.
+//
 // Suggestions (data-ai, Assistant.Completion): Alt+\ in the editor or the
 // Suggest button (the element's id + "-suggest") sends
 // "<events>_suggest" {before, after, request} for the cursor; the
@@ -34,6 +39,7 @@
 // cursor are as they were. The status (id + "-suggest-status") says what
 // is going on.
 
+import { colourOf, saveSeenMarks } from "./editing_focus";
 import { loadEditor } from "./lua_editor";
 
 const DEBOUNCE_MS = 400;
@@ -70,6 +76,12 @@ export default {
         this.editor.setDoc(text);
         this.editor.setDiagnosticsList([]);
       }
+    });
+
+    this.handleEvent(`${this.events}:marks`, ({ id, marks }) => {
+      if (id !== this.el.id) return;
+      this.marks = marks;
+      this.drawMarks();
     });
 
     this.requests = 0;
@@ -113,6 +125,7 @@ export default {
     });
 
     this.textarea.hidden = true;
+    this.drawMarks();
 
     this.themeObserver = new MutationObserver(() => this.editor.setDark(isDark()));
     this.themeObserver.observe(document.documentElement, {
@@ -123,6 +136,15 @@ export default {
 
   readOnly() {
     return this.el.dataset.readOnly === "true";
+  },
+
+  drawMarks() {
+    if (!this.editor || !this.marks) return;
+    const marks = this.marks.map((mark) => ({ ...mark, css: colourOf(mark.color) }));
+    this.editor.setTextMarks(marks, (keys) => {
+      saveSeenMarks(keys);
+      this.pushEventTo(this.el, "editing_mark_seen", { keys });
+    });
   },
 
   status(text) {

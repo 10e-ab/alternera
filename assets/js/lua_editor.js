@@ -665,6 +665,96 @@ const remoteCarets = StateField.define({
   provide: (field) => EditorView.decorations.from(field),
 });
 
+// The Text layouts' marks (AlterneraProxyWeb.EditingTextMarks): where the
+// others are and what an agent changed, a tinted line in the client's colour
+// (`css`) and a flag at its end, mapped through the document's changes as the
+// carets are. A "changed" flag is a button: a click is its Seen (`onSeen`).
+const setTextMarksEffect = StateEffect.define();
+
+class TextMarkWidget extends WidgetType {
+  constructor(mark, onSeen) {
+    super();
+    this.mark = mark;
+    this.onSeen = onSeen;
+  }
+
+  eq(other) {
+    return JSON.stringify(other.mark) === JSON.stringify(this.mark);
+  }
+
+  toDOM() {
+    const { kind, name, color, recent, keys, title } = this.mark;
+    const seen = kind === "changed";
+    const flag = document.createElement(seen ? "button" : "span");
+    flag.className = `cm-editing-flag ${color || "bg-gray-500"} text-white${recent ? " editing-mark-pulse" : ""}`;
+    flag.textContent = seen ? `${name} changed` : name;
+    flag.title = title || "";
+    flag.dataset.editingTextMark = kind;
+    if (seen) {
+      flag.type = "button";
+      flag.addEventListener("mousedown", (event) => {
+        event.preventDefault();
+        if (this.onSeen) this.onSeen(keys || []);
+      });
+    }
+    return flag;
+  }
+
+  ignoreEvent() {
+    return true;
+  }
+}
+
+function textMarkDecorations(marks, doc, onSeen) {
+  const ranges = [];
+  const tinted = new Set();
+  for (const mark of marks) {
+    if (!Number.isInteger(mark.line) || mark.line < 1 || mark.line > doc.lines) continue;
+    const line = doc.line(mark.line);
+    if (!tinted.has(mark.line)) {
+      tinted.add(mark.line);
+      ranges.push(
+        Decoration.line({
+          class: "cm-editing-line",
+          attributes: { style: `--editing-line-color: ${mark.css || "rgb(99 102 241)"}` },
+        }).range(line.from),
+      );
+    }
+    ranges.push(Decoration.widget({ widget: new TextMarkWidget(mark, onSeen), side: 2 }).range(line.to));
+  }
+  return Decoration.set(ranges, true);
+}
+
+const textMarks = StateField.define({
+  create: () => Decoration.none,
+  update(value, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setTextMarksEffect)) return effect.value;
+    }
+    return tr.docChanged ? value.map(tr.changes) : value;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
+const textMarkTheme = EditorView.baseTheme({
+  ".cm-editing-line": {
+    backgroundColor: "color-mix(in srgb, var(--editing-line-color) 12%, transparent)",
+    boxShadow: "inset 3px 0 0 var(--editing-line-color)",
+  },
+  ".cm-editing-flag": {
+    marginLeft: "0.75em",
+    padding: "0 6px",
+    borderRadius: "9999px",
+    fontFamily: "ui-sans-serif, system-ui, sans-serif",
+    fontSize: "10px",
+    lineHeight: "14px",
+    fontWeight: "600",
+    whiteSpace: "nowrap",
+    verticalAlign: "middle",
+  },
+  "button.cm-editing-flag": { cursor: "pointer", border: "0" },
+});
+
 // The caret is an inline box of no size: its bar and flag are positioned
 // out of the line, so a caret arriving or leaving never changes a line's
 // height (an inline-block as tall as the line pushed the lines under it
@@ -790,6 +880,8 @@ function create({
 
         remoteCarets,
         remoteCaretTheme,
+        textMarks,
+        textMarkTheme,
 
         EditorView.updateListener.of((update) => {
           if (!onCaret) return;
@@ -891,6 +983,12 @@ function create({
     // the ones drawn.
     setRemoteCarets(carets) {
       view.dispatch({ effects: setRemoteCaretsEffect.of(Array.isArray(carets) ? carets : []) });
+    },
+    // The Text layouts' marks (`textMarks`), replacing the ones drawn;
+    // `onSeen` gets a "changed" flag's keys when it is clicked.
+    setTextMarks(marks, onSeen) {
+      const list = Array.isArray(marks) ? marks : [];
+      view.dispatch({ effects: setTextMarksEffect.of(textMarkDecorations(list, view.state.doc, onSeen)) });
     },
     // One error marker on `line` (1-based) with `message`, or none.
     setError(line, message) {

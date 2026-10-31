@@ -91,6 +91,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   alias AlterneraProxy.Testing.TestFromExchange
   alias AlterneraProxy.Testing.TestMasking
   alias AlterneraProxy.Testing.TestMatcher
+  alias AlterneraProxy.Testing.TestText
   alias AlterneraProxy.Testing.Variable
   alias AlterneraProxy.Testing.VariableSubstitutor
   alias AlterneraProxyWeb.Components.ConditionEditor
@@ -100,6 +101,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   alias AlterneraProxyWeb.Components.ProxyUserCondition
   alias AlterneraProxyWeb.EditingFeedback
   alias AlterneraProxyWeb.EditingPostedFields
+  alias AlterneraProxyWeb.EditingTextMarks
   alias AlterneraProxyWeb.Live.Shared.TestExecutionView
   alias AlterneraProxyWeb.PipelinesLive.EditingPanels
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
@@ -1216,6 +1218,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
          |> on_session_message(message)
          |> follow_script_preview(before)
          |> follow_text(text)
+         |> push_text_marks()
          |> assign_flow()}
     end
   end
@@ -2888,12 +2891,38 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   defp follow_text(socket, before) do
     case shown_text(socket) do
       text when is_binary(text) and text != before ->
-        push_event(socket, "test_text:set", %{id: TextMode.dom_id(socket.assigns), text: text})
+        socket
+        |> push_event("test_text:set", %{id: TextMode.dom_id(socket.assigns), text: text})
+        |> assign(:text_typed, nil)
 
       _same ->
         socket
     end
   end
+
+  # Where the others are and what an agent changed, on the text as the
+  # browser holds it (`EditingTextMarks`). Nothing outside the Text layout.
+  defp push_text_marks(%{assigns: %{editor_layout: :text, editing: %{}} = assigns} = socket) do
+    collab =
+      EditingFeedback.collab(
+        assigns.editing,
+        assigns[:editing_clients],
+        assigns[:editing_changes],
+        assigns[:editing_feedback],
+        assigns.myself,
+        nil,
+        assigns.dom_prefix <> "test-editing"
+      )
+
+    EditingTextMarks.push(socket, collab,
+      id: TextMode.dom_id(assigns),
+      events: "test_text",
+      text: fn -> assigns[:text_typed] || shown_text(socket) end,
+      line: &TestText.place_line/2
+    )
+  end
+
+  defp push_text_marks(socket), do: socket
 
   defp push_text_diagnostics(socket, diagnostics),
     do:
@@ -2912,7 +2941,12 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
     {:noreply, socket} = editor_event(event, params, socket)
     # The response script's preview is live: an edit to the script, or to
     # the stored response or conditions it reads, runs it again.
-    socket = socket |> follow_script_preview(before) |> follow_text(text) |> assign_flow()
+    socket =
+      socket
+      |> follow_script_preview(before)
+      |> follow_text(text)
+      |> push_text_marks()
+      |> assign_flow()
 
     if event in @unsynced_events,
       do: {:noreply, socket},
@@ -3216,13 +3250,16 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
     {:noreply,
      socket
      |> push_event("test_text:set", %{id: id, text: shown_text(socket) || ""})
-     |> push_event("test_text:schema", %{id: id, schema: TextMode.schema()})}
+     |> push_event("test_text:schema", %{id: id, schema: TextMode.schema()})
+     |> assign(:text_marks, nil)}
   end
 
   # The text as typed: when it reads, the working copy (the event path then
   # sends it to the session); its errors, or the save check's, back to the
   # browser on their lines.
   defp editor_event("test_text_change", %{"text" => text}, socket) when is_binary(text) do
+    socket = assign(socket, :text_typed, text)
+
     case TextMode.read(text, wanted_doc(socket), socket.assigns.masking) do
       {:ok, doc} ->
         socket = show_document(socket, doc)

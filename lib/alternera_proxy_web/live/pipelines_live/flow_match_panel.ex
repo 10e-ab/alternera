@@ -21,6 +21,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
   alias AlterneraProxyWeb.Components.EnabledSwitch
   alias AlterneraProxyWeb.Components.HostPatternField
   alias AlterneraProxyWeb.Components.ProxyUserCondition
+  alias AlterneraProxyWeb.PipelinesLive.EditingPresence
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
@@ -30,6 +31,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
   attr :flow, :map, required: true
   attr :target, :any, default: nil
   attr :current_user, :any, required: true
+  attr :collab, :map, default: nil, doc: "what the canvas's marks read"
 
   def panel(assigns) do
     flow = assigns.flow
@@ -62,6 +64,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowMatchPanel do
 
     ~H"""
     <aside id={"#{@id}-details"} class="alternera-flow-details" aria-label="Match conditions">
+      <%!-- What an agent changed here: its pill on the canvas says so. --%>
+      <div :if={@collab} class="px-3 pb-2">
+        <EditingPresence.node_mark_panel id={"#{@id}-mark-panel"} node="match" collab={@collab} />
+      </div>
       <div class="flex items-start gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-700">
         <div class="min-w-0 flex-1">
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">Match</h2>

@@ -90,7 +90,7 @@ function settingParts(el, keys) {
 }
 
 // The colour a background class paints (a client's colour class), as CSS.
-function colourOf(colorClass) {
+export function colourOf(colorClass) {
   if (!colorClass) return "rgb(99 102 241)";
   const probe = document.createElement("span");
   probe.className = colorClass;
@@ -154,7 +154,7 @@ function sameText(a, b) {
 // a mark again.
 const SEEN_MARKS_KEY = "alternera-editing-seen-marks";
 
-function loadSeenMarks() {
+export function loadSeenMarks() {
   try {
     return new Set(JSON.parse(window.localStorage.getItem(SEEN_MARKS_KEY) || "[]"));
   } catch (_e) {
@@ -162,7 +162,7 @@ function loadSeenMarks() {
   }
 }
 
-function saveSeenMarks(keys) {
+export function saveSeenMarks(keys) {
   try {
     const seen = Array.from(loadSeenMarks());
     const all = Array.from(new Set(seen.concat(keys))).slice(-500);

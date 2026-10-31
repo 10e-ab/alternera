@@ -326,6 +326,8 @@ defmodule AlterneraProxy.Editing.Session do
   it does not keep an idle session running. The flow view
   (`PipelinesLive.FlowState`) observes the draft it draws. The message
   carries nothing of the draft: the observer reads the snapshot itself.
+  It is also told `{:editing_observed_presence, key}` when who is where or
+  what the draft changes moves, which draws no draft again.
   A cast, so it returns at once even while the session is busy.
   """
   @spec observe(pid(), pid()) :: :ok
@@ -1417,22 +1419,27 @@ defmodule AlterneraProxy.Editing.Session do
     end)
 
     if observed?(message), do: notify_observers(state)
+    if around_draft?(message), do: notify_observers(state, :editing_observed_presence)
   end
 
-  defp notify_observers(state),
-    do:
-      Enum.each(state.observers, fn {_ref, pid} -> send(pid, {:editing_observed, state.key}) end)
+  defp notify_observers(state, tag \\ :editing_observed),
+    do: Enum.each(state.observers, fn {_ref, pid} -> send(pid, {tag, state.key}) end)
 
   # What changes the draft an observer draws. A new broadcast that changes
   # it belongs here too, or the flow view (`PipelinesLive.FlowState`) keeps
   # drawing the draft as it was. Who has it open changes on a join and a
   # leave, which tell the observers themselves (`notify_observers/1`); the
   # rest of `:presence` (a focus, typing, another instance's clients) does
-  # not change what the flow draws.
+  # not change the draft, and goes as `around_draft?/1`.
   defp observed?({:ops, _rev, _ops}), do: true
   defp observed?({tag, _detail}) when tag in [:resync, :committed], do: true
   defp observed?(:discarded), do: true
   defp observed?(_other), do: false
+
+  # Who is where and what an agent changed: what the flow's chips and marks
+  # read (`FlowState.follow_presence/1`), no reason to draw the draft again.
+  defp around_draft?({tag, _detail}) when tag in [:presence, :changes], do: true
+  defp around_draft?(_other), do: false
 
   defp snapshot_of(state) do
     %{

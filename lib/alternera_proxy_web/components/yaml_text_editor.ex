@@ -9,7 +9,8 @@ defmodule AlterneraProxyWeb.Components.YamlTextEditor do
   textarea that stands in until the bundle has loaded, and the editor
   component it targets (`target`) answers the hook's events, named by
   `events` (`"<events>_change"`, `"<events>_open"`, `"<events>_suggest"`;
-  back `"<events>:set"`, `":diagnostics"`, `":schema"`, `":suggestion"`).
+  back `"<events>:set"`, `":diagnostics"`, `":schema"`, `":suggestion"`,
+  `":marks"`, the others' places, `EditingTextMarks`).
   Its ids are `id` and, under it, `-source` (the textarea), `-editor` (the
   editor's parent), `-suggest` and `-suggest-status` (Suggest, when `ai`).
   """

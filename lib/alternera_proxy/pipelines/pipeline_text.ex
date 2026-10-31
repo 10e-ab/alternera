@@ -366,6 +366,49 @@ defmodule AlterneraProxy.Pipelines.PipelineText do
       key_line(text, hd(String.split(path, "/"))) || 1
   end
 
+  @doc """
+  The line (1-based) of an editing session's place (`{node, field}`, as
+  `Editing.Session.focus/4` names it), or nil where the text does not show
+  it: a pipeline field's key, a step's field under the step (its settings
+  are its `configuration`), the step's `id` for the rest of it.
+  """
+  @spec place_line(String.t(), {String.t() | nil, String.t() | nil}) :: pos_integer() | nil
+  def place_line(_text, {nil, _field}), do: nil
+  def place_line(text, {"meta", nil}), do: key_line(text, "name")
+  def place_line(text, {"meta", field}), do: key_line(text, field)
+  def place_line(text, {"labels", _key}), do: key_line(text, "labels")
+  def place_line(text, {"match", _field}), do: key_line(text, "conditions")
+
+  def place_line(text, {node, field}) do
+    case id_line(text, node) do
+      nil -> key_line(text, node)
+      line -> field_line(text, line, field) || line
+    end
+  end
+
+  defp field_line(_text, _line, field) when field in [nil, "step_id"], do: nil
+
+  defp field_line(text, start, field) do
+    key = if field == "settings", do: "configuration", else: field
+    lines = String.split(text, "\n")
+    node_indent = indent(Enum.at(lines, start - 1))
+
+    lines
+    |> Enum.with_index(1)
+    |> Enum.drop(start)
+    |> Enum.reduce_while(nil, fn {line, number}, nil ->
+      cond do
+        String.trim(line) != "" and indent(line) <= node_indent -> {:halt, nil}
+        match?([^key, _rest], key_of(line)) -> {:halt, number}
+        true -> {:cont, nil}
+      end
+    end)
+  end
+
+  defp key_of(line) do
+    line |> String.trim_leading() |> String.trim_leading("- ") |> String.split(":", parts: 2)
+  end
+
   @doc "The line (1-based) of the top-level key `key`, or nil."
   @spec key_line(String.t(), String.t()) :: pos_integer() | nil
   defdelegate key_line(text, key), to: YamlText

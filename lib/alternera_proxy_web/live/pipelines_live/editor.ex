@@ -959,7 +959,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   # What the editor shows of the editing session's other clients: built
   # once per render, handed to every card and field that shows who is in
   # it.
-  defp collab(assigns) do
+  def collab(assigns) do
     EditingFeedback.collab(
       assigns[:editing],
       assigns[:editing_clients],

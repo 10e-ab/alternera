@@ -289,6 +289,15 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     end
   end
 
+  # Who is in the draft, or what it changed: the canvas's chips and marks.
+  def handle_info({:editing_observed_presence, key}, %{state: state}, ctx) do
+    cond do
+      key != FlowState.draft_key(state) -> :unhandled
+      ctx.shown? -> {:ok, FlowState.follow_presence(state), []}
+      true -> {:ok, state, []}
+    end
+  end
+
   def handle_info({:flow_follow_draft, key}, %{state: state}, ctx) do
     cond do
       key != FlowState.draft_key(state) -> :unhandled

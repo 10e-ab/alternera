@@ -229,6 +229,80 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingPresence do
   end
 
   @doc """
+  `node_chips/1` for a place that is itself a button (a node on a canvas),
+  which may hold no other: the same pill and chips, not clickable. Opening
+  the node opens what changed (`node_mark_panel/1`).
+  """
+  attr :id, :string, required: true
+  attr :node, :string, default: nil
+  attr :collab, :map, default: nil
+
+  def node_badges(assigns) do
+    marks = node_marks(assigns.collab, assigns.node)
+    marked = MapSet.new(marks, & &1.agent)
+
+    assigns =
+      assigns
+      |> assign(:marks, marks)
+      |> assign(:last, List.last(marks))
+      |> assign(
+        :clients,
+        Enum.reject(in_node(assigns.collab, assigns.node), &MapSet.member?(marked, &1.name))
+      )
+
+    ~H"""
+    <span
+      :if={@marks != [] or @clients != []}
+      id={@id}
+      data-editing-badges
+      class="mb-1 flex min-w-0 max-w-full items-center gap-1 self-start"
+    >
+      <span
+        :if={@marks != []}
+        data-editing-mark={@last.agent}
+        title={"#{@last.agent} changed this — open it to see what changed"}
+        class={[
+          "inline-flex h-5 min-w-0 shrink-[2] items-center gap-1 whitespace-nowrap rounded-full px-2 text-xs font-semibold leading-none text-white shadow-sm",
+          @last.color,
+          Enum.any?(@marks, & &1.recent) && "editing-mark-pulse"
+        ]}
+      >
+        <.robot />
+        <span class="min-w-0 max-w-[8rem] truncate">{@last.agent}</span>
+        <span class="shrink-0 font-normal">changed</span>
+      </span>
+      <.chips id={@id <> "-chips"} clients={@clients} node={@node} where="here" />
+    </span>
+    """
+  end
+
+  defp robot(assigns) do
+    ~H"""
+    <svg
+      width="12"
+      height="12"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      stroke-width="2"
+      aria-hidden="true"
+    >
+      <rect x="4" y="8" width="16" height="12" rx="3" /><path d="M12 4v4" /><circle
+        cx="12"
+        cy="3"
+        r="1"
+      />
+      <circle cx="9" cy="14" r="1.2" fill="currentColor" /><circle
+        cx="15"
+        cy="14"
+        r="1.2"
+        fill="currentColor"
+      />
+    </svg>
+    """
+  end
+
+  @doc """
   What an agent changed in a node (a step) and this page's user has not
   seen, opened from its heading's pill (`node_chips/1`): each change's
   before and after, and **Seen**. Rendered under the heading, where the
@@ -305,27 +379,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingPresence do
         @recent && "editing-mark-pulse"
       ]}
     >
-      <svg
-        width="12"
-        height="12"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        aria-hidden="true"
-      >
-        <rect x="4" y="8" width="16" height="12" rx="3" /><path d="M12 4v4" /><circle
-          cx="12"
-          cy="3"
-          r="1"
-        />
-        <circle cx="9" cy="14" r="1.2" fill="currentColor" /><circle
-          cx="15"
-          cy="14"
-          r="1.2"
-          fill="currentColor"
-        />
-      </svg>
+      <.robot />
       <%!-- In a crowded heading the pill gives way (`min-w-0 shrink-[2]`):
            the name ellipsizes first, the robot and "changed" stay. --%>
       <span :if={not @compact} class="min-w-0 max-w-[8rem] truncate">{@agent}</span>
