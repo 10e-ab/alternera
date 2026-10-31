@@ -55,6 +55,29 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
       do: String.replace(AlterneraProxyWeb.UserDocsPluginPagesTest.page(), "Plugins", "Basics")
   end
 
+  defmodule SelfGated do
+    use AlterneraProxy.Plugin, id: "self_gated_doc", name: "Self", description: "Self."
+    def init(settings), do: {:ok, settings}
+    def editor, do: __MODULE__
+    def describe(_settings), do: "self"
+
+    def user_doc do
+      String.replace(
+        AlterneraProxyWeb.UserDocsPluginPagesTest.page(),
+        "verified:",
+        "licensed: auth_profiles\nverified:"
+      )
+    end
+  end
+
+  defmodule Mentions do
+    use AlterneraProxy.Plugin, id: "mentions_doc", name: "Mentions", description: "Mentions."
+    def init(settings), do: {:ok, settings}
+    def editor, do: __MODULE__
+    def describe(_settings), do: "mentions"
+    def user_doc, do: AlterneraProxyWeb.UserDocsPluginPagesTest.page() <> "\nlicensed: text\n"
+  end
+
   defmodule Silent do
     use AlterneraProxy.Plugin, id: "silent_doc", name: "Silent", description: "Silent."
     def init(settings), do: {:ok, settings}
@@ -74,6 +97,16 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
 
   test "a plugin with a feature gates its page" do
     assert PluginPages.page(Gated).licensed == :auth_profiles
+  end
+
+  test "a page that names its own gate is refused" do
+    assert_raise ArgumentError, ~r/cannot name `licensed`/, fn ->
+      PluginPages.page(SelfGated)
+    end
+  end
+
+  test "a word licensed in the page's text is not a gate" do
+    assert PluginPages.page(Mentions).licensed == nil
   end
 
   test "a page outside the Plugins section is refused" do
