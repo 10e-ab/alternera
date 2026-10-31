@@ -160,6 +160,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.LiveListChangesTest do
   test "Bo deletes a pipeline Anna sees: the row goes and a toast says so, no flash", ctx do
     pipeline = create_pipeline(ctx, "doomed")
     {:ok, view, _html} = live(ctx.conn, @table)
+    # The list is read on the socket after the first render; the row has to
+    # be on Anna's page before Bo deletes it.
+    render(view)
 
     Ash.destroy!(pipeline, actor: ctx.bo)
 

@@ -370,7 +370,11 @@ const Workbench = {
       ]),
     );
     this.drawnEls = now;
-    this.scrolls = S.forgetClosed(this.scrolls, openKeys(this.el));
+    // Minimised, no tab is drawn but all are open: they are told apart from
+    // closed ones when the panel is back.
+    if (!this.el.querySelector("#workbench-pill")) {
+      this.scrolls = S.forgetClosed(this.scrolls, openKeys(this.el));
+    }
 
     const anew = [...now]
       .filter(([key, { item, container }]) => {
