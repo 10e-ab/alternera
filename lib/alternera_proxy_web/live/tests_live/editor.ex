@@ -2011,7 +2011,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
     |> assign(:editing_diverged, snapshot.diverged)
     |> assign(:editing_confirm, nil)
     |> assign(:editing_discard_confirm, false)
-    |> put_dirty(snapshot.dirty)
+    |> put_dirty(snapshot.dirty and Map.get(snapshot, :changes, []) != [])
     |> assign(:editing_clients, snapshot.clients)
     |> assign(:editing_activity, Map.get(snapshot, :activity, []))
     |> assign_changes(Map.get(snapshot, :changes, []))
@@ -2303,7 +2303,13 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   defp on_session_message(socket, {:activity, entries}),
     do: update(socket, :editing_activity, &Enum.take(&1 ++ entries, -@activity_kept))
 
-  defp on_session_message(socket, {:changes, items}), do: assign_changes(socket, items)
+  # Undone back to what is stored, the draft has nothing to save. The
+  # session's latest word decides, as in the pipeline editor (`SessionBridge`).
+  defp on_session_message(socket, {:changes, items}) do
+    socket
+    |> assign_changes(items)
+    |> put_dirty(items != [])
+  end
 
   defp on_session_message(socket, {:errors, errors}), do: assign(socket, :session_errors, errors)
 

@@ -32,6 +32,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
   alias AlterneraProxyWeb.Live.Shared.TestExecutionView
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel
+  alias AlterneraProxyWeb.PipelinesLive.LastMatch
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.TestsLive.Editor.FlowMode
 
@@ -450,20 +451,6 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
   defp trigger(%{execution_type: :probe, triggered_by: by}), do: by || :manual
   defp trigger(_execution), do: "Traffic"
 
-  @doc "When something happened, in the user's time zone."
-  def at(at, user) do
-    timezone = (user && Map.get(user, :timezone)) || "Etc/UTC"
-
-    case DateTime.shift_zone(at, timezone) do
-      {:ok, local} ->
-        Calendar.strftime(local, "%Y-%m-%d %H:%M:%S")
-
-      {:error, reason} ->
-        Logger.warning(
-          "Test editor: timezone #{inspect(timezone)} not usable: #{inspect(reason)}"
-        )
-
-        Calendar.strftime(at, "%Y-%m-%d %H:%M:%S UTC")
-    end
-  end
+  @doc "When something happened, in the user's time zone, which it names."
+  def at(at, user), do: LastMatch.absolute_time(at, user)
 end
