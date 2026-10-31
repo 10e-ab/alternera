@@ -267,6 +267,27 @@ defmodule AlterneraProxyWeb.TestsLive.EditorFlowTest do
     refute has_element?(view, "#test-editor-save")
   end
 
+  test "a change put back as it was saved has nothing to save or discard", ctx do
+    test = mock(ctx)
+    view = open(ctx, test, "parallel")
+
+    name = fn value ->
+      view
+      |> form("#test-editor-form", %{"test" => %{"name" => value}})
+      |> render_change(%{"_target" => ["test", "name"]})
+
+      render(view)
+    end
+
+    name.("Changed")
+    refute has_element?(view, "#test-editor-save[disabled]")
+    assert has_element?(view, "#test-editing-discard")
+
+    name.(test.name)
+    assert has_element?(view, "#test-editor-save[disabled]")
+    refute has_element?(view, "#test-editing-discard")
+  end
+
   test "Executions and History only show, so their footer has no Save" do
     assert FlowMode.viewing?(%{editor_tab: :executions})
     assert FlowMode.viewing?(%{editor_tab: :history})
