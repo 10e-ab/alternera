@@ -566,6 +566,11 @@
   .alternera-test-flow-edit > fieldset {
     @apply max-h-[70vh] flex-none overflow-y-auto sm:w-[var(--flow-details-width,30rem)];
   }
+  /* On the child: the fieldset's own p-0 utility wins. The last field scrolls
+     clear of the frame's floating Close and Save. */
+  .alternera-test-flow-edit > fieldset > div {
+    @apply pb-20;
+  }
   /* A node with nothing to edit keeps its panel inside the canvas. */
   .alternera-test-flow-edit[data-column="none"] > fieldset {
     display: none;
