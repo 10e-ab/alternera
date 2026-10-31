@@ -4748,7 +4748,8 @@ executions show them on the Call step the same way.
 - Drag the canvas to move it. Hold **Ctrl** (**Cmd** on a Mac) and use
   the wheel, or pinch on a trackpad, to zoom where the pointer is.
 - **+** and **−** zoom, the percentage between them goes back to 100%,
-  and **Fit** scales the whole flow into view.
+  and **Fit** scales the whole flow into view. A view you moved or zoomed
+  stays as you left it when you change tabs, until you reload the page.
 - **Fullscreen** fills the screen with the flow; **Esc** leaves.
 - With the canvas focused, the keys **+**, **-**, **0** (100%), **F**
   (fit) and the arrow keys do the same.

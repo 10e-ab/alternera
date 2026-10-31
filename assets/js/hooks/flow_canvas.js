@@ -33,6 +33,11 @@
 //     Workbench the hook writes data-pipeline-tab to the address
 //     (syncTab), in every layout: this hook sits on the flow's root.
 //
+// The Workbench draws only the tab shown, so changing tabs unmounts the
+// hook: a view the user moved is kept in `views`, by pipeline and
+// orientation, until the page goes away, and comes back at mounted(). A
+// view left as fitted, or Fit pressed, keeps nothing: the next mount fits.
+//
 // A patch from the server (a save of the pipeline redraws it, a click
 // opens the drawer) re-renders data-orientation and the world's style, so
 // updated() puts the view back as it was. A click on a [data-flow-node]
@@ -91,6 +96,8 @@ const FIT_MARGIN = 0.9;
 const STEP = 1.2;
 const DRAG_THRESHOLD = 4;
 
+const views = new Map();
+
 function readOrientation() {
   try {
     return localStorage.getItem(STORAGE_KEY) === "vertical" ? "vertical" : "horizontal";
@@ -120,6 +127,7 @@ export default {
     this.scale = 1;
     this.x = 0;
     this.y = 0;
+    this.moved = false;
     this.orientation = urlOrientation(this.el.dataset.urlOrientation) || readOrientation();
     this.selected = null;
     this.resultSize = readResultSize();
@@ -171,7 +179,7 @@ export default {
     this.layout = this.el.dataset.layout;
     this.applyOrientation();
     this.applyResultSize();
-    this.fit();
+    if (!this.restoreView()) this.fit();
 
     // data-flow-refit: the canvas opens inside something still taking its
     // size (the test editor's modal), so it follows the viewport's size
@@ -198,13 +206,17 @@ export default {
     }
     this.markSelected();
     this.applyResultSize();
-    // Back from Parallel: the canvas was hidden, so it is fitted now.
+    // Back from Parallel: the canvas was hidden, so it is fitted now, unless
+    // the user had moved it.
     const layout = this.el.dataset.layout;
-    if (editorLayout(this.layout) && !editorLayout(layout)) requestAnimationFrame(() => this.fit());
+    if (editorLayout(this.layout) && !editorLayout(layout) && !this.moved) {
+      requestAnimationFrame(() => this.fit());
+    }
     this.layout = layout;
   },
 
   destroyed() {
+    this.keepView();
     if (this.refit) this.refit.disconnect();
     this.endMove(false);
     window.removeEventListener("pointerup", this.onResultResized);
@@ -227,6 +239,29 @@ export default {
 
   world() {
     return this.el.querySelector("[data-flow-world]");
+  },
+
+  // Null for a flow with nothing to go by (a new pipeline) and for the test
+  // editor's canvas, which follows its modal's size (data-flow-refit).
+  viewKey() {
+    const pipeline = this.el.dataset.flowView;
+    if (!pipeline || "flowRefit" in this.el.dataset) return null;
+    return `${pipeline}:${this.orientation}`;
+  },
+
+  keepView() {
+    const key = this.viewKey();
+    if (!key) return;
+    if (this.moved) views.set(key, { x: this.x, y: this.y, scale: this.scale });
+    else views.delete(key);
+  },
+
+  restoreView() {
+    const view = views.get(this.viewKey());
+    if (!view) return false;
+    Object.assign(this, view, { moved: true });
+    this.apply();
+    return true;
   },
 
   apply() {
@@ -302,6 +337,7 @@ export default {
     this.x = cx - (cx - this.x) * ratio;
     this.y = cy - (cy - this.y) * ratio;
     this.scale = scale;
+    this.moved = true;
     this.apply();
   },
 
@@ -320,6 +356,7 @@ export default {
       room > 1 ? Math.min(FIT_MAX_SCALE, Math.max(1, room * FIT_MARGIN)) : Math.max(MIN_SCALE, room);
     this.x = Math.max(0, (rect.width - width * this.scale) / 2);
     this.y = Math.max(0, (rect.height - height * this.scale) / 2);
+    this.moved = false;
     this.apply();
   },
 
@@ -327,6 +364,7 @@ export default {
     this.scale = 1;
     this.x = 0;
     this.y = 0;
+    this.moved = true;
     this.apply();
   },
 
@@ -450,6 +488,7 @@ export default {
     this.viewport.setAttribute("data-dragging", "");
     this.x = this.drag.ox + dx;
     this.y = this.drag.oy + dy;
+    this.moved = true;
     this.apply();
   },
 
@@ -580,18 +619,22 @@ export default {
         break;
       case "ArrowLeft":
         this.x += pan;
+        this.moved = true;
         this.apply();
         break;
       case "ArrowRight":
         this.x -= pan;
+        this.moved = true;
         this.apply();
         break;
       case "ArrowUp":
         this.y += pan;
+        this.moved = true;
         this.apply();
         break;
       case "ArrowDown":
         this.y -= pan;
+        this.moved = true;
         this.apply();
         break;
       default:

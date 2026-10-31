@@ -203,6 +203,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       data-orientation="horizontal"
       data-layout={if(@test_layout == :canvas, do: @state.layout, else: @test_layout)}
       data-private={FlowState.private?(@state) && "true"}
+      data-flow-view={@state.pipeline.id}
       data-sync-url={FlowParallel.available?(@state) && @test_layout == :canvas && @sync_url}
       data-url-orientation={@url_orientation}
       data-pipeline-tab={@state.details_tab != :configuration && @state.details_tab}
