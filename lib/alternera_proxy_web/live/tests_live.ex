@@ -3236,7 +3236,7 @@ defmodule AlterneraProxyWeb.TestsLive do
           id={"version-select-#{@type_str}"}
           aria-label={"Select #{@type_str} version"}
           disabled={@compiling}
-          class="ap-input block w-48 text-sm"
+          class="alternera-input block w-48 text-sm"
         >
           <option value="" selected={@selected_version == nil}>None (Interpreted)</option>
           <%= for version <- @available_versions do %>
@@ -3275,7 +3275,7 @@ defmodule AlterneraProxyWeb.TestsLive do
             phx-click="download_source"
             phx-value-version={@selected_version}
             phx-value-type={@type_str}
-            class="ap-btn ap-btn-secondary"
+            class="alternera-btn alternera-btn-secondary"
             title={"Download source code for #{@type_str} Version #{@selected_version}"}
           >
             <.icon name="hero-arrow-down-tray" class="h-4 w-4 mr-1" /> Source
@@ -3291,7 +3291,7 @@ defmodule AlterneraProxyWeb.TestsLive do
             phx-value-version={@selected_version}
             phx-value-type={@type_str}
             data-confirm={"Are you sure you want to delete #{@type_str} Version #{@selected_version}? This cannot be undone."}
-            class="ap-btn ap-btn-danger-outline px-2"
+            class="alternera-btn alternera-btn-danger-outline px-2"
             title={"Delete #{@type_str} Version #{@selected_version}"}
           >
             <.icon name="hero-trash" class="h-4 w-4" />
@@ -3303,7 +3303,7 @@ defmodule AlterneraProxyWeb.TestsLive do
       <%= cond do %>
         <% @selected_version && @selected_version == @active_version -> %>
           <span
-            class="ap-pill ap-pill-round ap-pill-green"
+            class="alternera-pill alternera-pill-round alternera-pill-green"
             title={"This #{@type_str} version is currently active"}
           >
             <.icon name="hero-check-circle" class="h-3 w-3 mr-1" /> Active

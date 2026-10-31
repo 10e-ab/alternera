@@ -35,7 +35,7 @@ defmodule AlterneraProxyWeb.ReverseSitesTabTest do
   defp create_site(tenant, attrs) do
     defaults = %{
       name: "Site #{System.unique_integer([:positive])}",
-      hostnames: ["site-#{System.unique_integer([:positive])}.ap-test.example"],
+      hostnames: ["site-#{System.unique_integer([:positive])}.alternera-test.example"],
       upstream_scheme: :http,
       upstream_host: "origin.example",
       upstream_port: 8080
@@ -62,7 +62,7 @@ defmodule AlterneraProxyWeb.ReverseSitesTabTest do
       Map.merge(
         %{
           "name" => "Created Site",
-          "hostnames" => "created.ap-test.example",
+          "hostnames" => "created.alternera-test.example",
           "upstream_scheme" => "http",
           "upstream_host" => "upstream.internal",
           "upstream_port" => "8080",
@@ -88,7 +88,7 @@ defmodule AlterneraProxyWeb.ReverseSitesTabTest do
       site =
         create_site(tenant, %{
           name: "Docs Site",
-          hostnames: ["docs.ap-test.example"],
+          hostnames: ["docs.alternera-test.example"],
           upstream_scheme: :https,
           upstream_port: 8443
         })
@@ -99,7 +99,7 @@ defmodule AlterneraProxyWeb.ReverseSitesTabTest do
       html = render(view)
 
       assert html =~ "Docs Site"
-      assert html =~ "docs.ap-test.example"
+      assert html =~ "docs.alternera-test.example"
       assert html =~ "https://origin.example:8443"
       assert has_element?(view, "#toggle-site-#{site.id}")
 
@@ -178,12 +178,12 @@ defmodule AlterneraProxyWeb.ReverseSitesTabTest do
       html =
         submit_site_form(view, %{
           "name" => "Created Site",
-          "hostnames" => "created.ap-test.example",
+          "hostnames" => "created.alternera-test.example",
           "host_header_policy" => "rewrite"
         })
 
       assert html =~ "Created Site"
-      assert html =~ "created.ap-test.example"
+      assert html =~ "created.alternera-test.example"
 
       # Modal closed after a successful create.
       refute has_element?(view, "form#reverse-site-form")
@@ -196,7 +196,7 @@ defmodule AlterneraProxyWeb.ReverseSitesTabTest do
         )
 
       assert site.name == "Created Site"
-      assert site.hostnames == ["created.ap-test.example"]
+      assert site.hostnames == ["created.alternera-test.example"]
       assert site.host_header_policy == :rewrite
     end
   end
@@ -236,7 +236,7 @@ defmodule AlterneraProxyWeb.ReverseSitesTabTest do
 
       view
       |> form("form#reverse-site-form", %{
-        "site_form" => %{"hostnames" => "api-platform.ap-test.example"}
+        "site_form" => %{"hostnames" => "api-platform.alternera-test.example"}
       })
       |> render_submit()
 
@@ -279,7 +279,7 @@ defmodule AlterneraProxyWeb.ReverseSitesTabTest do
       admin: admin,
       tenant: tenant
     } do
-      create_site(tenant, %{hostnames: ["dupe.ap-test.example"]})
+      create_site(tenant, %{hostnames: ["dupe.alternera-test.example"]})
 
       conn = log_in_user(conn, admin)
       {:ok, view, _html} = live(conn, tab_path(tenant))
@@ -291,10 +291,10 @@ defmodule AlterneraProxyWeb.ReverseSitesTabTest do
       html =
         submit_site_form(view, %{
           "name" => "Second Site",
-          "hostnames" => "dupe.ap-test.example"
+          "hostnames" => "dupe.alternera-test.example"
         })
 
-      assert html =~ "dupe.ap-test.example"
+      assert html =~ "dupe.alternera-test.example"
       assert html =~ "already in use"
       # Modal stays open with the form still present since creation failed.
       assert has_element?(view, "form#reverse-site-form")
@@ -321,7 +321,7 @@ defmodule AlterneraProxyWeb.ReverseSitesTabTest do
       html =
         submit_site_form(view, %{
           "name" => "One Too Many",
-          "hostnames" => "over-limit.ap-test.example"
+          "hostnames" => "over-limit.alternera-test.example"
         })
 
       assert html =~ "limit reached"
@@ -372,7 +372,7 @@ defmodule AlterneraProxyWeb.ReverseSitesTabTest do
       view |> element("#new-reverse-site") |> render_click()
 
       tag = System.unique_integer([:positive])
-      hostnames = Enum.map_join(1..51, "\n", &"h#{&1}-#{tag}.ap-test.example")
+      hostnames = Enum.map_join(1..51, "\n", &"h#{&1}-#{tag}.alternera-test.example")
 
       html = submit_site_form(view, %{"name" => "Many", "hostnames" => hostnames})
 

@@ -1,7 +1,7 @@
 <div data-palette-section="Filters">
   <%!-- Filter Panel --%>
   <div class={[
-    "ap-card mb-6 transition-all",
+    "alternera-card mb-6 transition-all",
     if(@search_filters_collapsed, do: "px-3 py-1.5", else: "")
   ]}>
     <%!-- Header row: the toggle, then (collapsed) the compact controls. --%>
@@ -56,8 +56,8 @@
               name="filters[date_from]"
               value={@filters["date_from"] || ""}
               class={[
-                "ap-input-xs",
-                Map.get(@filter_errors, :date_from) && "ap-input-error"
+                "alternera-input-xs",
+                Map.get(@filter_errors, :date_from) && "alternera-input-error"
               ]}
             />
             <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">To</label>
@@ -67,8 +67,8 @@
               name="filters[date_to]"
               value={@filters["date_to"] || ""}
               class={[
-                "ap-input-xs",
-                Map.get(@filter_errors, :date_to) && "ap-input-error"
+                "alternera-input-xs",
+                Map.get(@filter_errors, :date_to) && "alternera-input-error"
               ]}
             />
           </form>
@@ -106,7 +106,7 @@
             phx-target={@myself}
             disabled={map_size(@filter_errors) > 0}
             class={[
-              "ap-icon-btn ap-filter-icon-btn ap-icon-btn-primary",
+              "alternera-icon-btn alternera-filter-icon-btn alternera-icon-btn-primary",
               @search_loading && "opacity-75"
             ]}
             title={
@@ -126,7 +126,7 @@
           type="button"
           aria-label="Search: Simple"
           aria-current="true"
-          class="ap-tab ap-tab-active px-4 py-3 -mb-px cursor-default"
+          class="alternera-tab alternera-tab-active px-4 py-3 -mb-px cursor-default"
         >
           Search
         </button>
@@ -135,7 +135,7 @@
           phx-click="toggle_search_mode"
           phx-target={@myself}
           aria-label="Search: Advanced"
-          class="ap-tab px-4 py-3 -mb-px"
+          class="alternera-tab px-4 py-3 -mb-px"
         >
           Advanced Search
         </button>
@@ -238,7 +238,7 @@
                   disabled={not (@timeline_loading or @search_loading)}
                   aria-label="Cancel Search"
                   title="Cancel Search"
-                  class="ap-btn ap-filter-btn ap-btn-neutral"
+                  class="alternera-btn alternera-filter-btn alternera-btn-neutral"
                 >
                   <.icon name="hero-stop-circle" class="w-4 h-4 sm:mr-1" />
                   <span class="hidden sm:inline">Cancel</span>
@@ -251,7 +251,7 @@
                     if(map_size(@filter_errors) > 0, do: "Fix validation errors first", else: nil)
                   }
                   class={[
-                    "ap-btn ap-filter-btn ap-btn-primary",
+                    "alternera-btn alternera-filter-btn alternera-btn-primary",
                     @search_loading && "opacity-75"
                   ]}
                 >

@@ -59,7 +59,7 @@
 
     <%!-- Manual Cleanup Trigger (super admin, or tenant admin of this tenant) --%>
     <%= if @can_manage_tenant_data do %>
-      <div class="ap-card">
+      <div class="alternera-card">
         <div class="px-4 py-5 sm:p-6">
           <h2 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
             Manual Cleanup
@@ -74,7 +74,7 @@
               phx-target={@myself}
               data-palette-section="Actions"
               data-palette-action
-              class="ap-btn ap-btn-primary"
+              class="alternera-btn alternera-btn-primary"
             >
               <.icon name="hero-play" class="w-4 h-4 inline mr-1.5" /> Run Cleanup Now
             </button>
@@ -84,7 +84,7 @@
               phx-target={@myself}
               data-palette-section="Actions"
               data-palette-action
-              class="ap-btn ap-btn-secondary"
+              class="alternera-btn alternera-btn-secondary"
             >
               <.icon name="hero-arrow-path" class="w-4 h-4 inline mr-1.5" /> Refresh Stats
             </button>
@@ -95,7 +95,7 @@
 
     <%!-- Retention Policies Section (super admin, or tenant admin of this tenant) --%>
     <%= if @can_manage_tenant_data do %>
-      <div class="ap-card">
+      <div class="alternera-card">
         <div class="px-4 py-5 sm:p-6">
           <div class="flex items-center justify-between mb-4">
             <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
@@ -192,7 +192,7 @@
                     <select
                       id="partition_interval"
                       name="partition_interval"
-                      class="ap-input w-full"
+                      class="alternera-input w-full"
                     >
                       <option value="day" selected={editing_interval == :day}>
                         Daily (retention in days)
@@ -269,7 +269,7 @@
               <div class="flex items-center gap-3 pt-4">
                 <button
                   type="submit"
-                  class="ap-btn ap-btn-primary"
+                  class="alternera-btn alternera-btn-primary"
                 >
                   <.icon name="hero-check" class="w-4 h-4 inline mr-1.5" />
                   Save Retention Policies
@@ -278,7 +278,7 @@
                   type="button"
                   phx-click="cancel_edit"
                   phx-target={@myself}
-                  class="ap-btn ap-btn-secondary"
+                  class="alternera-btn alternera-btn-secondary"
                 >
                   Cancel
                 </button>
@@ -302,10 +302,10 @@
                   <span class={[
                     "inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium",
                     (effective_interval(@tenant) == :day &&
-                       "ap-pill-blue") ||
+                       "alternera-pill-blue") ||
                       (effective_interval(@tenant) == :month &&
-                         "ap-pill-purple") ||
-                      "ap-pill-gray"
+                         "alternera-pill-purple") ||
+                      "alternera-pill-gray"
                   ]}>
                     {format_partition_interval(effective_interval(@tenant))}
                   </span>
@@ -362,7 +362,7 @@
     <% end %>
 
     <%!-- Storage Section --%>
-    <div class="ap-card">
+    <div class="alternera-card">
       <div class="px-4 py-5 sm:p-6">
         <h2 class="text-lg font-medium text-gray-900 dark:text-white mb-4 flex items-center gap-2">
           Stored Body Files <.help_link topic={:storage} />
@@ -407,7 +407,7 @@
               phx-target={@myself}
               data-palette-section="Actions"
               data-palette-action
-              class="ap-btn ap-btn-danger"
+              class="alternera-btn alternera-btn-danger"
             >
               <.icon name="hero-trash" class="w-4 h-4 inline mr-1.5" /> Delete Body Files…
             </button>
@@ -419,7 +419,7 @@
             phx-target={@myself}
             data-palette-section="Actions"
             data-palette-action
-            class="ap-btn ap-btn-secondary"
+            class="alternera-btn alternera-btn-secondary"
           >
             <.icon name="hero-arrow-path" class="w-4 h-4 inline mr-1.5" /> Refresh Stats
           </button>
@@ -431,7 +431,7 @@
     <%= if @data_stats && @data_stats != %{} do %>
       <div
         data-palette-section="Database Storage"
-        class="ap-card"
+        class="alternera-card"
       >
         <div class="px-4 py-5 sm:p-6">
           <div class="flex items-center justify-between mb-4">
@@ -442,10 +442,10 @@
               <span class={[
                 "inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium",
                 (effective_interval(@tenant) == :day &&
-                   "ap-pill-blue") ||
+                   "alternera-pill-blue") ||
                   (effective_interval(@tenant) == :month &&
-                     "ap-pill-purple") ||
-                  "ap-pill-gray"
+                     "alternera-pill-purple") ||
+                  "alternera-pill-gray"
               ]}>
                 {format_partition_interval(effective_interval(@tenant))} partitions
               </span>
@@ -652,7 +652,7 @@
         type="button"
         phx-click="confirm_cleanup"
         phx-target={@myself}
-        class="ap-btn ap-btn-danger"
+        class="alternera-btn alternera-btn-danger"
       >
         Delete All Body Files
       </button>
@@ -660,7 +660,7 @@
         type="button"
         phx-click="cancel_cleanup"
         phx-target={@myself}
-        class="ap-btn ap-btn-secondary"
+        class="alternera-btn alternera-btn-secondary"
       >
         Cancel
       </button>

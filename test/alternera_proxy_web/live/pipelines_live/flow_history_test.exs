@@ -173,7 +173,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryTest do
     assert has_element?(view, "#pipeline-flow-history-removed-bar", "drop")
 
     view |> element("#pipeline-flow-history-text") |> render_click()
-    assert has_element?(view, ".ap-flow-parallel #pipeline-flow-history-text-diff")
+    assert has_element?(view, ".alternera-flow-parallel #pipeline-flow-history-text-diff")
     assert has_element?(view, ".hidden #pipeline-flow-parallel #pipeline-editor-form")
     refute has_element?(view, "[data-pipeline-step][data-diff]")
   end

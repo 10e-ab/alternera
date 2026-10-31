@@ -12,25 +12,25 @@ defmodule AlterneraProxyWeb.ObservatoryLive.StatusColours do
   no reading depends on colour alone. A regression is coloured as a
   failure and a fix as a pass.
 
-  Values are `ap-pill-<colour>` classes (`assets/css/app.css`) for a pill,
+  Values are `alternera-pill-<colour>` classes (`assets/css/app.css`) for a pill,
   or plain text colour utilities for a word in running text.
   """
 
   @doc "The pill colour class of a run's or a case's status."
   @spec status_pill(atom()) :: String.t()
-  def status_pill(status) when status in [:passed, :pass], do: "ap-pill-sky"
-  def status_pill(status) when status in [:failed, :fail], do: "ap-pill-orange"
-  def status_pill(:error), do: "ap-pill-fuchsia"
-  def status_pill(:running), do: "ap-pill-yellow"
-  def status_pill(_pending_skip_or_cancelled), do: "ap-pill-gray"
+  def status_pill(status) when status in [:passed, :pass], do: "alternera-pill-sky"
+  def status_pill(status) when status in [:failed, :fail], do: "alternera-pill-orange"
+  def status_pill(:error), do: "alternera-pill-fuchsia"
+  def status_pill(:running), do: "alternera-pill-yellow"
+  def status_pill(_pending_skip_or_cancelled), do: "alternera-pill-gray"
 
   @doc "The pill colour class of how a case changed between two runs."
   @spec change_pill(atom()) :: String.t()
   def change_pill(:regression), do: status_pill(:failed)
   def change_pill(:fixed), do: status_pill(:passed)
-  def change_pill(:changed), do: "ap-pill-yellow"
-  def change_pill(:added), do: "ap-pill-purple"
-  def change_pill(_removed_or_unchanged), do: "ap-pill-gray"
+  def change_pill(:changed), do: "alternera-pill-yellow"
+  def change_pill(:added), do: "alternera-pill-purple"
+  def change_pill(_removed_or_unchanged), do: "alternera-pill-gray"
 
   @doc "A faint row tint for a regressed or fixed case, else none."
   @spec change_row(atom()) :: String.t()

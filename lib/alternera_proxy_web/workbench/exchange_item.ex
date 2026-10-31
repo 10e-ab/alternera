@@ -117,7 +117,7 @@ defmodule AlterneraProxyWeb.Workbench.ExchangeItem do
       id={Workbench.pane_id("workbench-exchange-replay", @pane)}
       phx-click="replay"
       phx-target={@target}
-      class="ap-btn ap-btn-primary w-full sm:w-auto"
+      class="alternera-btn alternera-btn-primary w-full sm:w-auto"
     >
       <.icon name="hero-arrow-path-rounded-square" class="w-4 h-4 mr-1.5" /> Replay
     </button>
@@ -126,7 +126,7 @@ defmodule AlterneraProxyWeb.Workbench.ExchangeItem do
       id={Workbench.pane_id("workbench-exchange-show-in-search", @pane)}
       phx-click="show_in_search"
       phx-target={@target}
-      class="ap-btn ap-btn-secondary w-full sm:w-auto"
+      class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
     >
       <.icon name="hero-magnifying-glass" class="w-4 h-4 mr-1.5" /> Show in Search
     </button>
@@ -136,7 +136,7 @@ defmodule AlterneraProxyWeb.Workbench.ExchangeItem do
       id={Workbench.pane_id("workbench-exchange-show-trace", @pane)}
       phx-click="show_trace"
       phx-target={@target}
-      class="ap-btn ap-btn-secondary w-full sm:w-auto"
+      class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
     >
       <.icon name="hero-share" class="w-4 h-4 mr-1.5" /> Show trace ({@state.trace_count})
     </button>

@@ -19,7 +19,7 @@
 // (`pipeline_folds`, AlterneraProxyWeb.PipelinesLive.Editor.Folds); the
 // toggles fold in the browser, which records them itself.
 
-export const STORAGE_PREFIX = "ap-pipeline-folds:";
+export const STORAGE_PREFIX = "alternera-pipeline-folds:";
 
 // Configuration opens at first; Id & description and Advanced are closed.
 const DEFAULT_OPEN = { configuration: true, meta: false, advanced: false };

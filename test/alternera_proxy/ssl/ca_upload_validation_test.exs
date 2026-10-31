@@ -10,7 +10,7 @@ defmodule AlterneraProxy.SSL.CaUploadValidationTest do
   alias AlterneraProxy.SSL.LeafCertificateMinter
 
   setup_all do
-    dir = Path.join([System.tmp_dir!(), "ap-ca-upload-test", Ash.UUID.generate()])
+    dir = Path.join([System.tmp_dir!(), "alternera-ca-upload-test", Ash.UUID.generate()])
     File.mkdir_p!(dir)
     on_exit(fn -> File.rm_rf(dir) end)
 

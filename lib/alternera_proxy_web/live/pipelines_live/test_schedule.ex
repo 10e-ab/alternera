@@ -371,7 +371,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestSchedule do
         at 06:00 on weekdays.
       </p>
       <div class="flex items-center gap-2">
-        <button type="submit" id={"#{@id}-save"} class="ap-btn ap-btn-primary ap-btn-xs">
+        <button
+          type="submit"
+          id={"#{@id}-save"}
+          class="alternera-btn alternera-btn-primary alternera-btn-xs"
+        >
           Save schedule
         </button>
         <button
@@ -380,7 +384,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestSchedule do
           id={"#{@id}-cancel"}
           phx-click={@on_cancel}
           phx-target={@target}
-          class="ap-btn ap-btn-secondary ap-btn-xs"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
         >
           Cancel
         </button>

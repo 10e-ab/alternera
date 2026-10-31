@@ -6,7 +6,7 @@ defmodule AlterneraProxyWeb.Components.EnabledSwitch do
   It posts a checkbox field the way `<.input type="checkbox">` does, a
   hidden `"false"` and a checkbox `"true"`, so an unchecked switch still
   posts the field. The track, knob and word follow the checkbox in CSS
-  (`:checked ~`, the `ap-switch` classes), so a click shows at once; off,
+  (`:checked ~`, the `alternera-switch` classes), so a click shows at once; off,
   the word is an amber badge saying what that means.
 
   `switch_button/1` is the same switch as a button: a click is an
@@ -69,12 +69,12 @@ defmodule AlterneraProxyWeb.Components.EnabledSwitch do
         disabled={@read_only}
         class="peer sr-only"
       />
-      <%!-- The knob is the track's sibling, not its child: `.ap-switch` and
-           `.ap-switch-knob` follow the checkbox with `:checked ~`, which
+      <%!-- The knob is the track's sibling, not its child: `.alternera-switch` and
+           `.alternera-switch-knob` follow the checkbox with `:checked ~`, which
            reaches only its siblings. It sits over the track's left end
            because the sr-only checkbox takes no room. --%>
-      <span class="ap-switch" />
-      <span class="ap-switch-knob" />
+      <span class="alternera-switch" />
+      <span class="alternera-switch-knob" />
       <span :if={@inner_block != []} class="text-gray-700 dark:text-gray-300">
         {render_slot(@inner_block)}
       </span>
@@ -87,7 +87,7 @@ defmodule AlterneraProxyWeb.Components.EnabledSwitch do
       <span
         :if={@inner_block == []}
         id={"#{@id}-off"}
-        class="ap-pill ap-pill-round ap-pill-amber gap-1 peer-checked:hidden"
+        class="alternera-pill alternera-pill-round alternera-pill-amber gap-1 peer-checked:hidden"
       >
         <.icon name="hero-exclamation-triangle" class="h-3.5 w-3.5" /> Disabled · matches no traffic
       </span>
@@ -122,8 +122,8 @@ defmodule AlterneraProxyWeb.Components.EnabledSwitch do
       class={["relative inline-flex items-center rounded-full focus:outline-none", @class]}
       {@rest}
     >
-      <span class="ap-switch" />
-      <span class="ap-switch-knob" />
+      <span class="alternera-switch" />
+      <span class="alternera-switch-knob" />
     </button>
     """
   end

@@ -151,7 +151,7 @@ defmodule AlterneraProxyWeb.TenantShow.NotificationsTab do
   def render(assigns) do
     ~H"""
     <div>
-      <div class="ap-card overflow-hidden">
+      <div class="alternera-card overflow-hidden">
         <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
           <div class="flex items-center justify-between">
             <div>
@@ -165,7 +165,7 @@ defmodule AlterneraProxyWeb.TenantShow.NotificationsTab do
             <span
               id="tenant-notifications-count"
               title="Pending notifications"
-              class="ap-pill ap-pill-round ap-pill-gray"
+              class="alternera-pill alternera-pill-round alternera-pill-gray"
             >
               {@notifications_pending_count} pending
             </span>

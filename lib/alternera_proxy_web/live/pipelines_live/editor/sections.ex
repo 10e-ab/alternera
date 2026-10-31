@@ -99,7 +99,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
   (a `rp:pipeline-fold` event on the section's body, which the
   `PipelineFolds` hook answers by running each toggle's own command). The
   hook remembers every fold but a section's in `localStorage`, one entry
-  per pipeline (`ap-pipeline-folds:<pipeline id>`), keyed by step id: the
+  per pipeline (`alternera-pipeline-folds:<pipeline id>`), keyed by step id: the
   server pushes each card and part fold as `pipeline_folds`, the hook
   records the disclosures itself, and on mount it sends the folded cards
   and parts back as `restore_folds` (a read-only editor answers it too;
@@ -402,8 +402,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
           class={[
             "px-1.5 py-0.5 rounded font-mono",
             if(name in @var_refs.unknown,
-              do: "ap-pill-amber",
-              else: "ap-pill-gray"
+              do: "alternera-pill-amber",
+              else: "alternera-pill-gray"
             )
           ]}
         >
@@ -440,7 +440,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
       <%!-- Each section: a coloured rail down its left edge and a header
            that sticks under the Steps header while its steps scroll by
            (5.25rem = the editor heading's 2.5rem + the column header's
-           2.75rem, below `--ap-editor-top`; `xl:top-11` where the column scrolls on its
+           2.75rem, below `--alternera-editor-top`; `xl:top-11` where the column scrolls on its
            own and the column header sits at 0). z-[5] keeps it over the
            cards and under the column header (z-10); while its fold menu is
            open it rises to z-30, as the menu's panel cannot rise above the
@@ -467,7 +467,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
               phx-value-name={name}
               phx-target={@myself}
               class={[
-                "sticky top-[calc(var(--ap-editor-top,0px)+5.25rem)] xl:top-11 z-[5] has-[.ap-menu-panel:not(.hidden)]:z-30 -ml-3 pl-3 pr-2 py-1.5 border-b flex flex-wrap items-start gap-x-3 gap-y-1.5 cursor-pointer select-none",
+                "sticky top-[calc(var(--alternera-editor-top,0px)+5.25rem)] xl:top-11 z-[5] has-[.alternera-menu-panel:not(.hidden)]:z-30 -ml-3 pl-3 pr-2 py-1.5 border-b flex flex-wrap items-start gap-x-3 gap-y-1.5 cursor-pointer select-none",
                 section_style(name, :head)
               ]}
             >
@@ -604,7 +604,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
         id={"#{@dom_prefix}pipeline-section-#{@name}-fold-menu"}
         palette_scope={"#{section_title(@name)} section"}
         trigger_id={"#{@dom_prefix}pipeline-section-#{@name}-fold-trigger"}
-        trigger_class="ap-btn ap-btn-secondary ap-btn-xs rounded p-1"
+        trigger_class="alternera-btn alternera-btn-secondary alternera-btn-xs rounded p-1"
         width="w-60"
         fixed
       >
@@ -729,7 +729,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
       phx-value-what={@server? && @kind}
       phx-value-collapsed={@server? && to_string(@collapsed)}
       phx-target={@server? && @myself}
-      class="ap-menu-item"
+      class="alternera-menu-item"
     >
       <.icon name={@icon} class="w-4 h-4 mr-2" /> <span>{@label}</span>
     </button>
@@ -897,7 +897,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
         phx-change="add_step"
         phx-target={@ctx.myself}
         aria-label="Add step"
-        class="ap-input-xs peer hover:border-gray-400 dark:hover:border-gray-500"
+        class="alternera-input-xs peer hover:border-gray-400 dark:hover:border-gray-500"
       >
         <option value="" selected>{@prompt}</option>
         <%!-- Continue and Upstream first, where a pivot may stand alone:

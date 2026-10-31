@@ -1620,7 +1620,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
 
   # Matches the standard text-input styling used across the app's filter bars.
   defp input_class do
-    "ap-input h-[38px] text-sm"
+    "alternera-input h-[38px] text-sm"
   end
 
   defp format_time(us) when is_integer(us) do
@@ -1637,7 +1637,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     base = "px-3 py-1.5 text-sm font-medium rounded-md focus:outline-none"
 
     if tab == active_tab do
-      [base, "ap-pill-blue"]
+      [base, "alternera-pill-blue"]
     else
       [
         base,
@@ -1714,7 +1714,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
                   <button
                     type="submit"
                     disabled={@sending || @url == ""}
-                    class="ap-btn ap-btn-primary"
+                    class="alternera-btn alternera-btn-primary"
                   >
                     <.icon :if={@sending} name="hero-arrow-path" class="w-4 h-4 mr-1.5 animate-spin" />
                     <.icon :if={!@sending} name="hero-paper-airplane" class="w-4 h-4 mr-1.5" />
@@ -1726,7 +1726,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
                     type="button"
                     phx-click="cancel_replay"
                     phx-target={@myself}
-                    class="ap-btn ap-btn-secondary"
+                    class="alternera-btn alternera-btn-secondary"
                   >
                     <.icon name="hero-x-mark" class="w-4 h-4 mr-1.5" /> Cancel
                   </button>
@@ -1959,7 +1959,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
                     rows="14"
                     spellcheck="false"
                     placeholder="Request body (empty = no body)"
-                    class="ap-input w-full font-mono text-sm"
+                    class="alternera-input w-full font-mono text-sm"
                   >{@body}</textarea>
                 </div>
               </form>
@@ -2078,7 +2078,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
             type="button"
             phx-click="close_replay"
             phx-target={@myself}
-            class="ap-btn ap-btn-secondary"
+            class="alternera-btn alternera-btn-secondary"
           >
             Close
           </button>

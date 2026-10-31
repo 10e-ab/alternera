@@ -24,7 +24,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive.DownloadComponents do
     ~H"""
     <div
       id={@id}
-      class="ap-card p-6 mb-6"
+      class="alternera-card p-6 mb-6"
     >
       <div class="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
         <div>
@@ -81,7 +81,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive.DownloadComponents do
   def download_failure_table(assigns) do
     ~H"""
     <div id={@id} class="overflow-x-auto">
-      <table class="ap-table">
+      <table class="alternera-table">
         <thead>
           <tr>
             <th>Artifact</th>
@@ -112,9 +112,9 @@ defmodule AlterneraProxyWeb.ObservatoryLive.DownloadComponents do
     <span class={[
       "px-2 py-0.5 rounded text-xs font-medium",
       case @reason do
-        "hash_mismatch" -> "ap-pill-red"
-        "missing" -> "ap-pill-amber"
-        _ -> "ap-pill-gray"
+        "hash_mismatch" -> "alternera-pill-red"
+        "missing" -> "alternera-pill-amber"
+        _ -> "alternera-pill-gray"
       end
     ]}>
       {@reason}

@@ -250,7 +250,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
     ~H"""
     <section id={@id}>
       <div class="mb-1.5 flex items-center gap-2">
-        <h3 class="ap-flow-details-heading mb-0 flex-1">Configuration</h3>
+        <h3 class="alternera-flow-details-heading mb-0 flex-1">Configuration</h3>
         <span
           :if={@editor != nil}
           id={"#{@id}-state"}

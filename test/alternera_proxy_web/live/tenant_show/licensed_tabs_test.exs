@@ -31,7 +31,7 @@ defmodule AlterneraProxyWeb.TenantShow.LicensedTabsTest do
   defp create_site(tenant) do
     attrs = %{
       name: "Site #{System.unique_integer([:positive])}",
-      hostnames: ["site-#{System.unique_integer([:positive])}.ap-lapsed.example"],
+      hostnames: ["site-#{System.unique_integer([:positive])}.alternera-lapsed.example"],
       upstream_scheme: :http,
       upstream_host: "origin.example",
       upstream_port: 8080

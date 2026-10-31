@@ -185,7 +185,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraExpandableTree do
       :key={entry.path}
       class={
         entry.kind == :group &&
-          if(@depth == 0, do: "ap-card", else: "rounded-lg")
+          if(@depth == 0, do: "alternera-card", else: "rounded-lg")
       }
     >
       <%= if entry.kind == :group do %>

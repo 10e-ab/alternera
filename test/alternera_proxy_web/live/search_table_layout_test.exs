@@ -424,7 +424,7 @@ defmodule AlterneraProxyWeb.SearchTableLayoutTest do
       conn: conn
     } do
       {:ok, view, _html} = live(conn, ~p"/search")
-      assert has_element?(view, ~s(#{@table}[phx-hook="LayoutTable"].ap-layout-table))
+      assert has_element?(view, ~s(#{@table}[phx-hook="LayoutTable"].alternera-layout-table))
 
       open_dialog(view)
       assert has_element?(view, "#table-layout-fit-window[checked]")

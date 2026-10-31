@@ -4,19 +4,19 @@
     <a
       href={"/export/all?tenant_id=#{@tenant.id}"}
       title="Download everything for this tenant — tests, pipelines, and settings — as a ZIP archive. Use Export Settings for settings only."
-      class="ap-btn ap-btn-secondary ap-btn-sm"
+      class="alternera-btn alternera-btn-secondary alternera-btn-sm"
     >
       <.icon name="hero-arrow-down-tray" class="w-3.5 h-3.5 mr-1" /> Export All
     </a>
     <a
       href={"/export/settings?tenant_id=#{@tenant.id}"}
-      class="ap-btn ap-btn-secondary ap-btn-sm"
+      class="alternera-btn alternera-btn-secondary alternera-btn-sm"
     >
       <.icon name="hero-arrow-down-tray" class="w-3.5 h-3.5 mr-1" /> Export Settings
     </a>
     <.link
       navigate={~p"/import?tenant_id=#{@tenant.id}"}
-      class="ap-btn ap-btn-secondary ap-btn-sm"
+      class="alternera-btn alternera-btn-secondary alternera-btn-sm"
     >
       <.icon name="hero-arrow-up-tray" class="w-3.5 h-3.5 mr-1" /> Import
     </.link>
@@ -50,7 +50,7 @@
   <div
     id="settings-card-basic"
     data-palette-section="Basic Information"
-    class="ap-card"
+    class="alternera-card"
   >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
@@ -97,7 +97,7 @@
                 name="form[name]"
                 value={@form_data["name"]}
                 required
-                class="ap-input w-full"
+                class="alternera-input w-full"
               />
             </div>
 
@@ -110,13 +110,13 @@
               type="button"
               phx-click="cancel_edit"
               phx-target={@myself}
-              class="ap-btn ap-btn-secondary"
+              class="alternera-btn alternera-btn-secondary"
             >
               Cancel
             </button>
             <button
               type="submit"
-              class="ap-btn ap-btn-primary"
+              class="alternera-btn alternera-btn-primary"
             >
               Save
             </button>
@@ -141,7 +141,7 @@
   <div
     id="settings-card-masking"
     data-palette-section="Data Masking"
-    class="ap-card"
+    class="alternera-card"
   >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
@@ -207,7 +207,7 @@
                 id="tenant-settings-mask-headers"
                 name="form[mask_headers]"
                 rows="3"
-                class="ap-input w-full"
+                class="alternera-input w-full"
                 placeholder={Enum.join(@defaults.mask_headers || [], "\n")}
               >{@form_data["mask_headers"]}</textarea>
               <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -226,7 +226,7 @@
                 id="tenant-settings-mask-query-params"
                 name="form[mask_query_params]"
                 rows="3"
-                class="ap-input w-full"
+                class="alternera-input w-full"
                 placeholder={Enum.join(@defaults.mask_query_params || [], "\n")}
               >{@form_data["mask_query_params"]}</textarea>
               <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -245,7 +245,7 @@
                 id="tenant-settings-mask-body-patterns"
                 name="form[mask_body_patterns]"
                 rows="4"
-                class="ap-input w-full font-mono text-sm"
+                class="alternera-input w-full font-mono text-sm"
                 placeholder={Enum.join(@defaults.mask_body_patterns || [], "\n")}
               >{@form_data["mask_body_patterns"]}</textarea>
               <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -312,7 +312,7 @@
                 phx-click="load_defaults"
                 phx-target={@myself}
                 phx-value-section="masking"
-                class="ap-btn ap-btn-outline"
+                class="alternera-btn alternera-btn-outline"
               >
                 Load Defaults
               </button>
@@ -321,13 +321,13 @@
                   type="button"
                   phx-click="cancel_edit"
                   phx-target={@myself}
-                  class="ap-btn ap-btn-secondary"
+                  class="alternera-btn alternera-btn-secondary"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  class="ap-btn ap-btn-primary"
+                  class="alternera-btn alternera-btn-primary"
                 >
                   Save
                 </button>
@@ -419,7 +419,7 @@
   <div
     id="settings-card-redaction"
     data-palette-section="Data Redaction"
-    class="ap-card"
+    class="alternera-card"
   >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
@@ -507,7 +507,7 @@
                 name="form[redact_headers]"
                 rows="3"
                 class={[
-                  "ap-input w-full",
+                  "alternera-input w-full",
                   if(redaction_editable?(@form_data),
                     do: "dark:bg-gray-700 dark:text-white",
                     else:
@@ -534,7 +534,7 @@
                 name="form[redact_query_params]"
                 rows="3"
                 class={[
-                  "ap-input w-full",
+                  "alternera-input w-full",
                   if(redaction_editable?(@form_data),
                     do: "dark:bg-gray-700 dark:text-white",
                     else:
@@ -561,7 +561,7 @@
                 name="form[redact_body_patterns]"
                 rows="4"
                 class={[
-                  "ap-input w-full",
+                  "alternera-input w-full",
                   "font-mono text-sm",
                   if(redaction_editable?(@form_data),
                     do: "dark:bg-gray-700 dark:text-white",
@@ -611,13 +611,13 @@
                   type="button"
                   phx-click="cancel_edit"
                   phx-target={@myself}
-                  class="ap-btn ap-btn-secondary"
+                  class="alternera-btn alternera-btn-secondary"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  class="ap-btn ap-btn-primary"
+                  class="alternera-btn alternera-btn-primary"
                 >
                   Save
                 </button>
@@ -672,7 +672,7 @@
   <div
     id="settings-card-proxy"
     data-palette-section="Proxy Settings"
-    class="ap-card"
+    class="alternera-card"
   >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
@@ -949,7 +949,7 @@
                   min="1"
                   max={Defaults.body_match_max_bytes_ceiling()}
                   step="1"
-                  class="ap-input w-full"
+                  class="alternera-input w-full"
                 />
                 <p
                   id="tenant-settings-body-match-max-bytes-help"
@@ -976,7 +976,7 @@
                   min="0"
                   max={Defaults.body_inspect_max_bytes_ceiling()}
                   step="1024"
-                  class="ap-input w-full"
+                  class="alternera-input w-full"
                 />
                 <div
                   id="tenant-settings-body-inspect-max-bytes-help"
@@ -1020,7 +1020,7 @@
                   min={Defaults.spool_threshold_min_bytes()}
                   max={Defaults.spool_threshold_max_bytes()}
                   step="1024"
-                  class="ap-input w-full"
+                  class="alternera-input w-full"
                 />
                 <p
                   id="tenant-settings-spool-threshold-bytes-help"
@@ -1045,7 +1045,7 @@
                   min="1"
                   max={Defaults.script_cache_max_entries_ceiling()}
                   step="1"
-                  class="ap-input w-full"
+                  class="alternera-input w-full"
                 />
                 <p
                   id="tenant-settings-script-cache-max-entries-help"
@@ -1065,7 +1065,7 @@
                 <select
                   id="tenant-settings-pipeline-error-detail"
                   name="form[pipeline_error_detail]"
-                  class="ap-input w-full"
+                  class="alternera-input w-full"
                 >
                   <option value="none" selected={@form_data["pipeline_error_detail"] == "none"}>
                     None - the error's code, a fixed message and the request id (default)
@@ -1099,7 +1099,7 @@
               <select
                 id="tenant-settings-protocol-bridging"
                 name="form[protocol_bridging]"
-                class="ap-input w-full"
+                class="alternera-input w-full"
               >
                 <option value="any" selected={@form_data["protocol_bridging"] == "any"}>
                   Allow all bridging
@@ -1246,7 +1246,7 @@
               <select
                 id="tenant-settings-retry-policy"
                 name="form[retry_policy]"
-                class="ap-input w-full"
+                class="alternera-input w-full"
               >
                 <option
                   value="disabled"
@@ -1306,7 +1306,7 @@
               <select
                 id="tenant-settings-streaming-bridge-h2-to-h1"
                 name="form[streaming_bridge_h2_to_h1]"
-                class="ap-input w-full"
+                class="alternera-input w-full"
               >
                 <option
                   value="auto"
@@ -1344,7 +1344,7 @@
               <select
                 id="tenant-settings-streaming-bridge-h1-to-h2"
                 name="form[streaming_bridge_h1_to_h2]"
-                class="ap-input w-full"
+                class="alternera-input w-full"
               >
                 <option
                   value="auto"
@@ -1382,7 +1382,7 @@
               <select
                 id="tenant-settings-bridge-refusal-action"
                 name="form[bridge_refusal_action]"
-                class="ap-input w-full"
+                class="alternera-input w-full"
               >
                 <option
                   value="error"
@@ -1449,7 +1449,7 @@
                 id="tenant-settings-ignored-hosts"
                 name="form[ignored_hosts]"
                 rows="3"
-                class="ap-input w-full"
+                class="alternera-input w-full"
                 placeholder={lines_placeholder(["internal-api.com", "*.trusted-service.com"])}
               >{@form_data["ignored_hosts"]}</textarea>
               <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -1479,7 +1479,7 @@
                 id="tenant-settings-recorded-hosts"
                 name="form[recorded_hosts]"
                 rows="3"
-                class="ap-input w-full"
+                class="alternera-input w-full"
                 placeholder={lines_placeholder(["api.example.com", "app.mysite.com"])}
               >{@form_data["recorded_hosts"]}</textarea>
               <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -1544,13 +1544,13 @@
                 type="button"
                 phx-click="cancel_edit"
                 phx-target={@myself}
-                class="ap-btn ap-btn-secondary"
+                class="alternera-btn alternera-btn-secondary"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                class="ap-btn ap-btn-primary"
+                class="alternera-btn alternera-btn-primary"
               >
                 Save
               </button>
@@ -1638,7 +1638,7 @@
                 phx-target={@myself}
                 phx-value-feature="protocol_bridging"
                 data-confirm="Reset the protocol bridging policy of this tenant to its default? All bridging is allowed again and the explicit bridge list is cleared. The policy cannot be set again unless licensing covers protocol bridging."
-                class="ap-btn ap-btn-warning ap-btn-sm text-sm mt-2"
+                class="alternera-btn alternera-btn-warning alternera-btn-sm text-sm mt-2"
               >
                 Reset bridging policy
               </button>
@@ -1842,7 +1842,7 @@
   <div
     id="settings-card-file-storage"
     data-palette-section="File Storage"
-    class="ap-card"
+    class="alternera-card"
   >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
@@ -1890,7 +1890,7 @@
                 id="tenant-settings-save-large-payload-to-file-domains"
                 name="form[save_large_payload_to_file_domains]"
                 rows="3"
-                class="ap-input w-full"
+                class="alternera-input w-full"
                 placeholder={lines_placeholder(["googleapis.com", "*.googleapis.com"])}
               >{@form_data["save_large_payload_to_file_domains"]}</textarea>
               <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -1910,13 +1910,13 @@
                 type="button"
                 phx-click="cancel_edit"
                 phx-target={@myself}
-                class="ap-btn ap-btn-secondary"
+                class="alternera-btn alternera-btn-secondary"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                class="ap-btn ap-btn-primary"
+                class="alternera-btn alternera-btn-primary"
               >
                 Save
               </button>
@@ -1954,7 +1954,7 @@
     }
     id="rate-limits-card"
     data-palette-section="Rate Limiting"
-    class="ap-card"
+    class="alternera-card"
   >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
@@ -1998,7 +1998,7 @@
           phx-target={@myself}
           phx-value-feature="rate_limiting"
           data-confirm="Reset every rate-limit setting of this tenant to its default? Rate limiting is turned off and the stored limits are removed. They cannot be set again unless licensing covers rate limiting."
-          class="ap-btn ap-btn-warning ap-btn-sm text-sm mt-2"
+          class="alternera-btn alternera-btn-warning alternera-btn-sm text-sm mt-2"
         >
           Reset to defaults
         </button>
@@ -2051,7 +2051,7 @@
                     value={@form_data["rate_limit_http_per_second"]}
                     placeholder="e.g., 100"
                     min="1"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                 </div>
                 <div>
@@ -2068,7 +2068,7 @@
                     value={@form_data["rate_limit_http_per_minute"]}
                     placeholder="e.g., 1000"
                     min="1"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                 </div>
                 <div>
@@ -2085,7 +2085,7 @@
                     value={@form_data["rate_limit_http_per_hour"]}
                     placeholder="e.g., 10000"
                     min="1"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                 </div>
                 <div>
@@ -2102,7 +2102,7 @@
                     value={@form_data["rate_limit_http_per_day"]}
                     placeholder="e.g., 100000"
                     min="1"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                 </div>
                 <div>
@@ -2119,7 +2119,7 @@
                     value={@form_data["rate_limit_http_per_week"]}
                     placeholder="e.g., 500000"
                     min="1"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                 </div>
                 <div>
@@ -2136,7 +2136,7 @@
                     value={@form_data["rate_limit_http_per_month"]}
                     placeholder="e.g., 2000000"
                     min="1"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                 </div>
               </div>
@@ -2162,7 +2162,7 @@
                     value={@form_data["rate_limit_websocket_per_second"]}
                     placeholder="e.g., 200"
                     min="1"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                 </div>
                 <div>
@@ -2179,7 +2179,7 @@
                     value={@form_data["rate_limit_websocket_per_minute"]}
                     placeholder="e.g., 2000"
                     min="1"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                 </div>
                 <div>
@@ -2196,7 +2196,7 @@
                     value={@form_data["rate_limit_websocket_per_hour"]}
                     placeholder="e.g., 20000"
                     min="1"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                 </div>
                 <div>
@@ -2213,7 +2213,7 @@
                     value={@form_data["rate_limit_websocket_per_day"]}
                     placeholder="e.g., 200000"
                     min="1"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                 </div>
                 <div>
@@ -2230,7 +2230,7 @@
                     value={@form_data["rate_limit_websocket_per_week"]}
                     placeholder="e.g., 1000000"
                     min="1"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                 </div>
                 <div>
@@ -2247,7 +2247,7 @@
                     value={@form_data["rate_limit_websocket_per_month"]}
                     placeholder="e.g., 4000000"
                     min="1"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                 </div>
               </div>
@@ -2262,13 +2262,13 @@
                 type="button"
                 phx-click="cancel_edit"
                 phx-target={@myself}
-                class="ap-btn ap-btn-secondary"
+                class="alternera-btn alternera-btn-secondary"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                class="ap-btn ap-btn-primary"
+                class="alternera-btn alternera-btn-primary"
               >
                 Save
               </button>
@@ -2347,7 +2347,7 @@
   <div
     id="settings-card-pool-tuning"
     data-palette-section="Connection Pool"
-    class="ap-card"
+    class="alternera-card"
     data-section="pool_tuning"
   >
     <div class="px-4 py-5 sm:p-6">
@@ -2417,7 +2417,7 @@
                     placeholder={"#{AlterneraProxy.Proxy.Streaming.H1ConnectionPool.default_size()} (default)"}
                     min="1"
                     max="32"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Streaming H1 pool workers per (host, port, scheme) (1-32)
@@ -2437,7 +2437,7 @@
                     value={@form_data["http1_pool_timeout_ms"]}
                     placeholder={"#{@defaults.http1_pool_timeout_ms} (default)"}
                     min="100"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Checkout wait time
@@ -2458,7 +2458,7 @@
                     placeholder={"#{@defaults.http1_idle_timeout_ms} (default)"}
                     min="1000"
                     max="300000"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Connection idle time before close
@@ -2488,7 +2488,7 @@
                     placeholder={"#{@defaults.http2_max_connections_per_host} (default)"}
                     min="1"
                     max="50"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Upstream HTTP/2 connections per host (1-50); at the limit new streams share the least-loaded one
@@ -2510,7 +2510,7 @@
                     min="0.1"
                     max="1.0"
                     step="0.1"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Share of a connection's stream limit at which another connection is opened (0.1-1.0)
@@ -2526,7 +2526,7 @@
                   <select
                     id="tenant-settings-http2-fallback-to-http1"
                     name="form[http2_fallback_to_http1]"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   >
                     <option value="" selected={is_nil(@form_data["http2_fallback_to_http1"])}>
                       Use default ({if @defaults.http2_fallback_to_http1,
@@ -2564,7 +2564,7 @@
                     value={@form_data["http2_idle_timeout_ms"]}
                     placeholder={"#{@defaults.http2_idle_timeout_ms} (default)"}
                     min="10000"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Close an upstream HTTP/2 connection with no open stream after this time (min 10000)
@@ -2616,7 +2616,7 @@
                     value={@form_data["read_timeout_ms"]}
                     placeholder={"#{@defaults.read_timeout_ms} (default)"}
                     min="1000"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Timeout between receiving data chunks
@@ -2636,7 +2636,7 @@
                     value={@form_data["inbound_body_min_rate_bytes_per_sec"]}
                     placeholder={"#{@defaults.inbound_body_min_rate_bytes_per_sec} (default)"}
                     min="0"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Slowest upload the proxy waits for, measured only while waiting on the client. 0 disables
@@ -2657,7 +2657,7 @@
                     placeholder={"#{@defaults.upstream_connect_timeout_ms} (default)"}
                     min="100"
                     max="120000"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     TCP/TLS/H2 handshake timeout when opening a new upstream connection (100-120000)
@@ -2675,13 +2675,13 @@
                 type="button"
                 phx-click="cancel_edit"
                 phx-target={@myself}
-                class="ap-btn ap-btn-secondary"
+                class="alternera-btn alternera-btn-secondary"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                class="ap-btn ap-btn-primary"
+                class="alternera-btn alternera-btn-primary"
               >
                 Save
               </button>
@@ -2820,7 +2820,7 @@
   <%!-- Storage & Buffer Tuning Settings --%>
   <div
     id="settings-card-storage-tuning"
-    class="ap-card"
+    class="alternera-card"
     data-section="storage_tuning"
   >
     <div class="px-4 py-5 sm:p-6">
@@ -2879,7 +2879,7 @@
                     placeholder={"#{format_bytes(@defaults.body_max_size_bytes)} (default)"}
                     min="0"
                     max="524288000"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Bodies larger than this won't be recorded (traffic still passes through). Set to 0 for no limit.
@@ -2909,7 +2909,7 @@
                     placeholder={"#{format_bytes(@defaults.websocket_max_body_size_bytes)} (default)"}
                     min="0"
                     max="524288000"
-                    class="ap-input w-full"
+                    class="alternera-input w-full"
                   />
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                     Messages larger than this won't be recorded. Set to 0 for no limit.
@@ -2927,13 +2927,13 @@
                 type="button"
                 phx-click="cancel_edit"
                 phx-target={@myself}
-                class="ap-btn ap-btn-secondary"
+                class="alternera-btn alternera-btn-secondary"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                class="ap-btn ap-btn-primary"
+                class="alternera-btn alternera-btn-primary"
               >
                 Save
               </button>
@@ -2976,7 +2976,7 @@
   <%!-- Monitor Settings --%>
   <div
     id="settings-card-monitor"
-    class="ap-card"
+    class="alternera-card"
     data-section="monitor"
   >
     <div class="px-4 py-5 sm:p-6">
@@ -3036,7 +3036,7 @@
                   placeholder={"#{format_integer(@defaults.monitor_max_scan_rows)} (default)"}
                   min="1000"
                   max="10000000"
-                  class="ap-input w-full"
+                  class="alternera-input w-full"
                 />
                 <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                   Maximum rows scanned when column filters (URL, headers, body) are active. Limits scan depth to keep filtered queries fast.
@@ -3057,7 +3057,7 @@
                   placeholder={"#{format_integer(@defaults.search_sort_row_threshold)} (default)"}
                   min="1000"
                   max="10000000"
-                  class="ap-input w-full"
+                  class="alternera-input w-full"
                 />
                 <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                   Largest result set the Search page sorts by URL, Method, Status, Time or Pipelines. Higher values make those sorts slower on large tenants.
@@ -3074,13 +3074,13 @@
                 type="button"
                 phx-click="cancel_edit"
                 phx-target={@myself}
-                class="ap-btn ap-btn-secondary"
+                class="alternera-btn alternera-btn-secondary"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                class="ap-btn ap-btn-primary"
+                class="alternera-btn alternera-btn-primary"
               >
                 Save
               </button>
@@ -3115,7 +3115,7 @@
   <%!-- Pipeline store and cache limits (spec 062) --%>
   <div
     id="settings-card-store"
-    class="ap-card"
+    class="alternera-card"
     data-section="store"
   >
     <div class="px-4 py-5 sm:p-6">
@@ -3169,7 +3169,7 @@
                   placeholder={"#{format_integer(Map.fetch!(@defaults, spec.field))} (default)"}
                   min={spec.min}
                   max={spec.max}
-                  class="ap-input w-full"
+                  class="alternera-input w-full"
                 />
                 <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
                   {spec.help} Default: {format_store_value(
@@ -3189,13 +3189,13 @@
                 type="button"
                 phx-click="cancel_edit"
                 phx-target={@myself}
-                class="ap-btn ap-btn-secondary"
+                class="alternera-btn alternera-btn-secondary"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                class="ap-btn ap-btn-primary"
+                class="alternera-btn alternera-btn-primary"
               >
                 Save
               </button>
@@ -3223,7 +3223,7 @@
   <%!-- Tree views: the default Organize by of each tree view --%>
   <div
     id="settings-card-tree-views"
-    class="ap-card"
+    class="alternera-card"
     data-section="tree_views"
   >
     <div class="px-4 py-5 sm:p-6">
@@ -3283,7 +3283,7 @@
                 name={"form[#{field}]"}
                 value={@form_data[field]}
                 placeholder={placeholder}
-                class="ap-input w-full"
+                class="alternera-input w-full"
               />
               <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">{help}</p>
             </div>
@@ -3297,13 +3297,13 @@
                 type="button"
                 phx-click="cancel_edit"
                 phx-target={@myself}
-                class="ap-btn ap-btn-secondary"
+                class="alternera-btn alternera-btn-secondary"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                class="ap-btn ap-btn-primary"
+                class="alternera-btn alternera-btn-primary"
               >
                 Save
               </button>
@@ -3326,7 +3326,7 @@
               <div class="flex flex-wrap gap-1">
                 <span
                   :for={key <- keys}
-                  class="ap-pill ap-pill-round ap-pill-blue"
+                  class="alternera-pill alternera-pill-round alternera-pill-blue"
                 >
                   {key}
                 </span>
@@ -3345,7 +3345,7 @@
   <%!-- Testing & Auto-Mock Settings --%>
   <div
     id="settings-card-testing"
-    class="ap-card overflow-hidden"
+    class="alternera-card overflow-hidden"
   >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4">
@@ -3602,7 +3602,7 @@
                     id="tenant-settings-ignored-diff-headers"
                     name="form[ignored_diff_headers]"
                     rows="3"
-                    class="ap-input w-full font-mono text-sm"
+                    class="alternera-input w-full font-mono text-sm"
                     placeholder="x-request-id&#10;x-trace-id&#10;x-correlation-id"
                   >{@form_data["ignored_diff_headers"]}</textarea>
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -3622,7 +3622,7 @@
                     id="tenant-settings-ignored-diff-header-patterns"
                     name="form[ignored_diff_header_patterns]"
                     rows="3"
-                    class="ap-input w-full font-mono text-sm"
+                    class="alternera-input w-full font-mono text-sm"
                     placeholder="x-trace-*&#10;x-amz-*&#10;x-debug-*"
                   >{@form_data["ignored_diff_header_patterns"]}</textarea>
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -3642,7 +3642,7 @@
                     id="tenant-settings-ignored-diff-body-fields"
                     name="form[ignored_diff_body_fields]"
                     rows="3"
-                    class="ap-input w-full font-mono text-sm"
+                    class="alternera-input w-full font-mono text-sm"
                     placeholder="$.timestamp&#10;$.requestId&#10;$.*.updatedAt"
                   >{@form_data["ignored_diff_body_fields"]}</textarea>
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -3663,7 +3663,7 @@
                     id="tenant-settings-ignored-diff-xml-elements"
                     name="form[ignored_diff_xml_elements]"
                     rows="3"
-                    class="ap-input w-full font-mono text-sm"
+                    class="alternera-input w-full font-mono text-sm"
                     placeholder="root.envelope.timestamp&#10;$.*.requestId"
                   >{@form_data["ignored_diff_xml_elements"]}</textarea>
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -3683,7 +3683,7 @@
                     id="tenant-settings-ignored-diff-text-lines"
                     name="form[ignored_diff_text_lines]"
                     rows="3"
-                    class="ap-input w-full font-mono text-sm"
+                    class="alternera-input w-full font-mono text-sm"
                     placeholder="line:5&#10;timestamp=\d+&#10;request_id=[a-f0-9]+"
                   >{@form_data["ignored_diff_text_lines"]}</textarea>
                   <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -3718,7 +3718,7 @@
                   id="tenant-assertion-ignored-fields"
                   name="form[assertion_ignored_fields]"
                   rows="3"
-                  class="ap-input w-full font-mono text-sm"
+                  class="alternera-input w-full font-mono text-sm"
                   placeholder="$.created_date&#10;$.correlation_id&#10;$.items[*].id"
                 >{@form_data["assertion_ignored_fields"]}</textarea>
                 <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
@@ -3736,13 +3736,13 @@
               type="button"
               phx-click="cancel_edit"
               phx-target={@myself}
-              class="ap-btn ap-btn-secondary"
+              class="alternera-btn alternera-btn-secondary"
             >
               Cancel
             </button>
             <button
               type="submit"
-              class="ap-btn ap-btn-primary"
+              class="alternera-btn alternera-btn-primary"
             >
               Save
             </button>
@@ -3818,12 +3818,12 @@
             <%= if ignored_headers != [] or ignored_header_patterns != [] do %>
               <div class="flex flex-wrap gap-1">
                 <%= for rule <- ignored_headers do %>
-                  <span class="ap-pill ap-pill-round ap-pill-orange">
+                  <span class="alternera-pill alternera-pill-round alternera-pill-orange">
                     {rule["name"]}
                   </span>
                 <% end %>
                 <%= for rule <- ignored_header_patterns do %>
-                  <span class="ap-pill ap-pill-round ap-pill-yellow">
+                  <span class="alternera-pill alternera-pill-round alternera-pill-yellow">
                     {rule["pattern"]}
                   </span>
                 <% end %>
@@ -3841,7 +3841,7 @@
             <%= if ignored_body_fields != [] do %>
               <div class="flex flex-wrap gap-1">
                 <%= for rule <- ignored_body_fields do %>
-                  <span class="ap-pill ap-pill-round ap-pill-purple font-mono">
+                  <span class="alternera-pill alternera-pill-round alternera-pill-purple font-mono">
                     {rule["path"]}
                   </span>
                 <% end %>
@@ -3861,7 +3861,7 @@
             <%= if ignored_xml_elements != [] do %>
               <div class="flex flex-wrap gap-1">
                 <%= for rule <- ignored_xml_elements do %>
-                  <span class="ap-pill ap-pill-round ap-pill-cyan font-mono">
+                  <span class="alternera-pill alternera-pill-round alternera-pill-cyan font-mono">
                     {rule["path"]}
                   </span>
                 <% end %>
@@ -3881,7 +3881,7 @@
             <%= if ignored_text_lines != [] do %>
               <div class="flex flex-wrap gap-1">
                 <%= for rule <- ignored_text_lines do %>
-                  <span class="ap-pill ap-pill-round ap-pill-pink font-mono">
+                  <span class="alternera-pill alternera-pill-round alternera-pill-pink font-mono">
                     <%= cond do %>
                       <% is_integer(rule["line"]) -> %>
                         line:{rule["line"]}
@@ -3904,7 +3904,7 @@
             <%= if assertion_ignored_fields != [] do %>
               <div class="flex flex-wrap gap-1">
                 <%= for rule <- assertion_ignored_fields do %>
-                  <span class="ap-pill ap-pill-round ap-pill-indigo font-mono">
+                  <span class="alternera-pill alternera-pill-round alternera-pill-indigo font-mono">
                     {rule["path"]}
                   </span>
                 <% end %>
@@ -4152,7 +4152,7 @@
         id="body-transformations-off-cancel-button"
         phx-click="cancel_body_transformations_off"
         phx-target={@myself}
-        class="ap-btn ap-btn-secondary"
+        class="alternera-btn alternera-btn-secondary"
       >
         Cancel
       </button>
@@ -4161,7 +4161,7 @@
         id="body-transformations-off-confirm-button"
         phx-click="confirm_body_transformations_off"
         phx-target={@myself}
-        class="ap-btn ap-btn-danger"
+        class="alternera-btn alternera-btn-danger"
       >
         Turn off
       </button>

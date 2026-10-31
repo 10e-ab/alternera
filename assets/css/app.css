@@ -122,19 +122,19 @@
  * child empty state cost a full page one row and was eventually removed by the
  * limit. Shown while the container holds no element, which is the same test
  * `:only-child` made from the inside. */
-.ap-stream-empty {
+.alternera-stream-empty {
   display: none;
 }
 
-[phx-update="stream"]:not(:has(> *)) + .ap-stream-empty {
+[phx-update="stream"]:not(:has(> *)) + .alternera-stream-empty {
   display: block;
 }
 
 /* Expandable-table row state. Deliberately NOT colocated into
  * alternera_expandable_table.ex: .row-expanded is a contract between that
  * template and ServerRowExpander in assets/js/app.js, which toggles it from a
- * dozen places, and .ap-row's own rules interlock with it
- * (`.ap-row:not(.row-expanded):hover`). app.css is the neutral ground both
+ * dozen places, and .alternera-row's own rules interlock with it
+ * (`.alternera-row:not(.row-expanded):hover`). app.css is the neutral ground both
  * sides can find; colocating would hide half the contract from the file that
  * drives it. The chevron rules further down stay for the same reason. */
 @layer components {
@@ -147,16 +147,16 @@
    * utilities do, including the `@media (hover: hover)` guard on the hover
    * colours and this project's [data-theme=dark] variant.
    *
-   * Not colocated into a component file, unlike .ap-badge and .ap-tbadge:
+   * Not colocated into a component file, unlike .alternera-badge and .alternera-tbadge:
    * four modules emit this class and none of them owns it, so parking it in
    * one would silently break the other three if that component were removed. */
-  .ap-menu-item {
+  .alternera-menu-item {
     @apply w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center;
   }
 
-  /* A destructive item (Delete): red text on the same row. After .ap-menu-item
+  /* A destructive item (Delete): red text on the same row. After .alternera-menu-item
    * so its colour wins, both being in this layer. */
-  .ap-menu-item-danger {
+  .alternera-menu-item-danger {
     @apply text-red-600 dark:text-red-400;
   }
 
@@ -167,13 +167,13 @@
    * it wins and the hook sets top/left. The copies this replaced also said
    * `ring-opacity-5`, which Tailwind 4 no longer has; it did nothing there,
    * so the ring was always solid black and still is. */
-  .ap-menu-panel {
+  .alternera-menu-panel {
     @apply absolute right-0 mt-2 z-50 rounded-md shadow-lg bg-white dark:bg-gray-800 ring-1 ring-black divide-y divide-gray-100 dark:divide-gray-700;
   }
 
   /* The panel a server-toggled popover opens under its button
    * (<.popover_panel>, the Observatory's Run selectors). */
-  .ap-popover {
+  .alternera-popover {
     @apply absolute right-0 top-full mt-1 z-50 bg-white dark:bg-[#18181B] border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg;
   }
 
@@ -185,130 +185,130 @@
    * is how a passed `w-48` used to lose to a component's `w-full`.
    *
    * The classes carry no width and no margin: those belong to the layout the
-   * control sits in. `ap-input` is the form size and keeps the inherited font
-   * size; `ap-input-sm` and `ap-input-xs` are the compact sizes of editor rows
-   * and filter bars. `ap-input-error` goes beside any of them. */
-  .ap-input,
-  .ap-input-sm,
-  .ap-input-xs {
+   * control sits in. `alternera-input` is the form size and keeps the inherited font
+   * size; `alternera-input-sm` and `alternera-input-xs` are the compact sizes of editor rows
+   * and filter bars. `alternera-input-error` goes beside any of them. */
+  .alternera-input,
+  .alternera-input-sm,
+  .alternera-input-xs {
     @apply border border-gray-300 bg-white text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:opacity-60 disabled:cursor-not-allowed dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:placeholder-gray-400;
   }
 
-  .ap-input {
+  .alternera-input {
     @apply px-3 py-2 rounded-md;
   }
 
-  .ap-input-sm {
+  .alternera-input-sm {
     @apply px-2 py-1 text-sm rounded;
   }
 
-  .ap-input-xs {
+  .alternera-input-xs {
     @apply px-2 py-1 text-xs rounded;
   }
 
-  .ap-input-error {
+  .alternera-input-error {
     @apply border-red-500 focus:ring-red-500 focus:border-red-500 dark:border-red-500;
   }
 
-  /* Buttons: `ap-btn` plus one variant, at the form size or `ap-btn-sm` /
-   * `ap-btn-xs`. About 340 buttons wrote out their own copy, in 27 padding
+  /* Buttons: `alternera-btn` plus one variant, at the form size or `alternera-btn-sm` /
+   * `alternera-btn-xs`. About 340 buttons wrote out their own copy, in 27 padding
    * and font combinations and two primary colours. The base carries a
    * transparent border so every variant has the same height; a link styled
-   * as a button takes the same classes. As with `ap-input`, the layout
+   * as a button takes the same classes. As with `alternera-input`, the layout
    * (margins, width, `whitespace-nowrap`) stays a utility on the element and
    * always wins. Text links, menu rows and toggle groups whose look follows
    * their state are not buttons in this sense and keep their own classes. */
-  .ap-btn {
+  .alternera-btn {
     @apply inline-flex items-center justify-center whitespace-nowrap rounded-md border border-transparent px-4 py-2 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed dark:focus-visible:ring-offset-gray-900;
   }
 
-  .ap-btn-sm {
+  .alternera-btn-sm {
     @apply px-3 py-1.5 text-xs;
   }
 
-  .ap-btn-xs {
+  .alternera-btn-xs {
     @apply px-2 py-0.5 text-xs;
   }
 
-  .ap-btn-primary {
+  .alternera-btn-primary {
     @apply bg-blue-600 text-white shadow-sm hover:bg-blue-700;
   }
 
-  .ap-btn-secondary {
+  .alternera-btn-secondary {
     @apply border-gray-300 bg-white text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700;
   }
 
-  .ap-btn-danger {
+  .alternera-btn-danger {
     @apply bg-red-600 text-white shadow-sm hover:bg-red-700 focus-visible:ring-red-500;
   }
 
-  .ap-btn-success {
+  .alternera-btn-success {
     @apply bg-green-600 text-white shadow-sm hover:bg-green-700 focus-visible:ring-green-500;
   }
 
-  .ap-btn-warning {
+  .alternera-btn-warning {
     @apply bg-amber-600 text-white shadow-sm hover:bg-amber-700 focus-visible:ring-amber-500;
   }
 
-  .ap-btn-outline {
+  .alternera-btn-outline {
     @apply border-blue-300 bg-white text-blue-700 hover:bg-blue-50 dark:border-blue-700 dark:bg-gray-800 dark:text-blue-300 dark:hover:bg-blue-900/30;
   }
 
   /* A destructive action that is not the main one in its row (Discard and
    * close beside Save, Clear store, a trash icon among version buttons):
    * red outline, not a red fill. */
-  .ap-btn-danger-outline {
+  .alternera-btn-danger-outline {
     @apply border-red-300 bg-white text-red-700 hover:bg-red-50 focus-visible:ring-red-500 dark:border-red-700 dark:bg-gray-800 dark:text-red-300 dark:hover:bg-red-900/30;
   }
 
   /* A segmented control: one framed row of options, one of them selected
-   * (Any host / Specific hosts, Tree / Table). `ap-segmented` is the frame,
-   * `ap-segment` each option. The selected option carries
+   * (Any host / Specific hosts, Tree / Table). `alternera-segmented` is the frame,
+   * `alternera-segment` each option. The selected option carries
    * aria-pressed="true" (a toggle button) or aria-checked="true" (a radio),
    * so the class list stays static, a `JS.set_attribute` can flip it, and
    * the state reaches a screen reader; it is a solid fill with white text,
    * a lightness contrast that does not depend on telling hues apart.
    * Padding is the default compact size; a utility beside it wins. */
-  .ap-segmented {
+  .alternera-segmented {
     @apply inline-flex overflow-hidden rounded-md border border-gray-300 text-xs dark:border-gray-600;
   }
 
-  .ap-segment {
+  .alternera-segment {
     @apply bg-white px-2 py-1 font-medium text-gray-700 transition-colors hover:bg-gray-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700;
   }
 
-  .ap-segment + .ap-segment {
+  .alternera-segment + .alternera-segment {
     @apply border-l border-gray-300 dark:border-gray-600;
   }
 
-  .ap-segment[aria-pressed="true"],
-  .ap-segment[aria-checked="true"] {
+  .alternera-segment[aria-pressed="true"],
+  .alternera-segment[aria-checked="true"] {
     @apply bg-blue-600 text-white hover:bg-blue-600 dark:bg-blue-600 dark:text-white dark:hover:bg-blue-600;
   }
 
-  .ap-segment:disabled {
+  .alternera-segment:disabled {
     @apply cursor-not-allowed bg-gray-50 text-gray-400 hover:bg-gray-50 dark:bg-gray-800/60 dark:text-gray-500 dark:hover:bg-gray-800/60;
   }
 
   /* The Pause/Resume, Refresh and Clear buttons of a filter panel's action
-   * row (`AlterneraProxyWeb.Components.FilterActions`): `ap-btn` at a fixed
+   * row (`AlterneraProxyWeb.Components.FilterActions`): `alternera-btn` at a fixed
    * minimum width so Pause and Resume take the same room, solid gray
-   * (`ap-btn-neutral`) for Pause and Clear, amber-700 while paused (5:1 with
-   * white text, where `ap-btn-warning`'s amber-600 is 3.2:1). A disabled one
-   * turns gray rather than fading, the rule after `ap-btn`'s opacity. */
-  .ap-btn-neutral {
+   * (`alternera-btn-neutral`) for Pause and Clear, amber-700 while paused (5:1 with
+   * white text, where `alternera-btn-warning`'s amber-600 is 3.2:1). A disabled one
+   * turns gray rather than fading, the rule after `alternera-btn`'s opacity. */
+  .alternera-btn-neutral {
     @apply bg-gray-600 text-white shadow-sm hover:bg-gray-700 focus-visible:ring-gray-500;
   }
 
-  .ap-btn-paused {
+  .alternera-btn-paused {
     @apply bg-amber-700 text-white shadow-sm hover:bg-amber-800 focus-visible:ring-amber-500;
   }
 
-  .ap-filter-btn {
+  .alternera-filter-btn {
     @apply min-w-[90px] px-3 phx-click-loading:opacity-75;
   }
 
-  .ap-filter-btn:disabled {
+  .alternera-filter-btn:disabled {
     @apply bg-gray-300 text-gray-500 opacity-100 shadow-none dark:bg-gray-700 dark:text-gray-300;
   }
 
@@ -316,118 +316,118 @@
    * (`AlterneraProxyWeb.Components.Disclosure`). The chevron points right and
    * turns down while it carries `data-open`, so a toggle changes one short
    * attribute and the class list stays static (a stream row writes the span
-   * out as a literal). `ap-collapse-toggle` is the panel header button;
+   * out as a literal). `alternera-collapse-toggle` is the panel header button;
    * `-rail` is its open state at the top of a filter sidebar, a bare
    * chevron. */
-  .ap-chevron {
+  .alternera-chevron {
     @apply shrink-0 transition-transform duration-150;
   }
 
-  .ap-chevron[data-open],
-  .ap-fold-row[open] > summary .ap-chevron {
+  .alternera-chevron[data-open],
+  .alternera-fold-row[open] > summary .alternera-chevron {
     @apply rotate-90;
   }
 
   /* `<.fold_row>`: one line of a list that opens to the row. */
-  .ap-fold-row {
+  .alternera-fold-row {
     @apply border-b border-gray-200 last:border-b-0 dark:border-gray-700;
   }
 
-  .ap-fold-row-line {
+  .alternera-fold-row-line {
     @apply flex cursor-pointer list-none items-center gap-1.5 py-1 text-xs text-gray-800 dark:text-gray-200;
   }
 
-  .ap-fold-row-line::-webkit-details-marker {
+  .alternera-fold-row-line::-webkit-details-marker {
     display: none;
   }
 
-  /* Underline tabs: `ap-tab` is the look of a tab (a bottom border that
-   * turns blue on the active one), `ap-tab-active` the active one,
-   * `ap-tab-sm` the compact text of a sub-tab bar inside a panel. Padding is
+  /* Underline tabs: `alternera-tab` is the look of a tab (a bottom border that
+   * turns blue on the active one), `alternera-tab-active` the active one,
+   * `alternera-tab-sm` the compact text of a sub-tab bar inside a panel. Padding is
    * the bar's layout and stays beside them. `<.alternera_tabs>` renders them;
    * a tab bar that sits in a row with other controls (the monitor's
    * Inbound/Outbound, Search's Simple/Advanced) uses them by hand. The
    * active rule repeats under :hover, which would otherwise win over it. */
-  .ap-tab {
+  .alternera-tab {
     @apply whitespace-nowrap border-b-2 border-transparent text-sm font-medium text-gray-500 transition-colors hover:border-gray-300 hover:text-gray-700 dark:text-gray-300 dark:hover:border-gray-600 dark:hover:text-gray-300;
   }
 
-  .ap-tab-sm {
+  .alternera-tab-sm {
     @apply text-xs;
   }
 
-  .ap-tab-active,
-  .ap-tab-active:hover {
+  .alternera-tab-active,
+  .alternera-tab-active:hover {
     @apply border-blue-500 text-blue-600 dark:border-blue-500 dark:text-blue-400;
   }
 
-  /* An on/off switch: `ap-switch` is the track, `ap-switch-knob` the knob,
+  /* An on/off switch: `alternera-switch` is the track, `alternera-switch-knob` the knob,
    * its sibling, laid over the track's left end by a `relative` parent. On
    * is a checked checkbox before them (`<.enabled_switch>`, a form field)
    * or a parent with aria-checked="true" (`<.switch_button>`, an immediate
    * action). */
-  .ap-switch {
+  .alternera-switch {
     @apply inline-flex h-4 w-7 shrink-0 rounded-full bg-gray-300 transition-colors dark:bg-gray-600;
   }
 
-  .ap-switch-knob {
+  .alternera-switch-knob {
     @apply pointer-events-none absolute left-0.5 top-1/2 h-3 w-3 -translate-y-1/2 rounded-full bg-white shadow transition-transform;
   }
 
-  :checked ~ .ap-switch,
-  [aria-checked="true"] > .ap-switch {
+  :checked ~ .alternera-switch,
+  [aria-checked="true"] > .alternera-switch {
     @apply bg-blue-600 dark:bg-blue-600;
   }
 
-  :checked ~ .ap-switch-knob,
-  [aria-checked="true"] > .ap-switch-knob {
+  :checked ~ .alternera-switch-knob,
+  [aria-checked="true"] > .alternera-switch-knob {
     @apply translate-x-3;
   }
 
-  :focus-visible ~ .ap-switch,
-  [role="switch"]:focus-visible > .ap-switch {
+  :focus-visible ~ .alternera-switch,
+  [role="switch"]:focus-visible > .alternera-switch {
     @apply ring-2 ring-blue-500 ring-offset-1;
   }
 
-  .ap-collapse-toggle {
+  .alternera-collapse-toggle {
     @apply -m-1 flex items-center gap-1.5 rounded p-1 text-left transition-colors hover:bg-gray-50 dark:hover:bg-gray-700;
   }
 
-  .ap-collapse-toggle-rail {
+  .alternera-collapse-toggle-rail {
     @apply m-0 px-2 py-3 text-gray-500 hover:bg-transparent hover:text-gray-900 dark:text-gray-300 dark:hover:bg-transparent dark:hover:text-gray-300;
   }
 
-  /* Badges and pills: `ap-pill` is the shape (small text in a tight box,
-   * rounded; add `ap-pill-round` for a fully round one), `ap-pill-<colour>`
+  /* Badges and pills: `alternera-pill` is the shape (small text in a tight box,
+   * rounded; add `alternera-pill-round` for a fully round one), `alternera-pill-<colour>`
    * the colour, light and dark. The colour classes stand alone, so a helper
-   * that picks a colour for a status returns just `ap-pill-green`. About 300
+   * that picks a colour for a status returns just `alternera-pill-green`. About 300
    * pills and helpers wrote out their own recipe, in four dark-mode styles;
    * the dark one now is a translucent tint with a light text, which keeps a
-   * pill quiet on a gray-800 card. The monitor table's filled `.ap-tbadge`
+   * pill quiet on a gray-800 card. The monitor table's filled `.alternera-tbadge`
    * is a different, deliberately loud look and stays its own. */
-  .ap-pill {
+  .alternera-pill {
     @apply inline-flex items-center whitespace-nowrap rounded px-2 py-0.5 text-xs font-medium;
   }
 
-  .ap-pill-round {
+  .alternera-pill-round {
     @apply rounded-full;
   }
 
-  .ap-pill-gray { @apply bg-gray-100 text-gray-800 dark:bg-gray-700/50 dark:text-gray-300; }
-  .ap-pill-blue { @apply bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400; }
-  .ap-pill-sky { @apply bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-400; }
-  .ap-pill-indigo { @apply bg-indigo-100 text-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-400; }
-  .ap-pill-purple { @apply bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400; }
-  .ap-pill-fuchsia { @apply bg-fuchsia-100 text-fuchsia-800 dark:bg-fuchsia-900/30 dark:text-fuchsia-400; }
-  .ap-pill-pink { @apply bg-pink-100 text-pink-800 dark:bg-pink-900/30 dark:text-pink-400; }
-  .ap-pill-red { @apply bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400; }
-  .ap-pill-orange { @apply bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400; }
-  .ap-pill-amber { @apply bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400; }
-  .ap-pill-yellow { @apply bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400; }
-  .ap-pill-green { @apply bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400; }
-  .ap-pill-emerald { @apply bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400; }
-  .ap-pill-cyan { @apply bg-cyan-100 text-cyan-800 dark:bg-cyan-900/30 dark:text-cyan-400; }
-  .ap-pill-teal { @apply bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-400; }
+  .alternera-pill-gray { @apply bg-gray-100 text-gray-800 dark:bg-gray-700/50 dark:text-gray-300; }
+  .alternera-pill-blue { @apply bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400; }
+  .alternera-pill-sky { @apply bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-400; }
+  .alternera-pill-indigo { @apply bg-indigo-100 text-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-400; }
+  .alternera-pill-purple { @apply bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400; }
+  .alternera-pill-fuchsia { @apply bg-fuchsia-100 text-fuchsia-800 dark:bg-fuchsia-900/30 dark:text-fuchsia-400; }
+  .alternera-pill-pink { @apply bg-pink-100 text-pink-800 dark:bg-pink-900/30 dark:text-pink-400; }
+  .alternera-pill-red { @apply bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400; }
+  .alternera-pill-orange { @apply bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400; }
+  .alternera-pill-amber { @apply bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400; }
+  .alternera-pill-yellow { @apply bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400; }
+  .alternera-pill-green { @apply bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400; }
+  .alternera-pill-emerald { @apply bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400; }
+  .alternera-pill-cyan { @apply bg-cyan-100 text-cyan-800 dark:bg-cyan-900/30 dark:text-cyan-400; }
+  .alternera-pill-teal { @apply bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-400; }
 
   /* A card: the white (dark: gray-800) box with a border, a light shadow and
    * rounded corners that holds a section, a table or a panel. About a hundred
@@ -435,116 +435,116 @@
    * or `shadow-sm`); this is the one look they share now. Padding, margins
    * and overflow stay utilities beside it, since they differ per card. A
    * status box is a `<.callout>`, not a tinted card. */
-  .ap-card {
+  .alternera-card {
     @apply rounded-lg border border-gray-300 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-800;
   }
 
   /* The pipeline flow view (PipelinesLive.Flow, hook FlowCanvas). Nested
-   * flexbox lays the steps out; `data-orientation="vertical"` on `.ap-flow`
+   * flexbox lays the steps out; `data-orientation="vertical"` on `.alternera-flow`
    * turns every sequence into a column and every container's lanes into a
    * row, so the orientation is one attribute. The hook pans and zooms
-   * `.ap-flow-world` with a transform. */
-  .ap-flow {
+   * `.alternera-flow-world` with a transform. */
+  .alternera-flow {
     @apply overflow-hidden;
   }
-  .ap-flow-viewport {
+  .alternera-flow-viewport {
     @apply relative h-[70vh] min-h-[24rem] cursor-grab overflow-hidden bg-gray-50 outline-none dark:bg-gray-900;
     background-image: radial-gradient(circle, rgb(156 163 175 / 0.35) 1px, transparent 1px);
     background-size: 20px 20px;
     touch-action: none;
   }
-  .ap-flow-viewport[data-dragging] {
+  .alternera-flow-viewport[data-dragging] {
     @apply cursor-grabbing select-none;
   }
-  .ap-flow:fullscreen {
+  .alternera-flow:fullscreen {
     @apply flex flex-col rounded-none;
   }
-  .ap-flow:fullscreen .ap-flow-body {
+  .alternera-flow:fullscreen .alternera-flow-body {
     @apply min-h-0 flex-1;
   }
-  .ap-flow:fullscreen .ap-flow-viewport {
+  .alternera-flow:fullscreen .alternera-flow-viewport {
     @apply h-auto;
   }
   /* The canvas and, beside it, the details of the step picked (below it
    * on a phone). */
-  .ap-flow-body {
+  .alternera-flow-body {
     @apply flex flex-col sm:flex-row;
   }
-  .ap-flow-body > .ap-flow-viewport {
+  .alternera-flow-body > .alternera-flow-viewport {
     @apply min-w-0 flex-1;
   }
-  .ap-flow-details {
+  .alternera-flow-details {
     @apply flex max-h-[70vh] flex-none flex-col border-t border-gray-200 bg-white sm:w-[30rem] sm:border-l sm:border-t-0 dark:border-gray-700 dark:bg-gray-800;
   }
-  .ap-flow:fullscreen .ap-flow-details {
+  .alternera-flow:fullscreen .alternera-flow-details {
     @apply max-h-none;
   }
   /* The test editor's canvas after Edit (`TestsLive.Editor.FlowMode`): the
    * form stands where the panel was, showing the column that holds the node
    * picked. The other columns stay in the form Save submits. The Text
    * layout's sidebar sits right of the text. */
-  .ap-test-flow-edit {
+  .alternera-test-flow-edit {
     @apply mt-3 flex flex-col gap-3 sm:flex-row;
   }
-  .ap-test-flow-edit > .ap-flow {
+  .alternera-test-flow-edit > .alternera-flow {
     @apply mt-0 min-w-0 flex-1;
   }
-  .ap-test-flow-edit > fieldset {
+  .alternera-test-flow-edit > fieldset {
     @apply max-h-[70vh] flex-none overflow-y-auto sm:w-[30rem];
   }
   /* A node with nothing to edit keeps its panel inside the canvas. */
-  .ap-test-flow-edit[data-column="none"] > fieldset {
+  .alternera-test-flow-edit[data-column="none"] > fieldset {
     display: none;
   }
-  .ap-test-flow-edit [data-test-column] {
+  .alternera-test-flow-edit [data-test-column] {
     display: none !important;
   }
-  .ap-test-flow-edit[data-column="test"] [data-test-column="test"],
-  .ap-test-flow-edit[data-column="answer"] [data-test-column="answer"],
-  .ap-test-flow-edit[data-column="request"] [data-test-column="request"] {
+  .alternera-test-flow-edit[data-column="test"] [data-test-column="test"],
+  .alternera-test-flow-edit[data-column="answer"] [data-test-column="answer"],
+  .alternera-test-flow-edit[data-column="request"] [data-test-column="request"] {
     display: block !important;
   }
   /* Match sits inside the test's column, and stands alone there. */
-  .ap-test-flow-edit[data-column="match"] [data-test-column="test"],
-  .ap-test-flow-edit[data-column="match"] [data-test-column="match"] {
+  .alternera-test-flow-edit[data-column="match"] [data-test-column="test"],
+  .alternera-test-flow-edit[data-column="match"] [data-test-column="match"] {
     display: block !important;
   }
-  .ap-test-flow-edit[data-column="match"]
+  .alternera-test-flow-edit[data-column="match"]
     [data-test-column="test"]
     > :not([data-test-column="match"]) {
     display: none !important;
   }
-  .ap-test-flow-edit[data-column="match"] [data-test-column="match"] {
+  .alternera-test-flow-edit[data-column="match"] [data-test-column="match"] {
     @apply border-t-0 pt-0;
   }
   /* Executions on the canvas: the runs' list left of it. */
-  .ap-test-run-canvas {
+  .alternera-test-run-canvas {
     @apply flex flex-col gap-3 xl:flex-row xl:items-start;
   }
-  .ap-test-run-canvas > :first-child {
+  .alternera-test-run-canvas > :first-child {
     @apply xl:w-[22rem] xl:flex-none;
   }
   /* Parallel read only (`FlowMode.columns/1`): a card that changed is
    * ringed as a canvas node is, and says so in words. */
-  .ap-test-columns {
+  .alternera-test-columns {
     @apply mt-3 grid gap-3;
     grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
   }
-  .ap-test-columns [data-diff="changed"] {
+  .alternera-test-columns [data-diff="changed"] {
     border-width: 2px;
     border-color: var(--color-amber-500);
   }
-  .ap-flow-sheet[data-diff="changed"],
-  .ap-flow-terminal[data-diff="changed"] {
+  .alternera-flow-sheet[data-diff="changed"],
+  .alternera-flow-terminal[data-diff="changed"] {
     @apply border-2 border-amber-500 dark:border-amber-400;
   }
-  .ap-test-text-side {
+  .alternera-test-text-side {
     @apply flex flex-col gap-3 lg:flex-row lg:items-start;
   }
-  .ap-test-text-side > :first-child {
+  .alternera-test-text-side > :first-child {
     @apply min-w-0 flex-1;
   }
-  .ap-test-text-side > :last-child {
+  .alternera-test-text-side > :last-child {
     @apply lg:w-[30rem] lg:flex-none;
   }
   /* Parallel and Text scroll with the page, so its mode row sticks: under the
@@ -554,44 +554,44 @@
    * scrolls through). `clip` keeps the card's rounded corners without
    * making the card a scroll container, as `hidden` does, which would
    * hold the row in place. The editor's sticky heading, column and
-   * section headers stack under the row (`--ap-editor-top`, 0 elsewhere);
+   * section headers stack under the row (`--alternera-editor-top`, 0 elsewhere);
    * the row is z-30 so it covers the heading's top padding. */
-  .ap-flow:is([data-layout="parallel"], [data-layout="text"]) {
-    --ap-flow-head-top: 3.5rem;
-    --ap-editor-top: calc(var(--ap-flow-head-top) + 2.75rem);
+  .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) {
+    --alternera-flow-head-top: 3.5rem;
+    --alternera-editor-top: calc(var(--alternera-flow-head-top) + 2.75rem);
     overflow: clip;
   }
-  #workbench-modal-body .ap-flow:is([data-layout="parallel"], [data-layout="text"]) {
-    --ap-flow-head-top: -1rem;
+  #workbench-modal-body .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) {
+    --alternera-flow-head-top: -1rem;
   }
-  [data-workbench-scroll] .ap-flow:is([data-layout="parallel"], [data-layout="text"]) {
-    --ap-flow-head-top: -0.75rem;
+  [data-workbench-scroll] .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) {
+    --alternera-flow-head-top: -0.75rem;
   }
-  .ap-flow:is([data-layout="parallel"], [data-layout="text"]) > .ap-flow-header {
+  .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) > .alternera-flow-header {
     @apply sticky z-30 min-h-11 bg-white dark:bg-gray-800;
-    top: var(--ap-flow-head-top);
+    top: var(--alternera-flow-head-top);
   }
   /* Parallel and Text (`FlowParallel`): no canvas; the tab's list
    * (Tests, History) is the first column, the editor beside it. */
-  .ap-flow:is([data-layout="parallel"], [data-layout="text"]) .ap-flow-main {
+  .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) .alternera-flow-main {
     @apply flex flex-col sm:flex-row sm:items-start;
   }
-  .ap-flow:is([data-layout="parallel"], [data-layout="text"]) .ap-flow-body {
+  .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) .alternera-flow-body {
     @apply flex-none sm:w-80 sm:flex-col;
   }
-  .ap-flow:is([data-layout="parallel"], [data-layout="text"]) .ap-flow-details-tabbed,
-  .ap-flow:is([data-layout="parallel"], [data-layout="text"]) .ap-flow-history-list,
-  .ap-flow:is([data-layout="parallel"], [data-layout="text"]) .ap-flow-tests-list {
+  .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) .alternera-flow-details-tabbed,
+  .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) .alternera-flow-history-list,
+  .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) .alternera-flow-tests-list {
     @apply w-full sm:w-80;
   }
-  .ap-flow:is([data-layout="parallel"], [data-layout="text"]) .ap-flow-parallel {
+  .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) .alternera-flow-parallel {
     @apply min-w-0 flex-1;
   }
-  .ap-flow:is([data-layout="parallel"], [data-layout="text"]) [data-flow-action],
-  .ap-flow:is([data-layout="parallel"], [data-layout="text"]) [data-flow-zoom-label] {
+  .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) [data-flow-action],
+  .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) [data-flow-zoom-label] {
     @apply hidden;
   }
-  .ap-flow-parallel {
+  .alternera-flow-parallel {
     @apply p-3;
   }
   /* History (`FlowHistoryPanel`): the versions left of the diagram, the
@@ -600,14 +600,14 @@
   /* History with a step picked: the details column holds the revision's
    * panel and the step's, a tab each; the panel inside drops its own
    * frame. */
-  .ap-flow-details-tabbed {
+  .alternera-flow-details-tabbed {
     @apply flex max-h-[70vh] flex-none flex-col border-t border-gray-200 bg-white sm:w-[30rem] sm:border-l sm:border-t-0 dark:border-gray-700 dark:bg-gray-800;
   }
-  .ap-flow:fullscreen .ap-flow-details-tabbed {
+  .alternera-flow:fullscreen .alternera-flow-details-tabbed {
     @apply max-h-none;
   }
   /* `!important`: a panel's own `sm:w-80` is a utility, which beats this. */
-  .ap-flow-details-tabbed > .ap-flow-details {
+  .alternera-flow-details-tabbed > .alternera-flow-details {
     @apply min-h-0 flex-1 border-0;
     width: auto !important;
   }
@@ -627,247 +627,247 @@
 
   /* What the test picked says of a node (`FlowTestFacts`), at its bottom:
    * sky for what held, orange for what did not, the words say which. */
-  .ap-flow-facts {
+  .alternera-flow-facts {
     @apply mt-1 block w-full max-w-[13rem] space-y-0.5;
   }
-  .ap-flow-fact {
+  .alternera-flow-fact {
     @apply block w-full max-w-[13rem] truncate text-left text-[11px] font-medium text-gray-600 dark:text-gray-300;
   }
-  .ap-flow-fact[data-tone="pass"] {
+  .alternera-flow-fact[data-tone="pass"] {
     @apply text-sky-700 dark:text-sky-300;
   }
-  .ap-flow-fact[data-tone="fail"] {
+  .alternera-flow-fact[data-tone="fail"] {
     @apply text-orange-700 dark:text-orange-300;
   }
   /* Tests (`FlowTestsPanel`): the tests left of the diagram. */
-  .ap-flow-tests-list {
+  .alternera-flow-tests-list {
     @apply flex max-h-[70vh] flex-none flex-col border-b border-gray-200 bg-white sm:w-[26rem] sm:border-b-0 sm:border-r dark:border-gray-700 dark:bg-gray-800;
   }
-  .ap-flow:fullscreen .ap-flow-tests-list {
+  .alternera-flow:fullscreen .alternera-flow-tests-list {
     @apply max-h-none;
   }
-  .ap-flow-history-list {
+  .alternera-flow-history-list {
     @apply flex max-h-[70vh] flex-none flex-col border-b border-gray-200 bg-white sm:w-56 sm:border-b-0 sm:border-r dark:border-gray-700 dark:bg-gray-800;
   }
-  .ap-flow:fullscreen .ap-flow-history-list {
+  .alternera-flow:fullscreen .alternera-flow-history-list {
     @apply max-h-none;
   }
-  .ap-flow-history-row {
+  .alternera-flow-history-row {
     @apply flex items-start gap-2 border-l-2 border-transparent px-3 py-1.5 hover:bg-gray-50 dark:hover:bg-gray-700/50;
   }
-  .ap-flow-history-row[aria-current="true"] {
+  .alternera-flow-history-row[aria-current="true"] {
     @apply border-l-blue-500 bg-blue-50/60 dark:bg-blue-900/20;
   }
-  .ap-flow-history-text {
+  .alternera-flow-history-text {
     @apply h-[70vh] min-h-[24rem] min-w-0 flex-1 overflow-auto bg-white p-3 dark:bg-gray-800;
   }
-  .ap-flow:fullscreen .ap-flow-history-text {
+  .alternera-flow:fullscreen .alternera-flow-history-text {
     @apply h-auto;
   }
-  .ap-flow-node[data-diff="added"],
-  .ap-flow-container[data-diff="added"] {
+  .alternera-flow-node[data-diff="added"],
+  .alternera-flow-container[data-diff="added"] {
     @apply border-2 border-sky-500 dark:border-sky-400;
   }
-  .ap-flow-node[data-diff="changed"],
-  .ap-flow-container[data-diff="changed"] {
+  .alternera-flow-node[data-diff="changed"],
+  .alternera-flow-container[data-diff="changed"] {
     @apply border-2 border-amber-500 dark:border-amber-400;
   }
-  .ap-flow-node[data-diff="moved"],
-  .ap-flow-container[data-diff="moved"] {
+  .alternera-flow-node[data-diff="moved"],
+  .alternera-flow-container[data-diff="moved"] {
     @apply border-2 border-dashed border-gray-500 dark:border-gray-400;
   }
   /* The same comparison in Parallel's editor (`FlowParallel`): a step
    * card's border as on the canvas, its change named in words in its
    * corner, and the section holding one ringed. */
   /* `!important`: the card's own border utilities would win otherwise. */
-  .ap-flow-parallel [data-pipeline-step][data-diff] {
+  .alternera-flow-parallel [data-pipeline-step][data-diff] {
     position: relative;
     border-width: 2px !important;
   }
-  .ap-flow-parallel [data-pipeline-step][data-diff="added"] {
+  .alternera-flow-parallel [data-pipeline-step][data-diff="added"] {
     border-color: var(--color-sky-500) !important;
   }
-  .ap-flow-parallel [data-pipeline-step][data-diff="changed"] {
+  .alternera-flow-parallel [data-pipeline-step][data-diff="changed"] {
     border-color: var(--color-amber-500) !important;
   }
-  .ap-flow-parallel [data-pipeline-step][data-diff="moved"] {
+  .alternera-flow-parallel [data-pipeline-step][data-diff="moved"] {
     border-style: dashed !important;
     border-color: var(--color-gray-500) !important;
   }
-  .ap-flow-parallel [data-pipeline-step][data-diff]::after {
+  .alternera-flow-parallel [data-pipeline-step][data-diff]::after {
     content: attr(data-diff);
     @apply pointer-events-none absolute -top-2.5 right-3 rounded bg-white px-1.5 text-[10px] font-semibold uppercase tracking-wide text-gray-700 dark:bg-gray-800 dark:text-gray-200;
   }
-  .ap-flow-parallel section[data-section][data-diff] {
+  .alternera-flow-parallel section[data-section][data-diff] {
     @apply rounded-r-md ring-1 ring-amber-500/60 dark:ring-amber-400/60;
   }
-  .ap-flow-details-heading {
+  .alternera-flow-details-heading {
     @apply mb-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500 dark:text-gray-400;
   }
   /* A pipeline drawn among its wrappers: a wrapper's frame holds the next
    * pipeline after its Continue step; the pipeline itself is outlined. */
-  .ap-flow-frame {
+  .alternera-flow-frame {
     @apply flex flex-none flex-col items-start gap-3 rounded-xl border border-gray-400 bg-white/40 p-3 dark:border-gray-500 dark:bg-gray-800/30;
   }
-  .ap-flow-frame-self {
+  .alternera-flow-frame-self {
     @apply border-2 border-blue-500 dark:border-blue-400;
   }
-  .ap-flow-frame-head {
+  .alternera-flow-frame-head {
     @apply flex items-center gap-2 whitespace-nowrap;
   }
-  .ap-flow-world {
+  .alternera-flow-world {
     @apply absolute left-0 top-0 inline-flex flex-col items-start gap-6 p-8;
     transform-origin: 0 0;
   }
-  .ap-flow-seq {
+  .alternera-flow-seq {
     @apply flex flex-row items-center;
   }
-  .ap-flow[data-orientation="vertical"] .ap-flow-seq {
+  .alternera-flow[data-orientation="vertical"] .alternera-flow-seq {
     @apply flex-col;
   }
-  .ap-flow-arrow {
+  .alternera-flow-arrow {
     @apply relative h-px w-6 flex-none bg-gray-400 dark:bg-gray-500;
   }
-  .ap-flow-arrow::after {
+  .alternera-flow-arrow::after {
     content: "";
     @apply absolute -right-px -top-[4px] border-y-[4.5px] border-l-[6px] border-y-transparent border-l-gray-400 dark:border-l-gray-500;
   }
-  .ap-flow[data-orientation="vertical"] .ap-flow-arrow {
+  .alternera-flow[data-orientation="vertical"] .alternera-flow-arrow {
     @apply h-5 w-px;
   }
-  .ap-flow[data-orientation="vertical"] .ap-flow-arrow::after {
+  .alternera-flow[data-orientation="vertical"] .alternera-flow-arrow::after {
     @apply -bottom-px -left-[4px] right-auto top-auto border-x-[4.5px] border-y-0 border-t-[6px] border-x-transparent border-t-gray-400 dark:border-t-gray-500;
   }
   /* The flow's two ends: a one-line pill (the name, the method or the
    * status), both at least as wide as the other, and over it a caption
    * of facts, out of the layout so the arrows stay level
    * (`FlowComponents.terminal/1`). */
-  .ap-flow-terminal {
+  .alternera-flow-terminal {
     @apply relative inline-flex min-w-[8.5rem] flex-none cursor-pointer items-center justify-center gap-1.5 rounded-full border border-gray-400 bg-white px-3 py-1 text-xs font-medium text-gray-600 hover:border-blue-400 dark:border-gray-500 dark:bg-gray-800 dark:text-gray-300 dark:hover:border-blue-500;
   }
-  .ap-flow-terminal-caption {
+  .alternera-flow-terminal-caption {
     @apply absolute bottom-full left-1/2 mb-1 inline-flex -translate-x-1/2 items-center gap-1 whitespace-nowrap text-[11px] font-normal text-gray-500 dark:text-gray-400;
   }
-  .ap-flow-terminal[data-selected] {
+  .alternera-flow-terminal[data-selected] {
     @apply ring-2 ring-blue-500 ring-offset-2 ring-offset-gray-50 dark:ring-offset-gray-900;
   }
-  .ap-flow-section {
+  .alternera-flow-section {
     @apply relative flex-none rounded-xl border border-dashed border-gray-300 px-3 pb-3 pt-7 dark:border-gray-600;
   }
-  .ap-flow-section-error {
+  .alternera-flow-section-error {
     @apply border-orange-300 dark:border-orange-700;
   }
-  .ap-flow-section-label {
+  .alternera-flow-section-label {
     @apply absolute left-3 top-1.5 whitespace-nowrap text-xs font-semibold text-gray-600 dark:text-gray-300;
   }
-  .ap-flow-node {
+  .alternera-flow-node {
     @apply flex w-44 flex-none cursor-pointer flex-col items-start gap-0.5 rounded-md border border-gray-300 bg-white px-2.5 py-1.5 text-left shadow-sm transition-colors hover:border-blue-400 dark:border-gray-600 dark:bg-gray-800 dark:hover:border-blue-500;
   }
-  .ap-flow-node[data-selected],
-  .ap-flow-container-head[data-selected] {
+  .alternera-flow-node[data-selected],
+  .alternera-flow-container-head[data-selected] {
     @apply ring-2 ring-blue-500 ring-offset-2 ring-offset-gray-50 dark:ring-offset-gray-900;
   }
-  .ap-flow-node-pivot {
+  .alternera-flow-node-pivot {
     @apply border-2 border-blue-500 dark:border-blue-400;
   }
-  .ap-flow-node-inactive {
+  .alternera-flow-node-inactive {
     @apply border-dashed opacity-60;
   }
   /* The Preview's overlay: a node that did not run on the exchange while
    * its pipeline did. */
-  .ap-flow-node-idle {
+  .alternera-flow-node-idle {
     @apply opacity-40;
   }
-  .ap-flow-node-name {
+  .alternera-flow-node-name {
     @apply text-xs font-semibold text-gray-900 dark:text-white;
   }
-  .ap-flow-node-id {
+  .alternera-flow-node-id {
     @apply max-w-full truncate font-mono text-[11px] text-gray-500 dark:text-gray-400;
   }
-  .ap-flow-node-summary {
+  .alternera-flow-node-summary {
     @apply line-clamp-2 max-w-full text-[11px] leading-snug text-gray-600 dark:text-gray-300;
   }
-  .ap-flow-container {
+  .alternera-flow-container {
     @apply flex flex-none flex-col rounded-lg border border-gray-300 bg-white/70 dark:border-gray-600 dark:bg-gray-800/60;
   }
   /* A Call step holding its callee's flow (the Called pipelines switch). */
-  .ap-flow-call {
+  .alternera-flow-call {
     @apply border-indigo-300 dark:border-indigo-700;
   }
-  .ap-flow-container.ap-flow-node-pivot {
+  .alternera-flow-container.alternera-flow-node-pivot {
     @apply border-2 border-blue-500 dark:border-blue-400;
   }
-  .ap-flow-container-head {
+  .alternera-flow-container-head {
     @apply flex cursor-pointer items-baseline gap-2 rounded-t-lg border-b border-gray-200 px-2.5 py-1 text-left hover:bg-gray-100 dark:border-gray-700 dark:hover:bg-gray-700/60;
   }
-  .ap-flow-lanes {
+  .alternera-flow-lanes {
     @apply flex flex-col gap-2 p-2;
   }
-  .ap-flow[data-orientation="vertical"] .ap-flow-lanes {
+  .alternera-flow[data-orientation="vertical"] .alternera-flow-lanes {
     @apply flex-row items-start;
   }
-  .ap-flow-lane {
+  .alternera-flow-lane {
     @apply flex flex-col items-start gap-1 border-l-2 border-gray-300 pl-2 dark:border-gray-600;
   }
-  .ap-flow[data-orientation="vertical"] .ap-flow-lane {
+  .alternera-flow[data-orientation="vertical"] .alternera-flow-lane {
     @apply items-center border-l-0 border-t-2 pl-0 pt-1;
   }
-  .ap-flow-lane-label {
+  .alternera-flow-lane-label {
     @apply max-w-[14rem] truncate text-[11px] italic text-gray-500 dark:text-gray-400;
   }
-  .ap-flow-empty {
+  .alternera-flow-empty {
     @apply px-2 py-1 text-xs italic text-gray-400 dark:text-gray-500;
   }
   /* Edit mode: a place a step may go (a click opens the step picker), and
    * the step being dragged to one (`FlowCanvas`). While a step is dragged
    * the places grow, and the one under the pointer is filled. */
-  .ap-flow-slot {
+  .alternera-flow-slot {
     @apply mx-1 flex h-5 w-5 flex-none cursor-pointer items-center justify-center rounded-full border border-dashed border-gray-400 bg-white text-gray-500 transition hover:border-solid hover:border-blue-500 hover:text-blue-600 dark:border-gray-500 dark:bg-gray-800 dark:text-gray-400 dark:hover:border-blue-400 dark:hover:text-blue-300;
   }
-  .ap-flow[data-orientation="vertical"] .ap-flow-slot {
+  .alternera-flow[data-orientation="vertical"] .alternera-flow-slot {
     @apply mx-0 my-1;
   }
-  .ap-flow-slot[data-active] {
+  .alternera-flow-slot[data-active] {
     @apply border-solid border-blue-500 text-blue-600 ring-2 ring-blue-500 ring-offset-2 ring-offset-gray-50 dark:border-blue-400 dark:text-blue-300 dark:ring-offset-gray-900;
   }
-  .ap-flow[data-moving] .ap-flow-slot {
+  .alternera-flow[data-moving] .alternera-flow-slot {
     @apply h-7 w-7 border-blue-400 dark:border-blue-500;
   }
-  .ap-flow[data-moving] .ap-flow-slot[data-drop-hover] {
+  .alternera-flow[data-moving] .alternera-flow-slot[data-drop-hover] {
     @apply border-solid border-blue-600 bg-blue-600 text-white dark:border-blue-400 dark:bg-blue-500;
   }
-  .ap-flow[data-editing] [data-flow-draggable] {
+  .alternera-flow[data-editing] [data-flow-draggable] {
     @apply cursor-grab;
   }
-  .ap-flow[data-moving] [data-flow-moving] {
+  .alternera-flow[data-moving] [data-flow-moving] {
     @apply opacity-40;
   }
   /* The pipeline's settings, a card above the flow, and its match, the
    * gate between Request and Before (`FlowComponents`). */
   /* The pipeline's own settings: a sheet, not a step (no step's border
    * or width), a filled band with its name over rows of settings. */
-  .ap-flow-sheet {
+  .alternera-flow-sheet {
     @apply flex w-80 flex-none cursor-pointer flex-col overflow-hidden rounded-lg border border-gray-300 bg-white text-left shadow-sm transition-colors hover:border-gray-400 dark:border-gray-600 dark:bg-gray-800 dark:hover:border-gray-500;
   }
-  .ap-flow-sheet[data-selected] {
+  .alternera-flow-sheet[data-selected] {
     @apply ring-2 ring-blue-500 ring-offset-2 ring-offset-gray-50 dark:ring-offset-gray-900;
   }
-  .ap-flow-sheet-band {
+  .alternera-flow-sheet-band {
     @apply flex flex-col gap-0.5 border-b border-gray-200 bg-gray-100 px-3 py-2 dark:border-gray-600 dark:bg-gray-700/70;
   }
-  .ap-flow-sheet-kind {
+  .alternera-flow-sheet-kind {
     @apply inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400;
   }
-  .ap-flow-sheet-name {
+  .alternera-flow-sheet-name {
     @apply truncate text-sm font-semibold text-gray-900 dark:text-white;
   }
-  .ap-flow-sheet-body {
+  .alternera-flow-sheet-body {
     @apply flex flex-col gap-1.5 px-3 py-2 text-xs text-gray-700 dark:text-gray-200;
   }
-  .ap-flow-sheet-label {
+  .alternera-flow-sheet-label {
     @apply text-gray-500 dark:text-gray-400;
   }
-  .ap-flow-match {
+  .alternera-flow-match {
     @apply w-44 border-dashed;
   }
   /* A private pipeline (`Pipelines.Private`, `data-private`): no request
@@ -875,170 +875,170 @@
    * steps are), a band saying how it runs, its callers under the card,
    * and its parameters in the Match box's place. Always with the word
    * Private: never the colour alone. */
-  .ap-flow[data-private] .ap-flow-viewport {
+  .alternera-flow[data-private] .alternera-flow-viewport {
     outline: 2px dashed var(--color-indigo-400);
     outline-offset: -10px;
   }
-  .ap-flow-private-band {
+  .alternera-flow-private-band {
     @apply flex flex-wrap items-center gap-2 border-b border-l-4 border-gray-200 border-l-indigo-500 bg-white px-3 py-1.5 text-xs text-gray-700 dark:border-gray-700 dark:border-l-indigo-400 dark:bg-gray-900/60 dark:text-gray-200;
   }
-  .ap-flow-called-by {
+  .alternera-flow-called-by {
     @apply -mt-2 mb-4 w-80 space-y-0.5 rounded-lg border border-gray-200 bg-white px-3 py-2 text-xs dark:border-gray-700 dark:bg-gray-800;
   }
-  .ap-flow-params {
+  .alternera-flow-params {
     @apply w-48 border-indigo-300 dark:border-indigo-700;
   }
   /* Edit mode: a choice branch's handle and arrows (`FlowCanvas` drags
    * the handle onto another branch). In the vertical orientation the
    * branches stand side by side, so the arrows point sideways. */
-  .ap-flow-branch-handle {
+  .alternera-flow-branch-handle {
     @apply flex-none cursor-grab rounded p-0.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:text-gray-500 dark:hover:bg-gray-700 dark:hover:text-gray-200;
   }
-  .ap-flow-branch-arrow {
+  .alternera-flow-branch-arrow {
     @apply flex-none rounded p-0.5 text-gray-500 hover:bg-gray-100 hover:text-blue-600 disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent disabled:hover:text-gray-500 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-blue-300;
   }
-  .ap-flow[data-orientation="vertical"] .ap-flow-branch-arrow {
+  .alternera-flow[data-orientation="vertical"] .alternera-flow-branch-arrow {
     @apply -rotate-90;
   }
-  .ap-flow[data-moving] .ap-flow-lane[data-flow-branch-of] {
+  .alternera-flow[data-moving] .alternera-flow-lane[data-flow-branch-of] {
     @apply rounded outline-dashed outline-1 outline-blue-400 dark:outline-blue-500;
   }
-  .ap-flow[data-moving] .ap-flow-lane[data-drop-hover] {
+  .alternera-flow[data-moving] .alternera-flow-lane[data-drop-hover] {
     @apply bg-blue-500/10 outline-2 outline-solid outline-blue-600 dark:outline-blue-400;
   }
   /* What the step being edited did on the preview's exchange (the live
    * preview): a card laid under the step (beside it, vertical), over what
    * is there, out of the layout, so nothing on the canvas moves. */
-  .ap-flow-node-anchor {
+  .alternera-flow-node-anchor {
     @apply relative z-10 flex flex-none flex-row items-center;
   }
-  .ap-flow[data-orientation="vertical"] .ap-flow-node-anchor {
+  .alternera-flow[data-orientation="vertical"] .alternera-flow-node-anchor {
     @apply flex-col;
   }
   /* As big as what it shows, up to its largest size, which a drag of its
    * corner sets (`FlowCanvas` keeps it as the max); scrolled inside past
    * it. The canvas neither pans nor picks a step from it. */
-  /* Drawn as the Match box is (`.ap-flow-node` with a dashed border),
+  /* Drawn as the Match box is (`.alternera-flow-node` with a dashed border),
    * with a shadow, as it lies over the canvas. */
-  .ap-flow-node-result {
+  .alternera-flow-node-result {
     @apply absolute left-0 top-full z-20 mt-2 flex max-h-72 w-max max-w-[28rem] min-w-[14rem] cursor-auto flex-col gap-1 overflow-auto rounded-md border border-dashed border-gray-300 bg-white px-2.5 py-1.5 text-left shadow-lg dark:border-gray-600 dark:bg-gray-800;
     resize: both;
   }
   /* Vertical, the steps go down: the card lies beside the step, over the
    * empty canvas to its right, not over the steps under it. */
-  .ap-flow[data-orientation="vertical"] .ap-flow-node-result {
+  .alternera-flow[data-orientation="vertical"] .alternera-flow-node-result {
     @apply left-full top-0 mt-0 ml-3;
   }
-  .ap-flow-node-result-head {
+  .alternera-flow-node-result-head {
     @apply flex items-center gap-1.5;
   }
-  .ap-flow-node-result-label {
+  .alternera-flow-node-result-label {
     @apply block font-mono text-[11px] text-gray-500 dark:text-gray-400;
   }
-  .ap-flow-node-result-line {
+  .alternera-flow-node-result-line {
     @apply block whitespace-pre font-mono text-[11px] leading-snug text-gray-700 dark:text-gray-200;
   }
-  .ap-flow-node-result-del {
+  .alternera-flow-node-result-del {
     @apply bg-red-50 text-red-700 dark:bg-red-900/30 dark:text-red-300;
   }
-  .ap-flow-node-result-add {
+  .alternera-flow-node-result-add {
     @apply bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300;
   }
-  .ap-flow-node-result-more {
+  .alternera-flow-node-result-more {
     @apply block font-sans text-[10px] italic text-gray-500 dark:text-gray-400;
   }
-  .ap-flow-ghost {
+  .alternera-flow-ghost {
     @apply pointer-events-none fixed z-50 rounded-md border border-blue-500 bg-white px-2.5 py-1 text-xs font-semibold text-gray-900 shadow-lg dark:border-blue-400 dark:bg-gray-800 dark:text-white;
   }
 
   /* A plain HTML table: the Observatory's results and metrics, the pipeline
-   * stores. `ap-table` styles its own header and body cells from here, so a
+   * stores. `alternera-table` styles its own header and body cells from here, so a
    * cell carries only what differs (`text-right`, `font-mono`, a width); the
    * text size is the table's (`text-sm`, or a `text-xs` beside the class).
-   * `ap-table-compact` is the denser one-row-per-case look, `ap-table-plain`
+   * `alternera-table-compact` is the denser one-row-per-case look, `alternera-table-plain`
    * the borderless stats table inside a card (no header band, a rule under
    * the header, flush outer columns). The selectors go through `>` so a
    * table nested in a cell keeps its own look. The resizable, sortable lists
    * are `<.alternera_simple_table>`, a different component. */
-  .ap-table {
+  .alternera-table {
     @apply min-w-full divide-y divide-gray-200 text-sm dark:divide-gray-700;
   }
 
-  .ap-table > thead {
+  .alternera-table > thead {
     @apply bg-gray-50 dark:bg-gray-900;
   }
 
-  .ap-table > thead > tr > th {
+  .alternera-table > thead > tr > th {
     @apply px-4 py-2 text-left text-xs font-medium uppercase text-gray-500 dark:text-gray-300;
   }
 
-  .ap-table > tbody {
+  .alternera-table > tbody {
     @apply divide-y divide-gray-200 dark:divide-gray-700;
   }
 
-  .ap-table > tbody > tr > td {
+  .alternera-table > tbody > tr > td {
     @apply px-4 py-2;
   }
 
-  .ap-table-compact > thead > tr > th,
-  .ap-table-compact > tbody > tr > td {
+  .alternera-table-compact > thead > tr > th,
+  .alternera-table-compact > tbody > tr > td {
     @apply px-3 py-1.5;
   }
 
-  .ap-table-plain {
+  .alternera-table-plain {
     @apply w-full divide-y-0;
   }
 
-  .ap-table-plain > thead {
+  .alternera-table-plain > thead {
     @apply bg-transparent dark:bg-transparent;
   }
 
-  .ap-table-plain > thead > tr {
+  .alternera-table-plain > thead > tr {
     @apply border-b border-gray-200 dark:border-gray-700;
   }
 
-  .ap-table-plain > thead > tr > th,
-  .ap-table-plain > tbody > tr > td {
+  .alternera-table-plain > thead > tr > th,
+  .alternera-table-plain > tbody > tr > td {
     @apply px-2 py-1 normal-case first:pl-0 last:pr-0;
   }
 
-  .ap-table-plain > tbody {
+  .alternera-table-plain > tbody {
     @apply divide-gray-100 dark:divide-gray-800;
   }
 
   /* Key/value lists (`<.alternera_detail_list>`): the label and value colours.
    * In the components layer so a colour utility on one item (an amber
    * warning, a blue overhead row) wins. */
-  .ap-detail-label {
+  .alternera-detail-label {
     @apply text-gray-500 dark:text-gray-300;
   }
 
-  .ap-detail-value {
+  .alternera-detail-value {
     @apply text-gray-900 dark:text-gray-100;
   }
 
   /* A small square button holding only an icon. A coloured one (a red bin)
    * keeps its colour utilities beside this. */
-  .ap-icon-btn {
+  .alternera-icon-btn {
     @apply inline-flex items-center justify-center rounded p-1 text-gray-500 transition-colors hover:bg-gray-100 hover:text-gray-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-gray-200;
   }
 
   /* The icon-only Pause, Refresh and Clear of a collapsed filter panel
    * header: blue for Refresh, amber while paused; a disabled one turns
    * pale gray rather than fading. */
-  .ap-icon-btn-primary {
+  .alternera-icon-btn-primary {
     @apply text-blue-600 hover:bg-blue-100 hover:text-blue-700 dark:text-blue-400 dark:hover:bg-blue-900/30 dark:hover:text-blue-300;
   }
 
-  .ap-icon-btn-paused {
+  .alternera-icon-btn-paused {
     @apply text-amber-600 hover:bg-amber-100 hover:text-amber-700 dark:text-amber-400 dark:hover:bg-amber-900/30 dark:hover:text-amber-300;
   }
 
-  .ap-filter-icon-btn {
+  .alternera-filter-icon-btn {
     @apply p-1.5;
   }
 
-  .ap-filter-icon-btn:disabled {
+  .alternera-filter-icon-btn:disabled {
     @apply bg-transparent text-gray-300 opacity-100 dark:bg-transparent dark:text-gray-600;
   }
 
@@ -1058,17 +1058,17 @@
    * the window scrolls (assets/js/hooks/layout_table.js writes the sticky
    * rule; these are the opaque backgrounds it needs, the table's own and the
    * header's). */
-  .ap-layout-table {
-    --ap-sticky-row-bg: var(--color-white);
-    --ap-sticky-head-bg: var(--color-gray-100);
+  .alternera-layout-table {
+    --alternera-sticky-row-bg: var(--color-white);
+    --alternera-sticky-head-bg: var(--color-gray-100);
   }
 
-  [data-theme="dark"] .ap-layout-table {
-    --ap-sticky-row-bg: var(--color-gray-800);
-    --ap-sticky-head-bg: var(--color-gray-700);
+  [data-theme="dark"] .alternera-layout-table {
+    --alternera-sticky-row-bg: var(--color-gray-800);
+    --alternera-sticky-head-bg: var(--color-gray-700);
   }
 
-  .ap-row {
+  .alternera-row {
     transition-property: all;
     transition-timing-function: var(--default-transition-timing-function);
     transition-duration: 150ms;
@@ -1077,29 +1077,29 @@
   }
 
   @media (hover: hover) {
-    .ap-row:not(.row-expanded):hover {
+    .alternera-row:not(.row-expanded):hover {
       background-color: var(--color-gray-50);
       border-color: var(--color-gray-300);
     }
 
-    [data-theme="dark"] .ap-row:not(.row-expanded):hover {
+    [data-theme="dark"] .alternera-row:not(.row-expanded):hover {
       background-color: color-mix(in srgb, oklch(37.3% 0.034 259.733) 50%, transparent);
       border-color: var(--color-gray-600);
     }
 
     @supports (color: color-mix(in lab, red, red)) {
-      [data-theme="dark"] .ap-row:not(.row-expanded):hover {
+      [data-theme="dark"] .alternera-row:not(.row-expanded):hover {
         background-color: color-mix(in oklab, var(--color-gray-700) 50%, transparent);
       }
     }
   }
 
-  .ap-row.row-expanded {
+  .alternera-row.row-expanded {
     background-color: var(--color-gray-50);
     border-color: var(--color-gray-300);
   }
 
-  [data-theme="dark"] .ap-row.row-expanded {
+  [data-theme="dark"] .alternera-row.row-expanded {
     background-color: var(--color-gray-700);
     border-color: var(--color-gray-600);
   }
@@ -1412,7 +1412,7 @@
 
 /* Spin a small icon (section chevrons etc.) while its phx-click round-trip
    is in flight, with the same 200ms anti-flicker delay. */
-@keyframes ap-spin {
+@keyframes alternera-spin {
   to {
     transform: rotate(360deg);
   }
@@ -1420,14 +1420,14 @@
 
 .phx-click-loading.delayed-spin,
 .phx-click-loading .delayed-spin {
-  animation: ap-spin 1s linear 200ms infinite;
+  animation: alternera-spin 1s linear 200ms infinite;
 }
 
 /* A delayed-spin chevron that currently carries data-open is rotated OPEN,
    so the in-flight click is a collapse — spin it the other way. The
    attribute only flips when the server re-renders, i.e. after the
    round-trip, so it reliably reflects the pre-click state while loading. */
-@keyframes ap-spin-reverse {
+@keyframes alternera-spin-reverse {
   to {
     transform: rotate(-360deg);
   }
@@ -1435,7 +1435,7 @@
 
 .phx-click-loading.delayed-spin[data-open],
 .phx-click-loading .delayed-spin[data-open] {
-  animation-name: ap-spin-reverse;
+  animation-name: alternera-spin-reverse;
 }
 
 /* Tailwind v4 preflight leaves buttons with the browser default cursor.
@@ -1716,10 +1716,10 @@
    one column whatever the window's width, the side the end asked for
    first. Outside the layers, so it wins over the details grid's
    `lg:grid-cols-2` utility. */
-.ap-flow-exchange .grid.gap-6 {
+.alternera-flow-exchange .grid.gap-6 {
   grid-template-columns: minmax(0, 1fr);
 }
-.ap-flow-exchange[data-side="response"] .grid.gap-6 > :last-child {
+.alternera-flow-exchange[data-side="response"] .grid.gap-6 > :last-child {
   order: -1;
 }
 
@@ -1762,8 +1762,8 @@ body:has(#assistant-sidebar[data-state="open"]) .modal-assistant-toggle {
 
 /* A move within the modal stack swaps one modal for another (`ModalStack`):
    no fade out and fade in, which would show the page between them. */
-html.ap-modal-stack-quiet [role="dialog"][aria-modal="true"],
-html.ap-modal-stack-quiet [role="dialog"][aria-modal="true"] * {
+html.alternera-modal-stack-quiet [role="dialog"][aria-modal="true"],
+html.alternera-modal-stack-quiet [role="dialog"][aria-modal="true"] * {
   transition-duration: 0s !important;
   animation-duration: 0s !important;
 }
@@ -1810,21 +1810,21 @@ html[data-modal-stack-frame] { scrollbar-gutter: stable; }
     align-items: flex-start;
   }
   html[data-modal-stack-top] [data-stack-row] [data-stack-panel] {
-    --ap-modal-top: clamp(2rem, var(--ap-modal-stack-top), calc(100dvh - 22rem));
+    --alternera-modal-top: clamp(2rem, var(--alternera-modal-stack-top), calc(100dvh - 22rem));
   }
   html[data-modal-pin-top] [data-modal-pinned] [data-modal-panel] {
-    --ap-modal-top: clamp(2rem, var(--ap-modal-pin-top), calc(100dvh - 22rem));
+    --alternera-modal-top: clamp(2rem, var(--alternera-modal-pin-top), calc(100dvh - 22rem));
   }
   html[data-modal-stack-top] [data-stack-row] [data-stack-panel],
   html[data-modal-pin-top] [data-modal-pinned] [data-modal-panel] {
-    margin-top: var(--ap-modal-top);
-    max-height: calc(100dvh - var(--ap-modal-top) - 2rem);
+    margin-top: var(--alternera-modal-top);
+    max-height: calc(100dvh - var(--alternera-modal-top) - 2rem);
     /* The move from centred to pinned lands on the same top: it must not
        be seen to slide there from `sm:my-8`'s. */
     transition-property: opacity, transform;
   }
   html[data-modal-stack-frame][data-modal-stack-top] [data-stack-row] [data-stack-panel] {
-    height: calc(100dvh - var(--ap-modal-top) - 2rem);
+    height: calc(100dvh - var(--alternera-modal-top) - 2rem);
   }
 }
 
@@ -1839,7 +1839,7 @@ html[data-modal-stack-frame] { scrollbar-gutter: stable; }
     height: calc(100dvh - 4rem);
   }
   html[data-modal-pin-top] #workbench[data-split] [data-modal-pinned] [data-modal-panel] {
-    height: calc(100dvh - var(--ap-modal-top) - 2rem);
+    height: calc(100dvh - var(--alternera-modal-top) - 2rem);
   }
 }
 
@@ -1857,16 +1857,16 @@ html[data-modal-stack-frame] { scrollbar-gutter: stable; }
 /* A code editor the user sizes by its bottom edge (the Script step's
  * source): the box takes the height dragged to and CodeMirror fills it,
  * its own min and max heights (`lua_editor.js`) set aside. */
-.ap-code-resize {
+.alternera-code-resize {
   resize: vertical;
   overflow: hidden;
   height: 20rem;
   min-height: 6.5rem;
 }
-.ap-code-resize .cm-editor {
+.alternera-code-resize .cm-editor {
   height: 100%;
 }
-.ap-code-resize .cm-scroller {
+.alternera-code-resize .cm-scroller {
   min-height: 0 !important;
   max-height: none !important;
 }

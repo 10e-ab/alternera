@@ -5,12 +5,12 @@ defmodule AlterneraProxyWeb.Components.Disclosure do
   Filters panels, Advanced search, Statistics, Timeline) put in their header.
 
   The chevron points right and turns down when its `data-open` attribute is
-  present (`.ap-chevron[data-open]` in `assets/css/app.css`). A data
+  present (`.alternera-chevron[data-open]` in `assets/css/app.css`). A data
   attribute rather than a class keeps the class list static: only the short
   attribute changes on a toggle, and a JS toggle flips it with
   `JS.toggle_attribute({"data-open", "true"}, to: …)`. Inside a LiveView
   stream row, where change tracking is off, write the span out as a literal
-  (`<span class="hero-chevron-right ap-chevron …" data-open={…} />`) so the
+  (`<span class="hero-chevron-right alternera-chevron …" data-open={…} />`) so the
   class is a template static; see the icon carve-out in CLAUDE.md.
   """
   use Phoenix.Component
@@ -39,10 +39,10 @@ defmodule AlterneraProxyWeb.Components.Disclosure do
       id={@id}
       open={@open}
       phx-mounted={JS.ignore_attributes(["open"])}
-      class="ap-fold-row"
+      class="alternera-fold-row"
       {@rest}
     >
-      <summary class="ap-fold-row-line">
+      <summary class="alternera-fold-row-line">
         <.disclosure_chevron size={:sm} spin={false} />
         <span class="min-w-0 flex-1 truncate" title={@detail}>
           <span class="font-medium">{@label}</span>
@@ -78,7 +78,7 @@ defmodule AlterneraProxyWeb.Components.Disclosure do
     ~H"""
     <span
       class={[
-        "hero-chevron-right ap-chevron",
+        "hero-chevron-right alternera-chevron",
         if(@size == :sm, do: "w-3.5 h-3.5", else: "w-4 h-4"),
         @spin && "delayed-spin",
         @class
@@ -101,7 +101,7 @@ defmodule AlterneraProxyWeb.Components.Disclosure do
   `rail` makes the open toggle a bare chevron at the top of a side rail (the
   Search and Connections filter sidebars). `class` sizes the button in its row
   (`flex-1`, `w-full`, `mb-3`); being a utility, it wins over the
-  `ap-collapse-toggle` padding and margin. Put `phx-click`, `phx-target`
+  `alternera-collapse-toggle` padding and margin. Put `phx-click`, `phx-target`
   and `data-*` on it as on a button. The `leading` slot renders between the
   chevron and the title (an icon), the inner block after the title and count
   (a status note).
@@ -143,7 +143,11 @@ defmodule AlterneraProxyWeb.Components.Disclosure do
       type="button"
       aria-label={if @collapsed, do: "Expand #{@label}", else: "Collapse #{@label}"}
       aria-expanded={to_string(!@collapsed)}
-      class={["ap-collapse-toggle", @rail && !@collapsed && "ap-collapse-toggle-rail", @class]}
+      class={[
+        "alternera-collapse-toggle",
+        @rail && !@collapsed && "alternera-collapse-toggle-rail",
+        @class
+      ]}
       {@rest}
     >
       <span class="flex-shrink-0 p-0.5 text-gray-500 dark:text-gray-300">

@@ -165,16 +165,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
       assert has_element?(view, "#pipeline-flow-section-implementation")
       assert has_element?(view, "#pipeline-flow-section-after")
       assert has_element?(view, "#pipeline-flow-section-on_error")
-      assert has_element?(view, "[id='pipeline-flow-node-before/0'].ap-flow-container", "Choice")
 
       assert has_element?(
                view,
-               "[id='pipeline-flow-node-before/0'] .ap-flow-lane-label",
+               "[id='pipeline-flow-node-before/0'].alternera-flow-container",
+               "Choice"
+             )
+
+      assert has_element?(
+               view,
+               "[id='pipeline-flow-node-before/0'] .alternera-flow-lane-label",
                "method GET"
              )
 
       assert has_element?(view, "[id='pipeline-flow-node-before/0/branch:0/0']", "deny")
-      assert has_element?(view, "[id='pipeline-flow-node-implementation/0'].ap-flow-node-pivot")
+
+      assert has_element?(
+               view,
+               "[id='pipeline-flow-node-implementation/0'].alternera-flow-node-pivot"
+             )
+
       # Save sits in the page's bottom bar; there is no Open in editor.
       assert has_element?(view, "#pipeline-flow-actions #pipeline-flow-edit-save", "Save")
       refute has_element?(view, "#pipeline-flow-open-editor")
@@ -224,7 +234,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
       view |> element("#pipeline-flow-wrappers") |> render_click()
 
       assert has_element?(view, "#pipeline-flow-frame-w0", wrapper.name)
-      assert has_element?(view, "#pipeline-flow-frame-w0 .ap-pill", "wraps")
+      assert has_element?(view, "#pipeline-flow-frame-w0 .alternera-pill", "wraps")
       assert has_element?(view, "[id='pipeline-flow-node-w0:before/0']", "tag")
       # The pipeline itself sits inside the wrapper's frame, after its Continue.
       assert has_element?(
@@ -265,16 +275,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
 
       # The diagram: what ran says so, what did not fades; the Upstream,
       # which a dry run does not call, does not.
-      assert has_element?(view, "[id='pipeline-flow-node-before/0'] .ap-pill", "branch 1")
+      assert has_element?(view, "[id='pipeline-flow-node-before/0'] .alternera-pill", "branch 1")
 
       assert has_element?(
                view,
-               "[id='pipeline-flow-node-before/0/branch:0/0'] .ap-pill",
+               "[id='pipeline-flow-node-before/0/branch:0/0'] .alternera-pill",
                "failed"
              )
 
-      assert has_element?(view, "[id='pipeline-flow-node-after/0'].ap-flow-node-idle")
-      refute has_element?(view, "[id='pipeline-flow-node-implementation/0'].ap-flow-node-idle")
+      assert has_element?(view, "[id='pipeline-flow-node-after/0'].alternera-flow-node-idle")
+
+      refute has_element?(
+               view,
+               "[id='pipeline-flow-node-implementation/0'].alternera-flow-node-idle"
+             )
 
       render_hook(view, "select_node", %{"path" => "after/0"})
       assert has_element?(view, "#pipeline-flow-preview-not-run")
@@ -287,8 +301,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
       |> element("#pipeline-flow-mode [phx-value-tab='configuration']")
       |> render_click()
 
-      assert has_element?(view, "[id='pipeline-flow-node-after/0'].ap-flow-node-idle")
-      assert has_element?(view, "[id='pipeline-flow-node-before/0'] .ap-pill", "branch 1")
+      assert has_element?(view, "[id='pipeline-flow-node-after/0'].alternera-flow-node-idle")
+      assert has_element?(view, "[id='pipeline-flow-node-before/0'] .alternera-pill", "branch 1")
     end
 
     test "Preview shows the exchange the flow was opened with", %{
@@ -421,15 +435,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
       # the dry run of that step ran of it.
       view |> element("#pipeline-flow-calls") |> render_click()
 
-      assert has_element?(view, "[id='pipeline-flow-node-after/0'] .ap-pill", "called")
-      assert has_element?(view, "[id='pipeline-flow-node-c0:before/0'] .ap-pill")
+      assert has_element?(view, "[id='pipeline-flow-node-after/0'] .alternera-pill", "called")
+      assert has_element?(view, "[id='pipeline-flow-node-c0:before/0'] .alternera-pill")
 
       # Its own flow dry-runs it on the same exchange.
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{callee}/flow?exchange=#{exchange.id}")
       render_hook(view, "select_node", %{"path" => "before/0"})
 
       assert has_element?(view, "#pipeline-flow-preview-steps")
-      assert has_element?(view, "[id='pipeline-flow-node-before/0'] .ap-pill")
+      assert has_element?(view, "[id='pipeline-flow-node-before/0'] .alternera-pill")
     end
 
     test "a flow linked from another flow carries its exchange and opens on Configuration", %{
@@ -483,7 +497,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
 
       assert has_element?(
                view,
-               "[id='pipeline-flow-node-after/0'].ap-flow-call #pipeline-flow-frame-c0",
+               "[id='pipeline-flow-node-after/0'].alternera-flow-call #pipeline-flow-frame-c0",
                callee.name
              )
 

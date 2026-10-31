@@ -71,7 +71,7 @@ defmodule AlterneraProxyWeb.AlterneraEmptyState do
     <%= cond do %>
       <% @variant == "card" -> %>
         <div class={[
-          "ap-card text-center py-12 px-4",
+          "alternera-card text-center py-12 px-4",
           @class
         ]}>
           <.icon :if={@icon} name={@icon} class="mx-auto h-12 w-12 text-gray-400" />

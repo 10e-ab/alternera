@@ -173,7 +173,7 @@
                   <select
                     id={"proxy-user-version-mock-#{user.id}-select"}
                     name="version"
-                    class="ap-input-xs"
+                    class="alternera-input-xs"
                   >
                     <option value="" selected={user.mock_version == nil}>
                       Tenant Default {if(active_v = Map.get(@active_versions, "mock"),
@@ -210,7 +210,7 @@
                   <select
                     id={"proxy-user-version-spy-#{user.id}-select"}
                     name="version"
-                    class="ap-input-xs"
+                    class="alternera-input-xs"
                   >
                     <option value="" selected={user.spy_version == nil}>
                       Tenant Default {if(active_v = Map.get(@active_versions, "spy"),
@@ -247,7 +247,7 @@
                   <select
                     id={"proxy-user-version-pipeline-#{user.id}-select"}
                     name="version"
-                    class="ap-input-xs"
+                    class="alternera-input-xs"
                   >
                     <option value="" selected={user.compiled_pipelines_version == nil}>
                       Tenant Default {if(@pipeline_active_version,
@@ -298,7 +298,7 @@
                 id={"proxy-user-lapsed-pin-#{type}-#{user.id}-select"}
                 name="version"
                 title="Not covered by the current licence. The pin keeps applying until it is cleared."
-                class="ap-input-xs border-amber-300 dark:border-amber-700"
+                class="alternera-input-xs border-amber-300 dark:border-amber-700"
               >
                 <option value="">Tenant Default (clear pin)</option>
                 <option value={version} selected disabled>
@@ -525,7 +525,7 @@
               name="create_proxy_user_form[display_name]"
               value={@create_proxy_user_form["display_name"]}
               required
-              class="ap-input mt-1 block w-full"
+              class="alternera-input mt-1 block w-full"
               placeholder="e.g., Mobile App, CI/CD Pipeline"
             />
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
@@ -568,7 +568,7 @@
       <button
         type="submit"
         form="create-proxy-user-form"
-        class="ap-btn ap-btn-primary"
+        class="alternera-btn alternera-btn-primary"
       >
         Create Proxy User
       </button>
@@ -576,7 +576,7 @@
         type="button"
         phx-click="hide_create_proxy_user_modal"
         phx-target={@myself}
-        class="ap-btn ap-btn-secondary"
+        class="alternera-btn alternera-btn-secondary"
       >
         Cancel
       </button>
@@ -620,7 +620,7 @@
                 name="edit_proxy_user_form[display_name]"
                 value={@edit_proxy_user_form["display_name"]}
                 required
-                class="ap-input mt-1 block w-full"
+                class="alternera-input mt-1 block w-full"
               />
             </div>
 
@@ -667,7 +667,7 @@
         :if={@editing_proxy_user}
         type="submit"
         form="edit-proxy-user-form"
-        class="ap-btn ap-btn-primary"
+        class="alternera-btn alternera-btn-primary"
       >
         Save Changes
       </button>
@@ -676,7 +676,7 @@
         type="button"
         phx-click="hide_edit_proxy_user_modal"
         phx-target={@myself}
-        class="ap-btn ap-btn-secondary"
+        class="alternera-btn alternera-btn-secondary"
       >
         Cancel
       </button>
@@ -718,20 +718,20 @@
               phx-keyup="clear_ip_error"
               phx-target={@myself}
               phx-debounce="500"
-              class={["ap-input flex-1", @ip_error && "ap-input-error"]}
+              class={["alternera-input flex-1", @ip_error && "alternera-input-error"]}
             />
             <input
               type="text"
               id="new_ip_description"
               name="description"
               placeholder="Description (optional)"
-              class="ap-input flex-1"
+              class="alternera-input flex-1"
             />
             <button
               type="submit"
               data-palette-section="Actions"
               data-palette-action
-              class="ap-btn ap-btn-primary"
+              class="alternera-btn alternera-btn-primary"
             >
               Add IP
             </button>
@@ -827,7 +827,7 @@
         type="button"
         phx-click="close_ip_management"
         phx-target={@myself}
-        class="ap-btn ap-btn-secondary"
+        class="alternera-btn alternera-btn-secondary"
       >
         Close
       </button>

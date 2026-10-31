@@ -9,7 +9,7 @@
         phx-target={@myself}
         data-palette-section="Actions"
         data-palette-action
-        class="ap-btn ap-btn-primary whitespace-nowrap"
+        class="alternera-btn alternera-btn-primary whitespace-nowrap"
       >
         Generate New
       </button>
@@ -18,7 +18,7 @@
         phx-target={@myself}
         data-palette-section="Actions"
         data-palette-action
-        class="ap-btn ap-btn-secondary whitespace-nowrap"
+        class="alternera-btn alternera-btn-secondary whitespace-nowrap"
       >
         Upload Existing
       </button>
@@ -145,7 +145,7 @@
             <select
               name="cert_id"
               aria-label="Domain certificate"
-              class="ap-input block max-w-full text-sm"
+              class="alternera-input block max-w-full text-sm"
             >
               <%= for cert <- @all_certificates do %>
                 <option value={cert.id} selected={cert.id == @selected_domain_cert_id}>
@@ -159,7 +159,7 @@
             href={
               ~p"/api/certificates/tenant/#{@tenant.id}/cert/#{@selected_domain_cert_id}/bundle"
             }
-            class="ap-btn ap-btn-secondary whitespace-nowrap"
+            class="alternera-btn alternera-btn-secondary whitespace-nowrap"
           >
             <.icon name="hero-arrow-down-tray" class="w-4 h-4 mr-1" /> Download Bundle
           </.link>
@@ -168,7 +168,7 @@
             phx-target={@myself}
             data-palette-section="Actions"
             data-palette-action
-            class="ap-btn ap-btn-primary whitespace-nowrap"
+            class="alternera-btn alternera-btn-primary whitespace-nowrap"
           >
             Generate Domain Cert
           </button>
@@ -201,7 +201,7 @@
                 value={@domain_cert_form[:domain].value}
                 required
                 placeholder="*.example.com or example.com"
-                class="ap-input mt-1 block w-full dark:bg-gray-600"
+                class="alternera-input mt-1 block w-full dark:bg-gray-600"
               />
               <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
                 Use *.domain.com for wildcard certificates that cover all subdomains.
@@ -212,13 +212,13 @@
                 type="button"
                 phx-click="hide_domain_cert_form"
                 phx-target={@myself}
-                class="ap-btn ap-btn-secondary"
+                class="alternera-btn alternera-btn-secondary"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                class="ap-btn ap-btn-primary"
+                class="alternera-btn alternera-btn-primary"
               >
                 Generate
               </button>
@@ -303,7 +303,7 @@
                 id="cert_name"
                 name="certificate[name]"
                 required
-                class="ap-input mt-1 block w-full"
+                class="alternera-input mt-1 block w-full"
               />
             </div>
 
@@ -319,7 +319,7 @@
                 id="cert_organization"
                 name="certificate[organization]"
                 required
-                class="ap-input mt-1 block w-full"
+                class="alternera-input mt-1 block w-full"
               />
             </div>
           </div>
@@ -339,7 +339,7 @@
                 maxlength="2"
                 placeholder="US"
                 required
-                class="ap-input mt-1 block w-full"
+                class="alternera-input mt-1 block w-full"
               />
             </div>
 
@@ -355,7 +355,7 @@
                 id="cert_state"
                 name="certificate[state]"
                 required
-                class="ap-input mt-1 block w-full"
+                class="alternera-input mt-1 block w-full"
               />
             </div>
 
@@ -371,7 +371,7 @@
                 id="cert_city"
                 name="certificate[city]"
                 required
-                class="ap-input mt-1 block w-full"
+                class="alternera-input mt-1 block w-full"
               />
             </div>
           </div>
@@ -391,7 +391,7 @@
                 value="3650"
                 min="1"
                 required
-                class="ap-input mt-1 block w-full"
+                class="alternera-input mt-1 block w-full"
               />
             </div>
 
@@ -405,7 +405,7 @@
               <select
                 id="cert_key_size"
                 name="certificate[key_size]"
-                class="ap-input mt-1 block w-full"
+                class="alternera-input mt-1 block w-full"
               >
                 <option value="2048">2048 bits</option>
                 <option value="4096" selected>4096 bits</option>
@@ -424,7 +424,7 @@
               id="cert_description"
               name="certificate[description]"
               rows="2"
-              class="ap-input mt-1 block w-full"
+              class="alternera-input mt-1 block w-full"
             ></textarea>
           </div>
         </div>
@@ -434,7 +434,7 @@
       <button
         type="submit"
         form="generate-cert-form"
-        class="ap-btn ap-btn-primary"
+        class="alternera-btn alternera-btn-primary"
       >
         Generate Certificate
       </button>
@@ -442,7 +442,7 @@
         type="button"
         phx-click="hide_generate_cert_form"
         phx-target={@myself}
-        class="ap-btn ap-btn-secondary"
+        class="alternera-btn alternera-btn-secondary"
       >
         Cancel
       </button>
@@ -473,7 +473,7 @@
               id="upload_cert_name"
               name="certificate[name]"
               required
-              class="ap-input mt-1 block w-full"
+              class="alternera-input mt-1 block w-full"
             />
           </div>
 
@@ -490,7 +490,7 @@
               rows="6"
               required
               placeholder="-----BEGIN CERTIFICATE-----&#10;...&#10;-----END CERTIFICATE-----"
-              class="ap-input mt-1 block w-full font-mono text-sm"
+              class="alternera-input mt-1 block w-full font-mono text-sm"
             ></textarea>
           </div>
 
@@ -506,7 +506,7 @@
               name="certificate[key_pem]"
               rows="6"
               placeholder="-----BEGIN PRIVATE KEY-----&#10;...&#10;-----END PRIVATE KEY-----"
-              class="ap-input mt-1 block w-full font-mono text-sm"
+              class="alternera-input mt-1 block w-full font-mono text-sm"
             ></textarea>
           </div>
 
@@ -521,7 +521,7 @@
               id="upload_cert_description"
               name="certificate[description]"
               rows="2"
-              class="ap-input mt-1 block w-full"
+              class="alternera-input mt-1 block w-full"
             ></textarea>
           </div>
         </div>
@@ -531,7 +531,7 @@
       <button
         type="submit"
         form="upload-cert-form"
-        class="ap-btn ap-btn-primary"
+        class="alternera-btn alternera-btn-primary"
       >
         Upload Certificate
       </button>
@@ -539,7 +539,7 @@
         type="button"
         phx-click="hide_upload_cert_form"
         phx-target={@myself}
-        class="ap-btn ap-btn-secondary"
+        class="alternera-btn alternera-btn-secondary"
       >
         Cancel
       </button>
@@ -623,8 +623,8 @@
             <span class={[
               "ml-2 inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium",
               if(@selected_certificate.active,
-                do: "ap-pill-green",
-                else: "ap-pill-gray"
+                do: "alternera-pill-green",
+                else: "alternera-pill-gray"
               )
             ]}>
               {if @selected_certificate.active, do: "Active", else: "Inactive"}
@@ -638,7 +638,7 @@
         :if={@selected_certificate}
         phx-click="close_cert_details"
         phx-target={@myself}
-        class="ap-btn ap-btn-secondary"
+        class="alternera-btn alternera-btn-secondary"
       >
         Close
       </button>

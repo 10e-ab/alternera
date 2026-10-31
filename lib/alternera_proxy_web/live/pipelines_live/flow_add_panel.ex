@@ -49,7 +49,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowAddPanel do
       )
 
     ~H"""
-    <aside id={"#{@id}-details"} class="ap-flow-details" aria-label="Add a step">
+    <aside id={"#{@id}-details"} class="alternera-flow-details" aria-label="Add a step">
       <div class="flex items-start gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-700">
         <div class="min-w-0 flex-1">
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">Add a step</h2>
@@ -61,7 +61,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowAddPanel do
           id={"#{@id}-details-close"}
           phx-click="close_node"
           phx-target={@target}
-          class="ap-icon-btn shrink-0"
+          class="alternera-icon-btn shrink-0"
           aria-label="Close the step picker"
         >
           <.icon name="hero-x-mark" class="w-4 h-4" />
@@ -78,11 +78,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowAddPanel do
               aria-label="Filter the plugins"
               phx-debounce="150"
               autocomplete="off"
-              class="ap-input-sm w-full"
+              class="alternera-input-sm w-full"
             />
           </form>
           <section id={"#{@id}-add-plugins"}>
-            <h3 class="ap-flow-details-heading">Steps</h3>
+            <h3 class="alternera-flow-details-heading">Steps</h3>
             <p :if={@plugins == []} class="text-xs text-gray-500 dark:text-gray-400">
               No plugin matches.
             </p>
@@ -99,7 +99,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowAddPanel do
             </ul>
           </section>
           <section :if={@containers != []} id={"#{@id}-add-containers"}>
-            <h3 class="ap-flow-details-heading">Containers</h3>
+            <h3 class="alternera-flow-details-heading">Containers</h3>
             <ul class="space-y-1">
               <li :for={{type, name, description} <- @containers}>
                 <.pick

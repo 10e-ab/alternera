@@ -65,11 +65,11 @@ defmodule AlterneraProxyWeb.Components.TestExecutionDetails do
       <span class={[
         "px-2 py-1 text-xs font-medium rounded-full",
         @execution.execution_result == :success &&
-          "ap-pill-blue",
+          "alternera-pill-blue",
         @execution.execution_result == :failure &&
-          "ap-pill-red",
+          "alternera-pill-red",
         @execution.execution_result == :error &&
-          "ap-pill-orange"
+          "alternera-pill-orange"
       ]}>
         {@execution.execution_result}
       </span>
@@ -204,13 +204,13 @@ defmodule AlterneraProxyWeb.Components.TestExecutionDetails do
                           only means the value was written back. --%>
                     <span
                       :if={accepted}
-                      class="ap-pill ap-pill-round ap-pill-green ml-auto"
+                      class="alternera-pill alternera-pill-round alternera-pill-green ml-auto"
                     >
                       {if passes_now, do: "passes now", else: "accepted"}
                     </span>
                     <span
                       :if={not accepted and assertion_state == :failing}
-                      class="ap-pill ap-pill-round ap-pill-red ml-auto"
+                      class="alternera-pill alternera-pill-round alternera-pill-red ml-auto"
                     >
                       still fails
                     </span>
@@ -220,7 +220,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionDetails do
                           leaving a live failure looking settled. --%>
                     <span
                       :if={not accepted and not passed and assertion_state != :failing}
-                      class="ap-pill ap-pill-round ap-pill-gray ml-auto"
+                      class="alternera-pill alternera-pill-round alternera-pill-gray ml-auto"
                       title="This assertion could not be re-checked against the recorded value"
                     >
                       not re-checked
@@ -258,7 +258,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionDetails do
                                 phx-click="enable_normalize_json"
                                 phx-target={@target}
                                 phx-value-assertion-id={assertion_id}
-                                class="ap-btn ap-btn-outline ap-btn-xs gap-1.5 py-1"
+                                class="alternera-btn alternera-btn-outline alternera-btn-xs gap-1.5 py-1"
                               >
                                 <.icon name="hero-wrench-screwdriver" class="w-3.5 h-3.5" />
                                 Enable JSON normalization
@@ -355,7 +355,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionDetails do
                                 phx-value-assertion-id={assertion_id}
                                 phx-value-path={path}
                                 title={"Always ignore #{path} for this test"}
-                                class="ap-btn ap-btn-outline ap-btn-xs shrink-0"
+                                class="alternera-btn alternera-btn-outline alternera-btn-xs shrink-0"
                               >
                                 <.icon name="hero-eye-slash" class="w-3 h-3 mr-1" />Ignore
                               </button>
@@ -385,7 +385,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionDetails do
                                 phx-target={@target}
                                 phx-value-assertion-id={assertion_id}
                                 phx-value-path={Enum.join(suggestions, ",")}
-                                class="ap-btn ap-btn-outline ap-btn-xs shrink-0"
+                                class="alternera-btn alternera-btn-outline alternera-btn-xs shrink-0"
                               >
                                 <.icon name="hero-eye-slash" class="w-3 h-3 mr-1" />Ignore
                               </button>
@@ -448,7 +448,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionDetails do
                             phx-target={@target}
                             phx-value-assertion-id={assertion_id}
                             phx-value-operator={ReviewAssertions.flip_presence(item_operator)}
-                            class="ap-btn ap-btn-primary ap-btn-xs gap-1.5"
+                            class="alternera-btn alternera-btn-primary alternera-btn-xs gap-1.5"
                           >
                             <.icon name="hero-arrow-path" class="w-3.5 h-3.5" />
                             {if ReviewAssertions.flip_presence(item_operator) == "is_empty",
@@ -471,7 +471,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionDetails do
                                 do: actual_val,
                                 else: Jason.encode!(actual_val)
                             }
-                            class="ap-btn ap-btn-primary ap-btn-xs gap-1.5"
+                            class="alternera-btn alternera-btn-primary alternera-btn-xs gap-1.5"
                           >
                             <.icon name="hero-arrow-path" class="w-3.5 h-3.5" />
                             Update assertion to match actual

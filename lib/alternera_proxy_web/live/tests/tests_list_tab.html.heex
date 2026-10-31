@@ -80,7 +80,7 @@
         type="button"
         phx-click="refresh_list"
         phx-target={@myself}
-        class="ap-btn ap-btn-primary min-w-[90px] whitespace-nowrap phx-click-loading:opacity-75"
+        class="alternera-btn alternera-btn-primary min-w-[90px] whitespace-nowrap phx-click-loading:opacity-75"
         title="Refresh"
       >
         <.icon
@@ -98,7 +98,7 @@
             id="new-test-menu-dropdown"
             palette_scope="New test"
             trigger_id="new-test-menu-button"
-            trigger_class="ap-btn ap-btn-primary min-w-[90px] whitespace-nowrap"
+            trigger_class="alternera-btn alternera-btn-primary min-w-[90px] whitespace-nowrap"
             menu_id="new-test-menu"
             width="min-w-[10rem]"
           >
@@ -114,9 +114,9 @@
                 phx-click="new_test"
                 phx-value-type="mock"
                 phx-target={@myself}
-                class="ap-menu-item gap-2"
+                class="alternera-menu-item gap-2"
               >
-                <span class="ap-pill ap-pill-purple px-1.5 text-[10px] font-semibold">
+                <span class="alternera-pill alternera-pill-purple px-1.5 text-[10px] font-semibold">
                   Mock
                 </span>
                 New Mock
@@ -127,7 +127,7 @@
                 phx-click="new_test"
                 phx-value-type="spy"
                 phx-target={@myself}
-                class="ap-menu-item gap-2"
+                class="alternera-menu-item gap-2"
               >
                 <span class="inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded bg-cyan-100 text-cyan-700 dark:bg-cyan-900/50 dark:text-cyan-300">
                   Spy
@@ -142,7 +142,7 @@
             id="new-test-button"
             phx-click="new_test"
             phx-target={@myself}
-            class="ap-btn ap-btn-primary min-w-[90px] whitespace-nowrap"
+            class="alternera-btn alternera-btn-primary min-w-[90px] whitespace-nowrap"
           >
             <.icon name="hero-plus" class="w-4 h-4 sm:mr-1" />
             <span class="hidden sm:inline">
@@ -200,7 +200,7 @@
           <select
             name="key"
             aria-label="Add a grouping level"
-            class="ap-input-xs"
+            class="alternera-input-xs"
           >
             <option value="">+ Add level</option>
             <option
@@ -220,7 +220,7 @@
         phx-click="collapse_all_labels_nodes"
         phx-target={@myself}
         title="Collapse every group in the tree"
-        class="ap-btn ap-btn-secondary ap-btn-xs gap-1"
+        class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1"
       >
         <.icon name="hero-chevron-double-up" class="w-3.5 h-3.5" /> Collapse all
       </button>
@@ -287,7 +287,7 @@
         <% @labels_tree == [] and @list_loading -> %>
           <div
             id="tests-list-loading"
-            class="ap-card text-center py-12 px-4 text-sm text-gray-500 dark:text-gray-300"
+            class="alternera-card text-center py-12 px-4 text-sm text-gray-500 dark:text-gray-300"
           >
             Loading tests...
           </div>
@@ -368,7 +368,7 @@
               :if={draft = @test_drafts[to_string(test.id)]}
               id={"test-draft-#{test.id}"}
               title={draft_title(draft)}
-              class="ap-pill ap-pill-round ap-pill-amber flex-shrink-0"
+              class="alternera-pill alternera-pill-round alternera-pill-amber flex-shrink-0"
             >
               Draft
             </span>
@@ -418,7 +418,7 @@
             </span>
             <%= if has_pending_updates do %>
               <span
-                class="ap-pill ap-pill-round ap-pill-yellow flex-shrink-0 font-semibold"
+                class="alternera-pill alternera-pill-round alternera-pill-yellow flex-shrink-0 font-semibold"
                 title="Update available - newer exchange found"
               >
                 <.icon name="hero-exclamation-circle" class="w-3 h-3 mr-0.5" />Update
@@ -434,9 +434,9 @@
                 class={[
                   "flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-xs font-semibold rounded-full cursor-pointer hover:opacity-80",
                   test.last_execution_result == :error &&
-                    "ap-pill-red",
+                    "alternera-pill-red",
                   test.last_execution_result == :failure &&
-                    "ap-pill-orange"
+                    "alternera-pill-orange"
                 ]}
                 title="View latest execution details"
               >
@@ -462,9 +462,9 @@
           <span class={[
             "inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium",
             test.type == :mock &&
-              "ap-pill-purple",
+              "alternera-pill-purple",
             test.type == :spy &&
-              "ap-pill-cyan"
+              "alternera-pill-cyan"
           ]}>
             {if test.type == :mock, do: "Mock", else: "Spy"}
           </span>
@@ -512,9 +512,9 @@
             class={[
               "inline-flex px-2 py-1 text-xs font-semibold rounded-full cursor-pointer",
               test.enabled &&
-                "ap-pill-green",
+                "alternera-pill-green",
               !test.enabled &&
-                "ap-pill-gray"
+                "alternera-pill-gray"
             ]}
             title={if test.enabled, do: "Disable", else: "Enable"}
           >
@@ -538,7 +538,7 @@
                   phx-click="toggle_enabled"
                   phx-target={@myself}
                   phx-value-test-id={test.id}
-                  class="ap-menu-item"
+                  class="alternera-menu-item"
                 >
                   <.icon
                     name={if test.enabled, do: "hero-pause-circle", else: "hero-play-circle"}
@@ -556,7 +556,7 @@
                   phx-click="edit_test"
                   phx-target={@myself}
                   phx-value-test-id={test.id}
-                  class="ap-menu-item"
+                  class="alternera-menu-item"
                 >
                   <.icon
                     name="hero-pencil"
@@ -571,7 +571,7 @@
                   phx-click="show_history"
                   phx-target={@myself}
                   phx-value-test-id={test.id}
-                  class="ap-menu-item"
+                  class="alternera-menu-item"
                 >
                   <.icon
                     name="hero-clock"
@@ -589,7 +589,7 @@
                     phx-click="run_probe"
                     phx-target={@myself}
                     phx-value-test-id={test.id}
-                    class="ap-menu-item"
+                    class="alternera-menu-item"
                   >
                     <.icon
                       name="hero-play"
@@ -605,7 +605,7 @@
                   phx-target={@myself}
                   phx-value-test-id={test.id}
                   data-confirm="Are you sure you want to delete this test?"
-                  class="ap-menu-item ap-menu-item-danger"
+                  class="alternera-menu-item alternera-menu-item-danger"
                 >
                   <.icon name="hero-trash" class="w-4 h-4 mr-2" />
                   <span>Delete</span>
@@ -617,7 +617,7 @@
                     phx-click="show_add_to_scenario"
                     phx-target={@myself}
                     phx-value-test-id={test.id}
-                    class="ap-menu-item"
+                    class="alternera-menu-item"
                   >
                     <.icon
                       name="hero-plus-circle"
@@ -634,7 +634,7 @@
                     phx-click="check_staleness"
                     phx-target={@myself}
                     phx-value-test-id={test.id}
-                    class="ap-menu-item"
+                    class="alternera-menu-item"
                   >
                     <.icon
                       name="hero-arrow-path-rounded-square"
@@ -689,7 +689,7 @@
                     <span class="text-sm font-medium text-gray-700 dark:text-gray-300">
                       Updates Available:
                     </span>
-                    <span class="ap-pill ap-pill-round ap-pill-yellow font-semibold">
+                    <span class="alternera-pill alternera-pill-round alternera-pill-yellow font-semibold">
                       {length(pending)}
                     </span>
                   </div>
@@ -715,7 +715,7 @@
                           phx-target={@myself}
                           phx-value-candidate-id={candidate.id}
                           phx-value-test-id={test.id}
-                          class="ap-btn ap-btn-primary ap-btn-xs"
+                          class="alternera-btn alternera-btn-primary alternera-btn-xs"
                         >
                           Review
                         </button>
@@ -752,7 +752,7 @@
                        every row. As a literal only data-open is dynamic. See
                        the icon carve-out in CLAUDE.md. --%>
                   <span
-                    class="hero-chevron-right ap-chevron delayed-spin w-4 h-4"
+                    class="hero-chevron-right alternera-chevron delayed-spin w-4 h-4"
                     data-open={get_in(@expanded_sections, [test.id, "executions"])}
                     aria-hidden="true"
                   /> Recent Executions
@@ -857,7 +857,7 @@
           id="tests-empty-state-new-test"
           phx-click="new_test"
           phx-target={@myself}
-          class="ap-btn ap-btn-primary"
+          class="alternera-btn alternera-btn-primary"
         >
           <.icon name="hero-plus" class="-ml-0.5 mr-1.5 h-5 w-5" /> New Test
         </button>
@@ -939,7 +939,7 @@
                   <span
                     :for={{key, value} <- other_labels}
                     title={"#{key}: #{value}"}
-                    class="ap-pill ap-pill-indigo inline-block max-w-[14rem] truncate px-1.5 text-[10px] font-normal"
+                    class="alternera-pill alternera-pill-indigo inline-block max-w-[14rem] truncate px-1.5 text-[10px] font-normal"
                   >
                     <span class="opacity-70">{key}:</span> {value}
                   </span>
@@ -1071,7 +1071,7 @@
         type="button"
         phx-click="accept_all_assertions"
         phx-target={@myself}
-        class="ap-btn ap-btn-success w-full sm:ml-3 sm:w-auto"
+        class="alternera-btn alternera-btn-success w-full sm:ml-3 sm:w-auto"
       >
         Accept all values
       </button>
@@ -1079,7 +1079,7 @@
         type="button"
         phx-click="close_execution_details"
         phx-target={@myself}
-        class="ap-btn ap-btn-secondary w-full sm:ml-3 sm:w-auto"
+        class="alternera-btn alternera-btn-secondary w-full sm:ml-3 sm:w-auto"
       >
         Close
       </button>
@@ -1103,7 +1103,7 @@
             ) <> "&test_run=#{@selected_execution.id}"
           }
           data-return-to-current
-          class="ap-btn ap-btn-primary w-full sm:ml-3 sm:w-auto"
+          class="alternera-btn alternera-btn-primary w-full sm:ml-3 sm:w-auto"
         >
           <.icon name="hero-eye" class="w-4 h-4 mr-1.5" /> Show in Test
         </.link>
@@ -1113,7 +1113,7 @@
           phx-click="edit_test"
           phx-target={@myself}
           phx-value-test-id={@selected_execution.test_id}
-          class="ap-btn ap-btn-primary w-full sm:ml-3 sm:w-auto"
+          class="alternera-btn alternera-btn-primary w-full sm:ml-3 sm:w-auto"
         >
           <.icon name="hero-pencil" class="w-4 h-4 mr-1.5" /> Edit Test
         </button>
@@ -1122,7 +1122,7 @@
         <%= if @selected_execution.http_exchange_id && !@execution_from_exchange do %>
           <.link
             navigate={"/search?exchange_id=#{@selected_execution.http_exchange_id}"}
-            class="ap-btn ap-btn-primary w-full sm:ml-3 sm:w-auto"
+            class="alternera-btn alternera-btn-primary w-full sm:ml-3 sm:w-auto"
           >
             <.icon name="hero-arrow-top-right-on-square" class="w-4 h-4 mr-1.5" /> View Exchange
           </.link>
@@ -1194,7 +1194,7 @@
                 <span
                   :for={{key, value} <- other_labels}
                   title={"#{key}: #{value}"}
-                  class="ap-pill ap-pill-indigo inline-block max-w-[14rem] truncate px-1.5 text-[10px] font-normal"
+                  class="alternera-pill alternera-pill-indigo inline-block max-w-[14rem] truncate px-1.5 text-[10px] font-normal"
                 >
                   <span class="text-indigo-600 dark:text-indigo-300">{key}:</span> {value}
                 </span>
@@ -1525,7 +1525,7 @@
                       phx-value-candidate-id={@diff_candidate.id}
                       phx-value-test-id={@diff_test.id}
                       data-confirm="This response answered a different request than the one this mock records. Update the mock from it anyway?"
-                      class="ap-btn ap-btn-primary ap-btn-sm"
+                      class="alternera-btn alternera-btn-primary alternera-btn-sm"
                     >
                       Update mock from this response
                     </button>
@@ -1594,7 +1594,7 @@
                     phx-target={@myself}
                     phx-value-test-id={@diff_test.id}
                     phx-value-status-code={@diff_view[:status_code_new]}
-                    class="ap-btn ap-btn-success ap-btn-sm"
+                    class="alternera-btn alternera-btn-success alternera-btn-sm"
                   >
                     Change this mock to {@diff_view[:status_code_new]}
                   </button>
@@ -1604,7 +1604,7 @@
                     phx-target={@myself}
                     phx-value-test-id={@diff_test.id}
                     phx-value-status-codes={allowed_status_codes_param(@diff_test, @diff_view)}
-                    class="ap-btn ap-btn-primary ap-btn-sm"
+                    class="alternera-btn alternera-btn-primary alternera-btn-sm"
                   >
                     Allow {allowed_status_codes_label(@diff_test, @diff_view)}
                   </button>
@@ -1614,7 +1614,7 @@
                   phx-click="ignore_status_code_diff"
                   phx-target={@myself}
                   phx-value-test-id={@diff_test.id}
-                  class="ap-btn ap-btn-secondary ap-btn-sm"
+                  class="alternera-btn alternera-btn-secondary alternera-btn-sm"
                 >
                   Ignore all status changes
                 </button>
@@ -1690,7 +1690,7 @@
                           {header_name}
                         </span>
                         <%= if is_ignored do %>
-                          <span class="ap-pill ap-pill-gray">
+                          <span class="alternera-pill alternera-pill-gray">
                             {case ignore_source do
                               :test -> "ignored (test)"
                               :tenant -> "ignored (all tests)"
@@ -1702,11 +1702,11 @@
                           "text-xs px-1.5 py-0.5 rounded",
                           muted && "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-400",
                           !muted && change_type == "added" &&
-                            "ap-pill-green",
+                            "alternera-pill-green",
                           !muted && change_type == "removed" &&
-                            "ap-pill-red",
+                            "alternera-pill-red",
                           !muted && change_type == "changed" &&
-                            "ap-pill-yellow"
+                            "alternera-pill-yellow"
                         ]}>
                           {change_type}
                         </span>
@@ -1720,7 +1720,7 @@
                               phx-target={@myself}
                               phx-value-test-id={@diff_test.id}
                               phx-value-header-name={header_name}
-                              class="ap-btn ap-btn-secondary ap-btn-xs cursor-pointer"
+                              class="alternera-btn alternera-btn-secondary alternera-btn-xs cursor-pointer"
                               title={"Stop ignoring #{header_name} for this test only"}
                             >
                               <.icon name="hero-eye" class="w-3 h-3 mr-1" />Unignore for this test
@@ -1733,7 +1733,7 @@
                               phx-target={@myself}
                               phx-value-test-id={@diff_test.id}
                               phx-value-header-name={header_name}
-                              class="ap-btn ap-btn-secondary ap-btn-xs cursor-pointer"
+                              class="alternera-btn alternera-btn-secondary alternera-btn-xs cursor-pointer"
                               title={"Stop ignoring #{header_name} for all tests in this tenant"}
                             >
                               <.icon name="hero-eye" class="w-3 h-3 mr-1" />Unignore for all tests
@@ -1785,7 +1785,7 @@
                               phx-target={@myself}
                               phx-value-header-name={header_name}
                               title="Skip this header when applying changes (one-time, does not persist)"
-                              class="ap-btn ap-btn-secondary ap-btn-xs"
+                              class="alternera-btn alternera-btn-secondary alternera-btn-xs"
                             >
                               <.icon name="hero-minus-circle" class="w-3 h-3 mr-1" />Skip
                             </button>
@@ -1877,7 +1877,7 @@
                   phx-target={@myself}
                   phx-value-candidate-id={@diff_candidate.id}
                   phx-value-test-id={@diff_test.id}
-                  class="ap-btn ap-btn-primary ap-btn-sm"
+                  class="alternera-btn alternera-btn-primary alternera-btn-sm"
                 >
                   Update mock headers
                 </button>
@@ -1887,7 +1887,7 @@
                   phx-target={@myself}
                   phx-value-test-id={@diff_test.id}
                   title="Never flag any header change on this mock again"
-                  class="ap-btn ap-btn-secondary ap-btn-sm"
+                  class="alternera-btn alternera-btn-secondary alternera-btn-sm"
                 >
                   Ignore all header changes
                 </button>
@@ -1963,7 +1963,7 @@
                     phx-value-test-id={@diff_test.id}
                     phx-value-path={path}
                     title={"Always ignore #{path} for this test"}
-                    class="ap-btn ap-btn-secondary ap-btn-xs gap-1 font-mono rounded-full"
+                    class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1 font-mono rounded-full"
                   >
                     <.icon name="hero-eye-slash" class="w-3 h-3" /> {path}
                   </button>
@@ -2017,7 +2017,7 @@
                 <%= if ignored_paths != [] or ignored_xml_paths != [] or ignored_text_patterns != [] do %>
                   <div class="flex flex-wrap gap-1.5 mt-1">
                     <%= for pattern <- ignored_paths do %>
-                      <span class="ap-pill ap-pill-round ap-pill-purple gap-1 font-mono border border-purple-300 dark:border-purple-600">
+                      <span class="alternera-pill alternera-pill-round alternera-pill-purple gap-1 font-mono border border-purple-300 dark:border-purple-600">
                         {pattern["path"]}
                         <button
                           aria-label="Remove ignore rule"
@@ -2033,7 +2033,7 @@
                       </span>
                     <% end %>
                     <%= for pattern <- ignored_xml_paths do %>
-                      <span class="ap-pill ap-pill-round ap-pill-cyan gap-1 font-mono border border-cyan-300 dark:border-cyan-600">
+                      <span class="alternera-pill alternera-pill-round alternera-pill-cyan gap-1 font-mono border border-cyan-300 dark:border-cyan-600">
                         {pattern["path"]}
                         <button
                           aria-label="Remove ignore rule"
@@ -2061,7 +2061,7 @@
                           true ->
                             {"?", "", "text_regex"}
                         end %>
-                      <span class="ap-pill ap-pill-round ap-pill-pink gap-1 font-mono border border-pink-300 dark:border-pink-600">
+                      <span class="alternera-pill alternera-pill-round alternera-pill-pink gap-1 font-mono border border-pink-300 dark:border-pink-600">
                         {label}
                         <button
                           aria-label="Remove ignore rule"
@@ -2146,12 +2146,12 @@
                     name="path"
                     suggestions={Map.get(@diff_view, :body_path_suggestions, [])}
                     placeholder="$.timestamp or $.'@odata.etag' (JSON/XML) - line:5 / ^Disallow: (text)"
-                    class="ap-input-xs w-full font-mono"
+                    class="alternera-input-xs w-full font-mono"
                     wrapper_class="flex-1"
                   />
                   <button
                     type="submit"
-                    class="ap-btn ap-btn-primary ap-btn-xs px-2.5 py-1"
+                    class="alternera-btn alternera-btn-primary alternera-btn-xs px-2.5 py-1"
                     title="Always ignore this path for this test"
                   >
                     Ignore Path
@@ -2179,7 +2179,7 @@
                   phx-target={@myself}
                   phx-value-candidate-id={@diff_candidate.id}
                   phx-value-test-id={@diff_test.id}
-                  class="ap-btn ap-btn-primary ap-btn-sm"
+                  class="alternera-btn alternera-btn-primary alternera-btn-sm"
                 >
                   Update mock body
                 </button>
@@ -2194,7 +2194,7 @@
         type="button"
         phx-click="close_diff_modal"
         phx-target={@myself}
-        class="ap-btn ap-btn-secondary mt-3 w-full sm:mt-0 sm:w-auto"
+        class="alternera-btn alternera-btn-secondary mt-3 w-full sm:mt-0 sm:w-auto"
       >
         Close
       </button>
@@ -2209,7 +2209,7 @@
         phx-click="edit_test"
         phx-target={@myself}
         phx-value-test-id={@diff_test.id}
-        class="ap-btn ap-btn-secondary mt-3 w-full sm:mt-0 sm:w-auto"
+        class="alternera-btn alternera-btn-secondary mt-3 w-full sm:mt-0 sm:w-auto"
       >
         <.icon name="hero-pencil" class="w-4 h-4 mr-1.5" /> Edit Test
       </button>
@@ -2233,7 +2233,7 @@
           phx-target={@myself}
           phx-value-candidate-id={@diff_candidate.id}
           phx-value-test-id={@diff_test.id}
-          class="ap-btn ap-btn-secondary mt-3 w-full sm:mt-0 sm:w-auto"
+          class="alternera-btn alternera-btn-secondary mt-3 w-full sm:mt-0 sm:w-auto"
         >
           Dismiss
         </button>
@@ -2244,7 +2244,7 @@
           phx-target={@myself}
           phx-value-candidate-id={@diff_candidate.id}
           phx-value-test-id={@diff_test.id}
-          class="ap-btn ap-btn-success w-full sm:w-auto"
+          class="alternera-btn alternera-btn-success w-full sm:w-auto"
         >
           Update mock with all changes
         </button>
@@ -2299,7 +2299,7 @@
                 phx-keyup="search_scenarios"
                 phx-target={@myself}
                 phx-debounce="100"
-                class="ap-input w-full pl-9 pr-3 text-sm"
+                class="alternera-input w-full pl-9 pr-3 text-sm"
               />
             </div>
           </div>
@@ -2362,7 +2362,7 @@
         type="button"
         phx-click="close_add_to_scenario"
         phx-target={@myself}
-        class="ap-btn ap-btn-secondary w-full sm:w-auto"
+        class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
       >
         Cancel
       </button>

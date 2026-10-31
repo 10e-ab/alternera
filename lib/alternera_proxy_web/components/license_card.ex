@@ -158,7 +158,7 @@ defmodule AlterneraProxyWeb.Components.LicenseCard do
     ~H"""
     <div
       id={@id}
-      class="ap-card overflow-hidden"
+      class="alternera-card overflow-hidden"
     >
       <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
         <div class="flex items-center justify-between gap-4">
@@ -253,7 +253,7 @@ defmodule AlterneraProxyWeb.Components.LicenseCard do
           spellcheck="false"
           autocomplete="off"
           placeholder="RPL1-…"
-          class="ap-input w-full font-mono text-xs"
+          class="alternera-input w-full font-mono text-xs"
         >{@key}</textarea>
       </div>
 

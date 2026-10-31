@@ -495,7 +495,7 @@ defmodule AlterneraProxy.Conformance.AutobahnRunner do
       "--filter",
       "status=running",
       "--filter",
-      "name=^ap-autobahn-fuzzingserver-",
+      "name=^alternera-autobahn-fuzzingserver-",
       "--format",
       "{{.Names}}"
     ]
@@ -610,7 +610,7 @@ defmodule AlterneraProxy.Conformance.AutobahnRunner do
   end
 
   defp container_name(kind, stamp) do
-    "ap-autobahn-#{kind}-#{stamp}-#{System.unique_integer([:positive])}"
+    "alternera-autobahn-#{kind}-#{stamp}-#{System.unique_integer([:positive])}"
   end
 
   # ── Execution ────────────────────────────────────────────────────────

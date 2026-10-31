@@ -89,7 +89,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     <div class="space-y-6">
       <%!-- Filter Panel --%>
       <div class={[
-        "ap-card transition-all",
+        "alternera-card transition-all",
         if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
       ]}>
         <div class={[
@@ -221,8 +221,8 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
                 phx-change="change_executions_date_range"
                 phx-target={@target}
                 class={[
-                  "ap-input w-full text-sm",
-                  Map.get(@filter_errors, :date_from) && "ap-input-error"
+                  "alternera-input w-full text-sm",
+                  Map.get(@filter_errors, :date_from) && "alternera-input-error"
                 ]}
               />
               <p
@@ -244,8 +244,8 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
                 phx-change="change_executions_date_range"
                 phx-target={@target}
                 class={[
-                  "ap-input w-full text-sm",
-                  Map.get(@filter_errors, :date_to) && "ap-input-error"
+                  "alternera-input w-full text-sm",
+                  Map.get(@filter_errors, :date_to) && "alternera-input-error"
                 ]}
               />
               <p
@@ -368,13 +368,13 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
                stream row, where a static class is shared across the diff. --%>
           <span
             :if={execution.success}
-            class="ap-pill ap-pill-round ap-pill-green"
+            class="alternera-pill alternera-pill-round alternera-pill-green"
           >
             <span class="hero-check-circle w-3 h-3 mr-1" /> Success
           </span>
           <span
             :if={!execution.success}
-            class="ap-pill ap-pill-round ap-pill-red"
+            class="alternera-pill alternera-pill-round alternera-pill-red"
             title={execution.error_message}
           >
             <span class="hero-x-circle w-3 h-3 mr-1" /> Failed
@@ -950,7 +950,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         :if={@execution.exchange_id}
         navigate={"/search?exchange_id=#{@execution.exchange_id}"}
         data-no-expand
-        class="ap-btn ap-btn-outline"
+        class="alternera-btn alternera-btn-outline"
       >
         <span class="hero-arrow-top-right-on-square w-4 h-4 mr-2" /> View Exchange
       </.link>
@@ -968,7 +968,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           )
         }
         data-no-expand
-        class="ap-btn ap-btn-outline"
+        class="alternera-btn alternera-btn-outline"
       >
         <span class="hero-rectangle-group w-4 h-4 mr-2" /> View pipeline
       </.link>
@@ -1142,7 +1142,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             navigate={exchange_search_href(@execution)}
             data-workbench-open={"exchange:#{@execution.exchange_id}"}
             title="Show this exchange"
-            class="ap-btn ap-btn-outline ap-btn-xs shrink-0"
+            class="alternera-btn alternera-btn-outline alternera-btn-xs shrink-0"
           >
             Show
           </.link>
@@ -1240,20 +1240,20 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         <span
           :if={loaded?(@execution.pipeline)}
           title="Priority"
-          class="ap-pill ap-pill-gray font-mono"
+          class="alternera-pill alternera-pill-gray font-mono"
         >
           prio {@execution.pipeline.priority}
         </span>
         <span
           :if={@answered?}
           data-answered-badge
-          class="ap-pill ap-pill-green"
+          class="alternera-pill alternera-pill-green"
         >
           answered
         </span>
         <span
           :if={@execution.success == false}
-          class="ap-pill ap-pill-red"
+          class="alternera-pill alternera-pill-red"
         >
           failed
         </span>
@@ -1728,7 +1728,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       data-streams
       title={@title || "Filters the body as it passes, without holding it"}
       aria-label="Streams the body"
-      class="ap-pill ap-pill-gray gap-0.5 align-middle ml-1 font-normal"
+      class="alternera-pill alternera-pill-gray gap-0.5 align-middle ml-1 font-normal"
     >
       <.icon name="hero-arrows-right-left" class="w-3 h-3" /> streams
     </span>
@@ -1744,7 +1744,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       data-head
       title="Reads and writes no body: runs on the head, before the body arrives, and holds nothing"
       aria-label="Runs on the head"
-      class="ap-pill ap-pill-gray gap-0.5 align-middle ml-1 font-normal"
+      class="alternera-pill alternera-pill-gray gap-0.5 align-middle ml-1 font-normal"
     >
       <.icon name="hero-bolt" class="w-3 h-3" /> runs on the head
     </span>
@@ -1760,7 +1760,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       data-holds
       title={@reason}
       aria-label={"Holds the body: #{@reason}"}
-      class="ap-pill ap-pill-gray gap-0.5 align-middle ml-1 font-normal"
+      class="alternera-pill alternera-pill-gray gap-0.5 align-middle ml-1 font-normal"
     >
       <.icon name="hero-pause" class="w-3 h-3" /> holds the body
     </span>
@@ -1996,7 +1996,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           </span>
           <span
             :if={row.section == "on_error"}
-            class="ap-pill ap-pill-amber"
+            class="alternera-pill alternera-pill-amber"
           >
             On error
           </span>
@@ -2006,7 +2006,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
             :if={row.section != "on_error" and row.side}
             id={"#{@id}-#{row.position}-side"}
             data-step-side={row.side}
-            class="ap-pill ap-pill-gray"
+            class="alternera-pill alternera-pill-gray"
           >
             {row.side}
           </span>
@@ -2490,10 +2490,10 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     do: "bg-blue-50 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200"
 
   defp state_class("stale"),
-    do: "ap-pill-amber"
+    do: "alternera-pill-amber"
 
   defp state_class(state) when state in ["dropped", "partial"],
-    do: "ap-pill-gray"
+    do: "alternera-pill-gray"
 
   defp state_icon("dry"), do: "hero-minus-circle"
   defp state_icon("ran"), do: "hero-play"
@@ -2910,7 +2910,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     >
       <summary class="cursor-pointer select-none font-mono break-all text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
         {@name}
-        <span class="ap-pill ap-pill-gray ml-1 px-1 font-sans">
+        <span class="alternera-pill alternera-pill-gray ml-1 px-1 font-sans">
           Headers
         </span>
         <span class="ml-1 font-sans text-gray-500 dark:text-gray-400">
@@ -3015,7 +3015,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     >
       <summary class="cursor-pointer select-none font-mono break-all text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
         {@name}
-        <span class="ap-pill ap-pill-gray ml-1 px-1 font-sans">
+        <span class="alternera-pill alternera-pill-gray ml-1 px-1 font-sans">
           {@fold.kind}
         </span>
         <span class="ml-1 font-sans text-gray-500 dark:text-gray-400">{@fold.size}</span>
@@ -3350,29 +3350,29 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   # A streamed step changed the body as it passed.
   @doc """
   The pill colour of a recorded step outcome (`"applied"`, `"branched"`,
-  `"failed"`, …), as the executions draw it: `ap-pill-<colour>`. The pill
+  `"failed"`, …), as the executions draw it: `alternera-pill-<colour>`. The pill
   always says the outcome in words too.
   """
   @spec outcome_class(String.t()) :: String.t()
   def outcome_class(outcome)
 
   def outcome_class(outcome) when outcome in ["applied", "streamed"],
-    do: "ap-pill-green"
+    do: "alternera-pill-green"
 
   # A Respond step answered the exchange.
   def outcome_class("responded"),
-    do: "ap-pill-teal"
+    do: "alternera-pill-teal"
 
   # A cache container replayed an entry.
   def outcome_class("hit"),
-    do: "ap-pill-green"
+    do: "alternera-pill-green"
 
   # A container did its work: took a branch, caught an error, ran a call,
   # filled a cache.
   def outcome_class(outcome) when outcome in ["branched", "caught", "called", "miss"],
-    do: "ap-pill-indigo"
+    do: "alternera-pill-indigo"
 
-  def outcome_class("failed"), do: "ap-pill-red"
+  def outcome_class("failed"), do: "alternera-pill-red"
 
   # A disabled step was turned off on purpose: grey, like `skipped`, not a
   # warning.
@@ -3380,10 +3380,10 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     do: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
 
   def outcome_class(outcome) when outcome in ["unlicensed", "unavailable"],
-    do: "ap-pill-amber"
+    do: "alternera-pill-amber"
 
   def outcome_class(_outcome),
-    do: "ap-pill-gray"
+    do: "alternera-pill-gray"
 
   # What one step's plugin recorded. A Rewrite step records its rewrites
   # (`transformations` on executions recorded before the Rewrite plugin), a

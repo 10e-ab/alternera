@@ -103,7 +103,7 @@
   <div
     data-palette-section="Filters"
     class={[
-      "ap-card mb-6 transition-all",
+      "alternera-card mb-6 transition-all",
       if(@filters_collapsed, do: "px-3 py-1.5", else: "p-4")
     ]}
   >
@@ -160,8 +160,8 @@
             name="date_from"
             value={@date_from}
             class={[
-              "ap-input-xs",
-              Map.get(@filter_errors, :date_from) && "ap-input-error"
+              "alternera-input-xs",
+              Map.get(@filter_errors, :date_from) && "alternera-input-error"
             ]}
           />
           <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">To</label>
@@ -171,8 +171,8 @@
             name="date_to"
             value={@date_to}
             class={[
-              "ap-input-xs",
-              Map.get(@filter_errors, :date_to) && "ap-input-error"
+              "alternera-input-xs",
+              Map.get(@filter_errors, :date_to) && "alternera-input-error"
             ]}
           />
         </form>
@@ -265,7 +265,7 @@
             value={@filters["body"] || ""}
             placeholder="error|success"
             id="body-filter"
-            class="ap-input w-full h-[38px] text-sm"
+            class="alternera-input w-full h-[38px] text-sm"
           />
         </div>
         <%!-- Headers Filter --%>
@@ -753,7 +753,7 @@
         phx-click="show_trace"
         phx-value-trace={@trace_modal.trace_hex}
         phx-target={@myself}
-        class="ap-btn ap-btn-primary w-full sm:w-auto"
+        class="alternera-btn alternera-btn-primary w-full sm:w-auto"
       >
         <.icon name="hero-funnel" class="w-4 h-4 mr-1.5" />
         Show all {@trace_modal.count} in the table
@@ -763,7 +763,7 @@
         id="trace-modal-close"
         phx-click="close_trace_modal"
         phx-target={@myself}
-        class="ap-btn ap-btn-secondary w-full sm:w-auto"
+        class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
       >
         Close
       </button>

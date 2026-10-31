@@ -252,7 +252,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionsModal do
                 tab: :executions
               )
             }
-            class="ap-btn ap-btn-primary w-full sm:w-auto"
+            class="alternera-btn alternera-btn-primary w-full sm:w-auto"
           >
             <.icon name="hero-rectangle-group" class="w-4 h-4 mr-1.5" /> View pipeline
           </.link>
@@ -260,7 +260,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionsModal do
             type="button"
             phx-click="close"
             phx-target={@myself}
-            class="ap-btn ap-btn-secondary w-full sm:w-auto"
+            class="alternera-btn alternera-btn-secondary w-full sm:w-auto"
           >
             Close
           </button>

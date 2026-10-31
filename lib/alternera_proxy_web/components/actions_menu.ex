@@ -10,7 +10,7 @@ defmodule AlterneraProxyWeb.Components.ActionsMenu do
   `test/alternera_proxy_web/components/dropdown_hook_contract_test.exs`).
 
   The menu renders inside the monitor's stream rows, where statics travel
-  with every row, so the panel's look is the `ap-menu-panel` class in
+  with every row, so the panel's look is the `alternera-menu-panel` class in
   `assets/css/app.css` rather than a utility string here.
   """
   use Phoenix.Component
@@ -19,14 +19,14 @@ defmodule AlterneraProxyWeb.Components.ActionsMenu do
   alias Phoenix.LiveView.JS
 
   @doc """
-  A button that opens a menu of `ap-menu-item` rows, one `:group` per block
+  A button that opens a menu of `alternera-menu-item` rows, one `:group` per block
   between dividers.
 
   ## Examples
 
       <.actions_menu id={"pipeline_actions_dropdown_\#{pipeline.id}"} palette_scope={pipeline.name}>
         <:group>
-          <button type="button" phx-click="delete" phx-value-id={pipeline.id} class="ap-menu-item ap-menu-item-danger">
+          <button type="button" phx-click="delete" phx-value-id={pipeline.id} class="alternera-menu-item alternera-menu-item-danger">
             <.icon name="hero-trash" class="w-4 h-4 mr-2" /> <span>Delete</span>
           </button>
         </:group>
@@ -48,7 +48,7 @@ defmodule AlterneraProxyWeb.Components.ActionsMenu do
     doc: "position the menu against the viewport, for a menu inside a clipping ancestor"
 
   attr :trigger_id, :string, default: nil
-  attr :trigger_class, :string, default: "ap-btn ap-btn-secondary ap-btn-sm"
+  attr :trigger_class, :string, default: "alternera-btn alternera-btn-secondary alternera-btn-sm"
   attr :menu_id, :string, default: nil
 
   slot :trigger, doc: "the trigger's content; an ellipsis and \"Actions\" by default"
@@ -89,7 +89,7 @@ defmodule AlterneraProxyWeb.Components.ActionsMenu do
       <div
         id={@menu_id}
         data-actions-menu
-        class={["hidden ap-menu-panel", @width, @fixed && "fixed mt-0 z-[9999]"]}
+        class={["hidden alternera-menu-panel", @width, @fixed && "fixed mt-0 z-[9999]"]}
       >
         <div :for={group <- @group} id={group[:id]} class="py-1">
           {render_slot(group)}
@@ -120,7 +120,7 @@ defmodule AlterneraProxyWeb.Components.ActionsMenu do
 
   def popover_panel(assigns) do
     ~H"""
-    <div id={@id} class={["ap-popover", @class]} phx-click-away={@on_close}>
+    <div id={@id} class={["alternera-popover", @class]} phx-click-away={@on_close}>
       {render_slot(@inner_block)}
     </div>
     """

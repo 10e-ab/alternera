@@ -19,7 +19,7 @@
         id={@dom_prefix <> "test-editing-start-editing"}
         phx-click="editing_start_editing"
         phx-target={@myself}
-        class="ap-btn ap-btn-primary ap-btn-sm text-sm mt-2"
+        class="alternera-btn alternera-btn-primary alternera-btn-sm text-sm mt-2"
       >
         Start editing
       </button>
@@ -80,7 +80,7 @@
           phx-click="editing_confirm_resolve"
           phx-value-choice="overwrite"
           phx-target={@myself}
-          class="ap-btn ap-btn-warning ap-btn-sm text-sm"
+          class="alternera-btn alternera-btn-warning alternera-btn-sm text-sm"
         >
           Overwrite
         </button>
@@ -124,7 +124,7 @@
           id={@dom_prefix <> "test-editing-overwrite-confirm"}
           phx-click="editing_overwrite"
           phx-target={@myself}
-          class="ap-btn ap-btn-warning ap-btn-sm text-sm shrink-0"
+          class="alternera-btn alternera-btn-warning alternera-btn-sm text-sm shrink-0"
         >
           Yes, overwrite
         </button>
@@ -370,7 +370,7 @@
         phx-target={@myself}
         data-event="test_touched"
         data-dirty={to_string(@editing_dirty)}
-        class={FlowMode.editing?(assigns) && "ap-test-flow-edit"}
+        class={FlowMode.editing?(assigns) && "alternera-test-flow-edit"}
         data-column={FlowMode.editing?(assigns) && FlowMode.column(@flow_selected)}
       >
         <FlowMode.canvas
@@ -725,7 +725,7 @@
               <% ignore_rules = Map.get(@test, :ignored_diff_patterns, %{}) || %{} %>
               <% rule_count = count_ignore_rules(ignore_rules) %>
               <%= if rule_count > 0 do %>
-                <span class="ap-pill ap-pill-round ap-pill-blue">
+                <span class="alternera-pill alternera-pill-round alternera-pill-blue">
                   {rule_count}
                 </span>
               <% end %>
@@ -1150,7 +1150,7 @@
                       <div class="flex items-center gap-2 flex-wrap">
                         <span class="text-sm text-green-800 dark:text-green-200">Allowed codes:</span>
                         <%= for code <- allowed_status_codes do %>
-                          <span class="ap-pill ap-pill-green gap-1 font-mono">
+                          <span class="alternera-pill alternera-pill-green gap-1 font-mono">
                             {code}
                             <button
                               type="button"
@@ -1238,7 +1238,7 @@
 
     <div
       :if={@editor_tab == :configuration and @editor_layout == :text}
-      class={FlowMode.shown?(assigns) && "ap-test-text-side"}
+      class={FlowMode.shown?(assigns) && "alternera-test-text-side"}
     >
       <TextMode.text_column
         text={@layout_text || ""}

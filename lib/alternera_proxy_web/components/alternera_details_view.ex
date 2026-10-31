@@ -1014,7 +1014,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
         phx-value-record-id={@record_id}
         phx-value-record-type={@record_type}
         data-no-expand="true"
-        class="ap-btn ap-btn-secondary ap-btn-xs"
+        class="alternera-btn alternera-btn-secondary alternera-btn-xs"
         title="Prettify content"
       >
         <.icon name="hero-code-bracket" class="w-3 h-3 mr-1" /> Prettify
@@ -1029,7 +1029,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
         phx-value-record-id={@record_id}
         phx-value-record-type={@record_type}
         data-no-expand="true"
-        class="ap-btn ap-btn-secondary ap-btn-xs"
+        class="alternera-btn alternera-btn-secondary alternera-btn-xs"
         title="Show raw content"
       >
         <.icon name="hero-code-bracket" class="w-3 h-3 mr-1" /> Raw
@@ -1045,7 +1045,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
         phx-value-record-id={@record_id}
         phx-value-record-type={@record_type}
         data-no-expand="true"
-        class="ap-btn ap-btn-secondary ap-btn-xs"
+        class="alternera-btn alternera-btn-secondary alternera-btn-xs"
         title="Expand nested JSON strings"
       >
         <.icon name="hero-arrows-pointing-out" class="w-3 h-3 mr-1" /> Expand nested
@@ -1109,10 +1109,10 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
 
   def details_badge(assigns) do
     assigns =
-      assign(assigns, :color_class, "ap-pill-#{details_badge_color(assigns.color)}")
+      assign(assigns, :color_class, "alternera-pill-#{details_badge_color(assigns.color)}")
 
     ~H"""
-    <span class={["ap-pill", @color_class, @class]}>
+    <span class={["alternera-pill", @color_class, @class]}>
       {@value}
     </span>
     """
@@ -1677,7 +1677,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
           phx-value-body-id={@body_id}
           phx-value-record-id={@record_id}
           phx-value-record-type={@record_type}
-          class="ap-btn ap-btn-secondary ap-btn-xs"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
           title={"Prettify #{content_type_label(@is_json, @is_xml, @is_html)}"}
         >
           <.icon name="hero-code-bracket" class="w-3 h-3 mr-1" /> Prettify
@@ -1691,7 +1691,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
           phx-value-body-id={@body_id}
           phx-value-record-id={@record_id}
           phx-value-record-type={@record_type}
-          class="ap-btn ap-btn-secondary ap-btn-xs"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
           title={"Show raw #{content_type_label(@is_json, @is_xml, @is_html)}"}
         >
           <.icon name="hero-document-text" class="w-3 h-3 mr-1" /> Raw
@@ -1816,7 +1816,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
         phx-click="download_body"
         phx-value-record-id={@record_id}
         phx-value-type={@record_type}
-        class="ap-btn ap-btn-primary ap-btn-xs"
+        class="alternera-btn alternera-btn-primary alternera-btn-xs"
       >
         <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
         <span class="hidden sm:inline ml-1">

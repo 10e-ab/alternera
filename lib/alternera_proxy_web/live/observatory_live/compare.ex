@@ -347,7 +347,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Compare do
 
   defp run_header(assigns) do
     ~H"""
-    <div class="ap-card p-4">
+    <div class="alternera-card p-4">
       <div class="text-xs text-gray-400 uppercase mb-1">{@label}</div>
       <div class="flex items-center gap-2 mb-2">
         <span class={[
@@ -371,7 +371,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Compare do
         class="mt-1"
         title="Pipeline profile · door · mode"
       >
-        <span class="ap-pill ap-pill-indigo">
+        <span class="alternera-pill alternera-pill-indigo">
           {PipelineAxes.label(@run)}
         </span>
       </div>
@@ -405,11 +405,11 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Compare do
 
   defp system_comparison(assigns) do
     ~H"""
-    <div class="ap-card overflow-hidden">
+    <div class="alternera-card overflow-hidden">
       <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
         <h2 class="font-medium">Test File Changes</h2>
       </div>
-      <table class="ap-table">
+      <table class="alternera-table">
         <thead>
           <tr>
             <th>
@@ -455,7 +455,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Compare do
     ~H"""
     <div
       id="conformance-comparison"
-      class="ap-card overflow-hidden"
+      class="alternera-card overflow-hidden"
     >
       <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
         <h2 class="font-medium">Case Changes</h2>
@@ -484,7 +484,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Compare do
           aria-label="Changed conformance cases"
           class="overflow-x-auto"
         >
-          <table class="ap-table">
+          <table class="alternera-table">
             <thead>
               <tr>
                 <th>
@@ -545,11 +545,11 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Compare do
     ~H"""
     <div class="space-y-4">
       <%= for {scenario_num, deltas} <- @grouped do %>
-        <div class="ap-card overflow-hidden">
+        <div class="alternera-card overflow-hidden">
           <div class="px-4 py-3 border-b border-gray-200 dark:border-gray-700">
             <h2 class="font-medium">{scenario_label(scenario_num)}</h2>
           </div>
-          <table class="ap-table">
+          <table class="alternera-table">
             <thead>
               <tr>
                 <th>

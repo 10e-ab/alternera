@@ -135,7 +135,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
             data-editing-field="name"
             phx-debounce="300"
             required
-            class="ap-input w-full"
+            class="alternera-input w-full"
             placeholder="Enter pipeline name"
           />
           <EditingPresence.in_field collab={@collab} node="meta" field="name" />
@@ -155,7 +155,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
             data-editing-node="meta"
             data-editing-field="description"
             phx-debounce="300"
-            class="ap-input w-full"
+            class="alternera-input w-full"
             placeholder="Enter pipeline description"
           >{@form[:description].value}</textarea>
           <EditingPresence.in_field collab={@collab} node="meta" field="description" />
@@ -189,7 +189,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
               phx-debounce="300"
               required
               aria-describedby={@dom_prefix <> "pipeline_priority-hint"}
-              class="ap-input-sm w-full"
+              class="alternera-input-sm w-full"
               placeholder="100"
             />
             <EditingPresence.in_field collab={@collab} node="meta" field="priority" />
@@ -221,7 +221,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
               data-editing-field="deadline_ms"
               phx-debounce="300"
               aria-describedby={@dom_prefix <> "pipeline_deadline_ms-hint"}
-              class="ap-input-sm w-full"
+              class="alternera-input-sm w-full"
               placeholder="10000"
             />
             <EditingPresence.in_field collab={@collab} node="meta" field="deadline_ms" />
@@ -252,7 +252,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
               data-editing-field="body_max_bytes"
               phx-debounce="300"
               aria-describedby={@dom_prefix <> "pipeline_body_max_bytes-hint"}
-              class="ap-input-sm w-full"
+              class="alternera-input-sm w-full"
               placeholder="Tenant cap"
             />
             <EditingPresence.in_field collab={@collab} node="meta" field="body_max_bytes" />
@@ -305,7 +305,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
             data-editing-node="meta"
             data-editing-field="over_limit"
             aria-describedby={@dom_prefix <> "pipeline_over_limit-hint"}
-            class="ap-input w-full"
+            class="alternera-input w-full"
           >
             {Phoenix.HTML.Form.options_for_select(
               [
@@ -346,7 +346,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
             data-editing-node="meta"
             data-editing-field="failure_log_level"
             aria-describedby={@dom_prefix <> "pipeline_failure_log_level-hint"}
-            class="ap-input w-full"
+            class="alternera-input w-full"
           >
             {Phoenix.HTML.Form.options_for_select(
               [
@@ -401,7 +401,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
                 phx-blur="update_label_value"
                 phx-value-key={key}
                 phx-target={@myself}
-                class="ap-input-sm flex-1"
+                class="alternera-input-sm flex-1"
               />
               <button
                 type="button"
@@ -438,7 +438,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
                 phx-click="add_path_label"
                 phx-value-path={path}
                 phx-target={@myself}
-                class="ap-btn ap-btn-outline ap-btn-xs min-w-0"
+                class="alternera-btn alternera-btn-outline alternera-btn-xs min-w-0"
                 title={"Add the label #{PathLabel.key()}: #{path}"}
               >
                 <.icon name="hero-plus" class="w-3 h-3 mr-1 flex-shrink-0" />
@@ -460,7 +460,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
                 phx-value-field="key"
                 phx-target={@myself}
                 placeholder="Key (e.g., env)"
-                class="ap-input-sm flex-1 min-w-0"
+                class="alternera-input-sm flex-1 min-w-0"
               />
               <input
                 type="text"
@@ -470,13 +470,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
                 phx-value-field="value"
                 phx-target={@myself}
                 placeholder="Value (e.g., prod)"
-                class="ap-input-sm flex-1 min-w-0"
+                class="alternera-input-sm flex-1 min-w-0"
               />
               <button
                 type="button"
                 phx-click="add_label"
                 phx-target={@myself}
-                class="ap-btn ap-btn-primary ap-btn-sm flex-shrink-0"
+                class="alternera-btn alternera-btn-primary alternera-btn-sm flex-shrink-0"
               >
                 <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add
               </button>

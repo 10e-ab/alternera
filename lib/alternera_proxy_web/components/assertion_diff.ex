@@ -53,7 +53,7 @@ defmodule AlterneraProxyWeb.Components.AssertionDiff do
           phx-value-id={@assertion_id}
           phx-value-path={path}
           phx-target={@target}
-          class="ap-btn ap-btn-outline ap-btn-xs"
+          class="alternera-btn alternera-btn-outline alternera-btn-xs"
         >
           Ignore <span class="ml-1 font-mono">{path}</span>
         </button>
@@ -63,7 +63,7 @@ defmodule AlterneraProxyWeb.Components.AssertionDiff do
           phx-click="accept_run_value"
           phx-value-id={@assertion_id}
           phx-target={@target}
-          class="ap-btn ap-btn-outline ap-btn-xs"
+          class="alternera-btn alternera-btn-outline alternera-btn-xs"
         >
           Accept recorded value
         </button>

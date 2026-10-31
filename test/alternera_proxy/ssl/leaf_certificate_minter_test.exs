@@ -16,7 +16,7 @@ defmodule AlterneraProxy.SSL.LeafCertificateMinterTest do
   alias AlterneraProxy.SSL.ServerCertificateValidation
 
   setup_all do
-    dir = Path.join([System.tmp_dir!(), "ap-minter-test", Ash.UUID.generate()])
+    dir = Path.join([System.tmp_dir!(), "alternera-minter-test", Ash.UUID.generate()])
     File.mkdir_p!(dir)
     on_exit(fn -> File.rm_rf(dir) end)
 
@@ -226,7 +226,7 @@ defmodule AlterneraProxy.SSL.LeafCertificateMinterTest do
   end
 
   defp encrypt_key(key_pem) do
-    dir = Path.join([System.tmp_dir!(), "ap-minter-test", Ash.UUID.generate()])
+    dir = Path.join([System.tmp_dir!(), "alternera-minter-test", Ash.UUID.generate()])
     File.mkdir_p!(dir)
     plain = Path.join(dir, "plain.pem")
     File.write!(plain, key_pem)

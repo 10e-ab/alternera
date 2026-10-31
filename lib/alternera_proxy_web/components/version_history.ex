@@ -97,7 +97,7 @@ defmodule AlterneraProxyWeb.Components.VersionHistory do
               type="button"
               phx-click="compare_versions"
               phx-target={@myself}
-              class="ap-btn ap-btn-outline ap-btn-xs py-1"
+              class="alternera-btn alternera-btn-outline alternera-btn-xs py-1"
             >
               <span class="hero-arrows-right-left w-3.5 h-3.5 mr-1" /> Compare Selected
             </button>
@@ -185,11 +185,11 @@ defmodule AlterneraProxyWeb.Components.VersionHistory do
               <span class={[
                 "inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded",
                 version.version_action_type == :create &&
-                  "ap-pill-green",
+                  "alternera-pill-green",
                 version.version_action_type == :update &&
-                  "ap-pill-blue",
+                  "alternera-pill-blue",
                 version.version_action_type == :destroy &&
-                  "ap-pill-red"
+                  "alternera-pill-red"
               ]}>
                 {version.version_action_type}
               </span>

@@ -905,7 +905,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
       aria-pressed={to_string(@open)}
       class={[
         "inline-flex items-center px-2 py-1 text-xs font-medium rounded-md transition-colors",
-        @open && "ap-pill-indigo",
+        @open && "alternera-pill-indigo",
         !@open &&
           "bg-gray-100 text-gray-600 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-300 dark:hover:bg-gray-600"
       ]}
@@ -924,7 +924,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
     <span
       id={@dom_prefix <> "pipeline-tests-auto-badge"}
       data-status="running"
-      class="ap-pill ap-pill-gray ml-1.5 inline-flex items-center"
+      class="alternera-pill alternera-pill-gray ml-1.5 inline-flex items-center"
     >
       <.icon name="hero-arrow-path" class="w-3 h-3 mr-0.5 animate-spin" /> running…
     </span>
@@ -938,7 +938,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
     <span
       id={@dom_prefix <> "pipeline-tests-auto-badge"}
       data-status="passing"
-      class={["ap-pill ml-1.5", StatusColours.status_pill(:passed)]}
+      class={["alternera-pill ml-1.5", StatusColours.status_pill(:passed)]}
     >
       {@count} <span aria-hidden="true">✓</span><span class="sr-only">passing</span>
     </span>
@@ -952,7 +952,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
     <span
       id={@dom_prefix <> "pipeline-tests-auto-badge"}
       data-status="failing"
-      class={["ap-pill ml-1.5", StatusColours.status_pill(:failed)]}
+      class={["alternera-pill ml-1.5", StatusColours.status_pill(:failed)]}
     >
       {@count} failing
     </span>
@@ -964,7 +964,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
     <span
       id={@dom_prefix <> "pipeline-tests-auto-badge"}
       data-status="not_run"
-      class="ap-pill ap-pill-gray ml-1.5"
+      class="alternera-pill alternera-pill-gray ml-1.5"
     >
       not run
     </span>
@@ -1083,7 +1083,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
             phx-click="tests_review"
             phx-target={@target}
             title="Review the tests whose latest stored run failed, one by one"
-            class="ap-btn ap-btn-outline ap-btn-xs"
+            class="alternera-btn alternera-btn-outline alternera-btn-xs"
           >
             <.icon name="hero-clipboard-document-check" class="w-3.5 h-3.5 mr-1" /> Review failures
           </button>
@@ -1094,7 +1094,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
             phx-click="tests_review_updates"
             phx-target={@target}
             title="Review the changes newer traffic shows in the tests' saved answers, one by one"
-            class="ap-btn ap-btn-outline ap-btn-xs"
+            class="alternera-btn alternera-btn-outline alternera-btn-xs"
           >
             <.icon name="hero-arrow-path-rounded-square" class="w-3.5 h-3.5 mr-1" />
             Review {updates_text(Enum.sum(Map.values(@updates)))}
@@ -1106,7 +1106,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
             phx-target={@target}
             disabled={@saving or @tests in [nil, []]}
             title="Run the tests on the pipeline as saved, and store the results"
-            class="ap-btn ap-btn-outline ap-btn-xs"
+            class="alternera-btn alternera-btn-outline alternera-btn-xs"
           >
             <.icon
               name={if @saving, do: "hero-arrow-path", else: "hero-archive-box-arrow-down"}
@@ -1122,7 +1122,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
             id={@dom_prefix <> "pipeline-tests-new"}
             data-workbench-open={"pipeline-test:new?" <> URI.encode_query(%{"pipeline" => @pipeline_id})}
             title="Write a test of this pipeline by hand"
-            class="ap-btn ap-btn-outline ap-btn-xs"
+            class="alternera-btn alternera-btn-outline alternera-btn-xs"
           >
             <.icon name="hero-plus" class="w-3.5 h-3.5 mr-1" /> New test
           </button>
@@ -1132,7 +1132,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
             phx-click="tests_run_all"
             phx-target={@target}
             disabled={@running != nil or @tests in [nil, []]}
-            class="ap-btn ap-btn-primary ap-btn-xs"
+            class="alternera-btn alternera-btn-primary alternera-btn-xs"
           >
             <.icon name="hero-play" class="w-3.5 h-3.5 mr-1" /> Run all
           </button>
@@ -1237,7 +1237,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
             id={@dom_prefix <> "pipeline-tests-schedule-edit"}
             phx-click="tests_schedule_edit"
             phx-target={@target}
-            class="ap-btn ap-btn-outline ap-btn-xs"
+            class="alternera-btn alternera-btn-outline alternera-btn-xs"
           >
             {if @schedule, do: "Edit schedule", else: "Set schedule"}
           </button>
@@ -1248,7 +1248,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
             phx-click="tests_schedule_remove"
             phx-target={@target}
             data-confirm="Remove this pipeline's test schedule?"
-            class="ap-btn ap-btn-danger-outline ap-btn-xs"
+            class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
           >
             Remove
           </button>
@@ -1306,13 +1306,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
         <span class="font-mono text-xs text-gray-600 dark:text-gray-300 break-all">
           {input_method(@test)} {input_path(@test)}
         </span>
-        <span :if={@test.enabled == false} class="ap-pill ap-pill-gray">disabled</span>
+        <span :if={@test.enabled == false} class="alternera-pill alternera-pill-gray">disabled</span>
         <span class="text-xs text-gray-500 dark:text-gray-300">saved</span>
         <span
           id={"#{@dom_id}-saved"}
           data-outcome={@saved_outcome || "not_run"}
           title={@saved && "Latest stored run: #{format_time(@saved.inserted_at, @timezone)}"}
-          class={["ap-pill", outcome_pill(@saved_outcome)]}
+          class={["alternera-pill", outcome_pill(@saved_outcome)]}
         >
           {outcome_label(@saved_outcome)}
         </span>
@@ -1320,7 +1320,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
         <span
           id={"#{@dom_id}-outcome"}
           data-outcome={@outcome || "not_run"}
-          class={["ap-pill", outcome_pill(@outcome)]}
+          class={["alternera-pill", outcome_pill(@outcome)]}
         >
           {outcome_label(@outcome)}
         </span>
@@ -1330,7 +1330,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
           id={"#{@dom_id}-updates"}
           data-updates={@updates}
           title="Newer recorded traffic answers differently from a saved answer of this test"
-          class="ap-pill ap-pill-amber"
+          class="alternera-pill alternera-pill-amber"
         >
           {updates_text(@updates)}
         </span>
@@ -1354,7 +1354,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
             phx-value-id={@test.id}
             phx-target={@target}
             disabled={@busy}
-            class="ap-btn ap-btn-outline ap-btn-xs"
+            class="alternera-btn alternera-btn-outline alternera-btn-xs"
           >
             <.icon name="hero-play" class="w-3.5 h-3.5 mr-1" /> Run
           </button>
@@ -1367,7 +1367,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
             phx-target={@target}
             disabled={@checking_any}
             title="Compare the test's saved answers with newer recorded traffic"
-            class="ap-btn ap-btn-outline ap-btn-xs"
+            class="alternera-btn alternera-btn-outline alternera-btn-xs"
           >
             <.icon
               name={if @checking, do: "hero-arrow-path", else: "hero-magnifying-glass"}
@@ -1383,7 +1383,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
             phx-target={@target}
             disabled={@busy}
             data-confirm="Make this run's result the test's expectations? It is the result of the pipeline as it stands in the editor, saved or not."
-            class="ap-btn ap-btn-warning ap-btn-xs"
+            class="alternera-btn alternera-btn-warning alternera-btn-xs"
           >
             Accept new result
           </button>
@@ -1394,7 +1394,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
             data-workbench-open={"pipeline-test:#{@test.id}"}
             title="Edit the test"
             aria-label="Edit the test"
-            class="ap-icon-btn"
+            class="alternera-icon-btn"
           >
             <.icon name="hero-pencil-square" class="w-4 h-4" />
           </button>
@@ -1408,7 +1408,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
             data-confirm={"Delete test #{@test.name}?"}
             title="Delete the test"
             aria-label="Delete the test"
-            class="ap-btn ap-btn-danger-outline ap-btn-xs"
+            class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
           >
             <.icon name="hero-trash" class="w-3.5 h-3.5" />
           </button>
@@ -1466,7 +1466,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
           class="flex flex-wrap items-center gap-2 text-xs text-gray-700 dark:text-gray-300"
         >
           <span class="tabular-nums">{format_time(row.run_at, @timezone)}</span>
-          <span data-outcome={row.outcome} class={["ap-pill", outcome_pill(row.outcome)]}>
+          <span data-outcome={row.outcome} class={["alternera-pill", outcome_pill(row.outcome)]}>
             {outcome_label(row.outcome)}
           </span>
           <span data-version={row.version}>
@@ -1567,7 +1567,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
 
   def result_detail(%{result: %{outcome: :failed}} = assigns) do
     ~H"""
-    <table id={"#{@dom_id}-failures"} class="ap-table ap-table-compact text-xs mt-2">
+    <table id={"#{@dom_id}-failures"} class="alternera-table alternera-table-compact text-xs mt-2">
       <thead>
         <tr>
           <th>Expectation</th>
@@ -1635,7 +1635,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
   def outcome_pill(outcome) when outcome in [:stopped_matching, :answered_by_another],
     do: StatusColours.status_pill(:failed)
 
-  def outcome_pill(nil), do: "ap-pill-gray"
+  def outcome_pill(nil), do: "alternera-pill-gray"
   def outcome_pill(outcome), do: StatusColours.status_pill(outcome)
 
   @doc "What a result that is neither a pass nor a list of failures says."

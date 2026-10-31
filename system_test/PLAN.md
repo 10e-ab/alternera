@@ -72,7 +72,7 @@ protocol, and the row is in the test name.
   When the plain listener is down, the reverse rows are dropped with a
   printed reason; when the site cannot be created, `setup_all` fails and
   names `--door forward`.
-- Reverse sites are `<prefix-slug>-<mode>.ap-systest.test`, created and
+- Reverse sites are `<prefix-slug>-<mode>.alternera-systest.test`, created and
   removed per file. The reverse door has no source-IP auth (the site picks
   the tenant), so it connects from 127.0.0.1.
 - `setup_all` switches the System Test tenant's evaluation mode and puts it

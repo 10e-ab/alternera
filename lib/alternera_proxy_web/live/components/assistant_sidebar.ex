@@ -631,7 +631,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
               id="assistant-conversations-toggle"
               phx-click="toggle_list"
               phx-target={@myself}
-              class="ap-icon-btn p-1.5 rounded-md dark:hover:text-white dark:hover:bg-gray-800"
+              class="alternera-icon-btn p-1.5 rounded-md dark:hover:text-white dark:hover:bg-gray-800"
               title="Conversations"
               aria-label="Conversations"
               aria-expanded={to_string(@show_list?)}
@@ -643,7 +643,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
               id="assistant-new-conversation"
               phx-click="new_conversation"
               phx-target={@myself}
-              class="ap-icon-btn p-1.5 rounded-md dark:hover:text-white dark:hover:bg-gray-800"
+              class="alternera-icon-btn p-1.5 rounded-md dark:hover:text-white dark:hover:bg-gray-800"
               title="New conversation"
               aria-label="New conversation"
             >
@@ -653,7 +653,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
               type="button"
               id="assistant-close"
               phx-click="assistant_toggle"
-              class="ap-icon-btn p-1.5 rounded-md dark:hover:text-white dark:hover:bg-gray-800"
+              class="alternera-icon-btn p-1.5 rounded-md dark:hover:text-white dark:hover:bg-gray-800"
               title="Close the assistant"
               aria-label="Close the assistant"
             >
@@ -860,7 +860,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
               aria-label="Message to the assistant"
               phx-hook="AssistantInput"
               phx-update="ignore"
-              class="ap-input block w-full min-h-[7rem] max-h-[40vh] overflow-y-auto resize-y leading-6 dark:text-zinc-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 text-sm"
+              class="alternera-input block w-full min-h-[7rem] max-h-[40vh] overflow-y-auto resize-y leading-6 dark:text-zinc-100 placeholder:text-gray-400 dark:placeholder:text-gray-500 text-sm"
             >{Phoenix.HTML.Form.normalize_value("textarea", @form[:text].value)}</textarea>
             <div class="flex items-center justify-end gap-2">
               <p id="assistant-input-hint" class="mr-auto text-xs text-gray-500 dark:text-gray-400">

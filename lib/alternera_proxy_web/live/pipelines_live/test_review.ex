@@ -1255,7 +1255,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
                 :if={@result}
                 id="pipeline-test-review-outcome"
                 data-outcome={@result.outcome}
-                class={["ap-pill", TestsPanel.outcome_pill(@result.outcome)]}
+                class={["alternera-pill", TestsPanel.outcome_pill(@result.outcome)]}
               >
                 {TestsPanel.outcome_label(@result.outcome)}
               </span>
@@ -1298,7 +1298,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
             phx-click="review_next"
             phx-target={@myself}
             disabled={@deciding?}
-            class="ap-btn ap-btn-secondary"
+            class="alternera-btn alternera-btn-secondary"
           >
             Next <.icon name="hero-chevron-right" class="w-4 h-4 ml-1" />
           </button>
@@ -1313,7 +1313,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
             phx-target={@myself}
             disabled={@deciding? or @running?}
             title="The result of this run becomes the test's expectations"
-            class="ap-btn ap-btn-success"
+            class="alternera-btn alternera-btn-success"
           >
             <.icon
               :if={@deciding?}
@@ -1329,7 +1329,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
             phx-target={@myself}
             disabled={@deciding?}
             title="The saved answer takes the answer of the newer exchange, and the test runs again"
-            class="ap-btn ap-btn-primary"
+            class="alternera-btn alternera-btn-primary"
           >
             <.icon
               name={if @deciding?, do: "hero-arrow-path", else: "hero-arrow-down-on-square"}
@@ -1344,7 +1344,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
             phx-target={@myself}
             disabled={@deciding?}
             title="Keep the saved answer; this change is not offered again"
-            class="ap-btn ap-btn-danger-outline"
+            class="alternera-btn alternera-btn-danger-outline"
           >
             Dismiss
           </button>
@@ -1354,7 +1354,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
             phx-click="review_previous"
             phx-target={@myself}
             disabled={(@index == 0 and @page_index == 0) or @deciding?}
-            class="ap-btn ap-btn-secondary"
+            class="alternera-btn alternera-btn-secondary"
           >
             <.icon name="hero-chevron-left" class="w-4 h-4 mr-1" /> Previous
           </button>
@@ -1364,7 +1364,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
             id="pipeline-test-review-close"
             phx-click="review_close"
             phx-target={@myself}
-            class="ap-btn ap-btn-primary"
+            class="alternera-btn alternera-btn-primary"
           >
             Close
           </button>
@@ -1566,7 +1566,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
         phx-value-ids={@ids}
         phx-target={@target}
         disabled={@disabled}
-        class="ap-btn ap-btn-primary ap-btn-sm"
+        class="alternera-btn alternera-btn-primary alternera-btn-sm"
       >
         {render_slot(@inner_block)}
       </button>
@@ -1593,7 +1593,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
           phx-target={@target}
           disabled={@disabled}
           title={"Always ignore #{field_name(field)} for this test"}
-          class="ap-btn ap-btn-secondary ap-btn-xs gap-1 font-mono"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1 font-mono"
         >
           <.icon name="hero-eye-slash" class="w-3 h-3" /> Ignore {field_name(field)}
         </button>
@@ -1607,7 +1607,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
           phx-target={@target}
           disabled={@disabled}
           title="Left out of the body comparison of every test of this tenant, mocks' too"
-          class="ap-btn ap-btn-outline ap-btn-xs font-mono"
+          class="alternera-btn alternera-btn-outline alternera-btn-xs font-mono"
         >
           Ignore {field_name(field)} for all tests
         </button>
@@ -1620,7 +1620,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
         phx-value-ids={@row.failure[:id]}
         phx-target={@target}
         disabled={@disabled}
-        class="ap-btn ap-btn-secondary ap-btn-xs"
+        class="alternera-btn alternera-btn-secondary alternera-btn-xs"
       >
         Accept
       </button>
@@ -1632,7 +1632,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
 
   defp handled_badge(%{state: :ignored} = assigns) do
     ~H"""
-    <span class="ap-pill ap-pill-round ap-pill-gray">
+    <span class="alternera-pill alternera-pill-round alternera-pill-gray">
       <.icon name="hero-eye-slash" class="w-3 h-3 mr-1" /> Covered by ignore rules
     </span>
     """
@@ -1640,7 +1640,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
 
   defp handled_badge(%{state: :accepted} = assigns) do
     ~H"""
-    <span class="ap-pill ap-pill-round ap-pill-gray">
+    <span class="alternera-pill alternera-pill-round alternera-pill-gray">
       <.icon name="hero-check" class="w-3 h-3 mr-1" /> Updated
     </span>
     """
@@ -1648,7 +1648,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
 
   defp handled_badge(assigns) do
     ~H"""
-    <span class="ap-pill ap-pill-round ap-pill-gray">No longer fails</span>
+    <span class="alternera-pill alternera-pill-round alternera-pill-gray">No longer fails</span>
     """
   end
 

@@ -71,7 +71,7 @@ defmodule AlterneraProxyWeb.StatisticsPanel do
   def statistics_panel(assigns) do
     ~H"""
     <div class={[
-      "ap-card transition-all",
+      "alternera-card transition-all",
       if(@collapsed, do: "px-3 py-1.5", else: "p-4"),
       @class
     ]}>

@@ -2058,7 +2058,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
       :if={@source == :aggregated}
       data-source="aggregated"
       title="Snapshot-backed. Saved every minute and shared by every instance using this database."
-      class="ap-pill ap-pill-blue gap-1"
+      class="alternera-pill alternera-pill-blue gap-1"
     >
       <.icon name="hero-circle-stack" class="w-3 h-3" /> aggregated
     </span>
@@ -2066,7 +2066,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
       :if={@source == :recorded && !@excluded}
       data-source="recorded"
       title="Read from the recorded connection tables, shared by every instance using this database. A connection's bytes land when it closes; a WebSocket session's are refreshed every second."
-      class="ap-pill ap-pill-indigo gap-1"
+      class="alternera-pill alternera-pill-indigo gap-1"
     >
       <.icon name="hero-globe-alt" class="w-3 h-3" /> recorded, all instances
     </span>
@@ -2075,7 +2075,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
       data-source="recorded"
       data-recorded-excluded
       title="Read from the recorded connection tables. Rows carry the recorder's instance id, which need not be a node name, so the node filter does not apply to them."
-      class="ap-pill ap-pill-amber gap-1"
+      class="alternera-pill alternera-pill-amber gap-1"
     >
       <.icon name="hero-globe-alt" class="w-3 h-3" /> recorded, all instances — not filtered
     </span>
@@ -2083,7 +2083,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
       :if={@source == :live && !@excluded}
       data-source="live"
       title="Point-in-time read from the instance serving this page. Other instances sharing this database are not included."
-      class="ap-pill ap-pill-emerald gap-1"
+      class="alternera-pill alternera-pill-emerald gap-1"
     >
       <.icon name="hero-bolt" class="w-3 h-3" />
       {@node || "this instance"}, live
@@ -2093,7 +2093,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
       data-source="live"
       data-live-excluded
       title="Point-in-time read from the instance serving this page. It cannot be read for another node, so the node filter does not apply to it."
-      class="ap-pill ap-pill-amber gap-1"
+      class="alternera-pill alternera-pill-amber gap-1"
     >
       <.icon name="hero-bolt" class="w-3 h-3" />
       {@node || "this instance"}, live — not filtered
@@ -2129,10 +2129,10 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
   the same class of lie as showing them unlabelled.
   """
   def live_section_class(true),
-    do: "ap-card border-dashed border-amber-300 dark:border-amber-700"
+    do: "alternera-card border-dashed border-amber-300 dark:border-amber-700"
 
   def live_section_class(_),
-    do: "ap-card"
+    do: "alternera-card"
 
   attr :state, :atom, required: true, values: [:data, :zero, :no_data]
 
@@ -2235,7 +2235,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
   defp scope_chip_label(:installation), do: "installation"
 
   defp scope_chip_class(:tenant),
-    do: "ap-pill-amber"
+    do: "alternera-pill-amber"
 
   defp scope_chip_class(:installation),
     do: "bg-gray-200 text-gray-600 dark:bg-gray-600 dark:text-gray-300"

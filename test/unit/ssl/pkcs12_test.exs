@@ -166,7 +166,10 @@ defmodule AlterneraProxy.SSL.Pkcs12Test do
   # the no-disk rule applies to Pkcs12.bundle/3, which is what is under test.
   defp read_back(der, passphrase, args) do
     path =
-      Path.join(System.tmp_dir!(), "ap-pkcs12-test-#{System.unique_integer([:positive])}.p12")
+      Path.join(
+        System.tmp_dir!(),
+        "alternera-pkcs12-test-#{System.unique_integer([:positive])}.p12"
+      )
 
     File.write!(path, der)
     on_exit(fn -> File.rm(path) end)

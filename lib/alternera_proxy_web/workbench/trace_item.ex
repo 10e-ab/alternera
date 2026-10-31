@@ -95,7 +95,7 @@ defmodule AlterneraProxyWeb.Workbench.TraceItem do
       phx-click="show_trace"
       phx-value-trace={@state.trace_hex}
       phx-target={@target}
-      class="ap-btn ap-btn-primary w-full sm:w-auto"
+      class="alternera-btn alternera-btn-primary w-full sm:w-auto"
     >
       <.icon name="hero-funnel" class="w-4 h-4 mr-1.5" /> Show all {@state.count} in the table
     </button>

@@ -18,7 +18,7 @@
               <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">
                 {@active_ca.name}
               </h3>
-              <span class="ap-pill ap-pill-green">
+              <span class="alternera-pill alternera-pill-green">
                 Active CA
               </span>
             </div>
@@ -45,7 +45,7 @@
                 ~p"/api/certificates/tenant/#{@active_ca.id}/download?tenant_id=#{@current_tenant.id}"
               }
               aria-label="Download tenant CA certificate"
-              class="ap-btn ap-btn-primary self-start whitespace-nowrap"
+              class="alternera-btn alternera-btn-primary self-start whitespace-nowrap"
             >
               <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
               <span class="hidden sm:inline ml-1">
@@ -809,7 +809,7 @@ systemProp.https.proxyPort=8888</.code_block>
                     {cert.name}
                   </h4>
                   <%= if cert.active do %>
-                    <span class="ap-pill ap-pill-green">
+                    <span class="alternera-pill alternera-pill-green">
                       Active
                     </span>
                   <% end %>
@@ -839,7 +839,7 @@ systemProp.https.proxyPort=8888</.code_block>
                     ~p"/api/certificates/tenant/#{cert.id}/download?tenant_id=#{@current_tenant.id}"
                   }
                   aria-label={"Download #{cert.name} Certificate"}
-                  class="ap-btn ap-btn-primary self-start whitespace-nowrap"
+                  class="alternera-btn alternera-btn-primary self-start whitespace-nowrap"
                 >
                   <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
                   <span class="hidden sm:inline ml-1">
@@ -852,7 +852,7 @@ systemProp.https.proxyPort=8888</.code_block>
                       ~p"/api/certificates/tenant/#{@current_tenant.id}/cert/#{cert.id}/bundle"
                     }
                     aria-label={"Download #{cert.name} Bundle"}
-                    class="ap-btn ap-btn-success self-start whitespace-nowrap"
+                    class="alternera-btn alternera-btn-success self-start whitespace-nowrap"
                   >
                     <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
                     <span class="hidden sm:inline ml-1">
@@ -908,7 +908,7 @@ systemProp.https.proxyPort=8888</.code_block>
             <a
               href={~p"/api/certificates/tenant/#{@current_tenant.id}/domain-bundle"}
               aria-label="Download Domain Certificate Bundle"
-              class="ap-btn ap-btn-primary ml-4"
+              class="alternera-btn alternera-btn-primary ml-4"
             >
               <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
               <span class="hidden sm:inline ml-1">

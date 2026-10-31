@@ -29,7 +29,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.FailEditor do
     "error-target" => "error_target"
   }
 
-  @input_class "ap-input-sm w-full"
+  @input_class "alternera-input-sm w-full"
 
   @impl true
   def update(assigns, socket) do

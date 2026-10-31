@@ -201,14 +201,14 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTabTerminationTest do
         |> Floki.attribute("class")
         |> Enum.join(" ")
 
-      # Outlined, not filled: .ap-tbadge-natural is the background-transparent
+      # Outlined, not filled: .alternera-tbadge-natural is the background-transparent
       # variant in app.css. The filled variants are what must not appear here.
-      assert classes =~ "ap-tbadge-natural"
-      refute classes =~ "ap-tbadge-natural-filled"
-      refute classes =~ "ap-tbadge-info"
-      refute classes =~ "ap-tbadge-warning"
-      refute classes =~ "ap-tbadge-danger"
-      refute classes =~ "ap-tbadge-aborted"
+      assert classes =~ "alternera-tbadge-natural"
+      refute classes =~ "alternera-tbadge-natural-filled"
+      refute classes =~ "alternera-tbadge-info"
+      refute classes =~ "alternera-tbadge-warning"
+      refute classes =~ "alternera-tbadge-danger"
+      refute classes =~ "alternera-tbadge-aborted"
     end
   end
 

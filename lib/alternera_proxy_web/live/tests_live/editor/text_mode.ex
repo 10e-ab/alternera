@@ -192,7 +192,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.TextMode do
       data-param="test_layout"
       data-for={@for}
       data-event="test_layout"
-      class="ap-segmented"
+      class="alternera-segmented"
       role="radiogroup"
       aria-label="Layout"
     >
@@ -206,7 +206,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.TextMode do
         phx-click="test_layout"
         phx-value-layout={layout}
         phx-target={@myself}
-        class="ap-segment px-3"
+        class="alternera-segment px-3"
         title={title}
       >
         <.icon name={icon} class="w-4 h-4 mr-1" /> {label}

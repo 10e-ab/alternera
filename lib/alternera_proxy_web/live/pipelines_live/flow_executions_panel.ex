@@ -44,7 +44,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
       )
 
     ~H"""
-    <aside id={"#{@id}-executions-list"} class="ap-flow-history-list" aria-label="Executions">
+    <aside id={"#{@id}-executions-list"} class="alternera-flow-history-list" aria-label="Executions">
       <div class="border-b border-gray-200 px-3 py-2 dark:border-gray-700">
         <h2 class="text-sm font-semibold text-gray-900 dark:text-white">Executions</h2>
         <p class="text-xs text-gray-500 dark:text-gray-400">
@@ -116,7 +116,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
           id={"#{@id}-execution-pinned"}
           data-exchange={@pinned.exchange_id}
           aria-current={to_string(@pinned.exchange_id == @previewed)}
-          class="ap-flow-history-row"
+          class="alternera-flow-history-row"
         >
           <button
             type="button"
@@ -139,7 +139,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
           id={"#{@id}-execution-#{row.id}"}
           data-exchange={row.exchange_id}
           aria-current={to_string(row.exchange_id != nil and row.exchange_id == @previewed)}
-          class="ap-flow-history-row"
+          class="alternera-flow-history-row"
         >
           <button
             type="button"
@@ -205,7 +205,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
 
     ~H"""
     <%!-- Narrower than a step's details: the executions take the left. --%>
-    <aside id={"#{@id}-executions"} class="ap-flow-details sm:w-80" aria-label="Execution">
+    <aside id={"#{@id}-executions"} class="alternera-flow-details sm:w-80" aria-label="Execution">
       <div class="flex items-start gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-700">
         <div class="min-w-0 flex-1">
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">Execution</h2>
@@ -315,7 +315,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
         value={@value}
         phx-change={@event}
         phx-target={@target}
-        class={["ap-input-xs w-full", @error && "ap-input-error"]}
+        class={["alternera-input-xs w-full", @error && "alternera-input-error"]}
       />
       <p :if={@error} class="mt-0.5 text-xs text-red-600 dark:text-red-400">{@error}</p>
     </div>

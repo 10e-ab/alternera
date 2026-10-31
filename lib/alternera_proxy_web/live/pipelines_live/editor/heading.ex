@@ -87,7 +87,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Heading do
         id={@dom_prefix <> "pipeline-editor-flow"}
         navigate={FlowComponents.flow_path(@pipeline.id, @preview_exchange_id)}
         data-workbench-open={FlowComponents.workbench_key(@pipeline.id, @preview_exchange_id)}
-        class="ap-btn ap-btn-secondary ap-btn-xs"
+        class="alternera-btn alternera-btn-secondary alternera-btn-xs"
         title="The saved pipeline as a flow diagram"
       >
         <.icon name="hero-rectangle-group" class="w-3.5 h-3.5 mr-1" /> Flow
@@ -104,8 +104,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Heading do
           phx-target={@myself}
           data-workbench-open={"pipeline-history:#{@pipeline.id}"}
           class={[
-            "ap-btn ap-btn-xs",
-            if(@show_history, do: "ap-btn-primary", else: "ap-btn-secondary")
+            "alternera-btn alternera-btn-xs",
+            if(@show_history, do: "alternera-btn-primary", else: "alternera-btn-secondary")
           ]}
         >
           <.icon name="hero-clock" class="w-3.5 h-3.5 mr-1" /> History
@@ -253,7 +253,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Heading do
         id={@dom_prefix <> "editing-start-editing"}
         phx-click="editing_start_editing"
         phx-target={@myself}
-        class="ap-btn ap-btn-primary ap-btn-sm text-sm mt-2"
+        class="alternera-btn alternera-btn-primary alternera-btn-sm text-sm mt-2"
       >
         Start editing
       </button>
@@ -310,7 +310,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Heading do
           phx-click="editing_confirm_resolve"
           phx-value-choice="overwrite"
           phx-target={@myself}
-          class="ap-btn ap-btn-warning ap-btn-sm text-sm"
+          class="alternera-btn alternera-btn-warning alternera-btn-sm text-sm"
         >
           Overwrite
         </button>
@@ -354,7 +354,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Heading do
           id={@dom_prefix <> "editing-overwrite-confirm"}
           phx-click="editing_overwrite"
           phx-target={@myself}
-          class="ap-btn ap-btn-warning ap-btn-sm text-sm shrink-0"
+          class="alternera-btn alternera-btn-warning alternera-btn-sm text-sm shrink-0"
         >
           Yes, overwrite
         </button>
@@ -383,11 +383,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Heading do
   # flow (`-mt-4`) and carries the padding itself (`pt-4`, h-10 of content),
   # on the line of the modal's controls, which float over its right end
   # (`float_header`). Its bottom edge turns amber while the Enabled switch
-  # is off. `--ap-editor-top` moves it, and the column and section headers
+  # is off. `--alternera-editor-top` moves it, and the column and section headers
   # stacked under it, below whatever sticks above the editor: the flow's
-  # Parallel mode row (`.ap-flow[data-layout="parallel"]` in app.css).
+  # Parallel mode row (`.alternera-flow[data-layout="parallel"]` in app.css).
   defp heading_row_class,
     do:
-      "sticky top-[calc(var(--ap-editor-top,0px)-1rem)] -mt-4 pt-4 h-14 z-20 mb-2 pr-36 flex items-center gap-3 bg-white dark:bg-gray-800 " <>
+      "sticky top-[calc(var(--alternera-editor-top,0px)-1rem)] -mt-4 pt-4 h-14 z-20 mb-2 pr-36 flex items-center gap-3 bg-white dark:bg-gray-800 " <>
         EnabledSwitch.heading_class()
 end

@@ -986,29 +986,29 @@ defmodule AlterneraProxyWeb.Tests.ExecutionsTab do
   end
 
   def result_badge_class(:success),
-    do: "ap-pill-blue"
+    do: "alternera-pill-blue"
 
   def result_badge_class(:failure),
-    do: "ap-pill-red"
+    do: "alternera-pill-red"
 
   def result_badge_class(:error),
-    do: "ap-pill-orange"
+    do: "alternera-pill-orange"
 
   def result_badge_class(:timeout),
-    do: "ap-pill-yellow"
+    do: "alternera-pill-yellow"
 
-  def result_badge_class(_), do: "ap-pill-gray"
+  def result_badge_class(_), do: "alternera-pill-gray"
 
   def type_badge_class(:mock),
-    do: "ap-pill-purple"
+    do: "alternera-pill-purple"
 
   def type_badge_class(:spy),
-    do: "ap-pill-cyan"
+    do: "alternera-pill-cyan"
 
   def type_badge_class(:probe),
-    do: "ap-pill-blue"
+    do: "alternera-pill-blue"
 
-  def type_badge_class(_), do: "ap-pill-gray"
+  def type_badge_class(_), do: "alternera-pill-gray"
 
   @doc """
   Display name for an execution.

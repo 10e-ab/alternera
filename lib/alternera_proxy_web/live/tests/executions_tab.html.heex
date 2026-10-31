@@ -68,8 +68,8 @@
           name="date_from"
           value={@date_from}
           class={[
-            "ap-input-xs",
-            Map.get(@filter_errors, :date_from) && "ap-input-error"
+            "alternera-input-xs",
+            Map.get(@filter_errors, :date_from) && "alternera-input-error"
           ]}
         />
         <label class="text-xs text-gray-500 dark:text-gray-300 whitespace-nowrap">To</label>
@@ -79,8 +79,8 @@
           name="date_to"
           value={@date_to}
           class={[
-            "ap-input-xs",
-            Map.get(@filter_errors, :date_to) && "ap-input-error"
+            "alternera-input-xs",
+            Map.get(@filter_errors, :date_to) && "alternera-input-error"
           ]}
         />
       </form>
@@ -529,7 +529,7 @@
                                   phx-value-assertion-id={assertion_id}
                                   phx-value-execution-id={execution.id}
                                   data-confirm="Enable JSON normalization on this assertion? This will ignore whitespace and key ordering differences."
-                                  class="ap-btn ap-btn-primary ap-btn-sm gap-1.5"
+                                  class="alternera-btn alternera-btn-primary alternera-btn-sm gap-1.5"
                                 >
                                   <.icon name="hero-wrench-screwdriver" class="w-3.5 h-3.5" />
                                   Enable JSON normalization
@@ -596,7 +596,7 @@
                                   else: Jason.encode!(actual_val)
                               }
                               data-confirm="Update this assertion's expected value to match the actual value?"
-                              class="ap-btn ap-btn-primary ap-btn-sm gap-1.5"
+                              class="alternera-btn alternera-btn-primary alternera-btn-sm gap-1.5"
                             >
                               <.icon name="hero-arrow-path" class="w-3.5 h-3.5" />
                               Update assertion to match actual
@@ -629,7 +629,7 @@
                 navigate={"/search?exchange_id=#{execution.http_exchange_id}"}
                 data-no-expand
                 data-workbench-open={"exchange:#{execution.http_exchange_id}"}
-                class="ap-btn ap-btn-outline"
+                class="alternera-btn alternera-btn-outline"
               >
                 <.icon name="hero-arrow-top-right-on-square" class="w-4 h-4 mr-2" /> View Exchange
               </.link>
@@ -654,7 +654,7 @@
                 data-return-to-current
                 data-no-expand
                 data-workbench-open={"test:#{execution.test_id}?run=#{execution.id}"}
-                class="ap-btn ap-btn-outline"
+                class="alternera-btn alternera-btn-outline"
               >
                 <.icon name="hero-eye" class="w-4 h-4 mr-2" /> Show in Test
               </.link>
@@ -696,7 +696,7 @@
 
   <%!-- Pagination --%>
   <%= if @total_pages > 1 do %>
-    <div class="ap-card mt-4 flex items-center justify-between px-4 py-3">
+    <div class="alternera-card mt-4 flex items-center justify-between px-4 py-3">
       <div class="flex items-center gap-2">
         <button
           type="button"

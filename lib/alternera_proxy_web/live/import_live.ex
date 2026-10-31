@@ -204,7 +204,7 @@ defmodule AlterneraProxyWeb.ImportLive do
 
         <%!-- Step 1: Upload --%>
         <%= if @step == :upload and assigns[:uploads] do %>
-          <div class="ap-card p-6">
+          <div class="alternera-card p-6">
             <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
               Upload YAML or ZIP file
             </h2>
@@ -264,11 +264,11 @@ defmodule AlterneraProxyWeb.ImportLive do
                   type="submit"
                   disabled={@uploads.import_file.entries == []}
                   class={[
-                    "ap-btn",
+                    "alternera-btn",
                     @uploads.import_file.entries == [] &&
                       "bg-gray-100 text-gray-400 cursor-not-allowed dark:bg-gray-700",
                     @uploads.import_file.entries != [] &&
-                      "ap-btn-primary"
+                      "alternera-btn-primary"
                   ]}
                 >
                   Validate & Preview
@@ -280,7 +280,7 @@ defmodule AlterneraProxyWeb.ImportLive do
 
         <%!-- Step 2: Preview --%>
         <%= if @step == :preview && @preview do %>
-          <div class="ap-card p-6">
+          <div class="alternera-card p-6">
             <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
               Import Preview
             </h2>
@@ -474,9 +474,9 @@ defmodule AlterneraProxyWeb.ImportLive do
                     <span class={[
                       "inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded",
                       change.action == :create &&
-                        "ap-pill-green",
+                        "alternera-pill-green",
                       change.action == :update &&
-                        "ap-pill-blue"
+                        "alternera-pill-blue"
                     ]}>
                       {change.action}
                     </span>
@@ -527,7 +527,7 @@ defmodule AlterneraProxyWeb.ImportLive do
                 phx-click="apply_import"
                 disabled={!@preview.valid}
                 title={if @preview.valid, do: nil, else: "Fix the errors above first"}
-                class="ap-btn ap-btn-primary"
+                class="alternera-btn alternera-btn-primary"
               >
                 Apply Import
               </button>
@@ -539,7 +539,7 @@ defmodule AlterneraProxyWeb.ImportLive do
         <%= if @step == :results && @results do %>
           <div
             id="import-results"
-            class="ap-card p-6"
+            class="alternera-card p-6"
           >
             <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4">
               Import Complete
@@ -612,7 +612,7 @@ defmodule AlterneraProxyWeb.ImportLive do
                 :if={written?(@results.tests)}
                 id="import-results-go-to-tests"
                 navigate={~p"/tests"}
-                class="ap-btn ap-btn-primary"
+                class="alternera-btn alternera-btn-primary"
               >
                 Go to Tests
               </.link>
@@ -620,7 +620,7 @@ defmodule AlterneraProxyWeb.ImportLive do
                 :if={written?(@results.pipelines)}
                 id="import-results-go-to-pipelines"
                 navigate={~p"/pipelines"}
-                class="ap-btn ap-btn-primary"
+                class="alternera-btn alternera-btn-primary"
               >
                 Go to Pipelines
               </.link>

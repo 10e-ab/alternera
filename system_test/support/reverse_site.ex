@@ -47,13 +47,13 @@ defmodule AlterneraProxy.SystemTest.ReverseSite do
   end
 
   @doc """
-  Creates the site for `slug` (`"<slug>.ap-systest.test"`) pointing at
+  Creates the site for `slug` (`"<slug>.alternera-systest.test"`) pointing at
   `upstream` (`%{scheme: "http" | "https", host, port}`) and returns
   `{:ok, site}` with `%{id, host, cert_id, holder}`, or `{:skip, reason}`
   when the reverse door cannot be used (not licensed, listener down).
   """
   def start(ctx, slug, upstream) do
-    host = "#{slug}.ap-systest.test"
+    host = "#{slug}.alternera-systest.test"
 
     api =
       Fixtures.new(

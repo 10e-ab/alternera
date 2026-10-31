@@ -1122,7 +1122,7 @@ const RowExpander = {
       if (detailsDiv.style.display === "none" || detailsDiv.style.display === "") {
         detailsDiv.style.display = "block";
         // Only row-expanded, as ServerRowExpander does. Both the expanded and
-        // the hover colours live in .ap-row / .ap-row.row-expanded now, so
+        // the hover colours live in .alternera-row / .alternera-row.row-expanded now, so
         // adding the old utilities here would put a second, higher-layer copy
         // of them on the row and make the two drift apart.
         row.classList.add("row-expanded");

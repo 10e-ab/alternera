@@ -115,7 +115,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsTest do
     view |> element("#pipeline-flow-test-#{saved.id}-pick") |> render_click()
 
     assert has_element?(view, "#pipeline-flow-test-outcome", "Passed")
-    assert has_element?(view, ~s|[data-flow-node="after/0"] .ap-pill|)
+    assert has_element?(view, ~s|[data-flow-node="after/0"] .alternera-pill|)
 
     # Picked again, it stays.
     view |> element("#pipeline-flow-test-#{saved.id}-pick") |> render_click()

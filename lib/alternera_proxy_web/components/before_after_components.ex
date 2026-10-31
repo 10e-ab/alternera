@@ -307,13 +307,13 @@ defmodule AlterneraProxyWeb.Components.BeforeAfterComponents do
   defp new_value_class(_status), do: "text-gray-600 dark:text-gray-300"
 
   defp status_badge_class(status) when status in [:added, :set],
-    do: "ap-pill-green"
+    do: "alternera-pill-green"
 
   defp status_badge_class(:removed),
-    do: "ap-pill-red"
+    do: "alternera-pill-red"
 
   defp status_badge_class(:changed),
-    do: "ap-pill-yellow"
+    do: "alternera-pill-yellow"
 
   @doc """
   A body before and after: the line diff when it changed ("Unchanged"

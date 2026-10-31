@@ -60,7 +60,7 @@
           <select
             name="role"
             aria-label="Role"
-            class="ap-input text-sm"
+            class="alternera-input text-sm"
           >
             <option value="tenant_admin" selected={@editing_member_role == "tenant_admin"}>
               Administrator
@@ -74,7 +74,7 @@
           </select>
           <button
             type="submit"
-            class="ap-btn ap-btn-primary ap-btn-xs"
+            class="alternera-btn alternera-btn-primary alternera-btn-xs"
           >
             Save
           </button>
@@ -99,7 +99,7 @@
           </div>
         </form>
       <% else %>
-        <span class="ap-pill ap-pill-blue">
+        <span class="alternera-pill alternera-pill-blue">
           {format_role(membership.role)}
         </span>
         <.view_unmasked_mark
@@ -267,7 +267,7 @@
               name="email"
               value={@add_member_form["email"]}
               required
-              class="ap-input mt-1 block w-full"
+              class="alternera-input mt-1 block w-full"
               placeholder="user@example.com"
             />
           </div>
@@ -283,7 +283,7 @@
               id="role"
               name="role"
               required
-              class="ap-input mt-1 block w-full"
+              class="alternera-input mt-1 block w-full"
             >
               <option value="log_viewer" selected={@add_member_form["role"] == "log_viewer"}>
                 Log Viewer
@@ -313,7 +313,7 @@
       <button
         type="submit"
         form="add-member-form"
-        class="ap-btn ap-btn-primary"
+        class="alternera-btn alternera-btn-primary"
       >
         {if @email_enabled, do: "Add/Invite Member", else: "Add Member"}
       </button>
@@ -321,7 +321,7 @@
         type="button"
         phx-click="hide_add_member_modal"
         phx-target={@myself}
-        class="ap-btn ap-btn-secondary"
+        class="alternera-btn alternera-btn-secondary"
       >
         Cancel
       </button>

@@ -977,7 +977,7 @@ defmodule AlterneraProxy.Conformance.TestsslRunner do
   end
 
   defp run_scan({:docker, image}, args, paths, timeout_ms, log) do
-    container = "ap-testssl-#{paths.stamp}-#{System.unique_integer([:positive])}"
+    container = "alternera-testssl-#{paths.stamp}-#{System.unique_integer([:positive])}"
 
     docker_args =
       ["run", "--rm", "--name", container] ++

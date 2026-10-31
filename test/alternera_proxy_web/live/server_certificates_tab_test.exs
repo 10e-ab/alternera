@@ -408,7 +408,7 @@ defmodule AlterneraProxyWeb.ServerCertificatesTabTest do
         :create,
         %{
           name: "Referencing Site",
-          hostnames: ["in-use-#{System.unique_integer([:positive])}.ap-test.example"],
+          hostnames: ["in-use-#{System.unique_integer([:positive])}.alternera-test.example"],
           upstream_scheme: :http,
           upstream_host: "origin.example",
           upstream_port: 8080,

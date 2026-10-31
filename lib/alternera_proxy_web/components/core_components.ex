@@ -10,7 +10,7 @@ defmodule AlterneraProxyWeb.CoreComponents do
 
   The foundation for styling is Tailwind CSS, a utility-first CSS framework.
   Form inputs are `AlterneraProxyWeb.Components.InputField`'s `<.input>`,
-  styled by the `ap-input` classes in `assets/css/app.css`. Here are useful
+  styled by the `alternera-input` classes in `assets/css/app.css`. Here are useful
   references:
 
     * [Tailwind CSS](https://tailwindcss.com) - the foundational framework
@@ -171,7 +171,7 @@ defmodule AlterneraProxyWeb.CoreComponents do
     <span
       :if={@resolved_at}
       id={@id}
-      class="ap-pill ap-pill-round ap-pill-emerald"
+      class="alternera-pill alternera-pill-round alternera-pill-emerald"
     >
       <.icon name="hero-arrow-uturn-left" class="w-3 h-3 mr-1" /> Recovered
     </span>

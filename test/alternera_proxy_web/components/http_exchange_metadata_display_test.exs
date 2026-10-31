@@ -341,21 +341,21 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeMetadataDisplayTest do
       badge = badge(test_kind: nil)
 
       assert badge |> LazyHTML.text() |> String.trim() == "Test"
-      assert classes(badge) =~ "ap-pill-green"
+      assert classes(badge) =~ "alternera-pill-green"
     end
 
     test "a spy with failed assertions gets the solid red failure pill" do
       badge = badge(test_kind: :spy, test_assertion_failed: true)
 
       assert classes(badge) =~ "bg-red-700"
-      refute classes(badge) =~ "ap-pill-orange"
+      refute classes(badge) =~ "alternera-pill-orange"
       assert icon?(badge, "hero-x-circle")
     end
 
     test "a mock with failed assertions is orange with the beaker" do
       badge = badge(test_kind: :mock, test_assertion_failed: true)
 
-      assert classes(badge) =~ "ap-pill-orange"
+      assert classes(badge) =~ "alternera-pill-orange"
       refute classes(badge) =~ "bg-red-700"
       assert icon?(badge, "hero-beaker")
     end
@@ -364,7 +364,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeMetadataDisplayTest do
       badge = badge(test_assertion_failed: true)
 
       assert badge |> LazyHTML.text() |> String.trim() == "Test"
-      assert classes(badge) =~ "ap-pill-orange"
+      assert classes(badge) =~ "alternera-pill-orange"
       assert icon?(badge, "hero-exclamation-circle")
     end
   end

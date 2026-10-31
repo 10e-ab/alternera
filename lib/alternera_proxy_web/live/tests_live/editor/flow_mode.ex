@@ -2,7 +2,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
   @moduledoc """
   The test editor's Horizontal and Vertical layouts: one mock or spy on a
   canvas, drawn like a pipeline's flow (`PipelinesLive.FlowComponents`) on
-  the same `FlowCanvas` hook and `ap-flow` classes, which pan, zoom, fit and
+  the same `FlowCanvas` hook and `alternera-flow` classes, which pan, zoom, fit and
   go fullscreen. A probe has no such path, and keeps Parallel and Text.
 
   The nodes follow a request through the test:
@@ -12,7 +12,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
       spy never does), the answer's Assertions, Response.
 
   Configuration always edits: a click on a node opens its form column beside
-  the canvas (`column/1`, the `ap-test-flow-edit` wrapper; Match alone of the
+  the canvas (`column/1`, the `alternera-test-flow-edit` wrapper; Match alone of the
   test's column, as the pipeline's Match box has its own), the other columns
   hidden and
   still in the form that Save submits. It draws the editor's working copy with the values the tenant masks masked, as Text
@@ -267,7 +267,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
       data-orientation={@layout}
       data-url-orientation={@layout}
       data-flow-refit
-      class="ap-flow ap-card mt-3"
+      class="alternera-flow alternera-card mt-3"
     >
       <%!-- The browser's alone (`FlowCanvas`). --%>
       <div
@@ -278,7 +278,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
         <button
           type="button"
           data-flow-action="zoom-out"
-          class="ap-icon-btn"
+          class="alternera-icon-btn"
           title="Zoom out"
           aria-label="Zoom out"
         >
@@ -288,24 +288,37 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
         <button
           type="button"
           data-flow-action="zoom-in"
-          class="ap-icon-btn"
+          class="alternera-icon-btn"
           title="Zoom in"
           aria-label="Zoom in"
         >
           <.icon name="hero-plus" class="w-4 h-4" />
         </button>
-        <button type="button" data-flow-action="fit" class="ap-btn ap-btn-secondary ap-btn-xs">
+        <button
+          type="button"
+          data-flow-action="fit"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+        >
           <.icon name="hero-arrows-pointing-in" class="w-4 h-4 mr-1" /> Fit
         </button>
-        <button type="button" data-flow-action="fullscreen" class="ap-btn ap-btn-secondary ap-btn-xs">
+        <button
+          type="button"
+          data-flow-action="fullscreen"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+        >
           <.icon name="hero-arrows-pointing-out" class="w-4 h-4 mr-1" />
           <span data-flow-fullscreen-label>Fullscreen</span>
         </button>
       </div>
 
-      <div class="ap-flow-body">
-        <div data-flow-viewport tabindex="0" class="ap-flow-viewport" aria-label="The test's flow">
-          <div data-flow-world class="ap-flow-world">
+      <div class="alternera-flow-body">
+        <div
+          data-flow-viewport
+          tabindex="0"
+          class="alternera-flow-viewport"
+          aria-label="The test's flow"
+        >
+          <div data-flow-world class="alternera-flow-world">
             <.sheet
               id={@id}
               doc={@doc}
@@ -316,21 +329,23 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
               run_label={@run_label}
             />
 
-            <div class="ap-flow-seq">
+            <div class="alternera-flow-seq">
               <button
                 type="button"
                 id={@id <> "-node-request"}
                 data-flow-node="request"
                 data-selected={selected(@selected, "request")}
                 data-diff={diff(@changed, "request")}
-                class="ap-flow-terminal"
+                class="alternera-flow-terminal"
                 title="The request the test was made from"
               >
                 <FlowHistoryPanel.diff_badge :if={diff(@changed, "request")} mark={:changed} />
                 Request
-                <span :if={method(@doc)} class="ap-pill ap-pill-gray font-mono">{method(@doc)}</span>
+                <span :if={method(@doc)} class="alternera-pill alternera-pill-gray font-mono">{method(
+                  @doc
+                )}</span>
               </button>
-              <span class="ap-flow-arrow"></span>
+              <span class="alternera-flow-arrow"></span>
 
               <.box id={@id} node="match" name="Match" selected={@selected} changed={@changed}>
                 <:note>{count(conditions(@doc), "condition")}</:note>
@@ -339,7 +354,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
                 </span>
                 <span class="block">{conditions_text(@doc)}</span>
               </.box>
-              <span class="ap-flow-arrow"></span>
+              <span class="alternera-flow-arrow"></span>
 
               <.box
                 id={@id}
@@ -351,7 +366,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
                 <:note>on the request</:note>
                 <.tally assertions={@on_request} results={@results} />
               </.box>
-              <span class="ap-flow-arrow"></span>
+              <span class="alternera-flow-arrow"></span>
 
               <%= if @spy? do %>
                 <.box
@@ -363,7 +378,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
                 >
                   <span class="block">Upstream, a pipeline or a mock. The spy only watches.</span>
                 </.box>
-                <span class="ap-flow-arrow"></span>
+                <span class="alternera-flow-arrow"></span>
 
                 <.box
                   id={@id}
@@ -388,14 +403,14 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
                   <span class="block">No upstream call</span>
                 </.box>
               <% end %>
-              <span class="ap-flow-arrow"></span>
+              <span class="alternera-flow-arrow"></span>
 
               <button
                 type="button"
                 id={@id <> "-node-response"}
                 data-flow-node="response"
                 data-selected={selected(@selected, "response")}
-                class="ap-flow-terminal"
+                class="alternera-flow-terminal"
                 title="How the test ends"
               >
                 Response <.run_pill execution={@execution} verdict={@verdict} />
@@ -445,13 +460,13 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
       )
 
     ~H"""
-    <div id={@id} class="ap-test-columns">
+    <div id={@id} class="alternera-test-columns">
       <div :for={column <- @columns} class="min-w-0 space-y-3">
         <section
           :for={node <- column}
           id={@id <> "-" <> node}
           data-diff={diff(@changed, node)}
-          class="ap-card p-4"
+          class="alternera-card p-4"
         >
           <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
             <h3 class="text-sm font-semibold text-gray-900 dark:text-white">{title(node)}</h3>
@@ -513,7 +528,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
       )
 
     ~H"""
-    <div id={@id} class="ap-card min-w-0 space-y-4 p-4 text-sm">
+    <div id={@id} class="alternera-card min-w-0 space-y-4 p-4 text-sm">
       <section id={@id <> "-assertions"} class="space-y-2">
         <div class="flex items-center justify-between gap-2">
           <h2 class="text-sm font-semibold text-gray-900 dark:text-white">Assertions</h2>
@@ -526,7 +541,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
           No assertions.
         </p>
         <div :if={@on_request != []}>
-          <h3 class="ap-flow-details-heading">On the request</h3>
+          <h3 class="alternera-flow-details-heading">On the request</h3>
           <.assertion_rows
             id={@id <> "-request"}
             run={@execution && @execution.id}
@@ -536,7 +551,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
           />
         </div>
         <div :if={@on_response != []}>
-          <h3 class="ap-flow-details-heading">On the answer</h3>
+          <h3 class="alternera-flow-details-heading">On the answer</h3>
           <.assertion_rows
             id={@id <> "-answer-assertions"}
             run={@execution && @execution.id}
@@ -597,7 +612,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
       )
 
     ~H"""
-    <aside id={@id} class={["ap-flow-details", @class]} aria-label="The node picked">
+    <aside id={@id} class={["alternera-flow-details", @class]} aria-label="The node picked">
       <div class="flex items-start justify-between gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-700">
         <div class="min-w-0">
           <h2 class="text-sm font-semibold text-gray-900 dark:text-white">{title(@selected)}</h2>
@@ -611,7 +626,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
           id={@id <> "-close"}
           phx-click="test_flow_close"
           phx-target={@myself}
-          class="ap-icon-btn shrink-0"
+          class="alternera-icon-btn shrink-0"
           title="Close"
           aria-label="Close"
         >
@@ -653,21 +668,24 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
       data-flow-node="test"
       data-selected={selected(@selected, "test")}
       data-diff={diff(@changed, "test")}
-      class="ap-flow-sheet"
+      class="alternera-flow-sheet"
       title="The test's own settings"
     >
-      <span class="ap-flow-sheet-band">
-        <span class="ap-flow-sheet-kind">{if @spy?, do: "Spy", else: "Mock"}</span>
-        <span class="ap-flow-sheet-name">{@doc["name"]}</span>
+      <span class="alternera-flow-sheet-band">
+        <span class="alternera-flow-sheet-kind">{if @spy?, do: "Spy", else: "Mock"}</span>
+        <span class="alternera-flow-sheet-name">{@doc["name"]}</span>
       </span>
-      <span class="ap-flow-sheet-body">
+      <span class="alternera-flow-sheet-body">
         <span class="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <span class={["ap-pill", if(@doc["enabled"], do: "ap-pill-sky", else: "ap-pill-gray")]}>
+          <span class={[
+            "alternera-pill",
+            if(@doc["enabled"], do: "alternera-pill-sky", else: "alternera-pill-gray")
+          ]}>
             {if @doc["enabled"], do: "Enabled", else: "Disabled"}
           </span>
-          <span><span class="ap-flow-sheet-label">Priority</span> {@doc["priority"]}</span>
+          <span><span class="alternera-flow-sheet-label">Priority</span> {@doc["priority"]}</span>
           <span :if={@run_label} id={@id <> "-last-run"}>
-            <span class="ap-flow-sheet-label">{@run_label}</span> {run_word(@execution)}
+            <span class="alternera-flow-sheet-label">{@run_label}</span> {run_word(@execution)}
           </span>
           <FlowHistoryPanel.diff_badge :if={diff(@changed, "test")} mark={:changed} />
         </span>
@@ -693,16 +711,16 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
       data-flow-node={@node}
       data-selected={selected(@selected, @node)}
       data-diff={diff(@changed, @node)}
-      class={["ap-flow-node", @class]}
+      class={["alternera-flow-node", @class]}
     >
       <FlowHistoryPanel.diff_badge
         :if={diff(@changed, @node)}
         mark={:changed}
         class="self-start"
       />
-      <span class="ap-flow-node-name">{@name}</span>
-      <span :if={@note != []} class="ap-flow-node-id">{render_slot(@note)}</span>
-      <span class="ap-flow-node-summary">{render_slot(@inner_block)}</span>
+      <span class="alternera-flow-node-name">{@name}</span>
+      <span :if={@note != []} class="alternera-flow-node-id">{render_slot(@note)}</span>
+      <span class="alternera-flow-node-summary">{render_slot(@inner_block)}</span>
     </button>
     """
   end
@@ -715,7 +733,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
 
     ~H"""
     <span :if={@assertions == []} class="block italic">No assertions</span>
-    <span :if={@tally} class={["ap-pill", TestsPanel.outcome_pill(@tally.outcome)]}>
+    <span :if={@tally} class={["alternera-pill", TestsPanel.outcome_pill(@tally.outcome)]}>
       {@tally.text}
     </span>
     <span :if={@assertions != [] and is_nil(@tally)} class="block">
@@ -740,7 +758,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
 
   defp run_pill(%{verdict: verdict} = assigns) when not is_nil(verdict) do
     ~H"""
-    <span class={["ap-pill", TestsPanel.outcome_pill(@verdict)]}>
+    <span class={["alternera-pill", TestsPanel.outcome_pill(@verdict)]}>
       {if @verdict == :passed, do: "Passed", else: "Failed"}
     </span>
     """
@@ -748,7 +766,10 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
 
   defp run_pill(assigns) do
     ~H"""
-    <span :if={@execution} class={["ap-pill", TestsPanel.outcome_pill(run_outcome(@execution))]}>
+    <span
+      :if={@execution}
+      class={["alternera-pill", TestsPanel.outcome_pill(run_outcome(@execution))]}
+    >
       {run_word(@execution)}
     </span>
     """
@@ -778,7 +799,10 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
       <:item label="Name">{@doc["name"]}</:item>
       <:item :if={present(@doc["description"])} label="Description">{@doc["description"]}</:item>
       <:item label="State">
-        <span class={["ap-pill", if(@doc["enabled"], do: "ap-pill-sky", else: "ap-pill-gray")]}>
+        <span class={[
+          "alternera-pill",
+          if(@doc["enabled"], do: "alternera-pill-sky", else: "alternera-pill-gray")
+        ]}>
           {if @doc["enabled"], do: "Enabled", else: "Disabled"}
         </span>
       </:item>
@@ -813,7 +837,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
       </:item>
     </.alternera_detail_list>
     <section>
-      <h3 class="ap-flow-details-heading">Conditions</h3>
+      <h3 class="alternera-flow-details-heading">Conditions</h3>
       <p :if={all_conditions(@doc) == []} class="text-xs text-gray-500 dark:text-gray-400">
         None: every request to the host matches.
       </p>
@@ -856,12 +880,13 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
   defp panel(%{selected: "answer"} = assigns) do
     ~H"""
     <section>
-      <h3 class="ap-flow-details-heading">Mock</h3>
-      <div class="ap-card space-y-2 p-3">
+      <h3 class="alternera-flow-details-heading">Mock</h3>
+      <div class="alternera-card space-y-2 p-3">
         <h4 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Mock answer</h4>
         <div class="flex items-center gap-4">
           <label class="flex items-center gap-2 text-xs font-medium text-gray-700 dark:text-gray-200">
-            Status <input type="text" value={@doc["status_code"]} disabled class="ap-input-sm w-24" />
+            Status
+            <input type="text" value={@doc["status_code"]} disabled class="alternera-input-sm w-24" />
           </label>
           <label class="flex items-center gap-2 text-xs font-medium text-gray-700 dark:text-gray-200">
             Delay
@@ -869,7 +894,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
               type="text"
               value={"#{@doc["response_delay_ms"] || 0} ms"}
               disabled
-              class="ap-input-sm w-24"
+              class="alternera-input-sm w-24"
             />
           </label>
         </div>
@@ -925,11 +950,11 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
       detail={AssertionBuilder.row_summary(assertion)}
     >
       <:trailing>
-        <span :if={assertion["enabled"] == false} class="ap-pill ap-pill-gray">Off</span>
+        <span :if={assertion["enabled"] == false} class="alternera-pill alternera-pill-gray">Off</span>
         <span
           :if={assertion["enabled"] != false and is_map_key(@results, assertion["id"])}
           class={[
-            "ap-pill",
+            "alternera-pill",
             TestsPanel.outcome_pill(if(@results[assertion["id"]], do: :passed, else: :failed))
           ]}
         >
@@ -942,7 +967,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
           value={operator(assertion["operator"])}
           disabled
           aria-label="Check"
-          class="ap-input-sm w-full"
+          class="alternera-input-sm w-full"
         />
         <% seen = @observed[assertion["id"]] || %{} %>
         <% lines = diff_lines(seen, @results[assertion["id"]]) %>
@@ -959,7 +984,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
           disabled
           rows="4"
           aria-label="Value"
-          class="ap-input-sm w-full font-mono"
+          class="alternera-input-sm w-full font-mono"
         >{plain(assertion["value"])}</textarea>
         <p
           :if={is_nil(lines) and seen[:actual]}
@@ -986,7 +1011,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
   defp pair_rows(assigns) do
     ~H"""
     <section :if={@rows != []}>
-      <h3 class="ap-flow-details-heading">{@title}</h3>
+      <h3 class="alternera-flow-details-heading">{@title}</h3>
       <div class="space-y-1.5">
         <div :for={{name, value} <- @rows} class="flex items-center gap-2">
           <input
@@ -994,14 +1019,14 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
             value={to_string(name)}
             disabled
             aria-label={"#{@title} name"}
-            class="ap-input-sm w-1/3 min-w-0 font-mono"
+            class="alternera-input-sm w-1/3 min-w-0 font-mono"
           />
           <input
             type="text"
             value={plain(value)}
             disabled
             aria-label={"#{@title} value"}
-            class="ap-input-sm min-w-0 flex-1 font-mono"
+            class="alternera-input-sm min-w-0 flex-1 font-mono"
           />
         </div>
       </div>
@@ -1015,8 +1040,8 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
   defp body(assigns) do
     ~H"""
     <section :if={present(@body)}>
-      <h3 class="ap-flow-details-heading">{@title}</h3>
-      <textarea disabled rows="5" aria-label={@title} class="ap-input-sm w-full font-mono">{shown(@body)}</textarea>
+      <h3 class="alternera-flow-details-heading">{@title}</h3>
+      <textarea disabled rows="5" aria-label={@title} class="alternera-input-sm w-full font-mono">{shown(@body)}</textarea>
     </section>
     """
   end

@@ -127,7 +127,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingPanels do
         <:aside>
           <span
             id={"#{@id_prefix}-draft-changes-count"}
-            class="ap-pill ap-pill-gray"
+            class="alternera-pill alternera-pill-gray"
           >
             {length(@items)}
           </span>

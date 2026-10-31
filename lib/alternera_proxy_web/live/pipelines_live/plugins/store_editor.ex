@@ -77,8 +77,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
   }
   @all_keys @common ++ Enum.uniq(Enum.flat_map(Map.values(@op_keys), & &1))
 
-  @input_class "ap-input-sm w-full"
-  @select_class "ap-input-sm"
+  @input_class "alternera-input-sm w-full"
+  @select_class "alternera-input-sm"
   @checkbox_class "h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
 
   @impl true

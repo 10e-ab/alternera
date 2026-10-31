@@ -78,7 +78,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineExecutionsItem do
       id={Workbench.pane_id("workbench-pipeline-executions-edit", @pane)}
       phx-click="edit_pipeline"
       phx-target={@target}
-      class="ap-btn ap-btn-primary w-full sm:w-auto"
+      class="alternera-btn alternera-btn-primary w-full sm:w-auto"
     >
       <.icon name="hero-rectangle-group" class="w-4 h-4 mr-1.5" /> View pipeline
     </button>

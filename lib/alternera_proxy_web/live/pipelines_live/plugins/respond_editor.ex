@@ -48,7 +48,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
 
   @bodies ~w(request_body response_body)
 
-  @input_class "ap-input-sm w-full"
+  @input_class "alternera-input-sm w-full"
 
   @impl true
   def update(assigns, socket) do
@@ -293,7 +293,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
               id={"#{@prefix}-header-add"}
               phx-click="add_header"
               phx-target={@myself}
-              class="ap-btn ap-btn-secondary ap-btn-xs gap-1"
+              class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1"
             >
               <.icon name="hero-plus" class="w-3 h-3" /> Add header
             </button>
@@ -352,7 +352,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor do
               name={"#{@prefix}-body-from-in"}
               phx-change="change"
               phx-target={@myself}
-              class="ap-input-sm"
+              class="alternera-input-sm"
             >
               <option :for={{value, label} <- @kinds} value={value} selected={value == @kind}>
                 {label}

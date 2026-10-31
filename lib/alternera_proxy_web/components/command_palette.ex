@@ -63,25 +63,25 @@ defmodule AlterneraProxyWeb.Components.CommandPalette do
             </span>
             <span
               x-show="navFilterActive"
-              class="ap-pill ap-pill-blue flex-shrink-0"
+              class="alternera-pill alternera-pill-blue flex-shrink-0"
             >
               Navigation
             </span>
             <span
               x-show="actionsFilterActive"
-              class="ap-pill ap-pill-purple flex-shrink-0"
+              class="alternera-pill alternera-pill-purple flex-shrink-0"
             >
               Actions
             </span>
             <span
               x-show="filtersFilterActive"
-              class="ap-pill ap-pill-amber flex-shrink-0"
+              class="alternera-pill alternera-pill-amber flex-shrink-0"
             >
               Filters
             </span>
             <span
               x-show="rowsFilterActive"
-              class="ap-pill ap-pill-emerald flex-shrink-0"
+              class="alternera-pill alternera-pill-emerald flex-shrink-0"
             >
               Table
             </span>
@@ -98,7 +98,7 @@ defmodule AlterneraProxyWeb.Components.CommandPalette do
               autocomplete="off"
               class="flex-1 bg-transparent text-gray-900 dark:text-white placeholder-gray-400 text-sm outline-none"
             />
-            <kbd class="ap-pill ap-pill-gray hidden sm:inline-flex font-mono border border-gray-200 dark:border-gray-700">
+            <kbd class="alternera-pill alternera-pill-gray hidden sm:inline-flex font-mono border border-gray-200 dark:border-gray-700">
               esc
             </kbd>
           </div>

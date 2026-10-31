@@ -213,7 +213,7 @@ defmodule AlterneraProxyWeb.TestsLive.EditorFlowTest do
     refute has_element?(view, "#test-editor-edit")
 
     editor = with_target(view, "#test-editor-component-#{test.id}")
-    assert has_element?(view, "#test-flow-edit.ap-test-flow-edit[data-column='answer']")
+    assert has_element?(view, "#test-flow-edit.alternera-test-flow-edit[data-column='answer']")
     assert has_element?(view, "#test-flow-edit #test-editor-fields")
     assert has_element?(view, "#test-flow-horizontal")
     refute has_element?(view, "#test-flow-horizontal-panel")
@@ -262,7 +262,7 @@ defmodule AlterneraProxyWeb.TestsLive.EditorFlowTest do
     view = reader(ctx, test, "horizontal")
 
     assert has_element?(view, "#test-flow-horizontal-panel input[value='201']")
-    refute has_element?(view, "#test-flow-edit.ap-test-flow-edit")
+    refute has_element?(view, "#test-flow-edit.alternera-test-flow-edit")
     refute has_element?(view, "#test-editor-fields")
     refute has_element?(view, "#test-editor-save")
   end
@@ -278,7 +278,7 @@ defmodule AlterneraProxyWeb.TestsLive.EditorFlowTest do
     view = open(ctx, test, "text")
     editor = with_target(view, "#test-editor-component-#{test.id}")
 
-    assert has_element?(view, ".ap-test-text-side #test-text")
+    assert has_element?(view, ".alternera-test-text-side #test-text")
     assert has_element?(view, "#test-text-sidebar-output", ~s({"ok":true}))
     assert has_element?(view, "#test-text-sidebar-assertions details")
     assert has_element?(view, "#test-editor-save")
@@ -413,7 +413,7 @@ defmodule AlterneraProxyWeb.TestsLive.EditorFlowTest do
     test "Parallel holds the columns, Text the text and the sidebar", ctx do
       view = executions(ctx, "parallel")
       assert has_element?(view, "#test-executions-columns-answer")
-      assert has_element?(view, "#test-executions.ap-test-run-canvas")
+      assert has_element?(view, "#test-executions.alternera-test-run-canvas")
       refute has_element?(view, "#test-executions-columns-match")
 
       view |> element("#test-layout-text") |> render_click()

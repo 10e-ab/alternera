@@ -2795,7 +2795,7 @@ never about TLS being off.
 ```
 
 The guess is right. `docker ps` shows
-`ap-autobahn-fuzzingserver-11-20260824_175547-14402`
+`alternera-autobahn-fuzzingserver-11-20260824_175547-14402`
 (`crossbario/autobahn-testsuite:25.10.1`) **up for twelve hours**, still
 publishing `127.0.0.1:9001`, left behind by the 2026-08-24 17:55 run.
 
@@ -2805,7 +2805,7 @@ same class of leak as the `testssl-reverse` error at 2026-08-24 17:57
 ("reverse-site create failed (a leaked `["localhost", "host.docker.internal"]`
 site…)"), and restarts are the usual cause. The container name carries the
 run's own timestamp and pid, so a pre-run sweep of
-`ap-autobahn-fuzzingserver-*` that does not belong to the current run is
+`alternera-autobahn-fuzzingserver-*` that does not belong to the current run is
 enough to make the suite self-healing.
 
 Until it was fixed, one WebSocket direction was simply unmeasured — the
@@ -2814,7 +2814,7 @@ the client.
 
 **Fixed 2026-08-25.** `claim_port/3` reaps the leftovers and re-checks the
 port instead of handing the operator a docker command: on a port-in-use it
-lists `ap-autobahn-fuzzingserver-*` containers, drops any whose name
+lists `alternera-autobahn-fuzzingserver-*` containers, drops any whose name
 carries THIS run's stamp, removes the rest and waits for the port. The
 stamp is the guard rather than an age precisely because it can only ever
 match a different run's containers. The blocking container itself was

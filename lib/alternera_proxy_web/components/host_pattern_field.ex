@@ -106,7 +106,7 @@ defmodule AlterneraProxyWeb.Components.HostPatternField do
         <div
           role="radiogroup"
           aria-label={@group_label}
-          class="ap-segmented"
+          class="alternera-segmented"
         >
           <button
             type="button"
@@ -116,7 +116,7 @@ defmodule AlterneraProxyWeb.Components.HostPatternField do
             phx-click="set_host_mode"
             phx-value-mode="any"
             phx-target={@target}
-            class="ap-segment"
+            class="alternera-segment"
           >
             Any host
           </button>
@@ -128,7 +128,7 @@ defmodule AlterneraProxyWeb.Components.HostPatternField do
             phx-click="set_host_mode"
             phx-value-mode="pattern"
             phx-target={@target}
-            class="ap-segment"
+            class="alternera-segment"
           >
             Specific hosts
           </button>
@@ -139,7 +139,7 @@ defmodule AlterneraProxyWeb.Components.HostPatternField do
         <p id={"#{@id_prefix}-any-note"} class="text-sm text-gray-600 dark:text-gray-400">
           <span
             id={"#{@id_prefix}-any-tag"}
-            class="ap-pill ap-pill-amber mr-1"
+            class="alternera-pill alternera-pill-amber mr-1"
           >
             performance
           </span>
@@ -155,7 +155,7 @@ defmodule AlterneraProxyWeb.Components.HostPatternField do
           aria-describedby={"#{@id_prefix}-help"}
           phx-debounce={@debounce}
           autocomplete="off"
-          class="ap-input w-full"
+          class="alternera-input w-full"
           placeholder="api.example.com or *.example.com"
         />
         <%= case @kind do %>

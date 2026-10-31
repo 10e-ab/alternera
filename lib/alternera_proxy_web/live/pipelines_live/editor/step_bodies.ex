@@ -223,7 +223,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
             phx-change="set_step_on_error"
             phx-target={@ctx.myself}
             title="Fail: the error goes to the nearest try, else On error, else the exchange fails. Go on: the failure is recorded and the exchange goes on."
-            class="ap-input-xs mt-1"
+            class="alternera-input-xs mt-1"
           >
             <%!-- Worded apart from the Continue step, which hands the
                  exchange to the next pipeline. --%>
@@ -255,7 +255,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
             phx-change="set_step_timeout"
             phx-target={@ctx.myself}
             phx-debounce="300"
-            class="ap-input-xs mt-1 w-28"
+            class="alternera-input-xs mt-1 w-28"
           />
           <EditingPresence.in_field
             collab={@ctx.collab}
@@ -559,7 +559,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
               phx-change="set_catch_errors"
               phx-target={@ctx.myself}
               phx-debounce="300"
-              class="ap-input-sm mt-1 w-full font-mono"
+              class="alternera-input-sm mt-1 w-full font-mono"
             />
             <EditingPresence.in_field
               collab={@ctx.collab}
@@ -599,7 +599,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
               data-editing-field="then"
               phx-change="set_catch_then"
               phx-target={@ctx.myself}
-              class="ap-input-xs"
+              class="alternera-input-xs"
             >
               <%!-- Worded apart from the Continue step. --%>
               <option value="continue" selected={handler.then == "continue"}>Go on</option>
@@ -803,7 +803,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
           phx-value-key={@node.key}
           phx-target={@ctx.myself}
           title="Remove this cache and keep its Upstream step, uncached"
-          class="ap-btn ap-btn-secondary ap-btn-xs gap-1"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1"
         >
           <.icon name="hero-x-mark" class="w-3.5 h-3.5" /> Remove the cache
         </button>
@@ -883,7 +883,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
         phx-target={@ctx.myself}
         phx-debounce="300"
         class={[
-          "ap-input-sm mt-1 w-full",
+          "alternera-input-sm mt-1 w-full",
           @mono && "font-mono"
         ]}
         {@rest}

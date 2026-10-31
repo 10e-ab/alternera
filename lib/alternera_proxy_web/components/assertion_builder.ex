@@ -67,7 +67,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
       |> assign_new(:exchange_data, fn -> %{} end)
 
     ~H"""
-    <div class={["assertion-builder", not @compact && "ap-card p-4"]}>
+    <div class={["assertion-builder", not @compact && "alternera-card p-4"]}>
       <.assertion_group
         assertions={@assertions}
         target={@target}
@@ -302,7 +302,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
         <span
           :if={@run_result}
           id={"#{@dom_prefix}assertion-#{@path}-#{@index}-result"}
-          class={["ap-pill", run_pill(@run_result)]}
+          class={["alternera-pill", run_pill(@run_result)]}
         >
           {if @run_result.passed, do: "Passed", else: "Failed"}
         </span>
@@ -355,8 +355,8 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
   defp summary_value(value) when value in [nil, ""], do: nil
   defp summary_value(value), do: value |> structured_text() |> String.slice(0, 120)
 
-  defp run_pill(%{passed: true}), do: "ap-pill-sky"
-  defp run_pill(_failed), do: "ap-pill-orange"
+  defp run_pill(%{passed: true}), do: "alternera-pill-sky"
+  defp run_pill(_failed), do: "alternera-pill-orange"
 
   defp assertion_fields(assigns) do
     # Evaluate the assertion against exchange_data if available
@@ -411,7 +411,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
         :if={@run_result && (not @compact or !@run_result.passed)}
         id={"#{@dom_prefix}assertion-#{@path}-#{@index}-#{if @compact, do: "reason", else: "result"}"}
       >
-        <span :if={not @compact} class={["ap-pill", run_pill(@run_result)]}>
+        <span :if={not @compact} class={["alternera-pill", run_pill(@run_result)]}>
           {if @run_result.passed, do: "Passed", else: "Failed"}
         </span>
         <span
@@ -459,7 +459,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
-            class="ap-input-sm flex-1 h-9"
+            class="alternera-input-sm flex-1 h-9"
           >
             <option
               :for={{label, value} <- @types}
@@ -485,7 +485,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
             aria-label="Assertion operator"
             phx-change="update_assertion_operator"
             phx-target={@target}
-            class="ap-input-sm flex-1 h-9"
+            class="alternera-input-sm flex-1 h-9"
           >
             <option
               :for={op <- @available_operators}
@@ -502,9 +502,9 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
             class={[
               "flex items-center gap-1 px-2 py-0.5 rounded text-xs font-medium",
               @evaluation_result.passed &&
-                "ap-pill-green",
+                "alternera-pill-green",
               !@evaluation_result.passed &&
-                "ap-pill-red"
+                "alternera-pill-red"
             ]}
             title={
               cond do
@@ -671,7 +671,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
               phx-value-index={@index}
               phx-target={@target}
               wrapper_class="w-full"
-              class="ap-input-sm w-full h-9 font-mono"
+              class="alternera-input-sm w-full h-9 font-mono"
             />
           <% "answered_by" -> %>
             <span class="text-sm text-gray-700 dark:text-gray-200">
@@ -708,7 +708,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
           phx-value-path={@path}
           phx-value-index={@index}
           phx-target={@target}
-          class="ap-input-sm w-full h-8"
+          class="alternera-input-sm w-full h-8"
         />
       </div>
     </div>
@@ -795,7 +795,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
         phx-value-index={@index}
         phx-target={@target}
         class={[
-          "ap-input-sm w-full min-w-0 h-9",
+          "alternera-input-sm w-full min-w-0 h-9",
           @value_state == :open && "border-amber-400 dark:border-amber-500"
         ]}
       />
@@ -830,7 +830,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
         phx-value-path={@path}
         phx-value-index={@index}
         phx-target={@target}
-        class="ap-input-sm w-32 h-9"
+        class="alternera-input-sm w-32 h-9"
       />
       <span class="text-sm text-gray-600 dark:text-gray-300">milliseconds</span>
     </div>
@@ -858,7 +858,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
           phx-value-path={@path}
           phx-value-index={@index}
           phx-target={@target}
-          class="ap-input-sm w-32 h-9"
+          class="alternera-input-sm w-32 h-9"
         />
       <% @operator == "in_range" -> %>
         <div class="flex items-center gap-2">
@@ -873,7 +873,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
-            class="ap-input-sm w-24 h-9"
+            class="alternera-input-sm w-24 h-9"
           />
           <span class="text-sm text-gray-600 dark:text-gray-300">to</span>
           <input
@@ -887,7 +887,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
-            class="ap-input-sm w-24 h-9"
+            class="alternera-input-sm w-24 h-9"
           />
         </div>
       <% @operator == "one_of" -> %>
@@ -901,7 +901,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
-            class="ap-input-sm w-48 h-9"
+            class="alternera-input-sm w-48 h-9"
           />
           <span class="text-sm text-gray-600 dark:text-gray-300">(comma-separated)</span>
         </div>
@@ -915,7 +915,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
           phx-value-path={@path}
           phx-value-index={@index}
           phx-target={@target}
-          class="ap-input-sm w-32 h-9"
+          class="alternera-input-sm w-32 h-9"
         />
     <% end %>
     """
@@ -957,7 +957,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
           phx-value-path={@path}
           phx-value-index={@index}
           phx-target={@target}
-          class="ap-input-sm w-full h-9"
+          class="alternera-input-sm w-full h-9"
           wrapper_class="w-full sm:max-w-[200px]"
         />
       <% else %>
@@ -974,7 +974,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
             phx-value-path={@path}
             phx-value-index={@index}
             phx-target={@target}
-            class="ap-input-sm w-full h-9"
+            class="alternera-input-sm w-full h-9"
             wrapper_class="w-full sm:w-auto sm:flex-1 sm:min-w-[120px] sm:max-w-[180px]"
           />
           <span class="hidden sm:block text-gray-500 dark:text-gray-300 flex-shrink-0">=</span>
@@ -1036,7 +1036,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
             phx-target={@target}
             placeholder='{"user": "john", "id": 123}'
             rows="4"
-            class="ap-input-sm w-full font-mono"
+            class="alternera-input-sm w-full font-mono"
           >{if is_binary(@value), do: @value, else: (try do Jason.encode!(@value, pretty: true) rescue _ -> inspect(@value) end)}</textarea>
           <div class="flex flex-col gap-1">
             <label class="text-sm font-medium text-gray-700 dark:text-gray-300">
@@ -1054,7 +1054,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
               phx-value-path={@path}
               phx-value-index={@index}
               phx-target={@target}
-              class="ap-input-sm w-full h-9 font-mono"
+              class="alternera-input-sm w-full h-9 font-mono"
             />
             <p class="text-xs text-gray-500 dark:text-gray-300">
               Comma-separated JSONPath expressions for fields to exclude (e.g., $.timestamp, $.items[*].id)
@@ -1085,7 +1085,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
           phx-target={@target}
           placeholder="text to search for"
           rows="3"
-          class="ap-input-sm w-full font-mono"
+          class="alternera-input-sm w-full font-mono"
         >{if is_binary(@value), do: @value, else: (try do Jason.encode!(@value, pretty: true) rescue _ -> inspect(@value) end)}</textarea>
       <% @operator == "matches_regex" -> %>
         <input
@@ -1097,7 +1097,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
           phx-value-path={@path}
           phx-value-index={@index}
           phx-target={@target}
-          class="ap-input-sm w-full h-9 font-mono"
+          class="alternera-input-sm w-full h-9 font-mono"
         />
       <% @operator == "json_path_equals" -> %>
         <div class="flex flex-wrap items-center gap-2">
@@ -1113,7 +1113,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
             phx-value-index={@index}
             phx-target={@target}
             wrapper_class="w-48"
-            class="ap-input-sm w-full h-9 font-mono"
+            class="alternera-input-sm w-full h-9 font-mono"
           />
           <span class="text-gray-500 dark:text-gray-300">=</span>
           <.suggest_input
@@ -1127,7 +1127,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
             phx-value-index={@index}
             phx-target={@target}
             wrapper_class="w-48"
-            class="ap-input-sm w-full h-9"
+            class="alternera-input-sm w-full h-9"
           />
         </div>
       <% @operator == "json_schema" -> %>
@@ -1144,7 +1144,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
             phx-target={@target}
             placeholder='{"type": "object", "properties": {"user": {"type": "string"}, "id": {"type": "integer"}}, "required": ["user", "id"]}'
             rows="6"
-            class="ap-input-sm w-full font-mono"
+            class="alternera-input-sm w-full font-mono"
           >{if is_map(@schema), do: Jason.encode!(@schema, pretty: true), else: @schema || ""}</textarea>
           <p class="text-xs text-gray-500 dark:text-gray-300">
             Enter a JSON Schema definition (draft-04, draft-06, or draft-07). The $schema field is optional and will be ignored if unsupported.
@@ -1177,7 +1177,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
           aria-label="Request method"
           phx-change="update_assertion_value"
           phx-target={@target}
-          class="ap-input-sm w-48 h-9"
+          class="alternera-input-sm w-48 h-9"
         />
       <% @operator == "one_of" -> %>
         <input
@@ -1189,7 +1189,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
           phx-value-path={@path}
           phx-value-index={@index}
           phx-target={@target}
-          class="ap-input-sm w-64 h-9"
+          class="alternera-input-sm w-64 h-9"
         />
       <% true -> %>
         <span class="text-sm text-gray-500">Unknown operator: {@operator}</span>
@@ -1232,7 +1232,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
           phx-value-path={@path}
           phx-value-index={@index}
           phx-target={@target}
-          class="ap-input-sm w-full h-9 font-mono"
+          class="alternera-input-sm w-full h-9 font-mono"
           wrapper_class="w-48"
         />
         <%= cond do %>

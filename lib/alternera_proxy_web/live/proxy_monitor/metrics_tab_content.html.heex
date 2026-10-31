@@ -2,7 +2,7 @@
   <%!-- Filter Panel --%>
   <div
     data-palette-section="Filters"
-    class="ap-card p-4"
+    class="alternera-card p-4"
   >
     <%!-- Wraps because the control row grew a third member: at 375px the node
           picker pushed the time range off the edge and the refresh button off
@@ -32,7 +32,7 @@
             name="node"
             aria-label="Node"
             title="Which instance's rows to report"
-            class="ap-input-xs cursor-pointer"
+            class="alternera-input-xs cursor-pointer"
           >
             <option value="" selected={is_nil(@metrics_node)}>All nodes</option>
             <option :for={node <- @metrics_nodes} value={node} selected={@metrics_node == node}>
@@ -73,8 +73,8 @@
                   name="metrics_date_from"
                   value={@date_from}
                   class={[
-                    "ap-input-xs",
-                    Map.get(@filter_errors, :date_from) && "ap-input-error"
+                    "alternera-input-xs",
+                    Map.get(@filter_errors, :date_from) && "alternera-input-error"
                   ]}
                 />
                 <p
@@ -94,8 +94,8 @@
                   name="metrics_date_to"
                   value={@date_to}
                   class={[
-                    "ap-input-xs",
-                    Map.get(@filter_errors, :date_to) && "ap-input-error"
+                    "alternera-input-xs",
+                    Map.get(@filter_errors, :date_to) && "alternera-input-error"
                   ]}
                 />
                 <p
@@ -144,7 +144,7 @@
   <div
     id="metrics-section-traffic"
     data-metrics-section="traffic"
-    class="ap-card"
+    class="alternera-card"
   >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
@@ -269,7 +269,7 @@
                 aria-label="Search summary hosts"
                 placeholder="Search hosts..."
                 phx-debounce="300"
-                class="ap-input block w-full text-sm"
+                class="alternera-input block w-full text-sm"
               />
             </form>
           </div>
@@ -381,7 +381,7 @@
             <span
               :for={protocol <- row.protocols}
               data-protocol={protocol}
-              class="ap-pill ap-pill-round ap-pill-gray"
+              class="alternera-pill alternera-pill-round alternera-pill-gray"
             >
               {__MODULE__.protocol_label(protocol)}
             </span>
@@ -407,7 +407,7 @@
   <div
     id="metrics-section-speed"
     data-metrics-section="speed"
-    class="ap-card"
+    class="alternera-card"
   >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
@@ -505,7 +505,7 @@
   <div
     id="metrics-section-pipelines"
     data-metrics-section="pipelines"
-    class="ap-card"
+    class="alternera-card"
   >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
@@ -621,7 +621,7 @@
                   aria-label="Search pipelines"
                   placeholder="Search pipelines..."
                   phx-debounce="300"
-                  class="ap-input block w-full text-sm"
+                  class="alternera-input block w-full text-sm"
                 />
               </form>
             </div>
@@ -784,7 +784,7 @@
   <div
     id="metrics-section-front-doors"
     data-metrics-section="front_doors"
-    class="ap-card"
+    class="alternera-card"
   >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
@@ -998,7 +998,7 @@
   <div
     id="metrics-section-outbound"
     data-metrics-section="outbound"
-    class="ap-card"
+    class="alternera-card"
   >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
@@ -1116,7 +1116,7 @@
         <%!-- Memory Pressure --%>
         <div class="bg-gradient-to-r from-violet-50 to-violet-100 dark:from-violet-900/20 dark:to-violet-800/20 rounded-lg p-4 border border-violet-200 dark:border-violet-800">
           <div class="flex items-center gap-2 mb-2">
-            <span class="ap-pill ap-pill-purple">
+            <span class="alternera-pill alternera-pill-purple">
               H2 Inbound Window
             </span>
             <span class="text-xs text-violet-600 dark:text-violet-400">adaptive</span>
@@ -1146,7 +1146,7 @@
         <%!-- Stream Budget --%>
         <div class="bg-gradient-to-r from-amber-50 to-amber-100 dark:from-amber-900/20 dark:to-amber-800/20 rounded-lg p-4 border border-amber-200 dark:border-amber-800">
           <div class="flex items-center gap-2 mb-2">
-            <span class="ap-pill ap-pill-amber">
+            <span class="alternera-pill alternera-pill-amber">
               Stream Budget
             </span>
             <span class="text-xs text-amber-700 dark:text-amber-400">AIMD</span>
@@ -1197,7 +1197,7 @@
           class="bg-gradient-to-r from-teal-50 to-teal-100 dark:from-teal-900/20 dark:to-teal-800/20 rounded-lg p-4 border border-teal-200 dark:border-teal-800"
         >
           <div class="flex items-center gap-2 mb-2">
-            <span class="ap-pill ap-pill-teal">
+            <span class="alternera-pill alternera-pill-teal">
               Held for pipeline bodies
             </span>
             <span class="text-xs text-teal-700 dark:text-teal-400">instance</span>
@@ -1242,7 +1242,7 @@
         <%!-- CPU --%>
         <div class="bg-gradient-to-r from-sky-50 to-sky-100 dark:from-sky-900/20 dark:to-sky-800/20 rounded-lg p-4 border border-sky-200 dark:border-sky-800">
           <div class="flex items-center gap-2 mb-2">
-            <span class="ap-pill ap-pill-sky">
+            <span class="alternera-pill alternera-pill-sky">
               CPU
             </span>
             <span class="text-xs text-sky-600 dark:text-sky-400">schedulers</span>
@@ -1328,7 +1328,7 @@
         <%!-- Runtime memory --%>
         <div class="bg-gradient-to-r from-violet-50 to-violet-100 dark:from-violet-900/20 dark:to-violet-800/20 rounded-lg p-4 border border-violet-200 dark:border-violet-800">
           <div class="flex items-center gap-2 mb-2">
-            <span class="ap-pill ap-pill-purple">
+            <span class="alternera-pill alternera-pill-purple">
               Runtime Memory
             </span>
             <span class="text-xs text-violet-600 dark:text-violet-400">this process</span>
@@ -1384,7 +1384,7 @@
         <%!-- Ports and processes --%>
         <div class="bg-gradient-to-r from-emerald-50 to-emerald-100 dark:from-emerald-900/20 dark:to-emerald-800/20 rounded-lg p-4 border border-emerald-200 dark:border-emerald-800">
           <div class="flex items-center gap-2 mb-2">
-            <span class="ap-pill ap-pill-emerald">
+            <span class="alternera-pill alternera-pill-emerald">
               Ports &amp; Processes
             </span>
             <span class="text-xs text-emerald-600 dark:text-emerald-400">against limits</span>
@@ -1498,7 +1498,7 @@
   </div>
 
   <%!-- Current Pool Configuration --%>
-  <div class="ap-card">
+  <div class="alternera-card">
     <div class="px-4 py-5 sm:p-6">
       <h3 class="text-lg font-medium text-gray-900 dark:text-white mb-4">
         Current Pool Configuration
@@ -1577,7 +1577,7 @@
                 aria-label="Search hosts"
                 placeholder="Search hosts..."
                 phx-debounce="300"
-                class="ap-input block w-full text-sm"
+                class="alternera-input block w-full text-sm"
               />
             </form>
           </div>
@@ -1617,7 +1617,7 @@
           <span class={[
             "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium",
             if(pool.http1_count > 0,
-              do: "ap-pill-blue",
+              do: "alternera-pill-blue",
               else: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
             )
           ]}>
@@ -1634,7 +1634,7 @@
           <span class={[
             "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium",
             if(pool.http2_count > 0,
-              do: "ap-pill-green",
+              do: "alternera-pill-green",
               else: "bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300"
             )
           ]}>
@@ -1680,7 +1680,7 @@
   <div
     id="metrics-section-websocket"
     data-metrics-section="websocket"
-    class="ap-card"
+    class="alternera-card"
   >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">
@@ -1770,7 +1770,7 @@
   <div
     id="metrics-section-recording"
     data-metrics-section="recording"
-    class="ap-card"
+    class="alternera-card"
   >
     <div class="px-4 py-5 sm:p-6">
       <div class="flex items-center justify-between mb-4 gap-2 flex-wrap">

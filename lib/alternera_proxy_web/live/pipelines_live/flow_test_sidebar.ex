@@ -52,7 +52,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestSidebar do
       class="border-b border-gray-200 bg-white dark:border-gray-700 dark:bg-gray-800"
     >
       <div class="flex flex-wrap items-center gap-2 px-3 py-1.5">
-        <span id={"#{@id}-test-bar-name"} class="ap-pill ap-pill-amber max-w-md truncate">
+        <span
+          id={"#{@id}-test-bar-name"}
+          class="alternera-pill alternera-pill-amber max-w-md truncate"
+        >
           {if @editing.read_only, do: "Viewing test", else: "Editing test"}: {@name}
         </span>
         <div class="min-w-0 flex-1">
@@ -91,7 +94,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestSidebar do
           id={"#{@id}-test-bar-stay"}
           phx-click="flow_test_edit_stay"
           phx-target={@target}
-          class="ap-btn ap-btn-secondary ap-btn-xs"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
         >
           Keep editing
         </button>
@@ -100,7 +103,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestSidebar do
           id={"#{@id}-test-bar-discard"}
           phx-click="flow_test_edit_discard"
           phx-target={@target}
-          class="ap-btn ap-btn-danger ap-btn-xs"
+          class="alternera-btn alternera-btn-danger alternera-btn-xs"
         >
           Discard and close
         </button>

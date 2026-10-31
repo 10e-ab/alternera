@@ -35,7 +35,7 @@ defmodule AlterneraProxyWeb.ReverseSitesTabConnectionCapRowTest do
 
     defaults = %{
       name: "Listed Site #{tag}",
-      hostnames: ["listed-#{tag}.ap-test.example"],
+      hostnames: ["listed-#{tag}.alternera-test.example"],
       upstream_scheme: :http,
       upstream_host: "origin.example",
       upstream_port: 8080

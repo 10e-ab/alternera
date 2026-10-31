@@ -134,8 +134,8 @@ defmodule AlterneraProxyWeb.UserShowSetPasswordTest do
       html = view |> open_modal() |> submit(@new_password, "a-different-pass-000")
 
       assert has_element?(view, @modal)
-      assert has_element?(view, "#set-password-password-confirmation.ap-input-error")
-      refute has_element?(view, "#set-password-password.ap-input-error")
+      assert has_element?(view, "#set-password-password-confirmation.alternera-input-error")
+      refute has_element?(view, "#set-password-password.alternera-input-error")
       refute html =~ @new_password
       refute html =~ "a-different-pass-000"
       assert has_element?(view, "#set-password-password[value='']")
@@ -150,7 +150,7 @@ defmodule AlterneraProxyWeb.UserShowSetPasswordTest do
       html = view |> open_modal() |> submit("sh0rt-x", "sh0rt-x")
 
       assert has_element?(view, @modal)
-      assert has_element?(view, "#set-password-password.ap-input-error")
+      assert has_element?(view, "#set-password-password.alternera-input-error")
       assert has_element?(view, "#{@form} p", "8")
       refute html =~ "sh0rt-x"
 

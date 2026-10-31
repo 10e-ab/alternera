@@ -37,7 +37,7 @@
 import * as Stack from "./modal_stack_state";
 import { PIN_MEDIA, TOP_GUTTER, htmlPin, normalizeTop } from "./modal_pin_state";
 
-const STORAGE_KEY = "ap-modal-stack";
+const STORAGE_KEY = "alternera-modal-stack";
 // Wait after a page settles before deciding it shows no stacked modal: a
 // modal whose content loads after the page renders in a moment later.
 const SETTLE_DELAY_MS = 400;
@@ -82,10 +82,10 @@ function withoutParam(param) {
 // A move within the stack (a switch, a push, a pop to the modal beneath)
 // swaps one modal for another: their fade out and fade in would show the
 // page between them. While one is under way the modals' transitions are off
-// (`ap-modal-stack-quiet` on <html>, app.css); the time goes to
+// (`alternera-modal-stack-quiet` on <html>, app.css); the time goes to
 // sessionStorage too, so a full page load can restore it before the next
 // modal mounts (app.js), and that modal ends it once it is on screen.
-export const QUIET_CLASS = "ap-modal-stack-quiet";
+export const QUIET_CLASS = "alternera-modal-stack-quiet";
 
 // The frame a stack of two or more gives its modals (`applyFrame`), on
 // <html> because LiveView never patches it: app.css sizes the panel
@@ -94,8 +94,8 @@ const FRAME_ATTR = "modalStackFrame";
 // Where a stack of two or more pins its modals' top edge (`applyTop`), on
 // <html> for the same reason: app.css moves the panel there from `sm` up.
 const TOP_ATTR = "modalStackTop";
-const TOP_PROPERTY = "--ap-modal-stack-top";
-export const QUIET_KEY = "ap-modal-stack-quiet";
+const TOP_PROPERTY = "--alternera-modal-stack-top";
+export const QUIET_KEY = "alternera-modal-stack-quiet";
 export const QUIET_MS = 4000;
 
 function quiet() {
@@ -653,7 +653,7 @@ const ModalStack = {
     const closeAll = document.createElement("button");
     closeAll.type = "button";
     closeAll.id = `${this.el.id}-close-all`;
-    closeAll.className = "ap-btn ap-btn-secondary ap-btn-xs shrink-0";
+    closeAll.className = "alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0";
     closeAll.textContent = "Close all";
     closeAll.addEventListener("click", () => this.closeAll());
 

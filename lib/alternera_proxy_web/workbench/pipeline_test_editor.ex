@@ -141,12 +141,12 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
       aria-label="Test in columns"
       data-test-view={@view? && "true"}
     >
-      <div id={@dom_prefix <> "pte-column-test"} class="ap-card min-w-0 p-3">
+      <div id={@dom_prefix <> "pte-column-test"} class="alternera-card min-w-0 p-3">
         {test_panel(assigns)}
       </div>
-      <div id={@dom_prefix <> "pte-column-request"} class="ap-card min-w-0 space-y-4 p-3">
+      <div id={@dom_prefix <> "pte-column-request"} class="alternera-card min-w-0 space-y-4 p-3">
         <section>
-          <h4 class="ap-flow-details-heading">Request</h4>
+          <h4 class="alternera-flow-details-heading">Request</h4>
           <View.request_tab
             draft={@draft}
             read_only={@read_only}
@@ -155,7 +155,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
           />
         </section>
         <section>
-          <h4 class="ap-flow-details-heading">Answers</h4>
+          <h4 class="alternera-flow-details-heading">Answers</h4>
           <View.answers_tab
             draft={@draft}
             steps={@steps}
@@ -165,9 +165,9 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
           />
         </section>
       </div>
-      <div id={@dom_prefix <> "pte-column-expectations"} class="ap-card min-w-0 space-y-4 p-3">
+      <div id={@dom_prefix <> "pte-column-expectations"} class="alternera-card min-w-0 space-y-4 p-3">
         <section>
-          <h4 class="ap-flow-details-heading">All expectations</h4>
+          <h4 class="alternera-flow-details-heading">All expectations</h4>
           <View.suggestions
             :if={not @read_only and @section.kind != :step}
             suggested={@suggested}
@@ -185,7 +185,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
           />
         </section>
         <section id={@dom_prefix <> "pte-steps"}>
-          <h4 class="ap-flow-details-heading">Steps</h4>
+          <h4 class="alternera-flow-details-heading">Steps</h4>
           <ul class="divide-y divide-gray-200 dark:divide-gray-700">
             <li :for={{row, index} <- Enum.with_index(@parallel)} class="py-1.5">
               <button
@@ -201,7 +201,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
                 <span class="min-w-0 flex-1 truncate font-medium">{row.title}</span>
                 <span
                   :for={fact <- row.facts}
-                  class={["ap-pill shrink-0", fact_pill(fact.tone)]}
+                  class={["alternera-pill shrink-0", fact_pill(fact.tone)]}
                 >
                   {fact.text}
                 </span>
@@ -242,7 +242,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
     ~H"""
     <aside
       id={@root_id}
-      class="ap-flow-details overflow-auto"
+      class="alternera-flow-details overflow-auto"
       aria-label="Test"
       data-test-view={@view? && "true"}
     >
@@ -261,7 +261,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
           phx-target={@flow_target}
           aria-label="Back to the test"
           title="Back to the test"
-          class="ap-icon-btn"
+          class="alternera-icon-btn"
         >
           <.icon name="hero-x-mark" class="w-4 h-4" />
         </button>
@@ -539,7 +539,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
 
   defp fact_pill(:pass), do: TestsPanel.outcome_pill(:passed)
   defp fact_pill(:fail), do: TestsPanel.outcome_pill(:failed)
-  defp fact_pill(:info), do: "ap-pill-gray"
+  defp fact_pill(:info), do: "alternera-pill-gray"
 
   defp section_title(%{kind: :request}), do: "Request"
   defp section_title(%{kind: :response}), do: "Response"

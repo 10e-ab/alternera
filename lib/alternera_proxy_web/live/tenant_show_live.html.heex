@@ -44,8 +44,8 @@
           <span class={[
             "px-3 py-1 text-sm font-semibold rounded-full whitespace-nowrap",
             if(@tenant.disabled,
-              do: "ap-pill-red",
-              else: "ap-pill-green"
+              do: "alternera-pill-red",
+              else: "alternera-pill-green"
             )
           ]}>
             {if @tenant.disabled, do: "Disabled", else: "Active"}
@@ -61,7 +61,7 @@
           id="tenant-system-settings-link"
           navigate={~p"/admin?admin_tab=system"}
           title="Installation-wide settings, including the assistant's backends"
-          class="ap-btn ap-btn-secondary sm:px-4 flex gap-2 whitespace-nowrap"
+          class="alternera-btn alternera-btn-secondary sm:px-4 flex gap-2 whitespace-nowrap"
         >
           <.icon name="hero-cog-8-tooth" class="w-4 h-4" />
           <span>System settings</span>
@@ -103,7 +103,7 @@
           <button
             phx-click="delete_tenant"
             data-confirm="Delete this tenant? It must be disabled and emptied first (other members, environments, variables, tests, pipelines, saved searches, auth profiles, API keys, certificates, reverse sites). Its proxy users and ALL recorded traffic are deleted with it. This cannot be undone."
-            class="ap-btn ap-btn-danger sm:px-4 flex gap-2 whitespace-nowrap"
+            class="alternera-btn alternera-btn-danger sm:px-4 flex gap-2 whitespace-nowrap"
           >
             <.icon name="hero-trash" class="w-4 h-4" />
             <span class="hidden sm:inline">Delete Tenant</span>
@@ -356,7 +356,7 @@
       />
     <% "history" -> %>
       <%= if AlterneraProxy.Licensing.feature_enabled?(:version_history) do %>
-        <div class="ap-card p-6">
+        <div class="alternera-card p-6">
           <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-4 flex items-center gap-2">
             Settings History <.help_link topic={:version_history} />
           </h2>

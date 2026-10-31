@@ -626,7 +626,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
             {@flow.pipeline.name || "New pipeline"} <.help_link topic={:pipeline_flow} />
           </h1>
         </div>
-        <span :if={not @flow.pipeline.enabled} class="ap-pill ap-pill-gray">Disabled</span>
+        <span :if={not @flow.pipeline.enabled} class="alternera-pill alternera-pill-gray">Disabled</span>
       </div>
 
       <.callout :if={@flow.deleted?} kind={:warning} class="mb-4">
@@ -651,7 +651,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
       <div
         :if={FlowComponents.edit_actions?(@flow)}
         id="pipeline-flow-actions"
-        class="ap-card sticky bottom-0 z-10 mt-2 flex flex-row-reverse flex-wrap items-center gap-2 px-3 py-2"
+        class="alternera-card sticky bottom-0 z-10 mt-2 flex flex-row-reverse flex-wrap items-center gap-2 px-3 py-2"
       >
         <.edit_actions id="pipeline-flow" state={@flow} />
       </div>

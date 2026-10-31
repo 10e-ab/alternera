@@ -66,7 +66,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextTest do
     assert has_element?(view, "[data-editor-column='preview']")
     # No cards: the text is the editor.
     refute has_element?(view, "[data-pipeline-step]")
-    assert has_element?(view, ".ap-flow-viewport.hidden")
+    assert has_element?(view, ".alternera-flow-viewport.hidden")
     # Save submits the editor's form, hidden here.
     assert has_element?(view, "#pipeline-flow-parallel-save[form='pipeline-editor-form']")
 
@@ -389,7 +389,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextTest do
       view |> element("#pipeline-flow-history-compare-#{revision}") |> render_click()
     end
 
-    assert has_element?(view, ".ap-flow-parallel #pipeline-flow-history-text-diff")
+    assert has_element?(view, ".alternera-flow-parallel #pipeline-flow-history-text-diff")
     assert has_element?(view, "#pipeline-flow-history-text-diff [data-diff-line='added']", "60")
     refute has_element?(view, "#pipeline-flow-history-text")
   end

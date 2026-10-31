@@ -175,7 +175,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive.ConformanceComponents do
       aria-label="Conformance cases"
       class="border border-gray-200 dark:border-gray-700 rounded-lg overflow-x-auto"
     >
-      <table class="ap-table ap-table-compact">
+      <table class="alternera-table alternera-table-compact">
         <thead>
           <tr>
             <th>

@@ -271,7 +271,7 @@ defmodule AlterneraProxyWeb.Components.SavePipelineTest do
                 checked={option.id == @choice.selected}
               />
               <span>{option.name}</span>
-              <span :if={index == 0} class="ap-pill ap-pill-gray">innermost</span>
+              <span :if={index == 0} class="alternera-pill alternera-pill-gray">innermost</span>
             </label>
           </fieldset>
         </form>
@@ -281,7 +281,7 @@ defmodule AlterneraProxyWeb.Components.SavePipelineTest do
           type="submit"
           form="pipeline-test-owner-form"
           id="pipeline-test-owner-save"
-          class="ap-btn ap-btn-primary"
+          class="alternera-btn alternera-btn-primary"
         >
           Save test
         </button>
@@ -290,7 +290,7 @@ defmodule AlterneraProxyWeb.Components.SavePipelineTest do
           id="pipeline-test-owner-cancel"
           phx-click="cancel_pipeline_test_owner"
           phx-target={@target}
-          class="ap-btn ap-btn-secondary"
+          class="alternera-btn alternera-btn-secondary"
         >
           Cancel
         </button>

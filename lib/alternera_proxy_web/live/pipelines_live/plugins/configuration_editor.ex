@@ -180,7 +180,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
                 name={"#{@prefix}-retry-policy"}
                 phx-change="change"
                 phx-target={@myself}
-                class="ap-input-sm w-full"
+                class="alternera-input-sm w-full"
               >
                 <option value="">Use Tenant Default</option>
                 <option value="disabled" selected={@overrides[:retry_policy] == :disabled}>
@@ -216,7 +216,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
                 min={@timeout_min}
                 max={@timeout_max}
                 placeholder="Leave empty for tenant default"
-                class="ap-input-sm w-full"
+                class="alternera-input-sm w-full"
               />
             </div>
 
@@ -232,7 +232,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
                 name={"#{@prefix}-protocol-preference"}
                 phx-change="change"
                 phx-target={@myself}
-                class="ap-input-sm w-full"
+                class="alternera-input-sm w-full"
               >
                 <option value="">Use Tenant Default</option>
                 <option value="http1" selected={@overrides[:protocol_preference] == :http1}>
@@ -266,7 +266,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
                 step="1024"
                 placeholder="Leave empty for tenant default"
                 aria-describedby={"#{@prefix}-spool-threshold-bytes-help"}
-                class="ap-input-sm w-full"
+                class="alternera-input-sm w-full"
               />
               <p
                 id={"#{@prefix}-spool-threshold-bytes-help"}
@@ -289,7 +289,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
                 phx-change="change"
                 phx-target={@myself}
                 aria-describedby={"#{@prefix}-large-body-recording-help"}
-                class="ap-input-sm w-full"
+                class="alternera-input-sm w-full"
               >
                 <option value="">Use Tenant Default</option>
                 <option
@@ -409,7 +409,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
         phx-change="change"
         phx-target={@myself}
         aria-describedby={"#{@prefix}-#{@suffix}-help"}
-        class="ap-input-sm w-full"
+        class="alternera-input-sm w-full"
       >
         <option value="">Use Tenant Default</option>
         <option value="true" selected={@value == true}>On</option>
@@ -448,7 +448,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
         rows="3"
         placeholder="One per line"
         aria-describedby={"#{@prefix}-#{@suffix}-help"}
-        class="ap-input-sm w-full font-mono"
+        class="alternera-input-sm w-full font-mono"
       >{Phoenix.HTML.Form.normalize_value("textarea", @value)}</textarea>
       <p id={"#{@prefix}-#{@suffix}-help"} class="text-xs text-gray-500 dark:text-gray-300 mt-1">
         {render_slot(@inner_block)}

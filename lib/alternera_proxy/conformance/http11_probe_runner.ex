@@ -1196,7 +1196,7 @@ defmodule AlterneraProxy.Conformance.Http11ProbeRunner do
   @doc false
   def docker_args(opts, gateway, paths, probe_args, output_name) do
     container =
-      "ap-http11probe-#{paths.stamp}-#{System.unique_integer([:positive])}"
+      "alternera-http11probe-#{paths.stamp}-#{System.unique_integer([:positive])}"
 
     ["run", "--rm", "--name", container] ++
       [

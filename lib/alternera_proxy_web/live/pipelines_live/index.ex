@@ -3059,7 +3059,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       change_mark={@state[:change_mark]}
     >
       <:tag>
-        <span class="ap-pill ap-pill-gray flex-shrink-0 px-1.5 text-[10px] font-semibold">
+        <span class="alternera-pill alternera-pill-gray flex-shrink-0 px-1.5 text-[10px] font-semibold">
           P{@item.priority}
         </span>
       </:tag>
@@ -3069,7 +3069,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
           :if={draft = @ctx[:drafts][to_string(@item.id)]}
           id={"pipeline-tree-draft-#{@item.id}"}
           title={draft_title(draft)}
-          class="ap-pill ap-pill-amber flex-shrink-0 px-1.5 text-[10px]"
+          class="alternera-pill alternera-pill-amber flex-shrink-0 px-1.5 text-[10px]"
         >
           Draft
         </span>
@@ -3133,7 +3133,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
         <span
           :if={Private.private?(@item)}
           id={"pipeline-tree-private-#{@item.id}"}
-          class="flex-shrink-0 ap-pill ap-pill-purple"
+          class="flex-shrink-0 alternera-pill alternera-pill-purple"
           title="Matches no request: runs only when another pipeline calls it"
         >
           private
@@ -3146,7 +3146,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
         </code>
         <span
           :if={Flow.pivot_kind(Map.get(@item, :implementation)) == :continue}
-          class="ap-pill ap-pill-blue flex-shrink-0 px-1.5 text-[10px]"
+          class="alternera-pill alternera-pill-blue flex-shrink-0 px-1.5 text-[10px]"
           title="Its Implementation continues to the next pipeline"
         >
           <.icon name="hero-arrow-right" class="w-2.5 h-2.5 mr-0.5" />Continue
@@ -3180,7 +3180,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
         <button
           phx-click="test_pipeline"
           phx-value-id={@item.id}
-          class="ap-icon-btn text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
+          class="alternera-icon-btn text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
           title="Match tester"
           aria-label={"Match tester: #{@item.name}"}
         >
@@ -3193,7 +3193,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
           id={"pipeline-tree-pipeline-#{@item.id}"}
           navigate={FlowComponents.flow_path(@item.id, nil, edit: @ctx.can_write?)}
           data-workbench-open={FlowComponents.workbench_key(@item.id, nil, edit: @ctx.can_write?)}
-          class="ap-icon-btn text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
+          class="alternera-icon-btn text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
           title={if @ctx.can_write?, do: "Edit pipeline", else: "Pipeline"}
           aria-label={"#{if @ctx.can_write?, do: "Edit pipeline", else: "Pipeline"}: #{@item.name}"}
         >
@@ -3279,7 +3279,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
           navigate={~p"/pipelines/#{@pipeline.id}/flow"}
           data-workbench-open={"pipeline-flow:#{@pipeline.id}"}
           data-no-expand
-          class="ap-btn ap-btn-secondary ap-btn-xs"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
         >
           <.icon name="hero-rectangle-group" class="w-3.5 h-3.5 mr-1" /> View pipeline
         </.link>
@@ -4634,10 +4634,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       "Body transformations are off for this tenant: this pipeline's body steps are skipped and the body goes on unchanged (Over the limit: Bypass)"
 
   defp body_steps_class(:refuse),
-    do: "ap-pill-amber"
+    do: "alternera-pill-amber"
 
   defp body_steps_class(:bypass),
-    do: "ap-pill-gray"
+    do: "alternera-pill-gray"
 
   # Computed at mount and on a tenant change, never per render. `:unknown`
   # (the membership read failed) renders read-only like `:denied`; the two
@@ -4798,7 +4798,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       id="compilation-status-bar"
       data-palette-section="Actions"
       data-licensed={to_string(@licensed)}
-      class="ap-card mb-4"
+      class="alternera-card mb-4"
     >
       <div class="p-4">
         <p
@@ -4856,7 +4856,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
               id="version-select"
               aria-label="Select compiled version"
               disabled={@compiling}
-              class="ap-input block w-48 text-sm"
+              class="alternera-input block w-48 text-sm"
             >
               <option value="" selected={@selected_version == nil}>None (Use Interpreted)</option>
               <%= for version <- @available_versions do %>
@@ -4892,7 +4892,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
                 phx-click="delete_version"
                 phx-value-version={@selected_version}
                 data-confirm={"Are you sure you want to delete Version #{@selected_version}? This cannot be undone."}
-                class="ap-btn ap-btn-danger-outline px-2"
+                class="alternera-btn alternera-btn-danger-outline px-2"
                 title={"Delete Version #{@selected_version}"}
               >
                 <.icon name="hero-trash" class="h-4 w-4" />
@@ -4905,7 +4905,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
               id="download-source-button"
               phx-click="download_source"
               phx-value-version={@selected_version}
-              class="ap-btn ap-btn-secondary"
+              class="alternera-btn alternera-btn-secondary"
               title={"Download source code for Version #{@selected_version}"}
             >
               <.icon name="hero-arrow-down-tray" class="h-4 w-4" />
@@ -4952,7 +4952,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     <div class="flex flex-wrap items-center gap-2">
       <%= cond do %>
         <% @compiling -> %>
-          <span class="ap-pill ap-pill-round ap-pill-yellow">
+          <span class="alternera-pill alternera-pill-round alternera-pill-yellow">
             <svg class="animate-pulse -ml-0.5 mr-1 h-2 w-2" fill="currentColor" viewBox="0 0 8 8">
               <circle cx="4" cy="4" r="3" />
             </svg>
@@ -4970,7 +4970,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
             Map.get(selected_options, :debug_mode) || Map.get(selected_options, "debug_mode", false) %>
           <%= if @selected_version == @active_version do %>
             <span
-              class="ap-pill ap-pill-round ap-pill-green"
+              class="alternera-pill alternera-pill-round alternera-pill-green"
               title="This version is currently active"
             >
               <.icon name="hero-check-circle" class="h-3 w-3 mr-1" /> Active
@@ -4978,7 +4978,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
           <% end %>
           <%= if record_execution do %>
             <span
-              class="ap-pill ap-pill-round ap-pill-blue"
+              class="alternera-pill alternera-pill-round alternera-pill-blue"
               title="Recording pipeline execution metrics"
             >
               <.icon name="hero-chart-bar" class="h-3 w-3 mr-1" /> Metrics
@@ -4986,7 +4986,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
           <% end %>
           <%= if record_exchanges do %>
             <span
-              class="ap-pill ap-pill-round ap-pill-purple"
+              class="alternera-pill alternera-pill-round alternera-pill-purple"
               title="Recording HTTP exchanges"
             >
               <.icon name="hero-arrows-right-left" class="h-3 w-3 mr-1" /> Recording
@@ -4994,7 +4994,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
           <% end %>
           <%= if debug_mode do %>
             <span
-              class="ap-pill ap-pill-round ap-pill-yellow"
+              class="alternera-pill alternera-pill-round alternera-pill-yellow"
               title="Debug mode enabled"
             >
               <.icon name="hero-bug-ant" class="h-3 w-3 mr-1" /> Debug
@@ -5002,7 +5002,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
           <% end %>
           <%= if !record_execution && !record_exchanges do %>
             <span
-              class="ap-pill ap-pill-round ap-pill-gray"
+              class="alternera-pill alternera-pill-round alternera-pill-gray"
               title="No recording enabled"
             >
               <.icon name="hero-x-circle" class="h-3 w-3 mr-1" /> No Recording
@@ -5015,7 +5015,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
             stale or failed compile matters. --%>
       <%= if !@compiling && @compilation_status && @compilation_status.status == "failed" do %>
         <span
-          class="ap-pill ap-pill-round ap-pill-red"
+          class="alternera-pill alternera-pill-round alternera-pill-red"
           title={@compilation_status.error_message}
         >
           <svg class="-ml-0.5 mr-1 h-2 w-2" fill="currentColor" viewBox="0 0 8 8">
@@ -5026,7 +5026,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       <% end %>
       <%= if !@compiling && @pipelines_changed do %>
         <span
-          class="ap-pill ap-pill-round ap-pill-orange"
+          class="alternera-pill alternera-pill-round alternera-pill-orange"
           title={"A pipeline was saved after Version #{@active_version} was compiled"}
         >
           <.icon name="hero-exclamation-circle" class="h-3 w-3 mr-1" /> Pipelines changed
@@ -5041,7 +5041,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
                ) do %>
         <span
           id="pipelines-recompile-needed"
-          class="ap-pill ap-pill-round ap-pill-orange"
+          class="alternera-pill alternera-pill-round alternera-pill-orange"
           title={
             "Compiled under matching semantics v#{@compilation_status.semantics_version || "?"}; " <>
               "the proxy now runs v#{Matching.semantics_version()}. Interpreted until recompiled."
@@ -5331,7 +5331,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
             id="node-schedule-remove"
             phx-click="node_schedule_remove"
             data-confirm={"Remove the test schedule of #{@node.label}?"}
-            class="ap-btn ap-btn-danger-outline ap-btn-xs"
+            class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
           >
             Remove schedule
           </button>
@@ -5372,7 +5372,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
               phx-keyup="update_version_name"
               phx-debounce="200"
               placeholder="e.g., Production v1, Testing headers..."
-              class="ap-input mt-1 block w-full sm:text-sm"
+              class="alternera-input mt-1 block w-full sm:text-sm"
             />
             <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
               Give this version a descriptive name to identify it later
@@ -5444,14 +5444,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
         <button
           type="button"
           phx-click="close_compile_modal"
-          class="ap-btn ap-btn-secondary"
+          class="alternera-btn alternera-btn-secondary"
         >
           Cancel
         </button>
         <button
           type="button"
           phx-click="compile_pipelines"
-          class="ap-btn ap-btn-primary"
+          class="alternera-btn alternera-btn-primary"
         >
           Compile Pipelines
         </button>

@@ -183,7 +183,7 @@ defmodule AlterneraProxy.SystemTest.ReverseProxyBasicTest do
 
   1. Enables `reverse_proxy_enabled` for the System Test tenant via
      JSON:API (`PATCH /api/json/tenants/:id/reverse-proxy`).
-  2. Generates a self-signed cert for `ap-systest.local` in-process (x509
+  2. Generates a self-signed cert for `alternera-systest.local` in-process (x509
      library) and uploads it via
      `POST /api/json/tenants/:tid/server-certificates`.
   3. Creates a reverse site via
@@ -230,8 +230,8 @@ defmodule AlterneraProxy.SystemTest.ReverseProxyBasicTest do
 
   @moduletag :reverse_proxy
 
-  @hostname "ap-systest.local"
-  @unknown_hostname "ap-nope.example"
+  @hostname "alternera-systest.local"
+  @unknown_hostname "alternera-nope.example"
 
   @reverse_http_port String.to_integer(System.get_env("REVERSE_PROXY_HTTP_PORT", "8080"))
   @reverse_tls_port String.to_integer(System.get_env("REVERSE_PROXY_TLS_PORT", "8443"))
@@ -474,7 +474,7 @@ defmodule AlterneraProxy.SystemTest.ReverseProxyBasicTest do
           data: %{
             type: "server_certificate",
             attributes: %{
-              name: "ap-systest-cert-#{System.unique_integer([:positive])}",
+              name: "alternera-systest-cert-#{System.unique_integer([:positive])}",
               cert_pem: cert_material.cert_pem,
               key_pem: cert_material.key_pem
             }
@@ -515,7 +515,7 @@ defmodule AlterneraProxy.SystemTest.ReverseProxyBasicTest do
           data: %{
             type: "reverse_site",
             attributes: %{
-              name: "ap-systest-site-#{System.unique_integer([:positive])}",
+              name: "alternera-systest-site-#{System.unique_integer([:positive])}",
               hostnames: [@hostname],
               upstream_scheme: "http",
               upstream_host: "127.0.0.1",
@@ -564,7 +564,7 @@ defmodule AlterneraProxy.SystemTest.ReverseProxyBasicTest do
       test_id = new_test_id("plain")
 
       {:ok, status, _headers, body} =
-        plain_roundtrip(get_request("/ap-basic/hello?q=1", @hostname, test_id))
+        plain_roundtrip(get_request("/alternera-basic/hello?q=1", @hostname, test_id))
 
       assert status == 200, "expected 200 relayed from echo upstream, got #{status}: #{body}"
 
@@ -572,7 +572,7 @@ defmodule AlterneraProxy.SystemTest.ReverseProxyBasicTest do
       assert echo["method"] == "GET"
 
       # Origin-form request target reaches the upstream unchanged.
-      assert echo["target"] == "/ap-basic/hello?q=1"
+      assert echo["target"] == "/alternera-basic/hello?q=1"
 
       upstream_headers = echo["headers"]
 
@@ -626,12 +626,12 @@ defmodule AlterneraProxy.SystemTest.ReverseProxyBasicTest do
       test_id = new_test_id("tls")
 
       {:ok, status, _headers, body} =
-        tls_roundtrip(sock, get_request("/ap-basic/tls-hello", @hostname, test_id))
+        tls_roundtrip(sock, get_request("/alternera-basic/tls-hello", @hostname, test_id))
 
       assert status == 200, "expected 200 relayed over TLS, got #{status}: #{body}"
 
       echo = Jason.decode!(body)
-      assert echo["target"] == "/ap-basic/tls-hello"
+      assert echo["target"] == "/alternera-basic/tls-hello"
 
       upstream_headers = echo["headers"]
       assert upstream_headers["host"] == @hostname
@@ -665,7 +665,7 @@ defmodule AlterneraProxy.SystemTest.ReverseProxyBasicTest do
       test_id = new_test_id("recording")
 
       {:ok, status, _headers, _body} =
-        plain_roundtrip(get_request("/ap-basic/recorded", @hostname, test_id))
+        plain_roundtrip(get_request("/alternera-basic/recorded", @hostname, test_id))
 
       assert status == 200
 
@@ -678,7 +678,7 @@ defmodule AlterneraProxy.SystemTest.ReverseProxyBasicTest do
       assert exchange.direction == :reverse
       assert exchange.reverse_site_id == ctx.site_id
       assert exchange.status_code == 200
-      assert exchange.url =~ "/ap-basic/recorded"
+      assert exchange.url =~ "/alternera-basic/recorded"
     end
   end
 end

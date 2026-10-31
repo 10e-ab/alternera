@@ -30,7 +30,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallelEditor do
   @impl true
   def render(assigns) do
     ~H"""
-    <div id={@id} class="ap-flow-parallel">
+    <div id={@id} class="alternera-flow-parallel">
       <.live_component module={Editor} {@editor} />
     </div>
     """

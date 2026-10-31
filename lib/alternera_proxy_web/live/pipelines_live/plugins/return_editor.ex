@@ -26,8 +26,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ReturnEditor do
 
   @modes [{"Value", "value"}, {"From", "from"}]
 
-  @input_class "ap-input-sm w-full"
-  @select_class "ap-input-sm"
+  @input_class "alternera-input-sm w-full"
+  @select_class "alternera-input-sm"
 
   @impl true
   def update(assigns, socket) do

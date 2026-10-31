@@ -85,8 +85,8 @@ defmodule AlterneraProxyWeb.Filters.RangeSelect do
           phx-hook="FitPeriodLabel"
           class={
             if @compact,
-              do: "ap-input-xs w-52 min-w-0 pl-2 pr-1 cursor-pointer",
-              else: "ap-input flex-1 min-w-0 h-[38px] pl-3 pr-1 text-sm"
+              do: "alternera-input-xs w-52 min-w-0 pl-2 pr-1 cursor-pointer",
+              else: "alternera-input flex-1 min-w-0 h-[38px] pl-3 pr-1 text-sm"
           }
           {@rest}
         >

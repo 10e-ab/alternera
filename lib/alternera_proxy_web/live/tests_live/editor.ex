@@ -6608,7 +6608,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
             value={Map.get(@test, :status_code, 200)}
             min="200"
             max="599"
-            class="ap-input w-full"
+            class="alternera-input w-full"
           />
         </div>
 
@@ -6627,7 +6627,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
             value={Map.get(@test, :response_delay_ms, 0)}
             min="0"
             max="60000"
-            class="ap-input w-full"
+            class="alternera-input w-full"
           />
         </div>
 
@@ -6646,7 +6646,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
           <select
             id={@dom_prefix <> "test_response_content_encoding"}
             name="test[response_content_encoding]"
-            class="ap-input w-full"
+            class="alternera-input w-full"
           >
             <option
               :for={{value, label} <- @content_encoding_options}
@@ -6729,7 +6729,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
             >
               <.icon name="hero-arrow-down-tray" class="w-3 h-3 inline mr-1" /> Download
             </a>
-            <span class="ap-pill ap-pill-blue">
+            <span class="alternera-pill alternera-pill-blue">
               Stored as file
             </span>
           </div>
@@ -6792,7 +6792,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
           <textarea
             id={@dom_prefix <> "test_response_body_replacement"}
             name="test[response_text_body]"
-            class="ap-input mt-2 w-full font-mono h-48 overflow-y-auto resize-y text-xs"
+            class="alternera-input mt-2 w-full font-mono h-48 overflow-y-auto resize-y text-xs"
             placeholder="Type a new response body to replace the stored file. Leave empty to keep it."
           ></textarea>
           <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
@@ -6845,7 +6845,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
           name="test[response_text_body]"
           readonly={@body_state == :locked}
           class={[
-            "ap-input w-full font-mono h-96 overflow-y-auto resize-y text-xs",
+            "alternera-input w-full font-mono h-96 overflow-y-auto resize-y text-xs",
             @body_state == :locked && "bg-gray-50 dark:bg-gray-800 cursor-not-allowed"
           ]}
           placeholder="Response body content, served exactly as stored."
@@ -6940,7 +6940,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
           id={@dom_prefix <> "test-response-script-convert"}
           phx-click="convert_response_script"
           phx-target={@myself}
-          class="ap-btn ap-btn-secondary ap-btn-xs gap-1"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1"
         >
           <.icon name="hero-code-bracket" class="w-3 h-3" /> Convert to script
         </button>
@@ -6968,7 +6968,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
           rows="16"
           spellcheck="false"
           autocomplete="off"
-          class="ap-input w-full font-mono leading-5 resize-y text-xs"
+          class="alternera-input w-full font-mono leading-5 resize-y text-xs"
         >{@script}</textarea>
         <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
           Runs on every serve; what it returns is the response, and a field it leaves out keeps the stored one.
@@ -7010,7 +7010,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
           id={@dom_prefix <> "test-response-script-preview-run"}
           phx-click="script_preview_run"
           phx-target={@myself}
-          class="ap-btn ap-btn-secondary ap-btn-xs gap-1"
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1"
           title="Run the script again on the same request"
         >
           <.icon name="hero-arrow-path" class="w-3 h-3" /> Run again
@@ -7078,19 +7078,19 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
       </span>
       <span
         :if={@response.outcome == :ok}
-        class="ap-pill ap-pill-green px-1.5"
+        class="alternera-pill alternera-pill-green px-1.5"
       >
         ok
       </span>
       <span
         :if={@response.outcome == :skipped}
-        class="ap-pill ap-pill-gray px-1.5"
+        class="alternera-pill alternera-pill-gray px-1.5"
       >
         stored body
       </span>
       <span
         :if={@response.outcome == :failed}
-        class="ap-pill ap-pill-red px-1.5"
+        class="alternera-pill alternera-pill-red px-1.5"
       >
         failed
       </span>
@@ -7593,9 +7593,9 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
               phx-target={@myself}
               placeholder="Header-Name"
               class={[
-                "ap-input-sm w-full",
+                "alternera-input-sm w-full",
                 Map.get(header, "name", "") != "" &&
-                  !valid_header_name?(Map.get(header, "name", "")) && "ap-input-error"
+                  !valid_header_name?(Map.get(header, "name", "")) && "alternera-input-error"
               ]}
               title={
                 if Map.get(header, "name", "") != "" &&
@@ -7631,7 +7631,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
                 }
                 id={"#{@dom_prefix}response-header-value-#{key}"}
                 class={[
-                  "ap-input-sm w-full",
+                  "alternera-input-sm w-full",
                   (sensitive? or row.state == :open) &&
                     "pr-8 border-amber-400 dark:border-amber-500"
                 ]}
@@ -7767,7 +7767,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
         phx-click={@reveal_event}
         phx-value-row={@ref}
         phx-target={@myself}
-        class="ap-btn ap-btn-secondary ap-btn-xs shrink-0 gap-1"
+        class="alternera-btn alternera-btn-secondary alternera-btn-xs shrink-0 gap-1"
       >
         <.icon name="hero-eye" class="w-3.5 h-3.5" /> Show masked content
       </button>
@@ -7857,7 +7857,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
             id={@dom_prefix <> "test-linked-exchange-show"}
             data-workbench-open={"exchange:#{Map.get(@test, :created_from_request_id)}"}
             title="Show this exchange in a Workbench tab"
-            class="ap-btn ap-btn-outline ap-btn-xs shrink-0"
+            class="alternera-btn alternera-btn-outline alternera-btn-xs shrink-0"
           >
             Show
           </button>
@@ -7879,14 +7879,14 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
           phx-change="set_exchange_id_input"
           phx-target={@myself}
           name="exchange_id"
-          class="ap-input-sm flex-1"
+          class="alternera-input-sm flex-1"
         />
         <div class="flex gap-2">
           <button
             type="button"
             phx-click="update_exchange_link"
             phx-target={@myself}
-            class="ap-btn ap-btn-primary ap-btn-sm text-sm flex-1 sm:flex-none"
+            class="alternera-btn alternera-btn-primary alternera-btn-sm text-sm flex-1 sm:flex-none"
           >
             Update
           </button>
@@ -7922,7 +7922,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
       <select
         id={@dom_prefix <> "test_environment_id"}
         name="test[environment_id]"
-        class="ap-input w-full"
+        class="alternera-input w-full"
       >
         <option value="" selected={is_nil(Map.get(@test, :environment_id))}>
           (Global variables only)
@@ -7961,7 +7961,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
         name="test[name]"
         value={Map.get(@test, :name, "")}
         required
-        class="ap-input w-full"
+        class="alternera-input w-full"
         placeholder="Enter test name"
       />
     </div>
@@ -7982,7 +7982,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
         id={@dom_prefix <> "test_description"}
         name="test[description]"
         rows="2"
-        class="ap-input w-full"
+        class="alternera-input w-full"
         placeholder="Describe what this test does"
       ><%= Map.get(@test, :description, "") %></textarea>
     </div>
@@ -8019,7 +8019,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
         min="1"
         max="1000"
         required
-        class="ap-input w-full max-w-xs"
+        class="alternera-input w-full max-w-xs"
         placeholder="100"
       />
     </div>
@@ -8121,7 +8121,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
             <span
               data-editing-node="labels"
               data-editing-field={key}
-              class="ap-pill ap-pill-round ap-pill-indigo relative gap-1"
+              class="alternera-pill alternera-pill-round alternera-pill-indigo relative gap-1"
             >
               <EditingPresence.in_field
                 collab={@collab}
@@ -8157,18 +8157,18 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
           type="text"
           data-role="key"
           placeholder="Key"
-          class="ap-input-sm flex-1"
+          class="alternera-input-sm flex-1"
         />
         <input
           type="text"
           data-role="value"
           placeholder="Value"
-          class="ap-input-sm flex-1"
+          class="alternera-input-sm flex-1"
         />
         <button
           type="button"
           data-role="add"
-          class="ap-btn ap-btn-primary ap-btn-sm text-sm"
+          class="alternera-btn alternera-btn-primary alternera-btn-sm text-sm"
         >
           Add
         </button>
@@ -8262,7 +8262,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
                 value={Map.get(@test, :timeout_ms, 30000)}
                 min="1000"
                 max="300000"
-                class="ap-input w-full"
+                class="alternera-input w-full"
                 placeholder="30000"
               />
             </div>
@@ -8307,7 +8307,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
               rows="4"
               readonly={@body_state == :locked}
               class={[
-                "ap-input w-full font-mono text-sm",
+                "alternera-input w-full font-mono text-sm",
                 has_variable?(@body_text) &&
                   "border-purple-400 dark:border-purple-500 bg-purple-50 dark:bg-purple-900/20",
                 @body_state == :locked && "cursor-not-allowed"
@@ -8401,7 +8401,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
             phx-value-old-name={name}
             phx-target={@myself}
             placeholder="Header-Name"
-            class="ap-input-sm w-full"
+            class="alternera-input-sm w-full"
           />
           <MaskedValue.masked_value
             :if={row.state == :masked}
@@ -8426,7 +8426,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
               }
               id={"#{@dom_prefix}header-value-#{name}"}
               class={[
-                "ap-input-sm w-full",
+                "alternera-input-sm w-full",
                 (sensitive? or row.state == :open) && "pr-8 border-amber-400 dark:border-amber-500"
               ]}
             />
@@ -8457,7 +8457,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
             phx-click="remove_request_header"
             phx-value-name={name}
             phx-target={@myself}
-            class="ap-icon-btn text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20"
+            class="alternera-icon-btn text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20"
           >
             <.icon name="hero-trash" class="w-4 h-4" />
           </button>
@@ -8536,7 +8536,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
             phx-value-old-name={name}
             phx-target={@myself}
             placeholder="param_name"
-            class="ap-input-sm w-full"
+            class="alternera-input-sm w-full"
           />
           <MaskedValue.masked_value
             :if={row.state == :masked}
@@ -8561,7 +8561,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
               }
               id={"#{@dom_prefix}query-param-value-#{name}"}
               class={[
-                "ap-input-sm w-full",
+                "alternera-input-sm w-full",
                 (sensitive? or row.state == :open) && "pr-8 border-amber-400 dark:border-amber-500"
               ]}
             />
@@ -8592,7 +8592,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
             phx-click="remove_request_query_param"
             phx-value-name={name}
             phx-target={@myself}
-            class="ap-icon-btn text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20"
+            class="alternera-icon-btn text-red-500 hover:text-red-700 hover:bg-red-50 dark:hover:bg-red-900/20"
           >
             <.icon name="hero-trash" class="w-4 h-4" />
           </button>

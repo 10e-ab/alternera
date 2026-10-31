@@ -35,8 +35,8 @@
 
 import { normalizeTop } from "./modal_pin_state.js";
 
-export const STORAGE_KEY = "ap-workbench";
-export const PIN_STORAGE_KEY = "ap-workbench-pin";
+export const STORAGE_KEY = "alternera-workbench";
+export const PIN_STORAGE_KEY = "alternera-workbench-pin";
 
 // What the server pushes on every change (`Tabs.to_storage/1`), stamped
 // with the user's id, as stored.

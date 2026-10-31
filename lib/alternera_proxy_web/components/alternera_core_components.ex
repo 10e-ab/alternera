@@ -82,7 +82,7 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
     default: false,
     doc:
       "pins the panel's top-left corner, from `sm` up, where `<html>`'s " <>
-        "`--ap-modal-pin-top` puts it (`data-modal-pin-top`, set by the hook " <>
+        "`--alternera-modal-pin-top` puts it (`data-modal-pin-top`, set by the hook " <>
         "that owns the modal: `Workbench` for the Workbench, which measures " <>
         "where the panel was centred before it was pinned): the panel grows " <>
         "down from there, capped at the viewport. Centred until that is set"
@@ -558,7 +558,7 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
         :tab_states,
         Enum.map(assigns.tab, &%{id: &1.id, label: &1.label, active?: &1.id == assigns.active})
       )
-      |> assign(:tab_class, if(assigns.size == "sm", do: "ap-tab-sm px-3", else: "px-1"))
+      |> assign(:tab_class, if(assigns.size == "sm", do: "alternera-tab-sm px-3", else: "px-1"))
 
     ~H"""
     <div
@@ -589,9 +589,9 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
           phx-value-tab={tab.id}
           phx-target={@target}
           class={[
-            "ap-tab relative py-2 phx-click-loading:cursor-wait",
+            "alternera-tab relative py-2 phx-click-loading:cursor-wait",
             @tab_class,
-            tab.active? && "ap-tab-active"
+            tab.active? && "alternera-tab-active"
           ]}
         >
           <.icon name="hero-arrow-path" class="delayed-spinner-inline animate-spin" />
@@ -603,7 +603,7 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
           <button
             type="button"
             phx-click={JS.toggle_class("hidden", to: "##{@id}-dropdown")}
-            class={["ap-tab py-2 inline-flex items-center gap-1", @tab_class]}
+            class={["alternera-tab py-2 inline-flex items-center gap-1", @tab_class]}
           >
             <span data-more-label class="hidden sm:inline">More</span>
             <.icon name="hero-chevron-down" class="w-4 h-4" />
@@ -772,7 +772,7 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
         data-table-id={@id}
         data-palette-table
         class={[
-          "ap-card overflow-hidden",
+          "alternera-card overflow-hidden",
           @bordered && "border border-gray-200 dark:border-gray-600"
         ]}
       >
@@ -931,7 +931,7 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
             <div
               :if={@is_stream}
               id={"#{@id}-empty"}
-              class="ap-stream-empty px-6 py-12 text-center text-sm text-gray-500 dark:text-gray-300"
+              class="alternera-stream-empty px-6 py-12 text-center text-sm text-gray-500 dark:text-gray-300"
             >
               {@empty_message}
             </div>
@@ -1080,8 +1080,8 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
 
   @doc """
   Renders a detail list (key-value pairs) commonly used in detail views and
-  expanded rows. The label and value colours come from the `ap-detail-label`
-  and `ap-detail-value` classes; a colour utility on one item's `class` (the
+  expanded rows. The label and value colours come from the `alternera-detail-label`
+  and `alternera-detail-value` classes; a colour utility on one item's `class` (the
   value) or `label_class` (the label) wins over them.
 
   ## Layouts
@@ -1160,10 +1160,10 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
       @class
     ]}>
       <div :for={item <- @item} class="sm:col-span-1">
-        <dt class={["ap-detail-label font-medium", detail_list_size(@size), item[:label_class]]}>
+        <dt class={["alternera-detail-label font-medium", detail_list_size(@size), item[:label_class]]}>
           {item.label}
         </dt>
-        <dd class={["mt-1 ap-detail-value", @size == "sm" && "text-sm", item[:class]]}>
+        <dd class={["mt-1 alternera-detail-value", @size == "sm" && "text-sm", item[:class]]}>
           {render_slot(item)}
         </dd>
       </div>
@@ -1199,14 +1199,14 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
     <dl class={["space-y-2", detail_list_size(@size), @class]}>
       <%= for item <- @item do %>
         <div :if={item[:stacked]} class="pt-2 border-t border-gray-200 dark:border-gray-600">
-          <dt class={["ap-detail-label mb-2", item[:label_class]]}>{item.label}</dt>
-          <dd class={["ap-detail-value", item[:class]]}>{render_slot(item)}</dd>
+          <dt class={["alternera-detail-label mb-2", item[:label_class]]}>{item.label}</dt>
+          <dd class={["alternera-detail-value", item[:class]]}>{render_slot(item)}</dd>
         </div>
         <div :if={!item[:stacked]} class="flex gap-4">
-          <dt class={["ap-detail-label shrink-0", @label_width, item[:label_class]]}>
+          <dt class={["alternera-detail-label shrink-0", @label_width, item[:label_class]]}>
             {item.label}
           </dt>
-          <dd class={["ap-detail-value", item[:class]]}>{render_slot(item)}</dd>
+          <dd class={["alternera-detail-value", item[:class]]}>{render_slot(item)}</dd>
         </div>
       <% end %>
       {render_slot(@inner_block)}
@@ -1251,8 +1251,8 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
   def detail_row(assigns) do
     ~H"""
     <div class={["flex justify-between gap-4", @row_class]} title={@title}>
-      <dt class={["ap-detail-label", @label_class]}>{@label}</dt>
-      <dd class={["ap-detail-value", @class]}>{render_slot(@inner_block)}</dd>
+      <dt class={["alternera-detail-label", @label_class]}>{@label}</dt>
+      <dd class={["alternera-detail-value", @class]}>{render_slot(@inner_block)}</dd>
     </div>
     """
   end
@@ -1294,7 +1294,7 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
       "pink",
       "fuchsia"
     ],
-    doc: "badge color variant: every `ap-pill-<color>` in assets/css/app.css"
+    doc: "badge color variant: every `alternera-pill-<color>` in assets/css/app.css"
 
   attr :variant, :string,
     default: "default",
@@ -1312,7 +1312,12 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
   def alternera_badge(assigns) do
     ~H"""
     <span
-      class={["ap-pill", @variant == "pill" && "ap-pill-round", "ap-pill-#{@color}", @class]}
+      class={[
+        "alternera-pill",
+        @variant == "pill" && "alternera-pill-round",
+        "alternera-pill-#{@color}",
+        @class
+      ]}
       {@rest}
     >
       {render_slot(@inner_block)}
@@ -1320,8 +1325,8 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
     """
   end
 
-  # The look is the `ap-pill` classes in assets/css/app.css; every `color`
-  # value has its `ap-pill-<color>` there.
+  # The look is the `alternera-pill` classes in assets/css/app.css; every `color`
+  # value has its `alternera-pill-<color>` there.
 
   @doc """
   Renders a form input field with label, optional error display, and consistent styling.
@@ -1396,7 +1401,7 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
           readonly={@readonly}
           minlength={@minlength}
           maxlength={@maxlength}
-          class={["ap-input w-full", @error && "ap-input-error", @class]}
+          class={["alternera-input w-full", @error && "alternera-input-error", @class]}
           {@rest}
         ><%= @value %></textarea>
       <% else %>
@@ -1413,7 +1418,7 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
           maxlength={@maxlength}
           min={@min}
           max={@max}
-          class={["ap-input w-full", @error && "ap-input-error", @class]}
+          class={["alternera-input w-full", @error && "alternera-input-error", @class]}
           {@rest}
         />
       <% end %>
@@ -1552,7 +1557,7 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
           phx-click={@prev_event}
           phx-target={@target}
           phx-value-page={if @use_page_value, do: @prev_page, else: nil}
-          class="ap-btn ap-btn-secondary ap-btn-sm"
+          class="alternera-btn alternera-btn-secondary alternera-btn-sm"
         >
           Previous
         </button>
@@ -1563,7 +1568,7 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
           phx-click={@next_event}
           phx-target={@target}
           phx-value-page={if @use_page_value, do: @next_page, else: nil}
-          class="ap-btn ap-btn-secondary ap-btn-sm"
+          class="alternera-btn alternera-btn-secondary alternera-btn-sm"
         >
           Next
         </button>
@@ -1612,13 +1617,13 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
     <div
       data-palette-section={@title}
       class={[
-        "ap-card",
+        "alternera-card",
         @class
       ]}
     >
       <div class={@padding_class}>
         <%!-- The actions wrap under the title when the row is too narrow
-             for both: a button label does not wrap (`ap-btn`), so without
+             for both: a button label does not wrap (`alternera-btn`), so without
              this the description was squeezed to a word a line. --%>
         <div class={[
           @action != [] && "flex flex-wrap items-center justify-between gap-x-4 gap-y-2",
@@ -1689,7 +1694,7 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
         name={@name}
         required={@required}
         disabled={@disabled}
-        class={["ap-input w-full", @error && "ap-input-error", @class]}
+        class={["alternera-input w-full", @error && "alternera-input-error", @class]}
         {@rest}
       >
         <option :if={@prompt} value="">{@prompt}</option>

@@ -394,7 +394,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepFields do
         phx-change="set_branch_id"
         phx-target={@myself}
         phx-debounce="300"
-        class="ap-input-sm mt-1 w-full font-mono"
+        class="alternera-input-sm mt-1 w-full font-mono"
       />
       <EditingPresence.in_field collab={@collab} node={Map.get(@branch, :eid)} field="step_id" />
     </div>
@@ -428,7 +428,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepFields do
         phx-change="set_branch_description"
         phx-target={@myself}
         phx-debounce="300"
-        class="ap-input-sm mt-1 w-full"
+        class="alternera-input-sm mt-1 w-full"
       >{Phoenix.HTML.Form.normalize_value("textarea", @branch.description)}</textarea>
       <EditingPresence.in_field collab={@collab} node={Map.get(@branch, :eid)} field="description" />
     </div>
@@ -472,8 +472,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepFields do
         aria-invalid={to_string(@error != nil)}
         aria-describedby={@error && "#{@dom}-id-error"}
         class={[
-          "ap-input-sm mt-1 w-full font-mono",
-          @error && "ap-input-error"
+          "alternera-input-sm mt-1 w-full font-mono",
+          @error && "alternera-input-error"
         ]}
       />
       <p
@@ -523,8 +523,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepFields do
         aria-invalid={to_string(@error != nil)}
         aria-describedby={@error && "#{@dom}-description-error"}
         class={[
-          "ap-input-sm mt-1 w-full",
-          @error && "ap-input-error"
+          "alternera-input-sm mt-1 w-full",
+          @error && "alternera-input-error"
         ]}
       >{Phoenix.HTML.Form.normalize_value("textarea", @node.description)}</textarea>
       <p
