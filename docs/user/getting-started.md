@@ -320,3 +320,8 @@ Press **G**, then within one second a second key:
 
 Tab buttons show their `G N` hint. Shortcuts do nothing while a field
 has focus or a modifier key is held, so typing `g` into a filter is safe.
+
+**Cmd+Enter** (**Ctrl+Enter** on Windows and Linux) presses **Refresh** on
+a list, and **Search** on [Search](app:/search), also from a filter field.
+In a dialog it presses the dialog's own button, if it has one. It does
+nothing in a multi-line field or a code editor.

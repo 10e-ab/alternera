@@ -12,6 +12,9 @@
  *   G ?  → toggle the assistant sidebar (when its navbar button is shown)
  *   G 1–9 → switch to the Nth tab on the current page
  *
+ * Cmd+Enter (Ctrl+Enter on Windows and Linux) clicks the [data-run-shortcut]
+ * button on screen: a list's Refresh, Search's Search.
+ *
  * Initialised once from app.js via initKeyboardShortcuts().
  * Not a LiveView hook — runs globally for the lifetime of the page.
  */
@@ -55,7 +58,34 @@ export function addTabShortcutHints() {
   });
 }
 
+// The button Cmd+Enter clicks: the first one visible in the topmost open
+// dialog, or on the page when none is open. A dialog without one, like the
+// command palette or Save Search, leaves the keys alone.
+function runShortcutButton() {
+  const dialogs = [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')]
+    .filter((dialog) => dialog.getClientRects().length > 0);
+  const scope = dialogs[dialogs.length - 1] || document;
+  return [...scope.querySelectorAll("[data-run-shortcut]")]
+    .find((button) => button.getClientRects().length > 0);
+}
+
+function onRunShortcut(e) {
+  if (e.key !== "Enter" || !(e.metaKey || e.ctrlKey)) return;
+  if (e.shiftKey || e.altKey || e.repeat || e.isComposing || e.defaultPrevented) return;
+  // A filter is an input or a select. A textarea or a code editor is writing
+  // something else, like a message to the assistant.
+  const el = document.activeElement;
+  if (el && (el.tagName === "TEXTAREA" || el.isContentEditable)) return;
+
+  const button = runShortcutButton();
+  if (!button) return;
+  e.preventDefault();
+  button.click();
+}
+
 export function initKeyboardShortcuts() {
+  window.addEventListener("keydown", onRunShortcut);
+
   let leader = false;
   let leaderTimer = null;
 

@@ -93,6 +93,7 @@ defmodule AlterneraProxyWeb.Components.FilterActions do
   @doc """
   Refresh. `disabled` while the filters do not validate (the title says
   so); the arrows spin while `loading` and while the click is in flight.
+  Carries `data-run-shortcut`, so Cmd/Ctrl+Enter clicks it.
   """
   attr :disabled, :boolean, default: false
   attr :loading, :boolean, default: false
@@ -112,8 +113,9 @@ defmodule AlterneraProxyWeb.Components.FilterActions do
         ),
         @class
       ]}
-      title={if(@disabled, do: "Fix validation errors first", else: "Refresh")}
+      title={if(@disabled, do: "Fix validation errors first", else: "Refresh (⌘/Ctrl+Enter)")}
       aria-label="Refresh"
+      data-run-shortcut
       {@rest}
     >
       <.icon

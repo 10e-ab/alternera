@@ -78,10 +78,11 @@
     <:action>
       <button
         type="button"
+        data-run-shortcut
         phx-click="refresh_list"
         phx-target={@myself}
         class="alternera-btn alternera-btn-primary min-w-[90px] whitespace-nowrap phx-click-loading:opacity-75"
-        title="Refresh"
+        title="Refresh (⌘/Ctrl+Enter)"
       >
         <.icon
           name="hero-arrow-path"

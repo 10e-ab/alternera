@@ -563,8 +563,7 @@ simple search uses.
 
 **Cmd+Enter** (**Ctrl+Enter** on Windows and Linux) runs the search in
 both modes, with the filter panel open or collapsed and with a filter
-field focused. It does nothing while a dialog is open or a field outside
-the panel, such as the assistant's, has focus.
+field focused.
 
 ### Finding one load test's traffic
 

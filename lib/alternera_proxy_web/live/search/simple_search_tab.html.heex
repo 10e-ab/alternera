@@ -1,4 +1,4 @@
-<div data-palette-section="Filters" data-search-panel>
+<div data-palette-section="Filters">
   <%!-- Filter Panel --%>
   <div class={[
     "alternera-card mb-6 transition-all",
@@ -102,7 +102,7 @@
           />
           <button
             type="button"
-            data-search-run
+            data-run-shortcut
             phx-click="search"
             phx-target={@myself}
             disabled={map_size(@filter_errors) > 0}
@@ -249,7 +249,7 @@
                 </button>
                 <button
                   type="submit"
-                  data-search-run
+                  data-run-shortcut
                   aria-label="Run Search"
                   disabled={map_size(@filter_errors) > 0}
                   title={

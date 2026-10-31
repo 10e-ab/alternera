@@ -1,9 +1,4 @@
-<div
-  id="advanced-search-tab"
-  phx-hook="AdvancedSearchTab"
-  data-palette-section="Filters"
-  data-search-panel
->
+<div id="advanced-search-tab" phx-hook="AdvancedSearchTab" data-palette-section="Filters">
   <%!-- Advanced Search Component --%>
   <div class={[
     "alternera-card mb-6 transition-all",
@@ -111,7 +106,7 @@
           />
           <button
             type="button"
-            data-search-run
+            data-run-shortcut
             phx-click="advanced_search"
             phx-target={@myself}
             disabled={map_size(@filter_errors) > 0}
@@ -306,7 +301,7 @@
                     </button>
                     <button
                       type="button"
-                      data-search-run
+                      data-run-shortcut
                       phx-click="advanced_search"
                       aria-label="Run Search"
                       title="Search (⌘/Ctrl+Enter)"
