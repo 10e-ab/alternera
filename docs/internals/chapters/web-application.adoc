@@ -1589,9 +1589,10 @@ Every pane draws its selected tab, two of a kind too (two pipeline
 editors, two test editors, two traces), so an item's body scopes its DOM
 ids by pane. `WorkbenchLive` gives each item component its pane
 (`pane`), and the item puts the pane's prefix before every id it draws
-(`Workbench.dom_prefix/1`): nothing in the first pane, which keeps the
-ids the Pipelines and Tests pages, the monitor and Search give the same
-editors and viewers, and `p1-`, `p2-`, `p3-` in the others. The prefix
+(`Workbench.dom_prefix/1`): `p0-`, `p1-`, `p2-`, `p3-`. The first pane
+has one too, because the page under the Workbench draws the same editors
+and viewers without a prefix, and a flow page holds a pipeline editor
+under a pipeline tab. The prefix
 travels down as a `dom_prefix` attribute: `PipelinesLive.Editor` and
 `TestsLive.Editor` take it as an assign (default `""`) and hand it to
 every function component that draws ids (`Editor.Heading`,

@@ -99,10 +99,10 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineTestEditorTest do
 
   defp click(view, selector), do: view |> element(selector) |> render_click()
 
-  defp select_tab(view, tab, prefix \\ ""),
+  defp select_tab(view, tab, prefix \\ "p0-"),
     do: click(view, "##{prefix}pte-tabs [data-tab-item][phx-value-tab='#{tab}']")
 
-  defp outcome(view, prefix \\ "") do
+  defp outcome(view, prefix \\ "p0-") do
     render_async(view, 10_000)
 
     view
@@ -114,7 +114,8 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineTestEditorTest do
   end
 
   defp counts_text(view),
-    do: view |> element("#pte-counts") |> render() |> LazyHTML.from_fragment() |> LazyHTML.text()
+    do:
+      view |> element("#p0-pte-counts") |> render() |> LazyHTML.from_fragment() |> LazyHTML.text()
 
   defp tests_of(ctx) do
     {:ok, tests} =
@@ -142,33 +143,33 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineTestEditorTest do
 
     assert [new_key] = tab_keys(view)
     assert "pipeline-test:new:" <> _uuid = new_key
-    assert has_element?(view, "#pte-owner", ctx.pipeline.name)
-    assert has_element?(view, "#pte-save-note")
+    assert has_element?(view, "#p0-pte-owner", ctx.pipeline.name)
+    assert has_element?(view, "#p0-pte-save-note")
 
     # Asked again for the same pipeline: the tab already open.
     open(view, "pipeline-test:new?pipeline=#{ctx.pipeline.id}")
     assert tab_keys(view) == [new_key]
 
-    click(view, "#pte-save")
-    assert has_element?(view, "#pte-error", "take its result as expectations")
+    click(view, "#p0-pte-save")
+    assert has_element?(view, "#p0-pte-error", "take its result as expectations")
     assert tests_of(ctx) == []
 
-    view |> form("#pte-heading-form", %{"name" => "Parts by hand"}) |> render_change()
-    assert has_element?(view, "#pte-dirty")
+    view |> form("#p0-pte-heading-form", %{"name" => "Parts by hand"}) |> render_change()
+    assert has_element?(view, "#p0-pte-dirty")
 
-    click(view, "#pte-run")
+    click(view, "#p0-pte-run")
     assert outcome(view) == "passed"
-    assert has_element?(view, "#pte-against", "saved pipeline")
+    assert has_element?(view, "#p0-pte-against", "saved pipeline")
 
-    click(view, "#pte-take")
-    refute has_element?(view, "#pte-save-note")
-    assert has_element?(view, "#pte-tabs", "Expectations")
+    click(view, "#p0-pte-take")
+    refute has_element?(view, "#p0-pte-save-note")
+    assert has_element?(view, "#p0-pte-tabs", "Expectations")
 
-    click(view, "#pte-save")
+    click(view, "#p0-pte-save")
 
     assert [%PipelineTest{name: "Parts by hand"} = saved] = tests_of(ctx)
     assert tab_keys(view) == ["pipeline-test:#{saved.id}"]
-    refute has_element?(view, "#pte-dirty")
+    refute has_element?(view, "#p0-pte-dirty")
 
     saved = Ash.load!(saved, :stubs, authorize?: false, tenant: ctx.tenant.id)
     assert [%{kind: :upstream, status_code: 200}] = saved.stubs
@@ -182,31 +183,31 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineTestEditorTest do
     key = "pipeline-test:#{test.id}"
     open(view, key)
 
-    assert has_element?(view, "#pte-name[value='#{test.name}']")
-    refute has_element?(view, "#pte-save-note")
+    assert has_element?(view, "#p0-pte-name[value='#{test.name}']")
+    refute has_element?(view, "#p0-pte-save-note")
 
-    view |> form("#pte-heading-form", %{"name" => "Parts, edited"}) |> render_change()
+    view |> form("#p0-pte-heading-form", %{"name" => "Parts, edited"}) |> render_change()
 
     select_tab(view, "answers")
 
     view
-    |> form("#pte-answers-form", %{"stubs" => %{upstream.id => %{"status_code" => "201"}}})
+    |> form("#p0-pte-answers-form", %{"stubs" => %{upstream.id => %{"status_code" => "201"}}})
     |> render_change()
 
-    assert has_element?(view, "#pte-stub-#{upstream.id}-status[value='201']")
+    assert has_element?(view, "#p0-pte-stub-#{upstream.id}-status[value='201']")
 
-    click(view, "#pte-run")
+    click(view, "#p0-pte-run")
     assert outcome(view) == "failed"
-    assert has_element?(view, "#pte-result-failures", "status code")
+    assert has_element?(view, "#p0-pte-result-failures", "status code")
     [_, held, total] = Regex.run(~r/(\d+) of (\d+) assertions held/, counts_text(view))
     assert String.to_integer(held) < String.to_integer(total)
 
-    click(view, "#pte-take")
-    click(view, "#pte-run")
+    click(view, "#p0-pte-take")
+    click(view, "#p0-pte-run")
     assert outcome(view) == "passed"
     assert [_, same, same] = Regex.run(~r/(\d+) of (\d+) assertions held/, counts_text(view))
 
-    click(view, "#pte-save")
+    click(view, "#p0-pte-save")
     assert_push_event(view, "notification", %{type: "success"})
     assert tab_keys(view) == [key]
 
@@ -220,10 +221,10 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineTestEditorTest do
     click(view, "#workbench-close")
     assert tab_keys(view) == []
     open(view, key)
-    assert has_element?(view, "#pte-name[value='Parts, edited']")
+    assert has_element?(view, "#p0-pte-name[value='Parts, edited']")
     select_tab(view, "answers")
     [upstream] = Enum.filter(stored.stubs, &(&1.kind == :upstream))
-    assert has_element?(view, "#pte-stub-#{upstream.id}-status[value='201']")
+    assert has_element?(view, "#p0-pte-stub-#{upstream.id}-status[value='201']")
   end
 
   test "unsaved changes ask before the tab closes", ctx do
@@ -231,13 +232,13 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineTestEditorTest do
     view = ctx.conn |> log_in_user(ctx.admin) |> mount_workbench()
     open(view, "pipeline-test:#{test.id}")
 
-    view |> form("#pte-heading-form", %{"name" => "Changed"}) |> render_change()
+    view |> form("#p0-pte-heading-form", %{"name" => "Changed"}) |> render_change()
     click(view, "#workbench-close")
     assert has_element?(view, "#wb-pipeline-test-editor-close-warning")
 
     click(view, "#wb-pipeline-test-editor-close-stay")
     refute has_element?(view, "#wb-pipeline-test-editor-close-warning")
-    assert has_element?(view, "#pte-name[value='Changed']")
+    assert has_element?(view, "#p0-pte-name[value='Changed']")
 
     click(view, "#workbench-close")
     click(view, "#wb-pipeline-test-editor-close-discard")
@@ -254,14 +255,14 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineTestEditorTest do
     |> Ash.Changeset.for_update(:update, %{after: []})
     |> Ash.update!(authorize?: false, tenant: ctx.tenant.id)
 
-    click(view, "#pte-run")
+    click(view, "#p0-pte-run")
     assert outcome(view) == "failed"
 
-    view |> element("#pte-result-failures button", "Ignore this header") |> render_click()
+    view |> element("#p0-pte-result-failures button", "Ignore this header") |> render_click()
     select_tab(view, "ignore")
-    assert has_element?(view, "#pte-ignored-headers input[value='x-part']")
+    assert has_element?(view, "#p0-pte-ignored-headers input[value='x-part']")
 
-    click(view, "#pte-run")
+    click(view, "#p0-pte-run")
     assert outcome(view) == "passed"
   end
 
@@ -271,12 +272,12 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineTestEditorTest do
     view = ctx.conn |> log_in_user(viewer) |> mount_workbench()
     open(view, "pipeline-test:#{test.id}")
 
-    assert has_element?(view, "#pte-read-only")
-    assert has_element?(view, "#pte-name[disabled]")
-    assert has_element?(view, "#pte-request-fields[disabled]")
-    refute has_element?(view, "#pte-save")
-    refute has_element?(view, "#pte-run")
-    refute has_element?(view, "#pte-label-new")
+    assert has_element?(view, "#p0-pte-read-only")
+    assert has_element?(view, "#p0-pte-name[disabled]")
+    assert has_element?(view, "#p0-pte-request-fields[disabled]")
+    refute has_element?(view, "#p0-pte-save")
+    refute has_element?(view, "#p0-pte-run")
+    refute has_element?(view, "#p0-pte-label-new")
 
     # A new test does not open for them.
     open(view, "pipeline-test:new?pipeline=#{ctx.pipeline.id}")
@@ -288,8 +289,8 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineTestEditorTest do
     defp open_panel(conn, pipeline) do
       view = mount_workbench(conn)
       open(view, "pipeline:#{pipeline.id}")
-      view |> element("#pipeline-tests-toggle") |> render_click()
-      assert has_element?(view, "#pipeline-tests")
+      view |> element("#p0-pipeline-tests-toggle") |> render_click()
+      assert has_element?(view, "#p0-pipeline-tests")
       view
     end
 
@@ -304,7 +305,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineTestEditorTest do
 
       assert has_element?(
                view,
-               "#pipeline-tests-new[data-workbench-open='pipeline-test:new?pipeline=#{ctx.pipeline.id}']"
+               "#p0-pipeline-tests-new[data-workbench-open='pipeline-test:new?pipeline=#{ctx.pipeline.id}']"
              )
     end
 
@@ -315,8 +316,8 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineTestEditorTest do
       click(view, "#workbench-split-right")
       assert has_element?(view, "#workbench-pane-1 #p1-pte-heading")
       # The split draws the pipeline editor again, its panel closed.
-      click(view, "#workbench-pane-0 #pipeline-tests-toggle")
-      assert has_element?(view, "#workbench-pane-0 #pipeline-tests-empty")
+      click(view, "#workbench-pane-0 #p0-pipeline-tests-toggle")
+      assert has_element?(view, "#workbench-pane-0 #p0-pipeline-tests-empty")
 
       view |> form("#p1-pte-heading-form", %{"name" => "Written by hand"}) |> render_change()
       click(view, "#p1-pte-run")
@@ -335,7 +336,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineTestEditorTest do
 
       assert has_element?(view, "#pipeline-test-#{test.id}")
       refute has_element?(view, "#pipeline-test-#{test.id}-edit")
-      refute has_element?(view, "#pipeline-tests-new")
+      refute has_element?(view, "#p0-pipeline-tests-new")
     end
 
     test "offers neither with the Workbench off", ctx do
@@ -361,14 +362,16 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineTestEditorTest do
     open(view, "pipeline-test:#{two.id}")
     click(view, "#workbench-split-right")
 
-    assert has_element?(view, "#workbench-pane-0 #pte-heading")
+    assert has_element?(view, "#workbench-pane-0 #p0-pte-heading")
     assert has_element?(view, "#workbench-pane-1 #p1-pte-heading")
     assert_unique_ids(view)
 
-    for {tab, prefix} <- [{"answers", ""}, {"answers", "p1-"}], do: select_tab(view, tab, prefix)
+    for {tab, prefix} <- [{"answers", "p0-"}, {"answers", "p1-"}],
+        do: select_tab(view, tab, prefix)
+
     assert_unique_ids(view)
 
-    for {tab, prefix} <- [{"expectations", ""}, {"expectations", "p1-"}],
+    for {tab, prefix} <- [{"expectations", "p0-"}, {"expectations", "p1-"}],
         do: select_tab(view, tab, prefix)
 
     assert has_element?(view, "#p1-pte-assertion-group-")
@@ -376,7 +379,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineTestEditorTest do
 
     click(view, "#p1-pte-run")
     assert outcome(view, "p1-") == "passed"
-    refute has_element?(view, "#pte-outcome")
+    refute has_element?(view, "#p0-pte-outcome")
     assert_unique_ids(view)
   end
 end

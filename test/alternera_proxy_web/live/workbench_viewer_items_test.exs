@@ -153,7 +153,7 @@ defmodule AlterneraProxyWeb.WorkbenchViewerItemsTest do
       item = "#" <> Workbench.item_dom_id(key)
       assert has_element?(view, item, "Assertions failed")
       assert has_element?(view, item, "Response body JSON does not match expected JSON")
-      assert has_element?(view, "#wb-execution-assertion-assert-1-update")
+      assert has_element?(view, "#p0-wb-execution-assertion-assert-1-update")
       assert has_element?(view, "#workbench-test-execution-edit-test")
     end
 
@@ -186,11 +186,11 @@ defmodule AlterneraProxyWeb.WorkbenchViewerItemsTest do
       view = mount_workbench(conn)
       open(view, "test-execution:#{execution.id}")
 
-      html = view |> element("#wb-execution-assertion-assert-1-update") |> render_click()
+      html = view |> element("#p0-wb-execution-assertion-assert-1-update") |> render_click()
 
       assert stored_assertion(spy, ctx.tenant)["value"] == "new-value"
       assert html =~ "passes now"
-      refute has_element?(view, "#wb-execution-assertion-assert-1-update")
+      refute has_element?(view, "#p0-wb-execution-assertion-assert-1-update")
     end
 
     test "the accepted assertion stays accepted across a tab switch", %{conn: conn} = ctx do
@@ -200,12 +200,12 @@ defmodule AlterneraProxyWeb.WorkbenchViewerItemsTest do
 
       view = mount_workbench(conn)
       open(view, "test-execution:#{execution.id}")
-      view |> element("#wb-execution-assertion-assert-1-update") |> render_click()
+      view |> element("#p0-wb-execution-assertion-assert-1-update") |> render_click()
       open(view, "test-execution:#{other.id}")
       view |> element("#workbench-tab-0-select") |> render_click()
 
       assert render(view) =~ "passes now"
-      refute has_element?(view, "#wb-execution-assertion-assert-1-update")
+      refute has_element?(view, "#p0-wb-execution-assertion-assert-1-update")
     end
 
     test "Enable JSON normalization changes only the comparison", %{conn: conn} = ctx do
@@ -216,7 +216,7 @@ defmodule AlterneraProxyWeb.WorkbenchViewerItemsTest do
       open(view, "test-execution:#{execution.id}")
       assert render(view) =~ "still fails"
 
-      html = view |> element("#wb-execution-assertion-assert-1-normalize") |> render_click()
+      html = view |> element("#p0-wb-execution-assertion-assert-1-normalize") |> render_click()
 
       assert html =~ "passes now"
       assertion = stored_assertion(spy, ctx.tenant)
@@ -234,7 +234,7 @@ defmodule AlterneraProxyWeb.WorkbenchViewerItemsTest do
       view |> element("#workbench-test-execution-edit-test") |> render_click()
 
       assert tab_keys(view) == ["test-execution:#{execution.id}", "test:#{spy.id}"]
-      assert has_element?(view, "#workbench-item-test-#{spy.id} #test-editor-form")
+      assert has_element?(view, "#workbench-item-test-#{spy.id} #p0-test-editor-form")
       refute has_element?(view, "#workbench-pill")
 
       assert has_element?(
@@ -285,7 +285,7 @@ defmodule AlterneraProxyWeb.WorkbenchViewerItemsTest do
       })
 
       assert tab_keys(view) == [key]
-      assert has_element?(view, "#wb-execution-assertion-assert-1-update")
+      assert has_element?(view, "#p0-wb-execution-assertion-assert-1-update")
     end
   end
 
@@ -343,9 +343,9 @@ defmodule AlterneraProxyWeb.WorkbenchViewerItemsTest do
              )
 
       item = "#" <> Workbench.item_dom_id(key)
-      assert has_element?(view, "#{item} #wb-pipeline-executions-modal-content")
-      assert has_element?(view, "#wb-pipeline-execution-card-#{ctx.execution.id}")
-      refute has_element?(view, "#pipeline-executions-modal-content")
+      assert has_element?(view, "#{item} #p0-wb-pipeline-executions-modal-content")
+      assert has_element?(view, "#p0-wb-pipeline-execution-card-#{ctx.execution.id}")
+      refute has_element?(view, "#p0-pipeline-executions-modal-content")
     end
 
     test "one of another tenant, or one no pipeline ran on, opens nothing and is logged",
@@ -376,7 +376,7 @@ defmodule AlterneraProxyWeb.WorkbenchViewerItemsTest do
 
       [href] =
         view
-        |> element("#wb-pipeline-execution-card-#{ctx.execution.id}-pipeline")
+        |> element("#p0-wb-pipeline-execution-card-#{ctx.execution.id}-pipeline")
         |> render()
         |> LazyHTML.from_fragment()
         |> LazyHTML.attribute("href")
@@ -391,7 +391,7 @@ defmodule AlterneraProxyWeb.WorkbenchViewerItemsTest do
 
       assert has_element?(
                view,
-               "#wb-pipeline-execution-card-#{ctx.execution.id}-pipeline" <>
+               "#p0-wb-pipeline-execution-card-#{ctx.execution.id}-pipeline" <>
                  "[data-workbench-open='pipeline-flow:#{ctx.pipeline.id}?exchange=#{ctx.exchange.id}&pipeline_tab=executions']"
              )
     end
@@ -410,9 +410,9 @@ defmodule AlterneraProxyWeb.WorkbenchViewerItemsTest do
 
       view = mount_workbench(conn)
       open(view, "trace:#{ctx.exchange.id}")
-      view |> element("#trace-modal-toggle-#{child.id}") |> render_click()
+      view |> element("#p0-trace-modal-toggle-#{child.id}") |> render_click()
 
-      show = "#trace-modal-show-pipeline-executions-#{child.id}"
+      show = "#p0-trace-modal-show-pipeline-executions-#{child.id}"
       assert has_element?(view, show <> "[data-workbench-open='pipeline-executions:#{child.id}']")
 
       # The click the hook would catch, as the server gets it without one.

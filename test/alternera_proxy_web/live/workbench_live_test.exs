@@ -122,7 +122,7 @@ defmodule AlterneraProxyWeb.WorkbenchLiveTest do
       assert has_element?(view, "#workbench-tab-0-select", "Trace ·")
 
       for exchange <- [ctx.root, ctx.child, ctx.grandchild] do
-        assert has_element?(view, "#trace-modal-member-#{exchange.id}")
+        assert has_element?(view, "#p0-trace-modal-member-#{exchange.id}")
       end
 
       assert_push_event(view, "workbench:persist", %{
@@ -517,14 +517,14 @@ defmodule AlterneraProxyWeb.WorkbenchLiveTest do
       view = mount_workbench(conn)
       open(view, ctx.root)
 
-      view |> element("#trace-modal-toggle-#{ctx.child.id}") |> render_click()
-      assert has_element?(view, "#trace-modal-detail-#{ctx.child.id}")
+      view |> element("#p0-trace-modal-toggle-#{ctx.child.id}") |> render_click()
+      assert has_element?(view, "#p0-trace-modal-detail-#{ctx.child.id}")
 
       open(view, ctx.grandchild)
-      refute has_element?(view, "#trace-modal-detail-#{ctx.child.id}")
+      refute has_element?(view, "#p0-trace-modal-detail-#{ctx.child.id}")
 
       select_tab(view, 0)
-      assert has_element?(view, "#trace-modal-detail-#{ctx.child.id}")
+      assert has_element?(view, "#p0-trace-modal-detail-#{ctx.child.id}")
     end
 
     test "a member's Open opens the member as an exchange tab after the trace",
@@ -532,7 +532,7 @@ defmodule AlterneraProxyWeb.WorkbenchLiveTest do
       view = mount_workbench(conn)
       open(view, ctx.root)
 
-      view |> element("#trace-modal-open-#{ctx.child.id}") |> render_click()
+      view |> element("#p0-trace-modal-open-#{ctx.child.id}") |> render_click()
 
       assert tab_keys(view) == [key(ctx.root), "exchange:#{ctx.child.id}"]
       refute_push_event(view, "workbench:navigate", %{})

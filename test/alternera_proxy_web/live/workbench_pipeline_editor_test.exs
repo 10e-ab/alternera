@@ -116,7 +116,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorTest do
   # With the `_target` a browser sends (`EditingPostedFields.take/3`).
   defp type_name(view, name) do
     view
-    |> form("#pipeline-editor-form", %{"pipeline" => %{"name" => name}})
+    |> form("#p0-pipeline-editor-form", %{"pipeline" => %{"name" => name}})
     |> render_change(%{"_target" => ["pipeline", "name"]})
   end
 
@@ -165,7 +165,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorTest do
 
       assert tab_keys(view) == [key(ctx.one)]
       assert tab_title(view, key(ctx.one)) == "Edit · " <> ctx.one.name
-      assert has_element?(view, "#workbench-item-pipeline-#{ctx.one.id} #pipeline-editor-form")
+      assert has_element?(view, "#workbench-item-pipeline-#{ctx.one.id} #p0-pipeline-editor-form")
       assert has_element?(view, "#wb-pipeline-editor-save")
       assert has_element?(view, "#workbench-close")
     end
@@ -187,7 +187,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorTest do
       open(view, key(ctx.one))
 
       assert tab_title(view, key(ctx.one)) == "View · " <> ctx.one.name
-      assert has_element?(view, "#pipeline-editor-form")
+      assert has_element?(view, "#p0-pipeline-editor-form")
       refute has_element?(view, "#wb-pipeline-editor-save")
     end
 
@@ -198,7 +198,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorTest do
       assert [key] = tab_keys(view)
       assert key =~ ~r/^pipeline:new:[0-9a-f-]{36}$/
       assert tab_title(view, key) == "New pipeline"
-      assert has_element?(view, "#pipeline-editor-form")
+      assert has_element?(view, "#p0-pipeline-editor-form")
 
       # The same seed again is the same tab; another seed is another.
       open(view, "pipeline:new")
@@ -211,8 +211,8 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorTest do
       open(view, "pipeline:new?from_exchange=#{seed.id}")
 
       assert [_key] = tab_keys(view)
-      assert has_element?(view, "#pipeline_host_pattern[value='wbpipe.example.test']")
-      refute has_element?(view, "#wb-pipeline-editor-notice")
+      assert has_element?(view, "#p0-pipeline_host_pattern[value='wbpipe.example.test']")
+      refute has_element?(view, "#p0-wb-pipeline-editor-notice")
 
       # Another seed is another tab.
       open(view, "pipeline:new")
@@ -225,7 +225,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorTest do
       capture_log(fn -> open(view, "pipeline:new?from_exchange=#{Ecto.UUID.generate()}") end)
 
       assert [_key] = tab_keys(view)
-      assert has_element?(view, "#wb-pipeline-editor-notice", "Request not found.")
+      assert has_element?(view, "#p0-wb-pipeline-editor-notice", "Request not found.")
     end
 
     test "a member who may not write pipelines gets no new pipeline", %{conn: conn} = ctx do
@@ -260,7 +260,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorTest do
       open(view, key(ctx.one) <> "?exchange=#{first.id}")
       assert tab_keys(view) == [key(ctx.one)]
       settle(view, ctx.tenant, key(ctx.one))
-      assert has_element?(view, "#pipeline-opened-exchange", String.slice(first.id, -8, 8))
+      assert has_element?(view, "#p0-pipeline-opened-exchange", String.slice(first.id, -8, 8))
 
       type_name(view, "Draft across exchanges")
       settle(view, ctx.tenant, key(ctx.one))
@@ -272,8 +272,8 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorTest do
       assert tab_keys(view) == [key(ctx.one), key(ctx.two)]
       assert selected_key(view) == key(ctx.one)
       settle(view, ctx.tenant, key(ctx.one))
-      assert has_element?(view, "#pipeline-opened-exchange", String.slice(second.id, -8, 8))
-      assert has_element?(view, "#pipeline_name[value='Draft across exchanges']")
+      assert has_element?(view, "#p0-pipeline-opened-exchange", String.slice(second.id, -8, 8))
+      assert has_element?(view, "#p0-pipeline_name[value='Draft across exchanges']")
       assert draft(ctx.tenant, key(ctx.one)).dirty
     end
 
@@ -290,8 +290,8 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorTest do
       settle(view, ctx.tenant, key(ctx.one))
 
       assert tab_keys(view) == [key(ctx.one)]
-      assert has_element?(view, "#pipeline-opened-exchange", String.slice(second.id, -8, 8))
-      assert has_element?(view, "#pipeline_name[value='Kept in place']")
+      assert has_element?(view, "#p0-pipeline-opened-exchange", String.slice(second.id, -8, 8))
+      assert has_element?(view, "#p0-pipeline_name[value='Kept in place']")
     end
   end
 
@@ -379,10 +379,10 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorTest do
 
       assert has_element?(
                view,
-               "#wb-pipeline-editor-close-save[type='submit'][form='pipeline-editor-form'][name='close'][value='true']"
+               "#wb-pipeline-editor-close-save[type='submit'][form='p0-pipeline-editor-form'][name='close'][value='true']"
              )
 
-      view |> form("#pipeline-editor-form") |> render_submit(%{"close" => "true"})
+      view |> form("#p0-pipeline-editor-form") |> render_submit(%{"close" => "true"})
 
       assert_push_event(view, "notification", %{message: "Pipeline updated successfully"})
       assert stored(ctx, ctx.one).name == "Saved on the way out"
@@ -444,13 +444,13 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorTest do
       type_name(view, new_name)
       settle(view, ctx.tenant, key(ctx.one))
 
-      view |> form("#pipeline-editor-form") |> render_submit()
+      view |> form("#p0-pipeline-editor-form") |> render_submit()
 
       assert_push_event(view, "notification", %{message: "Pipeline updated successfully"})
       assert stored(ctx, ctx.one).name == new_name
       assert tab_keys(view) == [key(ctx.one)]
       assert tab_title(view, key(ctx.one)) == "Edit · " <> new_name
-      assert has_element?(view, "#pipeline-editor-form")
+      assert has_element?(view, "#p0-pipeline-editor-form")
     end
 
     test "a new pipeline saved and kept open becomes pipeline:<id> in place",
@@ -469,7 +469,9 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorTest do
       settle(view, ctx.tenant, new_key)
 
       view
-      |> form("#pipeline-editor-form", %{"pipeline" => %{"host_pattern" => "brand.example.com"}})
+      |> form("#p0-pipeline-editor-form", %{
+        "pipeline" => %{"host_pattern" => "brand.example.com"}
+      })
       |> render_submit()
 
       assert_push_event(view, "notification", %{message: "Pipeline created successfully"})
@@ -481,7 +483,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorTest do
       assert Ash.get!(Pipeline, id, authorize?: false, tenant: ctx.tenant.id).name == name
 
       settle(view, ctx.tenant, saved_key)
-      assert has_element?(view, "#workbench-item-pipeline-#{id} #pipeline-editor-form")
+      assert has_element?(view, "#workbench-item-pipeline-#{id} #p0-pipeline-editor-form")
       assert [_] = clients(ctx.tenant, saved_key)
     end
   end
@@ -512,7 +514,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorTest do
       settle(view, ctx.tenant, one)
       assert [_] = clients(ctx.tenant, one)
       assert clients(ctx.tenant, two) == []
-      assert has_element?(view, "#pipeline_name[value='Draft across a switch']")
+      assert has_element?(view, "#p0-pipeline_name[value='Draft across a switch']")
     end
 
     test "a new pipeline's draft stays across a switch", %{conn: conn} = ctx do
@@ -529,7 +531,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorTest do
       select_tab(view, key)
       settle(view, ctx.tenant, key)
       assert [_] = clients(ctx.tenant, key)
-      assert has_element?(view, "#pipeline_name[value='New, kept']")
+      assert has_element?(view, "#p0-pipeline_name[value='New, kept']")
     end
 
     test "is left when the tab closes and when the Workbench minimises", %{conn: conn} = ctx do
@@ -572,7 +574,7 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorTest do
       open(view, key(ctx.two))
       select_tab(view, key(caller))
 
-      link = "#pipeline-step-before-0-pipeline-edit"
+      link = "#p0-pipeline-step-before-0-pipeline-edit"
       assert has_element?(view, "#{link}[data-workbench-open='#{key(ctx.one)}']")
 
       # The click the hook catches, as it reaches the Workbench.
@@ -636,12 +638,12 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorTest do
       assert tab_keys(view) == [key(ctx.one), new_key]
       assert selected_key(view) == key(ctx.one)
       settle(view, ctx.tenant, key(ctx.one))
-      assert has_element?(view, "#pipeline-opened-exchange", String.slice(previewed.id, -8, 8))
+      assert has_element?(view, "#p0-pipeline-opened-exchange", String.slice(previewed.id, -8, 8))
 
       select_tab(view, new_key)
       settle(view, ctx.tenant, new_key)
       assert tab_title(view, new_key) == "New pipeline"
-      assert has_element?(view, "#pipeline_name[value='Survives a reload']")
+      assert has_element?(view, "#p0-pipeline_name[value='Survives a reload']")
     end
   end
 end

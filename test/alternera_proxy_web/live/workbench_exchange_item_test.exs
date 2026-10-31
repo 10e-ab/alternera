@@ -136,7 +136,7 @@ defmodule AlterneraProxyWeb.WorkbenchExchangeItemTest do
       refute render(view) =~ "tok-1"
 
       item = "#" <> Workbench.item_dom_id(key(ctx.exchange))
-      assert has_element?(view, "#{item} #wb-exchange-copy-exchange-id-#{ctx.exchange.id}")
+      assert has_element?(view, "#{item} #p0-wb-exchange-copy-exchange-id-#{ctx.exchange.id}")
       # A lone viewer is centred.
       refute has_element?(view, "#workbench-modal-row[data-modal-pinned]")
     end
@@ -179,7 +179,7 @@ defmodule AlterneraProxyWeb.WorkbenchExchangeItemTest do
     test "has no table actions and no Replay in its row menu", %{conn: conn} = ctx do
       view = mount_workbench(conn)
       open(view, key(ctx.exchange))
-      menu = "#actions_dropdown_wb-exchange-detail_#{ctx.exchange.id}"
+      menu = "#actions_dropdown_p0-wb-exchange-detail_#{ctx.exchange.id}"
 
       assert has_element?(view, "#{menu} button[phx-click='create_mock']")
       refute has_element?(view, "#{menu} button[phx-click='replay_exchange']")
@@ -287,7 +287,7 @@ defmodule AlterneraProxyWeb.WorkbenchExchangeItemTest do
 
       view = mount_workbench(conn)
       open(view, "trace:#{ctx.exchange.id}")
-      view |> element("#trace-modal-open-#{child.id}") |> render_click()
+      view |> element("#p0-trace-modal-open-#{child.id}") |> render_click()
 
       assert tab_keys(view) == ["trace:#{ctx.exchange.id}", key(child)]
       refute_push_event(view, "workbench:navigate", %{})
@@ -299,7 +299,7 @@ defmodule AlterneraProxyWeb.WorkbenchExchangeItemTest do
 
       view = mount_workbench(conn)
       open(view, "pipeline-executions:#{ctx.exchange.id}")
-      show = "#wb-pipeline-executions-exchange-show"
+      show = "#p0-wb-pipeline-executions-exchange-show"
 
       assert attribute(view, show, "data-workbench-open") == key(ctx.exchange)
       href = attribute(view, show, "href")
@@ -313,7 +313,7 @@ defmodule AlterneraProxyWeb.WorkbenchExchangeItemTest do
       view = mount_workbench(conn)
       open(view, "test:#{test_record.id}")
 
-      assert attribute(view, "#test-linked-exchange-show", "data-workbench-open") ==
+      assert attribute(view, "#p0-test-linked-exchange-show", "data-workbench-open") ==
                key(ctx.exchange)
     end
 
@@ -323,12 +323,12 @@ defmodule AlterneraProxyWeb.WorkbenchExchangeItemTest do
       view = mount_workbench(conn)
       open(view, "pipeline:#{pipeline.id}")
 
-      assert attribute(view, "#pipeline-linked-exchange-show", "data-workbench-open") ==
+      assert attribute(view, "#p0-pipeline-linked-exchange-show", "data-workbench-open") ==
                key(ctx.exchange)
 
-      await(fn -> has_element?(view, "#pipeline-preview-view-exchange") end)
+      await(fn -> has_element?(view, "#p0-pipeline-preview-view-exchange") end)
 
-      assert attribute(view, "#pipeline-preview-view-exchange", "data-workbench-open") ==
+      assert attribute(view, "#p0-pipeline-preview-view-exchange", "data-workbench-open") ==
                key(ctx.exchange)
     end
   end
@@ -360,7 +360,7 @@ defmodule AlterneraProxyWeb.WorkbenchExchangeItemTest do
       {:ok, view, _html} = live(conn, "/tests/#{test_record.id}/edit")
 
       await(fn -> has_element?(view, "#copy-exchange-id-#{ctx.exchange.id}") end)
-      refute has_element?(view, "#test-linked-exchange-show")
+      refute has_element?(view, "#p0-test-linked-exchange-show")
     end
   end
 

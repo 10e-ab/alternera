@@ -251,7 +251,7 @@ defmodule AlterneraProxyWeb.WorkbenchViewerOpenersTest do
         item = "pipeline-executions:#{ctx.exchange.id}"
         assert_push_event(view, "workbench:open", %{item: ^item})
         refute Map.has_key?(params(assert_patch(view)), "pipeline_executions")
-        refute has_element?(view, "#pipeline-executions-modal-content")
+        refute has_element?(view, "#p0-pipeline-executions-modal-content")
       end
     end
   end
@@ -271,7 +271,7 @@ defmodule AlterneraProxyWeb.WorkbenchViewerOpenersTest do
 
       assert has_element?(view, "#trace-modal-detail-#{child.id}")
       assert has_element?(view, "#trace-modal-exchange-applied-pipelines-#{child.id}")
-      refute has_element?(view, "#trace-modal-show-pipeline-executions-#{child.id}")
+      refute has_element?(view, "#p0-trace-modal-show-pipeline-executions-#{child.id}")
     end
   end
 end

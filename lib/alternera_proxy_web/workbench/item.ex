@@ -12,8 +12,8 @@ defmodule AlterneraProxyWeb.Workbench.Item do
 
   The component is also given the pane it is drawn in (`pane`). Every pane
   draws its selected tab, two of a kind too (two pipeline editors side by
-  side), so the component puts its pane's prefix (`Workbench.dom_prefix/1`,
-  nothing in the first pane) before every DOM id it draws and hands it to
+  side), so the component puts its pane's prefix (`Workbench.dom_prefix/1`)
+  before every DOM id it draws and hands it to
   the editor or viewer it draws (their `dom_prefix`).
 
   The component keeps its tab's state current by sending

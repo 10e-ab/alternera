@@ -334,9 +334,9 @@ up to four panes.
   every pane draws its selected tab, two of a kind too (two pipeline
   editors, two test editors, two traces). Each item is given its pane
   (`pane`) and puts the pane's prefix before every DOM id it draws
-  (`Workbench.dom_prefix/1`): nothing in the first pane, so an item there
-  (and every page that hosts the same editors and viewers) keeps today's
-  ids, and `p1-`, `p2-`, `p3-` in the others. The item hands the prefix
+  (`Workbench.dom_prefix/1`): `p0-`, `p1-`, `p2-`, `p3-`. The first pane
+  has one too, because the page under the Workbench hosts the same editors
+  and viewers without a prefix. The item hands the prefix
   down as a `dom_prefix` attribute (the editors, `trace_modal_body/1`,
   the exchange details' and executions' id prefixes), and each component
   passes it to the function components it draws. A footer's ids go

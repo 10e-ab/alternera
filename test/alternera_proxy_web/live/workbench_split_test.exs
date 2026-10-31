@@ -512,7 +512,7 @@ defmodule AlterneraProxyWeb.WorkbenchSplitTest do
     end
 
     test "both are drawn, each in its session, with its own footer", %{view: view} = ctx do
-      assert has_element?(view, "#workbench-pane-0 #test-editor-form")
+      assert has_element?(view, "#workbench-pane-0 #p0-test-editor-form")
       assert has_element?(view, "#workbench-pane-1 #p1-pipeline-editor-form")
       assert has_element?(view, "#workbench-pane-0-actions #wb-test-editor-save")
       assert has_element?(view, "#workbench-pane-1-actions #wb-pipeline-editor-pane-1-save")
@@ -539,7 +539,7 @@ defmodule AlterneraProxyWeb.WorkbenchSplitTest do
 
     test "a dirty test editor marks its own tab only", %{view: view} = ctx do
       view
-      |> form("#test-editor-form", %{"test" => %{"name" => "Unsaved test"}})
+      |> form("#p0-test-editor-form", %{"test" => %{"name" => "Unsaved test"}})
       |> render_change()
 
       settle(view, ctx.tenant, ctx.test_key)
@@ -558,7 +558,7 @@ defmodule AlterneraProxyWeb.WorkbenchSplitTest do
       |> render_change(%{"_target" => ["pipeline", "name"]})
 
       view
-      |> form("#test-editor-form", %{"test" => %{"name" => "Test draft"}})
+      |> form("#p0-test-editor-form", %{"test" => %{"name" => "Test draft"}})
       |> render_change()
 
       settle(view, ctx.tenant, [ctx.test_key, ctx.pipeline_key])
@@ -619,7 +619,7 @@ defmodule AlterneraProxyWeb.WorkbenchSplitTest do
       view |> element("#workbench-split-right") |> render_click()
       settle(view, ctx.tenant, [one, two])
 
-      assert has_element?(view, "#workbench-pane-0 ##{item_id(one)} #test-editor-form")
+      assert has_element?(view, "#workbench-pane-0 ##{item_id(one)} #p0-test-editor-form")
       assert has_element?(view, "#workbench-pane-1 ##{item_id(two)} #p1-test-editor-form")
       assert [_] = clients(ctx.tenant, one)
       assert [_] = clients(ctx.tenant, two)
@@ -674,7 +674,7 @@ defmodule AlterneraProxyWeb.WorkbenchSplitTest do
       view = split_with(conn, traces)
 
       assert has_element?(view, "#workbench-pane-0 ##{item_id(List.first(traces))}")
-      assert has_element?(view, "#workbench-pane-0 #trace-modal-members")
+      assert has_element?(view, "#workbench-pane-0 #p0-trace-modal-members")
       assert has_element?(view, "#workbench-pane-1 ##{item_id(List.last(traces))}")
       assert has_element?(view, "#workbench-pane-1 #p1-trace-modal-members")
     end
