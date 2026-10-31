@@ -125,6 +125,8 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
 
   alias AlterneraProxyWeb.Components.ReplayModal
   alias AlterneraProxyWeb.LiveUserAuth
+  alias AlterneraProxyWeb.PipelinesLive.FlowComponents
+  alias AlterneraProxyWeb.PipelinesLive.ReplayHost
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.Item
   alias AlterneraProxyWeb.Workbench.PipelineEditorItem
@@ -359,6 +361,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
         mask_headers={@replay.mask_headers}
         mask_query_params={@replay.mask_query_params}
         notify_close={true}
+        notify_run={true}
       />
     </div>
     """
@@ -811,16 +814,20 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   # The exchange item's Replay: the Replay dialog, hosted here, rendered
   # with the tab's tenant and masking and then opened on the exchange (the
   # update reaches the component after this render has mounted it).
-  def handle_info({:workbench_replay, %{exchange_id: exchange_id} = replay}, socket) do
-    send_update(ReplayModal,
-      id: "workbench-replay-modal",
-      open_exchange: exchange_id,
-      current_user: socket.assigns.current_user,
-      tenant_id: replay.tenant_id,
-      masking_enabled: replay.masking_enabled,
-      masking_permitted: replay.masking_permitted,
-      mask_headers: replay.mask_headers,
-      mask_query_params: replay.mask_query_params
+  def handle_info({:workbench_replay, %{} = replay}, socket) do
+    send_update(
+      ReplayModal,
+      [
+        id: "workbench-replay-modal",
+        current_user: socket.assigns.current_user,
+        tenant_id: replay.tenant_id,
+        masking_enabled: replay.masking_enabled,
+        masking_permitted: replay.masking_permitted,
+        mask_headers: replay.mask_headers,
+        mask_query_params: replay.mask_query_params,
+        pipeline: Map.get(replay, :pipeline),
+        draft?: Map.get(replay, :draft?, false)
+      ] ++ ReplayHost.opening(replay)
     )
 
     {:noreply, assign(socket, :replay, replay)}
@@ -828,6 +835,15 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
 
   def handle_info({ReplayModal, :closed, _id}, socket),
     do: {:noreply, assign(socket, :replay, nil)}
+
+  # The dialog's Show on the flow: the pipeline's flow tab, on Executions
+  # with the replay's exchange picked (`PipelineFlowItem.reopen/2`).
+  def handle_info({ReplayModal, :show_run, _id, run}, socket) do
+    key = FlowComponents.workbench_key(run.pipeline_id, run.exchange_id, tab: :executions)
+    tenant_id = socket.assigns.replay && socket.assigns.replay.tenant_id
+    send(self(), {:workbench_open, key, tenant_id})
+    {:noreply, socket}
+  end
 
   # The pause after the last draft change or tab change is over: each
   # pipeline tab's preview gets the drafts of the pipelines it calls that

@@ -11,7 +11,8 @@ verified: "0.1.0"
 Every HTTP exchange in the [monitor](recording.md#the-http-tab) and in
 [search](search.md#simple-search) has an **Actions** menu with
 **Replay**. WebSocket upgrades and CONNECT tunnels cannot be replayed
-and do not offer it.
+and do not offer it. A pipeline's own pages offer it too, on the requests
+that pipeline ran on: see [Replaying from a pipeline](#replaying-from-a-pipeline).
 
 Replaying needs the `test_admin` or `tenant_admin` role, the same as
 creating a mock. A replay sends recorded credentials, runs the tenant's
@@ -30,13 +31,75 @@ the request to the upstream. A reference only the recorded text holds is
 sent as that text, as a client's own `{{secret.NAME}}` is; a replay
 direct to the upstream sends every reference as text.
 
+### Replaying from a pipeline
+
+The [flow's Executions](pipelines.md#executions-in-the-flow) offer
+**Replay this request…** in the **Execution** panel and a send icon on the
+selected row; **Send request** in the flow's heading opens the picked
+execution, else the connected exchange, else the last match. In the
+[pipelines list](app:/pipelines) a row's send icon, or **Send a request…**
+in the table's **Actions** menu, lists the connected exchange and the five
+newest executions of the last day, with **New request** and **All
+executions** under them. A private pipeline offers none of these: no request
+reaches it. Nor does an exchange that is no longer stored, except the
+connected one while the pipeline keeps its copy.
+
+The dialog is the same one, with the pipeline named in its title row. A
+warning says what the send does: a method other than GET, HEAD or OPTIONS
+**reaches the real upstream**, the send runs the pipeline's saved revision,
+and an open draft is not live, so Save it first or use Preview.
+
+After a recorded send through the proxy the **Response** column says what
+the pipeline did: **This pipeline ran**, with its revision, its time and
+its steps, and **Show on the flow**, which goes to Executions with the
+replay picked and on the diagram; or that the pipeline did not run on the
+request, since an edited path or host can stop it matching, naming any
+pipeline that ran instead; or that the run was not found yet, with a link
+to the pipeline's Executions.
+
+The new execution carries a **replay** badge, and its panel says **Replay
+of** the time of the exchange it repeats, a link while the list offers that
+exchange.
+
+#### From the stored copy
+
+A pipeline keeps a copy of the exchange it is connected to. Once the exchange
+is gone, the same offers open the dialog from the copy, and the title row says
+**from the stored copy of** the time it was taken. The replay goes as
+HTTP/1.1, by the way the pipeline's host takes requests, and its execution
+still says which exchange it repeats.
+
+The copy holds what was recorded, so values that were redacted are not real:
+
+- A header or query param holding `[REDACTED]` starts unchecked, with a note.
+  Type a value to send it. With **Re-authorize** on, the auth profile supplies
+  `Authorization`. A send that would still carry `[REDACTED]` is refused.
+- A body the copy cut at 64 KB, a body with `[REDACTED]` in it and a body the
+  copy has no text of cannot go as recorded. A warning on the **Body** tab
+  says which, and **Send** is refused until you edit the body or use **Clear
+  body**. A body locked by masking can only be cleared.
+
+#### A new request
+
+**New request** in the list, or **Send request** in the flow's heading when
+nothing is recorded, opens the dialog titled **New Request** with no headers
+and no body. The method is the first one the pipeline's method condition
+allows, else GET. The URL has the pipeline's host and the path of its path
+condition. It is https, except at a reverse site with no certificate, which
+takes only http, and a reverse site's pipeline sends through the site. A
+wildcard host leaves `<host>` in the URL, and a path template its `{id}`:
+**Send** is refused until they are filled in. What the pipeline did shows as
+for a replay; there is no **Replay of**, since nothing is repeated.
+
 ### What you can edit
 
 - The method and the URL.
 - **Send via**: **Through proxy** (the default) or **Direct to
-  upstream**.
+  upstream**. An exchange that came in by a reverse site offers **Through
+  the reverse site** in place of **Through proxy**.
 - **Record this replay** — in proxy mode, whether the replay is stored
-  as a new exchange.
+  as a new exchange. A reverse site's exchange has no such box: the
+  tenant's recording decides.
 - Query parameters, headers and the body, on three tabs. Each parameter
   and header row can be disabled or removed, and **Add query param** and
   **Add header** append a new row. A header's name field suggests common
@@ -102,6 +165,11 @@ mock or spy it names. The recorded headers that make the proxy act —
 `ALTERNERA-PROXY-TEST-CREATE`, `-TEST-UPDATE` and `-TEST-DELETE`, and the
 scenario run id `ALTERNERA-PROXY-SCENARIO-EXECUTION-ID` — start
 unchecked: tick one to send it.
+
+**Through the reverse site** sends a reverse site's exchange back in by
+the reverse listener, as an ordinary client of the site, so the site's
+pipelines run on it as they did on the original. The listener must be on;
+a replay says so when it is not.
 
 **Direct to upstream** sends straight to the origin: no pipelines, mocks,
 spies or recording. The connection is verified with the tenant's

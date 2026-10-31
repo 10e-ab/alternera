@@ -48,6 +48,43 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   `{AlterneraProxyWeb.Components.ReplayModal, :closed, id}` to the
   LiveView's process.
 
+  A reverse site's exchange goes back in by the reverse listener
+  (`ReplayExecutor`'s `:direction`): the proxy option names the site, and
+  there is no Record box, since the tenant's recording decides there.
+
+  A page about one pipeline opens the dialog with `pipeline: %{id:, name:,
+  revision:}`, and `draft?: true` while the viewer has an open draft. The
+  title row names the pipeline and the request column warns what the send
+  will do. After a recorded send through the proxy a second task follows the
+  replay's trace (`Pipelines.ReplayRun.find/5`, off this process), marks the
+  exchange as a replay of the one opened, and `run_panel/1` says what the
+  pipeline did: `:looking`, then `{:ran, _}`, `{:not_run, _}` or `:not_found`.
+  A cancel, a new send, a new open or a close drops that task. An open with
+  no `pipeline` clears it.
+
+  A host that passes `notify_run: true` gets
+  `{AlterneraProxyWeb.Components.ReplayModal, :show_run, id, %{pipeline_id:,
+  exchange_id:}}` from **Show on the flow**, and the dialog closes.
+
+  A pipeline's page opens the dialog with no stored exchange in two ways:
+
+    * `open_copy: %{pipeline_id:, exchange_id:, direction:}`, the pipeline's
+      copy of its connected exchange (`linked_exchange_snapshot`, read through
+      `PipelinesLive.PreviewSetup.linked_copy/4`) once the exchange is gone.
+      Masking works as on an exchange. The copy holds no direction, so the
+      host passes it (`PipelinesLive.ReplayRequest.direction/2`), and no
+      client protocol, so it goes as HTTP/1.1. Its values were recorded
+      redacted: a header or query param holding `DataRedactor.redacted_value/0`
+      starts unchecked with a note, and a send that would carry the token is
+      refused, unless re-authorizing supplies that Authorization. A body the
+      copy cut (`ExchangeSnapshot.max_body_size/0`), redacted or did not keep
+      is said so and refused as it stands; the user edits it, or clears it.
+      The replay mark still names the exchange the copy is of.
+    * `open_request: %{method:, url:, direction:}`, **New request**
+      (`PipelinesLive.ReplayRequest.new/2`): no headers, no body, HTTP/1.1, no
+      source and no mark. A send is refused, logged and shown while the URL
+      is not one a request can go to (`ReplayRequest.unfinished_url?/1`).
+
   Only HTTP exchanges are replayable (HTTP/1.x and HTTP/2, over http or
   https) — WebSocket upgrades and CONNECT tunnels are excluded at the
   actions-dropdown level.
@@ -60,7 +97,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
 
   require Logger
 
-  import AlterneraProxyWeb.AlterneraCoreComponents, only: [alternera_modal: 1]
+  import AlterneraProxyWeb.AlterneraCoreComponents, only: [alternera_badge: 1, alternera_modal: 1]
   import AlterneraProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
 
   alias AlterneraProxy.Accounts.TenantRole
@@ -68,15 +105,25 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.Compression
   alias AlterneraProxy.DataMasker
+  alias AlterneraProxy.DataRedactor
   alias AlterneraProxy.MaskingAccess
+  alias AlterneraProxy.Pipelines.ReplayRun
   alias AlterneraProxy.Proxy.HeaderUtils
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Proxy.ReplayExecutor
   alias AlterneraProxy.Testing.AuthHostMatcher
   alias AlterneraProxy.Testing.AuthProfile
   alias AlterneraProxy.Testing.AuthTokenCache
+  alias AlterneraProxy.Testing.ExchangeSnapshot
   alias AlterneraProxyWeb.Components.MaskedValue
+  alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.JsonFormatter
+  alias AlterneraProxyWeb.PipelinesLive.FlowComponents
+  alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
+  alias AlterneraProxyWeb.PipelinesLive.FlowTimings
+  alias AlterneraProxyWeb.PipelinesLive.LastMatch
+  alias AlterneraProxyWeb.PipelinesLive.PreviewSetup
+  alias AlterneraProxyWeb.PipelinesLive.ReplayRequest
   alias AlterneraProxyWeb.TestWriteAccess
 
   # Headers not surfaced for editing: framing headers are recomputed by the
@@ -125,25 +172,49 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   # is shown instead.
   @max_decompressed_body_bytes 10_485_760
 
+  # Methods a replay can repeat without changing anything at the upstream.
+  @safe_methods ~w(GET HEAD OPTIONS)
+
   @impl true
   def update(assigns, socket) do
     was_permitted? = socket.assigns[:masking_permitted] == true
 
     socket =
       socket
-      |> assign(Map.drop(assigns, [:open_exchange]))
+      |> assign(Map.drop(assigns, [:open_exchange, :open_copy, :open_request]))
+      |> clear_pipeline_unless_named(assigns)
       |> init_defaults()
 
-    case Map.get(assigns, :open_exchange) do
+    case opened(assigns) do
       nil ->
         {:ok, remask_if_permission_lost(socket, was_permitted?)}
 
-      exchange_id ->
+      source ->
         {:ok,
          socket
-         |> assign(open: true, exchange_id: exchange_id)
-         |> load_exchange(exchange_id)}
+         |> assign(open: true, source: source, exchange_id: source_exchange_id(source))
+         |> load_source(source)}
     end
+  end
+
+  # What this update opens the dialog on, if anything.
+  defp opened(%{open_exchange: exchange_id}) when not is_nil(exchange_id),
+    do: {:exchange, exchange_id}
+
+  defp opened(%{open_copy: %{} = copy}), do: {:copy, copy}
+  defp opened(%{open_request: %{} = request}), do: {:request, request}
+  defp opened(_assigns), do: nil
+
+  # The exchange a send repeats: the one the mark names.
+  defp source_exchange_id({:exchange, exchange_id}), do: exchange_id
+  defp source_exchange_id({:copy, %{exchange_id: exchange_id}}), do: exchange_id
+  defp source_exchange_id({:request, _request}), do: nil
+
+  # An open that names no pipeline is not about the last one.
+  defp clear_pipeline_unless_named(socket, assigns) do
+    if opened(assigns) != nil and not is_map_key(assigns, :pipeline),
+      do: assign(socket, pipeline: nil, draft?: false),
+      else: socket
   end
 
   # The page found that the viewer lost the permission to look at masked
@@ -153,9 +224,9 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   defp remask_if_permission_lost(socket, was_permitted?) do
     lost? = was_permitted? and socket.assigns.masking_permitted != true
 
-    if lost? and socket.assigns.open and is_binary(socket.assigns.exchange_id) and
+    if lost? and socket.assigns.open and socket.assigns.source != nil and
          anything_peeked?(socket.assigns) do
-      load_exchange(socket, socket.assigns.exchange_id)
+      load_source(socket, socket.assigns.source)
     else
       socket
     end
@@ -210,7 +281,10 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   defp init_defaults(socket) do
     socket
     |> assign_new(:open, fn -> false end)
+    |> assign_new(:source, fn -> nil end)
     |> assign_new(:exchange_id, fn -> nil end)
+    |> assign_new(:copy_at, fn -> nil end)
+    |> assign_new(:request_direction, fn -> nil end)
     |> assign_new(:exchange_record, fn -> nil end)
     |> assign_new(:load_error, fn -> nil end)
     |> assign_new(:method, fn -> "GET" end)
@@ -225,6 +299,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     |> assign_new(:body_size, fn -> 0 end)
     |> assign_new(:body_decompressed, fn -> false end)
     |> assign_new(:body_truncated, fn -> false end)
+    |> assign_new(:body_problem, fn -> nil end)
     |> assign_can_manage_auth()
     |> assign_new(:active_tab, fn -> "params" end)
     |> assign_new(:mode, fn -> "proxy" end)
@@ -245,12 +320,16 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     |> assign_new(:auth_profile_match, fn -> nil end)
     |> assign_new(:reauthorize, fn -> false end)
     |> assign_new(:reauthorize_touched, fn -> false end)
+    |> assign_new(:pipeline, fn -> nil end)
+    |> assign_new(:draft?, fn -> false end)
+    |> assign_new(:trace_id, fn -> nil end)
+    |> assign_new(:run, fn -> nil end)
   end
 
-  defp load_exchange(socket, exchange_id) do
+  defp load_source(socket, source) do
     case replay_access(socket) do
       :granted ->
-        load_permitted_exchange(socket, exchange_id)
+        load_permitted(socket, source)
 
       access ->
         log_replay_refusal(socket, access)
@@ -264,8 +343,12 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   # A refused viewer keeps nothing of an exchange opened earlier: not its
   # rows, not a value peeked at, not the response of its last send.
   defp forget_exchange(socket) do
-    assign(socket,
+    socket
+    |> drop_run()
+    |> assign(
       exchange_record: nil,
+      copy_at: nil,
+      request_direction: nil,
       url: "",
       url_authority: nil,
       params: [],
@@ -274,6 +357,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
       body_original: nil,
       body_lock: nil,
       body_peeked: false,
+      body_problem: nil,
       sending: false,
       response: nil,
       response_record: nil,
@@ -286,7 +370,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     )
   end
 
-  defp load_permitted_exchange(socket, exchange_id) do
+  defp load_permitted(socket, {:exchange, exchange_id}) do
     case Ash.get(HttpExchange, exchange_id,
            actor: socket.assigns[:current_user],
            tenant: socket.assigns[:tenant_id],
@@ -298,57 +382,169 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
            ]
          ) do
       {:ok, exchange} ->
-        url = exchange.url || ""
-
-        {body, body_lock, body_size, body_decompressed} =
-          load_request_body(exchange, socket.assigns[:tenant_id])
-
-        # Rows hold the real (recorded) param values; the URL shown masks any
-        # masked param so the recorded secret never lands in the URL field.
-        params = derive_params(url, socket.assigns, [])
-        display_url = rebuild_url(url, params)
-
-        socket
-        |> assign(
-          load_error: nil,
-          exchange_record: exchange,
-          method: exchange.method || "GET",
-          client_protocol: exchange.client_protocol || "HTTP/1.1",
-          url: display_url,
-          url_authority: url_authority(display_url),
-          params: params,
-          headers: build_header_rows(exchange.request_headers, socket.assigns),
-          body: if(body_lock == nil, do: body || "", else: ""),
-          body_original: body,
-          body_lock: body_lock,
-          body_peeked: false,
-          body_size: body_size,
-          body_decompressed: body_decompressed,
+        fill_form(socket, %{
+          record: exchange,
+          body: load_request_body(exchange, socket.assigns[:tenant_id]),
           body_truncated: exchange.request_is_truncated || false,
-          active_tab: "params",
-          mode: "proxy",
-          record_exchange: true,
-          replay_summary: nil,
-          sending: false,
-          response: nil,
-          response_record: nil,
-          response_headers: %{},
-          response_headers_stored: %{},
-          response_peeked: %{},
-          response_error: nil,
-          # Reset so compute_auth_match sees a fresh no-match state and applies
-          # the default-on rule below on every open, not just the first.
-          auth_profile_match: nil,
-          reauthorize: false,
-          reauthorize_touched: false
-        )
-        |> compute_auth_match(display_url)
+          uncheck: & &1
+        })
 
       {:error, error} ->
         Logger.warning("[ReplayModal] Failed to load exchange #{exchange_id}: #{inspect(error)}")
         assign(socket, load_error: "Failed to load the recorded request")
     end
   end
+
+  defp load_permitted(
+         socket,
+         {:copy, %{pipeline_id: pipeline_id, exchange_id: exchange_id} = open}
+       ) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    case PreviewSetup.linked_copy(pipeline_id, exchange_id, user, tenant_id) do
+      {{:ok, copy}, at} ->
+        {body, problem} = load_copy_body(copy, tenant_id)
+
+        fill_form(socket, %{
+          record: Map.put(copy, :direction, Map.get(open, :direction)),
+          copy_at: at,
+          body: body,
+          body_problem: problem,
+          uncheck: &uncheck_redacted/1
+        })
+
+      {:gone, nil} ->
+        Logger.warning(
+          "[ReplayModal] Pipeline #{pipeline_id} keeps no copy of exchange #{exchange_id}"
+        )
+
+        socket
+        |> forget_exchange()
+        |> assign(load_error: "The pipeline no longer holds a copy of this request.")
+    end
+  end
+
+  defp load_permitted(socket, {:request, request}) do
+    fill_form(socket, %{
+      record: %{method: request.method, url: request.url, request_headers: %{}},
+      direction: request.direction,
+      body: {nil, nil, 0, false},
+      uncheck: & &1
+    })
+    |> assign(exchange_record: nil)
+  end
+
+  # The form on what was opened: `form.record` is an exchange or what stands
+  # for one, and `form.uncheck` takes the rows off a copy's redacted values.
+  defp fill_form(socket, form) do
+    %{record: record, body: {body, body_lock, body_size, body_decompressed}} = form
+    url = record.url || ""
+    uncheck = form.uncheck
+
+    # Rows hold the real (recorded) param values; the URL shown masks any
+    # masked param so the recorded secret never lands in the URL field.
+    params = url |> derive_params(socket.assigns, []) |> uncheck.()
+    display_url = rebuild_url(url, params)
+    problem = Map.get(form, :body_problem)
+
+    socket
+    |> drop_run()
+    |> assign(
+      load_error: nil,
+      exchange_record: record,
+      copy_at: Map.get(form, :copy_at),
+      request_direction: Map.get(form, :direction),
+      method: record.method || "GET",
+      client_protocol: Map.get(record, :client_protocol) || "HTTP/1.1",
+      url: display_url,
+      url_authority: url_authority(display_url),
+      params: params,
+      headers: record.request_headers |> build_header_rows(socket.assigns) |> uncheck.(),
+      body: if(body_lock == nil, do: body || "", else: ""),
+      body_original: body,
+      body_lock: body_lock,
+      body_peeked: false,
+      body_size: body_size,
+      body_decompressed: body_decompressed,
+      body_truncated: Map.get(form, :body_truncated, false),
+      body_problem: problem,
+      active_tab: if(problem, do: "body", else: "params"),
+      mode: "proxy",
+      record_exchange: true,
+      replay_summary: nil,
+      sending: false,
+      response: nil,
+      response_record: nil,
+      response_headers: %{},
+      response_headers_stored: %{},
+      response_peeked: %{},
+      response_error: nil,
+      # Reset so compute_auth_match sees a fresh no-match state and applies
+      # the default-on rule below on every open, not just the first.
+      auth_profile_match: nil,
+      reauthorize: false,
+      reauthorize_touched: false
+    )
+    |> compute_auth_match(display_url)
+  end
+
+  # A row of a copy that holds the redaction token starts unchecked.
+  defp uncheck_redacted(rows) do
+    Enum.map(rows, fn row ->
+      if redacted?(row), do: %{row | enabled: false}, else: row
+    end)
+  end
+
+  defp redacted?(row), do: holds_token?(effective_value(row))
+
+  defp holds_token?(text), do: String.contains?(text, DataRedactor.redacted_value())
+
+  # A copy's request body, as `load_request_body/2` gives it, and what stops
+  # it going out as it stands: `:cut`, `:redacted`, `:not_kept` or nil. The
+  # copy holds text or nothing, so nothing here reads a file.
+  defp load_copy_body(%{request_text_body: text} = copy, tenant_id)
+       when is_binary(text) and text != "" do
+    {body, decompressed?} = inflate_request_body(text, copy)
+
+    problem =
+      cond do
+        copy.request_is_truncated == true -> :cut
+        holds_token?(body) -> :redacted
+        true -> nil
+      end
+
+    {{body, body_lock_reason(body, tenant_id), byte_size(body), decompressed?}, problem}
+  end
+
+  defp load_copy_body(%{request_storage_type: storage}, _tenant_id)
+       when storage in ["not_copied", "capture_failed"],
+       do: {{nil, nil, 0, false}, :not_kept}
+
+  defp load_copy_body(_copy, _tenant_id), do: {{nil, nil, 0, false}, nil}
+
+  # The problem still standing: an edit that no longer is the recorded body
+  # and holds no token ends it, as does Clear body. A locked body has no edit.
+  defp body_unsendable(%{body_problem: nil}), do: nil
+  defp body_unsendable(%{body_problem: problem, body_lock: lock}) when lock != nil, do: problem
+
+  defp body_unsendable(%{body_problem: problem, body: body, body_original: original}) do
+    if body == (original || "") or holds_token?(body), do: problem
+  end
+
+  defp body_problem_title(:cut), do: "The stored copy cut this body"
+  defp body_problem_title(:redacted), do: "This body holds redacted values"
+  defp body_problem_title(:not_kept), do: "The stored copy does not hold this body"
+
+  defp body_problem_text(:cut) do
+    "It keeps the first #{div(ExchangeSnapshot.max_body_size(), 1024)} KB, so the body " <>
+      "cannot go as it was recorded."
+  end
+
+  defp body_problem_text(:redacted),
+    do: "The token would go out as it stands; replace it with a real value."
+
+  defp body_problem_text(:not_kept),
+    do: "The request had a body the copy has no text of."
 
   # Returns {body_binary_or_nil, lock_reason_or_nil, size, decompressed?}
   defp load_request_body(exchange, tenant_id) do
@@ -597,20 +793,27 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     do: AuthTokenCache.authorize(headers, tenant_id, profile, nil, opts)
 
   @impl true
-  def handle_event("close_replay", _params, socket) do
-    if socket.assigns[:notify_close], do: send(self(), {__MODULE__, :closed, socket.assigns.id})
+  def handle_event("close_replay", _params, socket), do: {:noreply, close(socket)}
 
-    {:noreply,
-     assign(socket,
-       open: false,
-       response: nil,
-       response_record: nil,
-       response_headers: %{},
-       response_headers_stored: %{},
-       response_peeked: %{},
-       response_error: nil,
-       sending: false
-     )}
+  # Show on the flow: the host goes to the run, the dialog closes. Only a
+  # run found; the event can be pushed without the button.
+  def handle_event("show_run", _params, socket) do
+    case {socket.assigns.run, socket.assigns.pipeline} do
+      {{:ran, %{exchange_id: exchange_id}}, %{id: pipeline_id}} ->
+        if socket.assigns[:notify_run] do
+          send(
+            self(),
+            {__MODULE__, :show_run, socket.assigns.id,
+             %{pipeline_id: pipeline_id, exchange_id: exchange_id}}
+          )
+        end
+
+        {:noreply, close(socket)}
+
+      {run, _pipeline} ->
+        Logger.warning("[ReplayModal] Ignoring Show on the flow with no run (#{inspect(run)})")
+        {:noreply, socket}
+    end
   end
 
   def handle_event("set_tab", %{"tab" => tab}, socket)
@@ -628,7 +831,10 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
       |> assign(headers: parse_rows(form_params["headers"], socket.assigns.headers))
       |> assign(mode: form_params["mode"] || socket.assigns.mode)
       # An unchecked checkbox is absent from form params.
-      |> assign(record_exchange: form_params["record_exchange"] == "true")
+      # (None is drawn for a reverse exchange: the tenant's recording decides.)
+      |> assign(
+        record_exchange: reverse?(socket.assigns) or form_params["record_exchange"] == "true"
+      )
       |> assign(reauthorize: form_params["reauthorize"] == "true")
 
     # An explicit flip of the re-authorize toggle is remembered for the rest
@@ -640,40 +846,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
         socket
       end
 
-    socket =
-      case target do
-        ["url" | _] ->
-          # URL is the source of truth: re-derive the query-param rows, keeping
-          # the previous rows so masked params' real values survive (the URL
-          # shows them as the mask token). The auth-profile match is
-          # recomputed against the new host (FR-023), and the Host header
-          # follows the new host (`follow_host/3`).
-          url = form_params["url"] || ""
-
-          {headers, authority} =
-            follow_host(socket.assigns.headers, socket.assigns.url_authority, url)
-
-          socket
-          |> assign(
-            url: url,
-            url_authority: authority,
-            headers: headers,
-            params: derive_params(url, socket.assigns, socket.assigns.params)
-          )
-          |> compute_auth_match(url)
-
-        ["params" | _] ->
-          # Param rows changed: rebuild the URL's query string.
-          params = parse_rows(form_params["params"], socket.assigns.params)
-          assign(socket, params: params, url: rebuild_url(socket.assigns.url, params))
-
-        _ ->
-          socket
-          |> assign(url: form_params["url"] || socket.assigns.url)
-          |> assign(params: parse_rows(form_params["params"], socket.assigns.params))
-      end
-
-    {:noreply, socket}
+    {:noreply, apply_form_target(socket, target, form_params)}
   end
 
   def handle_event("add_param", _params, socket) do
@@ -739,6 +912,20 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     {:noreply, set_peeked(socket, ref, false)}
   end
 
+  # A body the copy cannot send as recorded: the request goes without one.
+  def handle_event("clear_copy_body", _params, socket) do
+    {:noreply,
+     assign(socket,
+       body: "",
+       body_original: nil,
+       body_lock: nil,
+       body_peeked: false,
+       body_size: 0,
+       body_decompressed: false,
+       body_problem: nil
+     )}
+  end
+
   def handle_event("send_replay", _params, socket) do
     case replay_access(socket) do
       :granted -> {:noreply, send_replay(socket)}
@@ -753,6 +940,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     {:noreply,
      socket
      |> cancel_async(:send_replay)
+     |> drop_run()
      |> assign(
        sending: false,
        response: nil,
@@ -826,7 +1014,8 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   @impl true
   def handle_async(:send_replay, {:ok, {:ok, response}}, socket) do
     {:noreply,
-     assign(socket,
+     socket
+     |> assign(
        sending: false,
        response: response,
        response_record: build_response_record(response),
@@ -834,7 +1023,8 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
        response_headers_stored: fold_response_headers(response.headers),
        response_peeked: %{},
        response_error: nil
-     )}
+     )
+     |> find_run()}
   end
 
   def handle_async(:send_replay, {:ok, {:error, message}}, socket) do
@@ -847,6 +1037,111 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
 
     {:noreply,
      assign(socket, sending: false, response: nil, response_error: "Replay failed unexpectedly")}
+  end
+
+  # What a send belongs to is its trace: a result for any other is stale.
+  def handle_async(:find_run, {:ok, {trace_id, found}}, socket) do
+    if trace_id == socket.assigns.trace_id,
+      do: {:noreply, assign(socket, :run, found)},
+      else: {:noreply, socket}
+  end
+
+  def handle_async(:find_run, {:exit, reason}, socket) do
+    Logger.error("[ReplayModal] Looking for the replay's run crashed: #{inspect(reason)}")
+    {:noreply, assign(socket, :run, :not_found)}
+  end
+
+  defp apply_form_target(socket, ["url" | _], form_params) do
+    # URL is the source of truth: re-derive the query-param rows, keeping
+    # the previous rows so masked params' real values survive (the URL
+    # shows them as the mask token). The auth-profile match is
+    # recomputed against the new host (FR-023), and the Host header
+    # follows the new host (`follow_host/3`).
+    url = form_params["url"] || ""
+
+    {headers, authority} =
+      follow_host(socket.assigns.headers, socket.assigns.url_authority, url)
+
+    socket
+    |> assign(
+      url: url,
+      url_authority: authority,
+      headers: headers,
+      params: derive_params(url, socket.assigns, socket.assigns.params)
+    )
+    |> compute_auth_match(url)
+  end
+
+  defp apply_form_target(socket, ["params" | _], form_params) do
+    # Param rows changed: rebuild the URL's query string.
+    params = parse_rows(form_params["params"], socket.assigns.params)
+    assign(socket, params: params, url: rebuild_url(socket.assigns.url, params))
+  end
+
+  defp apply_form_target(socket, _target, form_params) do
+    socket
+    |> assign(url: form_params["url"] || socket.assigns.url)
+    |> assign(params: parse_rows(form_params["params"], socket.assigns.params))
+  end
+
+  # After a send: what a pipeline's page asked for, and only a replay that
+  # the proxy recorded leaves a run to find. A dialog closed meanwhile has
+  # dropped the trace.
+  defp find_run(socket) do
+    case socket.assigns do
+      %{
+        pipeline: %{id: pipeline_id},
+        trace_id: trace_id,
+        replay_summary: %{mode: "proxy", recorded: true}
+      }
+      when is_binary(trace_id) ->
+        user = socket.assigns[:current_user]
+        tenant_id = socket.assigns[:tenant_id]
+        source_id = socket.assigns.exchange_id
+
+        socket
+        |> assign(:run, :looking)
+        |> start_async(:find_run, fn ->
+          found = ReplayRun.find(trace_id, pipeline_id, user, tenant_id)
+          mark_replay(found, source_id, tenant_id)
+          {trace_id, found}
+        end)
+
+      _no_run_to_find ->
+        socket
+    end
+  end
+
+  # A new request repeats nothing.
+  defp mark_replay(_found, nil, _tenant_id), do: :ok
+
+  defp mark_replay({state, %{exchange_id: exchange_id}}, source_id, tenant_id)
+       when state in [:ran, :not_run],
+       do: ReplayRun.mark(exchange_id, source_id, tenant_id)
+
+  defp mark_replay(:not_found, _source_id, _tenant_id), do: :ok
+
+  defp drop_run(socket) do
+    socket
+    |> cancel_async(:find_run)
+    |> assign(trace_id: nil, run: nil)
+  end
+
+  defp close(socket) do
+    if socket.assigns[:notify_close], do: send(self(), {__MODULE__, :closed, socket.assigns.id})
+
+    socket
+    |> drop_run()
+    |> assign(
+      open: false,
+      response: nil,
+      response_record: nil,
+      response_headers: %{},
+      response_headers_stored: %{},
+      response_peeked: %{},
+      response_error: nil,
+      sending: false
+    )
   end
 
   # Read on open and on every send, never from an assign: the send event can
@@ -894,6 +1189,72 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     do: TestWriteAccess.refusal_message(:unknown, "replay a request")
 
   defp send_replay(socket) do
+    case unsendable(socket.assigns) do
+      nil -> send_to_permitted(socket)
+      message -> refuse_send(socket, message)
+    end
+  end
+
+  # A send that would carry what is no real value, or go nowhere real.
+  defp unsendable(assigns) do
+    case assigns.source do
+      {:request, _request} -> unfinished_url(assigns)
+      {:copy, _copy} -> redacted_row(assigns) || copy_body_refusal(assigns)
+      _exchange -> nil
+    end
+  end
+
+  defp unfinished_url(assigns) do
+    if ReplayRequest.unfinished_url?(outgoing_url(assigns)) do
+      "Fill in the URL first: it needs an http or https host, and no placeholder " <>
+        "such as <host> or {id} left in it."
+    end
+  end
+
+  defp redacted_row(assigns) do
+    rows = for row <- assigns.headers ++ assigns.params, sends_token?(row, assigns), do: row.key
+
+    if rows != [] do
+      "Recorded redacted in the stored copy, so not sent: #{Enum.join(rows, ", ")}. " <>
+        "Type a value or uncheck the row."
+    end
+  end
+
+  defp sends_token?(row, assigns) do
+    row.enabled and String.trim(row.key) != "" and redacted?(row) and
+      not reauthorized?(row, assigns)
+  end
+
+  # Re-authorizing replaces this row's value before the send.
+  defp reauthorized?(row, assigns) do
+    assigns.reauthorize and assigns.auth_profile_match != nil and row in assigns.headers and
+      String.downcase(String.trim(row.key)) == "authorization"
+  end
+
+  defp copy_body_refusal(assigns) do
+    case body_unsendable(assigns) do
+      nil -> nil
+      :redacted -> "The body still holds redacted values: replace them, or clear the body."
+      :cut -> "The stored copy cut this body: edit it, or clear it."
+      :not_kept -> "The stored copy does not hold this body: write one, or clear it."
+    end
+  end
+
+  defp refuse_send(socket, message) do
+    Logger.warning(
+      "[ReplayModal] Refused a send on #{inspect(elem(socket.assigns.source, 0))}: #{message}"
+    )
+
+    assign(socket,
+      sending: false,
+      response: nil,
+      response_record: nil,
+      replay_summary: nil,
+      response_error: message
+    )
+  end
+
+  defp send_to_permitted(socket) do
     case masked_values_destination(socket.assigns) do
       :ok ->
         start_replay(socket)
@@ -924,6 +1285,9 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     reauthorize = socket.assigns.reauthorize
     had_match? = socket.assigns.auth_profile_match != nil
     body_decompressed = socket.assigns.body_decompressed
+    # The replay and its token fetch share one trace (`Proxy.TraceContext`),
+    # by which `find_run/1` knows it afterwards.
+    trace_id = Uniq.UUID.uuid7()
 
     request = %{
       method: socket.assigns.method,
@@ -933,12 +1297,15 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
       client_protocol: socket.assigns.client_protocol,
       mode: mode,
       tenant_id: tenant_id,
+      direction: exchange_direction(socket.assigns),
       record_exchange: socket.assigns.record_exchange
     }
 
     socket =
       socket
+      |> drop_run()
       |> assign(
+        trace_id: trace_id,
         sending: true,
         response: nil,
         response_record: nil,
@@ -948,15 +1315,16 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
         response_error: nil,
         # Snapshot the routing/record choice now, so the response note can't
         # drift if the user changes the selector while the result is shown.
-        replay_summary: %{mode: socket.assigns.mode, recorded: will_record?(socket.assigns)}
+        replay_summary: %{
+          mode: socket.assigns.mode,
+          recorded: will_record?(socket.assigns),
+          reverse: reverse?(socket.assigns)
+        }
       )
       |> start_async(:send_replay, fn ->
         # Token fetch (when re-authorizing) happens here, off the LiveView
         # process, so the UI stays responsive. When not re-authorizing (or no
         # profile matches), this is byte-identical to the pre-025 send (FR-021).
-        # The replay and its token fetch share one trace (`Proxy.TraceContext`).
-        trace_id = Uniq.UUID.uuid7()
-
         with {:ok, profile} <- fresh_auth_profile(reauthorize, had_match?, tenant_id, request.url),
              {:ok, headers} <-
                resolve_outgoing_headers(reauthorize, profile, tenant_id, request.headers,
@@ -1299,7 +1667,20 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   defp will_record?(%{mode: "proxy", record_exchange: true}), do: true
   defp will_record?(_), do: false
 
+  defp exchange_direction(%{exchange_record: %{} = exchange}), do: Map.get(exchange, :direction)
+
+  defp exchange_direction(%{request_direction: direction}) when not is_nil(direction),
+    do: direction
+
+  defp exchange_direction(_assigns), do: nil
+
+  defp reverse?(assigns), do: exchange_direction(assigns) == :reverse
+
   defp replay_summary_label(%{mode: "direct"}), do: "sent directly to upstream — not recorded"
+
+  defp replay_summary_label(%{reverse: true}),
+    do: "sent through the reverse site — recorded if the tenant records it"
+
   defp replay_summary_label(%{recorded: true}), do: "recorded as a new exchange"
   defp replay_summary_label(_), do: "replayed through the proxy — not recorded"
 
@@ -1633,6 +2014,39 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
 
   defp format_time(_), do: "-"
 
+  defp unsafe_method?(method), do: method not in @safe_methods
+
+  # When the exchange the dialog opened on was recorded (its UUIDv7 says).
+  defp source_time(%{id: id}, user) do
+    case FlowExecutions.exchange_time(id) do
+      %DateTime{} = at -> LastMatch.absolute_time(at, user)
+      nil -> "the recorded request"
+    end
+  end
+
+  defp run_details(execution, user) do
+    [
+      Map.get(execution, :pipeline_revision) && "revision #{execution.pipeline_revision}",
+      Map.get(execution, :inserted_at) &&
+        LastMatch.absolute_time(execution.inserted_at, user),
+      Map.get(execution, :execution_time_us) && FlowTimings.format(execution.execution_time_us)
+    ]
+    |> Enum.reject(&(&1 in [nil, false]))
+    |> Enum.join(" · ")
+  end
+
+  defp other_names(others) do
+    others
+    |> Enum.map(fn other ->
+      case Map.get(other, :pipeline) do
+        %{name: name} when is_binary(name) -> name
+        _not_loaded -> to_string(other.pipeline_id)
+      end
+    end)
+    |> Enum.uniq()
+    |> Enum.join(", ")
+  end
+
   defp tab_class(tab, active_tab) do
     base = "px-3 py-1.5 text-sm font-medium rounded-md focus:outline-none"
 
@@ -1652,12 +2066,28 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     <div id={@id}>
       <.alternera_modal
         id={"#{@id}-dialog"}
-        title="Replay Request"
+        title={if(match?({:request, _}, @source), do: "New Request", else: "Replay Request")}
         show={@open}
         on_cancel="close_replay"
         on_cancel_target={@myself}
         size="full"
       >
+        <:title_extra :if={@pipeline}>
+          <.alternera_badge id="replay-pipeline-pill" color="indigo">
+            {@pipeline.name}
+          </.alternera_badge>
+          <span
+            :if={@exchange_record}
+            id="replay-pipeline-source"
+            class="text-sm text-gray-500 dark:text-gray-300"
+          >
+            <%= if @copy_at do %>
+              from the stored copy of {LastMatch.absolute_time(@copy_at, assigns[:current_user])}
+            <% else %>
+              from execution of {source_time(@exchange_record, assigns[:current_user])}
+            <% end %>
+          </span>
+        </:title_extra>
         <:body>
           <div :if={@load_error} class="text-sm text-red-600 dark:text-red-400">
             {@load_error}
@@ -1672,10 +2102,8 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
               <h3 class="flex items-center gap-2 font-semibold text-gray-900 dark:text-white border-b pb-2 mb-4">
                 Request <%!-- Recorded traffic direction of the source exchange (feature 026) --%>
                 <.direction_badge
-                  :if={
-                    @exchange_record && AlterneraProxy.ReverseProxy.SiteCache.installation_enabled?()
-                  }
-                  direction={Map.get(@exchange_record, :direction, :forward)}
+                  :if={@source && AlterneraProxy.ReverseProxy.SiteCache.installation_enabled?()}
+                  direction={exchange_direction(assigns) || :forward}
                 />
               </h3>
 
@@ -1740,15 +2168,20 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
                       name="mode"
                       class={[input_class(), "py-1.5 font-medium"]}
                     >
-                      <option value="proxy" selected={@mode == "proxy"}>Through proxy</option>
+                      <option value="proxy" selected={@mode == "proxy"}>
+                        {if reverse?(assigns), do: "Through the reverse site", else: "Through proxy"}
+                      </option>
                       <option value="direct" selected={@mode == "direct"}>Direct to upstream</option>
                     </select>
                   </label>
 
-                  <label class={[
-                    "flex items-center gap-2",
-                    @mode == "direct" && "opacity-50 cursor-not-allowed"
-                  ]}>
+                  <label
+                    :if={!reverse?(assigns)}
+                    class={[
+                      "flex items-center gap-2",
+                      @mode == "direct" && "opacity-50 cursor-not-allowed"
+                    ]}
+                  >
                     <input
                       type="checkbox"
                       name="record_exchange"
@@ -1764,6 +2197,25 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
                     Bypasses the proxy — no pipelines, mocks, or recording.
                   </span>
                 </div>
+
+                <%!-- What this send does, on a pipeline's page. --%>
+                <.callout
+                  :if={@pipeline}
+                  id="replay-pipeline-callout"
+                  kind={if(unsafe_method?(@method), do: :warning, else: :info)}
+                  size={:sm}
+                  class="mt-3"
+                >
+                  <:title :if={unsafe_method?(@method)}>{@method} reaches the real upstream</:title>
+                  <%= if @mode == "direct" do %>
+                    Sent direct: no pipeline runs on it.
+                  <% else %>
+                    Runs saved revision {@pipeline.revision}.
+                    <span :if={@draft?}>
+                      Your draft is not live: Save it first, or use Preview.
+                    </span>
+                  <% end %>
+                </.callout>
 
                 <%!-- Host-bound auth-profile match indicator (025 FR-020/FR-022/FR-023) --%>
                 <div
@@ -1875,6 +2327,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
                     value_placeholder="value"
                     myself={@myself}
                     peek_permitted={@masking_permitted}
+                    redacted_note={match?({:copy, _}, @source)}
                   />
                   <button
                     type="button"
@@ -1898,6 +2351,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
                     myself={@myself}
                     allow_override={true}
                     peek_permitted={@masking_permitted}
+                    redacted_note={match?({:copy, _}, @source)}
                   />
                   <button
                     type="button"
@@ -1921,6 +2375,31 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
                      edge so its border/focus ring isn't flush against (and
                      clipped by) the scroll container. --%>
                 <div class={["mt-3 pl-1", @active_tab != "body" && "hidden"]}>
+                  <.callout
+                    :if={body_unsendable(assigns)}
+                    id="replay-copy-body-callout"
+                    kind={:warning}
+                    size={:sm}
+                    class="mb-2"
+                  >
+                    <:title>{body_problem_title(body_unsendable(assigns))}</:title>
+                    {body_problem_text(body_unsendable(assigns))}
+                    {if @body_lock,
+                      do: "Clear it to send no body.",
+                      else: "Edit it, or clear it to send no body."}
+                    <div class="mt-2">
+                      <button
+                        type="button"
+                        id="replay-copy-body-clear"
+                        phx-click="clear_copy_body"
+                        phx-target={@myself}
+                        class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
+                      >
+                        Clear body
+                      </button>
+                    </div>
+                  </.callout>
+
                   <div
                     :if={@body_truncated}
                     class="mb-2 text-xs text-amber-700 dark:text-amber-400 flex items-center gap-1"
@@ -2015,7 +2494,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
               </div>
 
               <div :if={@response} class="space-y-4 flex-1 min-h-0 flex flex-col">
-                <div class="flex items-center gap-3 text-sm">
+                <div class="flex flex-wrap items-center gap-3 text-sm">
                   <.status_badge status_code={@response.status} />
                   <span class="text-gray-500 dark:text-gray-300">
                     {format_time(@response.time_us)}
@@ -2027,6 +2506,14 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
                     {replay_summary_label(@replay_summary)}
                   </span>
                 </div>
+
+                <.run_panel
+                  :if={@pipeline && @run}
+                  run={@run}
+                  pipeline={@pipeline}
+                  current_user={assigns[:current_user]}
+                  myself={@myself}
+                />
 
                 <.details_kv_list
                   :if={map_size(@response_headers) > 0}
@@ -2088,6 +2575,98 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     """
   end
 
+  @doc """
+  What the pipeline did with the replay, above the response's body: looking,
+  ran (its steps, masked as the Executions views mask them), did not run, or
+  no run found yet.
+  """
+  attr :run, :any, required: true
+  attr :pipeline, :map, required: true
+  attr :current_user, :any, required: true
+  attr :myself, :any, required: true
+
+  def run_panel(%{run: :looking} = assigns) do
+    ~H"""
+    <p id="replay-run-looking" class="text-sm text-gray-500 dark:text-gray-300">
+      Looking for the run…
+    </p>
+    """
+  end
+
+  def run_panel(%{run: {:ran, %{execution: execution, others: others}}} = assigns) do
+    assigns = assign(assigns, execution: execution, others: others)
+
+    ~H"""
+    <section
+      id="replay-run-ran"
+      class="alternera-card p-3 space-y-2 max-h-56 overflow-y-auto shrink-0 [&_h2]:text-sm"
+    >
+      <div class="flex flex-wrap items-center gap-2 text-sm">
+        <span class="font-semibold text-gray-900 dark:text-white">This pipeline ran</span>
+        <.alternera_badge
+          id="replay-run-outcome"
+          color={if @execution.success, do: "sky", else: "orange"}
+        >
+          {if @execution.success, do: "ok", else: "failed"}
+        </.alternera_badge>
+        <span class="text-xs tabular-nums text-gray-500 dark:text-gray-300">
+          {run_details(@execution, @current_user)}
+        </span>
+        <button
+          id="replay-run-show"
+          type="button"
+          phx-click="show_run"
+          phx-target={@myself}
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs ml-auto"
+        >
+          Show on the flow
+        </button>
+      </div>
+      <PipelineExecutionComponents.steps_section execution={@execution} />
+      <p :if={@others != []} class="text-xs text-gray-500 dark:text-gray-300">
+        Also ran: {other_names(@others)}.
+      </p>
+    </section>
+    """
+  end
+
+  def run_panel(%{run: {:not_run, %{others: others}}} = assigns) do
+    assigns = assign(assigns, :others, others)
+
+    ~H"""
+    <section id="replay-run-not-run" class="alternera-card p-3 text-sm shrink-0">
+      <p class="font-semibold text-gray-900 dark:text-white">
+        {@pipeline.name} did not run on this request
+      </p>
+      <p class="text-xs text-gray-500 dark:text-gray-300">
+        An edited path or host can stop it matching.
+        <span :if={@others != []}>Ran instead: {other_names(@others)}.</span>
+      </p>
+    </section>
+    """
+  end
+
+  def run_panel(%{run: :not_found} = assigns) do
+    ~H"""
+    <section id="replay-run-not-found" class="alternera-card p-3 text-sm shrink-0">
+      <p class="font-semibold text-gray-900 dark:text-white">The run was not found yet</p>
+      <p class="text-xs text-gray-500 dark:text-gray-300">
+        It can take a moment to be recorded; the tenant may not record this request.
+        <.link
+          id="replay-run-executions"
+          navigate={FlowComponents.flow_path(@pipeline.id, nil, tab: :executions)}
+          data-workbench-open={FlowComponents.workbench_key(@pipeline.id, nil, tab: :executions)}
+          class="text-blue-600 dark:text-blue-400 hover:underline"
+        >
+          The pipeline's Executions
+        </.link>
+      </p>
+    </section>
+    """
+  end
+
+  def run_panel(%{run: nil} = assigns), do: ~H""
+
   attr :rows, :list, required: true
   attr :field, :string, required: true
   attr :remove_event, :string, required: true
@@ -2095,6 +2674,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   attr :value_placeholder, :string, required: true
   attr :myself, :any, required: true
   attr :allow_override, :boolean, default: false
+  attr :redacted_note, :boolean, default: false
   attr :peek_permitted, :boolean, default: false
   attr :id_prefix, :string, required: true
   attr :name_suggestions, :list, default: []
@@ -2105,121 +2685,130 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
       <p :if={@rows == []} class="text-sm text-gray-500 dark:text-gray-300 italic">
         None
       </p>
-      <div :for={{row, index} <- Enum.with_index(@rows)} class="flex items-center gap-2">
-        <input
-          type="checkbox"
-          name={"#{@field}[#{index}][enabled]"}
-          value="true"
-          checked={row.enabled}
-          class="alternera-check"
-        />
-        <%!-- Masked rows: disabled inputs (not submitted), key shown, value
+      <%= for {row, index} <- Enum.with_index(@rows) do %>
+        <div class="flex items-center gap-2">
+          <input
+            type="checkbox"
+            name={"#{@field}[#{index}][enabled]"}
+            value="true"
+            checked={row.enabled}
+            class="alternera-check"
+          />
+          <%!-- Masked rows: disabled inputs (not submitted), key shown, value
              rendered as the mask token — the real value stays server-side and
              is sent as recorded on replay. --%>
-        <.suggest_input
-          :if={!row.masked}
-          id={"#{@id_prefix}-#{index}-key"}
-          name={"#{@field}[#{index}][key]"}
-          value={row.key}
-          suggestions={@name_suggestions}
-          placeholder={@key_placeholder}
-          spellcheck="false"
-          class={[input_class(), "w-full font-mono"]}
-          wrapper_class="w-1/3"
-        />
-        <input
-          :if={row.masked}
-          type="text"
-          value={row.key}
-          disabled
-          class={[input_class(), "w-1/3 font-mono opacity-60 cursor-not-allowed"]}
-        />
-        <input
-          :if={!row.masked}
-          type="text"
-          name={"#{@field}[#{index}][value]"}
-          value={row.value}
-          placeholder={@value_placeholder}
-          autocomplete="off"
-          spellcheck="false"
-          class={[input_class(), "flex-1 min-w-0 font-mono"]}
-        />
-        <%!-- Masked value: read-only mask token by default; when overridden,
+          <.suggest_input
+            :if={!row.masked}
+            id={"#{@id_prefix}-#{index}-key"}
+            name={"#{@field}[#{index}][key]"}
+            value={row.key}
+            suggestions={@name_suggestions}
+            placeholder={@key_placeholder}
+            spellcheck="false"
+            class={[input_class(), "w-full font-mono"]}
+            wrapper_class="w-1/3"
+          />
+          <input
+            :if={row.masked}
+            type="text"
+            value={row.key}
+            disabled
+            class={[input_class(), "w-1/3 font-mono opacity-60 cursor-not-allowed"]}
+          />
+          <input
+            :if={!row.masked}
+            type="text"
+            name={"#{@field}[#{index}][value]"}
+            value={row.value}
+            placeholder={@value_placeholder}
+            autocomplete="off"
+            spellcheck="false"
+            class={[input_class(), "flex-1 min-w-0 font-mono"]}
+          />
+          <%!-- Masked value: read-only mask token by default; when overridden,
              an editable input the user can paste a fresh value into. The
              recorded value never reaches the browser in either case. --%>
-        <input
-          :if={row.masked && !Map.get(row, :override, false)}
-          type="text"
-          value={mask_token()}
-          disabled
-          title="Masked value — the replay sends the recorded value"
-          class={[
-            input_class(),
-            "flex-1 min-w-0 font-mono text-red-600 dark:text-red-400 cursor-not-allowed"
-          ]}
-        />
-        <input
-          :if={row.masked && Map.get(row, :override, false)}
-          type="text"
-          name={"#{@field}[#{index}][value]"}
-          value={Map.get(row, :override_value, "")}
-          placeholder="Enter a new value (recorded value hidden)"
-          autocomplete="off"
-          spellcheck="false"
-          class={[input_class(), "flex-1 min-w-0 font-mono"]}
-        />
-        <%!-- Override toggle for masked rows (headers only). --%>
-        <button
-          :if={@allow_override && row.masked}
-          type="button"
-          phx-click="toggle_override"
-          phx-value-index={index}
-          phx-target={@myself}
-          class={[
-            "p-1.5",
-            if(Map.get(row, :override, false),
-              do: "text-blue-600 dark:text-blue-400 hover:text-blue-800",
-              else: "text-gray-400 hover:text-blue-600 dark:hover:text-blue-400"
-            )
-          ]}
-          title={
-            if(Map.get(row, :override, false),
-              do: "Discard override — send the recorded value",
-              else: "Override — send a new value instead of the recorded one"
-            )
-          }
-        >
-          <.icon
-            name={
+          <input
+            :if={row.masked && !Map.get(row, :override, false)}
+            type="text"
+            value={mask_token()}
+            disabled
+            title="Masked value — the replay sends the recorded value"
+            class={[
+              input_class(),
+              "flex-1 min-w-0 font-mono text-red-600 dark:text-red-400 cursor-not-allowed"
+            ]}
+          />
+          <input
+            :if={row.masked && Map.get(row, :override, false)}
+            type="text"
+            name={"#{@field}[#{index}][value]"}
+            value={Map.get(row, :override_value, "")}
+            placeholder="Enter a new value (recorded value hidden)"
+            autocomplete="off"
+            spellcheck="false"
+            class={[input_class(), "flex-1 min-w-0 font-mono"]}
+          />
+          <%!-- Override toggle for masked rows (headers only). --%>
+          <button
+            :if={@allow_override && row.masked}
+            type="button"
+            phx-click="toggle_override"
+            phx-value-index={index}
+            phx-target={@myself}
+            class={[
+              "p-1.5",
               if(Map.get(row, :override, false),
-                do: "hero-arrow-uturn-left",
-                else: "hero-pencil-square"
+                do: "text-blue-600 dark:text-blue-400 hover:text-blue-800",
+                else: "text-gray-400 hover:text-blue-600 dark:hover:text-blue-400"
+              )
+            ]}
+            title={
+              if(Map.get(row, :override, false),
+                do: "Discard override — send the recorded value",
+                else: "Override — send a new value instead of the recorded one"
               )
             }
-            class="w-4 h-4"
-          />
-        </button>
-        <%!-- Peek, for a viewer who may look at masked values: the row
+          >
+            <.icon
+              name={
+                if(Map.get(row, :override, false),
+                  do: "hero-arrow-uturn-left",
+                  else: "hero-pencil-square"
+                )
+              }
+              class="w-4 h-4"
+            />
+          </button>
+          <%!-- Peek, for a viewer who may look at masked values: the row
              becomes an ordinary editable one, and masked again. --%>
-        <MaskedValue.peek_button
-          :if={@peek_permitted && (row.masked || peeked?(row))}
-          id={"replay-peek-#{@field}-#{index}"}
-          ref={"#{@field}:#{index}"}
-          shown={peeked?(row)}
-          target={@myself}
-          class="!p-1.5"
-        />
-        <button
-          type="button"
-          phx-click={@remove_event}
-          phx-value-index={index}
-          phx-target={@myself}
-          class="p-1.5 text-gray-400 hover:text-red-600 dark:hover:text-red-400"
-          title="Remove"
+          <MaskedValue.peek_button
+            :if={@peek_permitted && (row.masked || peeked?(row))}
+            id={"replay-peek-#{@field}-#{index}"}
+            ref={"#{@field}:#{index}"}
+            shown={peeked?(row)}
+            target={@myself}
+            class="!p-1.5"
+          />
+          <button
+            type="button"
+            phx-click={@remove_event}
+            phx-value-index={index}
+            phx-target={@myself}
+            class="p-1.5 text-gray-400 hover:text-red-600 dark:hover:text-red-400"
+            title="Remove"
+          >
+            <.icon name="hero-trash" class="w-4 h-4" />
+          </button>
+        </div>
+        <p
+          :if={@redacted_note and redacted?(row)}
+          id={"#{@id_prefix}-#{index}-redacted"}
+          class="pl-6 text-xs text-gray-500 dark:text-gray-300"
         >
-          <.icon name="hero-trash" class="w-4 h-4" />
-        </button>
-      </div>
+          Redacted in the stored copy, so unchecked: type a value to send it.
+        </p>
+      <% end %>
     </div>
     """
   end

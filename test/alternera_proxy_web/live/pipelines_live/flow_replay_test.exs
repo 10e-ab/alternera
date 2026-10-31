@@ -1,0 +1,506 @@
+defmodule AlterneraProxyWeb.PipelinesLive.FlowReplayTest do
+  @moduledoc """
+  Sending a request from the flow: the Execution panel's button, the selected
+  row's icon and the heading's Send request open the Replay dialog on an
+  exchange the flow offers, for a member who may replay, on a pipeline
+  requests reach. The replay's mark on the row and the panel (`replay_of`).
+  """
+
+  use AlterneraProxyWeb.ConnCase, async: true
+
+  import Phoenix.LiveViewTest
+  import AlterneraProxy.TestHelpers
+
+  alias AlterneraProxy.MaskingFixtures
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.PipelineExecution
+  alias AlterneraProxy.Pipelines.ReplayRun
+  alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.Repo
+  alias AlterneraProxy.Testing.ExchangeSnapshot
+  alias AlterneraProxyWeb.Components.ReplayModal
+  alias AlterneraProxyWeb.WorkbenchLive
+
+  setup %{conn: conn} do
+    tenant = create_tenant()
+
+    user =
+      create_user(%{
+        email: "flow-replay-#{System.unique_integer([:positive])}@example.com",
+        current_tenant_id: tenant.id,
+        role: :tenant_admin
+      })
+
+    {:ok, conn: log_in_user(conn, user), tenant: tenant, user: user}
+  end
+
+  defp pipeline(tenant, attrs \\ %{}) do
+    Pipeline
+    |> Ash.Changeset.for_create(
+      :create,
+      Map.merge(
+        %{
+          tenant_id: tenant.id,
+          name: "Flow replay #{System.unique_integer([:positive])}",
+          host_pattern: "flow-replay.example.test",
+          priority: 100,
+          enabled: true,
+          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+        },
+        attrs
+      ),
+      authorize?: false,
+      tenant: tenant.id
+    )
+    |> Ash.create!(tenant: tenant.id)
+  end
+
+  defp exchange(tenant, path \\ "/items") do
+    HttpExchange
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      method: "GET",
+      url: "https://flow-replay.example.test#{path}",
+      status_code: 200,
+      client_ip: "127.0.0.1",
+      request_headers: %{"x-trace" => "abc"},
+      response_headers: %{},
+      requested_at: DateTime.utc_now()
+    })
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  defp record(tenant, pipeline, exchange) do
+    PipelineExecution
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: tenant.id,
+      pipeline_id: pipeline.id,
+      pipeline_revision: pipeline.revision,
+      exchange_id: exchange.id,
+      method: "GET",
+      original_url: exchange.url,
+      transformed_url: exchange.url,
+      conditions_matched: true,
+      summary: %{"steps" => []},
+      execution_time_us: 900,
+      success: true
+    })
+    |> Ash.create!(tenant: tenant.id, authorize?: false)
+  end
+
+  defp executions(conn, pipeline) do
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_tab=executions")
+    view
+  end
+
+  defp flow(view), do: :sys.get_state(view.pid).socket.assigns.flow
+
+  defp replay(view), do: :sys.get_state(view.pid).socket.assigns.replay
+
+  defp modal(view, id) do
+    {cid_to_component, _id_to_cid, _uuids} = :sys.get_state(view.pid).components
+
+    Enum.find_value(cid_to_component, fn
+      {_cid, {_module, ^id, assigns, _private, _prints}} -> assigns
+      _other -> nil
+    end)
+  end
+
+  defp delete_exchange(tenant, exchange) do
+    args = [Ecto.UUID.dump!(tenant.id), Ecto.UUID.dump!(exchange.id)]
+    Repo.query!("DELETE FROM http_exchanges WHERE tenant_id = $1 AND id = $2", args)
+  end
+
+  describe "the offers" do
+    test "the panel's button and the selected row's icon open the dialog on its exchange",
+         %{conn: conn, tenant: tenant} do
+      pipeline = pipeline(tenant)
+      older = record(tenant, pipeline, exchange(tenant, "/older"))
+      shown = exchange(tenant, "/newest")
+      newest = record(tenant, pipeline, shown)
+
+      view = executions(conn, pipeline)
+
+      assert has_element?(view, "#pipeline-flow-execution-replay")
+      assert has_element?(view, "#pipeline-flow-execution-replay-#{newest.id}")
+      refute has_element?(view, "#pipeline-flow-execution-replay-#{older.id}")
+      refute has_element?(view, "#pipeline-flow-execution-pick-#{newest.id} button")
+
+      view |> element("#pipeline-flow-execution-replay") |> render_click()
+      render(view)
+
+      assert replay(view).exchange_id == shown.id
+      assigns = modal(view, "pipeline-flow-replay-modal")
+      assert assigns.open
+      assert assigns.exchange_id == shown.id
+      assert assigns.pipeline.id == to_string(pipeline.id)
+      assert assigns.pipeline.name == pipeline.name
+      assert assigns.pipeline.revision == pipeline.revision
+      assert has_element?(view, "#replay-pipeline-pill", pipeline.name)
+    end
+
+    test "closing the dialog takes it away", %{conn: conn, tenant: tenant} do
+      pipeline = pipeline(tenant)
+      record(tenant, pipeline, exchange(tenant))
+      view = executions(conn, pipeline)
+
+      view |> element("#pipeline-flow-execution-replay") |> render_click()
+      render(view)
+      send(view.pid, {ReplayModal, :closed, "pipeline-flow-replay-modal"})
+      render(view)
+
+      assert replay(view) == nil
+      assert modal(view, "pipeline-flow-replay-modal") == nil
+    end
+
+    test "an exchange no longer stored offers no replay", %{conn: conn, tenant: tenant} do
+      pipeline = pipeline(tenant)
+      gone = exchange(tenant)
+      execution = record(tenant, pipeline, gone)
+      delete_exchange(tenant, gone)
+
+      view = executions(conn, pipeline)
+
+      refute has_element?(view, "#pipeline-flow-execution-replay")
+      refute has_element?(view, "#pipeline-flow-execution-replay-#{execution.id}")
+
+      render_click(view, "flow_execution_replay", %{"exchange" => gone.id})
+      assert replay(view) == nil
+    end
+
+    test "an id the flow does not offer is refused", %{conn: conn, tenant: tenant} do
+      pipeline = pipeline(tenant)
+      record(tenant, pipeline, exchange(tenant))
+      elsewhere = exchange(tenant, "/not-this-pipelines")
+      view = executions(conn, pipeline)
+
+      render_click(view, "flow_execution_replay", %{"exchange" => elsewhere.id})
+
+      assert replay(view) == nil
+      assert modal(view, "pipeline-flow-replay-modal") == nil
+    end
+
+    test "a member who may not replay is offered nothing, and refused the event",
+         %{conn: conn, tenant: tenant} do
+      pipeline = pipeline(tenant)
+      shown = exchange(tenant)
+      record(tenant, pipeline, shown)
+
+      viewer = AlterneraProxy.MaskingFixtures.member(tenant, "log_viewer")
+
+      view = executions(log_in_user(conn, viewer), pipeline)
+
+      refute has_element?(view, "#pipeline-flow-execution-replay")
+      refute has_element?(view, "#pipeline-flow-send-request")
+
+      render_click(view, "flow_execution_replay", %{"exchange" => shown.id})
+      assert replay(view) == nil
+    end
+
+    test "a private pipeline offers nothing", %{conn: conn, tenant: tenant} do
+      pipeline = pipeline(tenant, %{private: true})
+      shown = exchange(tenant)
+      record(tenant, pipeline, shown)
+
+      view = executions(conn, pipeline)
+
+      refute has_element?(view, "#pipeline-flow-execution-replay")
+      refute has_element?(view, "#pipeline-flow-send-request")
+
+      render_click(view, "flow_execution_replay", %{"exchange" => shown.id})
+      assert replay(view) == nil
+    end
+  end
+
+  describe "Send request in the heading" do
+    test "opens the picked execution", %{conn: conn, tenant: tenant} do
+      pipeline = pipeline(tenant)
+      shown = exchange(tenant)
+      record(tenant, pipeline, shown)
+      view = executions(conn, pipeline)
+
+      view |> element("#pipeline-flow-send-request") |> render_click()
+
+      assert replay(view).exchange_id == shown.id
+    end
+
+    test "with none picked, the connected exchange", %{conn: conn, tenant: tenant} do
+      connected = exchange(tenant, "/connected")
+      pipeline = pipeline(tenant, %{source_exchange_id: connected.id})
+      record(tenant, pipeline, exchange(tenant, "/last-match"))
+
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+
+      view |> element("#pipeline-flow-send-request") |> render_click()
+
+      assert replay(view).exchange_id == connected.id
+    end
+
+    test "with none connected, the last match", %{conn: conn, tenant: tenant} do
+      pipeline = pipeline(tenant)
+      last = exchange(tenant, "/last-match")
+      record(tenant, pipeline, last)
+
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+
+      view |> element("#pipeline-flow-send-request") |> render_click()
+
+      assert replay(view).exchange_id == last.id
+    end
+
+    test "with nothing recorded it opens a new request on the pipeline",
+         %{conn: conn, tenant: tenant} do
+      pipeline =
+        pipeline(tenant, %{
+          host_pattern: "new-request.example.test",
+          conditions: [
+            %{"type" => "method", "operator" => "equals", "value" => "POST"},
+            %{"type" => "path", "operator" => "template", "value" => "/orders/{id}"}
+          ]
+        })
+
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+
+      view |> element("#pipeline-flow-send-request") |> render_click()
+      render(view)
+
+      assert %{
+               request: %{
+                 method: "POST",
+                 url: "https://new-request.example.test/orders/{id}",
+                 direction: :forward
+               }
+             } = replay(view)
+
+      dialog = modal(view, "pipeline-flow-replay-modal")
+      assert dialog.open
+      assert dialog.exchange_id == nil
+      assert dialog.url == "https://new-request.example.test/orders/{id}"
+      assert flow(view).edit_notice == nil
+    end
+
+    test "a draft open is passed on", %{conn: conn, tenant: tenant} do
+      pipeline = pipeline(tenant)
+      record(tenant, pipeline, exchange(tenant))
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+
+      :sys.replace_state(view.pid, fn state ->
+        flow = %{state.socket.assigns.flow | unseen_draft?: true}
+        put_in(state.socket.assigns.flow, flow)
+      end)
+
+      view |> element("#pipeline-flow-send-request") |> render_click()
+
+      assert replay(view).draft? == true
+    end
+  end
+
+  describe "the stored copy" do
+    # The connected exchange is gone; the pipeline keeps its copy.
+    defp connected_and_gone(tenant, pipeline) do
+      exchange = exchange(tenant)
+      copy = ExchangeSnapshot.build_for_pipeline(exchange)
+
+      Repo.query!(
+        "UPDATE pipelines SET source_exchange_id = $1, linked_exchange_snapshot = $2, " <>
+          "linked_exchange_snapshot_at = now() WHERE id = $3",
+        [Ecto.UUID.dump!(exchange.id), copy, Ecto.UUID.dump!(pipeline.id)]
+      )
+
+      delete_exchange(tenant, exchange)
+      exchange
+    end
+
+    test "the panel's button opens the dialog from it", %{conn: conn, tenant: tenant} do
+      pipeline = pipeline(tenant)
+      gone = connected_and_gone(tenant, pipeline)
+
+      view = executions(conn, pipeline)
+
+      view |> element("#pipeline-flow-execution-replay") |> render_click()
+      render(view)
+
+      assert %{copy: %{pipeline_id: id, exchange_id: exchange_id, direction: :forward}} =
+               replay(view)
+
+      assert id == to_string(pipeline.id)
+      assert exchange_id == gone.id
+
+      dialog = modal(view, "pipeline-flow-replay-modal")
+      assert dialog.open
+      assert dialog.exchange_id == gone.id
+      assert dialog.url == gone.url
+      assert has_element?(view, "#replay-pipeline-source", "from the stored copy of")
+    end
+
+    test "the heading falls back on it", %{conn: conn, tenant: tenant} do
+      pipeline = pipeline(tenant)
+      gone = connected_and_gone(tenant, pipeline)
+
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+
+      view |> element("#pipeline-flow-send-request") |> render_click()
+
+      assert %{copy: %{exchange_id: exchange_id}} = replay(view)
+      assert exchange_id == gone.id
+    end
+
+    test "a member who may not replay is refused the event", %{conn: conn, tenant: tenant} do
+      pipeline = pipeline(tenant)
+      gone = connected_and_gone(tenant, pipeline)
+      viewer = MaskingFixtures.member(tenant, "log_viewer")
+
+      view = conn |> log_in_user(viewer) |> executions(pipeline)
+
+      refute has_element?(view, "#pipeline-flow-execution-replay")
+      render_click(view, "flow_execution_replay", %{"exchange" => gone.id})
+      assert replay(view) == nil
+    end
+  end
+
+  describe "Show on the flow" do
+    test "the flow's Executions pick the replay's exchange", %{conn: conn, tenant: tenant} do
+      pipeline = pipeline(tenant)
+      record(tenant, pipeline, exchange(tenant, "/source"))
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+
+      replayed = exchange(tenant, "/replayed")
+      execution = record(tenant, pipeline, replayed)
+
+      send(
+        view.pid,
+        {ReplayModal, :show_run, "pipeline-flow-replay-modal",
+         %{pipeline_id: to_string(pipeline.id), exchange_id: replayed.id}}
+      )
+
+      render(view)
+
+      assert flow(view).details_tab == :executions
+      assert flow(view).executions.picked == replayed.id
+      assert has_element?(view, "#pipeline-flow-execution-#{execution.id}[aria-current='true']")
+    end
+  end
+
+  describe "Show on the flow, on a pipeline connected to another exchange" do
+    test "previews the replay, not the connected exchange", %{conn: conn, tenant: tenant} do
+      connected = exchange(tenant)
+      pipeline = pipeline(tenant)
+      record(tenant, pipeline, connected)
+
+      {:ok, pipeline} =
+        Ash.update(pipeline, %{source_exchange_id: connected.id},
+          action: :connect_exchange,
+          authorize?: false,
+          tenant: tenant.id
+        )
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow?pipeline_tab=executions")
+
+      replayed = exchange(tenant)
+      execution = record(tenant, pipeline, replayed)
+
+      send(
+        view.pid,
+        {ReplayModal, :show_run, "pipeline-flow-replay-modal",
+         %{pipeline_id: to_string(pipeline.id), exchange_id: replayed.id}}
+      )
+
+      render(view)
+
+      assert flow(view).executions.picked == replayed.id
+      assert flow(view).preview.exchange_id == replayed.id
+      assert has_element?(view, "#pipeline-flow-execution-#{execution.id}[aria-current='true']")
+    end
+  end
+
+  describe "in a Workbench tab" do
+    test "a new request opens in the Workbench's dialog", %{conn: conn, tenant: tenant} do
+      set_feature_flag(:workbench_enabled, true)
+      pipeline = pipeline(tenant, %{host_pattern: "workbench-new.example.test"})
+
+      {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
+      render_hook(view, "init", %{"url" => "http://localhost/monitor", "stored" => nil})
+
+      render_hook(view, "open", %{
+        "item" => "pipeline-flow:#{pipeline.id}?pipeline_tab=executions"
+      })
+
+      render(view)
+
+      view |> element("[id$='-send-request']") |> render_click()
+      render(view)
+
+      assert modal(view, "workbench-replay-modal").url == "https://workbench-new.example.test/"
+    end
+
+    test "the event opens the Workbench's dialog, with the pipeline",
+         %{conn: conn, tenant: tenant} do
+      pipeline = pipeline(tenant)
+      shown = exchange(tenant)
+      record(tenant, pipeline, shown)
+
+      set_feature_flag(:workbench_enabled, true)
+      {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
+      render_hook(view, "init", %{"url" => "http://localhost/monitor", "stored" => nil})
+
+      render_hook(view, "open", %{
+        "item" => "pipeline-flow:#{pipeline.id}?pipeline_tab=executions"
+      })
+
+      render(view)
+
+      view
+      |> element("[id$='-flow-execution-replay']")
+      |> render_click()
+
+      render(view)
+      assigns = modal(view, "workbench-replay-modal")
+      assert assigns.open
+      assert assigns.exchange_id == shown.id
+      assert assigns.pipeline.id == to_string(pipeline.id)
+    end
+  end
+
+  describe "the replay mark" do
+    test "the row and the panel say it, and link to the source", %{conn: conn, tenant: tenant} do
+      pipeline = pipeline(tenant)
+      source = exchange(tenant, "/source")
+      source_run = record(tenant, pipeline, source)
+      replayed = exchange(tenant, "/replayed")
+      run = record(tenant, pipeline, replayed)
+      :ok = ReplayRun.mark(replayed.id, source.id, tenant.id)
+
+      view = executions(conn, pipeline)
+
+      assert has_element?(
+               view,
+               "#pipeline-flow-execution-#{run.id} .alternera-pill-purple",
+               "replay"
+             )
+
+      refute has_element?(
+               view,
+               "#pipeline-flow-execution-#{source_run.id} .alternera-pill-purple"
+             )
+
+      assert has_element?(view, "#pipeline-flow-execution-replay-of button", "Replay of")
+
+      view |> element("#pipeline-flow-execution-replay-of button") |> render_click()
+
+      assert flow(view).executions.picked == source.id
+    end
+
+    test "a source the list does not offer is plain text", %{conn: conn, tenant: tenant} do
+      pipeline = pipeline(tenant)
+      replayed = exchange(tenant, "/replayed")
+      record(tenant, pipeline, replayed)
+      source = exchange(tenant, "/source-elsewhere")
+      :ok = ReplayRun.mark(replayed.id, source.id, tenant.id)
+
+      view = executions(conn, pipeline)
+
+      assert has_element?(view, "#pipeline-flow-execution-replay-of", "Replay of")
+      refute has_element?(view, "#pipeline-flow-execution-replay-of button")
+    end
+  end
+end

@@ -61,6 +61,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   alias AlterneraProxy.StreamTypes
   alias AlterneraProxy.Testing.PipelineTests
   alias AlterneraProxyWeb.Components.AlterneraExpandableTree
+  alias AlterneraProxyWeb.Components.ReplayModal
   alias AlterneraProxyWeb.ListChanges
   alias AlterneraProxyWeb.Live.Hooks.VisibilityHook
   alias AlterneraProxyWeb.Live.Shared.CompiledVersions
@@ -73,6 +74,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   alias AlterneraProxyWeb.Periods
   alias AlterneraProxyWeb.PipelinesLive.ExecutionsTab
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
+  alias AlterneraProxyWeb.PipelinesLive.ReplayHost
+  alias AlterneraProxyWeb.PipelinesLive.ReplayPicker
   alias AlterneraProxyWeb.PipelinesLive.TestReview
   alias AlterneraProxyWeb.PipelinesLive.TestSchedule
   alias AlterneraProxyWeb.PipelinesLive.TestStatus
@@ -228,6 +231,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       |> assign(:sort_direction, :asc)
       # Tree view / labels state
       |> assign(:view_mode, :labels)
+      # The send icon's popover, read on the click, and the Replay dialog.
+      |> assign(:replay_picker, nil)
+      |> assign(:replay, nil)
       # The list has not been read yet (start_initial_load/1).
       |> assign(:list_loading, true)
       |> assign(:group_by_keys, [])
@@ -855,6 +861,60 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   end
 
   @impl true
+  # The send icon: its popover reads on the click (`ReplayPicker`), again
+  # for each open. The role is read again too.
+  def handle_event("replay_picker_open", %{"id" => id}, socket) when is_binary(id) do
+    %{current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    with :granted <- test_write(socket, "replay_picker_open", "replay a request"),
+         {:ok, picker} <- ReplayPicker.read(id, user, tenant_id) do
+      {:noreply, assign(socket, :replay_picker, picker)}
+    else
+      {:refused, reason} ->
+        Logger.warning("PipelinesLive: Send a request refused: #{reason}")
+        {:noreply, notify_error(socket, "That pipeline offers no request to send.")}
+    end
+  end
+
+  def handle_event("replay_picker_close", _params, socket),
+    do: {:noreply, assign(socket, :replay_picker, nil)}
+
+  # A pick: the id came from the browser, so it must be one the popover holds.
+  def handle_event("replay_picker_pick", %{"exchange" => id}, socket) do
+    picker = socket.assigns.replay_picker
+
+    if picker && ReplayPicker.offered?(picker, id) do
+      case test_write(socket, "replay_picker_pick", "replay a request") do
+        :granted ->
+          source = ReplayPicker.source(picker, id)
+          {:noreply, socket |> assign(:replay_picker, nil) |> open_replay(picker, source)}
+
+        {:refused, message} ->
+          {:noreply, notify_error(socket, message)}
+      end
+    else
+      Logger.warning("PipelinesLive: ignored the pick of exchange #{inspect(id)} for a replay")
+      {:noreply, socket}
+    end
+  end
+
+  # New request in the popover: the pipeline was read when it opened.
+  def handle_event("replay_picker_new", _params, socket) do
+    case {socket.assigns.replay_picker,
+          test_write(socket, "replay_picker_new", "replay a request")} do
+      {nil, _access} ->
+        Logger.warning("PipelinesLive: ignored New request with no popover open")
+        {:noreply, socket}
+
+      {picker, :granted} ->
+        source = %{request: picker.request}
+        {:noreply, socket |> assign(:replay_picker, nil) |> open_replay(picker, source)}
+
+      {_picker, {:refused, message}} ->
+        {:noreply, notify_error(socket, message)}
+    end
+  end
+
   def handle_event("test_pipeline", %{"id" => id}, socket) do
     pipeline = Pipeline.get_pipeline!(id, actor: socket.assigns.current_user)
 
@@ -1815,6 +1875,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   @impl true
   # The first list (start_initial_load/1). A load that ran in between, or a
   # tab that is not the pipelines list, answered it already.
+  def handle_info({ReplayModal, :closed, _id}, socket),
+    do: {:noreply, assign(socket, :replay, nil)}
+
+  def handle_info({ReplayModal, :show_run, _id, run}, socket),
+    do: {:noreply, show_replay_run(socket, run)}
+
   def handle_info(:initial_list_load, socket) do
     if socket.assigns.list_loading and socket.assigns.active_tab in [nil, "pipelines"],
       do: {:noreply, maybe_load_view(socket)},
@@ -2875,6 +2941,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     default: %{},
     doc: "the tenant's node test schedules by their labels (`TestSchedule.by_labels/2`)"
 
+  attr :replay_picker, :map,
+    default: nil,
+    doc: "the send icon's popover open (`ReplayPicker.t()`), handed to its leaf as its state"
+
   # The marks go into each leaf's state, not into `ctx`: every renderer reads
   # the context, so a mark there would re-send the whole tree; a leaf's state
   # changes only for the leaf it marks.
@@ -2902,7 +2972,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
           fn item, _expanded? ->
             %{
               change_mark: @change_marks[to_string(item.id)],
-              tests: @test_status[to_string(item.id)]
+              tests: @test_status[to_string(item.id)],
+              replay_picker:
+                if(@replay_picker && @replay_picker.pipeline.id == to_string(item.id),
+                  do: @replay_picker
+                )
             }
           end
         )
@@ -3189,6 +3263,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
             class="h-4 w-4"
           />
         </button>
+        <%!-- What can be sent, read on the click (`ReplayPicker`). --%>
+        <span
+          :if={@ctx[:can_write_tests?] and not Private.private?(@item)}
+          class="relative inline-flex"
+        >
+          <button
+            id={"pipeline-tree-replay-#{@item.id}"}
+            type="button"
+            phx-click="replay_picker_open"
+            phx-value-id={@item.id}
+            class="alternera-icon-btn text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/20"
+            title="Send a request"
+            aria-label={"Send a request: #{@item.name}"}
+          >
+            <.icon name="hero-paper-airplane" class="h-4 w-4" />
+          </button>
+          <ReplayPicker.popover
+            :if={@state[:replay_picker]}
+            picker={@state[:replay_picker]}
+            current_user={@ctx.current_user}
+          />
+        </span>
         <button
           phx-click="test_pipeline"
           phx-value-id={@item.id}
@@ -4541,6 +4637,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
 
       {:refused, message} ->
         notify_error(socket, message)
+    end
+  end
+
+  defp open_replay(socket, picker, source) do
+    %{current_user: user, tenant_id: tenant_id, pipeline_drafts: drafts} = socket.assigns
+
+    ask =
+      Map.merge(source, %{
+        pipeline: picker.pipeline,
+        draft?: Map.has_key?(drafts, picker.pipeline.id)
+      })
+
+    ReplayHost.open(socket, "pipelines-replay-modal", ReplayHost.attrs(ask, user, tenant_id))
+  end
+
+  # The dialog's Show on the flow: the flow's Executions on the exchange, a
+  # tab with the Workbench on, as the row's Pipeline link.
+  defp show_replay_run(socket, %{pipeline_id: pipeline_id, exchange_id: exchange_id}) do
+    if Workbench.enabled?() do
+      key = FlowComponents.workbench_key(pipeline_id, exchange_id, tab: :executions)
+      Workbench.open_or_queue(socket, key)
+    else
+      push_navigate(socket,
+        to: FlowComponents.flow_path(pipeline_id, exchange_id, tab: :executions)
+      )
     end
   end
 

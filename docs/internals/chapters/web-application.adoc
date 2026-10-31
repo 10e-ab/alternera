@@ -939,7 +939,24 @@ with the pipeline's `:connect_exchange` action (no revision, no version),
 which copies the exchange and its executions, or as a draft operation
 when a draft is open, whose Save would otherwise be refused as moved. An
 exchange the pipeline is connected to that the list does not hold is
-pinned over it and previews from that copy once it is gone. To redraw as the draft changes it observes the
+pinned over it and previews from that copy once it is gone.
+`FlowExecutions.replay/3` is the offer of a replay: `flow_execution_replay`
+names an exchange, which must be `offered?/2`, or none, for the heading's
+Send request (the pick, the connected exchange, the last match, and with none
+of them a new request). It reads `TestWriteAccess` again, refuses a private
+pipeline and an exchange no longer stored, except the connected one while the
+pipeline keeps its copy, and leaves the ask in the state for the host, which
+takes it (`take_replay/1`) as it takes a run. An ask names an `:exchange_id`, a
+`:copy` or a `:request`, which `ReplayHost.opening/1` turns into the dialog's
+`open_exchange`, `open_copy` or `open_request`. `ReplayRequest.new/2` builds the
+last from the pipeline: the first method of its method condition else `GET`,
+https, a literal host else `<host>`, the path of `PathLabel.condition_path/1`
+else `/`, and `:reverse` for any `SiteUpstream.site/2` but `:forward`. The
+flow page and the pipelines list draw `ReplayModal` only while `@replay` is set
+(`ReplayHost`). The list's send icon reads `ReplayPicker.read/3` on the click,
+one day of `pipeline_executions` held to 5 seconds, its Connected row reads the
+copy once the exchange is gone, and its pick must be one the popover holds. The status query
+also reads the exchanges' `metadata`, for the `replay_of` a row shows. To redraw as the draft changes it observes the
 session (`Session.observe/2`, a cast, so a busy session never holds up
 a mount): an observer is sent
 `{:editing_observed, key}` on every operation, resync, commit, discard,
@@ -1664,6 +1681,10 @@ The exchange viewer's Replay opens `Components.ReplayModal`, which
 tenant and masking, and opens with `send_update/3` as the monitor's HTTP
 tab does; the frame drops its Escape and backdrop until the dialog
 reports its close (`notify_close`).
+A pipeline's flow tab opens the same dialog with `{:workbench_replay, attrs}`
+naming the pipeline (`PipelinesLive.ReplayHost.attrs/3`); `notify_run` sends
+its Show on the flow back as `{ReplayModal, :show_run, id, run}`, which
+`WorkbenchLive` turns into an open of `workbench_key/3` with `tab: :executions`.
 
 A page opens an item two ways. A link or button marked
 `data-workbench-open="<key>"` is caught by the hook's capture-phase

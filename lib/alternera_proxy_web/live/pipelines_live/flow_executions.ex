@@ -32,6 +32,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
       revision and no save, unless a draft is open: its Save writes the
       pipeline and would otherwise find it moved, so the link goes in the
       draft.
+    * `replay/3` asks the host to open the Replay dialog on an exchange the
+      flow offers (`take_replay/1`, `PipelinesLive.ReplayHost`), or with none
+      named the picked execution's, else the connected one, else the last
+      match's, else on a new request (`PipelinesLive.ReplayRequest`). The
+      connected exchange, once gone, goes from the pipeline's copy. Not for
+      a private pipeline, which no request reaches, nor another exchange no
+      longer stored. `show_run/3` is the dialog's Show on the flow.
 
   The window functions take any map holding `executions_window`, and read
   a list only when it also holds `executions`: the test editor's Executions
@@ -65,10 +72,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowParallel
   alias AlterneraProxyWeb.PipelinesLive.FlowState
+  alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
+  alias AlterneraProxyWeb.PipelinesLive.LastMatch
+  alias AlterneraProxyWeb.PipelinesLive.PreviewSetup
+  alias AlterneraProxyWeb.PipelinesLive.ReplayRequest
   alias AlterneraProxyWeb.ProxyMonitor.FilterHelpers
   alias AlterneraProxyWeb.ProxyMonitor.PaginationHelpers
   alias AlterneraProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
   alias AlterneraProxyWeb.ProxyMonitor.Shared.ScanCap
+  alias AlterneraProxyWeb.TestWriteAccess
 
   @per_page 20
   @default_range :today
@@ -92,7 +104,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
           time_us: non_neg_integer() | nil,
           success?: boolean() | nil,
           error: String.t() | nil,
-          status: pos_integer() | :gone | nil
+          status: pos_integer() | :gone | nil,
+          replay_of: String.t() | nil
         }
 
   @type t :: %{
@@ -483,6 +496,166 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
     |> then(&put_in(&1.executions.picked, id))
   end
 
+  @doc "Whether the flow offers a replay at all: the viewer's role, a pipeline requests reach."
+  @spec replay_offered?(FlowState.t()) :: boolean()
+  def replay_offered?(state) do
+    Map.get(state, :can_replay?, false) and not FlowState.new?(state) and
+      not FlowState.historical?(state) and not FlowState.private?(state)
+  end
+
+  @doc """
+  Asks the host to open the Replay dialog on the exchange `id`, which the
+  browser named, so it must be one the flow offers; nil is the heading's Send
+  request, which takes the picked execution's, else the connected one, else
+  the last match's. The role is read again. `take_replay/1` hands it over.
+  """
+  @spec replay(FlowState.t(), String.t() | nil, term()) :: FlowState.t()
+  def replay(state, id, user) do
+    cond do
+      not replay_offered?(state) ->
+        ignored("replay", id, state)
+
+      is_binary(id) and not offered?(state, id) ->
+        ignored("replay", id, state)
+
+      true ->
+        case TestWriteAccess.check(user, state.tenant_id) do
+          :granted ->
+            ask_replay(state, id, user)
+
+          access ->
+            TestWriteAccess.log_refusal("Pipeline flow replay", user, state.tenant_id, access)
+
+            %{
+              state
+              | edit_notice: {:error, TestWriteAccess.refusal_message(access, "replay a request")}
+            }
+        end
+    end
+  end
+
+  # The heading's Send request: the first candidate there is something of to
+  # send, else a new request.
+  defp ask_replay(state, nil, user) do
+    state
+    |> replay_candidates(user)
+    |> Enum.find_value(&replay_source(state, &1, user))
+    |> case do
+      nil -> asked(state, %{request: ReplayRequest.new(state.pipeline, state.tenant_id)})
+      source -> asked(state, source)
+    end
+  end
+
+  defp ask_replay(state, id, user) do
+    case replay_source(state, id, user) do
+      nil -> %{state | edit_notice: {:info, "That exchange is no longer stored."}}
+      source -> asked(state, source)
+    end
+  end
+
+  # An exchange goes from the store, else, connected, from the pipeline's copy.
+  defp replay_source(state, id, user) do
+    cond do
+      stored?(state, id, user) ->
+        %{exchange_id: id}
+
+      id == FlowState.linked_exchange_id(state) and copy_kept?(state, id, user) ->
+        %{
+          copy: %{
+            pipeline_id: to_string(state.pipeline.id),
+            exchange_id: id,
+            direction: ReplayRequest.direction(state.pipeline, state.tenant_id)
+          }
+        }
+
+      true ->
+        nil
+    end
+  end
+
+  defp copy_kept?(state, id, user) do
+    match?(
+      {{:ok, _copy}, _at},
+      PreviewSetup.linked_copy(to_string(state.pipeline.id), id, user, state.tenant_id)
+    )
+  end
+
+  defp asked(state, source) do
+    ask =
+      Map.merge(source, %{
+        pipeline: %{
+          id: to_string(state.pipeline.id),
+          name: state.pipeline.name,
+          revision: Map.get(state.pipeline, :revision)
+        },
+        draft?: open_draft?(state)
+      })
+
+    Map.put(state, :replay_asked, ask)
+  end
+
+  defp replay_candidates(state, user) do
+    picked = state.executions && state.executions.picked
+
+    [picked, FlowState.linked_exchange_id(state), last_match_exchange(state, user)]
+    |> Enum.filter(&is_binary/1)
+    |> Enum.uniq()
+  end
+
+  defp last_match_exchange(%{last_match: {:ok, %{exchange_id: id}}}, _user), do: id
+
+  defp last_match_exchange(%{last_match: nil} = state, user) do
+    case LastMatch.fetch(to_string(state.pipeline.id), user, state.tenant_id) do
+      {:ok, %{exchange_id: id}} -> id
+      _none_or_logged -> nil
+    end
+  end
+
+  defp last_match_exchange(_state, _user), do: nil
+
+  defp open_draft?(state) do
+    state.unseen_draft? or (is_map(state.draft) and Map.get(state.draft, :dirty?, false) == true)
+  end
+
+  defp stored?(state, id, user) do
+    HttpExchange
+    |> Ash.Query.filter(id == ^id and id >= ^TrafficQuery.id_floor_for(id))
+    |> Ash.Query.select([:id])
+    |> Ash.read_one(actor: user, tenant: state.tenant_id, timeout: @read_ms)
+    |> case do
+      {:ok, exchange} ->
+        exchange != nil
+
+      {:error, error} ->
+        Logger.error("Pipeline flow: exchange #{id} not read for a replay: #{inspect(error)}")
+        false
+    end
+  end
+
+  @doc "The replay asked for since the last call, for the host: `{state, ask | nil}`."
+  @spec take_replay(FlowState.t()) :: {FlowState.t(), map() | nil}
+  def take_replay(state) do
+    {ask, state} = Map.pop(state, :replay_asked)
+    {state, ask}
+  end
+
+  @doc """
+  The dialog's Show on the flow: Executions, read again, with the replay's
+  exchange picked and previewed on the diagram.
+  """
+  @spec show_run(FlowState.t(), String.t(), term()) :: FlowState.t()
+  def show_run(state, exchange_id, user) do
+    state
+    |> FlowState.open_exchange(exchange_id)
+    |> FlowTestEditing.show_tab("executions", user)
+    |> pick_shown(exchange_id, user)
+  end
+
+  # A connected exchange keeps the preview on opening the tab: the replay
+  # takes it. A test being edited can hold the tab back.
+  defp pick_shown(%{details_tab: :executions} = state, id, user), do: pick(state, id, user)
+  defp pick_shown(state, _id, _user), do: state
+
   @doc "The exchange the preview shows, if any: its row is the marked one."
   @spec previewed(FlowState.t()) :: String.t() | nil
   def previewed(%{preview: %{exchange_id: id}}), do: id
@@ -523,11 +696,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
 
     case Enum.find(preview.executions, &(to_string(&1.pipeline_id) == pipeline_id)) do
       nil ->
-        %{blank(id) | status: preview_status(preview, exchange)}
+        %{blank(id) | status: preview_status(preview, exchange), replay_of: replay_of(exchange)}
         |> Map.merge(exchange_fields(exchange))
 
       execution ->
-        row(execution, preview_status(preview, exchange))
+        row(execution, %{
+          status: preview_status(preview, exchange),
+          replay_of: replay_of(exchange)
+        })
     end
   end
 
@@ -558,16 +734,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
       time_us: nil,
       success?: nil,
       error: nil,
-      status: nil
+      status: nil,
+      replay_of: nil
     }
   end
 
-  # A row of the list, the connected exchange, or what was picked before
-  # the range or the page moved it off the list.
-  defp offered?(state, id) do
-    id in [FlowState.linked_exchange_id(state), state.executions.arrived] or
-      Enum.any?(state.executions.rows, &(&1.exchange_id == id))
+  @doc """
+  Whether the flow offers the exchange `id`: a row of the list, the connected
+  exchange, or what was picked before the range or the page moved it off the
+  list.
+  """
+  @spec offered?(FlowState.t(), String.t()) :: boolean()
+  def offered?(%{executions: %{} = executions} = state, id) do
+    id in [FlowState.linked_exchange_id(state), executions.arrived] or
+      Enum.any?(executions.rows, &(&1.exchange_id == id))
   end
+
+  def offered?(state, id), do: id == FlowState.linked_exchange_id(state)
 
   defp ignored(what, id, state) do
     Logger.warning(
@@ -628,8 +811,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
 
       {:ok, executions} ->
         {shown, has_next?} = PaginationHelpers.sentinel_pagination(executions, @per_page)
-        statuses = statuses(shown, state, user)
-        rows = Enum.map(shown, &row(&1, status(&1, statuses)))
+        rows = rows(shown, to_string(state.pipeline.id), state.tenant_id, user)
 
         {%{empty | rows: rows, has_next?: has_next?}, state}
 
@@ -682,7 +864,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
     end
   end
 
-  defp row(execution, status) do
+  @doc "The rows of `executions`, each with its exchange's status and replay mark."
+  @spec rows([struct()], String.t(), String.t(), term()) :: [row()]
+  def rows(executions, pipeline_id, tenant_id, user) do
+    read = exchanges(executions, pipeline_id, tenant_id, user)
+    Enum.map(executions, &row(&1, exchange_facts(&1, read)))
+  end
+
+  defp row(execution, %{status: status, replay_of: replay_of}) do
     %{
       id: to_string(execution.id),
       exchange_id: execution.exchange_id,
@@ -693,18 +882,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
       time_us: execution.execution_time_us,
       success?: execution.success,
       error: execution.error_message,
-      status: status
+      status: status,
+      replay_of: replay_of
     }
   end
 
-  defp status(%{exchange_id: nil}, _statuses), do: nil
-  defp status(_execution, nil), do: nil
-  defp status(%{exchange_id: id}, statuses), do: Map.get(statuses, id, :gone)
+  @no_facts %{status: nil, replay_of: nil}
 
-  # The status codes of the shown exchanges, by exchange id, in one query
-  # from the oldest; nil when they could not be read, so that no row claims
-  # its exchange is gone.
-  defp statuses(executions, state, user) do
+  defp exchange_facts(%{exchange_id: nil}, _read), do: @no_facts
+  defp exchange_facts(_execution, nil), do: @no_facts
+
+  defp exchange_facts(%{exchange_id: id}, read),
+    do: Map.get(read, id, %{status: :gone, replay_of: nil})
+
+  defp replay_of(%{metadata: %{"replay_of" => id}}) when is_binary(id), do: id
+  defp replay_of(_exchange), do: nil
+
+  # The status code and replay mark of the shown exchanges, by exchange id,
+  # in one query from the oldest; nil when they could not be read, so that no
+  # row claims its exchange is gone.
+  defp exchanges(executions, pipeline_id, tenant_id, user) do
     case executions |> Enum.map(& &1.exchange_id) |> Enum.reject(&is_nil/1) |> Enum.uniq() do
       [] ->
         %{}
@@ -712,16 +909,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
       ids ->
         HttpExchange
         |> Ash.Query.filter(id in ^ids and id >= ^TrafficQuery.id_floor_for(Enum.min(ids)))
-        |> Ash.Query.select([:id, :status_code])
-        |> Ash.read(actor: user, tenant: state.tenant_id)
+        |> Ash.Query.select([:id, :status_code, :metadata])
+        |> Ash.read(actor: user, tenant: tenant_id)
         |> case do
           {:ok, exchanges} ->
-            Map.new(exchanges, &{&1.id, &1.status_code})
+            Map.new(exchanges, &{&1.id, %{status: &1.status_code, replay_of: replay_of(&1)}})
 
           {:error, error} ->
             Logger.error(
               "Pipeline flow: the status codes of #{length(ids)} exchanges of pipeline " <>
-                "#{state.pipeline.id} not read: #{inspect(error)}"
+                "#{pipeline_id} not read: #{inspect(error)}"
             )
 
             nil
@@ -735,7 +932,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
 
   # An id from the pipeline need not be a UUIDv7 (`TrafficQuery.id_floor_for/2`
   # says why this can raise).
-  defp exchange_time(id) do
+  @doc "When an exchange was recorded, read off its id; nil for an id that does not say."
+  @spec exchange_time(String.t()) :: DateTime.t() | nil
+  def exchange_time(id) do
     case UUIDv7.to_datetime(id) do
       {:ok, at} -> at
       {:error, _not_v7} -> nil

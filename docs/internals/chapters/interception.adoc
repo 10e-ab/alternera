@@ -5338,6 +5338,36 @@ inputs, the parameters and the call outputs from
 output goes first), and `FlowState` shows those executions on the diagram.
 `ApiActions`' preview does the same for the copy of a deleted exchange.
 
+A replay made from a pipeline's page is not a preview: it reaches the real
+upstream through saved revisions. `Proxy.ReplayExecutor.replay/2` takes the
+exchange's `:direction`, and `:reverse` in `:proxy` mode dials the reverse
+listener on loopback for the URL's scheme, carrying the replay's trace as a
+`traceparent`, where the forward door takes it in the `InternalAuth` token;
+there the tenant's recording decides and `:record_exchange` does not apply.
+The dialog then runs `Pipelines.ReplayRun.find/5` off the LiveView process: the
+exchange and its executions reach the database by two buffers after the
+response, so it polls the trace for up to 3 seconds, every 150 ms, for the
+trace's newest exchange with no parent and the pipeline's execution on it, and
+answers `{:ran, _}`, `{:not_run, _}` or `:not_found`. `ReplayRun.mark/3` writes
+`replay_of`, the exchange repeated, in the exchange's `metadata`, for the flow's
+Executions.
+
+The dialog can open with no stored exchange. `open_copy` reads the pipeline's
+copy (`PreviewSetup.linked_copy/4`, `ExchangeSnapshot.as_exchange/2`), which
+holds text bodies only, no client protocol and no direction: the host passes
+the direction (`ReplayRequest.direction/2`) and the request goes as HTTP/1.1.
+Masking works on it as on an exchange, `masked_values_destination/1` included,
+since the copy keeps the URL. Values in a copy were recorded redacted, so a
+header or query param holding `DataRedactor.redacted_value/0` starts unchecked,
+and a send carrying the token is refused, unless re-authorizing replaces that
+`Authorization`. A body that is cut (`request_is_truncated`, at
+`ExchangeSnapshot.max_body_size/0`), holds the token, or was not copied
+(`not_copied`, `capture_failed`) is refused until it is edited or cleared, and
+one locked by masking until it is cleared. The mark names the exchange the copy
+is of. `open_request` has no exchange: no headers, no body, HTTP/1.1, no mark,
+and a send is refused while `ReplayRequest.unfinished_url?/1` holds. A refusal
+is logged and shown in the Response column.
+
 `Pipelines.Preview.run/3` is the editor's preview against that exchange
 or the pipeline's last match, and the `preview` action's and the MCP
 `preview_pipeline` tool's (`Pipelines.ApiActions.preview/3`, which loads

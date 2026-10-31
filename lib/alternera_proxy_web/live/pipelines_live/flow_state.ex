@@ -49,6 +49,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   alias AlterneraProxyWeb.PipelinesLive.LastMatch
   alias AlterneraProxyWeb.PipelinesLive.PreviewSetup
   alias AlterneraProxyWeb.PipelineWriteAccess
+  alias AlterneraProxyWeb.TestWriteAccess
 
   # The tabs whose diagram shows the Preview's exchange run through the
   # pipeline as drawn.
@@ -110,6 +111,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           called: %{String.t() => String.t()},
           script_called: %{String.t() => %{id: String.t(), name: String.t()}},
           can_write?: boolean(),
+          can_replay?: boolean(),
           show_wrappers?: boolean(),
           draft:
             %{
@@ -412,6 +414,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       can_write?:
         not historical? and
           PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id)),
+      # The offers of a replay (`FlowExecutions.replay/3`, which reads it again).
+      can_replay?:
+        not historical? and TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id)),
       show_wrappers?: false,
       selected: nil,
       deleted?: false,

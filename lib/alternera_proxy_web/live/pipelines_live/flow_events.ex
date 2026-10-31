@@ -34,7 +34,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
       (`FlowInputs`). Each runs the dry run again.
     * `flow_test_pick` (`id`) and `flow_tests_run`: the
       Tests mode (`FlowTests`); the host starts the run.
-    * `flow_execution_pick` and `flow_execution_connect` (`exchange`),
+    * `flow_execution_pick`, `flow_execution_connect` and
+      `flow_execution_replay` (`exchange`; for the last, none is the heading's
+      Send request, `FlowExecutions.replay/3`),
       `flow_execution_panel` (`tab`), `flow_execution_range` (`time_range`),
       `flow_execution_step` (`dir`), `flow_execution_dates` (`date_from`,
       `date_to`) and `flow_execution_page` (`page`): the Executions mode
@@ -76,7 +78,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
              flow_test_pick flow_test_edit flow_test_new flow_test_edit_close flow_test_edit_stay
              flow_test_edit_discard run_preview flow_toggle_result flow_toggle_enabled flow_set_node
              flow_history_pick flow_history_compare flow_history_text flow_history_clear
-             flow_history_restore flow_history_panel flow_execution_pick flow_execution_connect flow_execution_panel
+             flow_history_restore flow_history_panel flow_execution_pick flow_execution_connect flow_execution_replay flow_execution_panel
              flow_execution_range flow_execution_step flow_execution_dates flow_execution_page
              flow_history_page flow_tests_page
              add_parameter remove_parameter
@@ -248,6 +250,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
 
   def handle("flow_execution_connect", %{"exchange" => id}, state, user) when is_binary(id),
     do: FlowExecutions.connect(state, id, user)
+
+  # The host opens the dialog (`FlowExecutions.take_replay/1`).
+  def handle("flow_execution_replay", %{"exchange" => id}, state, user) when is_binary(id),
+    do: FlowExecutions.replay(state, id, user)
+
+  def handle("flow_execution_replay", _params, state, user),
+    do: FlowExecutions.replay(state, nil, user)
 
   def handle("flow_execution_panel", %{"tab" => panel}, state, _user),
     do: FlowExecutions.show_panel(state, panel)

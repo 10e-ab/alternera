@@ -6,10 +6,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
       (`range_select`) over the pipeline's recorded executions in it, a page
       at a time, newest first, the connected exchange pinned over them when
       they do not hold it. A click previews one's exchange in the diagram.
-    * `panel/1`, in the details column: the execution picked, and Connect
-      pipeline to this exchange. With something selected on the diagram it
+    * `panel/1`, in the details column: the execution picked, Replay this
+      request… and Connect pipeline to this exchange. With something selected on the diagram it
       shares the column with the selection's details, a tab each
       (`FlowComponents`, `FlowExecutions.show_panel/2`).
+
+  A replay made from a pipeline's page carries a `replay` badge, purple, on
+  its row and in the panel, which says what it replays.
+  The panel's Replay this request… also stands on a connected exchange no
+  longer stored, while it previews from the pipeline's copy.
 
   Outcomes are in words, sky for a pass and orange for a failure, as the
   Observatory's (`ObservatoryLive.StatusColours`). URLs show as their path:
@@ -40,7 +45,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
         timezone: FlowExecutions.timezone(assigns.current_user),
         pinned: FlowExecutions.pinned(assigns.flow),
         linked: FlowState.linked_exchange_id(assigns.flow),
-        previewed: FlowExecutions.previewed(assigns.flow)
+        previewed: FlowExecutions.previewed(assigns.flow),
+        can_replay?: FlowExecutions.replay_offered?(assigns.flow)
       )
 
     ~H"""
@@ -168,10 +174,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
               >
                 connected
               </.alternera_badge>
+              <.alternera_badge :if={row.replay_of} color="purple">replay</.alternera_badge>
             </span>
             <span class="block text-xs tabular-nums text-gray-500 dark:text-gray-400">
               {details_text(row)}
             </span>
+          </button>
+          <button
+            :if={replayable?(@flow, row, @can_replay?) and row.exchange_id == @previewed}
+            type="button"
+            id={"#{@id}-execution-replay-#{row.id}"}
+            phx-click="flow_execution_replay"
+            phx-value-exchange={row.exchange_id}
+            phx-target={@target}
+            title="Replay this request…"
+            aria-label="Replay this request"
+            class="alternera-icon-btn"
+          >
+            <.icon name="hero-paper-airplane" class="w-4 h-4" />
           </button>
         </li>
       </ol>
@@ -200,7 +220,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
         row: row,
         connected?: row != nil and row.exchange_id == FlowState.linked_exchange_id(assigns.flow),
         revision: Map.get(assigns.flow.pipeline, :revision),
-        copy_at: copy_at(assigns.flow, row)
+        copy_at: copy_at(assigns.flow, row),
+        can_replay?: FlowExecutions.replay_offered?(assigns.flow)
       )
 
     ~H"""
@@ -240,10 +261,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
             </p>
             <div class="flex flex-wrap items-center gap-1.5">
               <.outcome_badge row={@row} />
+              <.alternera_badge :if={@row.replay_of} color="purple">replay</.alternera_badge>
               <span class="text-xs tabular-nums text-gray-500 dark:text-gray-400">
                 {details_text(@row)}
               </span>
             </div>
+            <p
+              :if={@row.replay_of}
+              id={"#{@id}-execution-replay-of"}
+              class="text-xs text-gray-600 dark:text-gray-300"
+            >
+              <%= if FlowExecutions.offered?(@flow, @row.replay_of) do %>
+                <button
+                  type="button"
+                  phx-click="flow_execution_pick"
+                  phx-value-exchange={@row.replay_of}
+                  phx-target={@target}
+                  class="text-blue-600 hover:underline dark:text-blue-400"
+                >
+                  Replay of {source_text(@row.replay_of, @current_user)}
+                </button>
+              <% else %>
+                Replay of {source_text(@row.replay_of, @current_user)}
+              <% end %>
+            </p>
             <p :if={@row.error} class="break-words text-xs text-gray-700 dark:text-gray-200">
               {@row.error}
             </p>
@@ -263,6 +304,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
               />
             </p>
           </section>
+          <.alternera_button
+            :if={replayable?(@flow, @row, @can_replay?)}
+            id={"#{@id}-execution-replay"}
+            size="sm"
+            variant="secondary"
+            phx-click="flow_execution_replay"
+            phx-value-exchange={@row.exchange_id}
+            phx-target={@target}
+          >
+            <.icon name="hero-paper-airplane" class="w-4 h-4 mr-1" /> Replay this request…
+          </.alternera_button>
           <section :if={@connected?} id={"#{@id}-execution-connected"} class="space-y-1">
             <.alternera_badge color="sky">Connected</.alternera_badge>
             <p :if={@copy_at} class="text-xs text-gray-600 dark:text-gray-300">
@@ -360,6 +412,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
     [row.time_us && FlowTimings.format(row.time_us), row.revision && "rev #{row.revision}"]
     |> Enum.reject(&is_nil/1)
     |> Enum.join(" · ")
+  end
+
+  # A gone exchange still goes from the pipeline's copy of it.
+  defp replayable?(flow, row, can_replay?) do
+    can_replay? and is_binary(row.exchange_id) and
+      (row.status != :gone or copy_at(flow, row) != nil)
+  end
+
+  defp source_text(exchange_id, user) do
+    case FlowExecutions.exchange_time(exchange_id) do
+      nil -> "an earlier exchange"
+      at -> at_text(at, user)
+    end
   end
 
   defp at_text(nil, _user), do: ""
