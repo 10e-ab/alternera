@@ -362,7 +362,7 @@
                 value="true"
                 checked={!static? && @compile_form[:include_disabled].value == "true"}
                 disabled={static?}
-                class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 disabled:opacity-50 dark:bg-gray-700 dark:border-gray-600"
+                class="alternera-check"
               />
               <span class={[
                 "ml-2 text-sm",
@@ -392,7 +392,7 @@
                 name={@compile_form[:static].name}
                 value="true"
                 checked={@compile_form[:static].value == "true"}
-                class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                class="alternera-check"
               />
               <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                 Static version (no runtime toggling)
@@ -418,7 +418,7 @@
                   name={@compile_form[:scope].name}
                   value="all"
                   checked={@compile_form[:scope].value != "selected"}
-                  class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 dark:bg-gray-700 dark:border-gray-600"
+                  class="alternera-radio"
                 />
                 <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">All tests</span>
               </label>
@@ -429,7 +429,7 @@
                   name={@compile_form[:scope].name}
                   value="selected"
                   checked={@compile_form[:scope].value == "selected"}
-                  class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 dark:bg-gray-700 dark:border-gray-600"
+                  class="alternera-radio"
                 />
                 <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">Selected tests</span>
               </label>
@@ -502,7 +502,7 @@
                       phx-click="toggle_compile_test"
                       phx-value-id={test.id}
                       checked={MapSet.member?(@compile_selected_ids, test.id)}
-                      class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 shrink-0"
+                      class="alternera-check shrink-0"
                     />
                     <span class="ml-2 flex-1 min-w-0 truncate">{test.name}</span>
                     <%= if not test.enabled do %>

@@ -1337,7 +1337,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
             name={"#{@name}[method_password]"}
             value="true"
             checked={@form["method_password"] == "true"}
-            class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+            class="alternera-check"
           />
           <span class="text-sm text-gray-700 dark:text-gray-300">Password</span>
         </label>
@@ -1349,7 +1349,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
             name={"#{@name}[method_ip]"}
             value="true"
             checked={@form["method_ip"] == "true"}
-            class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+            class="alternera-check"
           />
           <span class="text-sm text-gray-700 dark:text-gray-300">IP address</span>
         </label>
@@ -1361,7 +1361,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
             name={"#{@name}[method_client_cert]"}
             value="true"
             checked={@form["method_client_cert"] == "true"}
-            class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+            class="alternera-check"
           />
           <span class="text-sm text-gray-700 dark:text-gray-300">Client certificate</span>
         </label>
@@ -1383,7 +1383,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
             name={"#{@name}[auth_match]"}
             value="any"
             checked={@form["auth_match"] != "all"}
-            class="h-4 w-4 border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+            class="alternera-radio"
           />
           <span class="text-sm text-gray-700 dark:text-gray-300">Any selected method (OR)</span>
         </label>
@@ -1394,7 +1394,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
             name={"#{@name}[auth_match]"}
             value="all"
             checked={@form["auth_match"] == "all"}
-            class="h-4 w-4 border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+            class="alternera-radio"
           />
           <span class="text-sm text-gray-700 dark:text-gray-300">All selected methods (AND)</span>
         </label>
@@ -1424,7 +1424,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
                 name={"#{@name}[cert_ids][]"}
                 value={cert.id}
                 checked={cert.id in @selected_cert_ids}
-                class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+                class="alternera-check"
               />
               <span class="text-sm text-gray-700 dark:text-gray-300">{cert.name}</span>
               <span :if={cert.assigned?} class="text-xs text-gray-500 dark:text-gray-300">
@@ -1466,7 +1466,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
           name={"#{@name}[test_control_headers]"}
           value="true"
           checked={@form["test_control_headers"] == "true"}
-          class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+          class="alternera-check"
         />
         <label
           for={"#{@id_prefix}_test_control_headers"}
@@ -1503,7 +1503,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
           name={"#{@name}[pipelines_may_act_as]"}
           value="true"
           checked={@form["pipelines_may_act_as"] == "true"}
-          class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+          class="alternera-check"
         />
         <label
           for={"#{@id_prefix}_pipelines_may_act_as"}
@@ -1553,7 +1553,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
           name={"#{@name}[relay_client_address]"}
           value="true"
           checked={@form["relay_client_address"] == "true"}
-          class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+          class="alternera-check"
         />
         <label
           for={"#{@id_prefix}_relay_client_address"}

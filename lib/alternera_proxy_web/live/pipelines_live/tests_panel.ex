@@ -109,6 +109,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
   alias AlterneraProxyWeb.PipelinesLive.Editor.Save
   alias AlterneraProxyWeb.PipelinesLive.TestSchedule
   alias AlterneraProxyWeb.PipelinesLive.TestStatus
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.TestWriteAccess
 
   @events ~w(toggle_tests tests_run_all tests_run tests_accept tests_delete save_pipeline_test
@@ -1536,20 +1537,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
     end
   end
 
-  defp format_time(nil, _timezone), do: ""
-
   defp format_time(%NaiveDateTime{} = at, timezone),
     do: format_time(DateTime.from_naive!(at, "Etc/UTC"), timezone)
 
-  defp format_time(%DateTime{} = at, timezone) do
-    local =
-      case DateTime.shift_zone(at, timezone) do
-        {:ok, local} -> local
-        {:error, _reason} -> at
-      end
-
-    Calendar.strftime(local, "%Y-%m-%d %H:%M:%S")
-  end
+  defp format_time(at, timezone), do: FormatHelpers.format_timestamp(at, timezone, "")
 
   @doc """
   What a run's result says beyond its pill: a failure's table of the

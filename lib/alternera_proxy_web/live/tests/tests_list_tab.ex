@@ -38,6 +38,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
   alias AlterneraProxyWeb.Live.Shared.TreePaths
   alias AlterneraProxyWeb.Live.Shared.ViewerModalParam
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.Tests.BodyPathSuggestions
   alias AlterneraProxyWeb.TestWriteAccess
   alias AlterneraProxyWeb.Workbench
@@ -4872,13 +4873,13 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
               <%= for execution <- executions do %>
                 <div
                   class={[
-                    "flex items-center justify-between p-2 rounded text-sm cursor-pointer hover:bg-blue-50 dark:hover:bg-blue-900/20",
+                    "flex items-center justify-between p-2 rounded text-sm cursor-pointer border-l-4 hover:bg-gray-50 dark:hover:bg-gray-700",
                     execution.execution_result == :success &&
-                      "bg-blue-50 dark:bg-blue-900/20",
+                      "border-l-blue-500",
                     execution.execution_result == :failure &&
-                      "bg-orange-50 dark:bg-orange-900/20",
+                      "border-l-orange-500",
                     execution.execution_result == :error &&
-                      "bg-red-50 dark:bg-red-900/20"
+                      "border-l-red-500"
                   ]}
                   phx-click="show_execution_details"
                   phx-target={@myself}
@@ -4902,7 +4903,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
                         />
                     <% end %>
                     <span class="text-gray-600 dark:text-gray-300">
-                      {format_datetime(execution.inserted_at, @timezone)}
+                      {FormatHelpers.format_timestamp(execution.inserted_at, @timezone)}
                     </span>
                   </div>
                   <span class="text-xs text-gray-500">
@@ -5002,7 +5003,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
                 </div>
                 <div class="text-gray-500 dark:text-gray-400">
                   Dismissed {if(candidate.dismissed_at,
-                    do: format_datetime(candidate.dismissed_at, @timezone),
+                    do: FormatHelpers.format_timestamp(candidate.dismissed_at, @timezone),
                     else: "at an unknown time"
                   )}<span :if={candidate.dismissed_reason}> · {candidate.dismissed_reason}</span>
                 </div>
@@ -7553,11 +7554,4 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
   defp body_rule_identifier(%{"text_line" => n}), do: "text_line:" <> to_string(n)
   defp body_rule_identifier(%{"text_regex" => regex}), do: "text_regex:" <> regex
   defp body_rule_identifier(%{"path" => path}), do: path
-
-  defp format_datetime(datetime, timezone) do
-    case DateTime.shift_zone(datetime, timezone) do
-      {:ok, shifted} -> Calendar.strftime(shifted, "%Y-%m-%d %H:%M:%S")
-      {:error, _} -> Calendar.strftime(datetime, "%Y-%m-%d %H:%M:%S")
-    end
-  end
 end

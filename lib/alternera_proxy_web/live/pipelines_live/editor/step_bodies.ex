@@ -837,7 +837,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
             data-editing-field="response"
             phx-change="set_cache_rule"
             phx-target={@ctx.myself}
-            class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+            class="alternera-check"
           /> {label}
         </label>
       </div>

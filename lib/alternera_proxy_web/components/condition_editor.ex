@@ -431,7 +431,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
               phx-value-key={key}
               phx-target={@target}
               aria-label={control_label("Enable condition", index, condition, @numbered_labels)}
-              class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+              class="alternera-check"
             />
             <span class={[
               "text-xs font-medium",
@@ -518,7 +518,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
             phx-value-field="value"
             phx-value-value={method}
             phx-target={@opts.target}
-            class="mr-1"
+            class="alternera-radio mr-1"
           />
           <span class="text-sm text-gray-700 dark:text-gray-300">{method}</span>
         </label>
@@ -541,7 +541,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
           phx-value-field="value"
           phx-value-value={value}
           phx-target={@opts.target}
-          class="mr-1"
+          class="alternera-radio mr-1"
         /> {label}
       </label>
     </div>

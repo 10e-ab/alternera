@@ -807,7 +807,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
         checked={@checked}
         phx-change="change"
         phx-target={@target}
-        class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+        class="alternera-check"
       />
       {@label}
     </label>

@@ -272,7 +272,7 @@
                   }
                   disabled={not @masking_access}
                   aria-describedby={not @masking_access && "masked-search-gate-note"}
-                  class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+                  class="alternera-check"
                 />
                 <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                   Allow filtering on masked data
@@ -463,7 +463,7 @@
                   name="form[redaction_enabled]"
                   value="true"
                   checked={@form_data["redaction_enabled"] == "true"}
-                  class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+                  class="alternera-check"
                 />
                 <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">
                   Enable permanent data redaction
@@ -721,7 +721,7 @@
                     name="form[allowed_inbound_protocols][]"
                     value="http1"
                     checked={"http1" in (@form_data["allowed_inbound_protocols"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="alternera-check"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     HTTP/1.1 (cleartext)
@@ -733,7 +733,7 @@
                     name="form[allowed_inbound_protocols][]"
                     value="https1"
                     checked={"https1" in (@form_data["allowed_inbound_protocols"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="alternera-check"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     HTTPS/1.1 (TLS)
@@ -745,7 +745,7 @@
                     name="form[allowed_inbound_protocols][]"
                     value="h2c"
                     checked={"h2c" in (@form_data["allowed_inbound_protocols"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="alternera-check"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     HTTP/2 (cleartext, h2c)
@@ -757,7 +757,7 @@
                     name="form[allowed_inbound_protocols][]"
                     value="h2"
                     checked={"h2" in (@form_data["allowed_inbound_protocols"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="alternera-check"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     HTTP/2 (TLS, h2)
@@ -769,7 +769,7 @@
                     name="form[allowed_inbound_protocols][]"
                     value="ws"
                     checked={"ws" in (@form_data["allowed_inbound_protocols"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="alternera-check"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     WebSocket (ws)
@@ -781,7 +781,7 @@
                     name="form[allowed_inbound_protocols][]"
                     value="wss"
                     checked={"wss" in (@form_data["allowed_inbound_protocols"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="alternera-check"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     WebSocket Secure (wss)
@@ -804,7 +804,7 @@
                     name="form[allowed_outbound_protocols][]"
                     value="http1"
                     checked={"http1" in (@form_data["allowed_outbound_protocols"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="alternera-check"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     HTTP/1.1 (cleartext)
@@ -816,7 +816,7 @@
                     name="form[allowed_outbound_protocols][]"
                     value="https1"
                     checked={"https1" in (@form_data["allowed_outbound_protocols"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="alternera-check"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     HTTPS/1.1 (TLS)
@@ -828,7 +828,7 @@
                     name="form[allowed_outbound_protocols][]"
                     value="h2c"
                     checked={"h2c" in (@form_data["allowed_outbound_protocols"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="alternera-check"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     HTTP/2 (cleartext, h2c)
@@ -840,7 +840,7 @@
                     name="form[allowed_outbound_protocols][]"
                     value="h2"
                     checked={"h2" in (@form_data["allowed_outbound_protocols"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="alternera-check"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     HTTP/2 (TLS, h2)
@@ -877,7 +877,7 @@
                     name="form[body_matching_enabled]"
                     value="true"
                     checked={@form_data["body_matching_enabled"] == "true"}
-                    class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
+                    class="alternera-check"
                   />
                   <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">
                     Allow body matching
@@ -906,7 +906,7 @@
                     name="form[body_transformations_enabled]"
                     value="true"
                     checked={@form_data["body_transformations_enabled"] == "true"}
-                    class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
+                    class="alternera-check"
                   />
                   <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">
                     Allow body transformations
@@ -1140,7 +1140,7 @@
                     name="form[allowed_protocol_bridges][]"
                     value="http1_http1"
                     checked={"http1_http1" in (@form_data["allowed_protocol_bridges"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="alternera-check"
                   />
                   <span class="ml-2 text-xs text-gray-700 dark:text-gray-300">
                     HTTP/1.1 &rarr; HTTP/1.1
@@ -1152,7 +1152,7 @@
                     name="form[allowed_protocol_bridges][]"
                     value="http1_h2c"
                     checked={"http1_h2c" in (@form_data["allowed_protocol_bridges"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="alternera-check"
                   />
                   <span class="ml-2 text-xs text-gray-700 dark:text-gray-300">
                     HTTP/1.1 &rarr; h2c
@@ -1164,7 +1164,7 @@
                     name="form[allowed_protocol_bridges][]"
                     value="h2c_http1"
                     checked={"h2c_http1" in (@form_data["allowed_protocol_bridges"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="alternera-check"
                   />
                   <span class="ml-2 text-xs text-gray-700 dark:text-gray-300">
                     h2c &rarr; HTTP/1.1
@@ -1176,7 +1176,7 @@
                     name="form[allowed_protocol_bridges][]"
                     value="h2c_h2c"
                     checked={"h2c_h2c" in (@form_data["allowed_protocol_bridges"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="alternera-check"
                   />
                   <span class="ml-2 text-xs text-gray-700 dark:text-gray-300">
                     h2c &rarr; h2c
@@ -1188,7 +1188,7 @@
                     name="form[allowed_protocol_bridges][]"
                     value="https1_https1"
                     checked={"https1_https1" in (@form_data["allowed_protocol_bridges"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="alternera-check"
                   />
                   <span class="ml-2 text-xs text-gray-700 dark:text-gray-300">
                     HTTPS/1.1 &rarr; HTTPS/1.1
@@ -1200,7 +1200,7 @@
                     name="form[allowed_protocol_bridges][]"
                     value="https1_h2"
                     checked={"https1_h2" in (@form_data["allowed_protocol_bridges"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="alternera-check"
                   />
                   <span class="ml-2 text-xs text-gray-700 dark:text-gray-300">
                     HTTPS/1.1 &rarr; h2
@@ -1212,7 +1212,7 @@
                     name="form[allowed_protocol_bridges][]"
                     value="h2_https1"
                     checked={"h2_https1" in (@form_data["allowed_protocol_bridges"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="alternera-check"
                   />
                   <span class="ml-2 text-xs text-gray-700 dark:text-gray-300">
                     h2 &rarr; HTTPS/1.1
@@ -1224,7 +1224,7 @@
                     name="form[allowed_protocol_bridges][]"
                     value="h2_h2"
                     checked={"h2_h2" in (@form_data["allowed_protocol_bridges"] || [])}
-                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="alternera-check"
                   />
                   <span class="ml-2 text-xs text-gray-700 dark:text-gray-300">
                     h2 &rarr; h2
@@ -1283,7 +1283,7 @@
                   name="form[enable_response_decompression]"
                   value="true"
                   checked={@form_data["enable_response_decompression"] == "true"}
-                  class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
+                  class="alternera-check"
                 />
                 <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">
                   Enable Response Decompression
@@ -1415,7 +1415,7 @@
                     name="form[recording_mode]"
                     value="record_all"
                     checked={@form_data["recording_mode"] == "record_all"}
-                    class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300"
+                    class="alternera-radio"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     <span class="font-medium">Record All</span>
@@ -1428,7 +1428,7 @@
                     name="form[recording_mode]"
                     value="record_selected"
                     checked={@form_data["recording_mode"] == "record_selected"}
-                    class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300"
+                    class="alternera-radio"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     <span class="font-medium">Record Selected</span>
@@ -1505,7 +1505,7 @@
                   name="form[websocket_close_on_recording_stop]"
                   value="true"
                   checked={@form_data["websocket_close_on_recording_stop"] == "true"}
-                  class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
+                  class="alternera-check"
                 />
                 <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">
                   Close a WebSocket session when its recording stops
@@ -1524,7 +1524,7 @@
                   name="form[pipeline_calls_send_traceparent]"
                   value="true"
                   checked={@form_data["pipeline_calls_send_traceparent"] == "true"}
-                  class="h-4 w-4 text-blue-600 focus:ring-blue-500 border-gray-300 rounded"
+                  class="alternera-check"
                 />
                 <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">
                   Send a traceparent on pipeline calls
@@ -2023,7 +2023,7 @@
                   name="form[rate_limit_enabled]"
                   value="true"
                   checked={@form_data["rate_limit_enabled"] == "true"}
-                  class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+                  class="alternera-check"
                 />
                 <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">
                   Enable Rate Limiting
@@ -3420,7 +3420,7 @@
                     name="form[auto_mock_create_enabled]"
                     value="true"
                     checked={@form_data["auto_mock_create_enabled"] == "true"}
-                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="alternera-check"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     Allow CREATE (ALTERNERA-PROXY-TEST-CREATE header)
@@ -3433,7 +3433,7 @@
                     name="form[auto_mock_update_enabled]"
                     value="true"
                     checked={@form_data["auto_mock_update_enabled"] == "true"}
-                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="alternera-check"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     Allow UPDATE (ALTERNERA-PROXY-TEST-UPDATE header)
@@ -3446,7 +3446,7 @@
                     name="form[auto_mock_delete_enabled]"
                     value="true"
                     checked={@form_data["auto_mock_delete_enabled"] == "true"}
-                    class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="alternera-check"
                   />
                   <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
                     Allow DELETE (ALTERNERA-PROXY-TEST-DELETE header)

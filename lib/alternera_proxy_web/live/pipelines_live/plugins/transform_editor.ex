@@ -898,7 +898,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TransformEditor do
           phx-value-field="target_protocol"
           phx-value-value={protocol}
           phx-target={@target}
-          class="mr-1"
+          class="alternera-radio mr-1"
         />
         {String.upcase(protocol)}
       </label>

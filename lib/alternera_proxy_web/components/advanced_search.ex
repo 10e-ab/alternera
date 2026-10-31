@@ -170,7 +170,7 @@ defmodule AlterneraProxyWeb.Components.AdvancedSearch do
             aria-label={
               if @query["enabled"] != false, do: "Disable this group", else: "Enable this group"
             }
-            class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+            class="alternera-check"
           />
         </label>
 
@@ -350,7 +350,7 @@ defmodule AlterneraProxyWeb.Components.AdvancedSearch do
               do: "Disable this condition",
               else: "Enable this condition"
           }
-          class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+          class="alternera-check"
         />
       </label>
 

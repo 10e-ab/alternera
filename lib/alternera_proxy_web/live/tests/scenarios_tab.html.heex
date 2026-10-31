@@ -461,13 +461,13 @@
               </div>
               <div class="text-xs text-gray-500 dark:text-gray-300">Total Steps</div>
             </div>
-            <div class="bg-blue-50 dark:bg-blue-900/30 rounded-lg p-3 text-center">
+            <div class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-blue-500 rounded-lg p-3 text-center">
               <div class="text-2xl font-bold text-blue-600 dark:text-blue-400">
                 {@selected_execution.steps_passed}
               </div>
               <div class="text-xs text-gray-500 dark:text-gray-300">Passed</div>
             </div>
-            <div class="bg-red-50 dark:bg-red-900/30 rounded-lg p-3 text-center">
+            <div class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-red-500 rounded-lg p-3 text-center">
               <div class="text-2xl font-bold text-red-600 dark:text-red-400">
                 {@selected_execution.steps_failed}
               </div>
@@ -535,9 +535,9 @@
                 <div class={[
                   "flex items-center justify-between p-3",
                   case result_atom do
-                    :success -> "bg-blue-50 dark:bg-blue-900/20"
-                    :failure -> "bg-red-50 dark:bg-red-900/20"
-                    :error -> "bg-red-50 dark:bg-red-900/20"
+                    :success -> "border-l-4 border-l-blue-500"
+                    :failure -> "border-l-4 border-l-red-500"
+                    :error -> "border-l-4 border-l-red-500"
                     :skipped -> "bg-gray-50 dark:bg-gray-700/50"
                     _ -> "bg-gray-50 dark:bg-gray-700/50"
                   end
@@ -882,7 +882,7 @@
                           do: "Disable step",
                           else: "Enable step"
                       }
-                      class="h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
+                      class="alternera-check"
                     />
 
                     <%!-- Delete button --%>
@@ -951,7 +951,7 @@
                       phx-target={@myself}
                       phx-value-index={index}
                       checked={step["continue_on_failure"]}
-                      class="h-3 w-3 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
+                      class="alternera-check h-3 w-3"
                     />
                     <label class="ml-2 text-xs text-gray-600 dark:text-gray-300">
                       Continue on failure
@@ -1023,7 +1023,7 @@
               name="scenario[enabled]"
               value="true"
               checked={@selected_scenario.enabled}
-              class="h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
+              class="alternera-check"
             />
             <label class="ml-2 text-sm text-gray-700 dark:text-gray-300">
               Enabled
@@ -1039,7 +1039,7 @@
               phx-click="toggle_schedule_enabled"
               phx-target={@myself}
               checked={@selected_scenario.schedule_enabled}
-              class="h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
+              class="alternera-check"
             />
             <label class="ml-2 text-sm text-gray-700 dark:text-gray-300">
               Schedule Enabled
@@ -1055,7 +1055,7 @@
               phx-click="toggle_webhook_enabled"
               phx-target={@myself}
               checked={@selected_scenario.webhook_enabled}
-              class="h-4 w-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
+              class="alternera-check"
             />
             <label class="ml-2 text-sm text-gray-700 dark:text-gray-300">
               Webhook Enabled

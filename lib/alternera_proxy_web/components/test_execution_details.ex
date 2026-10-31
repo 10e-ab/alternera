@@ -33,6 +33,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionDetails do
   alias AlterneraProxyWeb.Components.AssertionDiff
   alias AlterneraProxyWeb.Components.TestExecutionComponents
   alias AlterneraProxyWeb.DiffHelper
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   @doc """
   The details of `execution` (loaded with its test, its assertion results
@@ -74,7 +75,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionDetails do
         {@execution.execution_result}
       </span>
       <span class="text-sm text-gray-500 dark:text-gray-300">
-        {format_datetime(@execution.inserted_at, @timezone)}
+        {FormatHelpers.format_timestamp(@execution.inserted_at, @timezone)}
       </span>
       <%= if @execution.triggered_by do %>
         <span class="text-xs text-gray-400">
@@ -550,12 +551,5 @@ defmodule AlterneraProxyWeb.Components.TestExecutionDetails do
       </div>
     </div>
     """
-  end
-
-  defp format_datetime(datetime, timezone) do
-    case DateTime.shift_zone(datetime, timezone) do
-      {:ok, shifted} -> Calendar.strftime(shifted, "%Y-%m-%d %H:%M:%S")
-      {:error, _} -> Calendar.strftime(datetime, "%Y-%m-%d %H:%M:%S")
-    end
   end
 end

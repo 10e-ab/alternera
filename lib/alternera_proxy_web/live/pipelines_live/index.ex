@@ -5386,7 +5386,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
                 checked={@compile_options.record_execution}
                 phx-click="toggle_compile_option"
                 phx-value-option="record_execution"
-                class="focus:ring-green-500 h-4 w-4 text-green-600 border-gray-300 rounded dark:border-gray-600 dark:bg-gray-700"
+                class="alternera-check"
               />
             </div>
             <div class="ml-3 text-sm">
@@ -5406,7 +5406,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
                 checked={@compile_options.record_exchanges}
                 phx-click="toggle_compile_option"
                 phx-value-option="record_exchanges"
-                class="focus:ring-green-500 h-4 w-4 text-green-600 border-gray-300 rounded dark:border-gray-600 dark:bg-gray-700"
+                class="alternera-check"
               />
             </div>
             <div class="ml-3 text-sm">
@@ -5426,7 +5426,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
                 checked={@compile_options.debug_mode}
                 phx-click="toggle_compile_option"
                 phx-value-option="debug_mode"
-                class="focus:ring-green-500 h-4 w-4 text-green-600 border-gray-300 rounded dark:border-gray-600 dark:bg-gray-700"
+                class="alternera-check"
               />
             </div>
             <div class="ml-3 text-sm">

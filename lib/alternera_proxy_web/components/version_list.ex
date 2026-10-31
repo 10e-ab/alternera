@@ -49,7 +49,7 @@ defmodule AlterneraProxyWeb.Components.VersionList do
             phx-value-revision={version.revision}
             phx-target={@target}
             aria-label={"Compare #{@label} #{version.revision}"}
-            class="mt-0.5 rounded border-gray-300 text-blue-600 dark:border-gray-600 dark:bg-gray-800"
+            class="alternera-check mt-0.5"
           />
           <button
             type="button"
