@@ -289,7 +289,8 @@ end
 
 `AlterneraProxy.Plugin` and the modules under it live in this path dependency,
 which depends on nothing of the proxy; what it needs comes through
-`Plugin.Host`. Its tests stay in `test/`, and `mix test.changed` does not map a
+`Plugin.Host`. `packages/alternera_plugin_map` is built the same way, on the
+SDK alone. Their tests stay in `test/`, and `mix test.changed` does not map a
 change there to tests, so run them by hand.
 
 ## Internals guide (`docs/internals/`)

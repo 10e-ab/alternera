@@ -56,6 +56,16 @@ the two equal over every byte. The in-memory body limit comes through
 The module names did not change, so compiled pipelines stored as bytecode
 still find them.
 
+Map is the first plugin in a project of its own,
+`packages/alternera_plugin_map`, and it needed one thing more from the SDK:
+`JsonArrayStream`, which Script shares. It stays in `@experimental`, because
+`:plugins` would ship it.
+
+What Map did not settle is the step editor. `MapEditor` is a LiveComponent
+built on `AlterneraProxyWeb` and the pipeline editor, so it stays in the proxy
+and `editor/0` names it by id. A plugin that leaves with its editor needs the
+SDK to offer an editor contract, and that contract does not exist yet.
+
 ## Cost
 
 `Body` and `StepOutputs` are named in 58 files. The parked External plugin
