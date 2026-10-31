@@ -840,6 +840,15 @@
   .alternera-flow-name-pill {
     @apply block max-w-full whitespace-normal wrap-anywhere;
   }
+  /* A context chip with its value (a dry run): the name still wraps, the
+   * value never does. A short one stays after the name; a long one drops
+   * to a single truncated line of its own, the whole of it in the title. */
+  .alternera-flow-name-pill-valued {
+    @apply flex flex-wrap items-baseline gap-x-1;
+  }
+  .alternera-flow-chip-value {
+    @apply min-w-0 max-w-full truncate font-normal opacity-90;
+  }
   .alternera-flow-container {
     @apply flex flex-none flex-col rounded-lg border border-gray-300 bg-white/70 dark:border-gray-600 dark:bg-gray-800/60;
   }

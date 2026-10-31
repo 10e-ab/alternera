@@ -36,6 +36,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   alias AlterneraProxyWeb.Components.ExchangeChanges
   alias AlterneraProxyWeb.EditingFeedback
   alias AlterneraProxyWeb.Live.Shared.PipelineEditorHost
+  alias AlterneraProxyWeb.PipelinesLive.FlowContextValues
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
@@ -1583,6 +1584,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       do: match
 
   def dry_match(_state), do: nil
+
+  @doc """
+  The context values of the dry run in Configuration and Executions
+  (`FlowContextValues`), `%{}` outside them or before the dry run is in.
+  """
+  @spec context_values(t()) :: FlowContextValues.t()
+  def context_values(%{details_tab: tab, preview: %{dry: {:ok, result}}, calls: calls})
+      when tab in @preview_tabs,
+      do: FlowContextValues.build(result, calls)
+
+  def context_values(_state), do: %{}
 
   defp outcome_map(runs) do
     runs

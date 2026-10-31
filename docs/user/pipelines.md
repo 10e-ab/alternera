@@ -4173,6 +4173,15 @@ than naming a value shows `← context`, since what it reads cannot be
 told from its text. The chips follow your draft, and the wrappers and
 called pipelines drawn in the flow show their own.
 
+While the [preview](#previewing-against-the-recorded-exchange) has a result, the chips of a
+step that ran show the value too: `→ request_id = 7f3a…` for what it
+wrote, and for what it reads the value it found, from an earlier step or
+the preview's Context rows. A long value is cut to one line; hover the
+chip for all of it. A value is masked as it is everywhere else, so a
+name your role may not see reads as masked. A step that did not run, such
+as one in a Choice branch not taken, shows only the name, and so do the
+wrappers around the pipeline, which the preview does not run.
+
 Click a step or a container's heading to open its details beside the
 diagram: its section, its description and summary, the pipeline a Call
 step runs (a link to that pipeline's flow), a step's error policy and

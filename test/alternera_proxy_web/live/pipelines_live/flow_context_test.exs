@@ -4,16 +4,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContextTest do
   without a panel: Parameters and Context rows on the Pipeline card, and
   on each node chips for the context it writes (`→ name`) and reads
   (`← name`), in the pipeline's own frame and in a wrapper's and a
-  callee's, following the draft.
+  callee's, following the draft. During a dry run the chips also carry
+  the value, masked as the viewer may see it.
   """
 
-  use AlterneraProxyWeb.ConnCase, async: true
+  # async: false — the LiveView process reads the application-wide settings
+  # cache, so a tenant's mask lists have to be in the global one.
+  use AlterneraProxyWeb.ConnCase, async: false
   import Phoenix.LiveViewTest
   import AlterneraProxy.TestHelpers
+  import AlterneraProxy.ListFixtures, only: [create_http_exchange: 2]
 
+  alias AlterneraProxy.DataMasker
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.Sessions
+  alias AlterneraProxy.MaskingFixtures
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.SettingsCache
 
   @writer %{
     "id" => "take-id",
@@ -319,6 +326,215 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContextTest do
                view,
                "#pipeline-flow-frame-c0 #{chip("c0:before/0", "read", "request_id")}"
              )
+    end
+  end
+
+  describe "during a dry run" do
+    defp writer_of(id, name, source),
+      do: put_in(script(id, source), ["settings", "targets"], [target("context", name)])
+
+    defp reader_of(id, name),
+      do:
+        put_in(script(id, ~s|return context.#{name} or "unset"|), ["settings", "targets"], [
+          target("vars", "seen_#{id}")
+        ])
+
+    defp target(place, name),
+      do: %{"output" => "body", "to" => %{"in" => place, "name" => name}}
+
+    defp pipeline_of(tenant, steps, names \\ ["request_id"]) do
+      create_pipeline(tenant, %{
+        context: Enum.map(names, &%{"name" => &1, "type" => "text"}),
+        before: steps
+      })
+    end
+
+    defp exchange_of(tenant, headers \\ %{"x-id" => "7f3a"}) do
+      create_http_exchange(tenant, %{
+        url: "https://flow-context-#{tenant.id}.example.com/a",
+        request_headers: headers
+      })
+    end
+
+    defp dry_run(conn, pipeline, exchange) do
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?exchange=#{exchange.id}")
+      render_async(view)
+      view
+    end
+
+    defp value_of(path, kind, name),
+      do: "[id='pipeline-flow-node-#{path}-context-#{kind}-#{name}-value']"
+
+    defp text_at(view, selector) do
+      view
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query(selector)
+      |> LazyHTML.text()
+      |> String.trim()
+    end
+
+    test "a write and a later read show the value, the title all of it", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      pipeline =
+        pipeline_of(tenant, [@writer, reader_of("use", "request_id")])
+
+      view = dry_run(conn, pipeline, exchange_of(tenant))
+
+      write = chip("before/0", "write", "request_id")
+      read = chip("before/1", "read", "request_id")
+
+      assert has_element?(view, write, "→ request_id")
+      assert has_element?(view, value_of("before/0", "write", "request_id"), "= 7f3a")
+      assert has_element?(view, "#{write}[title='Writes context request_id = 7f3a']")
+
+      assert has_element?(view, read, "← request_id")
+      assert has_element?(view, value_of("before/1", "read", "request_id"), "= 7f3a")
+      assert has_element?(view, "#{read}[title='Reads context request_id = 7f3a']")
+
+      assert has_element?(
+               view,
+               "[id='pipeline-flow-node-before/1-context'][title='Reads context request_id = 7f3a']"
+             )
+    end
+
+    test "without a preview a chip has no value and today's title", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      view = open(conn, pipeline_of(tenant, [@writer, reader_of("use", "request_id")]))
+
+      refute has_element?(view, value_of("before/0", "write", "request_id"))
+      refute has_element?(view, value_of("before/1", "read", "request_id"))
+
+      assert has_element?(
+               view,
+               "#{chip("before/0", "write", "request_id")}[title='Writes context request_id']"
+             )
+
+      assert has_element?(
+               view,
+               "#{chip("before/1", "read", "request_id")}[title='Reads context request_id']"
+             )
+    end
+
+    test "a step in a branch that did not run has no value", %{conn: conn, tenant: tenant} do
+      choice = %{
+        "id" => "pick",
+        "type" => "choice",
+        "branches" => [
+          %{
+            "when" => [%{"type" => "method", "value" => "POST"}],
+            "steps" => [
+              writer_of("no", "request_id", ~s|return "unrun"|),
+              reader_of("nor", "request_id")
+            ]
+          }
+        ],
+        "otherwise" => [writer_of("yes", "request_id", ~s|return "taken"|)]
+      }
+
+      view = dry_run(conn, pipeline_of(tenant, [choice]), exchange_of(tenant))
+
+      assert has_element?(
+               view,
+               value_of("before/0/otherwise/0", "write", "request_id"),
+               "= taken"
+             )
+
+      unrun = "before/0/branch:0"
+      assert has_element?(view, chip("#{unrun}/0", "write", "request_id"))
+      refute has_element?(view, value_of("#{unrun}/0", "write", "request_id"))
+
+      assert has_element?(
+               view,
+               "#{chip("#{unrun}/1", "read", "request_id")}[title='Reads context request_id']"
+             )
+
+      refute has_element?(view, value_of("#{unrun}/1", "read", "request_id"))
+    end
+
+    test "a step that ran and read a name not set says so", %{conn: conn, tenant: tenant} do
+      pipeline = pipeline_of(tenant, [reader_of("early", "request_id")])
+
+      view = dry_run(conn, pipeline, exchange_of(tenant))
+
+      assert has_element?(
+               view,
+               "#{chip("before/0", "read", "request_id")}[title='Reads context request_id (not set in this run)']"
+             )
+
+      refute has_element?(view, value_of("before/0", "read", "request_id"))
+    end
+
+    test "the whole context gets no value", %{conn: conn, tenant: tenant} do
+      source = "for k in pairs(context) do end return 1"
+      all = put_in(script("all", source), ["settings", "targets"], [target("vars", "seen")])
+      view = dry_run(conn, pipeline_of(tenant, [@writer, all]), exchange_of(tenant))
+
+      assert has_element?(
+               view,
+               "#{chip("before/1", "whole")}[title='Reads the whole context']",
+               "← context"
+             )
+
+      refute has_element?(view, "[id='pipeline-flow-node-before/1-context-whole-value']")
+    end
+
+    test "a long value is whole in the title and cut in the chip", %{conn: conn, tenant: tenant} do
+      long = String.duplicate("ab", 100)
+      pipeline = pipeline_of(tenant, [writer_of("take", "request_id", ~s|return "#{long}"|)])
+
+      view = dry_run(conn, pipeline, exchange_of(tenant))
+
+      assert has_element?(
+               view,
+               "#{chip("before/0", "write", "request_id")}[title='Writes context request_id = #{long}']"
+             )
+
+      assert text_at(view, value_of("before/0", "write", "request_id")) ==
+               "= " <> String.slice(long, 0, 80) <> "…"
+    end
+
+    test "a masked name stays masked for a viewer, in text and titles", %{conn: conn} do
+      secret = "hunter2-chip-secret"
+      tenant = create_tenant(%{mask_headers: ["client_secret"]})
+      SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+      pipeline =
+        pipeline_of(
+          tenant,
+          [
+            writer_of("take", "client_secret", ~s|return req.headers["client_secret"]|),
+            reader_of("use", "client_secret")
+          ],
+          ["client_secret"]
+        )
+
+      viewer = MaskingFixtures.member(tenant, "log_viewer")
+
+      view =
+        conn
+        |> log_in_user(viewer)
+        |> dry_run(pipeline, exchange_of(tenant, %{"client_secret" => secret}))
+
+      mask = DataMasker.mask_value()
+
+      assert has_element?(view, value_of("before/0", "write", "client_secret"), "= #{mask}")
+      assert has_element?(view, value_of("before/1", "read", "client_secret"), "= #{mask}")
+
+      chips =
+        view
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.query(".alternera-flow-context")
+        |> LazyHTML.to_html()
+
+      assert chips =~ "client_secret"
+      refute chips =~ secret
+      refute render(view) =~ secret
     end
   end
 

@@ -168,6 +168,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             ),
           called: assigns.state.called,
           outcomes: FlowState.outcomes(assigns.state),
+          context_values: FlowState.context_values(assigns.state),
           timings: FlowTimings.build(assigns.state),
           current_user: assigns.current_user,
           diff: history_diff(assigns.state),
@@ -1611,6 +1612,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   # The context chips a node shows before counting the rest.
   @context_chips 3
+  # A context value on a chip is cut here, so a 64 KB value is not sent in
+  # the chip as well as in its title; CSS truncates what still does not fit.
+  @context_value_graphemes 80
 
   # A Call step with its callee drawn inside it (the Called pipelines
   # switch): the step heads a box holding the called pipeline's flow.
@@ -1869,9 +1873,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   # The context a node uses itself (`FlowGraph`'s `context`), the arrow and
   # the name saying which way so the colour need not. Spans, so a click
   # falls through to the node. A node shows at most `@context_chips`; the
-  # box's title has them all.
+  # box's title has them all. During a dry run a chip also shows the value
+  # (`FlowContextValues`, masked for the viewer), whole in its title; a step
+  # that did not run has no entry and its chips stay as they are.
   defp context_chips(assigns) do
-    chips = context_uses(assigns.node.context)
+    chips =
+      context_uses(assigns.node.context, Map.get(assigns.ctx.context_values, assigns.node.path))
 
     assigns =
       assign(assigns,
@@ -1891,25 +1898,34 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <span
         :for={chip <- @shown}
         id={"#{@box}-#{chip.id}"}
-        class={["alternera-pill alternera-flow-name-pill font-mono", chip.colour]}
+        class={[
+          "alternera-pill alternera-flow-name-pill font-mono",
+          chip.value && "alternera-flow-name-pill-valued",
+          chip.colour
+        ]}
         title={chip.title}
       >
         {chip.text}
+        <span :if={chip.value} id={"#{@box}-#{chip.id}-value"} class="alternera-flow-chip-value">
+          = {chip.value}
+        </span>
       </span>
       <span :if={@more > 0} id={"#{@box}-more"} class="alternera-flow-node-id">+{@more}</span>
     </span>
     """
   end
 
-  defp context_uses(%{reads: reads, writes: writes, whole?: whole?}) do
+  defp context_uses(%{reads: reads, writes: writes, whole?: whole?}, entry) do
     written =
       for name <- writes do
         %{
           id: "write-#{name}",
           text: "→ #{name}",
           title: "Writes context #{name}",
-          colour: "alternera-pill-purple"
+          colour: "alternera-pill-purple",
+          value: nil
         }
+        |> with_value(entry && Map.get(entry.wrote, name))
       end
 
     whole =
@@ -1919,7 +1935,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             id: "whole",
             text: "← context",
             title: "Reads the whole context",
-            colour: "alternera-pill-gray"
+            colour: "alternera-pill-gray",
+            value: nil
           }
         ]
       else
@@ -1932,11 +1949,34 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           id: "read-#{name}",
           text: "← #{name}",
           title: "Reads context #{name}",
-          colour: "alternera-pill-gray"
+          colour: "alternera-pill-gray",
+          value: nil
         }
+        |> with_read_value(entry, name)
       end
 
     written ++ whole ++ read
+  end
+
+  defp with_read_value(chip, nil, _name), do: chip
+
+  defp with_read_value(chip, %{saw: saw}, name) do
+    case Map.get(saw, name) do
+      nil -> %{chip | title: chip.title <> " (not set in this run)"}
+      value -> with_value(chip, value)
+    end
+  end
+
+  defp with_value(chip, nil), do: chip
+
+  defp with_value(chip, value),
+    do: %{chip | title: "#{chip.title} = #{value}", value: cut_context_value(value)}
+
+  defp cut_context_value(value) do
+    case String.slice(value, 0, @context_value_graphemes + 1) do
+      ^value -> value
+      _longer -> String.slice(value, 0, @context_value_graphemes) <> "…"
+    end
   end
 
   attr :node, :map, required: true
