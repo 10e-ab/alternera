@@ -895,9 +895,6 @@ defmodule AlterneraProxy.Pipelines.Preview do
 
   defp with_start_vars(request, _vars), do: request
 
-  # The request the run starts from, with the run's own token, as a door
-  # mints one per exchange: a step played for real, and "call upstream
-  # now", resolve what the steps stamped with it.
   # The request typed over the recorded one (`:inputs`' `request`). The head
   # goes where the client's own head is kept (`Proxy.OriginalRequest`), which
   # everything here reads first; a given body stands in for the stored one
@@ -936,6 +933,9 @@ defmodule AlterneraProxy.Pipelines.Preview do
 
   defp with_given_body(exchange, _no_body), do: exchange
 
+  # The request the run starts from, with the run's own token, as a door
+  # mints one per exchange: a step played for real, and "call upstream
+  # now", resolve what the steps stamped with it.
   defp preview_request(exchange, tenant_id, request_body, inputs) do
     exchange
     |> request_from_exchange(tenant_id, request_body)
