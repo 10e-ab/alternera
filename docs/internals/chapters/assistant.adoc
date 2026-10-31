@@ -76,9 +76,9 @@ stops ten minutes after its last turn when no sidebar is attached
 
 === A turn
 
-`ConversationServer.send_message/4` refuses a message while a turn runs
-(`{:error, :turn_in_progress}`), when the assistant is not available, and
-from anyone but the conversation's user. Otherwise it makes sure the key
+`ConversationServer.send_message/4` queues a message while a turn runs
+(<<assistant-queue>>) and refuses one when the assistant is not available
+and from anyone but the conversation's user. Otherwise it makes sure the key
 exists and has more than half its 24-hour lifetime left (renewing or
 minting it), sets the title from the first message, touches
 `last_used_at`, writes the `:user` row and starts a `Turn`.
@@ -251,6 +251,29 @@ writes a `result` line, `terminal_reason: "aborted_streaming"`, and exits
 not by an exit code; the row's outcome is `:stopped`. An agent still running 5 s later
 gets SIGTERM on its process tree (`Observatory.ProcessTree.kill_targets/1`),
 then SIGKILL; a turn whose server dies kills the tree at once.
+
+[[assistant-queue]]
+=== The queue
+
+A message sent while a turn runs waits in the server's state with the page
+context it was sent from, at most 20 of them (`{:error, :queue_full}`
+beyond that); it gets its `:user` row only when its turn starts.
+`remove_queued/3` takes one out, and every change goes to the sidebars as
+`{:queue_changed, %{items, held?}}`. Each turn that ends well starts the
+next message, after moving the conversation to that message's tenant when
+they differ. That move is why the sidebar calls `queue_message/4` when a
+running turn refuses a tenant switch: `send_message/4` could start in the
+old tenant had the turn ended in between.
+
+A stopped or failed turn holds the queue, since what waits was written
+before that happened. `resume_queue/2` (the sidebar's **Send next**)
+releases it, and so does the next message sent, which joins the end so the
+order stands. A queued message that cannot start stays at the front of the
+held queue, with an `:error` row saying why; one whose agent would not
+start has its rows in the transcript already and leaves the queue. The
+queue lives in the process, so a server that stops loses it: a crash, or
+the idle stop with a held queue and no sidebar attached, which logs a
+warning.
 
 [[assistant-backends]]
 === Backends

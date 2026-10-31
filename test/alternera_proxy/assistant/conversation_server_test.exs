@@ -232,13 +232,102 @@ defmodule AlterneraProxy.Assistant.ConversationServerTest do
     assert second_message =~ ~r/\A\[Where the user is .*page tests, path \/tests.*\]\n\ntwo\z/
   end
 
-  test "one turn at a time", ctx do
-    server = open(ctx, "simple_text", sleep_before_result: 5)
+  defp user_texts(conversation) do
+    for %{kind: :user, text: text} <- rows(conversation), do: text
+  end
+
+  defp queued_ids(server) do
+    {:ok, %{queue: %{items: items}}} = ConversationServer.attach(server, self())
+    Enum.map(items, & &1.id)
+  end
+
+  test "a message mid-turn is queued, and runs when the turn ends", ctx do
+    server = open(ctx, "simple_text", sleep_before_result: 1)
 
     :ok = ConversationServer.send_message(server, "first", ctx.admin)
 
-    assert {:error, :turn_in_progress} =
-             ConversationServer.send_message(server, "second", ctx.admin)
+    assert {:ok, :queued} = ConversationServer.send_message(server, "second", ctx.admin)
+    assert_receive {:assistant, _, {:queue_changed, %{items: [%{text: "second"}], held?: false}}}
+    assert user_texts(ctx.conversation) == ["first"]
+
+    await_turn()
+    assert_receive {:assistant, _, {:turn_started, _, %{text: "second"}}}, 5_000
+    assert_receive {:assistant, _, {:queue_changed, %{items: []}}}
+    await_turn()
+    assert user_texts(ctx.conversation) == ["first", "second"]
+  end
+
+  test "a removed message does not run", ctx do
+    server = open(ctx, "simple_text", sleep_before_result: 1)
+
+    :ok = ConversationServer.send_message(server, "first", ctx.admin)
+    {:ok, :queued} = ConversationServer.send_message(server, "second", ctx.admin)
+    {:ok, :queued} = ConversationServer.send_message(server, "third", ctx.admin)
+
+    [second, _third] = queued_ids(server)
+    other = create_user(%{})
+    assert {:error, :not_owner} = ConversationServer.remove_queued(server, other, second)
+    assert :ok = ConversationServer.remove_queued(server, ctx.admin, second)
+    assert {:error, :not_found} = ConversationServer.remove_queued(server, ctx.admin, second)
+
+    await_turn()
+    await_turn()
+    assert user_texts(ctx.conversation) == ["first", "third"]
+  end
+
+  test "the queue takes twenty messages", ctx do
+    server = open(ctx, "simple_text", sleep_before_result: 30)
+    :ok = ConversationServer.send_message(server, "first", ctx.admin)
+
+    for n <- 1..20 do
+      assert {:ok, :queued} = ConversationServer.send_message(server, "q#{n}", ctx.admin)
+    end
+
+    assert {:error, :queue_full} = ConversationServer.send_message(server, "q21", ctx.admin)
+  end
+
+  test "a stop holds the queue until it is resumed", ctx do
+    server = open(ctx, "simple_text", sleep_before_result: 30)
+
+    :ok = ConversationServer.send_message(server, "first", ctx.admin)
+    {:ok, :queued} = ConversationServer.send_message(server, "second", ctx.admin)
+    assert_receive {:assistant, _, {:message, _, %{kind: :assistant}}}, 5_000
+    ConversationServer.stop_turn(server)
+
+    assert %{outcome: :stopped} = await_turn()
+    assert_receive {:assistant, _, {:queue_changed, %{items: [_], held?: true}}}
+    assert user_texts(ctx.conversation) == ["first"]
+
+    assert :ok = ConversationServer.resume_queue(server, ctx.admin)
+    assert_receive {:assistant, _, {:turn_started, _, %{text: "second"}}}, 5_000
+  end
+
+  test "a message sent to a held queue goes last", ctx do
+    server = open(ctx, "simple_text", sleep_before_result: 30)
+
+    :ok = ConversationServer.send_message(server, "first", ctx.admin)
+    {:ok, :queued} = ConversationServer.send_message(server, "second", ctx.admin)
+    assert_receive {:assistant, _, {:message, _, %{kind: :assistant}}}, 5_000
+    ConversationServer.stop_turn(server)
+    await_turn()
+
+    assert {:ok, :queued} = ConversationServer.send_message(server, "third", ctx.admin)
+    assert_receive {:assistant, _, {:turn_started, _, %{text: "second"}}}, 5_000
+    assert_receive {:assistant, _, {:queue_changed, %{items: [%{text: "third"}], held?: false}}}
+  end
+
+  test "a queued message moves the conversation to its page's tenant", ctx do
+    other = create_tenant()
+    create_membership(ctx.admin, other, "tenant_admin")
+    server = open(ctx, "simple_text", sleep_before_result: 1)
+
+    :ok = ConversationServer.send_message(server, "first", ctx.admin)
+    context = PageContext.new(tenant_id: other.id)
+    {:ok, :queued} = ConversationServer.queue_message(server, "second", ctx.admin, context)
+
+    await_turn()
+    assert_receive {:assistant, _, {:turn_started, _, %{text: "second"}}}, 5_000
+    assert ConversationServer.conversation(server).tenant_id == other.id
   end
 
   test "stop: the turn ends with a stopped result", ctx do

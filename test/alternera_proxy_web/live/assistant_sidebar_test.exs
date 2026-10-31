@@ -376,8 +376,8 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
       refute_eventually(view, "#assistant-context")
     end
 
-    test "a second message mid-turn shows the wait notice", ctx do
-      conversation_with_server(ctx, "simple_text", sleep_before_result: 5)
+    test "a second message mid-turn is queued and can be removed", ctx do
+      conversation_with_server(ctx, "simple_text", sleep_before_result: 30)
       {:ok, view, _html} = live(ctx.conn, ~p"/search")
       render_async(view, 5_000)
 
@@ -385,7 +385,10 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
       assert_receive {:assistant, _, {:turn_started, _, _}}, 5_000
       send_message(view, "second")
 
-      eventually(view, "#assistant-busy-notice")
+      eventually(view, "#assistant-queue li")
+      view |> element("#assistant-queue li button") |> render_click()
+      Process.sleep(100)
+      refute has_element?(view, "#assistant-queue")
     end
 
     test "Stop ends the turn with a stopped result", ctx do

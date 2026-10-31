@@ -11,8 +11,8 @@
 // is typed is kept in sessionStorage as it changes and put back on mount:
 // the sidebar is rendered by each page's LiveView, so moving to another
 // page (or a reconnect) mounts a new, empty box. `assistant:sent` (the
-// message was accepted) clears both. A message that was refused (a turn
-// still running, an error) stays in the box.
+// message was sent or queued) clears both. A message that was refused
+// (an error, a full queue) stays in the box.
 //
 // The box grows with its text, from its CSS min-height up to its
 // max-height (40% of the window), and scrolls past that: refitted when a

@@ -29,12 +29,12 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
   * `action: {:send, text, page_context}` — the form's submit, which goes to
     the LiveView first for its page context. Starts a conversation when
     there is none, moves the conversation to the page's tenant when they
-    differ (FR-016), then `ConversationServer.send_message/4`; a refusal
-    while a turn runs shows the "wait" notice (FR-009).
+    differ (FR-016), then `ConversationServer.send_message/4`. While a turn
+    runs the server queues it, and the tenant move with it.
 
   The component's own events: stop, permission (allow, allow in this
-  session, deny), new, open and delete conversation, and the conversation
-  list toggle.
+  session, deny), remove from the queue and resume it, new, open and delete
+  conversation, and the conversation list toggle.
   """
 
   use AlterneraProxyWeb, :live_component
@@ -77,6 +77,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
     |> assign(:turn_id, nil)
     |> assign(:streamed_text, "")
     |> assign(:pending, nil)
+    |> assign(:queue, %{items: [], held?: false})
     |> assign(:next_model, nil)
     |> assign(:next_effort, nil)
     |> assign(:notice, nil)
@@ -161,6 +162,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
       |> assign(:turn_id, snapshot.turn_id)
       |> assign(:streamed_text, snapshot.streamed_text)
       |> assign(:pending, snapshot.pending_permission)
+      |> assign(:queue, snapshot.queue)
     else
       {:error, error} ->
         Logger.error(
@@ -216,6 +218,8 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
     |> upsert(row)
   end
 
+  defp apply_event(socket, {:queue_changed, queue}), do: assign(socket, :queue, queue)
+
   defp apply_event(socket, {:conversation_changed, %Conversation{} = conversation}) do
     conversations =
       Enum.map(socket.assigns.conversations, fn
@@ -252,7 +256,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
     else
       case prepare(socket, page_context) do
         {:ok, socket} -> deliver(socket, text, page_context)
-        {:error, :turn_in_progress, socket} -> assign(socket, :notice, :busy)
+        {:error, :turn_in_progress, socket} -> queue(socket, text, page_context)
         {:error, reason, socket} -> send_failed(socket, reason)
       end
     end
@@ -271,17 +275,30 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
   defp deliver(socket, text, page_context) do
     %{server: server, current_user: user} = socket.assigns
 
-    case ConversationServer.send_message(server, text, user, page_context) do
-      :ok -> socket |> assign(:notice, nil) |> push_event("assistant:sent", %{})
-      {:error, :turn_in_progress} -> assign(socket, :notice, :busy)
-      {:error, :empty} -> socket
-      {:error, reason} -> send_failed(socket, reason)
-    end
+    accepted(socket, ConversationServer.send_message(server, text, user, page_context))
   catch
     :exit, reason ->
       Logger.error("[Assistant] the conversation's server did not answer: #{inspect(reason)}")
       socket |> assign(:server, nil) |> send_failed(:server_exit)
   end
+
+  # The page is in another tenant and a turn holds the conversation in this
+  # one: the queue moves it when the message's turn comes.
+  defp queue(socket, text, page_context) do
+    %{server: server, current_user: user} = socket.assigns
+
+    accepted(socket, ConversationServer.queue_message(server, text, user, page_context))
+  catch
+    :exit, reason ->
+      Logger.error("[Assistant] the conversation's server did not answer: #{inspect(reason)}")
+      socket |> assign(:server, nil) |> send_failed(:server_exit)
+  end
+
+  defp accepted(socket, result) when result in [:ok, {:ok, :queued}],
+    do: socket |> assign(:notice, nil) |> push_event("assistant:sent", %{})
+
+  defp accepted(socket, {:error, :empty}), do: socket
+  defp accepted(socket, {:error, reason}), do: send_failed(socket, reason)
 
   defp send_failed(socket, reason) do
     Logger.error(
@@ -292,6 +309,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
       case reason do
         :not_available -> "The assistant is not available right now."
         :not_allowed -> "This tenant does not let you use the assistant."
+        :queue_full -> "The queue is full. Wait for an answer, or remove a queued message."
         {:switch_tenant, reason} -> switch_refused_text(reason)
         _ -> "The message could not be sent. See the server log for details."
       end
@@ -417,6 +435,41 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
   @impl true
   def handle_event("stop", _params, socket) do
     if socket.assigns.server, do: ConversationServer.stop_turn(socket.assigns.server)
+    {:noreply, socket}
+  end
+
+  def handle_event("remove_queued", %{"id" => id}, socket) do
+    %{server: server, current_user: user} = socket.assigns
+
+    socket =
+      case server && ConversationServer.remove_queued(server, user, id) do
+        {:error, :not_found} ->
+          socket
+
+        {:error, reason} ->
+          Logger.warning("[Assistant] queued message not removed: #{inspect(reason)}")
+          assign(socket, :notice, {:error, "The message could not be removed from the queue."})
+
+        _removed ->
+          socket
+      end
+
+    {:noreply, socket}
+  end
+
+  def handle_event("resume_queue", _params, socket) do
+    %{server: server, current_user: user} = socket.assigns
+
+    socket =
+      case server && ConversationServer.resume_queue(server, user) do
+        {:error, reason} ->
+          Logger.warning("[Assistant] queue not resumed: #{inspect(reason)}")
+          assign(socket, :notice, {:error, "The queue could not be resumed."})
+
+        _resumed ->
+          socket
+      end
+
     {:noreply, socket}
   end
 
@@ -813,8 +866,9 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
         </div>
 
         <div class="border-t border-gray-200 dark:border-gray-700 px-4 py-3 space-y-2 shrink-0">
+          <.queue_panel queue={@queue} running?={@turn_id != nil} myself={@myself} />
           <.callout :if={@notice == :busy} id="assistant-busy-notice" kind={:info} size={:sm}>
-            Wait for the current answer, or stop it, before sending the next message.
+            Wait for the current answer, or stop it, first.
           </.callout>
           <.callout
             :if={match?({:error, _}, @notice)}
@@ -847,7 +901,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
             >{Phoenix.HTML.Form.normalize_value("textarea", @form[:text].value)}</textarea>
             <div class="flex items-center justify-end gap-2">
               <p id="assistant-input-hint" class="mr-auto text-xs text-gray-500 dark:text-gray-400">
-                Enter to send, Shift+Enter for a new line
+                Enter to {if @turn_id, do: "queue", else: "send"}, Shift+Enter for a new line
               </p>
               <.alternera_button
                 :if={@turn_id}
@@ -861,7 +915,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
                 Stop
               </.alternera_button>
               <.alternera_button type="submit" id="assistant-send" size="sm">
-                Send
+                {if @turn_id, do: "Queue", else: "Send"}
               </.alternera_button>
             </div>
           </.form>
@@ -1207,6 +1261,56 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
     <.callout id={"assistant-msg-#{@row.id}"} data-kind="system" kind={:info} size={:sm}>
       {@row.text}
     </.callout>
+    """
+  end
+
+  attr :queue, :map, required: true
+  attr :running?, :boolean, required: true
+  attr :myself, :any, required: true
+
+  # What waits for the running turn, oldest first. Held after a stopped or
+  # failed turn, until the user sends the next one on.
+  defp queue_panel(assigns) do
+    ~H"""
+    <div :if={@queue.items != []} id="assistant-queue" class="space-y-1">
+      <div class="flex items-center gap-2 text-xs text-gray-500 dark:text-gray-400">
+        <span id="assistant-queue-title" class="mr-auto">
+          Queued ({length(@queue.items)}){if @queue.held?, do: ", held until you send the next one"}
+        </span>
+        <.alternera_button
+          :if={@queue.held? and not @running?}
+          type="button"
+          id="assistant-queue-resume"
+          variant="secondary"
+          size="sm"
+          phx-click="resume_queue"
+          phx-target={@myself}
+        >
+          Send next
+        </.alternera_button>
+      </div>
+      <ul class="max-h-40 overflow-y-auto space-y-1">
+        <li
+          :for={item <- @queue.items}
+          id={"assistant-queued-#{item.id}"}
+          class="flex items-start gap-2 rounded-md bg-gray-50 dark:bg-gray-800 px-2 py-1 text-xs text-gray-800 dark:text-gray-200"
+        >
+          <span class="flex-1 min-w-0 line-clamp-2 whitespace-pre-wrap break-words">{item.text}</span>
+          <button
+            type="button"
+            id={"assistant-queued-remove-#{item.id}"}
+            phx-click="remove_queued"
+            phx-value-id={item.id}
+            phx-target={@myself}
+            class="alternera-icon-btn shrink-0"
+            title="Remove from the queue"
+            aria-label="Remove from the queue"
+          >
+            <.icon name="hero-x-mark" class="w-3.5 h-3.5" />
+          </button>
+        </li>
+      </ul>
+    </div>
     """
   end
 

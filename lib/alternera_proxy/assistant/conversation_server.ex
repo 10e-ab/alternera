@@ -9,8 +9,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   `send_message/3` writes the user's `:user` row and starts a
   `AlterneraProxy.Assistant.Turn` (the agent's Port), built by
   `AlterneraProxy.Assistant.Agent.Claude` from the conversation, the user's
-  working folder and the page context. A second message while a turn runs
-  is refused with `{:error, :turn_in_progress}` (FR-009). The turn's events
+  working folder and the page context. The turn's events
   become `AlterneraProxy.Assistant.Message` rows (`:assistant`,
   `:tool_call`, `:result`, `:error`, `:system`); streamed text is only
   broadcast, and the `:assistant` row replaces it when the agent's
@@ -20,6 +19,22 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   and stored once the agent confirms it; later turns `--resume` it. When the
   agent no longer knows it, the id is cleared and the next turn starts a
   fresh agent session, with a `:system` row saying so.
+
+  ## The queue
+
+  A message sent while a turn runs waits in the queue (at most 20,
+  `{:error, :queue_full}` beyond that) with the page context it was
+  sent from, and gets its `:user` row only when its turn starts.
+  `remove_queued/3` takes one out. Each finished turn starts the next
+  one, moving the conversation to the message's tenant first when they
+  differ.
+
+  A turn that was stopped or failed holds the queue instead: what waits was
+  written before that happened. `resume_queue/2` releases it, and so does
+  the next message sent, which goes to the end so the order stands. A
+  queued message that cannot start stays at the front of a held queue,
+  with an `:error` row saying why. The queue lives in this process only, as
+  proposals do: a server that stops loses it.
 
   ## The key
 
@@ -40,6 +55,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   * `{:message, turn_id, row}` / `{:message_updated, turn_id, row}`
   * `{:permission_requested, card}` / `{:permission_resolved, req_id, outcome, row}`
   * `{:turn_finished, turn_id, row}` — the `:result` or `:error` row
+  * `{:queue_changed, %{items: [%{id, text}], held?: boolean}}`
   * `{:conversation_changed, conversation}`
 
   The server stops `:idle_ms` (10 min) after the last turn when no sidebar
@@ -93,6 +109,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   @idle_ms 10 * 60_000
   @proxy_tool_prefix "mcp__alternera_proxy__"
   @max_proposals 20
+  @max_queued 20
   @preview_chars 2048
   @title_length 120
 
@@ -109,7 +126,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   @doc """
   Attaches a sidebar process (monitored; it keeps the server from idling
   out) and returns what a sidebar needs to catch up mid-turn:
-  `%{turn_id, streamed_text, pending_permission}`.
+  `%{turn_id, streamed_text, pending_permission, queue}`.
   """
   @spec attach(pid(), pid()) :: {:ok, map()}
   def attach(server, sidebar), do: GenServer.call(server, {:attach, sidebar})
@@ -119,13 +136,34 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   def detach(server, sidebar), do: GenServer.cast(server, {:detach, sidebar})
 
   @doc """
-  Sends the user's message as a new turn. `{:error, :turn_in_progress}`
-  while a turn runs; `{:error, :not_available}` when the assistant is off.
+  Sends the user's message as a new turn, or queues it, `{:ok, :queued}`,
+  while a turn runs or a held queue waits. `{:error, :not_available}` when
+  the assistant is off.
   """
   @spec send_message(pid(), String.t(), struct(), PageContext.t() | nil) ::
-          :ok | {:error, term()}
+          :ok | {:ok, :queued} | {:error, term()}
   def send_message(server, text, user, page_context \\ nil),
     do: GenServer.call(server, {:send_message, text, user.id, page_context}, 15_000)
+
+  @doc """
+  Queues the message whether a turn runs or not. The sidebar calls it when
+  the page's tenant differs and a turn kept the conversation from moving:
+  the queue moves it, while `send_message/4` would start in the old tenant
+  had that turn just ended.
+  """
+  @spec queue_message(pid(), String.t(), struct(), PageContext.t() | nil) ::
+          {:ok, :queued} | {:error, term()}
+  def queue_message(server, text, user, page_context \\ nil),
+    do: GenServer.call(server, {:queue_message, text, user.id, page_context}, 15_000)
+
+  @doc "Takes a message out of the queue. `{:error, :not_found}` once it has started."
+  @spec remove_queued(pid(), struct(), String.t()) :: :ok | {:error, term()}
+  def remove_queued(server, user, id),
+    do: GenServer.call(server, {:remove_queued, id, user.id})
+
+  @doc "Releases a held queue: its first message starts now, unless a turn runs."
+  @spec resume_queue(pid(), struct()) :: :ok | {:error, term()}
+  def resume_queue(server, user), do: GenServer.call(server, {:resume_queue, user.id}, 15_000)
 
   @doc """
   Leaves every shared draft the conversation's agent joined and has not
@@ -249,6 +287,9 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
         plaintext: nil,
         turn: nil,
         pending: nil,
+        # Messages waiting for the running turn, oldest first.
+        queue: [],
+        queue_held?: false,
         # The join_editing_session tokens of the drafts the agent is in
         # (`leave_joined/1`).
         joined: MapSet.new(),
@@ -285,7 +326,8 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     snapshot = %{
       turn_id: state.turn && state.turn.id,
       streamed_text: (state.turn && IO.iodata_to_binary(state.turn.streamed)) || "",
-      pending_permission: state.pending && state.pending.card
+      pending_permission: state.pending && state.pending.card,
+      queue: queue_view(state)
     }
 
     {:reply, {:ok, snapshot}, cancel_idle(state)}
@@ -304,9 +346,11 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     {:reply, {:error, :not_owner}, state}
   end
 
-  def handle_call({:send_message, _text, _user_id, _ctx}, _from, %{turn: %{}} = state) do
-    {:reply, {:error, :turn_in_progress}, state}
-  end
+  def handle_call({:send_message, text, _user_id, ctx}, _from, %{turn: %{}} = state),
+    do: enqueue(state, text, ctx)
+
+  def handle_call({:send_message, text, _user_id, ctx}, _from, %{queue: [_ | _]} = state),
+    do: enqueue(state, text, ctx)
 
   def handle_call({:send_message, text, _user_id, page_context}, _from, state) do
     text = String.trim(text)
@@ -332,6 +376,52 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
         end
     end
   end
+
+  def handle_call({:queue_message, text, user_id, ctx}, _from, state) do
+    if user_id == state.conversation.user_id do
+      enqueue(state, text, ctx)
+    else
+      Logger.error(
+        "Assistant conversation #{state.conversation.id}: message from user #{user_id}, not its owner"
+      )
+
+      {:reply, {:error, :not_owner}, state}
+    end
+  end
+
+  def handle_call({:remove_queued, _id, user_id}, _from, state)
+      when user_id != state.conversation.user_id do
+    Logger.error(
+      "Assistant conversation #{state.conversation.id}: queue changed by user #{user_id}, not its owner"
+    )
+
+    {:reply, {:error, :not_owner}, state}
+  end
+
+  def handle_call({:remove_queued, id, _user_id}, _from, state) do
+    case Enum.split_with(state.queue, &(&1.id == id)) do
+      {[], _queue} ->
+        {:reply, {:error, :not_found}, state}
+
+      {_removed, queue} ->
+        {:reply, :ok, put_queue(state, queue, state.queue_held? and queue != [])}
+    end
+  end
+
+  def handle_call({:resume_queue, user_id}, _from, state)
+      when user_id != state.conversation.user_id do
+    Logger.error(
+      "Assistant conversation #{state.conversation.id}: queue resumed by user #{user_id}, not its owner"
+    )
+
+    {:reply, {:error, :not_owner}, state}
+  end
+
+  def handle_call({:resume_queue, _user_id}, _from, %{turn: %{}} = state),
+    do: {:reply, :ok, state}
+
+  def handle_call({:resume_queue, _user_id}, _from, state),
+    do: {:reply, :ok, run_next(state)}
 
   def handle_call({:set_model, user_id, model}, _from, state) do
     model = if model in [nil, ""], do: nil, else: model
@@ -447,7 +537,10 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
 
       {:reply, {:error, :not_owner}, state}
     else
-      do_switch_tenant(state, tenant_id)
+      case do_switch_tenant(state, tenant_id) do
+        {:ok, state} -> {:reply, :ok, state}
+        {:error, reason, state} -> {:reply, {:error, reason}, state}
+      end
     end
   end
 
@@ -598,6 +691,13 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
 
   def handle_info(:idle, %{turn: nil, sidebars: sidebars} = state) when map_size(sidebars) == 0 do
     Logger.debug("Assistant conversation #{state.conversation.id}: idle, stopping")
+
+    if state.queue != [] do
+      Logger.warning(
+        "Assistant conversation #{state.conversation.id}: stopped with #{length(state.queue)} held message(s), dropped"
+      )
+    end
+
     {:stop, :normal, leave_joined(state)}
   end
 
@@ -658,6 +758,95 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
         {:error, reason, state}
     end
   end
+
+  # --- The queue -----------------------------------------------------------
+
+  defp enqueue(state, text, page_context) do
+    text = String.trim(text)
+
+    cond do
+      text == "" ->
+        {:reply, {:error, :empty}, state}
+
+      length(state.queue) >= @max_queued ->
+        Logger.warning("Assistant conversation #{state.conversation.id}: the queue is full")
+        {:reply, {:error, :queue_full}, state}
+
+      true ->
+        item = %{id: Ecto.UUID.generate(), text: text, page_context: page_context}
+        state = put_queue(state, state.queue ++ [item], state.queue_held?)
+        {:reply, {:ok, :queued}, if(state.turn, do: state, else: run_next(state))}
+    end
+  end
+
+  defp run_next(%{queue: []} = state), do: state
+
+  defp run_next(%{queue: [item | rest]} = state) do
+    state = put_queue(state, rest, false)
+
+    case start_queued(state, item) do
+      {:ok, state} ->
+        cancel_idle(state)
+
+      # Its `:user` and `:error` rows are in the transcript.
+      {:error, :spawn_failed, state} ->
+        put_queue(state, state.queue, state.queue != [])
+
+      {:error, reason, state} ->
+        Logger.warning(
+          "Assistant conversation #{state.conversation.id}: queued message not started: #{inspect(reason)}"
+        )
+
+        row = append(state, %{kind: :error, text: queued_failure(reason)})
+        broadcast(state, {:message, nil, row})
+        put_queue(state, [item | state.queue], true)
+    end
+  end
+
+  defp start_queued(state, item) do
+    if Access.installation_on?() do
+      with {:ok, state} <- follow_tenant(state, item.page_context) do
+        start_turn(state, item.text, item.page_context)
+      end
+    else
+      {:error, :not_available, state}
+    end
+  end
+
+  defp follow_tenant(state, %{tenant_id: tenant_id})
+       when is_binary(tenant_id) and tenant_id != state.conversation.tenant_id,
+       do: do_switch_tenant(state, tenant_id)
+
+  defp follow_tenant(state, _page_context), do: {:ok, state}
+
+  defp put_queue(state, queue, held?) do
+    state = %{state | queue: queue, queue_held?: held?}
+    broadcast(state, {:queue_changed, queue_view(state)})
+    state
+  end
+
+  # What a sidebar shows: the page context stays here.
+  defp queue_view(state) do
+    %{items: Enum.map(state.queue, &Map.take(&1, [:id, :text])), held?: state.queue_held?}
+  end
+
+  defp queued_failure(:not_available),
+    do: "The queued message was not sent: the assistant is not available right now."
+
+  defp queued_failure(:not_allowed),
+    do: "The queued message was not sent: this tenant does not let you use the assistant."
+
+  defp queued_failure({:backend_unusable, backend, problem}),
+    do:
+      "The queued message was not sent: #{Backends.label(backend)} cannot run there (#{backend_problem(problem)})."
+
+  defp queued_failure(reason), do: "The queued message was not sent: #{inspect(reason)}"
+
+  # A stopped or failed turn holds the queue (see the moduledoc).
+  defp continue_queue?({:done, %{stopped?: true}}), do: false
+  defp continue_queue?({:done, %{result: %{is_error: true}}}), do: false
+  defp continue_queue?({:done, _info}), do: true
+  defp continue_queue?({:error, _reason}), do: false
 
   # The tenant's rule, asked again on every turn: a member the tenant no
   # longer lets use the assistant gets no further turn in an open
@@ -954,7 +1143,13 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
       end
 
     broadcast(state, {:turn_finished, turn.id, row})
-    schedule_idle(%{state | turn: nil})
+    state = schedule_idle(%{state | turn: nil})
+
+    cond do
+      state.queue == [] -> state
+      continue_queue?(outcome) -> run_next(state)
+      true -> put_queue(state, state.queue, true)
+    end
   end
 
   # A turn that is stopped or fails mid-answer never gets the agent's
@@ -1357,14 +1552,14 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
       row = append(state, %{kind: :system, text: "Now working in tenant #{tenant.name}."})
       broadcast(state, {:message, nil, row})
       broadcast(state, {:conversation_changed, conversation})
-      {:reply, :ok, state}
+      {:ok, state}
     else
       {:error, reason} ->
         Logger.error(
           "Assistant conversation #{state.conversation.id}: tenant switch to #{tenant_id} failed: #{inspect(reason)}"
         )
 
-        {:reply, {:error, reason}, state}
+        {:error, reason, state}
     end
   end
 
