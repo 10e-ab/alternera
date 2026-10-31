@@ -19,9 +19,9 @@ defmodule AlterneraProxy.Proxy.ForwardCallTest do
 
   alias AlterneraProxy.Accounts.ProxyUser
   alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Pipelines.Body
   alias AlterneraProxy.Pipelines.SecretParts
   alias AlterneraProxy.Pipelines.WireSecrets
+  alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.ForwardCall
   alias AlterneraProxy.Proxy.HeldBytesBudget
   alias AlterneraProxy.Proxy.InternalHttpClient
@@ -892,7 +892,7 @@ defmodule AlterneraProxy.Proxy.ForwardCallTest do
     end
   end
 
-  # A Request step's source held in a file (`Pipelines.Body`) is written a
+  # A Request step's source held in a file (`Plugin.Body`) is written a
   # chunk at a time, with its length; the file is the caller's and stays.
   describe "a request body held in a file" do
     import AlterneraProxy.BodySpoolHelpers

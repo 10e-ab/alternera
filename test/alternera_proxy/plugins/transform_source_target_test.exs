@@ -1,6 +1,6 @@
 defmodule AlterneraProxy.Plugins.TransformSourceTargetTest do
   @moduledoc """
-  A Transform step's source and target (`Plugins.Location`): both default
+  A Transform step's source and target (`Plugin.Location`): both default
   to its direction's whole body, so a step without them is the step it
   always was; with them it reads one value, runs its actions on it and
   writes the result, in the head phase when it names no body of its

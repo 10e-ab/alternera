@@ -8,7 +8,7 @@ defmodule AlterneraProxy.Plugins.Script do
         "source" => "local input = json.decode(res.body)\\n" <>
           "return json.encode(map(input.items, function(item) return obj(\\"id\\", item.Id) end))"}
 
-  The script reads what its direction allows (`Plugins.Location`): `req`,
+  The script reads what its direction allows (`Plugin.Location`): `req`,
   the request, and in a response step `res`, the response, each with
   `headers` (lower-case names), `body` (a string, or nil when the body is
   not held), `content_type` and, for `req`, `query`; and `vars`, the
@@ -94,9 +94,9 @@ defmodule AlterneraProxy.Plugins.Script do
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Targets
   alias AlterneraProxy.Plugin.JsonPath
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugins.JsonArrayStream
   alias AlterneraProxy.Plugins.JsonPathSeek
-  alias AlterneraProxy.Plugins.Location
   alias AlterneraProxy.Plugins.Script.Lua
   alias AlterneraProxy.Plugins.Script.Reads
   alias AlterneraProxy.Plugins.Script.Sandbox
@@ -899,7 +899,7 @@ defmodule AlterneraProxy.Plugins.Script do
   defp returned(_result), do: nil
 
   # What the script returned and the values it set in `outputs` are the
-  # step's `body` and `outputs` (`Pipelines.StepOutputs`), whatever its To
+  # step's `body` and `outputs` (`Plugin.StepOutputs`), whatever its To
   # list takes of them. A script that only returned its new body leaves the
   # result as it is: the runner keeps the body it returns as the output.
   # One that returned nothing but set `outputs` leaves its target as it was

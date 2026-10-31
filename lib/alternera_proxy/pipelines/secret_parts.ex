@@ -79,7 +79,7 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
   @doc """
   The parts a Request step's call carries stamped references in, from the
   step's URL template `url`, its `header_values`, its body `source` (a
-  `Plugins.Location`, nil for no body) and the parts of the calling
+  `Plugin.Location`, nil for no body) and the parts of the calling
   exchange that hold one (`exchange_parts`):
 
     * the URL when it names a secret, or holds a `${…}` template while the
@@ -224,7 +224,7 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
 
   defp template?(text), do: is_binary(text) and String.contains?(text, "${")
 
-  # The part a Request step's body source reads (`Plugins.Location`), nil
+  # The part a Request step's body source reads (`Plugin.Location`), nil
   # for one that holds no text a step wrote (the response status). A kind
   # missing here (a step output, an input, the context, the error, a new
   # kind) may hold a reference from any part.

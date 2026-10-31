@@ -208,7 +208,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTransformLocationsTest do
 
     # Every kind but the inner parameter, which is written only.
     assert length(places) == 8
-    # The pivot before it leaves its outputs to read (`Pipelines.StepOutputs`).
+    # The pivot before it leaves its outputs to read (`Plugin.StepOutputs`).
     assert outputs != []
 
     assert kind_options(view, "target", card) ==

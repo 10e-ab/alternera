@@ -7,8 +7,8 @@ defmodule AlterneraProxy.Pipelines.ContextReadsTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Pipelines.Matcher
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Template
-  alias AlterneraProxy.Plugins.Location
   alias AlterneraProxy.Plugins.Script
 
   @context %{"request_id" => "r1", "doc" => %{"a" => [10, 20]}}

@@ -27,7 +27,7 @@ defmodule AlterneraProxy.Plugins.Respond do
   none (`${error.answer.content_type}` for an upstream failure, which has
   no answer) and otherwise must be a content type or the step fails with
   `invalid_result`. `body_from` reads a location instead
-  (`Plugins.Location`): a value that is not text is sent as its JSON; a
+  (`Plugin.Location`): a value that is not text is sent as its JSON; a
   missing one as an empty body. A step whose `body_from` is a body runs in
   the body phase, after the body has been read.
 
@@ -42,8 +42,8 @@ defmodule AlterneraProxy.Plugins.Respond do
       "Answers the exchange with a status, headers and a body. In Before: answers early, the upstream is not contacted. In the Implementation's own steps: the response the pipeline makes. In After: replaces the response that came back. In a catch or On error: answers the error.",
     feature: nil
 
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Template
-  alias AlterneraProxy.Plugins.Location
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
 
   @keys ~w(status headers body body_from content_type)

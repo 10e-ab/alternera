@@ -12,8 +12,8 @@ defmodule AlterneraProxy.Mcp.PipelineGuideTest do
   alias AlterneraProxy.Mcp.PipelineGuide
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugins
-  alias AlterneraProxy.Plugins.Location
 
   defp sent(name) do
     tool = AlterneraProxy.Mcp |> AshAi.Info.tools() |> Enum.find(&(&1.name == name))

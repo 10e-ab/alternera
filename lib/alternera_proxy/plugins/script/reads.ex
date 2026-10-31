@@ -27,7 +27,7 @@ defmodule AlterneraProxy.Plugins.Script.Reads do
   the failed call's response, not the exchange's, and holds no body.
 
   `steps.<id>.<output>` and `steps["<id>"].<output>` (`Plugins.Script`'s
-  read-only `steps` table, `Pipelines.StepOutputs`) are recorded as
+  read-only `steps` table, `Plugin.StepOutputs`) are recorded as
   `"steps.<id>.<output>"`, and `steps.<id>` used whole as `"steps.<id>"`
   (any output of it), so the runner keeps only the outputs later steps
   read. `steps` reached in a way the walk cannot follow (`steps[k]`,

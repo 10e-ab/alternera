@@ -1,9 +1,9 @@
-defmodule AlterneraProxy.Pipelines.BodyTest do
+defmodule AlterneraProxy.Plugin.BodyTest do
   use ExUnit.Case, async: true
 
   import ExUnit.CaptureLog
 
-  alias AlterneraProxy.Pipelines.Body
+  alias AlterneraProxy.Plugin.Body
 
   setup do
     dir =

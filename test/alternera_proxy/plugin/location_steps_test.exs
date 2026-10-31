@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.LocationStepsTest do
+defmodule AlterneraProxy.Plugin.LocationStepsTest do
   @moduledoc """
   The location `{"in": "steps"}` (spec 056 S2, `contracts/step-outputs.md`):
   an earlier step's output, read only. `id` names the step, `output` one of
@@ -8,7 +8,7 @@ defmodule AlterneraProxy.Plugins.LocationStepsTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Plugin.Location
 
   defp parse!(settings) do
     {:ok, location} = Location.parse(settings)

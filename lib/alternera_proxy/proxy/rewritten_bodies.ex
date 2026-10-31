@@ -17,7 +17,7 @@ defmodule AlterneraProxy.Proxy.RewrittenBodies do
   alias AlterneraProxy.BinarySlice
   alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.DataRedactor
-  alias AlterneraProxy.Pipelines.Body
+  alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Settings
   alias AlterneraProxy.Settings.Defaults
 
@@ -43,7 +43,7 @@ defmodule AlterneraProxy.Proxy.RewrittenBodies do
     `"size"`: text cut on a whole UTF-8 character (`inline_text`), anything
     else base64-encoded (`inline_binary`, `"base64"`).
 
-  A body held in a file (`Pipelines.Body`, a spool the codec handed over)
+  A body held in a file (`Plugin.Body`, a spool the codec handed over)
   that is kept as a file is renamed into place: same storage directory, no
   copy. Under body redaction it is read, redacted and written instead; one
   larger than `Defaults.max_decompressed_body_bytes/0` is never read whole,

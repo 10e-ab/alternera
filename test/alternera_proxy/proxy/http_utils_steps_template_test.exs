@@ -13,8 +13,8 @@ defmodule AlterneraProxy.Proxy.HttpUtilsStepsTemplateTest do
   use ExUnit.Case, async: false
 
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Template
-  alias AlterneraProxy.Plugins.Location
 
   defmodule StubCall do
     @moduledoc false

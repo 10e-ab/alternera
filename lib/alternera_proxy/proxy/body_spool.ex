@@ -16,8 +16,8 @@ defmodule AlterneraProxy.Proxy.BodySpool do
   `save_large_payload_to_file_domains` say: the domains decide where a
   recorded body goes, not whether a held one spills.
 
-  `to_body/1` gives a `Pipelines.Body`: inline at or under the threshold,
-  the file over it. Its owner releases it (`Pipelines.Body.release/1`);
+  `to_body/1` gives a `Plugin.Body`: inline at or under the threshold,
+  the file over it. Its owner releases it (`Plugin.Body.release/1`);
   a spool given up before that is `discard/1`ed.
 
   Spilling emits `[:alternera_proxy, :body_spool, :spilled]` (measurement
@@ -32,7 +32,7 @@ defmodule AlterneraProxy.Proxy.BodySpool do
 
   require Logger
 
-  alias AlterneraProxy.Pipelines.Body
+  alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.BodyTee
   alias AlterneraProxy.Settings
 
@@ -118,7 +118,7 @@ defmodule AlterneraProxy.Proxy.BodySpool do
   defp sweepable_side?(_side), do: false
 
   @doc """
-  Whether `path` names a spool's file (or a `Pipelines.Body.link/1` of
+  Whether `path` names a spool's file (or a `Plugin.Body.link/1` of
   one): what `TempFileCleanup` may sweep.
   """
   @spec held_file?(Path.t()) :: boolean()
@@ -167,7 +167,7 @@ defmodule AlterneraProxy.Proxy.BodySpool do
 
   @doc """
   Refreshes the file's modification time, at most once a minute
-  (`Pipelines.Body.keep_fresh/2`), for a spool whose stream is open but
+  (`Plugin.Body.keep_fresh/2`), for a spool whose stream is open but
   whose filters let nothing out of the last piece: no write moved the time,
   and `TempFileCleanup` takes a held file by its age. A spool still in
   memory has no file and is returned as it is.

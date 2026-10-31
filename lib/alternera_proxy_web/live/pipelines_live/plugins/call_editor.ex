@@ -63,8 +63,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
 
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugins.Call
-  alias AlterneraProxy.Plugins.Location
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields

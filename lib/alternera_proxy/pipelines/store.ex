@@ -21,7 +21,7 @@ defmodule AlterneraProxy.Pipelines.Store do
   **Values** are plain data: strings, numbers, booleans, nil, lists, maps
   with string keys and `Jason.OrderedObject`s of the same. Anything else
   is `:store_invalid_value`. An entry of kind `:response` (a cached
-  response, S3) may hold a `Pipelines.Body` file under `"body"`; the
+  response, S3) may hold a `Plugin.Body` file under `"body"`; the
   store removes the file when the entry goes.
 
   **Reads** (`get/4`, `lookup/3`) run in the caller's process, straight

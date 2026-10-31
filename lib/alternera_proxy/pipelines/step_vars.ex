@@ -2,7 +2,7 @@ defmodule AlterneraProxy.Pipelines.StepVars do
   @moduledoc """
   The variables a step leaves (`vars` on its outcome, `Pipelines.Runner`)
   as they are recorded and as they are shown, and its outputs (`outputs`,
-  `Pipelines.StepOutputs`), cut like variables (`cut/1`) and recorded with
+  `Plugin.StepOutputs`), cut like variables (`cut/1`) and recorded with
   their `headers` output redacted as headers.
 
   A variable is named like a header and treated like one: the tenant's
@@ -146,7 +146,7 @@ defmodule AlterneraProxy.Pipelines.StepVars do
 
   defp redact_context(entry, _tenant_id, _marks), do: entry
 
-  # A step's outputs (`Pipelines.StepOutputs`): its `headers` are headers,
+  # A step's outputs (`Plugin.StepOutputs`): its `headers` are headers,
   # each redacted by its own name, and its `body` is a body, redacted by the
   # tenant's body patterns as the exchange's own is (a cut one in its head);
   # the other outputs are values, not headers, whatever they are called.

@@ -18,7 +18,7 @@ defmodule AlterneraProxy.Plugins.Transform do
   ## Source and target
 
   A step reads one value from its `source` and writes the result of its
-  actions to its `target`, two `Plugins.Location`s; without actions it
+  actions to its `target`, two `Plugin.Location`s; without actions it
   copies the value. Both default to the body of the step's direction, the
   whole of it, which is the step every Transform was before it had either:
 
@@ -69,7 +69,7 @@ defmodule AlterneraProxy.Plugins.Transform do
   alias AlterneraProxy.Pipelines.Targets
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Plugin.JsonPath
-  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugins.Transform.Body
   alias AlterneraProxy.Plugins.Transform.Settings
 

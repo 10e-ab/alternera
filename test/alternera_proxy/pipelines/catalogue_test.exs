@@ -13,8 +13,8 @@ defmodule AlterneraProxy.Pipelines.CatalogueTest do
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Step
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugins
-  alias AlterneraProxy.Plugins.Location
   alias AlterneraProxy.Settings.Defaults
 
   test "describe/0 is JSON-ready: it round-trips through JSON unchanged" do

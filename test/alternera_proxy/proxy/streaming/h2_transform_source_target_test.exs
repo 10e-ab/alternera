@@ -1,6 +1,6 @@
 defmodule AlterneraProxy.Proxy.Streaming.H2TransformSourceTargetTest do
   @moduledoc """
-  A Transform step with a source and a target (`Plugins.Location`)
+  A Transform step with a source and a target (`Plugin.Location`)
   through the H2 codec: the exchange (`Pipelines.Runner.exchange/1`)
   travels from the request phase to the response phases, a body step's
   header writes reach the head that is forwarded (named in lower case, as

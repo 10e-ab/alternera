@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Pipelines.Body do
+defmodule AlterneraProxy.Plugin.Body do
   @moduledoc """
   A body a pipeline holds, as the codecs hand it to the steps: in memory
   (`{:inline, binary}`) or spooled to a file in the body storage directory
@@ -143,7 +143,7 @@ defmodule AlterneraProxy.Pipelines.Body do
         :ok
 
       {:error, reason} ->
-        Logger.warning("Pipelines.Body could not refresh #{path}: #{inspect(reason)}")
+        Logger.warning("Plugin.Body could not refresh #{path}: #{inspect(reason)}")
         :ok
     end
   end
@@ -163,7 +163,7 @@ defmodule AlterneraProxy.Pipelines.Body do
         :ok
 
       {:error, reason} ->
-        Logger.error("Pipelines.Body could not remove #{path}: #{inspect(reason)}")
+        Logger.error("Plugin.Body could not remove #{path}: #{inspect(reason)}")
         :ok
     end
   end

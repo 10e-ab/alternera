@@ -150,7 +150,6 @@ defmodule AlterneraProxy.Pipelines.Runner do
   require Logger
 
   alias AlterneraProxy.BodyStorage
-  alias AlterneraProxy.Pipelines.Body
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.Declarations
@@ -167,7 +166,6 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.SecretParts
   alias AlterneraProxy.Pipelines.Sections
   alias AlterneraProxy.Pipelines.Step
-  alias AlterneraProxy.Pipelines.StepOutputs
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.Store.Delta
@@ -178,8 +176,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Pipelines.UnresolvedVariableError
   alias AlterneraProxy.Pipelines.WireSecrets
+  alias AlterneraProxy.Plugin.Body
+  alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.StepOutputs
   alias AlterneraProxy.Plugins
-  alias AlterneraProxy.Plugins.Location
   alias AlterneraProxy.Plugins.Script.Reads
   alias AlterneraProxy.Plugins.Script.Sandbox
   alias AlterneraProxy.Proxy.ExchangeMetadata
@@ -304,7 +304,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   on the answer, and its own After too when its Implementation made the
   answer (`answered_own`); a Respond in Before skips it. `building` is the response an Implementation of own steps is making
   (`t:building/0`), carried from the request head to the request body
-  phase. `steps` holds what each step left (`Pipelines.StepOutputs`), by
+  phase. `steps` holds what each step left (`Plugin.StepOutputs`), by
   scope (`{pipeline_id, call_scope}`) and step id, for the later steps of
   the same pipeline.
   """
@@ -582,7 +582,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # ── step outputs ───────────────────────────────────────────────────────
 
   # What the pipeline's steps read of each other's outputs
-  # (`Pipelines.StepOutputs`): `steps` locations, `${steps.…}` templates
+  # (`Plugin.StepOutputs`): `steps` locations, `${steps.…}` templates
   # and `step` conditions anywhere in its stored lists, and what its
   # scripts name (`Script.Reads`); `:all` when a script may reach any step.
   defp step_refs(lists) do
@@ -743,7 +743,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   # The names the frame's pipeline declares as context, with their types:
-  # the only ones its steps may write (`Plugins.Location`).
+  # the only ones its steps may write (`Plugin.Location`).
   defp context_types(pipeline) do
     for entry <- Map.get(pipeline || %{}, :context) || [], into: %{} do
       {to_string(entry["name"] || entry[:name]),
@@ -819,7 +819,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
        when map_size(values) > 0 do
     frame = note_last_value(frame, step, values)
 
-    # Sized before anything is read: a body handle (`Pipelines.Body`) by its
+    # Sized before anything is read: a body handle (`Plugin.Body`) by its
     # length, so a spooled body over the cap is refused without being read.
     kept = StepOutputs.kept(values, Map.get(step, :reads_of))
 
@@ -2598,12 +2598,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
   body read: in a pipeline that refuses (`refuses_unheld?/1`) a step that
   leaves a larger body fails `body_too_large`.
 
-  `body` is a binary or a `Pipelines.Body` handle, and the result's `body`
+  `body` is a binary or a `Plugin.Body` handle, and the result's `body`
   (and the request body kept for the response) comes back in the form
   given. A file-backed body is read in the step's own process, never in
   the caller's (`invoke/4`), and comes back as the same handle when no
   step changed it. A step whose plugin says `body_handles?/1` gets its
-  body and its view's bodies as `Pipelines.Body` handles, never read.
+  body and its view's bodies as `Plugin.Body` handles, never read.
   """
   @spec run_body(
           [pipeline()],
@@ -5564,12 +5564,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # growing the exchange's process. A Script step is left inline: its call
   # already runs in a limited process of its own (`Plugins.Script.Sandbox`).
   #
-  # The body and the bodies in the step's view are `Pipelines.Body` handles
+  # The body and the bodies in the step's view are `Plugin.Body` handles
   # until here: they are read where the step runs (`run_materialized/3`),
   # and a file-backed one always runs the step in a task, so the exchange's
   # process never holds a spooled body. A step whose plugin says
   # `body_handles?/1` (the Request step) gets them as handles, unread: it
-  # reads what it needs itself (`Plugins.Location.read/2`).
+  # reads what it needs itself (`Plugin.Location.read/2`).
   defp invoke(step, phase, args, context) do
     heap = heap_limit_words(step, phase, args)
 
@@ -5856,7 +5856,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     Location.headers(%{headers: pairs})
   end
 
-  # The step's outputs (`Pipelines.StepOutputs`) from the response its
+  # The step's outputs (`Plugin.StepOutputs`) from the response its
   # saved call got (decision 2A): the status, the headers and the body
   # text, JSON when it is, as a live run keeps them. A body that was cut or
   # is not text is left out, and the summary's `saved_output` says so
@@ -6675,7 +6675,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   @doc """
   Checks an answer a step returned (`{:respond, answer, extras}`): a status
   of 100..599, headers as `{name, value}` pairs (or a map) of a valid name
-  and a one-line value, a body (a binary, or a `Pipelines.Body` handle: a
+  and a one-line value, a body (a binary, or a `Plugin.Body` handle: a
   response cache's hit streams a file), and an optional content type
   (`AlterneraProxy.Plugin.check_content_type/1`). Returns the answer in the
   shape the codecs serve (`%{status, headers, body, content_type}`, headers
@@ -7124,7 +7124,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end
   end
 
-  # A result the callee left as a spooled body (`Pipelines.Body`): a
+  # A result the callee left as a spooled body (`Plugin.Body`): a
   # whole-body row takes the handle as it is; a row that needs the value
   # (a variable, a header, a JSON path) reads it, within the variable cap.
   defp result_for_rows({:file, _path, _size} = body, rows, step, frame) do

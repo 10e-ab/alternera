@@ -47,7 +47,7 @@ defmodule AlterneraProxy.Plugins.Map do
   alias AlterneraProxy.Plugins.Map.Settings
 
   # The mapped body, which later steps read as the step's `body` output
-  # (`Pipelines.StepOutputs`); a Map step has no To list.
+  # (`Plugin.StepOutputs`); a Map step has no To list.
   @impl true
   def outputs do
     [

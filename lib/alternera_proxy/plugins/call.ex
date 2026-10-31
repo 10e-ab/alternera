@@ -50,7 +50,7 @@ defmodule AlterneraProxy.Plugins.Call do
 
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.Targets
-  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Plugin.Location
 
   @keys ~w(pipeline_id pipeline_name inputs targets target direction)
 

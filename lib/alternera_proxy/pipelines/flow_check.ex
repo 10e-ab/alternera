@@ -82,10 +82,10 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Step
-  alias AlterneraProxy.Pipelines.StepOutputs
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.VarRefs
+  alias AlterneraProxy.Plugin.StepOutputs
   alias AlterneraProxy.Plugins
   alias AlterneraProxy.Plugins.Script.Reads
 
@@ -411,7 +411,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   # A step output is read by a later step of the same pipeline: one
   # before it in the flow (Before, Implementation, After, depth first), or
   # any step of the flow from On error, which runs after the flow failed
-  # (`Pipelines.StepOutputs`). A script that reaches `steps` by a computed
+  # (`Plugin.StepOutputs`). A script that reaches `steps` by a computed
   # name cannot be checked here: it reads missing at run time.
   defp step_ref_errors(lists) do
     flow =

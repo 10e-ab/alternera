@@ -284,7 +284,7 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewriteTest do
     end
   end
 
-  # A held body as a `Pipelines.Body` handle: the result comes back in the
+  # A held body as a `Plugin.Body` handle: the result comes back in the
   # same form, and a file the steps left as it was is never read here.
   describe "rewrite/6 with a body handle" do
     setup do

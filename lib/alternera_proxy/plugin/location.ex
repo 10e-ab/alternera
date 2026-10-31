@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.Location do
+defmodule AlterneraProxy.Plugin.Location do
   @moduledoc """
   The places of an exchange a pipeline step reads from (its source) and
   writes to (its target), shared by every plugin that has one, so each
@@ -37,7 +37,7 @@ defmodule AlterneraProxy.Plugins.Location do
     * `error` — the error a catch or On error handles, read only, by
       `name`: `type`, `message`, `step_id`, `status` or `attempt`.
       Outside a catch or On error there is none: it reads as missing;
-    * `steps` — an earlier step's output (`Pipelines.StepOutputs`), read
+    * `steps` — an earlier step's output (`Plugin.StepOutputs`), read
       only: the step's `id`, its `output` (`body`, `status`, `headers`,
       `outputs`, …), and an optional `key` (a header, matched in any case,
       or a named output) or `path` (a JSON path inside the value). A step
@@ -106,11 +106,11 @@ defmodule AlterneraProxy.Plugins.Location do
   write keeps the shape it finds.
   """
 
-  alias AlterneraProxy.Pipelines.Body
-  alias AlterneraProxy.Pipelines.CallInputs
-  alias AlterneraProxy.Pipelines.ContextDeclarations
-  alias AlterneraProxy.Pipelines.StepOutputs
+  alias AlterneraProxy.Plugin.Body
+  alias AlterneraProxy.Plugin.Input
   alias AlterneraProxy.Plugin.JsonPath
+  alias AlterneraProxy.Plugin.StepOutputs
+  alias AlterneraProxy.Plugin.ValueType
   alias AlterneraProxy.Proxy.Response
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
   alias AlterneraProxy.Settings.Defaults
@@ -197,7 +197,7 @@ defmodule AlterneraProxy.Plugins.Location do
           required(:response_body) => binary() | Body.t() | nil,
           required(:vars) => map(),
           optional(:error) => map() | nil,
-          optional(:steps) => AlterneraProxy.Pipelines.StepOutputs.scope(),
+          optional(:steps) => AlterneraProxy.Plugin.StepOutputs.scope(),
           optional(:input) => map() | nil,
           optional(:limits) => %{var_bytes: pos_integer()}
         }
@@ -398,7 +398,7 @@ defmodule AlterneraProxy.Plugins.Location do
     name = if is_binary(name), do: String.trim(name), else: name
 
     cond do
-      not CallInputs.name?(name) ->
+      not Input.name?(name) ->
         {:error,
          "#{named_what(kind)} needs a name: a letter or _ first, then letters, digits and _ (at most 64)"}
 
@@ -695,7 +695,7 @@ defmodule AlterneraProxy.Plugins.Location do
     do: {:error, "the #{describe(location)} is write only"}
 
   def read(%{in: :input, name: name} = location, view) do
-    case CallInputs.fetch(Map.get(view, :input), name, Map.get(location, :path, [])) do
+    case Input.fetch(Map.get(view, :input), name, Map.get(location, :path, [])) do
       {:ok, value} -> {:ok, value}
       :error -> :missing
     end
@@ -942,7 +942,7 @@ defmodule AlterneraProxy.Plugins.Location do
     end
   end
 
-  # A body handle (`Pipelines.Body`, a Request step's spooled response) is
+  # A body handle (`Plugin.Body`, a Request step's spooled response) is
   # written as it is: the runner carries it on as the body.
   def write(%{in: kind, path: nil} = location, value, view) when kind in @bodies do
     with {:ok, _body} <- held(view, location),
@@ -1045,7 +1045,7 @@ defmodule AlterneraProxy.Plugins.Location do
   defp body_value({:file, _path, _size} = body), do: {:ok, body}
   defp body_value(value), do: text(value)
 
-  # A body in a view is a binary, or a `Pipelines.Body` handle where the
+  # A body in a view is a binary, or a `Plugin.Body` handle where the
   # runner has not read it for the step (`Pipelines.Runner`).
   defp as_binary(body) when is_binary(body), do: body
   defp as_binary(body), do: Body.read(body)
@@ -1111,7 +1111,7 @@ defmodule AlterneraProxy.Plugins.Location do
   end
 
   defp converted_context(name, value, type) do
-    case ContextDeclarations.convert(value, type) do
+    case ValueType.convert(value, type) do
       {:ok, converted} -> {:ok, converted}
       :error -> {:error, "context #{name} must be a #{type}"}
     end

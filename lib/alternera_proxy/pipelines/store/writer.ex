@@ -25,9 +25,9 @@ defmodule AlterneraProxy.Pipelines.Store.Writer do
 
   use GenServer
 
-  alias AlterneraProxy.Pipelines.Body
   alias AlterneraProxy.Pipelines.Store.Ops
   alias AlterneraProxy.Pipelines.Store.Table
+  alias AlterneraProxy.Plugin.Body
 
   @second_chances 64
 

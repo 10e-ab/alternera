@@ -10,7 +10,7 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
   pipeline tools' descriptions and the generated plugin reference are
   built from it. Nothing here is a second copy of a rule: each value comes
   from the module that applies it (`Plugins`, the plugin's own callbacks,
-  `Plugins.Location`, `Pipelines.FlowCheck`, `Pipelines.Matcher`,
+  `Plugin.Location`, `Pipelines.FlowCheck`, `Pipelines.Matcher`,
   `Runner.Error`, `Runner`, `Step`), so the description cannot say what a
   save would refuse.
 
@@ -30,8 +30,8 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Step
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugins
-  alias AlterneraProxy.Plugins.Location
   alias AlterneraProxy.Settings.Defaults
 
   # The order a step's phases run in for one exchange.

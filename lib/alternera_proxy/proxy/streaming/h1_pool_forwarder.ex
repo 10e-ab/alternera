@@ -39,12 +39,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   alias Plug.Conn.Status
 
   alias AlterneraProxy.BodyStorage
-  alias AlterneraProxy.Pipelines.Body
   alias AlterneraProxy.Pipelines.BodyMatch, as: PipelinesBodyMatch
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.StepOutcomes
   alias AlterneraProxy.Pipelines.Store.ResponseFill
   alias AlterneraProxy.Pipelines.WireSecrets
+  alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.AuthRenewal
   alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.BridgePolicy
@@ -2032,7 +2032,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     record_request_body_outcome(parsed, {:skipped, reason})
   end
 
-  # The request headers a body step wrote (`Plugins.Location`), as changes
+  # The request headers a body step wrote (`Plugin.Location`), as changes
   # to the head the client sent (`ExchangeHeads`).
   defp request_head_changes(%{request: %{} = before}, %{request: %{} = after_phase}),
     do: ExchangeHeads.changes(Map.get(before, :headers), Map.get(after_phase, :headers))
@@ -7113,7 +7113,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp bridge_pieces(body), do: Body.stream(body)
 
   # A prebuffered body in the pieces it is sent in: a binary whole, a held
-  # body (`Pipelines.Body`) 64 KiB at a time, read as it is sent.
+  # body (`Plugin.Body`) 64 KiB at a time, read as it is sent.
   defp prebuffered_chunks(<<>>), do: []
   defp prebuffered_chunks(body) when is_binary(body), do: [body]
   defp prebuffered_chunks(body), do: Body.stream(body)
@@ -9699,7 +9699,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # the headers recorded, the ones before kept as `original_response`
   # unless a response step already kept the upstream's.
   #
-  # `body` is a binary, or a `Pipelines.Body` the pipelines held in a spool;
+  # `body` is a binary, or a `Plugin.Body` the pipelines held in a spool;
   # every held body is released once the response is out.
   defp finalize_spy_body(state, conn, parsed, acc, resp_headers, status, body) do
     {parsed, acc, sent_body, eval_headers, resp_headers} =
@@ -10108,7 +10108,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # The response headers a body step wrote (`Plugins.Location`), for
+  # The response headers a body step wrote (`Plugin.Location`), for
   # `finalize_spy_body/7` to put on the head it sends.
   defp put_response_head_changes(parsed, %{response: %{} = before}, %{response: %{} = after_phase}) do
     case ExchangeHeads.changes(Map.get(before, :headers), Map.get(after_phase, :headers)) do
@@ -11374,7 +11374,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   def recordable_request_body(_parsed, raw_body), do: raw_body
 
   # The request body into the recording: a binary at once, a held body
-  # (`Pipelines.Body`) chunk by chunk, never whole in memory.
+  # (`Plugin.Body`) chunk by chunk, never whole in memory.
   defp capture_request_body(acc, body, at) when is_binary(body),
     do: Recording.capture_request_data(acc, body, at)
 

@@ -8,9 +8,9 @@ defmodule AlterneraProxy.Proxy.HttpUtils do
 
   alias AlterneraProxy.Pipelines.AllowedMethods
   alias AlterneraProxy.Pipelines.CallInputs
-  alias AlterneraProxy.Pipelines.StepOutputs
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Plugin.JsonPath
+  alias AlterneraProxy.Plugin.StepOutputs
 
   @doc """
   Builds a URL from request components with consistent formatting.
@@ -305,7 +305,7 @@ defmodule AlterneraProxy.Proxy.HttpUtils do
   inside it
   (`${error.response.body.error.message}`), read as a variable with a
   path is; and `${steps.<id>.<output>}`, an earlier step's output in the
-  scope `data[:pipeline_steps]` holds (`Pipelines.StepOutputs`), with an
+  scope `data[:pipeline_steps]` holds (`Plugin.StepOutputs`), with an
   optional key or JSON path after it
   (`${steps.langs.headers.etag}`, `${steps.part.body.value.0.No}`), read
   as a variable is; and `${input.<name>}`, an input of the call the
@@ -399,7 +399,7 @@ defmodule AlterneraProxy.Proxy.HttpUtils do
   # `${input.<name>}` and `${context.<name>}` (spec 063), with an optional path.
   @input ~r/\$\{(input|context)\.([A-Za-z_][A-Za-z0-9_]{0,63})(?:\.([^}]*))?\}/
 
-  # An earlier step's output (`Pipelines.StepOutputs`) and an input of the
+  # An earlier step's output (`Plugin.StepOutputs`) and an input of the
   # call the pipeline runs in or an inner parameter
   # (`Pipelines.CallInputs`), read as a variable is: a string as it is,
   # any other value as JSON, nothing when missing. All in one pass, so no

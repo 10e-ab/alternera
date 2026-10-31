@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.Plugins.ScriptExchangeTest do
   @moduledoc """
   A Script step reads the exchange (`req`, `res`, `vars`) and writes one
-  target (`Plugins.Location`): the phase it runs in and the bodies it holds
+  target (`Plugin.Location`): the phase it runs in and the bodies it holds
   follow from what its text reads (`Script.Reads`), a value target takes
   any JSON value, and the request body is kept for a response step that
   reads it.

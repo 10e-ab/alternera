@@ -14,7 +14,7 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
   callee's default applies. Without it an empty text is a value. A `from`
   location that reads nothing is always left out.
 
-  The callee reads them as the `input` location (`Plugins.Location`), as
+  The callee reads them as the `input` location (`Plugin.Location`), as
   `${input.<name>}` in a template (`Proxy.HttpUtils`), as the `input`
   condition (`Pipelines.Matcher`) and as Lua's `input` table
   (`Plugins.Script`). An input not passed reads as missing. A callee does
@@ -29,12 +29,12 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
 
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
+  alias AlterneraProxy.Plugin.Input
   alias AlterneraProxy.Plugin.JsonPath
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Template
-  alias AlterneraProxy.Plugins.Location
   alias AlterneraProxy.Plugins.Script.Reads
 
-  @name ~r/\A[A-Za-z_][A-Za-z0-9_]{0,63}\z/
   @template ~r/\$\{input\.([A-Za-z_][A-Za-z0-9_]{0,63})(?:\.([^}]*))?\}/
   @max_inputs 32
   @row_keys ["name", "value", "from", "omit_empty"]
@@ -44,9 +44,9 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
           %{name: String.t(), value: String.t(), omit_empty: boolean()}
           | %{name: String.t(), from: Location.t(), omit_empty: boolean()}
 
-  @doc "Whether `name` is a valid input name (as a variable name is)."
+  @doc "Whether `name` is a valid input name (`Plugin.Input.name?/1`)."
   @spec name?(term()) :: boolean()
-  def name?(name), do: is_binary(name) and Regex.match?(@name, name)
+  defdelegate name?(name), to: Input
 
   @doc "The template that reads an input, for `Proxy.HttpUtils`."
   @spec template() :: Regex.t()
@@ -172,7 +172,7 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
   end
 
   defp size(value) when is_binary(value), do: byte_size(value)
-  # A body a `from` location read as a handle (`Pipelines.Body`), by its
+  # A body a `from` location read as a handle (`Plugin.Body`), by its
   # length: nothing is read to measure it.
   defp size({:inline, body}) when is_binary(body), do: byte_size(body)
   defp size({:file, _path, bytes}) when is_integer(bytes), do: bytes
@@ -217,13 +217,7 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
   nowhere.
   """
   @spec fetch(map() | nil, String.t(), JsonPath.segments()) :: {:ok, term()} | :error
-  def fetch(inputs, name, segments) when is_map(inputs) do
-    with {:ok, value} <- Map.fetch(inputs, name) do
-      JsonPath.dig(value, segments)
-    end
-  end
-
-  def fetch(_inputs, _name, _segments), do: :error
+  defdelegate fetch(inputs, name, segments), to: Input
 
   @doc """
   The input names a pipeline's stored lists read, sorted: `input`

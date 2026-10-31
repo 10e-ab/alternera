@@ -60,13 +60,13 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias AlterneraProxy.Proxy.Streaming.Bridge.{H2ToH1Translator, HeaderTranslator}
 
-  alias AlterneraProxy.Pipelines.Body
   alias AlterneraProxy.Pipelines.BodyMatch, as: PipelinesBodyMatch
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.StepOutcomes
   alias AlterneraProxy.Pipelines.Store.Flight
   alias AlterneraProxy.Pipelines.Store.ResponseFill
   alias AlterneraProxy.Pipelines.WireSecrets
+  alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.HeldBytesBudget
   alias AlterneraProxy.Proxy.OriginalRequest
   alias AlterneraProxy.Proxy.OriginalResponse
@@ -3064,7 +3064,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  # The body held for the stream: the spool's (a `Pipelines.Body`) for a
+  # The body held for the stream: the spool's (a `Plugin.Body`) for a
   # `:transform` hold, the DATA kept in memory otherwise.
   defp received_body(%{spool: %BodySpool{} = spool}), do: BodySpool.to_body(spool)
   defp received_body(entry), do: {:ok, IO.iodata_to_binary(Enum.reverse(entry.deferred_data))}
@@ -3330,7 +3330,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     end)
   end
 
-  # A held body (`Pipelines.Body`) into the recording chunk by chunk.
+  # A held body (`Plugin.Body`) into the recording chunk by chunk.
   defp capture_request_body(rec, body, at) when is_binary(body),
     do: Recording.capture_request_data(rec, body, at)
 
@@ -5023,7 +5023,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  # Header writes of a body step (`Plugins.Location`) on a side's head,
+  # Header writes of a body step (`Plugin.Location`) on a side's head,
   # as changes to the H2 header list (`ExchangeHeads`).
   defp head_changes(before, after_phase, side) do
     case {Map.get(before, side), Map.get(after_phase, side)} do

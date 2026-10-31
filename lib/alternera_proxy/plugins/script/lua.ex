@@ -24,7 +24,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   when the body is not held), `content_type` (or nil) and, for `req`,
   `query` (parameters by name, repeated ones joined); and `vars`, the
   pipeline's own variables as JSON values; and `steps`, the outputs the
-  earlier steps of the pipeline left (`Pipelines.StepOutputs`), read only:
+  earlier steps of the pipeline left (`Plugin.StepOutputs`), read only:
   `steps["id"].body`, `.status`, `.headers[name]`, `.outputs[name]`, nil
   for a step that did not run. Luerl strings are Erlang binaries,
   so a body's bytes go through unchanged, and it is never decoded for the
@@ -107,9 +107,9 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   alias AlterneraProxy.Pipelines.Runner.Error, as: RunnerError
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Plugin.JsonPath
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugins.JsonArrayStream
   alias AlterneraProxy.Plugins.JsonPathSeek
-  alias AlterneraProxy.Plugins.Location
   alias AlterneraProxy.Plugins.Script.Helpers
   alias AlterneraProxy.Plugins.Script.Limits
   alias AlterneraProxy.Plugins.Script.Omit
@@ -472,7 +472,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   def markers(st), do: :luerl.get_private(@markers, st)
 
   # `steps`: the outputs the earlier steps of the pipeline left
-  # (`Pipelines.StepOutputs`), by step id, each step's outputs by name.
+  # (`Plugin.StepOutputs`), by step id, each step's outputs by name.
   # Read only, at the top and in each step's entry: each is an empty table
   # whose metatable reads from the data and refuses a write.
   defp steps_table(steps, st, markers) do

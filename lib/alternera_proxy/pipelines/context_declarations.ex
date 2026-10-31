@@ -14,7 +14,7 @@ defmodule AlterneraProxy.Pipelines.ContextDeclarations do
   as missing. At most 32 names.
 
   Only the declaring pipeline writes a name, once, from a Before step on
-  the request head (`Plugins.Location`'s `:context` place, the save checks
+  the request head (`Plugin.Location`'s `:context` place, the save checks
   in `Changes.ValidateDeclarations`); a write converts the value to the
   declared type (`convert/2`).
   """

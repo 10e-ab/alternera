@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.LocationOuterTest do
+defmodule AlterneraProxy.Plugin.LocationOuterTest do
   @moduledoc """
   The `outer` location, an Outer pipeline parameter (spec 059 FR-021, Q3,
   Q10; named `wrapper` until spec 063 D6): an inner parameter of the
@@ -10,8 +10,8 @@ defmodule AlterneraProxy.Plugins.LocationOuterTest do
   """
   use ExUnit.Case, async: true
 
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Template
-  alias AlterneraProxy.Plugins.Location
 
   defp location(name) do
     {:ok, location} = Location.parse(%{"in" => "outer", "name" => name})

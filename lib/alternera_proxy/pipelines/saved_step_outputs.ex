@@ -45,11 +45,11 @@ defmodule AlterneraProxy.Pipelines.SavedStepOutputs do
 
   alias AlterneraProxy.DataRedactor
   alias AlterneraProxy.EndpointConfig
-  alias AlterneraProxy.Pipelines.Body
   alias AlterneraProxy.Pipelines.PreviewUpstream
   alias AlterneraProxy.Pipelines.StepVars
   alias AlterneraProxy.Pipelines.WireSecrets
-  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Plugin.Body
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Testing.ExchangeSnapshot
 
   @type entry :: %{String.t() => term()}
@@ -73,7 +73,7 @@ defmodule AlterneraProxy.Pipelines.SavedStepOutputs do
   cannot confirm a guessed secret without that key. Changing the key makes
   every saved output read as stale once.
 
-  A part may also be a body handle (`Pipelines.Body`, a Request step's
+  A part may also be a body handle (`Plugin.Body`, a Request step's
   source held in a file): it hashes as its bytes would, read from the file
   a chunk at a time, so a body in memory and the same body in a file have
   one fingerprint.

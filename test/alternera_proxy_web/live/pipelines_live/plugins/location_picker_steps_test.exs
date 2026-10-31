@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.PipelinesLive.Plugins.LocationPickerStepsTest do
+defmodule AlterneraProxyWeb.PipelinesLive.Plugin.LocationPickerStepsTest do
   @moduledoc """
   `LocationPicker`'s step outputs (spec 056 S2): a source offers each
   earlier step's outputs in a "Step output" group, a target never does,
@@ -8,7 +8,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.LocationPickerStepsTest do
   use ExUnit.Case, async: true
   import Phoenix.LiveViewTest
 
-  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker
 
   @steps [

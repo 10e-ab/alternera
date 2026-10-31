@@ -312,7 +312,7 @@ or rewritten.
   ops `url_path_prefilter/3` returns. `PerformanceMetrics` takes `pct`
   from `@latency_groups`. `Pipelines.Compiler` is the renamed
   `rules_compiler.ex` (see "Worth knowing" above).
-- **Body handles (7)** — `Pipelines.Body` reads, links and removes the
+- **Body handles (7)** — `Plugin.Body` reads, links and removes the
   path of a `{:file, path, size}` handle. Only `BodyTee` and
   `Proxy.BodySpool` make one, from `BodyStorage.generate_file_path/4`; a
   handle is an Erlang tuple, which nothing decoded from a request, a row

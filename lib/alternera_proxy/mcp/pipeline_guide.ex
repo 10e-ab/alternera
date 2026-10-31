@@ -6,7 +6,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   and every fact a save enforces comes from the code that enforces it
   (FR-084): the error types
   (`Runner.Error.types/0`), the limits (`Runner`, `Step`,
-  `Plugins.Location`), the condition operators (`Pipelines.Matcher`,
+  `Plugin.Location`), the condition operators (`Pipelines.Matcher`,
   `Pipelines.FlowCheck`), and the plugin list with where each plugin's
   steps stand, timeout behaviour and settings keys (`Pipelines.Catalogue`).
   What the code cannot say, how the pieces fit and what a setting means,
@@ -24,8 +24,8 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepVars
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugins
-  alias AlterneraProxy.Plugins.Location
   alias AlterneraProxy.Settings.Defaults
 
   @side_labels %{

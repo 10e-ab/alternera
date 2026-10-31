@@ -408,7 +408,7 @@ never passes a cap: a held body is forwarded, and must be whole.
 `BodyTee` has a second user besides the recording: `Proxy.BodySpool`,
 which holds a body a pipeline's body steps take, in `:memory` mode with
 `on_overflow: :spill_to_file` at the exchange's spool threshold, and reads
-the result back as a `Pipelines.Body` (<<body-hold>>). Its files are the
+the result back as a `Plugin.Body` (<<body-hold>>). Its files are the
 same date tree's, named `<exchange>-held-<side>`, and written without a
 cipher. The spool passes `file_mode: 0o600`, which `BodyTee` sets right
 after `File.open/2` creates the file and before the first byte is
@@ -779,7 +779,7 @@ The age is the file's modification time. A body written long ago can
 still be in use: a large response sent at the pace of a slow client, or
 an upload paced by the upstream. Every reader of a held file therefore
 refreshes its mtime at most once a minute as it reads
-(`Pipelines.Body.keep_fresh/2`, called by `Body.stream/2` and by the
+(`Plugin.Body.keep_fresh/2`, called by `Body.stream/2` and by the
 `H2HolderCodec`'s paced send source), so only a file nobody has read for
 an hour looks orphaned. A streamed rewrite's spool
 (`<exchange>-held-streamed-<side>`) is written rather than read while its

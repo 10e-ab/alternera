@@ -10,7 +10,7 @@ defmodule AlterneraProxy.Pipelines.PathParams do
   steps run, its own values ride on the request as `:path_params`, the way
   its variables ride as `:pipeline_vars`, so a template (`${path.id}`,
   `Proxy.HttpUtils`), the location `{"in": "path", "name": "id"}`
-  (`Plugins.Location`) and Lua's `req.path_params` read them. A called
+  (`Plugin.Location`) and Lua's `req.path_params` read them. A called
   pipeline does not inherit its caller's.
 
   `${path}` stays the whole request path (D1).

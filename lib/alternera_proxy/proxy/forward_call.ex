@@ -51,7 +51,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
   record `"<exchange>-held-call-raw"`), in memory up to the tenant's spool
   threshold, past it in the body storage directory. A
   response read into a file comes back with its body as a file too
-  (`Pipelines.Body`, `"<exchange>-held-call"`), which the caller releases;
+  (`Plugin.Body`, `"<exchange>-held-call"`), which the caller releases;
   a smaller one as a binary. The body is bounded by the caller's `:cap`
   (bytes, or `:infinity`; the Request step passes its pipeline's body
   limit for a whole-body target), else `max_response_bytes/0`.
@@ -60,8 +60,8 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
   require Logger
 
   alias AlterneraProxy.Accounts.ProxyUser
-  alias AlterneraProxy.Pipelines.Body
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.Streaming.{H1ChunkedDecoder, H1Grammar, H1PoolForwarder}
   alias AlterneraProxy.Proxy.TraceContext
@@ -384,7 +384,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
     end
   end
 
-  # The head, then the body: a binary at once, a held body (`Pipelines.Body`)
+  # The head, then the body: a binary at once, a held body (`Plugin.Body`)
   # a chunk at a time, read as it is sent.
   defp exchange(socket, {head, body}, deadline, read) do
     case send_parts(socket, head, body) do

@@ -16,7 +16,7 @@ defmodule AlterneraProxy.Pipelines.RunnerCallParametersTest do
   import ExUnit.CaptureLog
 
   alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Settings
 
   @request %{method: "GET", host: "h", url: "http://h/", path: "/", headers: %{}}

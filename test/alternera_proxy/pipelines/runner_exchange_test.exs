@@ -3,7 +3,7 @@ defmodule AlterneraProxy.Pipelines.RunnerExchangeTest do
   The exchange a step can read and write besides its phase's message
   (`AlterneraProxy.Plugin`, "The exchange"): only a step whose
   `exchange?/1` says so gets the view; its `writes` go through
-  `Plugins.Location`, checked against the phase's direction; variables
+  `Plugin.Location`, checked against the phase's direction; variables
   carry from step to step, pipeline to pipeline and phase to phase; a
   refused write fails the step and undoes its result.
   """
@@ -13,7 +13,7 @@ defmodule AlterneraProxy.Pipelines.RunnerExchangeTest do
 
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Result
-  alias AlterneraProxy.Plugins.Location
+  alias AlterneraProxy.Plugin.Location
 
   # Copies its source to its target, in the phase its settings name.
   defmodule Copy do
@@ -22,7 +22,7 @@ defmodule AlterneraProxy.Pipelines.RunnerExchangeTest do
       name: "Copy",
       description: "Copies a location to another."
 
-    alias AlterneraProxy.Plugins.Location
+    alias AlterneraProxy.Plugin.Location
 
     @impl true
     def init(%{"phase" => phase, "source" => source, "target" => target} = settings) do

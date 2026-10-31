@@ -55,7 +55,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TransformEditor do
   the step's error message. Moving it back makes the rows valid again. A
   Transform step's actions work on both sides and are never flagged.
 
-  A Transform step also has a source and a target (`Plugins.Location`):
+  A Transform step also has a source and a target (`Plugin.Location`):
   over the list, **From** and **To** (`LocationPicker`), reported
   through `location`.
 
