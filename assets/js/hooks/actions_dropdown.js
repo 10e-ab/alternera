@@ -36,6 +36,7 @@
 // It replaces the old DropdownPosition hook, which found the trigger and menu
 // by guessing ("the last child div") and could only be one hook per element —
 // the reason this behaviour had to move in here rather than sit alongside.
+// Without it the menu stays absolute and only flips upward on a low row.
 export default {
   mounted() {
     this.menu = this.el.querySelector("[data-actions-menu]");
@@ -97,7 +98,9 @@ export default {
     if (this.menu) {
       this.observer = new MutationObserver(() => {
         this.syncExpanded();
-        if (this.fixed && this.isOpen()) this.positionMenu();
+        if (!this.isOpen()) return;
+        if (this.fixed) this.positionMenu();
+        else this.flipIfClipped();
       });
       this.observer.observe(this.menu, {
         attributes: true,
@@ -122,7 +125,7 @@ export default {
 
     // Not enough room below: flip above the trigger.
     if (top + this.menu.offsetHeight > window.innerHeight) {
-      top = rect.top - this.menu.offsetHeight - 4;
+      top = Math.max(8, rect.top - this.menu.offsetHeight - 4);
     }
 
     this.menu.style.top = `${top}px`;
@@ -136,6 +139,18 @@ export default {
     if (placed.top !== top || placed.left !== left) {
       this.menu.style.top = `${2 * top - placed.top}px`;
       this.menu.style.left = `${2 * left - placed.left}px`;
+    }
+  },
+
+  // An absolute menu on a low row opens upward, when it fits there.
+  flipIfClipped() {
+    this.menu.style.top = "";
+    this.menu.style.bottom = "";
+    const height = this.menu.offsetHeight;
+    const clipped = this.menu.getBoundingClientRect().bottom > window.innerHeight;
+    if (clipped && this.el.getBoundingClientRect().top >= height) {
+      this.menu.style.top = "auto";
+      this.menu.style.bottom = "100%";
     }
   },
 
