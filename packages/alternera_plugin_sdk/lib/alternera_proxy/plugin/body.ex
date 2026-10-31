@@ -194,7 +194,13 @@ defmodule AlterneraProxy.Plugin.Body do
   (truncated or discarded) is `{:error, :incomplete}`; a capped file is
   removed with it.
   """
-  @spec from_tee(AlterneraProxy.Proxy.BodyTee.result()) ::
+  @spec from_tee(
+          {:inline, binary(), non_neg_integer(), boolean()}
+          | {:file, String.t(), non_neg_integer()}
+          | {:file_truncated, String.t(), non_neg_integer()}
+          | {:discarded, non_neg_integer()}
+          | {:capture_failed, non_neg_integer()}
+        ) ::
           {:ok, t()} | {:error, :spool_failed | :incomplete}
   def from_tee({:inline, body, _size, false}), do: {:ok, {:inline, body}}
   def from_tee({:file, path, size}), do: {:ok, {:file, path, size}}

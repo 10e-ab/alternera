@@ -333,7 +333,7 @@ defmodule AlterneraProxy.Plugin do
           optional(:provisional?) => boolean(),
           optional(:dry_run?) => boolean(),
           optional(:directives) => directives(),
-          optional(:error) => AlterneraProxy.Pipelines.Runner.Error.t() | nil,
+          optional(:error) => struct() | nil,
           optional(:content_type) => String.t() | nil,
           optional(:view) => AlterneraProxy.Plugin.Location.view()
         }

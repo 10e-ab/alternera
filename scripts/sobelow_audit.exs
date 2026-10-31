@@ -17,15 +17,16 @@
 baseline_path = ".sobelow-baseline"
 update? = "--update" in System.argv()
 
-{output, _exit} =
-  System.cmd(
-    "mix",
-    ~w(sobelow --threshold low --exit low -i Config.CSP,Config.HTTPS --format json),
-    stderr_to_stdout: false
-  )
+scan = fn root ->
+  {output, _exit} =
+    System.cmd(
+      "mix",
+      ~w(sobelow --threshold low --exit low -i Config.CSP,Config.HTTPS --format json --root) ++
+        [root],
+      stderr_to_stdout: false
+    )
 
-# Sobelow prints its version check on stdout ahead of the JSON document.
-json =
+  # Sobelow prints its version check on stdout ahead of the JSON document.
   case :binary.match(output, "{") do
     {start, _} ->
       output |> binary_part(start, byte_size(output) - start) |> JSON.decode!()
@@ -34,11 +35,12 @@ json =
       IO.puts(:stderr, "sobelow produced no JSON:\n" <> output)
       System.halt(2)
   end
+end
 
+# A root scan stops at its own `lib`, so each package is a scan of its own.
 findings =
-  json
-  |> Map.fetch!("findings")
-  |> Map.values()
+  ["." | Path.wildcard("packages/*")]
+  |> Enum.flat_map(fn root -> scan.(root) |> Map.fetch!("findings") |> Map.values() end)
   |> List.flatten()
   |> Enum.map(fn f -> Map.put(f, "key", "#{f["type"]}|#{f["file"]}|#{f["variable"]}") end)
 

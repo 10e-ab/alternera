@@ -49,6 +49,7 @@ ENV MIX_ENV="prod"
 
 # install mix dependencies
 COPY mix.exs mix.lock ./
+COPY packages packages
 RUN mix deps.get --only $MIX_ENV
 RUN mkdir config
 
@@ -150,6 +151,7 @@ RUN mix local.hex --force \
   && mix local.rebar --force
 
 COPY mix.exs mix.lock ./
+COPY packages packages
 RUN mix deps.get
 
 COPY config/config.exs config/dev.exs config/
@@ -157,6 +159,8 @@ RUN mix deps.compile
 
 COPY priv priv
 COPY lib lib
+# The user guide compiles from these, as in the builder stage.
+COPY docs/user docs/user
 RUN mix compile
 
 COPY config/runtime.exs config/
@@ -255,10 +259,13 @@ FROM final-base AS final-1
 
 # The conformance runner shells out to testssl.sh, which needs `hexdump`
 # and a DNS client present even for a --nodns scan. They are installed only
-# in the runner-bearing variant so the slim image stays slim.
+# in the runner-bearing variant so the slim image stays slim. final-base ends
+# as nobody, which cannot install packages.
+USER root
 RUN apt-get update \
   && apt-get install -y --no-install-recommends procps bsdextrautils dnsutils \
   && rm -rf /var/lib/apt/lists/*
+USER nobody
 
 COPY --from=runner /usr/local/lib /usr/local/lib
 COPY --from=runner /usr/local/bin /usr/local/bin

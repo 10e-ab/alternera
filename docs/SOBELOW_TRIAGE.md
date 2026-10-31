@@ -31,6 +31,13 @@ site that moves is still accepted, a new call site of the same check on the
 same variable in the same file is one more than the baseline allows and is
 listed.
 
+A scan stops at its root's `lib`, so both scans run again with `--root` for
+the SDK package, `packages/alternera_plugin_sdk`.
+
+The `File.read!` in `AlterneraProxy.Plugin` is accepted: it runs at compile
+time, on the path a plugin's author writes in `docs:`, so no request reaches
+it.
+
 Sobelow's own skip fingerprints (`--mark-skip-all` into `.sobelow-skips`, the
 first pass's mechanism) hash the line number. Any edit above a triaged call
 site made it new again, and by 2026-09-26 the audit was re-posting 216

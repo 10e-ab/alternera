@@ -45,11 +45,16 @@ Each step is one mechanical commit that keeps the suite green.
 
 Done since: `Plugin.Variables` holds the template language, `Plugin.Host` is
 the behaviour for tenant variables and allowed methods, and `Location` no
-longer matches `%Proxy.Response{}`. `Location` still calls
-`Proxy.Streaming.H1Grammar.token?/1`: a pure grammar with its rules in one
-place, allow-listed in the guard. It has to move before the SDK can become a
-package of its own, and its `tchar?/1` runs per byte on the H1 path, so a
-delegate there is not free.
+longer matches `%Proxy.Response{}`.
+
+The SDK is now the package `packages/alternera_plugin_sdk`, a path dependency
+of the proxy, and the guard covers every application module. `Location` holds
+its own copy of the RFC 9110 `token` rule, because a delegate in
+`Proxy.Streaming.H1Grammar` would run per byte on the H1 path; a test keeps
+the two equal over every byte. The in-memory body limit comes through
+`Plugin.Host`, and the host is named under `:alternera_plugin_sdk, :host`.
+The module names did not change, so compiled pipelines stored as bytecode
+still find them.
 
 ## Cost
 

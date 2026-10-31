@@ -723,7 +723,7 @@ config :alternera_proxy, :web_endpoint, AlterneraProxyWeb.Endpoint
 config :alternera_proxy, :user_guide, AlterneraProxyWeb.UserDocs
 
 # What the plugin SDK asks of the pipelines (`AlterneraProxy.Plugin.Host`).
-config :alternera_proxy, :plugin_host, AlterneraProxy.Pipelines.PluginHost
+config :alternera_plugin_sdk, :host, AlterneraProxy.Pipelines.PluginHost
 
 # What the policy checks ask about an actor's roles (`AlterneraProxy.Checks.ActorRoles`),
 # named here so the checks do not depend on the Accounts resources at compile time.

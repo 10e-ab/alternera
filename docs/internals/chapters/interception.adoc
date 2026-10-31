@@ -986,7 +986,7 @@ delegates to. It calls no `Pipelines` or `Proxy` module except
 `test/alternera_proxy/plugin/sdk_dependencies_test.exs` checks. Tenant
 variables and `${allowed_methods}` need the running pipelines, so
 `Plugin.Host` calls them through the implementation named under
-`:alternera_proxy, :plugin_host`, `Pipelines.PluginHost`.
+`:alternera_plugin_sdk, :host`, `Pipelines.PluginHost`.
 
 * *Rewrite* (`rewrite`) and *Transform* (`transform`), no feature, are
   split by what they change: Rewrite the message head, Transform the

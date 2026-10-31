@@ -285,6 +285,13 @@ end
 * All test scripts should be placed in the `scripts` directory, such as `scripts/start_server.sh`
 * All docs should be placed in the `docs` directory, such as `docs/STORAGE_CONFIGURATION.md`
 
+## Plugin SDK (`packages/alternera_plugin_sdk`)
+
+`AlterneraProxy.Plugin` and the modules under it live in this path dependency,
+which depends on nothing of the proxy; what it needs comes through
+`Plugin.Host`. Its tests stay in `test/`, and `mix test.changed` does not map a
+change there to tests, so run them by hand.
+
 ## Internals guide (`docs/internals/`)
 
 `docs/internals/` is the AsciiDoc developer guide (one chapter per subsystem

@@ -1,34 +1,28 @@
 defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
   @moduledoc """
-  The SDK under `AlterneraProxy.Plugin` calls nothing in
-  `AlterneraProxy.Pipelines` or `AlterneraProxy.Proxy`: they depend on the
-  SDK, never the other way round, and what the SDK needs from them comes
-  through `Plugin.Host`. A beam's imports list its remote calls, whatever
-  alias wrote them.
-
-  `Proxy.Streaming.H1Grammar` is the one exception, a pure RFC 9110 grammar
-  with no dependencies whose rules have to stay in one place.
+  The SDK in `packages/alternera_plugin_sdk` calls nothing of the application
+  around it, which depends on the SDK and never the other way round: what the
+  SDK needs comes through `Plugin.Host`. A beam's imports list its remote
+  calls, whatever alias wrote them.
   """
   use ExUnit.Case, async: true
 
-  @forbidden ["Elixir.AlterneraProxy.Pipelines", "Elixir.AlterneraProxy.Proxy"]
-  @allowed [AlterneraProxy.Proxy.Streaming.H1Grammar]
+  alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Proxy.Streaming.H1Grammar
+
+  @application "Elixir.AlterneraProxy"
   @sdk "Elixir.AlterneraProxy.Plugin"
 
   defp sdk_modules do
-    {:ok, modules} = :application.get_key(:alternera_proxy, :modules)
-
-    Enum.filter(modules, fn module ->
-      name = Atom.to_string(module)
-      name == @sdk or String.starts_with?(name, @sdk <> ".")
-    end)
+    {:ok, modules} = :application.get_key(:alternera_plugin_sdk, :modules)
+    modules
   end
 
   defp forbidden?(called) do
     name = Atom.to_string(called)
 
-    called not in @allowed and
-      Enum.any?(@forbidden, &(name == &1 or String.starts_with?(name, &1 <> ".")))
+    String.starts_with?(name, @application) and name != @sdk and
+      not String.starts_with?(name, @sdk <> ".")
   end
 
   defp forbidden_calls(module) do
@@ -36,6 +30,16 @@ defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
     {:ok, {^module, [imports: imports]}} = :beam_lib.chunks(path, [:imports])
 
     for {called, _function, _arity} <- imports, forbidden?(called), uniq: true, do: called
+  end
+
+  test "the SDK's header name rule is the proxy's token rule" do
+    for byte <- 0..255 do
+      # Between letters: the parser trims a name's ends.
+      name = <<?a, byte, ?a>>
+      location = %{"in" => "request_headers", "name" => name}
+
+      assert match?({:ok, _location}, Location.parse(location)) == H1Grammar.token?(name)
+    end
   end
 
   test "the SDK holds the shared step modules" do
@@ -53,7 +57,7 @@ defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
     end
   end
 
-  test "no SDK module calls a Pipelines or Proxy module" do
+  test "no SDK module calls the application" do
     assert Map.new(sdk_modules(), &{&1, forbidden_calls(&1)})
            |> Map.filter(fn {_module, calls} -> calls != [] end) == %{}
   end
