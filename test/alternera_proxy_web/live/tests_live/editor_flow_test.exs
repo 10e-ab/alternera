@@ -354,6 +354,7 @@ defmodule AlterneraProxyWeb.TestsLive.EditorFlowTest do
       assert has_element?(view, "#test-execution-#{ctx.newer.id}[aria-current]")
       refute has_element?(view, "#test-editor-save")
       assert has_element?(view, "#test-flow-executions-horizontal-last-run", "Passed")
+      assert has_element?(view, "#test-execution-#{ctx.newer.id}", " UTC")
 
       view |> element("#test-execution-#{ctx.older.id}") |> render_click()
 
