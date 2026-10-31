@@ -820,8 +820,9 @@ defmodule AlterneraProxy.SystemTest.PipelineCompiledParityTest do
         steps = get_in(execution, ["summary", "steps"]) || []
         step = Enum.find(steps, &(&1["plugin"] == "configuration"))
         assert step != nil, "no configuration step in #{inspect(execution["summary"])}"
-        # The step's own run time differs between any two runs, mode or not.
-        Map.delete(step, "time_us")
+        # The step's own run time differs between any two runs, mode or not, and
+        # its reductions differ between the modes: the two run different code.
+        Map.drop(step, ["time_us", "reductions"])
     end
   end
 
