@@ -183,10 +183,15 @@ browser tab, until it is sent. The answer streams in; each proxy tool the agent 
 a card with the tool's name, a short summary of its input, and what it
 returned, or the error it got.
 
-- One message at a time: while the agent is answering, a new message waits
-  until the answer ends.
+- One answer at a time: a message you send while the agent is answering
+  joins the queue above the message box, and the next one starts when the
+  answer ends, with the page you sent it from. The **×** beside a queued
+  message takes it out. Up to 20 can wait.
 - **Stop** ends the current answer. What the agent produced so far stays
-  in the conversation.
+  in the conversation. A stopped or failed answer holds the queue: **Send
+  next** releases it, as does sending another message, which goes last.
+  The queue is kept only while the conversation is running, so a held
+  queue is lost if the sidebar stays closed for about ten minutes.
 - Moving to another page does not interrupt an answer; the sidebar picks
   it up on the new page.
 - The agent knows which page you are on, down to the screen's address
