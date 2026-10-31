@@ -5,6 +5,9 @@ defmodule AlterneraProxy.Accounts.HooksTest do
   this pins what moved with the inversion: that config names an implementation
   of the whole contract, the order of a deleted tenant's cleanup, and that each
   of its steps fails on its own.
+
+  async: false — the tests swap the `:accounts_hooks` app-env key, which every
+  tenant write in the suite reads.
   """
   use ExUnit.Case, async: false
 
