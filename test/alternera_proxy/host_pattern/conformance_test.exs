@@ -34,7 +34,6 @@ defmodule AlterneraProxy.HostPattern.ConformanceTest do
   alias AlterneraProxy.HostPattern.Index
   alias AlterneraProxy.HostPatternCases
   alias AlterneraProxy.Pipelines.Matcher
-  alias AlterneraProxy.Proxy.ProxyHelpers
   alias AlterneraProxy.SSL.HostnameMatcher
   alias AlterneraProxy.SSL.UpstreamClientCertificateValidation
 
@@ -70,7 +69,7 @@ defmodule AlterneraProxy.HostPattern.ConformanceTest do
      tiers: [:any, :exact, :suffix],
      validate: &HostPattern.validate_match_host/1,
      skip: @port_skips},
-    {"Ignored, recorded and large-payload host lists", &ProxyHelpers.host_list_entry_match?/3,
+    {"Ignored, recorded and large-payload host lists", &HostPattern.host_list_entry_match?/3,
      tiers: [:exact, :suffix]},
     {"TLS skip-verification list", &__MODULE__.tls_skip_adopter/3,
      tiers: [:exact, :suffix], skip: @host_only_skips},

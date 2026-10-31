@@ -23,8 +23,8 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
   alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.ContentTypeDetector
   alias AlterneraProxy.DataRedactor
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.ExchangeBuffer
-  alias AlterneraProxy.Proxy.HeaderUtils
   alias AlterneraProxy.Proxy.HttpProxyServer
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.Interceptors.TestHook

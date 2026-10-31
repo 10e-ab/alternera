@@ -10,9 +10,9 @@ defmodule AlterneraProxy.Pipelines.ResponseCacheTest do
 
   import ExUnit.CaptureLog
 
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Store.ResponseFill
-  alias AlterneraProxy.Proxy.HeaderUtils
 
   @request %{
     id: "r1",

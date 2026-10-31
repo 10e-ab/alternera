@@ -11,7 +11,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.DataMasker
   alias AlterneraProxy.ExportImport.Format
-  alias AlterneraProxy.ExportImport.OrderedMap
+  alias AlterneraProxy.OrderedMap
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Testing.PipelineTests
 

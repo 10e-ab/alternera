@@ -182,7 +182,7 @@ that parent could then call its siblings.
 | Layer | Boundaries | May use
 
 | Kernel
-| `AlterneraProxy` (`lib/alternera_proxy.ex`): every core module no other boundary claims, which includes `Accounts`, the repos, `Settings`, `Matching`, `BodyStorage`, `DataRedactor`, `Monitoring`, `Compression`, `Partition` and `RateLimiting`
+| `AlterneraProxy` (`lib/alternera_proxy.ex`): every core module no other boundary claims, which includes `Accounts`, the repos, `Settings`, `Matching`, `BodyStorage`, `DataRedactor`, `Monitoring` except `HealthCheck`, `Compression`, `Partition` and `RateLimiting`
 | nothing
 
 | Proxy
@@ -198,7 +198,7 @@ that parent could then call its siblings.
 | Kernel, `Proxy`, and in that order each other; `Testing` also `Telemetry` and `Conformance`
 
 | Above them
-| `Search`, `ExportImport`, `CompiledVersionPruner`, `Assistant`, `Workers`, `Mcp`, `Seeds`, `Release`
+| `Search`, `ExportImport`, `CompiledVersionPruner`, `Monitoring.HealthCheck`, `Assistant`, `Workers`, `Mcp`, `Seeds`, `Release`
 | what each one lists
 
 | Web
@@ -227,10 +227,21 @@ beside `Proxy` because Kernel modules call them and they call only Kernel
 modules. Boundary has no single boundary over several namespaces, and a
 boundary per namespace would have been a Kernel exception each.
 
+`Monitoring` is in the Kernel because Kernel modules call
+`Monitoring.SystemNotifications`, but `Monitoring.HealthCheck` is a boundary
+of its own above `Proxy`: it reads the listener, the accept workers and the
+connection count, and only `Workers` and the web layer call it. It reaches the
+proxy with a plain dep, so it needs no hook. `CompiledVersionPruner` is a
+one-module boundary for the same reason.
+
+A helper that needs nothing above the Kernel lives in it, and `Proxy` calls
+down to it: `HeaderUtils`, `OrderedMap`, the tenant host-list matching in
+`HostPattern` and the held-body file names in `BodyStorage.held_file?/1`.
+
 The boundary graph may not have a cycle, and the code has some: `Proxy` and
 `SSL`, `Proxy` and `ReverseProxy`, and `Pipelines`, `Plugins` and `Testing`.
 The reference against the direction of the layers is listed in the caller's
-`dirty_xrefs`, 43 modules in all, 13 of them on the Kernel. The compiler
+`dirty_xrefs`, 36 modules in all, 6 of them on the Kernel. The compiler
 reports an entry nothing references any more, so the list only shrinks.
 
 The tenant lifecycle is not one of those cycles, although nearly every part

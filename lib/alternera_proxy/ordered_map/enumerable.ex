@@ -1,4 +1,4 @@
-defimpl Enumerable, for: AlterneraProxy.ExportImport.OrderedMap do
+defimpl Enumerable, for: AlterneraProxy.OrderedMap do
   # An `OrderedMap` enumerates as its key-value pairs, in their order.
   def count(%{pairs: pairs}), do: {:ok, length(pairs)}
   def member?(%{pairs: pairs}, element), do: {:ok, element in pairs}

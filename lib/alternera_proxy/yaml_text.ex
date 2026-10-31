@@ -16,7 +16,7 @@ defmodule AlterneraProxy.YamlText do
     * `unknown_fields/4` refuses the top-level keys a document does not
       have, each on its line.
     * `write/2` writes a map with its keys in reading order
-      (`ExportImport.OrderedMap`), without the document marker.
+      (`OrderedMap`), without the document marker.
     * `key_line/2` and `line_of/2` find a line; `block_end/2` the last line
       of the block scalar under a key.
 
@@ -26,7 +26,7 @@ defmodule AlterneraProxy.YamlText do
 
   require Logger
 
-  alias AlterneraProxy.ExportImport.OrderedMap
+  alias AlterneraProxy.OrderedMap
 
   # A key whose value is a block scalar (`|`, `|-`, `>`, …): the lines
   # under it are its text, not YAML.

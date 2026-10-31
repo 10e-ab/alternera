@@ -18,9 +18,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2BodySpoolTest do
   import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
   import AlterneraProxy.TestHelpers, only: [create_tenant: 0]
 
+  alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.Streaming.H2HpackCodecPair
 
   # Echoes what it got to the test; answers with the body an `x-answer`
@@ -152,7 +152,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2BodySpoolTest do
       assert header(hit.headers, "content-length") == "200001"
       assert_received {:spilled, %{path: spool_path, record_id: record_id}}
       assert record_id =~ "-held-request"
-      assert BodySpool.held_file?(spool_path), spool_path
+      assert BodyStorage.held_file?(spool_path), spool_path
       assert_no_held_files(ctx.scratch)
     end
 
@@ -176,7 +176,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2BodySpoolTest do
       assert :zlib.gunzip(upstream_hit().body) == plain <> "!"
       assert_received {:spilled, %{path: spool_path, record_id: record_id}}
       assert record_id =~ "-held-request-decoded"
-      assert BodySpool.held_file?(spool_path), spool_path
+      assert BodyStorage.held_file?(spool_path), spool_path
       assert_no_held_files(ctx.scratch)
     end
 
@@ -239,7 +239,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2BodySpoolTest do
       assert upstream_hit().body == body <> "!"
       assert_received {:spilled, %{path: spool_path, record_id: record_id}}
       assert record_id =~ "-held-request"
-      assert BodySpool.held_file?(spool_path), spool_path
+      assert BodyStorage.held_file?(spool_path), spool_path
       assert_no_held_files(ctx.scratch)
     end
 
@@ -278,7 +278,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2BodySpoolTest do
       assert upstream_hit().body == body <> "!"
       assert_received {:spilled, %{path: spool_path, record_id: record_id}}
       assert record_id =~ "-held-streamed-request"
-      assert BodySpool.held_file?(spool_path), spool_path
+      assert BodyStorage.held_file?(spool_path), spool_path
       assert_no_held_files(ctx.scratch)
     end
   end
@@ -292,7 +292,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2BodySpoolTest do
       assert header(headers, "content-length") == "200001"
       assert_received {:spilled, %{path: spool_path, record_id: record_id}}
       assert record_id =~ "-held-response"
-      assert BodySpool.held_file?(spool_path), spool_path
+      assert BodyStorage.held_file?(spool_path), spool_path
       assert_no_held_files(ctx.scratch)
     end
 
@@ -316,7 +316,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2BodySpoolTest do
       assert :zlib.gunzip(body) == plain <> "!"
       assert_received {:spilled, %{path: spool_path, record_id: record_id}}
       assert record_id =~ "-held-response-decoded"
-      assert BodySpool.held_file?(spool_path), spool_path
+      assert BodyStorage.held_file?(spool_path), spool_path
       assert_no_held_files(ctx.scratch)
     end
 

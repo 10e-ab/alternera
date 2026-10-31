@@ -12,8 +12,8 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
   # which would kill the holders of H2 tests running at the same time.
   use ExUnit.Case, async: false
 
+  alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.HeldBytesBudget
   alias AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator
   alias AlterneraProxy.Proxy.Streaming.{H2FrameRouter, H2HolderRegistry, H2HpackCodecPair}
@@ -845,7 +845,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2TranslatorTest do
 
       assert_received {:spilled, %{path: spool_path, record_id: record_id}}
       assert record_id =~ "-held-response"
-      assert BodySpool.held_file?(spool_path), spool_path
+      assert BodyStorage.held_file?(spool_path), spool_path
       assert_no_held_files(scratch)
       :gen_tcp.close(sock)
     end

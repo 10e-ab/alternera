@@ -13,7 +13,7 @@ defmodule AlterneraProxy.Testing.TestIdHeader do
   sends. Otherwise an id is generated as a suggestion.
   """
 
-  alias AlterneraProxy.Proxy.HeaderUtils
+  alias AlterneraProxy.HeaderUtils
 
   @header "ALTERNERA-PROXY-TEST-ID"
 

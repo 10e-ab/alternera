@@ -52,10 +52,10 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
 
   require Logger
 
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.AuthRenewal
   alias AlterneraProxy.Proxy.CertificateErrorRecorder
   alias AlterneraProxy.Proxy.ExchangeMetadata
-  alias AlterneraProxy.Proxy.HeaderUtils
   alias AlterneraProxy.Proxy.HttpExchangeRecorder
   alias AlterneraProxy.Proxy.HttpUtils
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook

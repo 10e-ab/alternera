@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.ExportImport.OrderedMap do
+defmodule AlterneraProxy.OrderedMap do
   @moduledoc """
   A map whose keys Ymlr writes in a given order.
 

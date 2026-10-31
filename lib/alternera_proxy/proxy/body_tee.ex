@@ -67,7 +67,7 @@ defmodule AlterneraProxy.Proxy.BodyTee do
   require Logger
 
   alias AlterneraProxy.BodyStorage
-  alias AlterneraProxy.Proxy.HeaderUtils
+  alias AlterneraProxy.HeaderUtils
 
   @type on_overflow :: :spill_to_file | :truncate | :discard
 

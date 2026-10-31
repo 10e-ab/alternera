@@ -24,9 +24,9 @@ defmodule AlterneraProxy.Testing.AutoMockCreator do
   @auto_request_body_assertion_id "auto-request-body-presence"
   require Ash.Query
 
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.HostPattern
   alias AlterneraProxy.HostPattern.Upgrade
-  alias AlterneraProxy.Proxy.HeaderUtils
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.RegexCache
   alias AlterneraProxy.SystemActor

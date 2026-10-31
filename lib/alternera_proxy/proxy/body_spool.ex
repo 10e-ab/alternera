@@ -32,6 +32,7 @@ defmodule AlterneraProxy.Proxy.BodySpool do
 
   require Logger
 
+  alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.BodyTee
   alias AlterneraProxy.Settings
@@ -65,8 +66,8 @@ defmodule AlterneraProxy.Proxy.BodySpool do
   `"<exchange_id>-held-<side>"`), `:threshold` (bytes kept in memory),
   `:tenant_id`, `:url` and `:content_type` (the file's directory, name and
   extension). An `:exchange_id` with a `_`, or a `:side` that is not one of
-  the sides `held_file?/1` names, raises `ArgumentError`: the sweep could
-  never match its file.
+  the sides `BodyStorage.held_file?/1` names, raises `ArgumentError`: the
+  sweep could never match its file.
   """
   @spec open(keyword()) :: t()
   def open(opts) do
@@ -78,7 +79,7 @@ defmodule AlterneraProxy.Proxy.BodySpool do
     side = Keyword.fetch!(opts, :side)
 
     # The side as the sweep reads it, behind a stand-in exchange id: one
-    # list of sides, `@held_file`'s.
+    # list of sides, `BodyStorage.held_file?/1`'s.
     unless sweepable_side?(side),
       do: raise(ArgumentError, "a spool's side is not one held_file?/1 names: #{inspect(side)}")
 
@@ -98,31 +99,13 @@ defmodule AlterneraProxy.Proxy.BodySpool do
     %__MODULE__{tee: tee, record_id: record_id}
   end
 
-  # `<exchange>-held-<side>` and the suffixes the codecs add to a side
-  # (`-raw`, `-decoded`, `-entity`), or a streamed rewrite's
-  # `streamed-request` / `streamed-response` side (the H1 and H2 codecs'
-  # body-as-sent copy of a Transform filter), then `generate_file_path/4`'s `_`
-  # before the URL's endpoint. The record id has no `_`, so a recorded
-  # body whose endpoint happens to contain `-held-` never matches. That
-  # rests on every `:exchange_id` passed to `open/1` being a UUID (the
-  # codecs' record ids and `ForwardCall`'s `Uniq.UUID.uuid7/0`): an id
-  # with a `_` would make its spool files unsweepable.
-  @held_file ~r/\A[^_]*-held-(?:(?:request|response|call)(?:-raw|-decoded|-entity)?|streamed-(?:request|response))_/
-
   defp sweepable_side?(side) when is_atom(side) and not is_nil(side),
     do: sweepable_side?(Atom.to_string(side))
 
   defp sweepable_side?(side) when is_binary(side),
-    do: not String.contains?(side, "_") and held_file?("0-held-#{side}_")
+    do: not String.contains?(side, "_") and BodyStorage.held_file?("0-held-#{side}_")
 
   defp sweepable_side?(_side), do: false
-
-  @doc """
-  Whether `path` names a spool's file (or a `Plugin.Body.link/1` of
-  one): what `TempFileCleanup` may sweep.
-  """
-  @spec held_file?(Path.t()) :: boolean()
-  def held_file?(path), do: Regex.match?(@held_file, Path.basename(path))
 
   @doc """
   Appends `bytes`. `{:error, :spool_failed, recovered}` when the file could

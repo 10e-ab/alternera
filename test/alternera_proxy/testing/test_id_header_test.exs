@@ -14,8 +14,8 @@ defmodule AlterneraProxy.Testing.TestIdHeaderTest do
 
   import AlterneraProxy.TestHelpers
 
+  alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Mcp.TestingTools
-  alias AlterneraProxy.Proxy.HeaderUtils
   alias AlterneraProxy.Testing.Test
   alias AlterneraProxy.Testing.TestIdHeader
 

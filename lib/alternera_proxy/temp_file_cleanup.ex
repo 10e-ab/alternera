@@ -19,7 +19,7 @@ defmodule AlterneraProxy.TempFileCleanup do
   pass after start, every `full_held_scan_every`-th pass after it (24, once
   a day) and `trigger_cleanup/0` read every date directory of every tenant
   (`:all`): one listing of the date tree a day, not one an hour. A
-  file is a held body when `Proxy.BodySpool.held_file?/1` says so. Its
+  file is a held body when `BodyStorage.held_file?/1` says so. Its
   age is its mtime, which every reader refreshes while it sends the body
   (`Plugin.Body.keep_fresh/2`), so a body still being sent to a slow
   peer is never taken. A streamed rewrite's spool (`streamed-<side>`) is
@@ -33,7 +33,6 @@ defmodule AlterneraProxy.TempFileCleanup do
   require Logger
 
   alias AlterneraProxy.BodyStorage
-  alias AlterneraProxy.Proxy.BodySpool
 
   # Configuration
   @cleanup_interval_ms :timer.hours(1)
@@ -166,7 +165,7 @@ defmodule AlterneraProxy.TempFileCleanup do
     files =
       for pattern <- held_dir_patterns(scope),
           path <- Path.wildcard(Path.join(pattern, "*-held-*")),
-          BodySpool.held_file?(path),
+          BodyStorage.held_file?(path),
           do: path
 
     sweep(files, cutoff_time, "held body")

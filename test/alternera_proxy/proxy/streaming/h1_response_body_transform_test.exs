@@ -18,8 +18,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
   import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
   import AlterneraProxy.TestHelpers
 
+  alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.HeldBytesBudget
   alias AlterneraProxy.Proxy.Streaming.H1PoolForwarder
   alias AlterneraProxy.SettingsCache
@@ -869,7 +869,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
 
       assert_received {:spilled, %{path: path, record_id: record_id}}
       assert record_id =~ "-held-response"
-      assert BodySpool.held_file?(path), path
+      assert BodyStorage.held_file?(path), path
       refute File.exists?(path)
       assert_no_held_files(scratch)
     end
@@ -909,7 +909,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ResponseBodyTransformTest do
       assert :zlib.gunzip(body) == plain <> "!"
       assert_received {:spilled, %{path: spool_path, record_id: record_id}}
       assert record_id =~ "-held-response-decoded"
-      assert BodySpool.held_file?(spool_path), spool_path
+      assert BodyStorage.held_file?(spool_path), spool_path
       assert_no_held_files(scratch)
     end
 

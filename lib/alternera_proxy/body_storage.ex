@@ -11,7 +11,7 @@ defmodule AlterneraProxy.BodyStorage do
   require Logger
 
   alias AlterneraProxy.BinarySlice
-  alias AlterneraProxy.Proxy.ProxyHelpers
+  alias AlterneraProxy.HostPattern
   alias AlterneraProxy.Settings.Defaults
 
   # Falls back to Defaults when HttpProxyServer hasn't started yet (e.g. in tests).
@@ -693,6 +693,24 @@ defmodule AlterneraProxy.BodyStorage do
     Path.join(dir, filename)
   end
 
+  # `<exchange>-held-<side>` and the suffixes the codecs add to a side
+  # (`-raw`, `-decoded`, `-entity`), or a streamed rewrite's
+  # `streamed-request` / `streamed-response` side (the H1 and H2 codecs'
+  # body-as-sent copy of a Transform filter), then `generate_file_path/4`'s `_`
+  # before the URL's endpoint. The record id has no `_`, so a recorded
+  # body whose endpoint happens to contain `-held-` never matches. That
+  # rests on every `:exchange_id` passed to `BodySpool.open/1` being a UUID (the
+  # codecs' record ids and `ForwardCall`'s `Uniq.UUID.uuid7/0`): an id
+  # with a `_` would make its spool files unsweepable.
+  @held_file ~r/\A[^_]*-held-(?:(?:request|response|call)(?:-raw|-decoded|-entity)?|streamed-(?:request|response))_/
+
+  @doc """
+  Whether `path` names a `Proxy.BodySpool` file (or a `Plugin.Body.link/1` of
+  one): what `TempFileCleanup` may sweep.
+  """
+  @spec held_file?(Path.t()) :: boolean()
+  def held_file?(path), do: Regex.match?(@held_file, Path.basename(path))
+
   defp binary_content_type?(content_type) when is_binary(content_type) do
     content_type = String.downcase(content_type)
 
@@ -858,7 +876,7 @@ defmodule AlterneraProxy.BodyStorage do
   defp matches_any_pattern?(_url, nil), do: false
 
   defp matches_any_pattern?(url, patterns) when is_list(patterns) do
-    ProxyHelpers.host_in_list?(URI.parse(url).host || "", patterns)
+    HostPattern.host_in_list?(URI.parse(url).host || "", patterns)
   end
 
   @doc """
@@ -883,7 +901,7 @@ defmodule AlterneraProxy.BodyStorage do
           uri = URI.parse(url)
           host = uri.host || ""
 
-          ProxyHelpers.host_in_list?(host, patterns)
+          HostPattern.host_in_list?(host, patterns)
       end
 
     # Debug logging to trace file storage decision

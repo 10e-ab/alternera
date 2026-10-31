@@ -125,7 +125,7 @@ defmodule AlterneraProxy.Proxy.BodySpoolTest do
             "ex1-held-streamed-response_api.json",
             "ex1-held-response_api.bin.link-42"
           ] do
-        assert BodySpool.held_file?("/storage/tenants/t/2026/10/11/" <> name), name
+        assert BodyStorage.held_file?("/storage/tenants/t/2026/10/11/" <> name), name
       end
 
       for name <- [
@@ -136,7 +136,7 @@ defmodule AlterneraProxy.Proxy.BodySpoolTest do
             "ex2-held-streamed-call_api.bin",
             "ex2-held-request.bin"
           ] do
-        refute BodySpool.held_file?(name), name
+        refute BodyStorage.held_file?(name), name
       end
     end
   end
@@ -161,7 +161,7 @@ defmodule AlterneraProxy.Proxy.BodySpoolTest do
 
       assert Path.basename(path) =~ ~r/^0192f0aa-0000-7000-8000-00000000abcd-held-response_/
       assert Path.dirname(path) == BodyStorage.date_dir(@tenant_id, Date.utc_today())
-      assert BodySpool.held_file?(path)
+      assert BodyStorage.held_file?(path)
     end
 
     test "the file is readable by the proxy's own user only" do

@@ -545,6 +545,86 @@ defmodule AlterneraProxy.HostPattern do
   def match_normalized?({:pattern, regex, _}, host, _port),
     do: RegexCache.match_compiled?(regex, host)
 
+  # ── host lists ───────────────────────────────────────────────────────
+
+  @list_tiers [:exact, :suffix]
+
+  @doc """
+  Whether `host` matches any entry of a tenant host list: the ignored and
+  recorded hosts, and the large-payload file-storage domains
+  (`BodyStorage`). One implementation for all three, so the lists cannot
+  drift apart. Matching is `match?/3`.
+
+  `host` may carry a port (`api.example.com:443`, `[::1]:8443`). Both
+  sides are compared lowercased, without a trailing dot. An entry is one of
+  the two tiers a host list accepts (`validate/2` with
+  `tiers: [:exact, :suffix]`, enforced on the tenant):
+
+    * an exact host — `example.com` matches `example.com` and nothing
+      else, not even `www.example.com`;
+    * a wildcard `*.example.com` — every host below `example.com` at any
+      depth, never `example.com` itself, and never a host that merely ends
+      in the same letters (`forms.com` is not below `ms.com`).
+
+  Either may name a port (`example.com:8443`), and then matches only a
+  host that carries that port. Covering a domain and everything below it
+  takes both entries, which is what the "Passthrough *.<domain>" actions write.
+  An entry of any other tier (a glob such as `api-*.ms.com`, a regex, `*`)
+  or one that does not parse matches nothing and is logged.
+  """
+  @spec host_in_list?(String.t() | nil, [String.t()] | nil) :: boolean()
+  def host_in_list?(host, entries) when is_binary(host) and is_list(entries) do
+    case split_host(host) do
+      {nil, _port} ->
+        false
+
+      {normalized, port} ->
+        Enum.any?(entries, &list_entry_matches?(&1, normalized, port))
+    end
+  end
+
+  def host_in_list?(_host, _entries), do: false
+
+  @doc """
+  Whether one host-list entry matches `host` with request `port` (`nil`
+  when unknown; a port the host carries is used then): `host_in_list?/2`
+  for a single entry, the rule each entry of the list is held to. An
+  entry outside the list tiers (`[:exact, :suffix]`) matches nothing.
+  """
+  @spec host_list_entry_match?(term(), String.t() | nil, pos_integer() | nil) :: boolean()
+  def host_list_entry_match?(entry, host, port \\ nil) do
+    case split_host(host) do
+      {nil, _host_port} -> false
+      {normalized, host_port} -> list_entry_matches?(entry, normalized, port || host_port)
+    end
+  end
+
+  defp list_entry_matches?(entry, host, port) when is_binary(entry) do
+    with {:ok, parsed} <- parse(entry),
+         :ok <- validate(parsed, tiers: @list_tiers) do
+      match_normalized?(parsed, host, port)
+    else
+      {:error, reason} ->
+        report_unusable(
+          "Tenant host-list entry",
+          entry,
+          "is not a host or *.domain (#{reason}); it matches nothing"
+        )
+
+        false
+    end
+  end
+
+  defp list_entry_matches?(entry, _host, _port) do
+    report_unusable(
+      "Tenant host-list entry",
+      entry,
+      "is not a string; it matches nothing"
+    )
+
+    false
+  end
+
   @doc false
   # `{normalised host | nil, port the host carried | nil}`.
   @spec split_host(String.t() | charlist() | nil) :: {String.t() | nil, port_number()}
