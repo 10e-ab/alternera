@@ -257,7 +257,6 @@ defmodule AlterneraProxyWeb.SettingsLive do
     end
   end
 
-  # Build current URI to preserve query params from other pages
   # The layouts the app carries from page to page would win over a default
   # just changed, on the next pipeline or test opened.
   defp drop_carried_layouts(socket, updated_user) do
@@ -269,6 +268,7 @@ defmodule AlterneraProxyWeb.SettingsLive do
     end
   end
 
+  # Build current URI to preserve query params from other pages
   defp build_settings_uri(params) do
     # Keep all params as settings page doesn't use any routing params
     query_params =
