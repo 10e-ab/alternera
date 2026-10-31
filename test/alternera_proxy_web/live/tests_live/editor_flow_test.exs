@@ -134,8 +134,17 @@ defmodule AlterneraProxyWeb.TestsLive.EditorFlowTest do
     view
   end
 
+  defp reader(ctx, test, layout) do
+    viewer = MaskingFixtures.member(ctx.tenant, "log_viewer", %{name: "Lee"})
+
+    {:ok, view, _html} =
+      live(log_in_user(build_conn(), viewer), "/tests/#{test.id}/edit?test_layout=#{layout}")
+
+    view
+  end
+
   test "a mock runs from the request through its answer, which opens beside it", ctx do
-    view = open(ctx, mock(ctx), "horizontal")
+    view = reader(ctx, mock(ctx), "horizontal")
 
     assert has_element?(view, "#test-layout-horizontal[aria-checked='true']")
     assert has_element?(view, "#test-flow-horizontal[data-url-orientation='horizontal']")
@@ -163,19 +172,19 @@ defmodule AlterneraProxyWeb.TestsLive.EditorFlowTest do
       ]
     })
 
-    view = open(ctx, test, "vertical")
+    view = reader(ctx, test, "vertical")
 
     assert has_element?(view, "#test-flow-vertical-node-upstream", "Whoever answers")
     refute has_element?(view, "#test-flow-vertical-node-answer")
     assert has_element?(view, "#test-flow-vertical-node-response_assertions", "1 failed of 2")
     assert has_element?(view, "#test-flow-vertical-node-response", "Failed")
-    assert has_element?(view, "#test-flow-vertical-panel li", "Status code equals 200")
-    assert has_element?(view, "#test-flow-vertical-panel li", "Response body contains CET")
+    assert has_element?(view, "#test-flow-vertical-panel details", "Status code")
+    assert has_element?(view, "#test-flow-vertical-panel details", "contains CET")
   end
 
   test "a click picks a node, the panel closes, and a change of layout draws it", ctx do
     test = mock(ctx)
-    view = open(ctx, test, "parallel")
+    view = reader(ctx, test, "parallel")
     assert has_element?(view, "#test-editor-fields")
     refute has_element?(view, "#test-flow-horizontal")
 
@@ -197,17 +206,13 @@ defmodule AlterneraProxyWeb.TestsLive.EditorFlowTest do
     refute has_element?(view, "#test-flow-horizontal")
   end
 
-  test "the footer's Edit puts the form beside the canvas, on the node's column", ctx do
+  test "Configuration always edits: a node's form stands beside the canvas", ctx do
     test = mock(ctx)
     view = open(ctx, test, "horizontal")
-    assert has_element?(view, "#test-editor-edit")
-    refute has_element?(view, "#test-editor-save")
-
-    editor = with_target(view, "#test-editor-component-#{test.id}")
-    view |> element("#test-editor-edit") |> render_click()
-
     assert has_element?(view, "#test-editor-save")
     refute has_element?(view, "#test-editor-edit")
+
+    editor = with_target(view, "#test-editor-component-#{test.id}")
     assert has_element?(view, "#test-flow-edit.ap-test-flow-edit[data-column='answer']")
     assert has_element?(view, "#test-flow-edit #test-editor-fields")
     assert has_element?(view, "#test-flow-horizontal")
@@ -216,30 +221,56 @@ defmodule AlterneraProxyWeb.TestsLive.EditorFlowTest do
     render_click(editor, "select_node", %{"path" => "request_assertions"})
     assert has_element?(view, "#test-flow-edit[data-column='request']")
 
-    view |> element("#test-layout-vertical") |> render_click()
-    assert has_element?(view, "#test-editor-edit")
-    refute has_element?(view, "#test-editor-fields")
+    render_click(editor, "select_node", %{"path" => "match"})
+    assert has_element?(view, "#test-flow-edit[data-column='match']")
+    assert has_element?(view, "[data-test-column='test'] > [data-test-column='match']")
+
+    # Nothing to edit there: its panel, on the canvas.
+    render_click(editor, "select_node", %{"path" => "response"})
+    assert has_element?(view, "#test-flow-edit[data-column='none']")
+    assert has_element?(view, "#test-flow-horizontal-panel")
   end
 
-  test "Edit shows only while the canvas shows" do
-    assert FlowMode.viewing?(%{
-             editor_tab: :configuration,
-             editor_layout: :horizontal,
-             test: %{type: :mock}
-           })
+  test "Save is enabled only with something to save", ctx do
+    test = mock(ctx)
+    view = open(ctx, test, "parallel")
+    _ = render(view)
+    assert has_element?(view, "#test-editor-save[disabled]")
 
-    refute FlowMode.viewing?(%{
-             editor_tab: :configuration,
-             editor_layout: :parallel,
-             test: %{type: :mock}
-           })
+    view
+    |> form("#test-editor-form", %{"test" => %{"priority" => "77"}})
+    |> render_change()
 
-    refute FlowMode.viewing?(%{
-             editor_tab: :configuration,
-             editor_layout: :horizontal,
-             test: %{type: :mock},
-             flow_editing: true
-           })
+    _ = render(view)
+    refute has_element?(view, "#test-editor-save[disabled]")
+
+    other = mock(ctx)
+    view = open(ctx, other, "parallel")
+    _ = render(view)
+
+    assert has_element?(view, "#test-flow-edit[data-event='test_touched'][data-dirty='false']")
+    render_click(with_target(view, "#test-editor-component-#{other.id}"), "test_touched", %{})
+    _ = render(view)
+    refute has_element?(view, "#test-editor-save[disabled]")
+
+    {:ok, new, _html} = live(ctx.conn, "/tests/new?type=mock")
+    refute has_element?(new, "#test-editor-save[disabled]")
+  end
+
+  test "someone who only reads gets the panels, and no form or Save", ctx do
+    test = mock(ctx)
+    view = reader(ctx, test, "horizontal")
+
+    assert has_element?(view, "#test-flow-horizontal-panel input[value='201']")
+    refute has_element?(view, "#test-flow-edit.ap-test-flow-edit")
+    refute has_element?(view, "#test-editor-fields")
+    refute has_element?(view, "#test-editor-save")
+  end
+
+  test "Executions and History only show, so their footer has no Save" do
+    assert FlowMode.viewing?(%{editor_tab: :executions})
+    assert FlowMode.viewing?(%{editor_tab: :history})
+    refute FlowMode.viewing?(%{editor_tab: :configuration})
   end
 
   test "Text has the sidebar right of the text, on what the text holds", ctx do
@@ -248,17 +279,15 @@ defmodule AlterneraProxyWeb.TestsLive.EditorFlowTest do
     editor = with_target(view, "#test-editor-component-#{test.id}")
 
     assert has_element?(view, ".ap-test-text-side #test-text")
-    assert has_element?(view, "#test-text-sidebar-panel", ~s({"ok":true}))
+    assert has_element?(view, "#test-text-sidebar-output", ~s({"ok":true}))
+    assert has_element?(view, "#test-text-sidebar-assertions details")
     assert has_element?(view, "#test-editor-save")
 
     render_click(editor, "test_text_change", %{
       "text" => "name: Renamed\ntype: mock\nstatus_code: 418\n"
     })
 
-    assert has_element?(view, "#test-text-sidebar-panel", "418")
-
-    view |> element("#test-text-sidebar-pick-match") |> render_click()
-    assert has_element?(view, "#test-text-sidebar-panel", "Match")
+    assert has_element?(view, "#test-text-sidebar-output input[value='418']")
   end
 
   test "an edit in Text is on the canvas when the layout comes back", ctx do
@@ -272,6 +301,179 @@ defmodule AlterneraProxyWeb.TestsLive.EditorFlowTest do
 
     view |> element("#test-layout-horizontal") |> render_click()
     assert has_element?(view, "#test-flow-horizontal-node-answer", "418")
+  end
+
+  describe "Executions in every layout" do
+    setup ctx do
+      test = mock(ctx)
+
+      older =
+        run(ctx, test, :failure, %{
+          "assertions" => [%{"assertion_id" => @request_id, "passed" => false}]
+        })
+
+      newer =
+        run(ctx, test, :success, %{
+          "assertions" => [%{"assertion_id" => @request_id, "passed" => true}]
+        })
+
+      {:ok, subject: test, older: older, newer: newer}
+    end
+
+    defp executions(ctx, layout) do
+      view = open(ctx, ctx.subject, layout)
+      view |> element("#test-tab-executions") |> render_click()
+      view
+    end
+
+    test "the canvas draws the newest run, and a row picks another", ctx do
+      view = executions(ctx, "horizontal")
+
+      assert has_element?(view, "#test-layout-horizontal[aria-checked='true']")
+      assert has_element?(view, "#test-execution-#{ctx.newer.id}[aria-current]")
+      refute has_element?(view, "#test-editor-save")
+      assert has_element?(view, "#test-flow-executions-horizontal-last-run", "Passed")
+
+      view |> element("#test-execution-#{ctx.older.id}") |> render_click()
+
+      assert has_element?(view, "#test-execution-#{ctx.older.id}[aria-current]")
+      assert has_element?(view, "#test-flow-executions-horizontal-last-run", "Failed")
+    end
+
+    test "an execution's Show in Test draws that run, on any range", ctx do
+      {:ok, view, _html} =
+        live(
+          ctx.conn,
+          "/tests/#{ctx.subject.id}/edit?test_layout=horizontal&test_run=#{ctx.older.id}&time_range=1"
+        )
+
+      assert has_element?(view, "#test-tab-executions[aria-checked='true']")
+      assert has_element?(view, "#test-mode[data-read='false']")
+      assert has_element?(view, "#test-flow-executions-horizontal-last-run", "Failed")
+    end
+
+    test "a failure shows its diff and reason in the panel", ctx do
+      run(ctx, ctx.subject, :failure, %{
+        "assertions" => [
+          %{
+            "assertion_id" => @request_id,
+            "passed" => false,
+            "expected" => "GET",
+            "actual" => "POST",
+            "reason" => "Method differs"
+          }
+        ]
+      })
+
+      view = executions(ctx, "horizontal")
+      editor = with_target(view, "#test-editor-component-#{ctx.subject.id}")
+      render_click(editor, "select_node", %{"path" => "request_assertions"})
+
+      panel = "#test-flow-executions-horizontal-panel"
+      assert has_element?(view, "#{panel} [id$='-assertion-0-diff']", "POST")
+      assert has_element?(view, "#{panel} [id$='-assertion-0-reason']", "Method differs")
+      assert has_element?(view, "#{panel} details[open]")
+    end
+
+    test "the address's tab is drawn from the first render", ctx do
+      {:ok, _view, html} =
+        live(ctx.conn, "/tests/#{ctx.subject.id}/edit?test_tab=executions")
+
+      assert html =~ ~s(id="test-executions")
+    end
+
+    test "a run of another test is not drawn", ctx do
+      other = run(ctx, mock(ctx), :failure, %{"assertions" => []})
+      view = open(ctx, ctx.subject, "horizontal&test_run=#{other.id}")
+
+      assert has_element?(view, "#test-tab-configuration[aria-checked='true']")
+    end
+
+    test "the address hooks are told which test they draw", ctx do
+      view = executions(ctx, "horizontal")
+      id = ctx.subject.id
+
+      assert has_element?(view, "#test-mode[data-for='#{id}']")
+      assert has_element?(view, "#test-layout[data-for='#{id}']")
+      assert has_element?(view, "#test-executions[data-for='#{id}']")
+    end
+
+    test "the time range is the address's, read and written", ctx do
+      view = executions(ctx, "horizontal")
+      editor = with_target(view, "#test-editor-component-#{ctx.subject.id}")
+
+      render_click(editor, "test_executions_address", %{"time_range" => "week"})
+      assert has_element?(view, "#test-executions-filter option[selected][value='week']")
+
+      render_change(editor, "test_executions_range", %{"time_range" => "month"})
+
+      assert_push_event(view, "test-time-address", %{"time_range" => "month"})
+    end
+
+    test "Parallel holds the columns, Text the text and the sidebar", ctx do
+      view = executions(ctx, "parallel")
+      assert has_element?(view, "#test-executions-columns-answer")
+      assert has_element?(view, "#test-executions.ap-test-run-canvas")
+      refute has_element?(view, "#test-executions-columns-match")
+
+      view |> element("#test-layout-text") |> render_click()
+      refute has_element?(view, "#test-executions-columns")
+      assert has_element?(view, "#test-executions-text-code", "host_pattern")
+      assert has_element?(view, "#test-text-sidebar")
+    end
+  end
+
+  describe "History in every layout" do
+    setup ctx do
+      test = mock(ctx)
+
+      {:ok, _changed} =
+        test
+        |> Ash.Changeset.for_update(:update, %{host_pattern: "other.example.com"},
+          tenant: ctx.tenant.id,
+          authorize?: false
+        )
+        |> Ash.update()
+
+      {:ok, subject: test}
+    end
+
+    defp history(ctx, layout) do
+      view = open(ctx, ctx.subject, layout)
+      view |> element("#test-tab-history") |> render_click()
+      view
+    end
+
+    test "the canvas draws a version, and a comparison marks what changed", ctx do
+      view = history(ctx, "horizontal")
+
+      assert has_element?(view, "#test-flow-history-horizontal-node-match", "other.example.com")
+      refute has_element?(view, "#test-editor-save")
+      refute has_element?(view, "#test-flow-history-horizontal-last-run")
+
+      for revision <- [1, 2] do
+        view |> element("#test-history-compare-#{revision}") |> render_click()
+      end
+
+      assert has_element?(view, "#test-flow-history-horizontal-node-match[data-diff='changed']")
+      refute has_element?(view, "#test-flow-history-horizontal-node-answer[data-diff]")
+    end
+
+    test "Parallel holds the columns, Text the text", ctx do
+      view = history(ctx, "parallel")
+      assert has_element?(view, "#test-history-columns-match", "other.example.com")
+
+      view |> element("#test-layout-text") |> render_click()
+      refute has_element?(view, "#test-history-columns")
+      assert has_element?(view, "#test-history-text-code", "other.example.com")
+    end
+  end
+
+  test "changed_nodes/2 tells versions apart by what each node shows, not editing ids" do
+    older = %{"type" => "mock", "conditions" => [%{"_eid" => "a", "type" => "method"}]}
+    same = %{"type" => "mock", "conditions" => [%{"_eid" => "b", "type" => "method"}]}
+    assert FlowMode.changed_nodes(older, same) == []
+    assert FlowMode.changed_nodes(older, Map.put(same, "status_code", 500)) == ["answer"]
   end
 
   test "a probe keeps the form's layouts" do

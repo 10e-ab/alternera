@@ -62,6 +62,10 @@ defmodule AlterneraProxyWeb.Workbench.TestEditorItem do
   alias AlterneraProxyWeb.TestWriteAccess
   alias AlterneraProxyWeb.Workbench
 
+  # An id's suffix: `<test id>?run=<execution id>`, an execution's Show in
+  # Test, the test opened on that run.
+  @run "?run="
+
   @log "Workbench.TestEditorItem"
 
   # The seed a new test's key may carry.
@@ -121,7 +125,14 @@ defmodule AlterneraProxyWeb.Workbench.TestEditorItem do
   def valid_id?("new"), do: true
   def valid_id?("new?" <> _query), do: true
   def valid_id?("new:" <> uuid), do: uuid?(uuid)
-  def valid_id?(id), do: uuid?(id)
+
+  def valid_id?(id) do
+    case String.split(id, @run) do
+      [test_id] -> uuid?(test_id)
+      [test_id, run] -> uuid?(test_id) and uuid?(run)
+      _other -> false
+    end
+  end
 
   defp uuid?(id), do: match?({:ok, _uuid}, Ecto.UUID.cast(id))
 
@@ -129,16 +140,30 @@ defmodule AlterneraProxyWeb.Workbench.TestEditorItem do
   # (`?test_layout=`, which the editor's `LayoutAddress` hook keeps there).
   @impl AlterneraProxyWeb.Workbench.Item
   def load(id, ctx) do
-    case open(id, ctx) do
-      {:ok, state} -> {:ok, Map.put(state, :layout, page_layout(ctx))}
-      error -> error
+    [test_id | run] = String.split(id, @run)
+
+    case open(test_id, ctx) do
+      {:ok, state} ->
+        {:ok,
+         state
+         |> show_run(run)
+         |> Map.put(:layout, page_layout(ctx))
+         |> Map.put(:tab, page_param(ctx, "test_tab"))}
+
+      error ->
+        error
     end
   end
 
-  defp page_layout(%{page_url: url}) when is_binary(url),
-    do: (URI.parse(url).query || "") |> URI.decode_query() |> Map.get("test_layout")
+  defp show_run(state, [run]), do: Map.put(state, :show_execution, run)
+  defp show_run(state, []), do: state
 
-  defp page_layout(_ctx), do: nil
+  defp page_layout(ctx), do: page_param(ctx, "test_layout")
+
+  defp page_param(%{page_url: url}, param) when is_binary(url),
+    do: (URI.parse(url).query || "") |> URI.decode_query() |> Map.get(param)
+
+  defp page_param(_ctx, _param), do: nil
 
   defp open("new:" <> _uuid = document_id, ctx), do: restore_new(document_id, ctx)
   defp open("new", ctx), do: load_new(%{}, ctx)
@@ -223,7 +248,21 @@ defmodule AlterneraProxyWeb.Workbench.TestEditorItem do
     end)
   end
 
-  def open_key(_id, _tabs), do: nil
+  def open_key(id, tabs) do
+    with [test_id, _run] <- String.split(id, @run),
+         key = "test:" <> test_id,
+         %{key: ^key} <- Enum.find(tabs, &(&1.key == key)) do
+      key
+    else
+      _other -> nil
+    end
+  end
+
+  @impl AlterneraProxyWeb.Workbench.Item
+  def reopen(id, %{state: state}) do
+    [_test_id | run] = String.split(id, @run)
+    show_run(state, run)
+  end
 
   @impl AlterneraProxyWeb.Workbench.Item
   def title(%{test: test}), do: TestEditorHost.title(test)
@@ -384,7 +423,8 @@ defmodule AlterneraProxyWeb.Workbench.TestEditorItem do
       form_id={@form_id}
       watching={@state.host.watching}
       viewing={@state.host.viewing}
-      edit_target={"#test-editor-component-#{editor_id(@state)}"}
+      dirty={@state.host.dirty}
+      new={not is_binary(Map.get(@state.test, :id))}
     />
     """
   end
@@ -428,6 +468,8 @@ defmodule AlterneraProxyWeb.Workbench.TestEditorItem do
         host_tag={@key}
         dom_prefix={@dom_prefix}
         editor_layout={@state[:layout]}
+        editor_tab_given={@state[:tab]}
+        show_execution={@state[:show_execution]}
       />
     </div>
     """

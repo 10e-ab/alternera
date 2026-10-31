@@ -331,30 +331,22 @@ defmodule AlterneraProxyWeb.Live.Shared.TestEditorHost do
 
   attr :viewing, :boolean,
     default: false,
-    doc: "the test is on its canvas (`Editor.FlowMode`): Edit, in Save's place"
+    doc: "the tab only shows (`Editor.FlowMode.viewing?/1`): no Save"
 
-  attr :edit_target, :string, default: nil, doc: "the editor component, for Edit"
+  attr :dirty, :boolean, default: true, doc: "the draft has unsaved changes"
+  attr :new, :boolean, default: false, doc: "a test not stored yet, which Save creates"
   attr :close_event, :string, default: nil
   attr :target, :any, default: nil
 
   def save_buttons(assigns) do
     ~H"""
     <button
-      :if={@viewing and not @watching}
-      type="button"
-      id={"#{@id_prefix}-edit"}
-      phx-click="test_flow_edit"
-      phx-target={@edit_target}
-      class="ap-btn ap-btn-primary"
-    >
-      <.icon name="hero-pencil" class="w-4 h-4 sm:mr-1" />
-      <span class="hidden sm:inline">Edit</span>
-    </button>
-    <button
       :if={not @watching and not @viewing}
       type="submit"
       id={"#{@id_prefix}-save"}
       form={@form_id}
+      disabled={not (@dirty or @new)}
+      title={if(not (@dirty or @new), do: "No changes to save")}
       class="ap-btn ap-btn-primary"
     >
       <.icon name="hero-check" class="w-4 h-4 sm:mr-1" />

@@ -233,6 +233,8 @@
           tenant_id={@tenant_id}
           current_user={@current_user}
           editor_layout={@url_params["test_layout"]}
+          editor_tab_given={@url_params["test_tab"]}
+          show_execution={@url_params["test_run"]}
         />
       <% end %>
     </:body>
@@ -245,7 +247,8 @@
       <TestEditorHost.save_buttons
         watching={@editor_watching}
         viewing={@editor_viewing}
-        edit_target={"#test-editor-component-#{Map.get(@selected_test, :id) || :new}"}
+        dirty={@editor_dirty}
+        new={is_nil(Map.get(@selected_test, :id))}
         close_event="close_editor"
       />
     </:actions>

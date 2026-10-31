@@ -15,8 +15,8 @@ defmodule AlterneraProxyWeb.Workbench.TestExecutionItem do
   tab's user and tenant, and handles the same actions the modal does, through
   the same `TestExecutionView` functions: Update assertion to match actual,
   the presence operator, Enable JSON normalization and the ignore fields
-  (this test, or tenant-wide for an admin). Its footer's Edit Test opens the
-  test's editor as a tab after this one (`Workbench.TestEditorItem`), and
+  (this test, or tenant-wide for an admin). Its footer's Show in Test opens the
+  run in the test's editor, on Executions, as a tab after this one (`Workbench.TestEditorItem`), and
   View Exchange the exchange (`Workbench.ExchangeItem`); the page behind
   stays as it is.
   """
@@ -66,7 +66,7 @@ defmodule AlterneraProxyWeb.Workbench.TestExecutionItem do
     do: "Execution · " <> (execution.test_name || "deleted test")
 
   @doc """
-  The footer buttons for this tab: Edit Test, and View Exchange when the
+  The footer buttons for this tab: Show in Test, and View Exchange when the
   execution names its exchange. `target` is the item component's element.
   """
   attr :state, :map, required: true
@@ -84,7 +84,7 @@ defmodule AlterneraProxyWeb.Workbench.TestExecutionItem do
       phx-target={@target}
       class="ap-btn ap-btn-primary w-full sm:w-auto"
     >
-      <.icon name="hero-pencil" class="w-4 h-4 mr-1.5" /> Edit Test
+      <.icon name="hero-eye" class="w-4 h-4 mr-1.5" /> Show in Test
     </button>
     <button
       :if={@state.execution.http_exchange_id}
@@ -243,7 +243,8 @@ defmodule AlterneraProxyWeb.Workbench.TestExecutionItem do
     end
   end
 
-  # Edit Test: the test's editor, as a tab of its own in this tab's tenant.
+  # Show in Test: this run in the test's editor, as a tab of its own in this
+  # tab's tenant.
   def handle_event("edit_test", _params, socket) do
     case socket.assigns.state.execution.test_id do
       nil ->
@@ -251,7 +252,8 @@ defmodule AlterneraProxyWeb.Workbench.TestExecutionItem do
         {:noreply, socket}
 
       test_id ->
-        send(self(), {:workbench_open, "test:" <> test_id, socket.assigns.tenant_id})
+        key = "test:#{test_id}?run=#{socket.assigns.state.execution.id}"
+        send(self(), {:workbench_open, key, socket.assigns.tenant_id})
         {:noreply, socket}
     end
   end

@@ -649,14 +649,14 @@
                     "/tests/#{execution.test_id}/edit",
                     "/tests",
                     @url_params
-                  )
+                  ) <> "&test_run=#{execution.id}"
                 }
                 data-return-to-current
                 data-no-expand
-                data-workbench-open={"test:#{execution.test_id}"}
+                data-workbench-open={"test:#{execution.test_id}?run=#{execution.id}"}
                 class="ap-btn ap-btn-outline"
               >
-                <.icon name="hero-pencil" class="w-4 h-4 mr-2" /> Edit Test
+                <.icon name="hero-eye" class="w-4 h-4 mr-2" /> Show in Test
               </.link>
             <% end %>
           </div>

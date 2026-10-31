@@ -492,6 +492,10 @@
   .ap-test-flow-edit > fieldset {
     @apply max-h-[70vh] flex-none overflow-y-auto sm:w-[30rem];
   }
+  /* A node with nothing to edit keeps its panel inside the canvas. */
+  .ap-test-flow-edit[data-column="none"] > fieldset {
+    display: none;
+  }
   .ap-test-flow-edit [data-test-column] {
     display: none !important;
   }
@@ -499,6 +503,40 @@
   .ap-test-flow-edit[data-column="answer"] [data-test-column="answer"],
   .ap-test-flow-edit[data-column="request"] [data-test-column="request"] {
     display: block !important;
+  }
+  /* Match sits inside the test's column, and stands alone there. */
+  .ap-test-flow-edit[data-column="match"] [data-test-column="test"],
+  .ap-test-flow-edit[data-column="match"] [data-test-column="match"] {
+    display: block !important;
+  }
+  .ap-test-flow-edit[data-column="match"]
+    [data-test-column="test"]
+    > :not([data-test-column="match"]) {
+    display: none !important;
+  }
+  .ap-test-flow-edit[data-column="match"] [data-test-column="match"] {
+    @apply border-t-0 pt-0;
+  }
+  /* Executions on the canvas: the runs' list left of it. */
+  .ap-test-run-canvas {
+    @apply flex flex-col gap-3 xl:flex-row xl:items-start;
+  }
+  .ap-test-run-canvas > :first-child {
+    @apply xl:w-[22rem] xl:flex-none;
+  }
+  /* Parallel read only (`FlowMode.columns/1`): a card that changed is
+   * ringed as a canvas node is, and says so in words. */
+  .ap-test-columns {
+    @apply mt-3 grid gap-3;
+    grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+  }
+  .ap-test-columns [data-diff="changed"] {
+    border-width: 2px;
+    border-color: var(--color-amber-500);
+  }
+  .ap-flow-sheet[data-diff="changed"],
+  .ap-flow-terminal[data-diff="changed"] {
+    @apply border-2 border-amber-500 dark:border-amber-400;
   }
   .ap-test-text-side {
     @apply flex flex-col gap-3 lg:flex-row lg:items-start;

@@ -243,8 +243,8 @@ execution opens as an **Execution · <test>** tab in the
 [monitor](app:/monitor?monitor_tab=http) or in [Search](app:/search),
 or the link `/tests?execution_id=<id>` (**Timing**, **Failure Reason**,
 **Assertion Results** with a diff, **Request**, **Response**, and
-**Close** / **View Exchange** / **Edit Test**, which open the exchange
-and the test's editor as tabs beside it). The failure review steps through failures in
+**Close** / **View Exchange** / **Show in Test**, which open the exchange
+and that run in the test's editor as tabs beside it). The failure review steps through failures in
 the page's own dialog.
 
 ### Compiled matching [pro]
@@ -545,17 +545,32 @@ Under the heading is the editor's toolbar, with its tabs on the left.
 ([Executions](#executions)) and, with the `version_history` gate,
 **History** its saved versions ([History](#history)). The last two are
 disabled until the test is saved. Your draft stays while you look at
-another tab, and **Save** works from any of them. The tab is part of the
+another tab, and **Save** is on **Configuration**, enabled once there is
+something to save. The tab is part of the
 address (`?test_tab=`), so a reload, a shared link and the next test you
 open show the same one.
 
 **Horizontal**, **Vertical**, **Parallel** and **Text**, at the toolbar's
-right end in Configuration, pick the editor's layout. **Parallel**, the
+right end, pick the editor's layout, and a mock or spy keeps it on all three
+tabs. **Parallel**, the
 default, is the form described below, its columns side by side; **Text**
 shows the whole test as YAML in their place
 ([The Text layout](#the-text-layout)); **Horizontal** and **Vertical** draw
 a mock or spy on a canvas ([The canvas](#the-canvas)). The layout is part of
 the address (`?test_layout=`).
+
+The time range on **Executions** is part of the address, the same one the
+rest of the app shares, so it follows you there and back.
+
+On **Executions** a mock or spy is drawn beside the list of runs, in
+**Parallel** without the test's own settings, with the outcomes of the run
+you pick in the list, the newest at first, and a failed assertion opens with its
+diff and the reason it failed; the arrow at a row's end opens that
+run's details. On **History** it is drawn as the version you pick, and with
+two versions ticked as the newer one with what changed marked **changed**;
+in **Text** a comparison is a line diff. Both tabs only show and have no **Save**: go back to **Configuration** to
+change the test or save your draft. **Restore** on **History** still saves
+that version.
 
 ### The canvas
 
@@ -566,10 +581,14 @@ place, with its assertions on the answer after it. A card above the path
 says what the test is: enabled or not, its priority and how its last run
 ended. The assertions and Response show that run's outcomes.
 
-Click a node to see what it holds in the panel beside the canvas. **Edit**
-at the bottom, in **Save**'s place while the canvas only shows, replaces the
-panel with the fields of the node picked; **Save** then stores the test as
-in any layout. Drag to pan, Ctrl or Cmd with the wheel to zoom, and **Fit**
+With an exchange linked, the assertions are checked against it as you edit,
+as their rows' **Pass** and **Fail** are: the Assertions nodes and **Response**
+say **Passed** or **Failed**. Without one they show the last run.
+
+Click a node to edit its fields beside the canvas; **Save** stores the test
+as in any layout. **Whoever answers** and **Response** have nothing to edit
+and show what they hold. If you only read the test, every node shows that way.
+Drag to pan, Ctrl or Cmd with the wheel to zoom, and **Fit**
 and **Fullscreen** are above
 the canvas, as on a [pipeline's flow](pipelines.md).
 
@@ -940,7 +959,7 @@ normalization**; a real difference offers **Update assertion to match
 actual**. **View Exchange** opens the exchange in [Search](app:/search)
 (in the [Workbench](getting-started.md#the-workbench) a row opens as an
 execution tab instead, whose **View Exchange** opens the exchange as a
-tab) and **Edit Test** opens the editor; closing it comes back to this tab
+tab) and **Show in Test** opens that run in the editor; closing it comes back to this tab
 with its filters and expanded rows.
 
 Executions are kept for the tenant's `test_executions_retention`

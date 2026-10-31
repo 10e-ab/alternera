@@ -1100,12 +1100,12 @@
               "/tests",
               @url_params,
               ["execution_id"]
-            )
+            ) <> "&test_run=#{@selected_execution.id}"
           }
           data-return-to-current
           class="ap-btn ap-btn-primary w-full sm:ml-3 sm:w-auto"
         >
-          <.icon name="hero-pencil" class="w-4 h-4 mr-1.5" /> Edit Test
+          <.icon name="hero-eye" class="w-4 h-4 mr-1.5" /> Show in Test
         </.link>
         <button
           :if={@failure_queue != [] or @failure_review_complete}

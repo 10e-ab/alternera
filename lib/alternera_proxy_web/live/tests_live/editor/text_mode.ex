@@ -172,6 +172,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.TextMode do
   picked into the address's `?test_layout=`.
   """
   attr :layout, :atom, required: true
+  attr :for, :any, default: nil, doc: "the test's id, for the `LayoutAddress` hook"
   attr :flow, :boolean, default: false, doc: "whether the test can be drawn on the canvas"
   attr :myself, :any, required: true
   attr :dom_prefix, :string, required: true
@@ -189,6 +190,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.TextMode do
       phx-hook="LayoutAddress"
       phx-target={@myself}
       data-param="test_layout"
+      data-for={@for}
       data-event="test_layout"
       class="ap-segmented"
       role="radiogroup"

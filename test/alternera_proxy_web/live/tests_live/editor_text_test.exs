@@ -52,6 +52,12 @@ defmodule AlterneraProxyWeb.TestsLive.EditorTextTest do
 
   defp open(ctx), do: elem(live(ctx.conn, "/tests/#{ctx.mock.id}/edit"), 1)
 
+  defp open_history(ctx) do
+    {:ok, view, _html} = live(ctx.conn, "/tests/#{ctx.mock.id}/edit?test_layout=text")
+    view |> element("#test-tab-history") |> render_click()
+    view
+  end
+
   defp open_text(ctx) do
     view = open(ctx)
     view |> element("#test-layout-text") |> render_click()
@@ -220,7 +226,7 @@ defmodule AlterneraProxyWeb.TestsLive.EditorTextTest do
       |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
     end
 
-    test "Configuration holds the layouts; the others replace them and keep the form", ctx do
+    test "the layouts stay on every tab; the others replace the fields and keep the form", ctx do
       view = open(ctx)
 
       assert has_element?(view, "#test-tab-configuration[aria-checked='true']")
@@ -231,7 +237,7 @@ defmodule AlterneraProxyWeb.TestsLive.EditorTextTest do
       assert has_element?(view, "#test-executions")
       assert has_element?(view, "#test-editor-form")
       refute has_element?(view, "#test-editor-fields")
-      refute has_element?(view, "#test-layout")
+      assert has_element?(view, "#test-layout")
     end
 
     test "Executions lists the test's runs, each with its result in words", ctx do
@@ -247,7 +253,7 @@ defmodule AlterneraProxyWeb.TestsLive.EditorTextTest do
       later = run(ctx, :error)
       refute has_element?(view, "#test-execution-#{later.id}")
 
-      view |> element("#test-executions-refresh") |> render_click()
+      view |> element("#test-executions-reload") |> render_click()
       assert has_element?(view, "#test-execution-#{later.id}", "Error")
     end
 
@@ -334,8 +340,7 @@ defmodule AlterneraProxyWeb.TestsLive.EditorTextTest do
         |> Ash.update!(actor: ctx.ada, tenant: ctx.tenant.id)
       end
 
-      view = open(ctx)
-      view |> element("#test-tab-history") |> render_click()
+      view = open_history(ctx)
       {:ok, view: view}
     end
 
@@ -346,8 +351,7 @@ defmodule AlterneraProxyWeb.TestsLive.EditorTextTest do
         |> Ash.update!(actor: ctx.ada, tenant: ctx.tenant.id)
       end
 
-      view = open(ctx)
-      view |> element("#test-tab-history") |> render_click()
+      view = open_history(ctx)
 
       view |> element("#test-history-compare-24") |> render_click()
       view |> element("#test-history-pager button[phx-value-page='2']") |> render_click()

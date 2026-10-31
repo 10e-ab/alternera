@@ -306,7 +306,7 @@ defmodule AlterneraProxyWeb.WorkbenchTestEditorOpenersTest do
 
       assert has_element?(
                view,
-               "#execution-edit-test-#{execution.id}[data-workbench-open='test:#{ctx.mock.id}']"
+               "#execution-edit-test-#{execution.id}[data-workbench-open='test:#{ctx.mock.id}?run=#{execution.id}']"
              )
     end
   end

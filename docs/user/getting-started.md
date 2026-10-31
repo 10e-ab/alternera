@@ -299,9 +299,9 @@ bottom of the screen. Where an operator has switched the Workbench off
 (`WORKBENCH_ENABLED=false`), its traces, executions and editors stack
 this way too.
 
-A test execution's **Edit Test** opens the test editor on the same
-[**Tests**](app:/tests) page, stacked on the execution: closing the
-editor shows the execution again, without leaving the page.
+A test execution's **Show in Test** opens that run in the test editor's
+**Executions** tab on the same [**Tests**](app:/tests) page, stacked on the
+execution: closing the editor shows the execution again, without leaving the page.
 
 ### Keyboard shortcuts
 

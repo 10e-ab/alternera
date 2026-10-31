@@ -86,7 +86,9 @@ defmodule AlterneraProxyWeb.Live.Shared.TestExecutionView do
       :execution_result,
       :triggered_by,
       :matching_duration_us,
-      :execution_duration_us
+      :execution_duration_us,
+      :assertion_results,
+      :failure_reason
     ])
     |> Ash.Query.offset(Keyword.fetch!(opts, :offset))
     |> Ash.Query.limit(limit)

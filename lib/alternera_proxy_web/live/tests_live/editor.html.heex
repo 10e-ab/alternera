@@ -294,14 +294,17 @@
 
       <Tabs.bar
         active={@editor_tab}
+        for={Map.get(@test, :id)}
+        read_address={is_nil(assigns[:execution_asked])}
         saved={Tabs.saved?(@test)}
         history={Tabs.history?(@test)}
         myself={@myself}
         dom_prefix={@dom_prefix}
       >
         <TextMode.layout_switch
-          :if={@editor_tab == :configuration}
+          :if={@editor_tab == :configuration or FlowMode.offered?(@test)}
           layout={@editor_layout}
+          for={Map.get(@test, :id)}
           flow={FlowMode.offered?(@test)}
           myself={@myself}
           dom_prefix={@dom_prefix}
@@ -363,6 +366,10 @@
       <input :if={not Tabs.fields?(assigns)} type="hidden" name="test[_layout]" value="text" />
       <div
         id={@dom_prefix <> "test-flow-edit"}
+        phx-hook="TouchedFields"
+        phx-target={@myself}
+        data-event="test_touched"
+        data-dirty={to_string(@editing_dirty)}
         class={FlowMode.editing?(assigns) && "ap-test-flow-edit"}
         data-column={FlowMode.editing?(assigns) && FlowMode.column(@flow_selected)}
       >
@@ -372,7 +379,7 @@
           layout={@editor_layout}
           run={@flow_run}
           selected={@flow_selected}
-          editing={FlowMode.editing?(assigns)}
+          editing={FlowMode.editing?(assigns) and FlowMode.column(@flow_selected) != "none"}
           user={@current_user}
           myself={@myself}
           dom_prefix={@dom_prefix}
@@ -472,6 +479,7 @@
              test matches, then the conditions, as in the pipeline editor. --%>
               <div
                 :if={to_string(Map.get(@test, :type)) != "probe"}
+                data-test-column="match"
                 class="border-t border-gray-200 dark:border-gray-700 pt-4"
               >
                 <div class="flex items-center justify-between mb-3">
@@ -1243,9 +1251,7 @@
         :if={FlowMode.shown?(assigns) and Map.has_key?(assigns, :flow_doc)}
         doc={@flow_doc}
         run={@flow_run}
-        selected={@flow_selected}
         user={@current_user}
-        myself={@myself}
         dom_prefix={@dom_prefix}
       />
     </div>
@@ -1273,6 +1279,15 @@
       :if={@editor_tab == :executions}
       executions={@editor_executions}
       window={@executions_window}
+      for={Map.get(@test, :id)}
+      picked={
+        FlowMode.shown?(assigns) &&
+          Tabs.picked(@editor_executions, @execution_picked, @execution_shown)
+      }
+      doc={(FlowMode.shown?(assigns) && Map.get(assigns, :flow_doc)) || nil}
+      selected={Map.get(assigns, :flow_selected)}
+      layout={@editor_layout}
+      mask={assigns[:flow_mask]}
       user={@current_user}
       myself={@myself}
       dom_prefix={@dom_prefix}
@@ -1282,6 +1297,9 @@
       :if={@editor_tab == :history and Tabs.saved?(@test)}
       history={@editor_history}
       can_restore={not @read_only}
+      layout={if(FlowMode.shown?(assigns), do: @editor_layout, else: :text)}
+      selected={Map.get(assigns, :flow_selected)}
+      user={@current_user}
       myself={@myself}
       dom_prefix={@dom_prefix}
     />
