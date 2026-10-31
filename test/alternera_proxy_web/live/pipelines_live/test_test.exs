@@ -218,6 +218,43 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestTest do
       refute html =~ "The request was not changed"
     end
 
+    test "a template path, pre-filled as it stands, renders the matched status", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      pipeline =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            name: "Part",
+            host_pattern: "api.example.test",
+            priority: 50,
+            conditions: [
+              %{"type" => "path", "pattern" => "/parts/{id}", "operator" => "template"}
+            ],
+            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          },
+          authorize?: false,
+          tenant: tenant.id
+        )
+        |> Ash.create!()
+
+      {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
+
+      open_test_dialog(view, pipeline.id)
+
+      view
+      |> element("button[phx-click=\"run_test\"]")
+      |> render_click()
+
+      html = render(view)
+
+      assert html =~ "Pipeline matched and applied"
+      assert html =~ "/parts/%7Bid%7D"
+    end
+
     test "handles errors gracefully", %{conn: conn} do
       # Create a pipeline with minimal config
       tenant = create_tenant()
