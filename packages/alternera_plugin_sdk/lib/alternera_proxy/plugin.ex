@@ -463,7 +463,8 @@ defmodule AlterneraProxy.Plugin do
   proxy's web layer holds (`:transform`, `:script`, …), which it maps to
   the LiveComponent so that no plugin names a web module; or the plugin's
   own LiveComponent module, for a plugin that brings its editor
-  (`AlterneraProxy.Plugin.Editor`).
+  (`AlterneraProxy.Plugin.Editor`). A constant: the registry reads it at
+  boot to check it, the editor each time a step is drawn.
   """
   @type editor :: {:builtin, atom()} | module()
 
