@@ -180,7 +180,8 @@ defmodule AlterneraProxy.Pipelines.Preview do
             vars: map(),
             outer: map(),
             written: %{vars: [String.t()], outer: [String.t()]}
-          }
+          },
+          given_context: map()
         }
 
   @typedoc """
@@ -464,7 +465,8 @@ defmodule AlterneraProxy.Pipelines.Preview do
       },
       cut_bodies: cut_bodies(exchange, request_body, response_input, source),
       way_out: way_out,
-      variables: final_variables(ended, end_vars || ended, given_vars(inputs))
+      variables: final_variables(ended, end_vars || ended, given_vars(inputs)),
+      given_context: Map.get(inputs, :context) || %{}
     }
   end
 
@@ -1352,6 +1354,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
     end)
     |> Map.update(:passed, nil, &mask_passed(&1, tenant_id, scope))
     |> Map.update(:variables, nil, &mask_variables(&1, tenant_id, scope, marks))
+    |> Map.update(:given_context, %{}, &StepVars.shown(&1, tenant_id, scope, marks))
     |> Map.update(:way_out, nil, &mask_way_out(&1, tenant_id, scope, marks))
     |> Map.update!(:bodies, fn bodies ->
       Map.new(bodies, fn

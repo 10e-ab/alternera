@@ -580,6 +580,17 @@ so a build reads a Script's text once, a wrapper's or a callee's frame
 carries its own pipeline's, and a draft's change arrives with the
 redrawn flow. `FlowComponents` draws these as chips, three and a count,
 as spans inside the node, so a click or a drag lands on the node.
+
+While the dry run has a result, `FlowContextValues.build/2` adds the
+values. A step's record holds what it wrote; what it read is recorded
+nowhere, so the module replays the masked outcomes in run order
+(`PreviewSetup.outcomes/1`) from `given_context`, the context the preview
+was given, which `Preview.mask/3` masks like the rest. A callee's frame
+starts from what its caller saw and its writes go no further, as
+`Runner`'s `visible_context/1` scopes them. A step left out of the record
+or recorded as skipped has no entry, so its chips show only the name. A
+wrapper's run stays out: it comes from the recorded execution, which is
+not masked for the viewer.
 The side panels' widths are the hook's too: dragging a
 `data-flow-resize` handle sets `--flow-details-width`,
 `--flow-tests-width` or `--flow-history-width` on the flow's root, or on
