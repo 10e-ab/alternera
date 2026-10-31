@@ -637,6 +637,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
         id="pipeline-flow-revision"
         revision={@flow.revision}
         pipeline_id={@flow.pipeline.id}
+        current_user={@current_user}
       />
 
       <.flow_view

@@ -581,7 +581,8 @@ form of its own, as the plugin editors' fields send their own
 `phx-change`, which LiveView sends only from inside a form. The match
 (`FlowMatchPanel`, the canvas's Match box) edits the host with
 `set_meta`, in the editor's `HostPatternField` (`set_host_mode`: Any
-host stores `*`, Specific hosts puts back the saved host), and the conditions with `add_condition`,
+host stores `*` and keeps the typed host in `typed_host`, Specific hosts
+puts that back, else the saved host), and the conditions with `add_condition`,
 `replace_condition` and `remove_condition`, named by the `_eid` the
 session's document carries (`FlowState`'s `draft.conditions`). A
 choice's, try's or cache's own settings (`FlowContainerPanel`) are read

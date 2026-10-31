@@ -913,7 +913,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
       end
 
     if value == :invalid,
-      do: %{state | edit_notice: {:error, "A timeout is a whole number of milliseconds, over 0."}},
+      do:
+        redraw_fields(%{
+          state
+          | edit_notice: {:error, "A timeout is a whole number of milliseconds, over 0."}
+        }),
       else: put_node(state, path, field, value, user)
   end
 
@@ -924,8 +928,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
     end
   end
 
+  # A value the draft refused stays in its field unless the field is drawn
+  # anew (the form is keyed by `edit_gen`): nothing the server holds changed.
+  defp redraw_fields(state), do: %{state | edit_gen: state.edit_gen + 1}
+
   defp put_node(state, path, field, value, user) do
-    {_result, state} =
+    {result, state} =
       try_ops(
         state,
         fn state, _doc ->
@@ -940,7 +948,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
         user
       )
 
-    state
+    if result == :ok, do: state, else: redraw_fields(state)
   end
 
   # The node's stored id, for a node of this pipeline (not a wrapper's or
@@ -1136,9 +1144,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
          {:ok, info} <- commit(state) do
       save_done(state, info, user)
     else
-      {:error, message} -> %{state | edit_notice: {:error, message}}
+      {:error, message} -> %{state | edit_notice: {:error, message}, save_tried?: true}
     end
   end
+
+  @doc """
+  What the draft's save check says is wrong, one sentence each, as the
+  edit bar and a refused save show it.
+  """
+  @spec problems(map() | nil) :: [String.t()]
+  def problems(nil), do: []
+
+  def problems(%{errors: errors}) do
+    errors |> Map.values() |> List.flatten() |> Enum.map(&problem_text/1)
+  end
+
+  # Ash's wording for a required attribute names the attribute.
+  defp problem_text("attribute " <> rest = message) do
+    case String.split(rest, " is required") do
+      [name, ""] -> String.capitalize(String.replace(name, "_", " ")) <> " is required"
+      _other -> message
+    end
+  end
+
+  defp problem_text(message), do: message
 
   # A new pipeline is created: the host opens the flow of the pipeline it
   # became (`created`), the draft it was is gone.
@@ -1178,7 +1207,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
 
       {:error, error} ->
         Logger.warning("Pipeline flow: save of #{state.pipeline.id} refused: #{inspect(error)}")
-        {:error, "Not saved: " <> AlterneraProxy.ErrorMessage.human(error)}
+
+        case problems(state.draft) do
+          [] -> {:error, "Not saved: " <> AlterneraProxy.ErrorMessage.human(error)}
+          problems -> {:error, "Not saved: " <> Enum.join(problems, "; ")}
+        end
     end
   catch
     :exit, reason ->

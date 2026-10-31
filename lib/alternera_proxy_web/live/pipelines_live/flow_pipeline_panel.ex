@@ -68,7 +68,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
     assigns =
       assign(assigns,
         values: values,
-        form: to_form(stringify(values), as: :pipeline, id: "#{assigns.id}-pipeline"),
+        form:
+          to_form(stringify(values),
+            as: :pipeline,
+            id: "#{assigns.id}-pipeline",
+            errors: name_errors(assigns.flow)
+          ),
         labels: (field(pipeline, "labels") || %{}) |> Enum.sort_by(&elem(&1, 0)),
         conditions: List.wrap(field(pipeline, "conditions")),
         host_pattern: field(pipeline, "host_pattern"),
@@ -547,6 +552,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
   end
 
   defp names(_none), do: []
+
+  # The save check's word on the name, on the field, once a save was refused.
+  defp name_errors(%{save_tried?: true, draft: %{errors: %{"name" => _messages}} = draft}) do
+    [name: {draft |> FlowEditing.problems() |> Enum.find("Name is required", &(&1 =~ "ame")), []}]
+  end
+
+  defp name_errors(_flow), do: []
 
   defp stringify(values),
     do:

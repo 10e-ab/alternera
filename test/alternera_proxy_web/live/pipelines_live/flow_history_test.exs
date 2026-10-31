@@ -98,6 +98,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryTest do
     assert has_element?(view, "#pipeline-flow-history-version", " JST")
   end
 
+  test "an earlier revision's banner writes its time in the viewer's timezone",
+       %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    user =
+      create_user(%{
+        email: "flow-revision-zone-#{System.unique_integer([:positive])}@example.com",
+        current_tenant_id: tenant.id,
+        role: :tenant_admin,
+        timezone: "Asia/Tokyo"
+      })
+
+    {:ok, view, _html} = live(log_in_user(conn, user), ~p"/pipelines/#{pipeline}/flow?revision=1")
+
+    assert has_element?(view, "#pipeline-flow-revision", " JST")
+    refute has_element?(view, "#pipeline-flow-revision", " UTC")
+  end
+
   test "lists the versions left of the diagram, the current one marked",
        %{conn: conn, pipeline: pipeline} do
     view = history(conn, pipeline)

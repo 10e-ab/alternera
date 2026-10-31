@@ -124,6 +124,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           own_client: String.t() | nil,
           edit_notice: {:info | :error, String.t()} | nil,
           edit_gen: non_neg_integer(),
+          save_tried?: boolean(),
+          typed_host: String.t() | nil,
           unseen_draft?: boolean(),
           details_tab: :configuration | :tests | :executions | :history,
           tests: FlowTests.t() | nil,
@@ -438,6 +440,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       own_client: nil,
       edit_notice: nil,
       edit_gen: 0,
+      save_tried?: false,
+      typed_host: nil,
       created: nil
     }
 
@@ -541,7 +545,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       %{
         session: pid,
         client_id: client_id,
-        dirty?: snapshot.dirty == true,
+        dirty?: unsaved?(snapshot),
         changes: length(snapshot.changes || []),
         errors: snapshot.errors || %{},
         # The match conditions with their editing ids (`"_eid"`), which
@@ -581,6 +585,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   # draw: nobody's editor of the user's is in it (someone else edits, or
   # the user left it). The flow says so; Edit joins it and draws it. Not
   # asked of a session that just did not answer (`open_draft/2`'s `:busy`).
+  # A draft put back as it was saved is still marked dirty: it holds no
+  # change (`Editing.DraftDiff`), so it has nothing to save or discard.
+  defp unsaved?(snapshot), do: snapshot.dirty == true and snapshot.changes not in [nil, []]
+
   defp unseen_draft?(%{} = _drawn, _pipeline), do: false
   defp unseen_draft?(:busy, _pipeline), do: false
   defp unseen_draft?(nil, %{id: "new:" <> _uuid}), do: false
@@ -588,7 +596,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   defp unseen_draft?(nil, pipeline) do
     case Sessions.lookup(draft_key(pipeline)) do
       nil -> false
-      pid -> Session.snapshot(pid, @draft_read_ms).dirty == true
+      pid -> pid |> Session.snapshot(@draft_read_ms) |> unsaved?()
     end
   catch
     :exit, reason ->
@@ -677,7 +685,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
               close_warning: state.close_warning,
               own_client: state.own_client,
               edit_notice: state.edit_notice,
-              edit_gen: state.edit_gen
+              edit_gen: state.edit_gen,
+              save_tried?: state.save_tried?,
+              typed_host: state.typed_host
           }
           |> redo_dry_run(user)
 

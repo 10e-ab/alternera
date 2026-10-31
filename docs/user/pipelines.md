@@ -4133,8 +4133,8 @@ that execution picked, to be looked at; **Configuration** is one click
 away. Your changes go into the pipeline's
 draft, the same one the editor works on: an editor open on the pipeline
 shows them as they are made, and the flow shows the editor's. A row
-under the toolbar says how many unsaved changes the draft holds and any
-problem that would stop a save. **Save** saves the draft as the
+under the toolbar says how many unsaved changes the draft holds and what
+would stop a save, such as a missing name. **Save** saves the draft as the
 pipeline; **Discard** drops its unsaved changes, for everyone editing
 it. Another tab leaves edit mode and keeps the draft, and **Configuration**
 takes it up again.

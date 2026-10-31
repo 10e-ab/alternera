@@ -389,6 +389,33 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
              )
     end
 
+    test "a draft put back as it was saved has nothing to save or discard",
+         %{conn: conn, pipeline: pipeline} do
+      view = conn |> open(pipeline) |> edit()
+      render_hook(view, "select_node", %{"path" => "match"})
+
+      view |> element("#pipeline-flow-match-host-any") |> render_click()
+      assert has_element?(view, "#pipeline-flow-edit-changes", "1 unsaved change")
+      refute has_element?(view, "#pipeline-flow-edit-save[disabled]")
+
+      view |> element("#pipeline-flow-match-host-specific") |> render_click()
+      assert has_element?(view, "#pipeline-flow-edit-changes", "No unsaved changes")
+      assert has_element?(view, "#pipeline-flow-edit-save[disabled]")
+      assert has_element?(view, "#pipeline-flow-edit-discard[disabled]")
+    end
+
+    test "Specific hosts puts back a host typed since the draft began",
+         %{conn: conn, pipeline: pipeline, key: key} do
+      view = conn |> open(pipeline) |> edit()
+      render_hook(view, "select_node", %{"path" => "match"})
+      render_click(view, "flow_set_host", %{"host_pattern" => "typed.example.com"})
+
+      view |> element("#pipeline-flow-match-host-any") |> render_click()
+      view |> element("#pipeline-flow-match-host-specific") |> render_click()
+
+      assert draft_document(key)["host_pattern"] == "typed.example.com"
+    end
+
     test "Save and Discard stand in the bottom bar, off until something changed",
          %{conn: conn, pipeline: pipeline} do
       view = conn |> open(pipeline) |> edit()
@@ -709,6 +736,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
       assert [%{"id" => "rewrite-head"} | _] = draft_document(key)["before"]
       assert has_element?(view, "#pipeline-flow-details", "rewrite-head")
 
+      form_id =
+        view
+        |> element("form[id^='pipeline-flow-node-fields-']")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("id")
+        |> hd()
+
       # An id another step has: refused, and said why.
       view
       |> element("form[id^='pipeline-flow-node-fields-']")
@@ -721,6 +756,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
 
       assert has_element?(view, "#pipeline-flow-edit-notice", "already used")
       assert [%{"id" => "rewrite-head"} | _] = draft_document(key)["before"]
+
+      # The form is drawn anew, so the refused text does not stay in the field.
+      refute has_element?(view, "form[id='#{form_id}']")
+      assert has_element?(view, "[id^='pipeline-flow-node-step-id'][value='rewrite-head']")
     end
 
     # Enter in a field: the fields send their own changes, so the submit
