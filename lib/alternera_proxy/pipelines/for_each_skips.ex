@@ -1,0 +1,142 @@
+defmodule AlterneraProxy.Pipelines.ForEachSkips do
+  @moduledoc """
+  The save warning for the steps a For each will not run. A loop runs its
+  callee in one phase (`Pipelines.Runner`'s `for_each_item/5`): a callee
+  step runs when that phase is one of its `needs`, or when it is phase-free
+  (any-phase or neutral). Every other step is passed over without a word
+  at run time, so `Changes.ValidateSections` says so on the write.
+
+  Both sides are read from `Runner.prepare/2`, the form the run walks: the
+  loop's phase is the prepared step's `needs`, which already holds where a
+  neutral or following step was placed, and the callee's steps are its
+  `call` nodes for the loop's side. A disabled step and one whose plugin
+  refuses its settings are left out: neither is skipped by the phase.
+
+  A For each in On error is not read: a handler runs where the error
+  happened. Only a write of the calling pipeline is checked, so a callee
+  that changes later warns nobody until the caller is saved again.
+  """
+
+  require Ash.Query
+  require Logger
+
+  alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Runner
+
+  @quiet %{quiet_prepare: true}
+  @phase_names %{
+    request: "request head",
+    request_body: "request body",
+    response: "response head",
+    response_body: "response body"
+  }
+
+  @doc """
+  One warning for each For each of `lists` (a pipeline's sections, string
+  keyed) with callee steps it skips. `pipeline` gives the tenant the
+  callees are read from and the pipeline's own id and name, since a loop
+  may run its own pipeline, whose sections as they will stand are `lists`.
+  """
+  @spec warnings(map(), %{tenant_id: term(), id: term(), name: term()}) :: [String.t()]
+  def warnings(lists, pipeline) do
+    case loops(lists) do
+      [] ->
+        []
+
+      loops ->
+        callees = callees(loops, lists, pipeline)
+        Enum.flat_map(loops, &warning(&1, callees))
+    end
+  end
+
+  defp loops(lists) do
+    %{flow: flow} = Runner.prepare(lists, @quiet)
+
+    for side <- [:request, :response],
+        %{plugin: "for_each", needs: [phase | _]} = step <- steps(Map.fetch!(flow, side)),
+        runnable?(step),
+        do: %{step: step, side: side, phase: phase}
+  end
+
+  defp warning(%{step: step, side: side, phase: phase}, callees) do
+    with %{} = callee <- Map.get(callees, step.opts.pipeline_id),
+         [_ | _] = skipped <- skipped(callee, side, phase) do
+      section = step.path |> String.split("/") |> hd()
+
+      [
+        "#{section} step #{step.id}: a For each runs #{callee.name} in the " <>
+          "#{@phase_names[phase]} phase alone, so its steps #{Enum.join(skipped, ", ")} do not run"
+      ]
+    else
+      _none -> []
+    end
+  end
+
+  defp skipped(callee, side, phase) do
+    %{flow: %{call: call}} = Runner.prepare(callee.lists, @quiet)
+
+    for step <- steps(Map.fetch!(call, side)), runnable?(step), not runs_in?(step, phase) do
+      step.id || step.plugin
+    end
+    |> Enum.uniq()
+  end
+
+  # As the runner's `phase_context/2` decides for an iteration's frame.
+  defp runs_in?(step, phase),
+    do: phase in step.needs or step[:any_phase?] == true or step[:neutral?] == true
+
+  defp runnable?(step), do: step[:disabled] != true and is_nil(step[:error])
+
+  # The prepared steps of `nodes` at any depth.
+  defp steps(nodes), do: Enum.flat_map(nodes, &node_steps/1)
+
+  defp node_steps(%{disabled: true, type: _container}), do: []
+
+  defp node_steps(%{type: :choice} = node),
+    do: Enum.flat_map(node.branches, &steps(&1.steps)) ++ steps(node.otherwise)
+
+  defp node_steps(%{type: :try} = node),
+    do: steps(node.steps) ++ Enum.flat_map(node.catches, &steps(&1.steps))
+
+  defp node_steps(%{type: :cache} = node), do: steps(node.steps)
+  defp node_steps(%{} = step), do: [step]
+
+  defp callees(loops, lists, pipeline) do
+    own = to_string(pipeline.id)
+
+    ids =
+      loops
+      |> Enum.map(& &1.step.opts.pipeline_id)
+      |> Enum.uniq()
+      |> Enum.reject(&(&1 == own))
+      |> Enum.filter(&match?({:ok, _uuid}, Ecto.UUID.cast(&1)))
+
+    pipeline.tenant_id
+    |> read(ids)
+    |> Map.put(own, %{name: pipeline.name, lists: lists})
+  end
+
+  defp read(_tenant_id, []), do: %{}
+
+  defp read(tenant_id, ids) do
+    Pipeline
+    |> Ash.Query.filter(tenant_id == ^tenant_id and id in ^ids)
+    |> Ash.Query.select([:id, :name | Flow.keys()])
+    |> Ash.read(actor: AlterneraProxy.SystemActor.new(), tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, pipelines} ->
+        Map.new(pipelines, fn pipeline ->
+          {to_string(pipeline.id), %{name: pipeline.name, lists: Flow.sections(pipeline)}}
+        end)
+
+      {:error, error} ->
+        Logger.error(
+          "Could not read the pipelines tenant #{tenant_id}'s For each steps call: " <>
+            inspect(error)
+        )
+
+        %{}
+    end
+  end
+end

@@ -1959,7 +1959,9 @@ does. It runs in one phase, `requirements/1` picks the head or the body one,
 and unlike a Call step it is not re-entered in later phases: the frame's
 `:iteration?` lets the callee's phase-free steps (Return, Fail, Respond and
 the variable-only ones) run in that phase, as a handler's do, and the rest
-of another phase do not run. Its `calls`
+of another phase do not run. `Pipelines.ForEachSkips` warns about those on a
+write of the calling pipeline, not on an import, reading the loop's phase and
+the callee's steps from `Runner.prepare/2`. Its `calls`
 keep the first 20 iterations and every failed one, each with the element's
 position as `item` in its summary; a step that failed records only its
 error, because `settle/5` goes on from the frame from before the step.

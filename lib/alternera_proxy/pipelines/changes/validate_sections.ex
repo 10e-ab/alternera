@@ -18,7 +18,8 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
 
   A step that reads a store nothing in the tenant writes and no
   `StoreConfig` names is a warning too (`Pipelines.StoreRefs`): most
-  likely a misspelt name.
+  likely a misspelt name. So is a For each whose called pipeline holds
+  steps its one phase will not run (`Pipelines.ForEachSkips`).
 
   Accepted lists are stored normalized, every node with an id
   (`Pipelines.Step.assign_flow_ids/2`: a stored identical step keeps its
@@ -57,6 +58,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.FlowCheck
+  alias AlterneraProxy.Pipelines.ForEachSkips
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Pipelines.StoreRefs
@@ -147,7 +149,9 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
 
         warnings =
           warnings ++
-            call_warnings(changeset, lists, import?) ++ store_warnings(changeset, lists, import?)
+            call_warnings(changeset, lists, import?) ++
+            store_warnings(changeset, lists, import?) ++
+            for_each_warnings(changeset, lists, import?)
 
         Enum.each(
           warnings,
@@ -274,6 +278,18 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
     |> Enum.map(
       &"reads store #{inspect(&1)}, which no pipeline of the tenant writes and no store setting names: is the name right?"
     )
+  end
+
+  # A For each runs its callee in one phase (`Pipelines.ForEachSkips`). An
+  # import is not checked: its callees may land after it.
+  defp for_each_warnings(_changeset, _lists, true), do: []
+
+  defp for_each_warnings(changeset, lists, _import?) do
+    ForEachSkips.warnings(lists, %{
+      tenant_id: Ash.Changeset.get_attribute(changeset, :tenant_id),
+      id: Ash.Changeset.get_attribute(changeset, :id),
+      name: Ash.Changeset.get_attribute(changeset, :name)
+    })
   end
 
   defp private?(changeset), do: Ash.Changeset.get_attribute(changeset, :private) == true
