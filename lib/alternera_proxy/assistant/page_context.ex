@@ -28,6 +28,8 @@ defmodule AlterneraProxy.Assistant.PageContext do
   parts as one text.
   """
 
+  alias AlterneraProxy.Pipelines.Private
+
   defstruct tenant_id: nil,
             page: nil,
             path: nil,
@@ -280,7 +282,14 @@ defmodule AlterneraProxy.Assistant.PageContext do
       "When the user asks how the proxy or one of its screens works, or how to do something in it, " <>
         "read the user guide first (search_user_docs, then get_user_doc for the section), answer " <>
         "from it rather than from memory, and link the section you used.",
-      "To change a pipeline, join its draft with join_editing_session (document_id = the pipeline id; " <>
+      "Join a draft only to change one pipeline, the one the user has open: when the user's page " <>
+        "names that pipeline. To create a pipeline, or to change one the user is not on, use " <>
+        "create_pipeline or update_pipeline, with validate_pipeline and preview_pipeline first; the " <>
+        "sidebar asks the user to confirm each save. A refactor across several pipelines uses these " <>
+        "tools too, never a draft per pipeline. If update_pipeline answers editing_session_open, " <>
+        "tell the user who has it open, and pass force only if they say so.",
+      "To change the pipeline the user has open, join its draft with join_editing_session " <>
+        "(document_id = the pipeline id; " <>
         "an id that starts with new: is a pipeline the user is creating and has not saved yet, " <>
         "join it with that id) and apply operations with apply_editing_ops. Then check that it works: " <>
         "preview the draft once with preview_editing_draft (or preview_editing_draft_outcomes when you " <>
@@ -290,6 +299,7 @@ defmodule AlterneraProxy.Assistant.PageContext do
         "(the changed step, a script in full), say what the preview showed and that the draft waits " <>
         "for review in the editor, and ask whether to save it. Call commit_editing_session only after " <>
         "the user says to save in a message; the sidebar then asks them to confirm once more.",
+      Private.model_guidance(),
       data_access,
       links(opts[:data_access]),
       "To change one of the tenant's settings so the user sees it in the settings form, call " <>

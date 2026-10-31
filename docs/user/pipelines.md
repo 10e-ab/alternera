@@ -1190,8 +1190,9 @@ pipeline at a time, so name a host wherever you can.
 ### Private pipelines
 
 Turn on **Private** under the host and the pipeline matches no request,
-whatever its host and conditions: it runs only when another pipeline's
-[Call step](#the-call-pipeline-plugin) calls it. It keeps its host, so
+whatever its host and conditions: it runs only when another pipeline
+calls it, with a [Call step](#the-call-pipeline-plugin) or a script's
+`pipeline.call`. It keeps its host, so
 grouping by host puts it beside the pipelines that call it, and the host
 still says which site it belongs to (whether an **Upstream** step can
 reach one). It never wraps another pipeline and is never wrapped. Use it
@@ -1201,7 +1202,14 @@ up a record.
 Switching **Private** on also sets the pipeline's `path` label to
 `[private]`, so organizing by path gathers the private pipelines. It is
 set once, at the switch: change or remove the label like any other, and
-switching **Private** off leaves it as it is.
+switching **Private** off leaves it as it is. Add a `host` label naming
+the host of the pipelines that call it, so that it sorts under that host
+in the tree even with **Any host**. Saving through a tool or the
+assistant sets neither label by itself.
+
+A private pipeline does not get the save warnings about requests failing
+with `no_response` or about nothing calling it: no request reaches it,
+and it may well be saved before its callers.
 
 The pipeline list and tree mark it **private**, and the Call step's
 pipeline list shows private pipelines first. The editor's preview and

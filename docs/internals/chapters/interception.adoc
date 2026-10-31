@@ -3710,21 +3710,28 @@ interpreted and compiled.
 
 A pipeline with `private: true` (`Pipelines.Private`) matches no request,
 whatever its host and conditions, and runs only from another pipeline's
-Call step, which finds its callee by id or name (`Pipelines.CallTargets`).
+Call step or a script's `pipeline.call`, which find their callee by id or
+name (`Pipelines.CallTargets`).
 It keeps a real host: the list groups it there and `SiteUpstream` still
 decides its site from it. `Matcher.matches?/2` refuses it (the interpreted
 cascade and `AllowedMethods`), the compiler gives it no clause
 (`build_entry/1`) and leaves its host out of the host check, `Evaluator`'s
 host index leaves it out, `Preview` reports it unmatched, and
 `Pipelines.Nesting.classify/2` gives any pair with a private side
-`:never`, so it neither wraps nor is wrapped. The editor's preview always
+`:never`, so it neither wraps nor is wrapped. A save gives it no
+`no_response` warning (`private?` to `FlowCheck.check_with_warnings/3`)
+and no warning for having no caller (`ValidateSections.call_warnings`).
+The editor's preview always
 runs one as a call (`PreviewSetup.call_values/2`, the editor's
 `PreviewFields`). Switching it on in the editor (`follow_private_path/3`
 in `Editor.Events`) or the flow view (`flow_toggle_private`) also sets the
 `path` label to `Private.path_label/0`, `[private]`, once; nothing keeps
 it there. `private` is a meta field of the editing document
 (`Editing.Document`); a draft written before it existed saves as not
-private.
+private. Neither a draft operation nor a tool sets the label:
+`Private.model_guidance/0`, which the assistant's system prompt
+and `Mcp.PipelineGuide` both carry, tells a model to set `path` and a
+`host` label itself.
 
 `priv/repo/migrations/20261029180000_private_callee_pipelines.exs` gave
 the pipelines whose host ended in `.callee.invalid` the host `[private]`,

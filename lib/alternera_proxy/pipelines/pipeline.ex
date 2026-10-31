@@ -723,7 +723,7 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
       default false
       public? true
 
-      description "A private pipeline matches no request, whatever its host and conditions: it runs only when another pipeline's Call step calls it (default false)."
+      description "A private pipeline matches no request, whatever its host and conditions: it runs only when another pipeline calls it, with a Call step or Lua pipeline.call (default false)."
     end
 
     attribute :conditions, {:array, :map} do

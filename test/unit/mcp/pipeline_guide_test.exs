@@ -35,6 +35,17 @@ defmodule AlterneraProxy.Mcp.PipelineGuideTest do
     assert sent(:get_pipeline_guide) =~ "pipeline format"
   end
 
+  test "says what a private pipeline is, how to label it and what reaches it" do
+    text = PipelineGuide.format()
+
+    assert text =~ "#### Private pipelines"
+    assert text =~ "must be private"
+    assert text =~ "pipeline.call both reach"
+    assert text =~ ".invalid host"
+    assert text =~ ~s("path":)
+    assert text =~ "[private]"
+  end
+
   test "names every shipped plugin, with its sections" do
     text = PipelineGuide.format()
 

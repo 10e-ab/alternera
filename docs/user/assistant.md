@@ -336,9 +336,14 @@ in the conversation is the record that the agent prepared it.
 
 ## Changing pipelines
 
-The agent changes a pipeline the way a second editor does: it joins the
-pipeline's shared draft and makes its changes there, at your role. It
-then checks the change with one preview of the draft, and fixes and
+The agent changes the pipeline you have open the way a second editor
+does: it joins the pipeline's shared draft and makes its changes there,
+at your role. It joins a draft only for that one pipeline. To create a
+pipeline, to change one you are not on, or to refactor several, it saves
+through the pipeline tools instead, and the sidebar asks you to allow
+each save.
+
+In a draft, it then checks the change with one preview of the draft, and fixes and
 previews again only when a step it changed did not apply or failed. It
 does not save on its own: when the change works it shows you the changed
 step (a script in full), says what the preview showed and asks whether

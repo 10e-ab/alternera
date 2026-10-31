@@ -10,6 +10,22 @@ defmodule AlterneraProxy.Assistant.PageContextDraftsTest do
   alias AlterneraProxy.Assistant.PageContext
   alias AlterneraProxyWeb.PipelinesLive.Index
 
+  test "the prompt says a helper pipeline must be private, on every backend" do
+    for prompt <- [PageContext.system_prompt(nil), PageContext.api_system_prompt()] do
+      assert prompt =~ "must be private"
+      assert prompt =~ ".invalid host"
+      assert prompt =~ "label path with the value [private]"
+    end
+  end
+
+  test "the prompt keeps drafts to the one pipeline the user has open" do
+    prompt = PageContext.api_system_prompt()
+
+    assert prompt =~ "Join a draft only to change one pipeline, the one the user has open"
+    assert prompt =~ "use create_pipeline or update_pipeline"
+    assert prompt =~ "never a draft per pipeline"
+  end
+
   test "a new pipeline in the editor is named by its draft id" do
     draft = "new:" <> Ecto.UUID.generate()
 
