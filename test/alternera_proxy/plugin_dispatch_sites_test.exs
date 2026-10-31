@@ -18,7 +18,7 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
   @site ~r/plugin(?::| ==) "[a-z_]+"/
 
   @known %{
-    "lib/alternera_proxy/pipelines/for_each_skips.ex" => 1,
+    "lib/alternera_proxy/pipelines/for_each_skips.ex" => 2,
     "lib/alternera_proxy/pipelines/preview.ex" => 1,
     "lib/alternera_proxy/pipelines/preview_upstream.ex" => 1,
     "lib/alternera_proxy/pipelines/runner.ex" => 6,
