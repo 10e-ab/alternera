@@ -40,16 +40,16 @@ Each step is one mechanical commit that keeps the suite green.
 
 ## Left after this
 
-These edges remain and do not block the cycle:
-
-- `Plugin.Template` calls `Proxy.HttpUtils`, which aliases
-  `Pipelines.TenantVars`. Variable resolution has to move into the SDK
-  before the check in step 5 covers `Proxy.*`.
-- `Location` matches `%Proxy.Response{}`. `Proxy.Response` has no internal
-  dependencies, so it can become `Plugin.Response` or stay allow-listed.
-- `Location` uses `H1Grammar.token?/1` and `Settings.Defaults`.
 - `Script.Reads` and `Script.Sandbox` are used by core and the mock scripts.
   They are the next step towards extracting Script.
+
+Done since: `Plugin.Variables` holds the template language, `Plugin.Host` is
+the behaviour for tenant variables and allowed methods, and `Location` no
+longer matches `%Proxy.Response{}`. `Location` still calls
+`Proxy.Streaming.H1Grammar.token?/1`: a pure grammar with its rules in one
+place, allow-listed in the guard. It has to move before the SDK can become a
+package of its own, and its `tchar?/1` runs per byte on the H1 path, so a
+delegate there is not free.
 
 ## Cost
 

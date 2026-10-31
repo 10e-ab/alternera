@@ -111,7 +111,6 @@ defmodule AlterneraProxy.Plugin.Location do
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.StepOutputs
   alias AlterneraProxy.Plugin.ValueType
-  alias AlterneraProxy.Proxy.Response
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
   alias AlterneraProxy.Settings.Defaults
 
@@ -1162,7 +1161,7 @@ defmodule AlterneraProxy.Plugin.Location do
     existing = for {key, _value} <- headers, String.downcase(to_string(key)) == wanted, do: key
 
     list? =
-      match?(%Response{}, head) or
+      is_struct(head) or
         Enum.any?(existing, &is_list(Map.fetch!(headers, &1)))
 
     headers

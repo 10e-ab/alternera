@@ -2,7 +2,7 @@ defmodule AlterneraProxy.Plugin.Template do
   @moduledoc """
   Resolves a template a step's settings hold (a Respond body or header,
   a Fail message) against the exchange view (`Plugin.Location.view/0`),
-  the way a Rewrite value is resolved (`HttpUtils.resolve_variables/2`):
+  the way a Rewrite value is resolved (`Plugin.Variables.resolve/2`):
   `${var.<name>}` from the view's variables (`${var.<name>.<path>}` a value inside one), `${error.<name>}` from the
   error a catch or On error handles, `${steps.<id>.<output>}` from the
   view's step outputs (`Plugin.StepOutputs`, with an optional key or
@@ -23,7 +23,7 @@ defmodule AlterneraProxy.Plugin.Template do
   resolve raises `Pipelines.UnresolvedVariableError`.
   """
 
-  alias AlterneraProxy.Proxy.HttpUtils
+  alias AlterneraProxy.Plugin.Variables
 
   @doc "The template resolved against `view`; a template without `${` or `{{` comes back as it is."
   @spec resolve(String.t(), map(), keyword()) :: String.t()
@@ -38,6 +38,6 @@ defmodule AlterneraProxy.Plugin.Template do
       |> Map.put(:tenant_vars, Map.get(view, :tenant_vars))
       |> Map.put(:allow_secret?, Keyword.get(opts, :allow_secret?, true))
 
-    HttpUtils.resolve_variables(template, data)
+    Variables.resolve(template, data)
   end
 end

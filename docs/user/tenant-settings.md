@@ -334,7 +334,7 @@ moments, and changing one does not change the other.
 | **Body matching cap (bytes)** | 65,536 (64 KiB), 1 to 1,048,576 (1 MiB) | The request body read *before* pipelines are applied and a test is chosen, to evaluate a body condition, and the request body a [mock's response script](mocks.md#a-response-script) reads as `req.body` |
 | **Body inspection cap (bytes)** | 1,048,576 (1 MiB), 0 to 2,097,152 (2 MiB) | Bodies read *after* a test has matched, for assertions; response bodies recorded on bridged exchanges; bodies a pipeline transforms, unless its [body limit](pipelines.md#body-size) is larger; the largest a pipeline variable may be (never under 64 KiB). Not body conditions |
 | **Spool threshold (bytes)** | 1,048,576 (1 MiB), at least 65,536 (64 KiB), at most 1,073,741,824 (1 GiB) | How much of a body a pipeline holds for its body steps stays in memory; the rest is written to disk while the steps run. A pipeline's [Configuration](pipelines.md#the-configuration-plugin) step can set its own |
-| **Script cache (scripts)** | 256, 1 to 2,048 | How many [Script](pipelines.md#the-script-plugin) steps stay compiled between runs |
+| **Script cache (scripts)** | 256, 1 to 2,048 | How many [Script](plugin-script.md) steps stay compiled between runs |
 | **Pipeline error detail** | None | What the [error answer](pipelines.md#the-error-answer) to a pipeline failure nothing answered names: None, Pipeline or Full |
 
 **Allow body matching** is off by default. While it is off no request

@@ -199,7 +199,7 @@ It also has the helpers a pipeline's Script step has, among them
 `random.int(1, 100)`, `random.pick({...})`, `random.string(8)` and
 `random.seed(v)`, which makes the random ones repeat per value
 (`random.seed(req.path_params.id)` answers the same order the same way
-every time); see [the helpers](pipelines.md#json-in-a-script) for the full list.
+every time); see [the helpers](plugin-script.md#json-in-a-script) for the full list.
 
 What it returns is the response. A string is the body; a second value
 sets the `Content-Type`, and a body made with `json.encode` is sent as

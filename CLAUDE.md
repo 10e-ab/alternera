@@ -295,6 +295,11 @@ chapter in the same change. The guide describes what the code does, not
 what the spec says; verify against `lib/` and `config/`, never against
 `specs/` or this file.
 
+- A plugin's own mechanism goes in the `docs/internals.adoc` next to its
+  code, included by `docs/internals/plugins.adoc`, a second book that an
+  extracted plugin's chapter leaves with it. `docs/internals/` keeps the
+  contract and how the runner calls plugins. Link between the two books with
+  `xref:plugins.adoc#id[text]` and `xref:index.adoc#id[text]`.
 - Prose: concrete, present tense, mechanism and reasons; no marketing, no
   status reports. A real code bug goes into a task chip, and the guide
   documents the current behaviour honestly in the meantime.
@@ -302,7 +307,7 @@ what the spec says; verify against `lib/` and `config/`, never against
 - A wrapped line that starts with a number can become a list item; rewrap.
 - Render check before committing a docs change (the `rouge` gem warning is
   pre-existing noise, anything else is yours):
-  `ASDF_RUBY_VERSION=3.4.3 asciidoctor -o /dev/null --failure-level=WARN docs/internals/index.adoc`
+  `ASDF_RUBY_VERSION=3.4.3 asciidoctor -o /dev/null --failure-level=WARN docs/internals/index.adoc docs/internals/plugins.adoc`
 - Diagrams: edit the Mermaid block in the chapter, then run
   `scripts/build_internals_docs.sh` (needs `mmdc`) and commit the
   regenerated SVG with the chapter. The script re-renders every diagram;
@@ -323,7 +328,7 @@ needs a topic in `UserDocs.Help`, a `<.help_link topic={:…} />` in its
 heading and an entry in `UserDocs.Coverage` — the coverage test fails
 otherwise. To leave a surface undocumented on purpose, add it to
 `Coverage.undocumented/0` with a reason instead; that is the only
-sanctioned escape hatch, and a blacklisted surface that no longer exists
+sanctioned escape hatch for a surface, and a blacklisted surface that no longer exists
 also fails the test. The Observatory and Scenarios/Probes are blacklisted
 today (off by default, aimed at whoever runs the proxy's own test
 infrastructure), so do not write user-guide pages for them or link to
@@ -331,7 +336,10 @@ them. The guide has no screenshots: prose links to the screen it
 describes with `[**HTTP**](app:/monitor?monitor_tab=http)` (`{tenant}`
 for the current tenant's id), and
 `test/alternera_proxy_web/user_docs_app_links_test.exs` fails on a link to
-a route or tab that does not exist. The five `reference-*` pages are generated from the code: never
+a route or tab that does not exist. A plugin's page lives next to its code and is declared with
+`use AlterneraProxy.Plugin, docs: "…"`; it is a written page with
+`section: Plugins`, served as `plugin-<id>`, and a shipped plugin needs one
+or an entry in `Coverage.plugins_without_page/0`. The five `reference-*` pages are generated from the code: never
 edit their output, fix the attribute description, tool description,
 feature description or plugin description at the source. Prose says "gate" or "licensing"; only
 the badge says "Pro" (a ` [pro]` heading suffix or `licensed:` front

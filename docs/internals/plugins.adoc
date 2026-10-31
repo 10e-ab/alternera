@@ -1,0 +1,16 @@
+= AlterneraProxy Plugins Internals
+:doctype: book
+:toc: left
+:toclevels: 3
+:sectanchors:
+:sectlinks:
+:icons: font
+:source-highlighter: rouge
+:experimental:
+
+How each plugin is built. The contract they all keep, and how the runner
+calls them, is in xref:index.adoc#interception[the internals guide]. A
+plugin's chapter is the `docs/internals.adoc` next to its code, so a plugin
+that moves to a project of its own takes its chapter with it.
+
+include::../../lib/alternera_proxy/plugins/script/docs/internals.adoc[]

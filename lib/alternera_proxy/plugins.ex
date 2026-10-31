@@ -29,7 +29,11 @@ defmodule AlterneraProxy.Plugins do
   installed after the built-in ones, so `all/0` holds them and `shipped/0`
   does not. `check_configured!/0` stops the boot on a module that is not a
   plugin or an id that is already taken, because `fetch/1` takes the first
-  match and a second plugin with that id would never run.
+  match and a second plugin with that id would never run. The key is read
+  at compile time too: the user guide is compiled once and holds each
+  plugin's page, so a release refuses to boot on a list that differs from
+  the one it was built with. Set it in `config/config.exs`, not
+  `config/runtime.exs`.
   """
 
   alias AlterneraProxy.Licensing
@@ -56,6 +60,8 @@ defmodule AlterneraProxy.Plugins do
   # `:experimental_plugins` set (the test suite sets it).
   @experimental [AlterneraProxy.Plugins.Map]
 
+  @configured Application.compile_env(:alternera_proxy, :plugins, [])
+
   @doc "Every installed plugin, in display order."
   @spec all() :: [module()]
   def all, do: built_in() ++ configured()
@@ -66,6 +72,13 @@ defmodule AlterneraProxy.Plugins do
   """
   @spec shipped() :: [module()]
   def shipped, do: @shipped
+
+  @doc """
+  The plugins the user guide documents, as the build sees them: the shipped
+  ones and the ones configured at compile time, never an experimental one.
+  """
+  @spec documented() :: [module()]
+  def documented, do: @shipped ++ @configured
 
   @doc "The plugin with this id, or `:error` when none is installed."
   @spec fetch(String.t()) :: {:ok, module()} | :error
