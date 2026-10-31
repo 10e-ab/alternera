@@ -13,6 +13,10 @@ defmodule AlterneraProxy.Pipelines.ForEachSkips do
   refuses its settings are left out: neither is skipped by the phase.
   An inline loop's own steps are read the same way.
 
+  A loop over the request body can also not run at all: a Respond answers
+  in the head phase unless it reads the body, so the exchange ends before
+  the body phase and the loop is recorded `skipped`. That warns too.
+
   A For each in On error is not read: a handler runs where the error
   happened. Only a write of the calling pipeline is checked, so a callee
   that changes later warns nobody until the caller is saved again.
@@ -47,8 +51,34 @@ defmodule AlterneraProxy.Pipelines.ForEachSkips do
 
       loops ->
         callees = callees(loops, lists, pipeline)
-        Enum.flat_map(loops, &warning(&1, callees))
+        Enum.flat_map(loops, &warning(&1, callees)) ++ unreached(loops, lists)
     end
+  end
+
+  defp unreached(loops, lists) do
+    case for(%{phase: :request_body} = loop <- loops, do: loop) do
+      [] ->
+        []
+
+      body_loops ->
+        %{flow: flow} = Runner.prepare(lists, @quiet)
+
+        case Enum.find(steps(flow.request), &answers_in_head?/1) do
+          nil -> []
+          respond -> Enum.map(body_loops, &unreached_warning(&1, respond))
+        end
+    end
+  end
+
+  defp answers_in_head?(step),
+    do: step.plugin == "respond" and runnable?(step) and :request in step.needs
+
+  defp unreached_warning(%{step: step}, respond) do
+    section = step.path |> String.split("/") |> hd()
+
+    "#{section} step #{step.id}: a For each over the request body runs in the request body " <>
+      "phase, and Respond step #{respond.id || respond.plugin} can answer in the request head " <>
+      "phase before it, so the loop does not run"
   end
 
   defp loops(lists) do

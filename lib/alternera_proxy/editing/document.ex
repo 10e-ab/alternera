@@ -272,7 +272,9 @@ defmodule AlterneraProxy.Editing.Document do
   defp run(doc, "insert_node", %{"list" => path, "node" => node} = op)
        when is_binary(path) and is_map(node) do
     with :ok <- check_list(doc, path),
-         {:ok, node, doc} <- prepare_node(doc, stringify(node), section_of(doc, path)) do
+         :ok <- check_loop_pivot(doc, path, node),
+         {:ok, node, doc} <-
+           prepare_node(doc, node |> stringify() |> hold_steps(), section_of(doc, path)) do
       index = clamp(op["index"], list(doc, path))
       {:ok, doc} = update_list(doc, path, &{:ok, List.insert_at(&1, index, node)})
       {:ok, doc, op |> Map.put("node", node) |> Map.put("index", index)}
@@ -297,7 +299,8 @@ defmodule AlterneraProxy.Editing.Document do
           if list(popped, path) == nil do
             {:error, {:invalid, "a node cannot move into itself"}}
           else
-            with :ok <- check_section(node, section_of(popped, path)) do
+            with :ok <- check_section(node, section_of(popped, path)),
+                 :ok <- check_loop_pivot(popped, path, node) do
               index = clamp(op["index"], list(popped, path))
 
               {:ok, doc} =
@@ -543,6 +546,26 @@ defmodule AlterneraProxy.Editing.Document do
   defp run(_doc, type, _op), do: {:error, {:invalid, "unknown or incomplete operation #{type}"}}
 
   # ── nodes ───────────────────────────────────────────────────────────────
+
+  # The steps of an inline For each run as a called pipeline's, which has
+  # no pivot: `FlowCheck` refuses one on the save, this as it is placed.
+  defp check_loop_pivot(doc, path, node) do
+    nodes = [stringify(node)]
+    pivot? = nodes |> Node.steps_in() |> Enum.any?(&Flow.pivot?/1)
+    container = path |> String.split("/") |> hd()
+
+    if holds_pivot?(nodes) or
+         (pivot? and Enum.any?(Flow.names(), &in_loop?(doc[&1], container))),
+       do: {:error, {:invalid, "Continue and Upstream cannot stand inside a For each"}},
+       else: :ok
+  end
+
+  defp holds_pivot?(nodes) do
+    nodes
+    |> Node.inline_loops()
+    |> Enum.filter(&(get_in(&1, ["settings", "inline"]) == true))
+    |> Enum.any?(fn loop -> loop["steps"] |> Node.steps_in() |> Enum.any?(&Flow.pivot?/1) end)
+  end
 
   # A node inserted by a client: string keys, an id when it has none (a
   # step's `default_id/2`, a container's `choice-<n>`/`try-<n>`), every
@@ -1113,6 +1136,73 @@ defmodule AlterneraProxy.Editing.Document do
   @spec without_parked([map()]) :: [map()]
   def without_parked(nodes),
     do: Node.map_tree(List.wrap(nodes), "", fn node, _path -> unpark(node) end)
+
+  @doc """
+  `doc` with the steps `current` keeps parked put back on the same step,
+  by id: Text cannot show them, so a typed document would lose them. An id
+  typed in `doc` wins: a parked step holding it stays out, as Text cannot
+  show it either and the save would drop it.
+  """
+  @spec keep_parked(map(), map()) :: map()
+  def keep_parked(doc, current) do
+    typed = ids(doc)
+
+    parked =
+      for name <- Flow.names(),
+          step <- Node.inline_loops(List.wrap(current[name])),
+          get_in(step, ["settings", "inline"]) != true,
+          into: %{},
+          do: {Node.id(step), Enum.reject(step["steps"], &typed?(&1, typed))}
+
+    if parked == %{} do
+      doc
+    else
+      Enum.reduce(Flow.names(), doc, fn name, doc ->
+        Map.update(doc, name, [], fn nodes ->
+          Node.map_tree(List.wrap(nodes), name, fn node, _path -> repark(node, parked) end)
+        end)
+      end)
+    end
+  end
+
+  defp repark(%{"plugin" => "for_each"} = node, parked) do
+    case Map.fetch(parked, Node.id(node)) do
+      {:ok, steps} -> Map.put_new(node, "steps", steps)
+      :error -> node
+    end
+  end
+
+  defp repark(node, _parked), do: node
+
+  defp typed?(node, typed),
+    do: [node] |> Node.steps_in() |> Enum.any?(&(Node.id(&1) in typed))
+
+  @doc "`node` as a save would store it: editing ids and parked steps gone."
+  @spec stored_node(map()) :: map()
+  def stored_node(node), do: [node] |> strip_nodes() |> hd()
+
+  @doc """
+  Refuses an agent's `insert_node` of a For each that carries steps without
+  `"inline": true`: the save would drop them unseen, as it does a list the
+  editor parked (`without_parked/1`), which is why `run/3` takes such a
+  node.
+  """
+  @spec check_inline_steps([map()]) :: :ok | {:error, {:invalid, String.t()}}
+  def check_inline_steps(ops) do
+    loose =
+      for %{"type" => "insert_node", "node" => %{} = node} <- List.wrap(ops),
+          step <- Node.inline_loops([stringify(node)]),
+          get_in(step, ["settings", "inline"]) != true,
+          do: Node.id(step)
+
+    case loose do
+      [] ->
+        :ok
+
+      [id | _] ->
+        {:error, {:invalid, ~s(For each #{inspect(id)} holds steps only with "inline": true)}}
+    end
+  end
 
   defp unpark(node) do
     if Node.inline_loop?(node) and get_in(node, ["settings", "inline"]) != true,

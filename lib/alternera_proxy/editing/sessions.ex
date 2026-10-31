@@ -13,6 +13,7 @@ defmodule AlterneraProxy.Editing.Sessions do
 
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.SessionSupervisor
+  alias AlterneraProxy.Pipelines.LoopOrphans
 
   @registry AlterneraProxy.Editing.SessionRegistry
 
@@ -230,7 +231,10 @@ defmodule AlterneraProxy.Editing.Sessions do
             :ok
 
           {:ok, draft} ->
-            Ash.destroy(draft, actor: AlterneraProxy.SystemActor.new(), tenant: tenant_id)
+            with :ok <-
+                   Ash.destroy(draft, actor: AlterneraProxy.SystemActor.new(), tenant: tenant_id) do
+              clear_loop_orphans(key, draft.document)
+            end
 
           {:error, error} ->
             Logger.error("Draft #{inspect(key)} not read for discard: #{inspect(error)}")
@@ -245,6 +249,14 @@ defmodule AlterneraProxy.Editing.Sessions do
         end
     end
   end
+
+  # A draft without a session: `Session.discard/2` does this for a live one.
+  defp clear_loop_orphans({tenant_id, kind, _document_id}, document)
+       when kind in [:pipeline, "pipeline"] do
+    LoopOrphans.clear(document, tenant_id)
+  end
+
+  defp clear_loop_orphans(_key, _document), do: :ok
 
   @doc """
   The draft row of `key`, or nil when there is none (never started, or a

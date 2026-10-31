@@ -836,7 +836,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     with {:ok, document} <- draft_document(session),
          %{} = loop <- draft_node(document, step_id),
          {:ok, pipeline} <-
-           LoopPipeline.create(loop, loop_source(document), loop_opts(state, user)),
+           loop
+           |> Document.stored_node()
+           |> LoopPipeline.create(loop_source(document), loop_opts(state, user)),
          :ok <- put_loop_call(draft, node, settings, pipeline) do
       {:ok, pipeline}
     else
@@ -1531,6 +1533,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
         :no_run
 
       {execution, recorded} ->
+        # A step inside an inline For each is recorded under the loop.
+        recorded =
+          if String.contains?(local, "/each/"), do: with_inline_steps(recorded), else: recorded
+
         steps =
           Enum.filter(recorded, fn step ->
             path = to_string(step_field(step, :path))
@@ -1695,19 +1701,58 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
   def context_values(_state), do: %{}
 
+  @doc """
+  `steps` with what each inline For each among them recorded of the steps
+  it holds, at any depth, after it: a run keeps those under the loop's
+  iterations (`calls`), at their stored paths. A called pipeline's steps
+  are not among them, their paths being that pipeline's own.
+  """
+  @spec with_inline_steps([map()]) :: [map()]
+  def with_inline_steps(steps), do: Enum.flat_map(steps, &[&1 | inline_steps(&1)])
+
+  defp inline_steps(step) do
+    if to_string(step_field(step, :plugin)) == "for_each" do
+      inside = to_string(step_field(step, :path)) <> "/each/"
+
+      step
+      |> recorded_calls()
+      |> Enum.flat_map(&recorded_calls/1)
+      |> Enum.filter(&String.starts_with?(to_string(step_field(&1, :path)), inside))
+      |> with_inline_steps()
+    else
+      []
+    end
+  end
+
+  defp recorded_calls(step),
+    do: step |> step_field(:calls) |> List.wrap() |> Enum.filter(&is_map/1)
+
   defp outcome_map(runs) do
     runs
     |> Enum.reduce({%{}, MapSet.new()}, fn {prefix, {_execution, steps}}, {map, scopes} ->
       map =
-        Enum.reduce(steps, map, fn step, map ->
+        steps
+        |> with_inline_steps()
+        |> Enum.reduce(map, fn step, map ->
           Map.update(map, prefix <> to_string(step_field(step, :path)), shown_outcome(step), fn
-            %{outcome: "skipped"} = shown -> step |> shown_outcome() |> add_time(shown.time_us)
-            shown -> add_time(shown, step_time_us(step))
+            %{outcome: "skipped"} = shown ->
+              step |> shown_outcome() |> add_time(shown.time_us)
+
+            shown ->
+              failed_over(shown, step)
           end)
         end)
 
       {map, MapSet.put(scopes, prefix)}
     end)
+  end
+
+  # A step seen again (another phase, another iteration of a loop): the
+  # failure of any of them is what its box says.
+  defp failed_over(shown, step) do
+    if phase_outcome(step) == "failed" and shown.outcome != "failed",
+      do: step |> shown_outcome() |> add_time(shown.time_us),
+      else: add_time(shown, step_time_us(step))
   end
 
   # A step records an outcome per phase: the head's, and the response

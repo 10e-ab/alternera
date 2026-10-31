@@ -110,6 +110,63 @@ defmodule AlterneraProxy.Pipelines.ForEachSkipsTest do
     assert warning =~ "steps head do not run"
   end
 
+  describe "a Respond that answers before a loop over the body" do
+    defp respond(body \\ "${var.out}"),
+      do: %{
+        "id" => "answer",
+        "plugin" => "respond",
+        "settings" => %{"status" => 200, "body" => body}
+      }
+
+    defp answered(t, step, implementation) do
+      %{
+        name: "example · loop",
+        host_pattern: "api.example.com",
+        before: [step],
+        implementation: implementation
+      }
+      |> Validation.validate(tenant_id: t)
+      |> skip_warnings()
+    end
+
+    defp inline(each),
+      do: %{
+        "id" => "loop",
+        "plugin" => "for_each",
+        "settings" => %{
+          "inline" => true,
+          "each" => each,
+          "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "out"}}]
+        },
+        "steps" => [returns()]
+      }
+
+    test "warns that the loop does not run", %{tenant_id: t} do
+      assert [warning] = answered(t, inline(@body), [respond()])
+      assert warning =~ "before step loop"
+      assert warning =~ "Respond step answer"
+      assert warning =~ "the loop does not run"
+    end
+
+    test "not for a loop in the head phase", %{tenant_id: t} do
+      each = %{"in" => "request_headers", "name" => "X-List"}
+
+      assert [] = answered(t, inline(each), [respond()])
+    end
+
+    test "not for a Respond that reads the body", %{tenant_id: t} do
+      assert [] = answered(t, inline(@body), [respond(%{"in" => "request_body"})])
+    end
+
+    test "not for a disabled Respond", %{tenant_id: t} do
+      assert [] = answered(t, inline(@body), [Map.put(respond(), "enabled", false), @continue])
+    end
+
+    test "not when the exchange goes upstream", %{tenant_id: t} do
+      assert [] = answered(t, inline(@body), [@continue])
+    end
+  end
+
   test "phase-free steps are not named", %{tenant_id: t} do
     pipeline = callee(t, [to_var("note"), returns()])
 

@@ -19,6 +19,7 @@ defmodule AlterneraProxy.Editing.SessionTest do
   alias AlterneraProxy.Editing.Draft
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.Sessions
+  alias AlterneraProxy.Pipelines.LoopOrphans
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.SystemActor
 
@@ -575,6 +576,43 @@ defmodule AlterneraProxy.Editing.SessionTest do
     assert :ok = Session.discard(ctx.session, client)
     assert [%{"id" => "tag"}] = Session.snapshot(ctx.session).document["before"]
     refute draft(ctx).dirty
+  end
+
+  test "discard deletes the pipeline Make it a pipeline made for the draft", ctx do
+    made =
+      Pipeline
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: ctx.tenant.id,
+        name: "Orders loop #{System.unique_integer([:positive])}",
+        host_pattern: "api.example.com",
+        private: true,
+        labels: LoopOrphans.label(),
+        implementation: [%{"id" => "ret", "plugin" => "return", "settings" => %{"value" => "x"}}]
+      })
+      |> Ash.create!(actor: ctx.admin)
+
+    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+
+    Session.apply(ctx.session, client, %{
+      "type" => "insert_node",
+      "list" => "before",
+      "node" => %{
+        "id" => "loop",
+        "plugin" => "for_each",
+        "settings" => %{
+          "pipeline_id" => made.id,
+          "each" => %{"in" => "vars", "name" => "list"},
+          "targets" => []
+        }
+      }
+    })
+
+    assert :ok = Session.discard(ctx.session, client)
+
+    assert [] =
+             Pipeline
+             |> Ash.Query.filter(id == ^made.id)
+             |> Ash.read!(tenant: ctx.tenant.id, authorize?: false)
   end
 
   test "a new pipeline: edits, then save creates it and stops the session", ctx do

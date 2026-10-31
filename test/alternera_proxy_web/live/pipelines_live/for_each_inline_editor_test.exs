@@ -163,6 +163,35 @@ defmodule AlterneraProxyWeb.PipelinesLive.ForEachInlineEditorTest do
     assert has_element?(view, "##{@card}-row-0-reserved")
   end
 
+  test "Inline and back to Pipeline keeps the chosen pipeline", %{conn: conn, tenant: tenant} do
+    callee = create_pipeline(tenant, [])
+
+    loop = %{
+      "id" => "loop",
+      "plugin" => "for_each",
+      "settings" => %{
+        "pipeline_id" => callee.id,
+        "each" => %{"in" => "request_body", "path" => "$.items"},
+        "targets" => []
+      }
+    }
+
+    pipeline = create_pipeline(tenant, [loop])
+    view = open(conn, pipeline)
+
+    view |> element("##{@card}-mode-inline") |> render_click()
+    view |> element("##{@card}-mode-pipeline") |> render_click()
+    render(view)
+    save(view, pipeline)
+
+    callee_id = callee.id
+
+    assert [%{"settings" => %{"pipeline_id" => ^callee_id} = settings}] =
+             stored(pipeline, tenant).before
+
+    refute Map.has_key?(settings, "inline")
+  end
+
   test "Make it a pipeline moves the steps to a private pipeline and calls it",
        %{conn: conn, tenant: tenant} do
     pipeline = create_pipeline(tenant, [inline_loop()])

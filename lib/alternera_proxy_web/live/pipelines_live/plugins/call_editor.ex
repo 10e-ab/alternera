@@ -53,8 +53,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
 
   Above the pipeline a For each has a segmented control
   (`<prefix>-mode`, `set_mode`): **Pipeline** or **Inline steps**. Inline
-  steps sets `"inline" => true` and removes `pipeline_id`; the document
-  then gives the step its `"steps"` (`Editing.Document`), which the
+  steps sets `"inline" => true` and removes `pipeline_id`, which Pipeline
+  puts back while the step stays open; the document then gives the step its `"steps"` (`Editing.Document`), which the
   pipeline editor and the flow draw and edit, and Pipeline removes
   `"inline"` again, leaving those steps parked until a save. Inline, there
   is no callee to take the inputs from, so **Inputs** are free rows
@@ -129,12 +129,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   def handle_event("set_mode", %{"mode" => mode}, socket) when mode in ["pipeline", "inline"] do
     settings = settings(socket.assigns.settings)
 
-    settings =
-      if mode == "inline",
-        do: settings |> Map.put("inline", true) |> Map.drop(["pipeline_id", "pipeline_name"]),
-        else: Map.delete(settings, "inline")
-
-    put_settings(socket, settings)
+    socket
+    |> assign(:left_pipeline, callee_of(settings, socket))
+    |> put_settings(switched(settings, mode, socket.assigns[:left_pipeline]))
   end
 
   def handle_event("make_pipeline", _params, socket) do
@@ -342,6 +339,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
       Editor.notify_step_settings_changed(socket.assigns, settings)
       {:noreply, assign(socket, :settings, settings)}
     end
+  end
+
+  # Inline holds no callee, so the one it left is kept here, for Pipeline
+  # to put back while the step stays open.
+  defp callee_of(settings, socket) do
+    case Map.take(settings, ["pipeline_id", "pipeline_name"]) do
+      empty when empty == %{} -> socket.assigns[:left_pipeline]
+      callee -> callee
+    end
+  end
+
+  defp switched(settings, "inline", _left) do
+    settings |> Map.put("inline", true) |> Map.drop(["pipeline_id", "pipeline_name"])
+  end
+
+  defp switched(settings, "pipeline", left) do
+    (left || %{}) |> Map.merge(settings) |> Map.delete("inline")
   end
 
   defp put_pipeline(settings, ""), do: Map.delete(settings, "pipeline_id")

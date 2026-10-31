@@ -380,8 +380,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
     [lane("On a miss", nil, field(node, :steps), "#{path}/cache", pivot_lane(pivot?))]
   end
 
+  # A list the editor parked (no `inline`) goes at the save: no lane for it.
   defp inline_lanes(node, path) do
-    if Node.inline_loop?(node),
+    if Node.inline_loop?(node) and field(field(node, :settings), :inline) == true,
       do: [lane("Each element", nil, field(node, :steps), "#{path}/each")],
       else: []
   end

@@ -250,8 +250,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     called pipeline's and see only ${input.item}, ${input.index}, the
     loop's inputs and what they write: pass a variable as an input row
     {"name": "x", "from": {"in": "vars", "name": "x"}}. No continue or
-    upstream inside; steps without "inline": true are dropped from a
-    draft.
+    upstream inside; steps without "inline": true are refused.
     """,
     "call" => """
     settings: {"pipeline_id": "<id>",

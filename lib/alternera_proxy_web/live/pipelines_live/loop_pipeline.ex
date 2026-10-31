@@ -11,13 +11,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.LoopPipeline do
   `host` label, as a helper pipeline should (`Pipelines.Private`).
 
   The step's change goes into the draft like any other: `call_settings/2`
-  gives its settings. So the pipeline exists before the draft is saved, and
-  a discarded draft leaves it behind, unused; the steps are in it, and in
-  the draft's history, so nothing is lost either way.
+  gives its settings. So the pipeline exists before the draft is saved; a
+  discarded draft takes it away again (`Pipelines.LoopOrphans`, by its
+  `LoopOrphans.label/0`) while nothing else uses it.
   """
 
   require Logger
 
+  alias AlterneraProxy.Pipelines.LoopOrphans
   alias AlterneraProxy.Pipelines.PathLabel
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Private
@@ -103,6 +104,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.LoopPipeline do
     labels
     |> Map.take([@host_label])
     |> Map.put(PathLabel.key(), Private.path_label())
+    |> Map.merge(LoopOrphans.label())
   end
 
   # A pipeline's name is unique in its tenant.
