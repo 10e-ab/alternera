@@ -14,7 +14,7 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
   where the returned value goes, the direction's whole body when absent;
   the direction bounds it (`Location.allowed/3`), and a body target is
   the whole body, never a path in it. `targets` is the To list instead
-  (`Pipelines.Targets`): a `body` row for the returned value (at most one;
+  (`Plugin.Targets`): a `body` row for the returned value (at most one;
   a list of `outputs` rows only discards it: `target` nil) and `outputs`
   rows, each a name the script sets in its `outputs` table
   (`Script.Lua`), which a record script (`each`) cannot have.
@@ -54,8 +54,8 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
   where it runs.
   """
 
-  alias AlterneraProxy.Pipelines.Targets
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugins.Script.Lua
   alias AlterneraProxy.Plugins.Script.Omit
   alias AlterneraProxy.Plugins.Script.Reads

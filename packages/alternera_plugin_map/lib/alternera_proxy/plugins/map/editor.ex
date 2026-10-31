@@ -556,7 +556,20 @@ defmodule AlterneraProxy.Plugins.Map.Editor do
         </div>
       </div>
 
-      <details id={"#{@prefix}-paste-panel"} class="text-xs">
+      <details id={"#{@prefix}-paste-panel"} class="text-xs" phx-hook=".PasteFocus">
+        <%!-- A colocated hook (`AlterneraProxy.Plugin.Editor`, "JS hooks and
+        CSS"): the package's JS lives with its editor and reaches the bundle
+        through `mix alternera.plugin_assets`. Opening the panel puts the
+        cursor in the textarea. --%>
+        <script :type={Phoenix.LiveView.ColocatedHook} name=".PasteFocus">
+          export default {
+            mounted() {
+              this.el.addEventListener("toggle", () => {
+                if (this.el.open) this.el.querySelector("textarea")?.focus();
+              });
+            }
+          };
+        </script>
         <summary class="cursor-pointer text-gray-700 dark:text-gray-300">Paste rows</summary>
         <div class="mt-2 space-y-2">
           <textarea

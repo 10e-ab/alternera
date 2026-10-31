@@ -145,7 +145,7 @@ defmodule AlterneraProxy.Plugins.Return do
   def templates(_settings), do: []
 
   @impl true
-  def editor, do: :return
+  def editor, do: {:builtin, :return}
 
   @impl true
   def settings_schema do

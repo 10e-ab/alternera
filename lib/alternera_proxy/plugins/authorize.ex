@@ -242,7 +242,7 @@ defmodule AlterneraProxy.Plugins.Authorize do
   end
 
   @impl true
-  def editor, do: :authorize
+  def editor, do: {:builtin, :authorize}
 
   @impl true
   def settings_schema, do: []

@@ -184,32 +184,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepFields do
   attr :fields, :list, default: nil
   slot :inner_block, required: true
 
+  # The group itself is the editor package's (`Plugin.Editor.disclosure/1`),
+  # so a package editor draws the same one; the presence chips are the
+  # proxy's and go in its heading slot.
   def disclosure(assigns) do
     ~H"""
-    <div id={@id} data-error={@error? && "true"} class={["group/meta", @class]}>
-      <div class="flex items-center gap-2">
-        <%!-- The button spans the row, so the whole line toggles, as the
-             Configuration toggle's row does. --%>
-        <button
-          type="button"
-          id={"#{@id}-toggle"}
-          aria-controls={"#{@id}-fields"}
-          aria-expanded={to_string(@error?)}
-          phx-hook={@remember && "RememberCollapse"}
-          data-remember={@remember}
-          data-fold-kind={@fold}
-          phx-click={
-            JS.toggle_attribute({"data-open", "true"}, to: "##{@id}")
-            |> JS.toggle_attribute({"aria-expanded", "true", "false"})
-          }
-          class="flex flex-1 items-center gap-1 -mx-1 px-1 py-0.5 rounded text-left text-xs font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white"
-        >
-          <.disclosure_chevron
-            size={:sm}
-            spin={false}
-            class="group-data-[open]/meta:rotate-90 group-data-[error]/meta:rotate-90"
-          /> {@label}
-        </button>
+    <AlterneraProxy.Plugin.Editor.disclosure
+      id={@id}
+      label={@label}
+      error?={@error?}
+      remember={@remember}
+      fold={@fold}
+      class={@class}
+    >
+      <:heading>
         <EditingPresence.chips
           id={"#{@id}-editing"}
           clients={@clients}
@@ -218,14 +206,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepFields do
           where={"in " <> @label}
           size={:sm}
         />
-      </div>
-      <div
-        id={"#{@id}-fields"}
-        class="hidden mt-1 group-data-[open]/meta:block group-data-[error]/meta:block focus-within:block"
-      >
-        {render_slot(@inner_block)}
-      </div>
-    </div>
+      </:heading>
+      {render_slot(@inner_block)}
+    </AlterneraProxy.Plugin.Editor.disclosure>
     """
   end
 

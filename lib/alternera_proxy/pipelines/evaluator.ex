@@ -492,15 +492,20 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
   # A stored module outlives the code that generated it. One built under
   # other matching semantics (or before the stamp existed) would keep serving
   # the old answers, so it is refused: `:stale_semantics` is an unusable
-  # reason, interpreted until the tenant recompiles. Version pins come
-  # through here too.
+  # reason, interpreted until the tenant recompiles. The same for one built
+  # under another major of the plugin contract (`Plugin.sdk_version/0`): it
+  # embeds the steps' prepared settings in that major's shape. Version pins
+  # come through here too.
   defp check_semantics(:ok, tenant_id, module_name, version) do
-    current = Matching.semantics_version()
+    current = {Matching.semantics_version(), AlterneraProxy.Plugin.sdk_version()}
 
     stored =
-      if function_exported?(module_name, :semantics_version, 0),
-        do: module_name.semantics_version(),
-        else: nil
+      {if(function_exported?(module_name, :semantics_version, 0),
+         do: module_name.semantics_version()
+       ),
+       if(function_exported?(module_name, :plugin_sdk_version, 0),
+         do: module_name.plugin_sdk_version()
+       )}
 
     if stored == current do
       # A current module for this tenant: a later stale one is news again.
@@ -519,17 +524,26 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
   # `invalidate_eval_mode_cache/1`: one status write refreshes the mode twice
   # (the action's after_transaction and `Storage.update_compilation_status/2`),
   # which would report the same stale module twice.
-  defp report_stale_semantics(tenant_id, version, stored, current) do
+  # `stored` and `current` are `{matching semantics, plugin SDK major}`; the
+  # event keeps the matching version alone in `stored`/`current`, as it
+  # always has, and adds the SDK pair.
+  defp report_stale_semantics(
+         tenant_id,
+         version,
+         {stored, stored_sdk},
+         {current, current_sdk}
+       ) do
     if :ets.insert_new(:pipelines_cache, {{tenant_id, :stale_semantics_logged}, true}) do
       Logger.warning(
         "Compiled pipelines for tenant #{tenant_id} version #{version} were built under " <>
-          "matching semantics v#{inspect(stored)}; the proxy runs v#{current}. " <>
+          "matching semantics v#{inspect(stored)} and plugin SDK #{inspect(stored_sdk)}; " <>
+          "the proxy runs v#{current} and SDK #{current_sdk}. " <>
           "Evaluating interpreted until recompiled."
       )
 
       :telemetry.execute(
         [:alternera_proxy, :matching, :stale_module],
-        %{stored: stored, current: current},
+        %{stored: stored, current: current, stored_sdk: stored_sdk, current_sdk: current_sdk},
         %{tenant_id: tenant_id, kind: :pipelines, version: version}
       )
     end

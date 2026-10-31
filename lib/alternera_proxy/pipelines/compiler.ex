@@ -102,7 +102,8 @@ defmodule AlterneraProxy.Pipelines.Compiler do
           compilation_time_us: compilation_time,
           compiled_at: DateTime.utc_now(),
           optimized: true,
-          semantics_version: Matching.semantics_version()
+          semantics_version: Matching.semantics_version(),
+          plugin_sdk_version: AlterneraProxy.Plugin.sdk_version()
         }
 
         result = %{
@@ -206,6 +207,9 @@ defmodule AlterneraProxy.Pipelines.Compiler do
 
       @doc "The `AlterneraProxy.Matching.semantics_version/0` this module was compiled under"
       def semantics_version, do: #{Matching.semantics_version()}
+
+      @doc "The `AlterneraProxy.Plugin.sdk_version/0` this module embeds its steps' prepared settings under"
+      def plugin_sdk_version, do: #{AlterneraProxy.Plugin.sdk_version()}
 
       #{generate_host_check_function(sorted_pipelines)}
 

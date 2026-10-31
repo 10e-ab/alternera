@@ -50,10 +50,12 @@ defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
 
     for module <- [
           AlterneraProxy.Plugin.Body,
+          AlterneraProxy.Plugin.Error,
           AlterneraProxy.Plugin.Input,
           AlterneraProxy.Plugin.JsonArrayStream,
           AlterneraProxy.Plugin.Location,
           AlterneraProxy.Plugin.StepOutputs,
+          AlterneraProxy.Plugin.Targets,
           AlterneraProxy.Plugin.ValueType,
           AlterneraProxy.Plugin.Variables
         ] do

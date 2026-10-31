@@ -32,6 +32,23 @@ defmodule AlterneraProxy.Pipelines.TenantVarsTest do
       assert TenantVars.scope(nil, nil) == nil
     end
 
+    test "for_step/1 drops the secrets' values and keeps resolution the same", %{scope: scope} do
+      step_scope = scope |> TenantVars.with_token("tok") |> TenantVars.for_step()
+
+      refute Map.has_key?(step_scope.values, "TOKEN")
+      assert step_scope.values["BASE"] == "https://partner.example.com"
+      assert MapSet.member?(step_scope.secret_keys, "TOKEN")
+
+      assert TenantVars.value(:plain, "BASE", step_scope) ==
+               {:ok, "https://partner.example.com"}
+
+      assert {:ok, stamped} = TenantVars.value(:secret, "TOKEN", step_scope)
+      refute stamped =~ "s3cr3t-value"
+      assert {:error, _not_secret} = TenantVars.value(:secret, "BASE", step_scope)
+      assert {:error, _is_secret} = TenantVars.value(:plain, "TOKEN", step_scope)
+      assert TenantVars.for_step(nil) == nil
+    end
+
     test "every pipeline resolves in the global variables" do
       assert TenantVars.environment(%{id: "p"}) == nil
     end

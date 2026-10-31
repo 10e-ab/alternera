@@ -1042,28 +1042,29 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
     end
   end
 
-  # A plugin names its step editor (`editor/0`); the LiveComponent for each
-  # name the proxy holds is here, on the web side. Clauses rather than a
-  # module attribute, so the editors are runtime references, not compile-time
-  # ones. A plugin in a package has no clause here: its `editor/0` returns its
-  # LiveComponent module and the last clause passes it on.
+  # A plugin names its step editor (`editor/0`, `t:AlterneraProxy.Plugin.editor/0`):
+  # `{:builtin, id}` for one the proxy holds, whose LiveComponent is here, on
+  # the web side (clauses rather than a module attribute, so the editors are
+  # runtime references, not compile-time ones), or the plugin's own
+  # LiveComponent module, passed on. A builtin id without a clause fails here,
+  # not somewhere in the render.
   @doc "The LiveComponent that edits a plugin's settings (`plugin.editor/0`)."
   @spec step_editor(module()) :: module()
   def step_editor(plugin), do: editor_module(plugin.editor())
 
-  defp editor_module(:authorize), do: AuthorizeEditor
-  defp editor_module(:call), do: CallEditor
-  defp editor_module(:configuration), do: ConfigurationEditor
-  defp editor_module(:fail), do: FailEditor
-  defp editor_module(:pivot), do: PivotEditor
-  defp editor_module(:request), do: RequestEditor
-  defp editor_module(:respond), do: RespondEditor
-  defp editor_module(:return), do: ReturnEditor
-  defp editor_module(:script), do: ScriptEditor
-  defp editor_module(:store), do: StoreEditor
-  defp editor_module(:transform), do: TransformEditor
-  defp editor_module(:validate), do: ValidateEditor
-  defp editor_module(module) when is_atom(module), do: module
+  defp editor_module({:builtin, :authorize}), do: AuthorizeEditor
+  defp editor_module({:builtin, :call}), do: CallEditor
+  defp editor_module({:builtin, :configuration}), do: ConfigurationEditor
+  defp editor_module({:builtin, :fail}), do: FailEditor
+  defp editor_module({:builtin, :pivot}), do: PivotEditor
+  defp editor_module({:builtin, :request}), do: RequestEditor
+  defp editor_module({:builtin, :respond}), do: RespondEditor
+  defp editor_module({:builtin, :return}), do: ReturnEditor
+  defp editor_module({:builtin, :script}), do: ScriptEditor
+  defp editor_module({:builtin, :store}), do: StoreEditor
+  defp editor_module({:builtin, :transform}), do: TransformEditor
+  defp editor_module({:builtin, :validate}), do: ValidateEditor
+  defp editor_module(module) when is_atom(module) and not is_nil(module), do: module
 
   # What a folded branch or catch holds.
   defp part_summary(part) do

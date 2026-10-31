@@ -106,6 +106,12 @@ Measured over the 13 editors under `pipelines_live/plugins/`:
   package has no way to bring a hook today. Map has none, so this waits for
   Script.
 
+  *Resolved 2026-10-31:* a package's hook is a colocated hook in its HEEx,
+  and `mix alternera.plugin_assets` generates `assets/js/plugin_hooks.js`
+  and `assets/css/plugin_sources.css` (committed, checked by a test) from
+  `Plugins.package_apps/0`. Map's "Paste rows" panel carries the first one,
+  `.PasteFocus`, and the bundle holds it.
+
 ### The choice
 
 The three candidates were a package holding the editor protocol and shared
@@ -140,6 +146,60 @@ list of props, which a test keeps equal to what `StepBodies` passes.
 
 Core plugins keep their editors in the proxy. Only a plugin that leaves needs
 any of this.
+
+## Contract hygiene (2026-10-31)
+
+After a design review of the three packages, the first of its follow-ups
+landed together:
+
+- The contract has a major, `AlterneraProxy.Plugin.sdk_version/0`, and a
+  written "Compatibility" rule in the behaviour's moduledoc. `use
+  AlterneraProxy.Plugin` takes `sdk:` (default: the SDK compiled with), the
+  registry refuses a configured plugin of another major, and a compiled
+  pipelines module stamps the major it embeds prepared settings under; the
+  evaluator refuses a mismatch like a stale matching stamp.
+- `editor/0` is `{:builtin, id} | module()`: the catch-all that turned a
+  misspelt id into a module is gone, and the boot check refuses an editor
+  module without `render/1`.
+- `Plugins.check_build!/0` makes true what the moduledoc promised: a runtime
+  `:plugins` list that differs from the compiled one stops the boot.
+- A plugin's context carries the tenant variables without the secrets'
+  values (`TenantVars.for_step/1`); stamping needs only the names and the
+  token.
+- `Pipelines.Targets` is `Plugin.Targets`, and the error-type rule and the
+  failed-call body cap are `Plugin.Error`, which `Runner.Error` delegates to.
+- `test/alternera_proxy/plugin_dispatch_sites_test.exs` pins the places that
+  still match on a plugin id, so the list cannot grow unnoticed.
+
+Decided after the review (owner, 2026-10-31):
+
+- **Trust model, not sandboxing.** A plugin is trusted like a dependency;
+  the runner contains faults, not hostile code. Written into the behaviour's
+  moduledoc ("Trust"). Running configured plugins' phases in a task by
+  default, or a per-step setting for it, was considered and not taken: the
+  hot-path cost buys nothing against code the operator chose to install.
+- **Licensing stays the proxy's.** A plugin from another project is free or
+  gated by a feature the proxy already has; no plugin-owned gate.
+- **JS and CSS from a package** go through colocated hooks and a generated
+  pair of asset files (`mix alternera.plugin_assets`, below).
+- **Shared editor parts** move only when a plugin outside the proxy needs a
+  To list; the presence-free `disclosure/1` in the editor package comes
+  first.
+
+Landed with those decisions, the same day:
+
+- `Plugin.Test` (context, `prepare!/2`, `run/5`, the result shapes and the
+  schema rules as predicates) and `Plugin.Test.Contract` (`plugin_contract/2`,
+  the contract as ExUnit tests). The proxy's contract test is now that macro
+  over the registry; `packages/alternera_plugin_map/test` runs it alone, and
+  CI runs the package's `mix test`.
+- `Plugin.Editor.disclosure/1`, the presence-free field group;
+  `StepFields.disclosure/1` wraps it.
+- `mix alternera.plugin_assets` and Map's first colocated hook.
+
+Still open: the shared editor parts (`LocationPicker`, `TargetList`), which
+wait for a plugin outside the proxy with a To list, and the test kit's
+reach (it covers the contract and one phase, not a pipeline run).
 
 ## Cost
 

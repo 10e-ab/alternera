@@ -108,6 +108,31 @@ defmodule AlterneraProxy.Plugin.Editor do
 
     * `notify`: the pipeline editor's `@myself`, for `send_update/2`.
 
+  ## JS hooks and CSS
+
+  An editor in a package has no `assets/` directory in the proxy. Its
+  JavaScript is a colocated hook, written inside the HEEx next to the
+  element it serves and named with a leading dot, which the LiveView
+  compiler scopes to the module:
+
+      <details id={@prefix <> "-panel"} phx-hook=".PasteFocus">
+        <script :type={Phoenix.LiveView.ColocatedHook} name=".PasteFocus">
+          export default {
+            mounted() { ... }
+          };
+        </script>
+        ...
+      </details>
+
+  The compiler writes the hook under
+  `_build/<env>/phoenix-colocated/<app>/`, and the proxy's
+  `mix alternera.plugin_assets` imports every package application's hooks
+  into its bundle and adds the package's `lib` to the Tailwind `@source`
+  list, so a class used only in a package is generated. The proxy runs the
+  task before each asset build and keeps its two generated files committed;
+  a package adds nothing else. The proxy's own rule against `<script>` in
+  HEEx does not reach into a package: colocated is how a package ships JS.
+
   ## Settings
 
   `settings` has string keys, as stored: a stored step goes through a
@@ -121,6 +146,8 @@ defmodule AlterneraProxy.Plugin.Editor do
   use Phoenix.Component
 
   import Phoenix.LiveView, only: [send_update: 2]
+
+  alias Phoenix.LiveView.JS
 
   @props ~w(id prefix node_key plugin section settings errors tenant_id read_only
             json_paths name_hints played_header_names step_input? input_as_recorded?
@@ -157,6 +184,74 @@ defmodule AlterneraProxy.Plugin.Editor do
   def icon(%{name: "hero-" <> _} = assigns) do
     ~H"""
     <span class={[@name, @class]} {@rest} />
+    """
+  end
+
+  @doc """
+  A collapsible group of fields under a small heading, closed until the
+  heading is clicked: the proxy's step editors draw their Advanced and
+  Id & description groups with it. The toggle flips `data-open` on the
+  group (`<id>`) and `aria-expanded` on itself (`<id>-toggle`) on the
+  client, so the state survives the re-render every edit brings; the
+  content (`<id>-fields`) shows while open, while `error?` (the server's)
+  is set, and while a field inside has focus.
+
+  `remember` keeps the open or closed state per browser under that
+  `localStorage` key (the proxy's `RememberCollapse` hook). `fold` names
+  the group's kind for a section's ⋮ menu (`"meta"`, `"advanced"`), as the
+  toggle's `data-fold-kind`. The `heading` slot renders after the label on
+  the heading's line, for what a host puts there (the proxy: who else is
+  editing the group's fields).
+
+      <.disclosure id={@prefix <> "-advanced"} label="Advanced" fold="advanced">
+        ...fields...
+      </.disclosure>
+  """
+  @doc type: :component
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :error?, :boolean, default: false
+  attr :remember, :string, default: nil
+  attr :fold, :string, default: nil
+  attr :class, :string, default: nil
+  slot :heading
+  slot :inner_block, required: true
+
+  def disclosure(assigns) do
+    ~H"""
+    <div id={@id} data-error={@error? && "true"} class={["group/meta", @class]}>
+      <div class="flex items-center gap-2">
+        <%!-- The button spans the row, so the whole line toggles. --%>
+        <button
+          type="button"
+          id={"#{@id}-toggle"}
+          aria-controls={"#{@id}-fields"}
+          aria-expanded={to_string(@error?)}
+          phx-hook={@remember && "RememberCollapse"}
+          data-remember={@remember}
+          data-fold-kind={@fold}
+          phx-click={
+            JS.toggle_attribute({"data-open", "true"}, to: "##{@id}")
+            |> JS.toggle_attribute({"aria-expanded", "true", "false"})
+          }
+          class="flex flex-1 items-center gap-1 -mx-1 px-1 py-0.5 rounded text-left text-xs font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white"
+        >
+          <%!-- The proxy's `<.disclosure_chevron size={:sm} spin={false}>`,
+               written out: the component is the web application's. --%>
+          <span
+            class="hero-chevron-right alternera-chevron w-3.5 h-3.5 group-data-[open]/meta:rotate-90 group-data-[error]/meta:rotate-90"
+            aria-hidden="true"
+          /> {@label}
+        </button>
+        {render_slot(@heading)}
+      </div>
+      <div
+        id={"#{@id}-fields"}
+        class="hidden mt-1 group-data-[open]/meta:block group-data-[error]/meta:block focus-within:block"
+      >
+        {render_slot(@inner_block)}
+      </div>
+    </div>
     """
   end
 end

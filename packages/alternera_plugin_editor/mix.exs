@@ -6,6 +6,9 @@ defmodule AlterneraPluginEditor.MixProject do
       app: :alternera_plugin_editor,
       version: "0.1.0",
       elixir: "~> 1.19",
+      # The LiveView compiler writes colocated hooks and styles for the
+      # proxy's `mix alternera.plugin_assets` to bundle.
+      compilers: [:phoenix_live_view] ++ Mix.compilers(),
       start_permanent: Mix.env() == :prod,
       deps: deps()
     ]

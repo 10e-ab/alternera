@@ -307,7 +307,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker do
   `… cannot write …` for one its direction does not allow, and a Request
   step's as `Request: source: …` / `Request: target…`
   (`Plugin.Location.allowed/3`), and a row of its To list's as
-  `Request: To row 2 (…): …` (`Pipelines.Targets`; a Validate's or a
+  `Request: To row 2 (…): …` (`Plugin.Targets`; a Validate's or a
   Script's row after `Validate: ` or `Script: `), a target shown at its
   row by `TargetList`. The pipeline editor leaves these out of
   the step's error box, since the picker shows them at its row.

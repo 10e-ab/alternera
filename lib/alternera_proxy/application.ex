@@ -79,6 +79,7 @@ defmodule AlterneraProxy.Application do
     # A misconfigured plugin stops the boot instead of surfacing as an
     # uninstalled step in the first pipeline that names it.
     AlterneraProxy.Plugins.check_configured!()
+    AlterneraProxy.Plugins.check_build!()
 
     # Resolve and cache this instance's stable identity (INSTANCE_ID env var,
     # falling back to node()). Must run before anything that stamps rows with

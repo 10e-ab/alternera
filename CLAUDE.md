@@ -292,8 +292,19 @@ which depends on nothing of the proxy; what it needs comes through
 `Plugin.Host`. `packages/alternera_plugin_editor` is the step editor contract,
 `AlterneraProxy.Plugin.Editor`, apart from the SDK so that the SDK stays free of
 LiveView. `packages/alternera_plugin_map` is built the same way, on those two
-alone. Their tests stay in `test/`, and `mix test.changed` does not map a
-change there to tests, so run them by hand.
+alone. Their behavioural tests stay in `test/`, and `mix test.changed` does
+not map a change there to tests, so run them by hand; a package also has a
+`test/` of its own, the contract checked with the SDK's kit
+(`AlterneraProxy.Plugin.Test`, `Plugin.Test.Contract`) and no proxy around,
+run with `cd packages/<name> && mix test` (CI runs it). A package editor's JavaScript is
+a colocated hook in its HEEx (`<script :type={Phoenix.LiveView.ColocatedHook}
+name=".X">`; the web rule against `<script>` in HEEx is the proxy's, not a
+package's), and `mix alternera.plugin_assets` writes the two committed files
+that bring every package's hooks and Tailwind classes into the bundle
+(`assets/js/plugin_hooks.js`, `assets/css/plugin_sources.css`); `mix
+assets.build` runs it, and a test fails when they are stale. A package that
+ships a hook needs `compilers: [:phoenix_live_view] ++ Mix.compilers()` in
+its `mix.exs`.
 
 ## Internals guide (`docs/internals/`)
 

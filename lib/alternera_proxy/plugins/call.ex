@@ -49,8 +49,8 @@ defmodule AlterneraProxy.Plugins.Call do
     feature: nil
 
   alias AlterneraProxy.Pipelines.CallInputs
-  alias AlterneraProxy.Pipelines.Targets
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Targets
 
   @keys ~w(pipeline_id pipeline_name inputs targets target direction)
 
@@ -130,7 +130,7 @@ defmodule AlterneraProxy.Plugins.Call do
   def response_body(body, _opts, _context), do: {:ok, body, %{}}
 
   @impl true
-  def editor, do: :call
+  def editor, do: {:builtin, :call}
 
   @impl true
   def settings_schema do
