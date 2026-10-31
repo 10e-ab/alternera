@@ -223,8 +223,9 @@ editor) navigates the page behind and leaves the Workbench open.
   Workbench minimised), Forward returns, neither opens or closes a tab,
   and an entry whose tab was closed is stepped over. An entry of a page
   navigation minimises the Workbench, so that page shows; reload
-  restores the Workbench from sessionStorage; deep links open their item
-  in it.
+  restores the Workbench from sessionStorage, and any other full load
+  (a link, an address typed) restores it minimised, so that page shows;
+  deep links open their item in it.
 - **A link to a page-owned dialog** (during the migration) navigates the
   page behind and minimises the Workbench, so the dialog shows.
 

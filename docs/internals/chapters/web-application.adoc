@@ -1716,7 +1716,10 @@ keys, each with its pane, to sessionStorage (`alternera-workbench`, stamped with
 the user id) with the layout (`Tabs.to_storage/1`: a pane's index, or
 `%{split, ratio, children}`), the root's orientation, the focused pane
 and each pane's selected key, and hands them back on mount, so a reload
-restores the tabs, their panes and the ratios (`Tabs.restored/2`). A
+restores the tabs, their panes and the ratios (`Tabs.restored/2`). The
+first mount of a document reads how it was loaded: a load of type
+`navigate` (a link, an address typed) hands the tabs back minimised, so that
+page shows (`forLoad` in `workbench_state.js`). A
 layout that does not read (not a tree of at most four distinct panes)
 falls back to the older two-pane copy's `split` and `ratio`, else one
 pane; a tab whose pane is not in the layout goes to the first pane, and
