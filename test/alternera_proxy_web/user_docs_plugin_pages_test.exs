@@ -45,6 +45,39 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
     def user_doc, do: AlterneraProxyWeb.UserDocsPluginPagesTest.page()
   end
 
+  defmodule GatedCrlf do
+    use AlterneraProxy.Plugin,
+      id: "gated_crlf_doc",
+      name: "Gated CRLF",
+      description: "Gated.",
+      feature: :auth_profiles
+
+    def init(settings), do: {:ok, settings}
+    def editor, do: __MODULE__
+    def describe(_settings), do: "gated"
+
+    def user_doc,
+      do: String.replace(AlterneraProxyWeb.UserDocsPluginPagesTest.page(), "\n", "\r\n")
+  end
+
+  defmodule GatedSpaced do
+    use AlterneraProxy.Plugin,
+      id: "gated_spaced_doc",
+      name: "Gated spaced",
+      description: "Gated.",
+      feature: :auth_profiles
+
+    def init(settings), do: {:ok, settings}
+    def editor, do: __MODULE__
+    def describe(_settings), do: "gated"
+
+    def user_doc,
+      do:
+        String.replace(AlterneraProxyWeb.UserDocsPluginPagesTest.page(), "---\n", "--- \n",
+          global: false
+        )
+  end
+
   defmodule Misfiled do
     use AlterneraProxy.Plugin, id: "misfiled_doc", name: "Misfiled", description: "Misfiled."
     def init(settings), do: {:ok, settings}
@@ -97,6 +130,16 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
 
   test "a plugin with a feature gates its page" do
     assert PluginPages.page(Gated).licensed == :auth_profiles
+  end
+
+  test "a gated plugin's page with Windows line endings stays gated" do
+    assert PluginPages.page(GatedCrlf).licensed == :auth_profiles
+  end
+
+  test "a gated page the gate cannot be put on is refused" do
+    assert_raise ArgumentError, ~r/cannot name `licensed`/, fn ->
+      PluginPages.page(GatedSpaced)
+    end
   end
 
   test "a page that names its own gate is refused" do

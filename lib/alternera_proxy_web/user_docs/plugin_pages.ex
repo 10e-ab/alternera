@@ -27,23 +27,23 @@ defmodule AlterneraProxyWeb.UserDocs.PluginPages do
   def pages(plugins), do: plugins |> Enum.filter(&page?/1) |> Enum.map(&page/1)
 
   @doc """
-  The page of `plugin`. Raises on a page outside the Plugins section or one
-  that names its own `licensed` gate.
+  The page of `plugin`. Raises on a page outside the Plugins section, or one
+  whose gate is not the plugin's feature: the check is on the built page, so
+  no spelling of the front matter gets around it.
   """
   @spec page(module()) :: Page.t()
   def page(plugin) do
-    markdown = plugin.user_doc()
-
-    if Regex.match?(~r/\A---\n(?:(?!---\n).*\n)*?licensed:/, markdown) do
-      raise ArgumentError,
-            "plugin page #{slug(plugin)}: the plugin's feature gates it, " <>
-              "so the page cannot name `licensed`"
-    end
-
+    markdown = String.replace(plugin.user_doc(), "\r\n", "\n")
     page = Builder.build_plugin_page(slug(plugin), gated(markdown, plugin))
 
     if page.section != @section do
       raise ArgumentError, "plugin page #{page.slug}: section must be #{inspect(@section)}"
+    end
+
+    if page.licensed != plugin.__plugin__().feature do
+      raise ArgumentError,
+            "plugin page #{page.slug}: the plugin's feature gates it, " <>
+              "so the page cannot name `licensed`"
     end
 
     page
