@@ -79,7 +79,7 @@ defmodule AlterneraProxyWeb.Components.ListView do
           phx-target={@target}
           phx-value-key={key}
           phx-value-label={value}
-          class="inline-flex items-center px-1.5 py-0.5 text-xs rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300 hover:bg-indigo-200 dark:hover:bg-indigo-800 cursor-pointer"
+          class="ap-pill ap-pill-indigo px-1.5 font-normal hover:bg-indigo-200 dark:hover:bg-indigo-900/50 cursor-pointer"
           title={"Filter by #{key}: #{value}"}
         >
           {key}: {value}
@@ -107,7 +107,7 @@ defmodule AlterneraProxyWeb.Components.ListView do
         phx-click="remove_label_filter"
         phx-target={@target}
         phx-value-key={key}
-        class="inline-flex items-center gap-1 px-2 py-0.5 text-xs rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300 hover:bg-indigo-200 dark:hover:bg-indigo-800 cursor-pointer"
+        class="ap-pill ap-pill-round ap-pill-indigo gap-1 font-normal hover:bg-indigo-200 dark:hover:bg-indigo-900/50 cursor-pointer"
         title={"Remove filter #{key}: #{value}"}
       >
         <span class="font-medium">{key}:</span>

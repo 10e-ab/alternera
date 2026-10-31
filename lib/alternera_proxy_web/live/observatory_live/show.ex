@@ -194,7 +194,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Show do
                 type="button"
                 phx-click="abort_run"
                 data-confirm="Abort this run? The runner process is killed and the run is recorded as cancelled."
-                class="inline-flex items-center gap-1 px-3 py-1 rounded-md text-sm font-medium bg-red-100 text-red-800 hover:bg-red-200 dark:bg-red-900/30 dark:text-red-300 dark:hover:bg-red-900/50"
+                class="ap-btn ap-btn-danger-outline gap-1 px-3 py-1"
               >
                 <.icon name="hero-stop-circle" class="w-4 h-4" /> Abort run
               </button>

@@ -3225,7 +3225,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
               phx-click="abort_queued"
               data-confirm="Cancel the queued runs? Runs that have not started are recorded as cancelled."
               title="Cancel runs that have not started yet"
-              class="h-[38px] px-4 text-sm rounded-md bg-red-100 text-red-800 hover:bg-red-200 dark:bg-red-900/30 dark:text-red-300 dark:hover:bg-red-900/50 focus:outline-none focus:ring-2 focus:ring-red-500 flex items-center"
+              class="ap-btn ap-btn-danger-outline h-[38px]"
             >
               <.icon name="hero-x-circle" class="w-4 h-4 mr-1" /> Abort queued ({abortable.queued})
             </button>
@@ -5260,7 +5260,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                   <span class="font-medium text-gray-900 dark:text-gray-100">{target.name}</span>
                   <span
                     :if={target.is_local}
-                    class="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300"
+                    class="ap-pill ap-pill-blue px-1.5 text-[10px]"
                   >
                     local
                   </span>

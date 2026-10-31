@@ -565,12 +565,10 @@
                       else: "Enable pipeline: #{pipeline.name}"
                   }
                   class={[
-                    "inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium cursor-pointer transition-colors select-none",
+                    "ap-pill ap-pill-round px-2.5 cursor-pointer transition-colors select-none",
                     if(pipeline.enabled,
-                      do:
-                        "bg-green-100 text-green-800 hover:bg-green-200 dark:bg-green-900 dark:text-green-200 dark:hover:bg-green-800",
-                      else:
-                        "bg-gray-100 text-gray-800 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
+                      do: "ap-pill-green hover:bg-green-200 dark:hover:bg-green-900/50",
+                      else: "ap-pill-gray hover:bg-gray-200 dark:hover:bg-gray-600"
                     )
                   ]}
                 >

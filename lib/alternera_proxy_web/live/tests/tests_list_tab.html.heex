@@ -116,7 +116,7 @@
                 phx-target={@myself}
                 class="ap-menu-item gap-2"
               >
-                <span class="inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded bg-purple-100 text-purple-700 dark:bg-purple-900/50 dark:text-purple-300">
+                <span class="ap-pill ap-pill-purple px-1.5 text-[10px] font-semibold">
                   Mock
                 </span>
                 New Mock
@@ -939,7 +939,7 @@
                   <span
                     :for={{key, value} <- other_labels}
                     title={"#{key}: #{value}"}
-                    class="inline-block max-w-[14rem] truncate px-1.5 py-0.5 text-[10px] rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300"
+                    class="ap-pill ap-pill-indigo inline-block max-w-[14rem] truncate px-1.5 text-[10px] font-normal"
                   >
                     <span class="opacity-70">{key}:</span> {value}
                   </span>
@@ -1194,7 +1194,7 @@
                 <span
                   :for={{key, value} <- other_labels}
                   title={"#{key}: #{value}"}
-                  class="inline-block max-w-[14rem] truncate px-1.5 py-0.5 text-[10px] rounded bg-indigo-100 text-indigo-700 dark:bg-indigo-900 dark:text-indigo-300"
+                  class="ap-pill ap-pill-indigo inline-block max-w-[14rem] truncate px-1.5 text-[10px] font-normal"
                 >
                   <span class="text-indigo-600 dark:text-indigo-300">{key}:</span> {value}
                 </span>
@@ -1525,7 +1525,7 @@
                       phx-value-candidate-id={@diff_candidate.id}
                       phx-value-test-id={@diff_test.id}
                       data-confirm="This response answered a different request than the one this mock records. Update the mock from it anyway?"
-                      class="px-3 py-1.5 text-xs bg-purple-600 text-white rounded hover:bg-purple-700"
+                      class="ap-btn ap-btn-primary ap-btn-sm"
                     >
                       Update mock from this response
                     </button>
@@ -1614,7 +1614,7 @@
                   phx-click="ignore_status_code_diff"
                   phx-target={@myself}
                   phx-value-test-id={@diff_test.id}
-                  class="px-3 py-1.5 text-xs bg-gray-600 text-white rounded hover:bg-gray-700"
+                  class="ap-btn ap-btn-secondary ap-btn-sm"
                 >
                   Ignore all status changes
                 </button>
@@ -1887,7 +1887,7 @@
                   phx-target={@myself}
                   phx-value-test-id={@diff_test.id}
                   title="Never flag any header change on this mock again"
-                  class="px-3 py-1.5 text-xs bg-gray-600 text-white rounded hover:bg-gray-700"
+                  class="ap-btn ap-btn-secondary ap-btn-sm"
                 >
                   Ignore all header changes
                 </button>
@@ -2151,7 +2151,7 @@
                   />
                   <button
                     type="submit"
-                    class="px-2.5 py-1 text-xs font-medium bg-purple-600 text-white rounded hover:bg-purple-700"
+                    class="ap-btn ap-btn-primary ap-btn-xs px-2.5 py-1"
                     title="Always ignore this path for this test"
                   >
                     Ignore Path
@@ -2179,7 +2179,7 @@
                   phx-target={@myself}
                   phx-value-candidate-id={@diff_candidate.id}
                   phx-value-test-id={@diff_test.id}
-                  class="px-3 py-1.5 text-xs bg-purple-600 text-white rounded hover:bg-purple-700"
+                  class="ap-btn ap-btn-primary ap-btn-sm"
                 >
                   Update mock body
                 </button>

@@ -568,7 +568,7 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
             SpanLink.path("websocket_sessions", "inbound_connection_id", @conn.id, @conn, @timezone)
           }
           id={"conn-ws-link-#{@conn.id}"}
-          class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white rounded-md shadow-sm bg-purple-600 hover:bg-purple-700"
+          class="ap-btn ap-btn-primary ap-btn-sm"
         >
           <.icon name="hero-arrows-right-left" class="w-4 h-4 mr-1" /> WebSocket Sessions
         </.link>
@@ -603,7 +603,7 @@ defmodule AlterneraProxyWeb.Components.ConnectionComponents do
           phx-value-connection-id={@conn.id}
           phx-value-type="inbound"
           phx-value-tab="websocket"
-          class="inline-flex items-center px-3 py-1.5 text-xs font-medium text-white bg-purple-600 hover:bg-purple-700 rounded-md shadow-sm"
+          class="ap-btn ap-btn-primary ap-btn-sm"
           data-no-expand="true"
         >
           <.icon name="hero-arrows-right-left" class="w-4 h-4 mr-1" /> WebSocket Sessions

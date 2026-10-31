@@ -97,7 +97,7 @@ defmodule AlterneraProxyWeb.Components.VersionHistory do
               type="button"
               phx-click="compare_versions"
               phx-target={@myself}
-              class="inline-flex items-center px-2.5 py-1 text-xs font-medium rounded-md bg-indigo-100 text-indigo-700 hover:bg-indigo-200 dark:bg-indigo-900 dark:text-indigo-300 dark:hover:bg-indigo-800"
+              class="ap-btn ap-btn-outline ap-btn-xs py-1"
             >
               <span class="hero-arrows-right-left w-3.5 h-3.5 mr-1" /> Compare Selected
             </button>

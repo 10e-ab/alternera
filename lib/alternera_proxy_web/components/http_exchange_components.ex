@@ -2931,17 +2931,17 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
           phx-target={@target}
           data-no-expand="true"
           class={[
-            "inline-flex items-center gap-1 rounded-full font-medium transition-colors",
+            "ap-pill ap-pill-round gap-1 transition-colors",
             if(@compact,
               do: "px-1 py-0 text-[10px] leading-tight",
               else: "px-1.5 py-0.5"
             ),
             @pipeline_mode == :compiled &&
-              "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200 hover:bg-green-200 dark:hover:bg-green-800",
+              "ap-pill-green hover:bg-green-200 dark:hover:bg-green-900/50",
             @pipeline_mode == :interpreted &&
-              "bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200 hover:bg-blue-200 dark:hover:bg-blue-800",
+              "ap-pill-blue hover:bg-blue-200 dark:hover:bg-blue-900/50",
             @pipeline_mode == nil &&
-              "bg-gray-100 text-gray-800 dark:bg-gray-900 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-800"
+              "ap-pill-gray hover:bg-gray-200 dark:hover:bg-gray-700"
           ]}
           title={@title}
         >
@@ -3377,7 +3377,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
       id={@exchange_id && "upstream-#{@exchange_id}"}
       data-upstream="failed"
       title="The upstream failed: unreachable, timed out, reset or closed"
-      class="inline-flex items-center px-1 py-0.5 rounded-full text-[10px] leading-tight font-medium whitespace-nowrap bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+      class="ap-pill ap-pill-round ap-pill-red px-1 text-[10px] leading-tight"
     >
       Upstream failed
     </span>
@@ -3386,7 +3386,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
       id={@exchange_id && "upstream-#{@exchange_id}"}
       data-upstream="replaced"
       title="The upstream answered and a pipeline replaced its response"
-      class="inline-flex items-center px-1 py-0.5 rounded-full text-[10px] leading-tight font-medium whitespace-nowrap bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200"
+      class="ap-pill ap-pill-round ap-pill-indigo px-1 text-[10px] leading-tight"
     >
       Replaced
     </span>
@@ -3395,7 +3395,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
       id={@exchange_id && "on-error-#{@exchange_id}"}
       data-on-error="answered"
       title="A pipeline's On error ran and answered the error"
-      class="inline-flex items-center px-1 py-0.5 rounded-full text-[10px] leading-tight font-medium whitespace-nowrap bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+      class="ap-pill ap-pill-round ap-pill-amber px-1 text-[10px] leading-tight"
     >
       On error
     </span>
@@ -3404,7 +3404,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
       id={@exchange_id && "on-error-#{@exchange_id}"}
       data-on-error="ran"
       title="A pipeline's On error ran and did not answer: the error stood"
-      class="inline-flex items-center px-1 py-0.5 rounded-full text-[10px] leading-tight font-medium whitespace-nowrap bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+      class="ap-pill ap-pill-round ap-pill-amber px-1 text-[10px] leading-tight"
     >
       On error ran
     </span>

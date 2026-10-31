@@ -43,7 +43,7 @@
             {if @user.disabled, do: "Disabled", else: "Active"}
           </span>
           <%= if @user.is_super_admin do %>
-            <span class="px-3 py-1 text-sm font-semibold rounded-full whitespace-nowrap bg-purple-100 text-purple-800 dark:bg-purple-800 dark:text-purple-200">
+            <span class="ap-pill ap-pill-round ap-pill-purple px-3 py-1 text-sm font-semibold">
               Super Admin
             </span>
           <% end %>

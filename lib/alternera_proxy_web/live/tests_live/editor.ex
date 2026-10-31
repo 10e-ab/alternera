@@ -6960,19 +6960,19 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
       </span>
       <span
         :if={@response.outcome == :ok}
-        class="px-1.5 py-0.5 rounded bg-green-100 dark:bg-green-900/30 text-green-800 dark:text-green-300"
+        class="ap-pill ap-pill-green px-1.5"
       >
         ok
       </span>
       <span
         :if={@response.outcome == :skipped}
-        class="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300"
+        class="ap-pill ap-pill-gray px-1.5"
       >
         stored body
       </span>
       <span
         :if={@response.outcome == :failed}
-        class="px-1.5 py-0.5 rounded bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300"
+        class="ap-pill ap-pill-red px-1.5"
       >
         failed
       </span>
