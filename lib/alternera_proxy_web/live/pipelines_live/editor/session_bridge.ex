@@ -758,11 +758,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
     do: update(socket, :editing_activity, &Enum.take(&1 ++ entries, -@activity_kept))
 
   # Undone back to what is stored, the draft has nothing to save (the flow's
-  # bar says the same, `FlowState`).
+  # bar says the same, `FlowState`). The session's latest word decides, so
+  # one that lands after a newer edit is put right by the next.
   def on_session_message(socket, {:changes, items}) do
     socket
     |> assign_changes(items)
-    |> put_dirty(socket.assigns.editing_dirty and items != [])
+    |> put_dirty(items != [])
   end
 
   def on_session_message(socket, {:errors, errors}), do: assign_session_errors(socket, errors)
