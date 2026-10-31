@@ -79,4 +79,51 @@ defmodule AlterneraProxy.Pipelines.ContextRefsTest do
     refute ContextRefs.exclusive?("before/0/branch:0/0", "before/0/branch:0/1")
     refute ContextRefs.exclusive?("before/0/branch:0/0", "before/1/branch:1/0")
   end
+
+  describe "node_use/1" do
+    test "a step's own reads and writes, sorted, blank names left out" do
+      node =
+        script("lua", "return context.b .. context.a", %{
+          "targets" => [
+            %{"output" => "body", "to" => %{"in" => "context", "name" => "out"}},
+            %{"output" => "x", "to" => %{"in" => "context", "name" => " "}}
+          ]
+        })
+
+      assert ContextRefs.node_use(node) == %{reads: ["a", "b"], writes: ["out"], whole?: false}
+    end
+
+    test "a Script using the context table whole names nothing but says so" do
+      assert %{reads: [], whole?: true} =
+               ContextRefs.node_use(script("lua", "for k in pairs(context) do end", %{}))
+
+      assert %{reads: ["a"], whole?: true} =
+               ContextRefs.node_use(script("lua", "local c = context\nreturn context.a", %{}))
+    end
+
+    test "only a Script's text is read as Lua" do
+      node = %{
+        "id" => "t",
+        "plugin" => "respond",
+        "settings" => %{"source" => "return context"}
+      }
+
+      assert ContextRefs.node_use(node) == %{reads: [], writes: [], whole?: false}
+    end
+
+    test "a container's own conditions, not the steps inside it" do
+      node = %{
+        "id" => "pick",
+        "type" => "choice",
+        "branches" => [
+          %{
+            "when" => [%{"type" => "context", "name" => "tier", "operator" => "exists"}],
+            "steps" => [script("inner", "return context.deep", %{})]
+          }
+        ]
+      }
+
+      assert ContextRefs.node_use(node) == %{reads: ["tier"], writes: [], whole?: false}
+    end
+  end
 end

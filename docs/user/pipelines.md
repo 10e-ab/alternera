@@ -3033,6 +3033,10 @@ an outer pipeline recorded on the previewed exchange when it is shown
 unmasked, else empty. Change a value, add or remove a row; an empty
 value passes nothing.
 
+The [flow view](#the-flow-view) shows the same thing on the diagram: the
+Pipeline card lists the names the pipeline declares, and each step shows
+the context it writes (`→ request_id`) and reads (`← request_id`).
+
 ### Restoring an earlier version of a pipeline
 
 Every save records a version of the pipeline, and so does clicking the
@@ -4150,6 +4154,22 @@ they hold: a choice has one lane per branch, labelled with the branch's
 description or its When, then **Otherwise**; a try has its body, then
 one lane per catch; a cache has the steps it runs on a miss. Hover a
 lane's label to read a long condition in full.
+
+The Pipeline card lists what the pipeline declares: a **Parameters** row
+and a **Context** row with the first three names and how many more
+follow, the whole list when you hover the row. A row with nothing
+declared is left out.
+
+A step shows the [context](#context) it uses as chips under its summary:
+`→ request_id` for a value it writes, `← request_id` for one it reads.
+Hover a chip for what it does in words. A step shows three chips and
+counts the rest, and hovering the row lists them all. A Call step shows
+what it reads the same way, and so does a choice, a try or a cache on
+its heading, for what its own conditions and key read; the steps inside
+show their own. A Script that uses the `context` table as a whole rather
+than naming a value shows `← context`, since what it reads cannot be
+told from its text. The chips follow your draft, and the wrappers and
+called pipelines drawn in the flow show their own.
 
 Click a step or a container's heading to open its details beside the
 diagram: its section, its description and summary, the pipeline a Call

@@ -7,7 +7,8 @@ defmodule AlterneraProxy.Pipelines.ContextRefs do
   anywhere but a To row's `to` or a step's `target`, a `context`
   condition, a `${context.<name>}` template and a Script's
   `context.<name>` or `context["<name>"]` (`Script.Reads`). A Script
-  that reads the whole `context` table names nothing.
+  that reads the whole `context` table names nothing, which only
+  `node_use/1` reports.
 
   A write is a `context` location as a To row's `to` or a step's
   `target` (`Pipelines.Nesting`'s walker, place `"context"`).
@@ -17,6 +18,12 @@ defmodule AlterneraProxy.Pipelines.ContextRefs do
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Plugins.Script.Reads
+
+  @typedoc """
+  What one node does with context itself: the names it reads and writes,
+  sorted, and `whole?` when a Script uses the `context` table as a whole.
+  """
+  @type context_use :: %{reads: [String.t()], writes: [String.t()], whole?: boolean()}
 
   @template ~r/\$\{context\.([A-Za-z_][A-Za-z0-9_]{0,63})(?:\.([^}]*))?\}/
 
@@ -38,11 +45,29 @@ defmodule AlterneraProxy.Pipelines.ContextRefs do
   @spec node_reads([map()] | term(), atom() | String.t()) :: [{String.t(), [String.t()]}]
   def node_reads(nodes, section) when is_list(nodes) do
     nodes
-    |> Node.walk(section, fn node, path -> {Node.id(node) || path, own_reads(node)} end)
+    |> Node.walk(section, fn node, path ->
+      {Node.id(node) || path, own_reads(node, script_analysis(node))}
+    end)
     |> Enum.reject(fn {_node, names} -> names == [] end)
   end
 
   def node_reads(_other, _section), do: []
+
+  @doc """
+  What `node` does with context itself, the steps inside a container left
+  to their own calls: what the flow's nodes show (`FlowGraph`). A name
+  still blank in a draft is left out.
+  """
+  @spec node_use(map()) :: context_use()
+  def node_use(node) when is_map(node) do
+    analysis = script_analysis(node)
+
+    %{
+      reads: node |> own_reads(analysis) |> List.delete(""),
+      writes: node |> Nesting.own_writes("context") |> List.delete(""),
+      whole?: analysis != nil and Reads.reads_whole_context?(analysis)
+    }
+  end
 
   @doc "The context names `lists` (a pipeline's sections) write, sorted."
   @spec writes(map()) :: [String.t()]
@@ -85,12 +110,11 @@ defmodule AlterneraProxy.Pipelines.ContextRefs do
   defp branch?("otherwise"), do: true
   defp branch?(_segment), do: false
 
-  defp own_reads(node) when is_map(node) do
+  defp own_reads(node, analysis) when is_map(node) do
     names =
       case Node.type(node) do
         :step ->
-          settings = get(node, "settings")
-          settings_reads(settings) ++ script_reads(get(node, "plugin"), settings)
+          settings_reads(get(node, "settings")) ++ script_reads(analysis)
 
         :choice ->
           settings_reads(without_steps(get(node, "branches")))
@@ -105,13 +129,20 @@ defmodule AlterneraProxy.Pipelines.ContextRefs do
     names |> Enum.uniq() |> Enum.sort()
   end
 
-  defp script_reads(plugin, %{"source" => source}) when is_binary(source) do
-    if to_string(plugin) == "script",
-      do: for("context." <> name <- Reads.analyse(source).fields, do: name),
-      else: []
+  # What a Script step's text reads (`Script.Reads`), nil for any other
+  # node.
+  defp script_analysis(node) when is_map(node) do
+    with :step <- Node.type(node),
+         "script" <- to_string(get(node, "plugin")),
+         %{"source" => source} when is_binary(source) <- get(node, "settings") do
+      Reads.analyse(source)
+    else
+      _other -> nil
+    end
   end
 
-  defp script_reads(_plugin, _settings), do: []
+  defp script_reads(nil), do: []
+  defp script_reads(%{fields: fields}), do: for("context." <> name <- fields, do: name)
 
   defp settings_reads(%{"in" => "context", "name" => name} = location) when is_binary(name),
     do: [String.trim(name) | settings_reads(Map.drop(location, ["in", "name"]))]
