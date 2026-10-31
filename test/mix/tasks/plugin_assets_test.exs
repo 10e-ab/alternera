@@ -8,7 +8,22 @@ defmodule Mix.Tasks.Alternera.PluginAssetsTest do
 
   alias Mix.Tasks.Alternera.PluginAssets
 
+  # `mix test` compiles the dependencies first, and the Map package's
+  # LiveView compiler writes its colocated output then; without it the
+  # render would leave the package out and the files would read as stale
+  # for the wrong reason, so the manifest is checked by name first.
   test "the committed files are what the task would write" do
+    manifest =
+      Path.join([
+        Mix.Project.build_path(),
+        "phoenix-colocated",
+        "alternera_plugin_map",
+        "index.js"
+      ])
+
+    assert File.exists?(manifest),
+           "#{manifest} is missing: the Map package compiled without the phoenix_live_view compiler"
+
     {js, css} = PluginAssets.render()
 
     assert File.read!(PluginAssets.js_path()) == js,
