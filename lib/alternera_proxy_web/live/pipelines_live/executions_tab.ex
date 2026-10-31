@@ -1066,6 +1066,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExecutionsTab do
       :id,
       :tenant_id,
       :pipeline_id,
+      :pipeline_revision,
       :exchange_id,
       :request_id,
       :method,

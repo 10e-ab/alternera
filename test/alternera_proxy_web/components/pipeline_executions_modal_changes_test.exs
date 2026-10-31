@@ -113,6 +113,26 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionsModalChangesTest do
     assert count(doc, "#steps-e1-list-1[data-step-outcome='applied']") == 1
   end
 
+  test "a card shows the revision that ran, compiled or interpreted" do
+    interpreted = "e1" |> execution([]) |> Map.put(:pipeline_revision, 12)
+
+    compiled =
+      "e2"
+      |> execution([], %{"compiled_pipelines_version" => 7})
+      |> Map.put(:pipeline_revision, 3)
+
+    doc = render_modal(exchange(%{}), [interpreted, compiled])
+
+    assert text(doc, "#pipeline-execution-card-e1 [data-revision-badge]") =~ "rev 12"
+    assert text(doc, "#pipeline-execution-card-e2 [data-revision-badge]") =~ "rev 3"
+  end
+
+  test "a card recorded before revisions shows none" do
+    doc = render_modal(exchange(%{}), [execution("e1", [])])
+
+    assert count(doc, "#pipeline-execution-card-e1 [data-revision-badge]") == 0
+  end
+
   test "the shared facts once on top; the cards on the left, the changes on the right" do
     steps = [%{"plugin" => "rewrite", "outcome" => "applied", "summary" => %{}}]
     doc = render_modal(exchange(%{}), [execution("e1", steps)])

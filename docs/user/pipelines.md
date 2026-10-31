@@ -5121,7 +5121,7 @@ executions**.
 | Column      | Meaning                                                      |
 |-------------|--------------------------------------------------------------|
 | Timestamp, Host, Method, Path | From the original request                  |
-| Pipeline    | Its name; a pipeline deleted since shows the name it last had, marked **(deleted)** |
+| Pipeline    | Its name and the revision that ran, in either mode; a pipeline deleted since shows the name it last had, marked **(deleted)** |
 | Status      | **Success**, or **Failed** with the error in the tooltip     |
 | Mode        | Interpreted, or compiled with the version number             |
 | Engine time | The whole evaluation's time, repeated on every row of a cascade |

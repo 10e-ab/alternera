@@ -344,9 +344,18 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         <:col label="Timestamp" class="hidden sm:block w-60" type="datetime" field={:inserted_at}>
         </:col>
         <:col :let={execution} label="Pipeline">
-          <div class="truncate">
-            <span class="font-medium" title={get_pipeline_name(execution)}>
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="font-medium truncate" title={get_pipeline_name(execution)}>
               {get_pipeline_name(execution)}
+            </span>
+            <%!-- A literal pill rather than <.alternera_badge>: this renders
+                 inside a stream row. --%>
+            <span
+              :if={execution_revision(execution)}
+              title="The revision of the pipeline that ran"
+              class="alternera-pill alternera-pill-gray font-mono flex-shrink-0"
+            >
+              rev {execution_revision(execution)}
             </span>
           </div>
         </:col>
@@ -611,6 +620,13 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
                 exchange); the evaluation time is the matching+transformation
                 slice of it. Executions recorded before the breakdown existed
                 only have the total. --%>
+          <.details_field
+            :if={execution_revision(@execution)}
+            label="Revision"
+            value={to_string(execution_revision(@execution))}
+            monospace
+          />
+
           <.details_field :if={execution_evaluation_mode(@execution)} label="Evaluation Mode">
             <div class="flex items-center gap-2">
               <.execution_mode_badge
@@ -1243,6 +1259,14 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           class="alternera-pill alternera-pill-gray font-mono"
         >
           prio {@execution.pipeline.priority}
+        </span>
+        <span
+          :if={execution_revision(@execution)}
+          data-revision-badge
+          title="The revision of the pipeline that ran"
+          class="alternera-pill alternera-pill-gray font-mono"
+        >
+          rev {execution_revision(@execution)}
         </span>
         <span
           :if={@answered?}
@@ -3679,6 +3703,15 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   defp execution_compiled_version(execution) do
     case execution_context(execution, :compiled_pipelines_version) do
       value when is_integer(value) -> value
+      _ -> nil
+    end
+  end
+
+  # The saved state that ran, in either mode; nil on an execution recorded
+  # before revisions, or by a compiled version compiled before them.
+  defp execution_revision(execution) do
+    case Map.get(execution, :pipeline_revision) do
+      revision when is_integer(revision) and revision > 0 -> revision
       _ -> nil
     end
   end

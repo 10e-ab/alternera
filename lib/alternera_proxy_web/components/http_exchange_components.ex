@@ -1697,6 +1697,14 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
               <span class="text-sm text-gray-700 dark:text-gray-300">
                 {pipeline_info.name}
               </span>
+              <span
+                :if={pipeline_info.revision}
+                data-revision-badge
+                title="The revision of the pipeline that ran"
+                class="alternera-pill alternera-pill-gray font-mono"
+              >
+                rev {pipeline_info.revision}
+              </span>
               <%!-- A pipeline deleted after the exchange: its name comes
                     from its versions, and only Show (from them too, at the
                     revision the exchange recorded) opens anything. --%>
