@@ -219,7 +219,7 @@ defmodule AlterneraProxy.Partition.Manager do
   defp count_default_rows_for_table(table_type, tenant_id) do
     default_name = Naming.tenant_default_partition_name(table_type, tenant_id)
 
-    case RowCounts.total(default_name) do
+    case default_name |> RowCounts.exactly() |> RowCounts.total() do
       {:ok, count} ->
         count
 

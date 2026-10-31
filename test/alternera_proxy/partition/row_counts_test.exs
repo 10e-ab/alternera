@@ -27,6 +27,10 @@ defmodule AlterneraProxy.Partition.RowCountsTest do
     end)
   end
 
+  test "exactly/1 leaves a name no wildcards" do
+    assert RowCounts.exactly("http_exchanges_100%") == "http\\_exchanges\\_100\\%"
+  end
+
   # Postgres publishes a backend's counts within a few seconds.
   defp until_counted(table, attempts \\ 60) do
     case RowCounts.total(table) do

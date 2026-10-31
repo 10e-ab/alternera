@@ -25,6 +25,10 @@ defmodule AlterneraProxy.Partition.RowCounts do
     AND n.nspname = 'public'
   """
 
+  @doc "`name` as a pattern that matches only that name: `_` is a wildcard in `LIKE`."
+  @spec exactly(String.t()) :: String.t()
+  def exactly(name), do: String.replace(name, ["\\", "_", "%"], &("\\" <> &1))
+
   @doc "Each partition matching `pattern`, as `[name, rows, total bytes]`."
   @spec partitions(String.t()) :: {:ok, [[term()]]} | {:error, term()}
   def partitions(pattern) do
