@@ -110,7 +110,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
 
   @doc "The form's column that holds a node (`data-test-column`)."
   def column(node) when node in ["answer", "response_assertions"], do: "answer"
-  def column("request_assertions"), do: "request"
+  def column(node) when node in ["request", "request_assertions"], do: "request"
   def column("match"), do: "match"
   def column(node) when node in [nil, "upstream", "response"], do: "none"
   def column(_node), do: "test"
@@ -692,7 +692,8 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
           <.icon name="hero-x-mark" class="w-4 h-4" />
         </button>
       </div>
-      <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-3 text-sm">
+      <%!-- `pb-20`: the frame's Close and Save float over this corner. --%>
+      <div class="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 pb-20 pt-3 text-sm">
         <.panel
           id={@id}
           selected={@selected}
@@ -982,10 +983,18 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
     """
   end
 
+  # A version holds no run: its Response is what the version says of it.
+  defp panel(%{selected: "response", run_label: nil} = assigns) do
+    selected =
+      if to_string(assigns.doc["type"]) == "spy", do: "response_assertions", else: "answer"
+
+    panel(assign(assigns, :selected, selected))
+  end
+
   defp panel(%{selected: "response"} = assigns) do
     ~H"""
     <p :if={is_nil(@execution)} class="text-sm text-gray-500 dark:text-gray-400">
-      {if @run_label, do: "This test has not run yet.", else: "A version holds no run."}
+      This test has not run yet.
     </p>
     <.alternera_detail_list :if={@execution} layout="rows">
       <:item label={@run_label}><.run_pill execution={@execution} /></:item>

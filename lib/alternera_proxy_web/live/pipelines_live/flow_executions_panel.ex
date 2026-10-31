@@ -235,7 +235,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
         <div class="min-w-0 flex-1">
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">Execution</h2>
           <p class="text-xs text-gray-500 dark:text-gray-400">
-            What ran, previewed on the diagram.
+            What ran, and its exchange in the preview.
           </p>
         </div>
         <.help_link topic={:pipeline_flow} />
@@ -246,7 +246,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
           id={"#{@id}-execution-hint"}
           class="text-xs text-gray-500 dark:text-gray-400"
         >
-          Pick an execution to preview its exchange on the diagram. Click a step for its details.
+          Pick an execution to preview its exchange. Click a step for its details.
         </p>
         <%= if @row do %>
           <section id={"#{@id}-execution-details"} class="space-y-2">
@@ -293,7 +293,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
               id={"#{@id}-execution-revision-note"}
               class="text-xs text-gray-600 dark:text-gray-300"
             >
-              It ran at revision {@row.revision}; the diagram shows revision {@revision} run on its exchange.
+              It ran at revision {@row.revision}; the preview shows revision {@revision} run on its exchange.
             </p>
             <p class="flex items-center gap-1 text-xs text-gray-600 dark:text-gray-300">
               <span class="min-w-0 truncate font-mono" title={@row.exchange_id}>{@row.exchange_id}</span>

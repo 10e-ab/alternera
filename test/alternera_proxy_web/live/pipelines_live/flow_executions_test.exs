@@ -387,7 +387,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
     assert has_element?(
              view,
              "#pipeline-flow-execution-revision-note",
-             "It ran at revision 7; the diagram shows revision 1 run on its exchange."
+             "It ran at revision 7; the preview shows revision 1 run on its exchange."
            )
   end
 

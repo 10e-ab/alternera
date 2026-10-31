@@ -1293,7 +1293,7 @@ diffs or the latest failing execution's assertions, masked with
 whitelist of keys), `propose_review_verdict`, `apply_review_verdict`
 (behind a card for the assistant, <<assistant>>),
 `leave_review_session`, and two that need no session:
-`list_dismissed_changes` (a mock's dismissals that still hide a change,
+`list_dismissed_changes` (a mock's dismissals that can be taken back,
 from `Review.dismissed_candidates/2`) and `restore_dismissed_change`
 (`Review.restore_candidate/2`; `test_admin` or `tenant_admin`, behind a
 card for the assistant). Both answer with `Review.dismissed_view/1`, which

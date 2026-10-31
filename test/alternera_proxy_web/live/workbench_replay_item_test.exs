@@ -253,9 +253,9 @@ defmodule AlterneraProxyWeb.WorkbenchReplayItemTest do
       replay_key = "replay:#{ctx.exchange.id}?pipeline=#{pipeline.id}"
       open(view, replay_key)
 
-      assert has_element?(view, "#replay-pipeline-pill", "Named here")
-      assert has_element?(view, "#replay-pipeline-source", "from execution of")
-      assert has_element?(view, "#replay-pipeline-callout", "Runs saved revision")
+      assert has_element?(view, "#p0-replay-pipeline-pill", "Named here")
+      assert has_element?(view, "#p0-replay-pipeline-source", "from execution of")
+      assert has_element?(view, "#p0-replay-pipeline-callout", "Runs saved revision")
       assert tab(view, replay_key).state.pipeline.revision == pipeline.revision
     end
 
@@ -268,7 +268,7 @@ defmodule AlterneraProxyWeb.WorkbenchReplayItemTest do
       open(view, replay_key)
 
       assert has_element?(view, "#workbench-tab-0-select", "Replay · GET /v1/parts")
-      assert has_element?(view, "#replay-pipeline-source", "from the stored copy of")
+      assert has_element?(view, "#p0-replay-pipeline-source", "from the stored copy of")
       assert has_element?(view, form(replay_key))
     end
 
@@ -281,7 +281,7 @@ defmodule AlterneraProxyWeb.WorkbenchReplayItemTest do
       assert has_element?(view, "#workbench-tab-0-select", "New request · Fresh")
       assert has_element?(view, "#{form(replay_key)} input[name='url']")
       assert render(view) =~ "https://wbreplay.example.test/"
-      refute has_element?(view, "#replay-pipeline-source")
+      refute has_element?(view, "#p0-replay-pipeline-source")
     end
 
     test "a second open of the same thing selects its tab", %{conn: conn} = ctx do
@@ -536,7 +536,7 @@ defmodule AlterneraProxyWeb.WorkbenchReplayItemTest do
 
       assert tab_keys(again) == [replay]
       assert has_element?(again, form(replay))
-      assert has_element?(again, "#replay-pipeline-pill", pipeline.name)
+      assert has_element?(again, "#p0-replay-pipeline-pill", pipeline.name)
     end
   end
 
@@ -551,7 +551,7 @@ defmodule AlterneraProxyWeb.WorkbenchReplayItemTest do
       open(view, second)
       render_hook(view, "split", %{"orientation" => "right"})
 
-      assert has_element?(view, "#replay-pipeline-pill")
+      assert has_element?(view, "#p0-replay-pipeline-pill")
       assert has_element?(view, "#p1-replay-pipeline-pill")
       assert has_element?(view, form(first))
       assert has_element?(view, form(second))
@@ -599,16 +599,16 @@ defmodule AlterneraProxyWeb.WorkbenchReplayItemTest do
       )
 
       # No body: the panel still shows, last in the column.
-      assert has_element?(view, ".alternera-replay-sections > div.italic ~ #replay-run-ran")
+      assert has_element?(view, ".alternera-replay-sections > div.italic ~ #p0-replay-run-ran")
 
       update_component(view, replay,
         response_record: ReplayModal.build_response_record(%{body: "ok", headers: []})
       )
 
       # Under the body.
-      assert has_element?(view, "[data-replay-section=body] ~ #replay-run-ran")
+      assert has_element?(view, "[data-replay-section=body] ~ #p0-replay-run-ran")
 
-      view |> element("#replay-run-show") |> render_click()
+      view |> element("#p0-replay-run-show") |> render_click()
       render(view)
 
       flow = "pipeline-flow:#{pipeline.id}"
@@ -698,23 +698,23 @@ defmodule AlterneraProxyWeb.WorkbenchReplayItemTest do
       )
 
       # Folded until the viewer opens it: the row keeps its button.
-      assert has_element?(view, "#replay-run-ran[data-replay-section=run][data-collapsed]")
+      assert has_element?(view, "#p0-replay-run-ran[data-replay-section=run][data-collapsed]")
 
       assert has_element?(
                view,
-               "#replay-run-ran button[data-section-toggle][aria-expanded=false]"
+               "#p0-replay-run-ran button[data-section-toggle][aria-expanded=false]"
              )
 
-      refute has_element?(view, "#replay-run-ran .alternera-chevron[data-open]")
-      assert has_element?(view, "#replay-run-show")
+      refute has_element?(view, "#p0-replay-run-ran .alternera-chevron[data-open]")
+      assert has_element?(view, "#p0-replay-run-show")
 
       assert has_element?(
                view,
-               "#replay-run-ran > div button[data-section-toggle] ~ #replay-run-outcome"
+               "#p0-replay-run-ran > div button[data-section-toggle] ~ #p0-replay-run-outcome"
              )
 
-      assert has_element?(view, "#replay-run-steps[data-fold-body]")
-      assert has_element?(view, "[data-replay-resize=section] + #replay-run-ran")
+      assert has_element?(view, "#p0-replay-run-steps[data-fold-body]")
+      assert has_element?(view, "[data-replay-resize=section] + #p0-replay-run-ran")
     end
 
     test "a run that is not there stays a plain card", %{conn: conn} = ctx do
@@ -725,9 +725,9 @@ defmodule AlterneraProxyWeb.WorkbenchReplayItemTest do
       open(view, replay)
       respond(view, replay, run: :not_found)
 
-      assert has_element?(view, "#replay-run-not-found")
-      refute has_element?(view, "#replay-run-not-found[data-replay-section]")
-      refute has_element?(view, "[data-replay-resize=section] + #replay-run-not-found")
+      assert has_element?(view, "#p0-replay-run-not-found")
+      refute has_element?(view, "#p0-replay-run-not-found[data-replay-section]")
+      refute has_element?(view, "[data-replay-resize=section] + #p0-replay-run-not-found")
     end
   end
 

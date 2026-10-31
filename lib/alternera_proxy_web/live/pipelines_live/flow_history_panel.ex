@@ -104,7 +104,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel do
               <% @diff && @flow.layout == :text -> %>
                 What changed from revision {@diff.from} to {@drawn}, line by line.
               <% @diff -> %>
-                The diagram draws revision {@drawn}, marked with what changed since revision {@diff.from}.
+                Revision {@drawn}, marked with what changed since revision {@diff.from}.
               <% @drawn == @current -> %>
                 The pipeline as it is saved now.
               <% true -> %>

@@ -191,7 +191,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime do
       case opened_exchange_id(assigns) do
         nil -> []
         id when id == assigns.linked_exchange_id -> []
-        id -> [%{kind: :opened, exchange_id: id, at: exchange_time(id)}]
+        id -> [opened_option(assigns, id)]
       end
 
     linked =
@@ -226,6 +226,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime do
 
         nil
     end
+  end
+
+  # The flow's Selected execution reaches the editor as its opened exchange.
+  defp opened_option(assigns, id) do
+    %{
+      kind: :opened,
+      exchange_id: id,
+      at: exchange_time(id),
+      selection?: Map.get(assigns, :opened_is_selection, false)
+    }
   end
 
   # The option the preview runs against: the one `preview_choice` names when it is

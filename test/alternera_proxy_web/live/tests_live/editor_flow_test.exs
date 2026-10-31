@@ -218,6 +218,9 @@ defmodule AlterneraProxyWeb.TestsLive.EditorFlowTest do
     assert has_element?(view, "#test-flow-horizontal")
     refute has_element?(view, "#test-flow-horizontal-panel")
 
+    render_click(editor, "select_node", %{"path" => "request"})
+    assert has_element?(view, "#test-flow-edit[data-column='request']")
+
     render_click(editor, "select_node", %{"path" => "request_assertions"})
     assert has_element?(view, "#test-flow-edit[data-column='request']")
 

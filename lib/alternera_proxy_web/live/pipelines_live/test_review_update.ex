@@ -160,8 +160,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdate do
             <tr :for={row <- @headers} data-header={row.name}>
               <td class="font-mono">{row.name}</td>
               <td>{row.change}</td>
-              <td class="font-mono break-all">{value(row.old, @masked)}</td>
-              <td class="font-mono break-all">{value(row.new, @masked)}</td>
+              <td class="font-mono [overflow-wrap:anywhere]">{value(row.old, @masked)}</td>
+              <td class="font-mono [overflow-wrap:anywhere]">{value(row.new, @masked)}</td>
             </tr>
           </tbody>
         </table>

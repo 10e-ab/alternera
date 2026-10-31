@@ -5,7 +5,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   in place of the canvas. Horizontal and Vertical draw the canvas; the
   toolbar's layout switch picks among the three, and its tabs
   (Configuration, Tests, Executions, History) stay: in Parallel, Executions
-  and History list above the editor, full width, and the editor is read-only
+  and History list in a column beside the editor, which is read-only
   (`can_save?/1`). Tests has a Parallel of its
   own, the test's (`FlowTestEditing.layout/1`), and leaves this one.
 
@@ -194,6 +194,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
       read_only_note: if(can_edit?(state) and not can_save?(state), do: @reading_note),
       new_document_id: nil,
       preview_choice: editor_choice(state.preview_choice),
+      opened_is_selection: state.preview_choice == :selected,
       opened_from_exchange_id: state.opened_exchange_id,
       reveal_step: state.parallel.reveal,
       host_tag: host_tag,
