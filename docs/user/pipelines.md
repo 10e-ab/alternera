@@ -4748,6 +4748,11 @@ executions show them on the Call step the same way.
   and goes along like the layout: a reload, a shared link and the next
   pipeline open it. A tab that pipeline does not offer opens Configuration,
   and so does a flow opened on an exchange or an earlier revision.
+- Drag the inner edge of a side panel to resize it, or focus the edge
+  and use the left and right arrow keys; double-click the edge for the
+  default width. The list on the left and the details on the right
+  keep their widths in this browser. The test editor's flow works the
+  same way, its form included.
 - Drag the canvas to move it. Hold **Ctrl** (**Cmd** on a Mac) and use
   the wheel, or pinch on a trackpad, to zoom where the pointer is.
 - **+** and **−** zoom, the percentage between them goes back to 100%,

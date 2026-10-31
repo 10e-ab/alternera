@@ -205,7 +205,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
 
     ~H"""
     <%!-- Narrower than a step's details: the executions take the left. --%>
-    <aside id={"#{@id}-executions"} class="alternera-flow-details sm:w-80" aria-label="Execution">
+    <aside
+      id={"#{@id}-executions"}
+      class="alternera-flow-details sm:w-[var(--flow-details-width,20rem)]"
+      aria-label="Execution"
+    >
       <div class="flex items-start gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-700">
         <div class="min-w-0 flex-1">
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">Execution</h2>

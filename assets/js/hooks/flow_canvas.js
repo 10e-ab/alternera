@@ -10,6 +10,12 @@
 //   * buttons [data-flow-action]: zoom-in, zoom-out, reset (100%), fit,
 //     fullscreen (the Fullscreen API on the hook element, Esc leaves);
 //   * keys while the viewport has focus: + - 0 f, arrows pan;
+//   * side panels [data-flow-resize]: drag a panel's inner edge, or the
+//     arrow keys on it, double-click for the default width. The width is
+//     a --flow-*-width property on the hook element, or on the test
+//     editor's [data-flow-widths] that also holds its form (the panels'
+//     CSS reads it), kept out of patches and remembered per browser in
+//     localStorage.
 //   * orientation [data-flow-orientation]: data-orientation on the hook
 //     element, remembered per browser in localStorage. The other two
 //     layouts, Parallel and Text ([data-flow-layout], the editor's cards
@@ -87,6 +93,32 @@ function writeResultSize(size) {
     console.warn("FlowCanvas: could not store the result size", err);
   }
 }
+// The side panels' widths the user dragged to, in px, by panel: a panel
+// keeps its width on every tab and pipeline. A panel stays wide enough to
+// read and leaves the canvas room.
+const PANEL_WIDTHS_KEY = "pipeline-flow-panel-widths";
+const MIN_PANEL_WIDTH = 200;
+const MIN_CANVAS_WIDTH = 240;
+const PANEL_KEY_STEP = 20;
+
+function readPanelWidths() {
+  try {
+    const value = JSON.parse(localStorage.getItem(PANEL_WIDTHS_KEY) || "null");
+    return value && typeof value === "object" ? value : {};
+  } catch (err) {
+    console.warn("FlowCanvas: could not read the panel widths", err);
+    return {};
+  }
+}
+
+function writePanelWidths(widths) {
+  try {
+    localStorage.setItem(PANEL_WIDTHS_KEY, JSON.stringify(widths));
+  } catch (err) {
+    console.warn("FlowCanvas: could not store the panel widths", err);
+  }
+}
+
 const MIN_SCALE = 0.2;
 const MAX_SCALE = 2.5;
 // How far fit() zooms a small flow in, and the share of the viewport it
@@ -143,6 +175,16 @@ export default {
       this.applyResultSize();
     };
 
+    this.widthsEl = this.el.closest("[data-flow-widths]") || this.el;
+    this.js().ignoreAttributes(this.widthsEl, ["style"]);
+    this.panelWidths = readPanelWidths();
+    Object.entries(this.panelWidths).forEach(([panel, width]) => this.setPanelWidth(panel, width));
+    this.onResizeDown = (e) => this.resizeDown(e);
+    this.onResizeMove = (e) => this.resizeMove(e);
+    this.onResizeUp = () => this.resizeUp();
+    this.onResizeKey = (e) => this.resizeKey(e);
+    this.onResizeReset = (e) => this.resizeReset(e);
+
     this.onClick = (e) => this.click(e);
     // The viewport can be replaced by a patch (the Preview bar is drawn above
     // it), so its events are taken on the hook element, which stays.
@@ -165,6 +207,9 @@ export default {
 
     this.el.addEventListener("click", this.onClick);
     this.el.addEventListener("pointerdown", this.onPointerDown);
+    this.el.addEventListener("pointerdown", this.onResizeDown);
+    this.el.addEventListener("keydown", this.onResizeKey);
+    this.el.addEventListener("dblclick", this.onResizeReset);
     this.el.addEventListener("wheel", this.onWheel, { passive: false });
     this.el.addEventListener("keydown", this.onKey);
     document.addEventListener("fullscreenchange", this.onFullscreen);
@@ -219,10 +264,102 @@ export default {
     this.keepView();
     if (this.refit) this.refit.disconnect();
     this.endMove(false);
+    this.resizeUp();
     window.removeEventListener("pointerup", this.onResultResized);
     document.removeEventListener("fullscreenchange", this.onFullscreen);
     window.removeEventListener("pointermove", this.onPointerMove);
     window.removeEventListener("pointerup", this.onPointerUp);
+  },
+
+  setPanelWidth(panel, width) {
+    this.widthsEl.style.setProperty(`--flow-${panel}-width`, `${width}px`);
+  },
+
+  // The panel a handle sizes, and its name in the widths: the list before
+  // it, the details after it, or the test editor's form after the canvas.
+  resizedPanel(handle) {
+    if (handle.dataset.flowResize === "form") {
+      return { name: "details", el: this.el.nextElementSibling, grows: -1 };
+    }
+    if (handle.dataset.flowResize === "details") {
+      const after = handle.nextElementSibling;
+      return {
+        name: "details",
+        el: after.matches(".contents") ? after.querySelector(".alternera-flow-details") : after,
+        grows: -1,
+      };
+    }
+    const el = handle.previousElementSibling;
+    return { name: el.matches(".alternera-flow-tests-list") ? "tests" : "history", el, grows: 1 };
+  },
+
+  // The widest the panel can be with the canvas keeping its room, or as
+  // wide as it is on a page too narrow for that: only growing is refused.
+  panelWidthFor(panel, width) {
+    const viewport = this.el.querySelector("[data-flow-viewport]");
+    const canvas = viewport ? viewport.offsetWidth : MIN_CANVAS_WIDTH;
+    const now = panel.el.offsetWidth;
+    return Math.round(Math.max(MIN_PANEL_WIDTH, Math.min(width, Math.max(now, now + canvas - MIN_CANVAS_WIDTH))));
+  },
+
+  keepPanelWidth(panel, width) {
+    this.panelWidths[panel.name] = width;
+    writePanelWidths(this.panelWidths);
+    // A CodeMirror editor in the panel measures itself on a window resize.
+    window.dispatchEvent(new Event("resize"));
+  },
+
+  resizeDown(e) {
+    const handle = e.button === 0 && e.target.closest("[data-flow-resize]");
+    if (!handle) return;
+    e.preventDefault();
+    const panel = this.resizedPanel(handle);
+    this.resize = { handle, panel, x: e.clientX, from: panel.el.offsetWidth };
+    handle.setAttribute("data-dragging", "true");
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+    window.addEventListener("pointermove", this.onResizeMove);
+    window.addEventListener("pointerup", this.onResizeUp);
+    window.addEventListener("pointercancel", this.onResizeUp);
+  },
+
+  resizeMove(e) {
+    const { panel, x, from } = this.resize;
+    this.resize.width = this.panelWidthFor(panel, from + (e.clientX - x) * panel.grows);
+    this.setPanelWidth(panel.name, this.resize.width);
+  },
+
+  resizeUp() {
+    if (!this.resize) return;
+    const { handle, panel, width } = this.resize;
+    this.resize = null;
+    handle.removeAttribute("data-dragging");
+    document.body.style.cursor = "";
+    document.body.style.userSelect = "";
+    window.removeEventListener("pointermove", this.onResizeMove);
+    window.removeEventListener("pointerup", this.onResizeUp);
+    window.removeEventListener("pointercancel", this.onResizeUp);
+    if (width) this.keepPanelWidth(panel, width);
+  },
+
+  resizeKey(e) {
+    if ((e.key !== "ArrowLeft" && e.key !== "ArrowRight") || !e.target.matches("[data-flow-resize]")) return;
+    e.preventDefault();
+    const panel = this.resizedPanel(e.target);
+    const step = (e.key === "ArrowRight" ? PANEL_KEY_STEP : -PANEL_KEY_STEP) * panel.grows;
+    const width = this.panelWidthFor(panel, panel.el.offsetWidth + step);
+    this.setPanelWidth(panel.name, width);
+    this.keepPanelWidth(panel, width);
+  },
+
+  resizeReset(e) {
+    const handle = e.target.closest("[data-flow-resize]");
+    if (!handle) return;
+    const { name } = this.resizedPanel(handle);
+    delete this.panelWidths[name];
+    writePanelWidths(this.panelWidths);
+    this.widthsEl.style.removeProperty(`--flow-${name}-width`);
+    window.dispatchEvent(new Event("resize"));
   },
 
   // A patch redraws the result without the size the user dragged it to:

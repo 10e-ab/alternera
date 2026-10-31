@@ -371,6 +371,7 @@
         data-event="test_touched"
         data-dirty={to_string(@editing_dirty)}
         class={FlowMode.editing?(assigns) && "alternera-test-flow-edit"}
+        data-flow-widths
         data-column={FlowMode.editing?(assigns) && FlowMode.column(@flow_selected)}
       >
         <FlowMode.canvas

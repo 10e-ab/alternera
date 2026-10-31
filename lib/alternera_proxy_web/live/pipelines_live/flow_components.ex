@@ -587,6 +587,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             target={@target}
             current_user={@current_user}
           />
+          <.resize_handle />
           <FlowHistoryPanel.text_diff
             :if={history_text?(@state) and not @parallel?}
             id={@id}
@@ -636,6 +637,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               <% end %>
             </div>
           </div>
+          <.resize_handle edge="details" />
           <%!-- History with something picked: the revision's panel and the
              pick's details share the column, one tab each
              (`FlowHistory.show_panel/2`). Without tabs the wrapper is
@@ -765,6 +767,29 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   # The pipeline's own settings as a card above the flow: a click opens
   # them in the details (`FlowPipelinePanel`).
+  @doc """
+  The drag handle on a side panel's inner edge, `FlowCanvas`'s; CSS shows it
+  only beside a panel. `edge` is the panel it sizes: "list" the one before
+  it, "details" the one after it, "form" the test editor's form after the
+  canvas.
+  """
+  attr :edge, :string, default: "list"
+
+  def resize_handle(assigns) do
+    ~H"""
+    <div
+      class="alternera-flow-resize"
+      data-flow-resize={@edge}
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize the side panel"
+      title="Drag to resize, double-click for the default width"
+      tabindex="0"
+    >
+    </div>
+    """
+  end
+
   attr :pipeline, :map, required: true, doc: "the pipeline as drawn (`drawn_from`)"
 
   attr :linked, :string,

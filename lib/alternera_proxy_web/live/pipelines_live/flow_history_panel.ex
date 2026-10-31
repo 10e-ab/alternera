@@ -85,7 +85,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel do
 
     ~H"""
     <%!-- Narrower than a step's details: the versions take the left. --%>
-    <aside id={"#{@id}-history"} class="alternera-flow-details sm:w-80" aria-label="Pipeline history">
+    <aside
+      id={"#{@id}-history"}
+      class="alternera-flow-details sm:w-[var(--flow-details-width,20rem)]"
+      aria-label="Pipeline history"
+    >
       <div class="flex items-start gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-700">
         <div class="min-w-0 flex-1">
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">

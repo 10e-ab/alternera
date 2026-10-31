@@ -483,10 +483,39 @@
     @apply min-w-0 flex-1;
   }
   .alternera-flow-details {
-    @apply flex max-h-[70vh] flex-none flex-col border-t border-gray-200 bg-white sm:w-[30rem] sm:border-l sm:border-t-0 dark:border-gray-700 dark:bg-gray-800;
+    @apply flex max-h-[70vh] flex-none flex-col border-t border-gray-200 bg-white sm:w-[var(--flow-details-width,30rem)] sm:border-l sm:border-t-0 dark:border-gray-700 dark:bg-gray-800;
   }
   .alternera-flow:fullscreen .alternera-flow-details {
     @apply max-h-none;
+  }
+  /* The handle on a side panel's inner edge (the `FlowCanvas` hook sets the
+   * width, `--flow-*-width` on the flow's root). Drawn only beside a panel,
+   * and not in Parallel or Text, whose column has a width of its own. */
+  .alternera-flow-resize {
+    @apply relative z-10 -mx-1 hidden w-2 flex-none cursor-col-resize touch-none focus:outline-none;
+  }
+  .alternera-flow-resize::after {
+    @apply absolute inset-y-0 left-1/2 w-0.5 -translate-x-1/2 bg-transparent transition-colors;
+    content: "";
+  }
+  .alternera-flow-resize:hover::after,
+  .alternera-flow-resize:focus-visible::after,
+  .alternera-flow-resize[data-dragging]::after {
+    @apply bg-blue-500;
+  }
+  .alternera-flow-history-list + .alternera-flow-resize,
+  .alternera-flow-tests-list + .alternera-flow-resize,
+  .alternera-flow-resize:has(+ .alternera-flow-details),
+  .alternera-flow-resize:has(+ .contents > .alternera-flow-details),
+  .alternera-flow-resize:has(+ .alternera-flow-details-tabbed),
+  .alternera-test-flow-edit:not([data-column="none"]) .alternera-flow-resize[data-flow-resize="form"] {
+    @apply sm:block;
+  }
+  .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) .alternera-flow-resize {
+    @apply hidden;
+  }
+  .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) .alternera-flow-body {
+    --flow-details-width: 30rem;
   }
   /* The test editor's canvas after Edit (`TestsLive.Editor.FlowMode`): the
    * form stands where the panel was, showing the column that holds the node
@@ -499,7 +528,7 @@
     @apply mt-0 min-w-0 flex-1;
   }
   .alternera-test-flow-edit > fieldset {
-    @apply max-h-[70vh] flex-none overflow-y-auto sm:w-[30rem];
+    @apply max-h-[70vh] flex-none overflow-y-auto sm:w-[var(--flow-details-width,30rem)];
   }
   /* A node with nothing to edit keeps its panel inside the canvas. */
   .alternera-test-flow-edit[data-column="none"] > fieldset {
@@ -610,7 +639,7 @@
    * panel and the step's, a tab each; the panel inside drops its own
    * frame. */
   .alternera-flow-details-tabbed {
-    @apply flex max-h-[70vh] flex-none flex-col border-t border-gray-200 bg-white sm:w-[30rem] sm:border-l sm:border-t-0 dark:border-gray-700 dark:bg-gray-800;
+    @apply flex max-h-[70vh] flex-none flex-col border-t border-gray-200 bg-white sm:w-[var(--flow-details-width,30rem)] sm:border-l sm:border-t-0 dark:border-gray-700 dark:bg-gray-800;
   }
   .alternera-flow:fullscreen .alternera-flow-details-tabbed {
     @apply max-h-none;
@@ -650,13 +679,13 @@
   }
   /* Tests (`FlowTestsPanel`): the tests left of the diagram. */
   .alternera-flow-tests-list {
-    @apply flex max-h-[70vh] flex-none flex-col border-b border-gray-200 bg-white sm:w-[26rem] sm:border-b-0 sm:border-r dark:border-gray-700 dark:bg-gray-800;
+    @apply flex max-h-[70vh] flex-none flex-col border-b border-gray-200 bg-white sm:w-[var(--flow-tests-width,26rem)] sm:border-b-0 sm:border-r dark:border-gray-700 dark:bg-gray-800;
   }
   .alternera-flow:fullscreen .alternera-flow-tests-list {
     @apply max-h-none;
   }
   .alternera-flow-history-list {
-    @apply flex max-h-[70vh] flex-none flex-col border-b border-gray-200 bg-white sm:w-56 sm:border-b-0 sm:border-r dark:border-gray-700 dark:bg-gray-800;
+    @apply flex max-h-[70vh] flex-none flex-col border-b border-gray-200 bg-white sm:w-[var(--flow-history-width,14rem)] sm:border-b-0 sm:border-r dark:border-gray-700 dark:bg-gray-800;
   }
   .alternera-flow:fullscreen .alternera-flow-history-list {
     @apply max-h-none;

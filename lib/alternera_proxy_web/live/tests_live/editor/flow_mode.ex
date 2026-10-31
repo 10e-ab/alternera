@@ -57,6 +57,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
   alias AlterneraProxyWeb.Components.AssertionDiff
   alias AlterneraProxyWeb.DiffHelper
   alias AlterneraProxyWeb.Live.Shared.TestExecutionView
+  alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
@@ -419,6 +420,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
           </div>
         </div>
 
+        <FlowComponents.resize_handle edge="details" />
         <.details
           :if={@selected && not @editing}
           id={@id <> "-panel"}
@@ -430,6 +432,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
           close={true}
           myself={@myself}
         />
+        <FlowComponents.resize_handle :if={@editing} edge="form" />
       </div>
     </div>
     """
