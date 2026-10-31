@@ -300,7 +300,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
             phx-value-key={@node.key}
             phx-target={@ctx.myself}
             data-confirm={
-              @node.kind != :step && "Remove this #{node_name(@node)} and everything in it?"
+              (@node.kind != :step or EditorTree.inline_loop?(@node)) &&
+                "Remove this #{node_name(@node)} and everything in it?"
             }
             aria-label={"Remove #{@effective_id}"}
             class="p-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
@@ -379,6 +380,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
               section={@section}
               ctx={@ctx}
               effective_id={@effective_id}
+              dom_prefix={@dom_prefix}
+            />
+            <StepBodies.inline_steps
+              :if={EditorTree.inline_loop?(@node)}
+              node={@node}
+              dom={@dom}
+              path={@path}
+              section={@section}
+              ctx={@ctx}
               dom_prefix={@dom_prefix}
             />
           <% :choice -> %>

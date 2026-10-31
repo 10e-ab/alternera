@@ -51,6 +51,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   (`on_item_error`) and **At most** (`max_items`), both left out of the
   settings at their defaults. Its To rows have a second output, `errors`.
 
+  Above the pipeline a For each has a segmented control
+  (`<prefix>-mode`, `set_mode`): **Pipeline** or **Inline steps**. Inline
+  steps sets `"inline" => true` and removes `pipeline_id`; the document
+  then gives the step its `"steps"` (`Editing.Document`), which the
+  pipeline editor and the flow draw and edit, and Pipeline removes
+  `"inline"` again, leaving those steps parked until a save. Inline, there
+  is no callee to take the inputs from, so **Inputs** are free rows
+  (`<prefix>-row-<n>`, from 0): a name (`-name`) and its source, a
+  `LocationPicker` with a Text or a template kind beside the places
+  (`input_row`, `add_input_row`, `remove_input_row`), `item` and `index`
+  being the loop's own. **Make it a pipeline** (`<prefix>-make-pipeline`,
+  `LoopPipeline`) asks the pipeline editor to turn the steps into a
+  private pipeline.
+
   Every change keeps the settings it does not touch.
 
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
@@ -108,6 +122,61 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
     )
 
     {:noreply, socket}
+  end
+
+  # Pipeline or Inline steps: neither drops the step's list, which lives
+  # on the node.
+  def handle_event("set_mode", %{"mode" => mode}, socket) when mode in ["pipeline", "inline"] do
+    settings = settings(socket.assigns.settings)
+
+    settings =
+      if mode == "inline",
+        do: settings |> Map.put("inline", true) |> Map.drop(["pipeline_id", "pipeline_name"]),
+        else: Map.delete(settings, "inline")
+
+    put_settings(socket, settings)
+  end
+
+  def handle_event("make_pipeline", _params, socket) do
+    Editor.request_loop_pipeline(socket.assigns)
+    {:noreply, socket}
+  end
+
+  def handle_event("add_input_row", _params, socket) do
+    settings = settings(socket.assigns.settings)
+    row = %{"name" => "", "from" => %{"in" => "vars", "name" => ""}}
+    put_settings(socket, Map.put(settings, "inputs", inputs(settings) ++ [row]))
+  end
+
+  def handle_event("remove_input_row", %{"row" => row}, socket) do
+    settings = settings(socket.assigns.settings)
+
+    case Integer.parse(to_string(row)) do
+      {at, ""} when at >= 0 ->
+        put_settings(socket, put_inputs(settings, List.delete_at(inputs(settings), at)))
+
+      _other ->
+        Logger.warning("CallEditor ignored remove_input_row #{inspect(row)}")
+        {:noreply, socket}
+    end
+  end
+
+  # A free input row's name or source.
+  def handle_event("input_row", params, socket) do
+    %{prefix: prefix, settings: raw} = socket.assigns
+    settings = settings(raw)
+    rows = inputs(settings)
+
+    with [field] <- Map.get(params, "_target"),
+         {at, "-" <> part} <- Integer.parse(String.replace_prefix(field, "#{prefix}-row-", "")),
+         %{} = row <- Enum.at(rows, at),
+         {:ok, row} <- change_row(row, part, params, field, "#{prefix}-row-#{at}", side(settings)) do
+      put_settings(socket, Map.put(settings, "inputs", List.replace_at(rows, at, row)))
+    else
+      _other ->
+        Logger.warning("CallEditor ignored an input row change: #{inspect(Map.keys(params))}")
+        {:noreply, socket}
+    end
   end
 
   def handle_event("change", params, socket) do
@@ -219,6 +288,34 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
     {:noreply, socket}
   end
 
+  defp change_row(row, "name", params, field, _prefix, _side),
+    do: {:ok, Map.put(row, "name", String.trim(to_string(Map.get(params, field))))}
+
+  defp change_row(row, "loc-" <> _part, params, _field, prefix, side) do
+    with {:ok, changed} <-
+           LocationPicker.changed(params, prefix, %{"source" => row_source(row)}, side) do
+      default = %{"in" => LocationPicker.default_body("source", side)}
+      {:ok, put_row_source(row, Map.get(changed, "source", default))}
+    end
+  end
+
+  defp change_row(_row, _part, _params, _field, _prefix, _side), do: :error
+
+  # A row's source as the picker holds it: a template as a kind of its
+  # own, `value`, beside the places.
+  defp row_source(%{"value" => value}), do: %{"in" => "value", "name" => value}
+  defp row_source(%{"from" => from}), do: from
+  defp row_source(_row), do: %{"in" => "value", "name" => ""}
+
+  defp put_row_source(row, %{"in" => "value"} = source) do
+    row
+    |> Map.take(["name", "omit_empty"])
+    |> Map.put("value", Map.get(source, "name", ""))
+  end
+
+  defp put_row_source(row, source),
+    do: row |> Map.take(["name", "omit_empty"]) |> Map.put("from", source)
+
   # An input's field: only one the editor shows (the callee reads it, or
   # it is stored).
   defp input_change(socket, settings, field, value) when is_binary(value) do
@@ -273,8 +370,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
           inputs ++ [%{"name" => name, "value" => value}]
       end
 
-    if inputs == [], do: Map.delete(settings, "inputs"), else: Map.put(settings, "inputs", inputs)
+    put_inputs(settings, inputs)
   end
+
+  defp put_inputs(settings, []), do: Map.delete(settings, "inputs")
+  defp put_inputs(settings, inputs), do: Map.put(settings, "inputs", inputs)
 
   defp put_omit(settings, name, omit?) do
     inputs =
@@ -305,6 +405,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
 
   defp inputs(%{"inputs" => inputs}) when is_list(inputs), do: Enum.filter(inputs, &is_map/1)
   defp inputs(_settings), do: []
+
+  defp inline?(settings), do: Map.get(settings, "inline") == true
 
   # The pipelines the select offers: private ones first, under headings
   # only when both kinds are there.
@@ -499,6 +601,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
         side: side(settings),
         outputs: outputs(assigns),
         for_each?: assigns.plugin == "for_each",
+        inline?: assigns.plugin == "for_each" and inline?(settings),
+        input_rows: inputs(settings),
+        source_kinds: [
+          {"value", "Text or a template"} | LocationPicker.kinds("source", side(settings))
+        ],
+        reserved: ForEach.reserved_inputs(),
         picker_settings: %{"source" => each(settings)},
         on_item_error: Map.get(settings, "on_item_error", "stop"),
         max_items: Map.get(settings, "max_items"),
@@ -519,12 +627,49 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
         <p :if={!@for_each?} class="text-xs text-gray-500 dark:text-gray-300">
           Runs the chosen pipeline's steps on this exchange, on the side this step stands on. A called pipeline may hold a Continue or Upstream step; the call skips it. Its host pattern, conditions and priority do not apply to the call; its failures are this step's.
         </p>
-        <p :if={@for_each?} class="text-xs text-gray-500 dark:text-gray-300">
+        <div
+          :if={@for_each?}
+          id={"#{@prefix}-mode"}
+          class="alternera-segmented"
+          role="radiogroup"
+          aria-label="What the loop runs"
+        >
+          <button
+            type="button"
+            id={"#{@prefix}-mode-pipeline"}
+            role="radio"
+            aria-checked={to_string(not @inline?)}
+            phx-click="set_mode"
+            phx-value-mode="pipeline"
+            phx-target={@myself}
+            class="alternera-segment px-3"
+          >
+            Pipeline
+          </button>
+          <button
+            type="button"
+            id={"#{@prefix}-mode-inline"}
+            role="radio"
+            aria-checked={to_string(@inline?)}
+            phx-click="set_mode"
+            phx-value-mode="inline"
+            phx-target={@myself}
+            class="alternera-segment px-3"
+          >
+            Inline steps
+          </button>
+        </div>
+        <p :if={@inline?} class="text-xs text-gray-500 dark:text-gray-300">
+          Runs the steps below once for every element of an array, one after the other, and collects what each run returns. They read the element as
+          <code class="font-mono">{item_example()}</code>
+          and its position, from 0, as <code class="font-mono">{index_example()}</code>, and nothing else from around the loop but the Inputs. What a run changes on the message is dropped; only its result comes back.
+        </p>
+        <p :if={@for_each? and not @inline?} class="text-xs text-gray-500 dark:text-gray-300">
           Runs the chosen pipeline once for every element of an array, one after the other, and collects what each run returns. Each run reads the element as
           <code class="font-mono">{item_example()}</code>
           and its position, from 0, as <code class="font-mono">{index_example()}</code>. What a run changes on the message is dropped; only its result comes back.
         </p>
-        <div>
+        <div :if={not @inline?}>
           <div class="flex items-center justify-between gap-2">
             <label
               for={"#{@prefix}-pipeline"}
@@ -610,7 +755,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
           </select>
         </div>
         <p
-          :if={@pipelines == [] and is_nil(@selected)}
+          :if={@pipelines == [] and is_nil(@selected) and not @inline?}
           id={"#{@prefix}-no-pipelines"}
           class="text-xs text-gray-500 dark:text-gray-300"
         >
@@ -682,6 +827,90 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
               class="alternera-input-sm w-24"
             />
           </div>
+        </div>
+        <div :if={@inline?} id={"#{@prefix}-inputs"} class="space-y-1.5">
+          <div class="flex items-center justify-between">
+            <span class="block text-xs font-medium text-gray-700 dark:text-gray-300">Inputs</span>
+            <button
+              type="button"
+              id={"#{@prefix}-input-add"}
+              phx-click="add_input_row"
+              phx-target={@myself}
+              class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1"
+            >
+              <.icon name="hero-plus" class="w-3 h-3" /> Add input
+            </button>
+          </div>
+          <div
+            :for={{row, at} <- Enum.with_index(@input_rows)}
+            id={"#{@prefix}-row-#{at}"}
+            class="rounded border border-gray-200 dark:border-gray-700 p-2 space-y-1.5"
+          >
+            <div class="flex items-center gap-2">
+              <input
+                type="text"
+                id={"#{@prefix}-row-#{at}-name"}
+                name={"#{@prefix}-row-#{at}-name"}
+                value={row["name"]}
+                placeholder="Name"
+                aria-label={"Input #{at + 1}: name"}
+                autocomplete="off"
+                spellcheck="false"
+                phx-change="input_row"
+                phx-debounce="300"
+                phx-target={@myself}
+                class={[@input_class, "flex-1 min-w-0 font-mono"]}
+              />
+              <button
+                type="button"
+                id={"#{@prefix}-row-#{at}-remove"}
+                phx-click="remove_input_row"
+                phx-value-row={at}
+                phx-target={@myself}
+                aria-label={"Remove input #{at + 1}"}
+                class="ml-auto p-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+              >
+                <.icon name="hero-trash" class="h-3 w-3" />
+              </button>
+            </div>
+            <LocationPicker.grid id={"#{@prefix}-row-#{at}-locations"}>
+              <LocationPicker.picker
+                prefix={"#{@prefix}-row-#{at}"}
+                role="source"
+                label="From"
+                event="input_row"
+                kinds={@source_kinds}
+                side={@side}
+                settings={%{"source" => row_source(row)}}
+                hints={@location_hints}
+                target={@myself}
+                input_class={@input_class}
+                steps_before={@steps_before}
+              />
+            </LocationPicker.grid>
+            <p
+              :if={row["name"] in @reserved}
+              id={"#{@prefix}-row-#{at}-reserved"}
+              class="text-xs text-amber-700 dark:text-amber-300"
+            >
+              The loop sets {row["name"]} itself: choose another name.
+            </p>
+          </div>
+          <p class="text-xs text-gray-500 dark:text-gray-300">
+            The steps read each one as <code class="font-mono">{input_example()}</code>. To pass a variable, add a row that reads it.
+          </p>
+        </div>
+        <div :if={@inline? and not @read_only}>
+          <button
+            type="button"
+            id={"#{@prefix}-make-pipeline"}
+            phx-click="make_pipeline"
+            phx-target={@myself}
+            title="Save these steps as a private pipeline of the tenant and call it from here"
+            class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1"
+          >
+            <.icon name="hero-arrow-up-on-square" class="w-3.5 h-3.5" /> Make it a pipeline
+          </button>
         </div>
         <div :if={@selected} id={"#{@prefix}-inputs"} class="space-y-1.5">
           <span class="block text-xs font-medium text-gray-700 dark:text-gray-300">Inputs</span>

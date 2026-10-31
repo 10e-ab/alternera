@@ -55,7 +55,9 @@ defmodule AlterneraProxy.Editing.Diff do
     |> conditions("match", current["conditions"] || [], wanted["conditions"] || [])
     |> removals(wanted)
     |> parts(wanted)
+    |> loops(wanted)
     |> lists(wanted)
+    |> unloops(wanted)
     |> fields(wanted)
     |> renames(wanted)
     |> then(&%{&1 | ops: Enum.reverse(&1.ops), refused: Enum.reverse(&1.refused)})
@@ -201,6 +203,45 @@ defmodule AlterneraProxy.Editing.Diff do
         nil -> acc
         current -> container_parts(acc, current, node)
       end
+    end)
+  end
+
+  # A For each that holds steps now: its list is there before `lists/2`
+  # fills it.
+  defp loops(acc, wanted) do
+    wanted
+    |> all_nodes()
+    |> Enum.filter(&Node.inline_loop?/1)
+    |> Enum.reduce(acc, fn node, acc ->
+      case Document.find(acc.doc, node["id"]) do
+        %{"steps" => steps} when is_list(steps) ->
+          acc
+
+        %{} ->
+          step(acc, %{
+            "type" => "set_settings",
+            "id" => node["id"],
+            "settings" => node["settings"] || %{}
+          })
+
+        nil ->
+          acc
+      end
+    end)
+  end
+
+  # A For each that holds no steps any more, and the list it held gone
+  # with them: what they were moved to, or removed, is done by now.
+  defp unloops(acc, wanted) do
+    wanted
+    |> all_nodes()
+    |> Enum.reject(&Node.inline_loop?/1)
+    |> Enum.reduce(acc, fn node, acc ->
+      current = Document.find(acc.doc, node["id"])
+
+      if current && Node.inline_loop?(current),
+        do: step(acc, %{"type" => "drop_steps", "id" => node["id"]}),
+        else: acc
     end)
   end
 
@@ -495,7 +536,7 @@ defmodule AlterneraProxy.Editing.Diff do
   end
 
   defp drop_known(node, known) do
-    if Node.container?(node) do
+    if Node.container?(node) or Node.inline_loop?(node) do
       unknown = fn
         list when is_list(list) -> Enum.reject(list, &MapSet.member?(known, Node.id(&1)))
         other -> other

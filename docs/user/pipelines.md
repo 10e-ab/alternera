@@ -2484,8 +2484,10 @@ and what they pass.
 
 ## The For each plugin
 
-**For each** runs another pipeline once for every element of a JSON array,
-one after the other, and collects what each run returns.
+**For each** runs a pipeline once for every element of a JSON array, one
+after the other, and collects what each run returns. The pipeline is another
+one you pick, or steps of its own: choose **Pipeline** or **Inline steps** at
+the top of the step.
 
 **Each** picks the array: a variable, a step's output, a JSON path in a
 body, or text that holds a JSON array. Anything else fails the step with
@@ -2503,6 +2505,21 @@ changes on the message is dropped. Only its result comes back, so end the
 called pipeline with a [Return](#inputs-and-the-result) step or a step that
 produces something. A run cannot answer the request: a called pipeline that
 does fails the step with `invalid_result`.
+
+With **Inline steps** the loop holds its steps under **Each element**, as a
+Cache holds its own. They are an anonymous pipeline, saved, versioned and
+exported with the one around them, and they behave as a called pipeline does.
+Nothing outside reaches them but inputs: they read `${input.item}`,
+`${input.index}` and the rows you add to **Inputs**, and their own variables
+and step outputs. To use a variable, add an input row whose source is that
+variable and read `${input.<name>}`. Saving refuses a step inside that reads
+a variable, a step output or a path value from outside, an input the loop
+does not pass, and a Continue or Upstream. Nothing outside reads what the
+steps inside leave either, only the loop's outputs.
+
+**Make it a pipeline** turns the steps into a private pipeline of their own,
+saved at once, and points the loop at it. Discarding your draft afterwards
+leaves that pipeline behind, unused.
 
 The results, in order, are the step's **Results** output. **If an element
 fails** chooses what happens next: stop and fail the step with that error,

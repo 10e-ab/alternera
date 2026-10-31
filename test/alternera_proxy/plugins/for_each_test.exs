@@ -196,6 +196,75 @@ defmodule AlterneraProxy.Plugins.ForEachTest do
     end
   end
 
+  describe "an inline loop" do
+    defp inline(steps, settings \\ %{}) do
+      settings
+      |> Map.merge(%{"inline" => true})
+      |> for_each()
+      |> update_in(["settings"], &Map.delete(&1, "pipeline_id"))
+      |> Map.put("steps", steps)
+    end
+
+    test "runs its own steps once per element, in order", %{tenant: t} do
+      result = run(t, ~s(["a","b"]), inline([returns("${input.index}:${input.item}")]))
+
+      assert result.status == :cont
+      assert result.message.headers["X-Out"] =~ "0:a"
+      assert result.message.headers["X-Out"] =~ "1:b"
+
+      entry = loop_entry(result)
+      assert entry.summary.items == 2
+      assert Enum.map(entry.calls, & &1.summary.item) == [0, 1]
+    end
+
+    test "drops what an iteration does to the message", %{tenant: t} do
+      step = inline([set_header("hdr", "X-Leak", "1"), returns("x")])
+
+      result = run(t, ~s(["a"]), step)
+
+      assert result.status == :cont
+      refute Map.has_key?(result.message.headers, "X-Leak")
+    end
+
+    test "gets a variable the loop passes as an input", %{tenant: t} do
+      inputs = [%{"name" => "whole", "from" => %{"in" => "vars", "name" => "list"}}]
+      step = inline([returns("seen ${input.whole}")], %{"inputs" => inputs})
+
+      result = run(t, ~s(["a"]), step)
+
+      assert result.status == :cont
+      assert result.message.headers["X-Out"] =~ "seen"
+      assert result.message.headers["X-Out"] =~ "a"
+    end
+
+    test "starts each element with no variables", %{tenant: t} do
+      keep = %{
+        "id" => "keep",
+        "plugin" => "script",
+        "settings" => %{
+          "language" => "lua",
+          "source" => "return vars.seen or 'fresh'",
+          "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "seen"}}]
+        }
+      }
+
+      result = run(t, ~s(["a","b"]), inline([keep, returns("${var.seen}")]))
+
+      assert result.status == :cont
+      assert length(String.split(result.message.headers["X-Out"], "fresh")) == 3
+    end
+
+    test "fails the step as a called pipeline's failure does", %{tenant: t} do
+      fail = %{"id" => "no", "plugin" => "fail", "settings" => %{"message" => "nope"}}
+
+      log = capture_log(fn -> send(self(), {:result, run(t, ~s(["a"]), inline([fail]))}) end)
+
+      assert_received {:result, result}
+      assert result.status != :cont
+      assert is_binary(log)
+    end
+  end
+
   describe "a failed iteration" do
     setup %{tenant: t} do
       choice = %{

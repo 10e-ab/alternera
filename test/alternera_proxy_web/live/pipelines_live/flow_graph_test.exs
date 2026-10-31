@@ -22,6 +22,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraphTest do
     assert [%{id: "answer"}] = flow.on_error.nodes
   end
 
+  test "a For each that holds its own steps has a lane, list path/each; one that calls has none" do
+    loop = %{
+      "id" => "loop",
+      "plugin" => "for_each",
+      "settings" => %{"inline" => true},
+      "steps" => [step("return", %{"id" => "inside"})]
+    }
+
+    [node] = FlowGraph.build(%{"before" => [loop]}).sections |> hd() |> Map.fetch!(:nodes)
+
+    assert node.kind == :step
+    assert [%{list: "before/0/each", nodes: [%{id: "inside"}]}] = node.lanes
+
+    called = step("for_each", %{"id" => "called", "settings" => %{"pipeline_id" => "p"}})
+    [node] = FlowGraph.build(%{"before" => [called]}).sections |> hd() |> Map.fetch!(:nodes)
+    assert node.lanes == []
+  end
+
   test "a choice has a lane per branch, then Otherwise" do
     choice = %{
       "type" => "choice",

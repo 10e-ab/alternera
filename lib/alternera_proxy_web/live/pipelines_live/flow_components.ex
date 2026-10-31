@@ -1764,7 +1764,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     """
   end
 
-  defp flow_node(%{node: %{kind: :step}} = assigns) do
+  # A step with lanes, a For each that holds its own steps, is drawn as a
+  # container is, below.
+  defp flow_node(%{node: %{kind: :step, lanes: []}} = assigns) do
     ~H"""
     <button
       type="button"

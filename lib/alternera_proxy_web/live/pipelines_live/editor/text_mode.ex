@@ -82,7 +82,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
     {"on_error", "What a failure of the step does: fail the pipeline, or continue.",
      ~w(fail continue)},
     {"timeout_ms", "How long the step may run, in milliseconds.", nil},
-    {"configuration", "The step's settings, as its plugin takes them.", nil}
+    {"configuration", "The step's settings, as its plugin takes them.", nil},
+    {"steps", "A For each's own steps, with inline: true in its configuration.", nil}
   ]
   @containers %{
     "choice" => [

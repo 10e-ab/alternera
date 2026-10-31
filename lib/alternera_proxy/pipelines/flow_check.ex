@@ -88,6 +88,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   alias AlterneraProxy.Pipelines.VarRefs
   alias AlterneraProxy.Plugin.StepOutputs
   alias AlterneraProxy.Plugins
+  alias AlterneraProxy.Plugins.ForEach
   alias AlterneraProxy.Plugins.Script.Reads
 
   @match_types ~w(path method header headers query protocol port client_ip proxy_user url boolean)
@@ -434,8 +435,52 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     {errors, _seen} = Enum.flat_map_reduce(flow, MapSet.new(), &ref_errors(&1, &2, flow_ids))
     {on_error_errors, _seen} = Enum.flat_map_reduce(on_error, flow_ids, &ref_errors(&1, &2, nil))
 
-    errors ++ on_error_errors
+    errors ++ on_error_errors ++ inline_step_ref_errors(lists) ++ inline_input_errors(lists)
   end
+
+  # The steps inside an inline For each read each other's outputs, as a
+  # pipeline's do, and no others: what they need comes in as an input.
+  defp inline_step_ref_errors(lists) do
+    for {list, _loop, steps} <- inline_bodies(sections_of(lists)),
+        error <- body_ref_errors(to_string(list), steps) do
+      error
+    end
+  end
+
+  defp body_ref_errors(section, steps) do
+    walked = walk_order(section, steps)
+
+    ids =
+      for {kind, id, _refs, _section, _label} <- walked,
+          kind in [:step, :cache],
+          id,
+          into: MapSet.new(),
+          do: id
+
+    {errors, _seen} = Enum.flat_map_reduce(walked, MapSet.new(), &ref_errors(&1, &2, ids))
+    errors
+  end
+
+  # Inside a loop an input is one it passes, or `item` and `index`.
+  defp inline_input_errors(lists) do
+    for {list, loop, steps} <- inline_bodies(sections_of(lists)),
+        passed = ForEach.reserved_inputs() ++ input_names(loop),
+        {id, names} <- CallInputs.node_refs(steps, list),
+        name <- names,
+        name not in passed do
+      section = list |> to_string() |> String.to_existing_atom()
+
+      {section,
+       "#{section_label(section)} step #{id}: reads input #{name}, which For each " <>
+         "#{Node.id(loop)} does not pass: add it to the loop's inputs"}
+    end
+  end
+
+  defp input_names(loop) do
+    for %{"name" => name} <- List.wrap(get_in(loop, ["settings", "inputs"])), do: name
+  end
+
+  defp sections_of(lists), do: Map.new(Flow.keys(), &{&1, Flow.get(lists, &1)})
 
   defp ref_errors({kind, id, refs, section, label}, seen, flow_ids) do
     errors =
@@ -1096,17 +1141,33 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
         names -> "its template names #{Enum.map_join(names, ", ", &"{#{&1}}")}"
       end
 
-    for {list, nodes} <- lists,
-        is_list(nodes),
-        step <- Node.steps_in(nodes),
-        name <- PathParams.references(Map.get(step, "settings")),
-        name not in declared do
-      section = list |> to_string() |> String.to_existing_atom()
+    outer =
+      for {list, nodes} <- strip_inline(lists),
+          is_list(nodes),
+          step <- Node.steps_in(nodes),
+          name <- PathParams.references(Map.get(step, "settings")),
+          name not in declared do
+        section = list |> to_string() |> String.to_existing_atom()
 
-      {section,
-       "#{section_label(section)} step #{Map.get(step, "id")}: path.#{name} is not a " <>
-         "parameter of the pipeline's path template (#{has})"}
-    end
+        {section,
+         "#{section_label(section)} step #{Map.get(step, "id")}: path.#{name} is not a " <>
+           "parameter of the pipeline's path template (#{has})"}
+      end
+
+    # A loop's steps run as a called pipeline's: no path values reach them.
+    inline =
+      for {list, loop, steps} <- inline_bodies(lists),
+          step <- Node.steps_in(steps),
+          name <- PathParams.references(Map.get(step, "settings")) do
+        section = list |> to_string() |> String.to_existing_atom()
+
+        {section,
+         "#{section_label(section)} step #{Map.get(step, "id")}: reads path.#{name}, which " <>
+           "does not reach the steps inside For each #{Node.id(loop)}: pass it to the loop " <>
+           "as an input"}
+      end
+
+    outer ++ inline
   end
 
   @doc """
@@ -1119,18 +1180,56 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   """
   @spec var_ref_errors(map()) :: errors()
   def var_ref_errors(lists) do
-    written = lists |> Map.values() |> VarRefs.writes()
+    outer = strip_inline(lists)
+    written = outer |> Map.values() |> VarRefs.writes()
 
-    for {list, nodes} <- lists,
-        is_list(nodes),
-        {id, read} <- Node.walk(nodes, list, &node_var_reads/2),
+    outer_errors =
+      for {list, nodes} <- outer,
+          is_list(nodes),
+          {id, read} <- Node.walk(nodes, list, &node_var_reads/2),
+          name <- read,
+          name not in written do
+        section = list |> to_string() |> String.to_existing_atom()
+
+        {section,
+         "#{section_label(section)} step #{id}: reads variable #{name}, which no step of this " <>
+           "pipeline writes: use context or a parameter to share a value between pipelines"}
+      end
+
+    outer_errors ++ inline_var_errors(lists)
+  end
+
+  # An inline For each's steps are a pipeline of their own: they read what
+  # they write, and what the loop's inputs pass in.
+  defp inline_var_errors(lists) do
+    for {list, loop, steps} <- inline_bodies(lists),
+        written = VarRefs.writes([Node.without_inline(steps)]),
+        {id, read} <- Node.walk(Node.without_inline(steps), list, &node_var_reads/2),
         name <- read,
         name not in written do
       section = list |> to_string() |> String.to_existing_atom()
 
       {section,
-       "#{section_label(section)} step #{id}: reads variable #{name}, which no step of this " <>
-         "pipeline writes: use context or a parameter to share a value between pipelines"}
+       "#{section_label(section)} step #{id}: reads variable #{name}, which no step inside " <>
+         "For each #{Node.id(loop)} writes: pass it to the loop as an input and read " <>
+         "input.<name>"}
+    end
+  end
+
+  # Every section with what its inline loops hold taken out.
+  defp strip_inline(lists) do
+    Map.new(lists, fn
+      {list, nodes} when is_list(nodes) -> {list, Node.without_inline(nodes)}
+      other -> other
+    end)
+  end
+
+  # Every inline loop of `lists` with its section and its steps.
+  defp inline_bodies(lists) do
+    for {list, nodes} <- lists,
+        is_list(nodes),
+        loop <- Node.inline_loops(nodes) do
+      {list, loop, Map.get(loop, "steps", Map.get(loop, :steps))}
     end
   end
 
@@ -1147,7 +1246,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     own =
       case Node.type(node) do
         :step ->
-          node
+          Map.drop(node, ["steps", :steps])
 
         :choice ->
           node |> without_nodes_at(["branches", :branches]) |> Map.drop(["otherwise", :otherwise])
@@ -1402,8 +1501,11 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   defp check_step(step, path, ctx) do
     case Step.normalize(step) do
       {:ok, step} ->
+        {step, inline_errors} = check_inline(step, path, ctx)
+
         errors =
-          identity_errors(step, path, ctx) ++
+          inline_errors ++
+            identity_errors(step, path, ctx) ++
             policy_errors(step, path, ctx) ++
             direction_errors(step, path, ctx) ++
             pivot_errors(step, path, ctx) ++
@@ -1426,6 +1528,37 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
          ]}
     end
   end
+
+  # A For each runs a pipeline or its own steps: `"inline"` in its settings
+  # says which, and the steps are checked where they stand, in a loop of
+  # the step's side. They run as a called pipeline's do, so a pivot stands
+  # nowhere in them (`pivot_errors/3`, by `slot`).
+  defp check_inline(%{"plugin" => "for_each"} = step, path, ctx) do
+    inline? = get_in(step, ["settings", "inline"]) == true
+
+    case Map.get(step, "steps") do
+      [_ | _] = list when inline? ->
+        inner = %{ctx | slot: :nested, side: inline_side(ctx.side)}
+        {steps, errors} = check_list(list, path, "each", inner)
+        {Map.put(step, "steps", steps), errors}
+
+      _empty when inline? ->
+        {Map.delete(step, "steps"),
+         [err(ctx, step, path, "a for each with inline steps needs at least one step")]}
+
+      nil ->
+        {step, []}
+
+      _steps ->
+        {Map.delete(step, "steps"),
+         [err(ctx, step, path, ~s(a for each holds steps only with "inline": true))]}
+    end
+  end
+
+  defp check_inline(step, _path, _ctx), do: {step, []}
+
+  defp inline_side(side) when side in [:response, :on_error], do: :response
+  defp inline_side(_side), do: :request
 
   defp policy_errors(step, path, ctx) do
     [

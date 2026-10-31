@@ -770,6 +770,36 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
     """
   end
 
+  @doc """
+  The steps of an inline For each, under its settings: the lane a cache
+  draws around its steps (`cache_body/1`), on the side they run on.
+  """
+  attr :node, :map, required: true
+  attr :dom, :string, required: true
+  attr :path, :string, required: true
+  attr :section, :string, required: true
+  attr :ctx, :map, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
+
+  def inline_steps(assigns) do
+    ~H"""
+    <div
+      id={"#{@dom}-each"}
+      class="mt-3 pl-3 border-l-2 border-indigo-300 dark:border-indigo-700 space-y-2"
+    >
+      <span class="text-xs font-semibold text-gray-700 dark:text-gray-200">Steps</span>
+      <Sections.node_list
+        nodes={Map.get(@node, :steps, [])}
+        list_key={@node.key <> "/each"}
+        list_path={"#{@path}/each"}
+        section={EditorTree.inline_side(@section)}
+        ctx={@ctx}
+        dom_prefix={@dom_prefix}
+      />
+    </div>
+    """
+  end
+
   # A response cache's rules (`"response"`): the statuses it keeps, as
   # text (`set_cache_field`), and its three yes/no rules
   # (`set_cache_rule`). Shown only on a cache around the Upstream step;

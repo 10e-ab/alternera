@@ -188,8 +188,9 @@ defmodule AlterneraProxy.Editing.DraftDiff do
     node = Map.drop(node, ["id" | @editing_keys])
 
     case Node.type(node) do
+      # An inline For each's nodes are items of their own too.
       :step ->
-        node
+        Map.delete(node, "steps")
 
       :choice ->
         node
@@ -216,7 +217,7 @@ defmodule AlterneraProxy.Editing.DraftDiff do
   defp index(doc) do
     {index, _order} =
       Enum.reduce(Flow.names(), {%{}, 0}, fn section, acc ->
-        index_list(doc[section] || [], section, nil, section, acc)
+        index_list(Document.without_parked(doc[section]), section, nil, section, acc)
       end)
 
     index

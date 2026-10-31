@@ -166,7 +166,7 @@ defmodule AlterneraProxy.Pipelines.PipelineText do
           |> Map.drop(["configuration"])
           |> Map.put("settings", resolve_names(plugin, settings, names))
 
-        {node, []}
+        read_inline(node, path, text, names)
 
       {{:ok, _module}, _settings} ->
         {node,
@@ -198,6 +198,27 @@ defmodule AlterneraProxy.Pipelines.PipelineText do
        )
      ]}
   end
+
+  # What an inline For each holds is read as any list of nodes. Steps
+  # without `inline: true` would not run: a save would drop them, so the
+  # text says so instead.
+  defp read_inline(%{"plugin" => "for_each", "steps" => steps} = node, path, text, names)
+       when is_list(steps) do
+    {steps, found} = read_nodes(steps, path, text, names)
+    node = Map.put(node, "steps", steps)
+
+    if get_in(node, ["settings", "inline"]) == true do
+      {node, found}
+    else
+      message = "#{label(node, path)}: a for each holds steps only with inline: true."
+      {node, found ++ [error(node_line(text, node, path), message)]}
+    end
+  end
+
+  defp read_inline(%{"plugin" => "for_each", "steps" => _other} = node, path, text, _names),
+    do: {node, [error(node_line(text, node, path), "#{path}: steps must be a list.")]}
+
+  defp read_inline(node, _path, _text, _names), do: {node, []}
 
   # A step's settings: the export's `configuration`, or the stored
   # `settings` the importer also reads.

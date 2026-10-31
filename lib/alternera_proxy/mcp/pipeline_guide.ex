@@ -245,6 +245,13 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     for a failed element and lists it in errors; a spent deadline or
     timeout always stops. A callee that answers fails with invalid_result.
     invalid_items and too_many_items fail before the first iteration.
+    Instead of pipeline_id, "inline": true with "steps": [<nodes>] beside
+    "settings" on the step holds the steps in the loop. They run as a
+    called pipeline's and see only ${input.item}, ${input.index}, the
+    loop's inputs and what they write: pass a variable as an input row
+    {"name": "x", "from": {"in": "vars", "name": "x"}}. No continue or
+    upstream inside; steps without "inline": true are dropped from a
+    draft.
     """,
     "call" => """
     settings: {"pipeline_id": "<id>",
