@@ -228,11 +228,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
 
   def tell_session(socket), do: socket
 
+  defp unsaved?(snapshot), do: snapshot.dirty and Map.get(snapshot, :changes, []) != []
+
   # Whether the draft has unsaved changes. The page, whose Close sits
   # outside the component and asks first while it has, hears when it
   # changes.
-  defp unsaved?(snapshot), do: snapshot.dirty and Map.get(snapshot, :changes, []) != []
-
   defp put_dirty(socket, dirty?) do
     if socket.assigns[:editing_dirty_told] != dirty?,
       do: Editor.notify_host(socket, {:pipeline_editor_dirty, dirty?})

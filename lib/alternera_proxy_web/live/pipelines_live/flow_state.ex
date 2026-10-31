@@ -581,14 +581,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
         do: {node["id"], node}
   end
 
-  # A draft of the pipeline with unsaved changes that the flow does not
-  # draw: nobody's editor of the user's is in it (someone else edits, or
-  # the user left it). The flow says so; Edit joins it and draws it. Not
-  # asked of a session that just did not answer (`open_draft/2`'s `:busy`).
   # A draft put back as it was saved is still marked dirty: it holds no
   # change (`Editing.DraftDiff`), so it has nothing to save or discard.
   defp unsaved?(snapshot), do: snapshot.dirty == true and snapshot.changes not in [nil, []]
 
+  # A draft of the pipeline with unsaved changes that the flow does not
+  # draw: nobody's editor of the user's is in it (someone else edits, or
+  # the user left it). The flow says so; Edit joins it and draws it. Not
+  # asked of a session that just did not answer (`open_draft/2`'s `:busy`).
   defp unseen_draft?(%{} = _drawn, _pipeline), do: false
   defp unseen_draft?(:busy, _pipeline), do: false
   defp unseen_draft?(nil, %{id: "new:" <> _uuid}), do: false
