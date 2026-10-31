@@ -1108,10 +1108,13 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     >
       <div class="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-gray-700 dark:text-gray-300">
         <.method_badge :if={@execution.method} method={@execution.method} />
-        <span title={"Executed at (#{FormatHelpers.get_timezone_abbreviation(@timezone)})"}>
+        <span>
           <span class="text-gray-500 dark:text-gray-400">Executed</span>
           <span class="font-mono">
-            {FormatHelpers.format_timestamp(@execution.inserted_at, @timezone)}
+            {FormatHelpers.format_timestamp(@execution.inserted_at, @timezone)} {FormatHelpers.timezone_abbreviation_at(
+              @execution.inserted_at,
+              @timezone
+            )}
           </span>
         </span>
         <span>

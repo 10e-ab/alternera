@@ -128,6 +128,18 @@ defmodule AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers do
     end
   end
 
+  @doc "The zone's abbreviation at `timestamp`, which daylight saving can make differ from today's."
+  def timezone_abbreviation_at(timestamp, timezone) do
+    case DateTime.shift_zone(timestamp, timezone) do
+      {:ok, shifted} ->
+        Calendar.strftime(shifted, "%Z")
+
+      {:error, reason} ->
+        Logger.warning("Cannot shift a time to #{inspect(timezone)}: #{inspect(reason)}")
+        get_timezone_abbreviation(timezone)
+    end
+  end
+
   @doc """
   Strips query parameters from a URL for display purposes.
   """
