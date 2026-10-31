@@ -10,6 +10,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextTest do
   import Phoenix.LiveViewTest
   import AlterneraProxy.TestHelpers
 
+  alias AlterneraProxy.MaskingFixtures
   alias AlterneraProxy.Pipelines.Pipeline
 
   setup %{conn: conn} do
@@ -157,6 +158,118 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextTest do
 
     assert_push_event(view, "pipeline_text:diagnostics", %{diagnostics: diagnostics})
     assert Enum.any?(diagnostics, &match?(%{line: ^line, message: "Step tag: " <> _}, &1))
+  end
+
+  describe "the banner over the text" do
+    defp change(view, text) do
+      view |> element("#pipeline-text") |> render_hook("pipeline_text_change", %{"text" => text})
+      # The session's own check comes after, and must not take the banner.
+      :sys.get_state(view.pid)
+      render(view)
+    end
+
+    defp banner, do: "[id$='editing-session-errors']"
+
+    test "names the field, and follows the text as it changes",
+         %{conn: conn, pipeline: pipeline} do
+      view = text_layout(conn, pipeline)
+      text = current_text(view)
+      refute has_element?(view, banner())
+
+      change(view, String.replace(text, "deadline_ms: 10000", ~s(deadline_ms: "soon")))
+      assert has_element?(view, banner(), "deadline_ms: is invalid")
+
+      # Another line wrong: text that does not read never reaches the session.
+      change(view, text <> "bogus_key: 1\n")
+      assert has_element?(view, banner(), ~s(Unknown field "bogus_key"))
+      refute has_element?(view, banner(), "is invalid")
+
+      change(view, text)
+      refute has_element?(view, banner())
+    end
+
+    test "counts the lines when there are several", %{conn: conn, pipeline: pipeline} do
+      view = text_layout(conn, pipeline)
+
+      change(view, current_text(view) <> "bogus_one: 1\nbogus_two: 2\n")
+      assert has_element?(view, banner(), "Fix the 2 marked lines.")
+    end
+
+    test "says YAML that cannot be read in plain words, on its line",
+         %{conn: conn, pipeline: pipeline} do
+      view = text_layout(conn, pipeline)
+      text = current_text(view) <> "deadline_ms: [oops\n"
+      line = length(String.split(text, "\n")) - 1
+
+      change(view, text)
+
+      message =
+        "YAML could not be read on line #{line}: check brackets, quotes and indentation."
+
+      assert_push_event(view, "pipeline_text:diagnostics", %{
+        diagnostics: [%{line: ^line, message: ^message}]
+      })
+
+      assert has_element?(view, banner(), message)
+      refute render(view) =~ "yamerl"
+    end
+  end
+
+  test "text put back as it was saved has nothing to save or discard", %{
+    conn: conn,
+    pipeline: pipeline
+  } do
+    view = text_layout(conn, pipeline)
+    saved = current_text(view)
+
+    change = fn text ->
+      view |> element("#pipeline-text") |> render_hook("pipeline_text_change", %{"text" => text})
+      assert_push_event(view, "pipeline_text:diagnostics", %{diagnostics: _})
+      render(view)
+    end
+
+    change.(String.replace(saved, "priority: 50", "priority: 75"))
+    refute has_element?(view, "#pipeline-flow-parallel-save[disabled]")
+    assert has_element?(view, "[id$='editing-discard']")
+
+    change.(saved)
+    assert has_element?(view, "#pipeline-flow-parallel-save[disabled]")
+    refute has_element?(view, "[id$='editing-discard']")
+  end
+
+  describe "the editor on the History tab" do
+    @reading_note "Read-only on this tab: change the pipeline on Configuration."
+
+    test "tells someone who may write why it is locked", %{conn: conn, pipeline: pipeline} do
+      {:ok, view, _html} =
+        live(conn, ~p"/pipelines/#{pipeline}/flow?pipeline_layout=text&pipeline_tab=history")
+
+      assert has_element?(view, "[id$='pipeline-editor-read-only-note']", @reading_note)
+      assert has_element?(view, "#pipeline-text[data-read-only='true']")
+
+      view |> element("#pipeline-flow-mode [phx-value-tab='configuration']") |> render_click()
+      refute has_element?(view, "[id$='pipeline-editor-read-only-note']")
+    end
+
+    test "keeps the access sentence for someone who may not", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      member = MaskingFixtures.member(tenant, "log_viewer")
+
+      {:ok, view, _html} =
+        live(
+          log_in_user(conn, member),
+          ~p"/pipelines/#{pipeline}/flow?pipeline_layout=text&pipeline_tab=history"
+        )
+
+      assert has_element?(
+               view,
+               "[id$='pipeline-editor-read-only-note']",
+               "Read-only: changing pipelines needs the tenant admin role."
+             )
+    end
   end
 
   test "?pipeline_layout= opens the layout it names, and the page keeps it in step", %{

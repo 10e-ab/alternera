@@ -120,8 +120,14 @@ defmodule AlterneraProxy.Pipelines.PipelineTextTest do
       assert {:error, [%{line: 1, message: "The pipeline is empty."}]} =
                PipelineText.parse("  \n")
 
-      assert {:error, [%{line: 2, message: "YAML: " <> _}]} =
-               PipelineText.parse("name: x\nbefore: [1\n")
+      assert {:error,
+              [
+                %{
+                  line: 2,
+                  message:
+                    "YAML could not be read on line 2: check brackets, quotes and indentation."
+                }
+              ]} = PipelineText.parse("name: x\nbefore: [1\n")
 
       assert {:error, [%{line: 2, message: "Unknown field \"bogus\"" <> _}]} =
                PipelineText.parse("name: x\nbogus: 1\n")
@@ -147,7 +153,9 @@ defmodule AlterneraProxy.Pipelines.PipelineTextTest do
 
     test "an unclosed bracket or quote is marked where it opened, not where YAML gave up" do
       text = "name: x\npriority: [1\nbefore:\n  - id: a\n    plugin: rewrite\n"
-      assert {:error, [%{line: 2, message: "YAML: " <> _}]} = PipelineText.parse(text)
+
+      assert {:error, [%{line: 2, message: "YAML could not be read on line 2" <> _}]} =
+               PipelineText.parse(text)
 
       text = "name: x\ndescription: \"open\nbefore: []\nafter: []\n"
       assert {:error, [%{line: 2}]} = PipelineText.parse(text)

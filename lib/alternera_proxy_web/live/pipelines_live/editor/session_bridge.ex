@@ -228,6 +228,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
 
   def tell_session(socket), do: socket
 
+  defp unsaved?(snapshot), do: snapshot.dirty and Map.get(snapshot, :changes, []) != []
+
   # Whether the draft has unsaved changes. The page, whose Close sits
   # outside the component and asks first while it has, hears when it
   # changes.
@@ -299,7 +301,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
     |> assign(:editing_diverged, snapshot.diverged)
     |> assign(:editing_confirm, nil)
     |> assign(:editing_discard_confirm, false)
-    |> put_dirty(snapshot.dirty)
+    |> put_dirty(unsaved?(snapshot))
     |> assign(:editing_clients, snapshot.clients)
     |> assign(:editing_activity, Map.get(snapshot, :activity, []))
     |> assign_changes(Map.get(snapshot, :changes, []))
@@ -755,7 +757,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
   def on_session_message(socket, {:activity, entries}),
     do: update(socket, :editing_activity, &Enum.take(&1 ++ entries, -@activity_kept))
 
-  def on_session_message(socket, {:changes, items}), do: assign_changes(socket, items)
+  # Undone back to what is stored, the draft has nothing to save (the flow's
+  # bar says the same, `FlowState`). The session's latest word decides, so
+  # one that lands after a newer edit is put right by the next.
+  def on_session_message(socket, {:changes, items}) do
+    socket
+    |> assign_changes(items)
+    |> put_dirty(items != [])
+  end
 
   def on_session_message(socket, {:errors, errors}), do: assign_session_errors(socket, errors)
 
@@ -791,8 +800,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
   def on_session_message(socket, _message), do: socket
 
   # The session's save check, live: messages about a node go on its card
-  # (by its key), the others above the steps. They replace the previous
-  # check's, never the refusals the editor itself shows.
+  # (by its key), the others above the steps, each with what it is about
+  # (the check's own messages are as short as "is invalid"). They replace
+  # the previous check's, never the refusals the editor itself shows.
   defp assign_session_errors(socket, errors) do
     keys =
       socket.assigns.sections
@@ -803,7 +813,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
       Enum.reduce(errors, {%{}, []}, fn {where, messages}, {by_node, other} ->
         case Map.fetch(keys, where) do
           {:ok, key} -> {Map.put(by_node, key, messages), other}
-          :error -> {by_node, other ++ messages}
+          :error -> {by_node, other ++ Enum.map(messages, &about(where, &1))}
         end
       end)
 
@@ -811,6 +821,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
     |> assign(:session_errors, by_node)
     |> assign(:session_form_errors, other)
   end
+
+  defp about("pipeline", message), do: message
+  defp about(where, message), do: "#{where}: #{message}"
 
   # The draft's changes (`Editing.DraftDiff`); a diff left open stays open
   # while its item is still there.

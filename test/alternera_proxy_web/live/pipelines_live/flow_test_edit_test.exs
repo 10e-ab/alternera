@@ -145,6 +145,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditTest do
 
   defp pick(view, test), do: click(view, "#pipeline-flow-test-#{test.id}-pick")
 
+  defp request_methods(view) do
+    text =
+      view
+      |> element("#pipeline-flow-node-request")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.text()
+
+    ~r/\bGET\b/ |> Regex.scan(text) |> List.flatten()
+  end
+
   defp edit(view, test) do
     pick(view, test)
     click(view, "#pipeline-flow-test-edit")
@@ -186,6 +197,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditTest do
       render_async(view, 10_000)
       assert has_element?(view, "#pipeline-flow-test-outcome", "Passed")
       refute has_element?(view, "[id='pipeline-flow-facts-response']")
+    end
+
+    test "Request shows one method, the test's, over a previewed exchange", ctx do
+      {:ok, view, _html} =
+        live(ctx.conn, ~p"/pipelines/#{ctx.pipeline}/flow?exchange=#{ctx.exchange.id}")
+
+      assert request_methods(view) == ["GET"]
+
+      click(view, "#pipeline-flow-mode-tests")
+      render_async(view, 10_000)
+      pick(view, ctx.saved)
+      click(view, "#pipeline-flow-mode [phx-value-tab='configuration']")
+
+      # The exchange is previewed again: its method is what would double.
+      assert has_element?(view, "#pipeline-flow-request-facts")
+      assert has_element?(view, "#pipeline-flow-test-method", "GET")
+      assert request_methods(view) == ["GET"]
     end
 
     test "a Called assertion says what it counted, and a miss says so", ctx do

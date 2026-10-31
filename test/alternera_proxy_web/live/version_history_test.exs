@@ -87,6 +87,26 @@ defmodule AlterneraProxyWeb.VersionHistoryTest do
       assert html =~ "fields"
     end
 
+    test "a version's row says its time with the zone, and its action once", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      test = create_test(tenant, %{name: "Row Test"})
+
+      user =
+        create_user(%{
+          email: "history-zone-#{System.unique_integer([:positive])}@example.com",
+          current_tenant_id: tenant.id,
+          role: :tenant_admin,
+          timezone: "Asia/Tokyo"
+        })
+
+      {:ok, view, _html} = live(log_in_user(conn, user), "/tests/#{test.id}/history")
+
+      assert render(view) =~ " JST"
+      refute has_element?(view, "#test-history-modal span.font-mono", "create")
+    end
+
     test "version history shows update version after test update", %{
       conn: conn,
       user: user,

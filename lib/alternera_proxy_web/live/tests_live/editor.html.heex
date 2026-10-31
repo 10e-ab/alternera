@@ -1314,6 +1314,7 @@
     <History.tab
       :if={@editor_tab == :history and Tabs.saved?(@test)}
       history={@editor_history}
+      current_user={@current_user}
       can_restore={not @read_only}
       layout={if(FlowMode.shown?(assigns), do: @editor_layout, else: :text)}
       selected={Map.get(assigns, :flow_selected)}

@@ -566,6 +566,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             id={@id}
             flow={@state}
             target={@target}
+            current_user={@current_user}
           />
           <%!-- Executions (`FlowExecutions`): the executions left of the
              diagram, the one picked previewed on it. --%>
@@ -698,6 +699,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               id={@id}
               flow={@state}
               target={@target}
+              current_user={@current_user}
             />
             <FlowExecutionsPanel.panel
               :if={@state.details_tab == :executions and @state.executions != nil and not @selection?}
@@ -959,6 +961,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     """
   end
 
+  # While editing, an empty host field is a host still to be typed, which
+  # the save check refuses; it is any host only in a pipeline already stored.
+  defp match_host(host, true) when host in [nil, ""], do: "no host yet"
+  defp match_host(host, _edit?), do: HostPatternField.display(host)
+
   # The pipeline's match, the gate a request passes before Before: its
   # host and conditions. A click opens them (`FlowMatchPanel`).
   attr :pipeline, :map, required: true
@@ -969,7 +976,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
     assigns =
       assign(assigns,
-        host: field(assigns.pipeline, :host_pattern),
+        host_text: match_host(field(assigns.pipeline, :host_pattern), assigns.ctx.edit?),
         private?: field(assigns.pipeline, :private) == true,
         conditions: conditions,
         summary: FlowGraph.conditions_text(conditions, 24)
@@ -981,7 +988,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       id={"#{@ctx.id}-node-match"}
       data-flow-node="match"
       class="alternera-flow-node alternera-flow-match"
-      title={"Host: #{HostPatternField.display(@host)}. " <> FlowGraph.conditions_text(@conditions, :infinity)}
+      title={"Host: #{@host_text}. " <> FlowGraph.conditions_text(@conditions, :infinity)}
     >
       <span
         :if={@ctx.match}
@@ -1004,7 +1011,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           {length(@conditions)} {if length(@conditions) == 1, do: "condition", else: "conditions"}
         </span>
       </span>
-      <span class="alternera-flow-node-id">{HostPatternField.display(@host)}</span>
+      <span class="alternera-flow-node-id">{@host_text}</span>
       <span class="alternera-flow-node-summary">
         <%!-- A private pipeline matches nothing (`Pipelines.Private`). --%>
         {cond do
@@ -1250,13 +1257,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   defp edit_bar(assigns) do
     draft = assigns.state.draft
-    errors = (draft && draft.errors) || %{}
 
     assigns =
       assign(assigns,
         dirty?: draft != nil and draft.dirty?,
         changes: (draft && draft.changes) || 0,
-        problems: errors |> Map.values() |> List.flatten()
+        problems: FlowEditing.problems(draft)
       )
 
     ~H"""
@@ -1292,7 +1298,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         class="alternera-pill alternera-pill-orange"
         title={Enum.join(@problems, "\n")}
       >
-        {length(@problems)} {if length(@problems) == 1, do: "problem", else: "problems"} to fix before saving
+        To fix before saving: {Enum.join(@problems, "; ")}
       </span>
     </div>
     <div
@@ -1799,7 +1805,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         {params_label(@ctx.call_params)}
       </span>
       <HttpExchangeComponents.method_badge
-        :if={(@side == "request" and not @ctx.private? and @ctx.timings) && @ctx.timings.method}
+        :if={
+          (@side == "request" and not @ctx.private? and is_nil(@ctx.test_method) and @ctx.timings) &&
+            @ctx.timings.method
+        }
         method={@ctx.timings.method}
       />
       <HttpExchangeComponents.status_badge
@@ -1807,7 +1816,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         id={"#{@ctx.id}-response-status"}
         status_code={@ctx.timings.status}
       />
-      <%!-- Tests: the test's method, and how its run ended. --%>
+      <%!-- Tests: the test's method, in place of the previewed exchange's,
+           and how its run ended. --%>
       <span :if={@side == "request" and @ctx.test_method} id={"#{@ctx.id}-test-method"}>
         <HttpExchangeComponents.method_badge method={@ctx.test_method} />
       </span>
@@ -2173,7 +2183,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <%!-- Edit mode, on a node of this pipeline: its id and description
              are fields, each change a `set_node` on the draft
              (`FlowEditing.set_node/5`). Keyed by the step and the edit
-             generation, so a Discard redraws what the draft holds. --%>
+             generation, so a Discard or a refused value redraws what the
+             draft holds; the fields a value can be refused in carry the
+             generation too, or the morph keeps the element with its text. --%>
         <form
           :if={FlowEditing.node_fields?(@flow, @node)}
           id={"#{@id}-node-fields-#{@flow.edit_gen}-#{@node.path}"}
@@ -2184,7 +2196,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         >
           <input type="hidden" name="path" value={@node.path} />
           <.input
-            id={"#{@id}-node-step-id"}
+            id={"#{@id}-node-step-id-#{@flow.edit_gen}"}
             name="step_id"
             label="Id"
             value={@node.step_id}
@@ -2291,7 +2303,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               class="mt-1 block w-full"
             />
             <.input
-              id={"#{@id}-node-timeout"}
+              id={"#{@id}-node-timeout-#{@flow.edit_gen}"}
               type="number"
               name="timeout_ms"
               label="Timeout (ms)"
@@ -2871,6 +2883,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   attr :id, :string, required: true
   attr :revision, :map, default: nil
   attr :pipeline_id, :any, required: true
+  attr :current_user, :any, required: true
   attr :size, :atom, default: :md
   attr :class, :any, default: "mb-4"
 
@@ -2881,7 +2894,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     ~H"""
     <.callout id={@id} kind={:info} size={@size} class={@class}>
       This is revision {@revision.number} of the pipeline, as it ran<span :if={@revision.saved_at}>
-        (saved {Calendar.strftime(@revision.saved_at, "%Y-%m-%d %H:%M:%S")} UTC)</span>.
+        (saved {LastMatch.absolute_time(@revision.saved_at, @current_user)})</span>.
       <%= if @revision.current do %>
         It is at revision {@revision.current} now: <.link
           id={@id <> "-current"}

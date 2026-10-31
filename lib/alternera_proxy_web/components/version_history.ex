@@ -38,6 +38,7 @@ defmodule AlterneraProxyWeb.Components.VersionHistory do
   alias AlterneraProxy.ExportImport.VersionCompare
   alias AlterneraProxy.Testing.TestDisplayMasking
   alias AlterneraProxyWeb.Components.VersionDiff
+  alias AlterneraProxyWeb.PipelinesLive.LastMatch
   alias AshPaperTrail.Resource.Info, as: PaperTrailInfo
 
   @versions_per_page 20
@@ -163,7 +164,7 @@ defmodule AlterneraProxyWeb.Components.VersionHistory do
                  and the expanded check evaluated three times on the same
                  element. --%>
             <% expanded = @expanded_version == version.id %>
-            <% timestamp = format_timestamp(version.version_inserted_at) %>
+            <% timestamp = format_timestamp(version.version_inserted_at, assigns[:current_user]) %>
             <% changes_id = "version-#{version.id}-changes" %>
 
             <%!-- Version header row --%>
@@ -195,13 +196,16 @@ defmodule AlterneraProxyWeb.Components.VersionHistory do
               </span>
 
               <%!-- Action name --%>
-              <span class="text-xs text-gray-500 dark:text-gray-300 font-mono">
+              <span
+                :if={to_string(version.version_action_name) != to_string(version.version_action_type)}
+                class="text-xs text-gray-500 dark:text-gray-300 font-mono"
+              >
                 {version.version_action_name}
               </span>
 
               <%!-- Changed fields summary --%>
               <span class="text-xs text-gray-600 dark:text-gray-300">
-                {map_size(Map.get(@changed, version.id, %{}))} fields
+                {fields_text(Map.get(@changed, version.id, %{}))}
               </span>
 
               <%!-- Spacer --%>
@@ -601,11 +605,11 @@ defmodule AlterneraProxyWeb.Components.VersionHistory do
 
   # Helpers
 
-  defp format_timestamp(nil), do: ""
+  defp format_timestamp(nil, _user), do: ""
+  defp format_timestamp(at, user), do: LastMatch.absolute_time(at, user)
 
-  defp format_timestamp(dt) do
-    Calendar.strftime(dt, "%Y-%m-%d %H:%M:%S")
-  end
+  defp fields_text(changed) when map_size(changed) == 1, do: "1 field"
+  defp fields_text(changed), do: "#{map_size(changed)} fields"
 
   defp format_change_value(value) when is_map(value) do
     case Jason.encode(value, pretty: true) do

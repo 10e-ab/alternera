@@ -166,6 +166,24 @@ defmodule AlterneraProxyWeb.ReverseSitesTabTest do
     end
   end
 
+  describe "the New Reverse Site form" do
+    test "the Hostnames placeholder breaks its lines",
+         %{conn: conn, tenant: tenant, admin: admin} do
+      put_reverse_proxy_feature(true)
+      {:ok, view, _html} = conn |> log_in_user(admin) |> live(tab_path(tenant))
+      view |> element("#new-reverse-site") |> render_click()
+
+      placeholder =
+        view
+        |> element("textarea[name='site_form[hostnames]']")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("placeholder")
+
+      assert placeholder == ["api.example.com\n*.example.com"]
+    end
+  end
+
   describe "site create" do
     test "admin creates a site", %{conn: conn, admin: admin, tenant: tenant} do
       conn = log_in_user(conn, admin)

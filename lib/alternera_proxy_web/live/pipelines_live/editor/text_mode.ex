@@ -17,7 +17,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
       go back to the browser, each on its line;
     * the save check (`Pipelines.Validation`) runs on text that reads, and
       its errors and warnings go back the same way. They do not stop the
-      change, as a card's do not: Save refuses what it refuses;
+      change, as a card's do not: Save refuses what it refuses. The banner
+      over the text says what the last change's errors were (`banner/2`):
+      the session's own check cannot, as it knows nothing of text that does
+      not read;
     * a change another member of the draft makes (`after_session_message/2`)
       replaces the text (`"pipeline_text:set"`), so the text never shows an
       older draft than the session holds.
@@ -187,6 +190,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
 
     {:noreply,
      socket
+     |> assign(:text_errors, nil)
      |> push_event("pipeline_text:set", %{id: dom_id(assigns), text: text(assigns)})
      |> push_event("pipeline_text:schema", %{id: dom_id(assigns), schema: schema(assigns)})}
   end
@@ -332,10 +336,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
   end
 
   defp push_diagnostics(socket, diagnostics) do
-    push_event(socket, "pipeline_text:diagnostics", %{
+    socket
+    |> assign(:text_errors, Enum.filter(diagnostics, &(&1.severity == "error")))
+    |> push_event("pipeline_text:diagnostics", %{
       id: dom_id(socket.assigns),
       diagnostics: diagnostics
     })
+  end
+
+  # What the banner over the text says: the last change's errors (nil
+  # before one, or once the text was replaced: the session's check then
+  # speaks for the draft), one in its own words, several as a count of the
+  # lines marked.
+  defp banner(nil, session_errors), do: session_errors
+  defp banner([], _session_errors), do: []
+  defp banner([%{message: message}], _session_errors), do: [message]
+
+  defp banner(errors, _session_errors) do
+    case errors |> Enum.uniq_by(& &1.line) |> length() do
+      1 -> ["Fix the marked line."]
+      lines -> ["Fix the #{lines} marked lines."]
+    end
   end
 
   @doc """
@@ -356,7 +377,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
     if document(assigns) == before or (before != nil and text == render(assigns, before)) do
       socket
     else
-      push_event(socket, "pipeline_text:set", %{id: dom_id(assigns), text: text})
+      socket
+      |> assign(:text_errors, nil)
+      |> push_event("pipeline_text:set", %{id: dom_id(assigns), text: text})
     end
   end
 
@@ -370,12 +393,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
   attr :text, :string, required: true
   attr :read_only, :boolean, required: true
   attr :session_form_errors, :list, required: true
+  attr :text_errors, :list, default: nil, doc: "the last change's errors, nil before one"
   attr :ai, :boolean, default: false, doc: "whether suggestions are offered (`assign_ai/1`)"
   attr :myself, :any, required: true
   attr :dom_prefix, :string, required: true
 
   def text_column(assigns) do
-    assigns = assign(assigns, :posted, @posted)
+    assigns =
+      assign(assigns,
+        posted: @posted,
+        banner: banner(assigns.text_errors, assigns.session_form_errors)
+      )
 
     ~H"""
     <div
@@ -397,12 +425,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
         />
       </form>
       <.callout
-        :if={@session_form_errors != []}
+        :if={@banner != []}
         id={@dom_prefix <> "editing-session-errors"}
         kind={:error}
         size={:sm}
       >
-        <p :for={message <- @session_form_errors}>{message}</p>
+        <p :for={message <- @banner}>{message}</p>
       </.callout>
       <.yaml_text_editor
         id={@dom_prefix <> "pipeline-text"}

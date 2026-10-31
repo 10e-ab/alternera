@@ -546,18 +546,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   end
 
   # The host field's two choices (`HostPatternField`), as the editor's:
-  # Any host stores `*`, which `HostPattern` reads as any host; Specific
-  # hosts puts back the saved pipeline's host, or an empty field to type.
+  # Any host stores `*`, which `HostPattern` reads as any host, and keeps
+  # the host in the field; Specific hosts puts that back, else the saved
+  # pipeline's host, or an empty field to type.
   def handle("set_host_mode", %{"mode" => "any"}, state, user) do
-    if HostPatternField.any_host_pattern?(field(state.drawn_from, "host_pattern")),
+    host = field(state.drawn_from, "host_pattern")
+
+    if HostPatternField.any_host_pattern?(host),
       do: state,
-      else: set_host(state, "*", user)
+      else: set_host(%{state | typed_host: host}, "*", user)
   end
 
   def handle("set_host_mode", %{"mode" => "pattern"}, state, user) do
     if HostPatternField.any_host_pattern?(field(state.drawn_from, "host_pattern")) do
       saved = field(state.pipeline, "host_pattern")
-      set_host(state, if(HostPatternField.any_host_pattern?(saved), do: nil, else: saved), user)
+      saved = if HostPatternField.any_host_pattern?(saved), do: nil, else: saved
+      set_host(state, state.typed_host || saved, user)
     else
       state
     end

@@ -42,6 +42,34 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
     assert has_element?(view, ~s|[data-flow-node="implementation/0"]|, "Upstream")
   end
 
+  test "the bar names what to fix, and a refused Create marks the name", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/pipelines/new/flow")
+    assert has_element?(view, ~s|[data-flow-node="match"]|, "no host yet")
+
+    render_hook(view, "select_node", %{"path" => "pipeline"})
+    render_click(view, "flow_set_host", %{"host_pattern" => "new.example.com"})
+
+    assert has_element?(view, "#pipeline-flow-edit-problems", "Name is required")
+    refute has_element?(view, "#pipeline-flow-pipeline-form", "Name is required")
+
+    view |> element("#pipeline-flow-edit-save") |> render_click()
+
+    assert has_element?(view, "#pipeline-flow-edit-notice", "Not saved: Name is required")
+    refute has_element?(view, "#pipeline-flow-edit-notice", "attribute")
+    assert has_element?(view, "#pipeline-flow-pipeline-form", "Name is required")
+  end
+
+  test "Specific hosts puts back a host typed before Any host", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/pipelines/new/flow")
+    render_hook(view, "select_node", %{"path" => "match"})
+    render_click(view, "flow_set_host", %{"host_pattern" => "typed.example.com"})
+
+    view |> element("#pipeline-flow-match-host-any") |> render_click()
+    view |> element("#pipeline-flow-match-host-specific") |> render_click()
+
+    assert has_element?(view, "#pipeline-flow-match-host-input[value='typed.example.com']")
+  end
+
   test "Create saves the pipeline and opens its flow",
        %{conn: conn, tenant: tenant} do
     {:ok, view, _html} = live(conn, ~p"/pipelines/new/flow")
@@ -54,7 +82,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
 
     # A pipeline needs its host: the save check says so until it is set.
     view |> element("#pipeline-flow-edit-save") |> render_click()
-    assert has_element?(view, "#pipeline-flow-edit-notice", "host_pattern")
+    assert has_element?(view, "#pipeline-flow-edit-notice", "Host pattern is required")
 
     render_hook(view, "select_node", %{"path" => "match"})
 

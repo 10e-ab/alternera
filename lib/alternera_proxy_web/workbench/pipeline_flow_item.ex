@@ -523,6 +523,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
         id={Workbench.item_dom_id(@key) <> "-revision"}
         revision={@state.revision}
         pipeline_id={@state.pipeline.id}
+        current_user={@current_user}
         size={:sm}
         class={nil}
       />
