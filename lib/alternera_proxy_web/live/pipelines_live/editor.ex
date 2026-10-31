@@ -1163,6 +1163,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
                     </.callout>
                     <Sections.pipeline_sections
                       sections={@sections}
+                      private?={@form[:private].value in [true, "true"]}
                       diff_marks={@diff_marks}
                       previous={@previous}
                       step_errors={@step_errors}

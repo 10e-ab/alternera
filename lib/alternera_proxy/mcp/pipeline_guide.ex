@@ -20,6 +20,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxy.Pipelines.FlowCheck
   alias AlterneraProxy.Pipelines.Matcher
+  alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Step
@@ -564,6 +565,14 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     ("outputs" takes a "key": a value the failed step's To rows selected, by
     the variable a row writes; templates read it as ${error.outputs.<key>};
     "step", "request" and "response" take an optional "path" inside them).
+
+    #### Private pipelines
+    #{Private.model_guidance()}
+    A Call step and pipeline.call both reach a private pipeline, by id or
+    by name. The labels are {"host": "<the callers' host>", "path":
+    "[private]"} (set_label in a draft); its host_pattern can stay "*". It
+    never wraps a pipeline and is never wrapped, and a save does not warn
+    that nothing calls it yet.
 
     #### Errors
     "on_error" on a step is its error policy (not the continue step):

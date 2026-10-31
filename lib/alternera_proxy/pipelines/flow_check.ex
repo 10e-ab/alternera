@@ -41,7 +41,8 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
       body, where it would never run.
 
   A write is accepted with warnings (`check_with_warnings/3`): an
-  Implementation of own steps that cannot produce a response, and a cache
+  Implementation of own steps that cannot produce a response (not on a
+  private pipeline, `private?: true`, which no request reaches), and a cache
   key that reads a variable no step before the container writes (Q1: when
   it is not set, the container bypasses).
 
@@ -147,7 +148,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   @doc """
   `check/3`, with the warnings a write is accepted with: an
   Implementation of own steps that cannot produce a response
-  (data-model rule 10).
+  (data-model rule 10), unless `opts` says `private?: true`.
   """
   @spec check_with_warnings(map(), map(), keyword()) ::
           {:ok, map(), [String.t()]} | {:error, errors()}
@@ -203,7 +204,11 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     case errors do
       [] ->
         assigned = Step.assign_flow_ids(normalized, stored)
-        {:ok, assigned, warnings(assigned) ++ cache_key_warnings(assigned)}
+
+        response_warnings =
+          if Keyword.get(opts, :private?, false), do: [], else: warnings(assigned)
+
+        {:ok, assigned, response_warnings ++ cache_key_warnings(assigned)}
 
       errors ->
         {:error, errors}

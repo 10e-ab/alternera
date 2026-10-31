@@ -80,6 +80,76 @@ defmodule AlterneraProxy.Mcp.PipelinesToolsParametersTest do
     refute Enum.any?(callee.warnings, &(&1 =~ "no step reads"))
   end
 
+  test "a private pipeline with no caller yet gets no warning about it", ctx do
+    for {name, flow} <- [
+          {"reads an input", %{before: [read("name")], implementation: []}},
+          {"returns",
+           %{implementation: [%{"plugin" => "return", "settings" => %{"value" => "1"}}]}},
+          {"makes no response", %{before: [read("name")], implementation: [read("lang")]}}
+        ] do
+      {:ok, helper} =
+        run(
+          :create_pipeline,
+          Map.merge(flow, %{name: "helper · #{name}", host_pattern: "*", private: true}),
+          ctx
+        )
+
+      assert helper.private
+      refute Enum.any?(helper.warnings, &(&1 =~ "no pipeline calls"))
+      refute Enum.any?(helper.warnings, &(&1 =~ "no_response"))
+    end
+  end
+
+  test "the same pipeline, not private, still gets both warnings", ctx do
+    {:ok, helper} =
+      run(
+        :create_pipeline,
+        %{name: "helper", host_pattern: "*", before: [read("name")], implementation: []},
+        ctx
+      )
+
+    assert Enum.any?(helper.warnings, &(&1 =~ "no pipeline calls this one"))
+    assert Enum.any?(helper.warnings, &(&1 =~ "no_response"))
+  end
+
+  test "a literal pipeline.call by name counts as a caller at the callee's next save", ctx do
+    {:ok, helper} =
+      run(
+        :create_pipeline,
+        %{
+          name: "helper",
+          host_pattern: "h.example.com",
+          before: [read("name")],
+          implementation: [@continue]
+        },
+        ctx
+      )
+
+    assert Enum.any?(helper.warnings, &(&1 =~ "no pipeline calls this one"))
+
+    script = %{
+      "plugin" => "script",
+      "settings" => %{"source" => ~s|pipeline.call("helper", {name = "a"})\nreturn nil|}
+    }
+
+    {:ok, _caller} =
+      run(
+        :create_pipeline,
+        %{
+          name: "caller",
+          host_pattern: "h.example.com",
+          before: [script],
+          implementation: [@continue]
+        },
+        ctx
+      )
+
+    {:ok, again} =
+      run(:update_pipeline, %{pipeline_id: helper.id, before: [read("lang")]}, ctx)
+
+    refute Enum.any?(again.warnings, &(&1 =~ "no pipeline calls"))
+  end
+
   test "create_pipeline returns the save's warnings", ctx do
     callee = greeting(ctx)
 

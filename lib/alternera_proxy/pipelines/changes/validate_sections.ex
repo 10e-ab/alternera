@@ -134,7 +134,9 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
     unchanged = Map.drop(stored, Map.keys(changed))
     import? = Map.get(changeset.context, @import_key) == true
 
-    opts = [import?: import?, unchanged: unchanged] ++ upstream_opt(changeset, changed)
+    opts =
+      [import?: import?, unchanged: unchanged, private?: private?(changeset)] ++
+        upstream_opt(changeset, changed)
 
     case FlowCheck.check_with_warnings(changed, stored, opts) do
       {:ok, normalized, warnings} ->
@@ -203,7 +205,9 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
   # A called pipeline's Return and inputs only mean something when another
   # pipeline calls it (`Pipelines.Callers`): Return in a pipeline no other
   # calls only ends the side's steps, and an input no caller passes reads
-  # as missing. An import is not checked: its callers land after it.
+  # as missing. An import is not checked: its callers land after it. A
+  # private pipeline only ever runs as a call, so having no caller yet (it
+  # is often saved before them) changes neither.
   defp call_warnings(_changeset, _lists, true), do: []
 
   defp call_warnings(changeset, lists, _import?) do
@@ -234,7 +238,9 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
 
       case Callers.passed_inputs(pipeline) do
         {:ok, %{callers: 0}} ->
-          return_warning(returns?) ++ uncalled_input_warning(reads)
+          if private?(changeset),
+            do: [],
+            else: return_warning(returns?) ++ uncalled_input_warning(reads)
 
         {:ok, %{unknown?: true}} ->
           []
@@ -269,6 +275,8 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
       &"reads store #{inspect(&1)}, which no pipeline of the tenant writes and no store setting names: is the name right?"
     )
   end
+
+  defp private?(changeset), do: Ash.Changeset.get_attribute(changeset, :private) == true
 
   defp declares?(changeset),
     do: (Ash.Changeset.get_attribute(changeset, :parameters) || []) != []

@@ -27,6 +27,8 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
   alias AlterneraProxy.Proxy.TrafficQuery
   alias AlterneraProxy.Testing.PipelineTestApi
 
+  @private_argument "true for a pipeline that runs only when another pipeline calls it (a Call step or Lua pipeline.call): it matches no request, whatever its host and conditions. Give it labels host (the host of its callers) and path [private]; do not imitate this with a fake or .invalid host or a condition that can never match"
+
   actions do
     action :list_pipelines, :map do
       description """
@@ -177,7 +179,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       end
 
       argument :private, :boolean do
-        description "true for a private pipeline: it keeps its host (for grouping and its site) but matches no request, and runs only when another pipeline's Call step calls it (default: false)"
+        description @private_argument <> " (default: false)"
       end
 
       argument :conditions, {:array, :map} do
@@ -381,7 +383,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       end
 
       argument :private, :boolean do
-        description "true for a private pipeline: it keeps its host (for grouping and its site) but matches no request, and runs only when another pipeline's Call step calls it"
+        description @private_argument
       end
 
       argument :conditions, {:array, :map} do
@@ -598,7 +600,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       end
 
       argument :private, :boolean do
-        description "true for a private pipeline: it keeps its host (for grouping and its site) but matches no request, and runs only when another pipeline's Call step calls it"
+        description @private_argument
       end
 
       argument :conditions, {:array, :map} do
@@ -699,7 +701,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       end
 
       argument :private, :boolean do
-        description "true for a private pipeline: it keeps its host (for grouping and its site) but matches no request, and runs only when another pipeline's Call step calls it"
+        description @private_argument
       end
 
       argument :conditions, {:array, :map} do

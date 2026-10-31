@@ -237,6 +237,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSectionsTest do
     assert has_element?(view, "#pipeline-section-implementation[data-state='empty']")
     assert has_element?(view, "#pipeline-implementation-empty", "no_response")
     refute has_element?(view, "#pipeline-add-step-implementation option[value='upstream']")
+
+    # A private pipeline: no request reaches it, so nothing fails.
+    helper = create_pipeline(tenant, %{implementation: [header("only")], private: true})
+    {:ok, view, _html} = live(conn, "/pipelines/#{helper.id}/edit")
+
+    assert has_element?(view, "#pipeline-section-implementation[data-state='empty']")
+    refute has_element?(view, "#pipeline-implementation-empty")
   end
 
   test "deleting the pivot empties Implementation; its picker offers Continue and Upstream", %{

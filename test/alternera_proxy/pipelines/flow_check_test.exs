@@ -177,6 +177,13 @@ defmodule AlterneraProxy.Pipelines.FlowCheckTest do
       assert warning =~ "no_response"
     end
 
+    test "a private pipeline gets no warning: no request reaches it" do
+      assert {:ok, _sections, []} =
+               FlowCheck.check_with_warnings(%{"implementation" => [step("a")]}, %{},
+                 private?: true
+               )
+    end
+
     test "a producing step, a Respond, or a pivot: no warning" do
       for implementation <- [[respond("r")], [continue()], [to_response_status("s")]] do
         assert {:ok, _sections, []} =

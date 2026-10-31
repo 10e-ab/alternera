@@ -45,7 +45,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
   carries `data-state`: the pivot's kind, else `none` when an own step can
   make the response (`Pipelines.Runner.produces_response?/1`), else
   `empty`, with a warning (`#pipeline-implementation-empty`): nothing
-  makes the response yet, or requests fail `no_response`.
+  makes the response yet, or requests fail `no_response`. A private
+  pipeline gets no such warning: no request reaches it.
 
   The pivot is an ordinary step card (no drag handle, no move up or
   down): Id & description, then in place of a plugin form the call
@@ -249,6 +250,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
   attr :collapsed_sections, :any, required: true
   attr :variables_licensed?, :boolean, default: false
   attr :site, :atom, default: :forward
+  attr :private?, :boolean, default: false, doc: "the draft is a private pipeline"
   attr :myself, :any, required: true
   attr :collab, :map, default: nil, doc: "the editing session's clients (`collab/1`)"
 
@@ -319,6 +321,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
       pivot_lists: pivot_lists(sections),
       pivot_state: pivot_state(sections),
       pivot_place: EditorTree.pivot_place(sections),
+      private?: assigns.private?,
       cache_ids: cache_ids(sections, info),
       site: assigns.site,
       run: assigns.run,
@@ -564,7 +567,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
                 dom_prefix={@dom_prefix}
               />
               <.callout
-                :if={name == "implementation" and @ctx.pivot_state == "empty"}
+                :if={name == "implementation" and @ctx.pivot_state == "empty" and not @ctx.private?}
                 id={@dom_prefix <> "pipeline-implementation-empty"}
                 kind={:warning}
                 size={:sm}
