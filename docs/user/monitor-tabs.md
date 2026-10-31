@@ -454,7 +454,8 @@ The cards, top to bottom:
   [pipeline time](recording.md#exchange-detail) is split into: matching,
   the request phases and the response phases, a held body's decoding and
   encoding included. **Outbound** is the part of request and response the
-  steps spent waiting on calls outside the proxy (Request steps), averaged
+  steps spent waiting on calls outside the proxy (Request steps and token
+  fetches), averaged
   over the same exchanges, those without a call counting 0.
   **Reductions** is not a time: the work the steps did per exchange, as
   the Erlang VM counts it, every phase's (a Script's own process

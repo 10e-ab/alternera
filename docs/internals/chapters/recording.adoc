@@ -590,8 +590,9 @@ that a first version of the counting added under the `headers` profile.
 entry's `summary.outbound_us`, a
 called pipeline's included. A Request
 step sets it, the sum of its calls' `time_us`, every attempt and redirect,
-on a failed outcome too (`Runner.Error.outbound_us`, kept off the error
-the pipeline reads). A Call step to another pipeline is no outbound call;
+plus the time it fetched an auth profile's token, an Authorize step sets
+it when it fetched one, both on a failed outcome too
+(`Runner.Error.outbound_us`, kept off the error the pipeline reads). A Call step to another pipeline is no outbound call;
 the Request steps of the pipeline it called are. The upstream behind
 Continue is outside pipeline time already. A row recorded before
 `outbound` existed reads it as nil. `reductions` is no time: every

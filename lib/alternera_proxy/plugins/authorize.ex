@@ -9,7 +9,8 @@ defmodule AlterneraProxy.Plugins.Authorize do
   `*.suffix`). The token comes from `Testing.AuthTokenCache`, fetched once
   and reused until it is about to expire, and goes into the request's
   `Authorization` header (`AuthTokenCache.authorize/5`, keeping the case
-  of a header that is already there).
+  of a header that is already there). A fetch is the step's `outbound_us`:
+  the token service's time, not the proxy's, as a Request step's calls are.
 
   The step has no settings. A request no profile applies to, or one whose
   token cannot be fetched, fails the step with `auth_failed`, naming the
@@ -100,7 +101,7 @@ defmodule AlterneraProxy.Plugins.Authorize do
     headers = Map.get(request, :headers) || %{}
 
     case token_headers(headers, tenant_id, profile, request, context) do
-      {:ok, headers} ->
+      {{:ok, headers}, outbound_us} ->
         {:cont, Map.put(request, :headers, headers),
          %{
            directives:
@@ -108,13 +109,17 @@ defmodule AlterneraProxy.Plugins.Authorize do
                %{redact_headers: [authorization_key(headers)]},
                renewal(url, headers, context)
              ),
-           summary: %{auth_profile: profile.name}
+           summary: with_outbound(%{auth_profile: profile.name}, outbound_us)
          }}
 
-      {:error, detail} ->
-        {:error, "auth_failed", "no token from auth profile #{inspect(profile.name)}: #{detail}"}
+      {{:error, detail}, outbound_us} ->
+        {:error, "auth_failed", "no token from auth profile #{inspect(profile.name)}: #{detail}",
+         %{outbound_us: outbound_us}}
     end
   end
+
+  defp with_outbound(summary, 0), do: summary
+  defp with_outbound(summary, outbound_us), do: Map.put(summary, :outbound_us, outbound_us)
 
   # A request to the profile's own token URL is the token request itself,
   # most often the proxy's fetch (`Testing.AuthTokenFetcher` sends it
@@ -173,17 +178,17 @@ defmodule AlterneraProxy.Plugins.Authorize do
   # a token.
   defp token_headers(headers, _tenant_id, profile, _request, %{dry_run?: true}),
     do:
-      {:ok,
-       AuthHeaderWriter.put_authorization(
-         headers,
-         "(token of auth profile #{inspect(profile.name)})"
-       )}
+      {{:ok,
+        AuthHeaderWriter.put_authorization(
+          headers,
+          "(token of auth profile #{inspect(profile.name)})"
+        )}, 0}
 
   # The fetch, when the token is not cached, joins the exchange's trace
   # (`Proxy.TraceContext`): the request's, else its own id.
   defp token_headers(headers, tenant_id, profile, request, _context),
     do:
-      AuthTokenCache.authorize(headers, tenant_id, profile, nil,
+      AuthTokenCache.authorize_timed(headers, tenant_id, profile, nil,
         trace_id: Map.get(request, :trace_id) || Map.get(request, :id)
       )
 

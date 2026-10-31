@@ -81,7 +81,7 @@ defmodule AlterneraProxy.Plugins.AuthorizeTest do
     assert request.headers["Authorization"] == "Bearer tok-1"
     assert request.headers["accept"] == "application/json"
     assert extras.directives.redact_headers == ["Authorization"]
-    assert extras.summary == %{auth_profile: "ERP"}
+    assert %{auth_profile: "ERP"} = extras.summary
 
     # What the door renews the token by on a 401 (`Proxy.AuthRenewal`): the
     # URL's origin and a hash of the value, never the token.
@@ -89,6 +89,37 @@ defmodule AlterneraProxy.Plugins.AuthorizeTest do
              extras.directives.authorization_renewal
 
     assert hash == :crypto.hash(:sha256, "Bearer tok-1")
+  end
+
+  test "a fetched token is outbound time, a cached one is not", %{tenant_id: tenant_id} do
+    Stub.stub(fn _req -> Stub.json(%{"access_token" => "tok-1", "expires_in" => 3600}) end)
+
+    assert {:cont, _request, %{summary: %{outbound_us: fetched}}} =
+             Authorize.request(request("erp.example.test"), %{}, context(tenant_id))
+
+    assert fetched > 0
+
+    assert {:cont, _request, %{summary: summary}} =
+             Authorize.request(request("erp.example.test"), %{}, context(tenant_id))
+
+    assert summary == %{auth_profile: "ERP"}
+  end
+
+  test "a remembered failure is no outbound time: nothing left the proxy", %{
+    tenant_id: tenant_id
+  } do
+    Stub.stub(fn _req ->
+      {:ok, %{status: 401, headers: [], body: ~s({"error":"invalid_client"})}}
+    end)
+
+    assert {:error, "auth_failed", _message, %{outbound_us: fetched}} =
+             Authorize.request(request("erp.example.test"), %{}, context(tenant_id))
+
+    assert fetched > 0
+    Stub.stub(fn _req -> flunk("a remembered failure fetched again") end)
+
+    assert {:error, "auth_failed", _message, %{outbound_us: 0}} =
+             Authorize.request(request("erp.example.test"), %{}, context(tenant_id))
   end
 
   test "keeps the case of an Authorization header the request already has", %{
@@ -121,7 +152,8 @@ defmodule AlterneraProxy.Plugins.AuthorizeTest do
       {:ok, %{status: 401, headers: [], body: ~s({"error":"invalid_client"})}}
     end)
 
-    assert {:error, "auth_failed", message} =
+    # The failed fetch's time is outbound time too.
+    assert {:error, "auth_failed", message, %{outbound_us: _time}} =
              Authorize.request(request("erp.example.test"), %{}, context(tenant_id))
 
     assert message =~ ~s(no token from auth profile "ERP")

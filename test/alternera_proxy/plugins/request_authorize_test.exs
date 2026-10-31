@@ -227,6 +227,67 @@ defmodule AlterneraProxy.Plugins.RequestAuthorizeTest do
              applied.step_outcomes
   end
 
+  describe "the token fetch is outbound time" do
+    @fetch_ms 20
+    @fetch_us @fetch_ms * 1000
+
+    defp slow_tokens(answer) do
+      {:ok, fetches} = Agent.start_link(fn -> 0 end)
+
+      Stub.stub(fn _req ->
+        Process.sleep(@fetch_ms)
+        answer.(Agent.get_and_update(fetches, &{&1 + 1, &1 + 1}))
+      end)
+    end
+
+    defp token(n), do: Stub.json(%{"access_token" => "tok-#{n}", "expires_in" => 3600})
+
+    defp refused, do: {:ok, %{status: 401, headers: [], body: ~s({"error":"invalid_client"})}}
+
+    defp outbound_us(tenant_id) do
+      p = pipeline(tenant_id, "https://erp.example.test/PartCatalogSet")
+
+      {{_request, applied, _continue?}, _log} =
+        with_log(fn -> Runner.cascade_step(p, request(tenant_id)) end)
+
+      [%{id: "item", summary: %{outbound_us: outbound_us}} | _] = applied.step_outcomes
+      outbound_us
+    end
+
+    test "a fetched token counts, a cached one does not", %{tenant_id: tenant_id} do
+      answers([200])
+      slow_tokens(&token/1)
+
+      assert outbound_us(tenant_id) >= @fetch_us
+      assert outbound_us(tenant_id) < @fetch_us
+    end
+
+    test "a failed fetch counts", %{tenant_id: tenant_id} do
+      answers([200])
+      slow_tokens(fn _n -> refused() end)
+
+      assert outbound_us(tenant_id) >= @fetch_us
+    end
+
+    test "a renewal's fetch counts", %{tenant_id: tenant_id} do
+      answers([401, 200])
+      slow_tokens(&token/1)
+
+      assert outbound_us(tenant_id) >= 2 * @fetch_us
+    end
+
+    test "a renewal's failed fetch counts", %{tenant_id: tenant_id} do
+      answers([401])
+
+      slow_tokens(fn
+        1 -> token(1)
+        _renewal -> refused()
+      end)
+
+      assert outbound_us(tenant_id) >= 2 * @fetch_us
+    end
+  end
+
   test "a URL no profile applies to fails auth_failed and sends nothing", %{tenant_id: tenant_id} do
     answers([200])
     p = pipeline(tenant_id, "https://other.example.test/x")

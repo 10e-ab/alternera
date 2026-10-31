@@ -981,22 +981,24 @@ defmodule AlterneraProxy.Plugins.Request do
     deadline = System.monotonic_time(:millisecond) + Map.get(context, :time_left_ms, 10_000)
 
     with {:ok, request} <- resolve_call(opts, context, view),
-         {:ok, sent, profile} <- with_token(request, opts, nil) do
+         {:ok, sent, profile, token_us} <- with_token(request, opts, nil) do
       opts =
         opts
         |> Map.put(:response_cap, response_cap(opts.target, context))
         |> Map.put(:tenant_id, Map.get(context, :tenant_id))
 
-      {result, calls} =
+      {result, calls, token_us} =
         sent
         |> attempts(opts, deadline, 1, [])
-        |> renewed(request, sent, opts, profile, deadline)
+        |> renewed(request, sent, opts, profile, deadline, token_us)
+
+      outbound_us = outbound_us(calls) + token_us
 
       summary = %{
         calls: Enum.reverse(calls),
         attempts: length(calls),
         fingerprint: fingerprint(request),
-        outbound_us: outbound_us(calls)
+        outbound_us: outbound_us
       }
 
       case result do
@@ -1017,7 +1019,7 @@ defmodule AlterneraProxy.Plugins.Request do
             |> Map.merge(%{
               request: call_details(request),
               response: response_details(response),
-              outbound_us: outbound_us(calls)
+              outbound_us: outbound_us
             })
 
           {:error, type, message, extra}
@@ -1026,11 +1028,14 @@ defmodule AlterneraProxy.Plugins.Request do
         # the call it was making, and its status when it has one.
         {:error, type, message, status} ->
           {:error, type, message,
-           %{status: status, request: call_details(request), outbound_us: outbound_us(calls)}}
+           %{status: status, request: call_details(request), outbound_us: outbound_us}}
       end
     else
       {:error, "auth_failed", message, request} ->
         {:error, "auth_failed", message, %{request: call_details(request)}}
+
+      {:error, "auth_failed", message, request, token_us} ->
+        {:error, "auth_failed", message, %{request: call_details(request), outbound_us: token_us}}
 
       other ->
         other
@@ -1045,26 +1050,28 @@ defmodule AlterneraProxy.Plugins.Request do
   # is sent holds the token: the step's records, its fingerprint and its
   # error take the request as the step built it. No profile, or no token,
   # and the call is not sent: `auth_failed`. `rejected`, the Authorization
-  # value a first call was answered 401 with, renews the token.
+  # value a first call was answered 401 with, renews the token. The time a
+  # fetch took comes back too, as the call's outbound time.
   defp with_token(request, %{authorize: true}, rejected) do
     with :ok <- licensed(request),
          {:ok, profile} <- profile_for(request),
          :ok <- not_own_fetch(request, profile) do
-      case AuthTokenCache.authorize(request.headers, request.tenant_id, profile, nil,
+      case AuthTokenCache.authorize_timed(request.headers, request.tenant_id, profile, nil,
              renew: rejected,
              trace_id: Map.get(request, :trace_id)
            ) do
-        {:ok, headers} ->
-          {:ok, %{request | headers: headers} |> Map.put(:redact_credentials, true), profile}
+        {{:ok, headers}, time_us} ->
+          sent = %{request | headers: headers} |> Map.put(:redact_credentials, true)
+          {:ok, sent, profile, time_us}
 
-        {:error, detail} ->
+        {{:error, detail}, time_us} ->
           {:error, "auth_failed",
-           "no token from auth profile #{inspect(profile.name)}: #{detail}", request}
+           "no token from auth profile #{inspect(profile.name)}: #{detail}", request, time_us}
       end
     end
   end
 
-  defp with_token(request, _opts, _rejected), do: {:ok, request, nil}
+  defp with_token(request, _opts, _rejected), do: {:ok, request, nil, 0}
 
   # On the proxy's own token request for the profile (`token_fetch`, its
   # token endpoint on a host whose pipeline makes this call) the token is
@@ -1111,32 +1118,43 @@ defmodule AlterneraProxy.Plugins.Request do
   # it is the step's `http_status` failure. A 401 the forward side already
   # renewed for, its Authorize step on the call's host having sent the call
   # once more (`auth_renewal`, `Proxy.ForwardCall`), is not renewed again.
+  # A new token's fetch, failed or not, adds to `token_us`.
   defp renewed(
-         {{:error, "http_status", _message, 401, %{auth_renewal: _outcome}}, _calls} = first,
+         {{:error, "http_status", _message, 401, %{auth_renewal: _outcome}} = result, calls},
          _request,
          _sent,
          _opts,
          _profile,
-         _deadline
+         _deadline,
+         token_us
        ),
-       do: first
+       do: {result, calls, token_us}
 
   defp renewed(
-         {{:error, "http_status", _message, 401, _response}, calls} = first,
+         {{:error, "http_status", _message, 401, _response} = result, calls},
          request,
          sent,
          opts,
          profile,
-         deadline
+         deadline,
+         token_us
        )
        when not is_nil(profile) do
     case with_token(request, opts, authorization_value(sent.headers)) do
-      {:ok, renewed, _profile} -> renewed_attempts(renewed, opts, deadline, calls)
-      _no_token -> first
+      {:ok, renewed, _profile, time_us} ->
+        {result, calls} = renewed_attempts(renewed, opts, deadline, calls)
+        {result, calls, token_us + time_us}
+
+      {:error, "auth_failed", _message, _request, time_us} ->
+        {result, calls, token_us + time_us}
+
+      _no_token ->
+        {result, calls, token_us}
     end
   end
 
-  defp renewed(result, _request, _sent, _opts, _profile, _deadline), do: result
+  defp renewed({result, calls}, _request, _sent, _opts, _profile, _deadline, token_us),
+    do: {result, calls, token_us}
 
   # The renewed call's attempts are numbered after the first round's in the
   # step's calls, and get the retry policy's attempts of their own.

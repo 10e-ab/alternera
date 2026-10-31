@@ -1154,10 +1154,14 @@ variables and `${allowed_methods}` need the running pipelines, so
   `Authorization` key, in the case the headers carry it, as a
   `redact_headers` directive, the one a Configuration step's list
   produces, so the recording redacts the header whether or not the
-  tenant redacts, and `summary.auth_profile`, the profile's name. In a
+  tenant redacts, and `summary.auth_profile`, the profile's name, with
+  `summary.outbound_us` when a token was fetched
+  (`AuthTokenCache.authorize_timed/5`; a cached token or a remembered
+  failure adds none). In a
   preview (`dry_run?` in the context) it fetches no token and writes
   `(token of auth profile "<name>")` instead. No
-  profile (`:nomatch`) or no token is `{:error, "auth_failed", message}`,
+  profile (`:nomatch`) is `{:error, "auth_failed", message}`, and no
+  token the same with `%{outbound_us: time}` as a fourth element,
   the message naming the profile or the URL's scheme, host and port
   only, so the request is not forwarded without its token. The fetch joins
   the exchange's trace (`trace_id`, else the request's id). Outside a

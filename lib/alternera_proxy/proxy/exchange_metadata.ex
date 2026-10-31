@@ -93,9 +93,9 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadata do
   a phase run without a span (On error), counts its steps' own time.
   Waiting for a held body is in none of them, nor is the execution's
   recording. `outbound` is the part of `request` and `response` the steps
-  spent waiting on calls outside the proxy (a Request step's calls,
-  `Pipelines.StepOutcomes.outbound_time/1`): the called services' time, not
-  the proxy's. A row recorded before it existed reads it as nil.
+  spent waiting on calls outside the proxy (a Request step's calls, a token
+  fetch, `Pipelines.StepOutcomes.outbound_time/1`): the called services'
+  time, not the proxy's. A row recorded before it existed reads it as nil.
   `reductions` is not a time: the reductions every applied pipeline's steps
   spent, every phase's (`Pipelines.StepOutcomes.total_reductions/1`), the
   work counter builds are compared on; nil on a row recorded before it.

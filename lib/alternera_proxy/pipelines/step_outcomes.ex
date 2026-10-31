@@ -248,8 +248,9 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
     * `time`, in µs, by the phase each step ran in (`request`,
       `request_body`, `response`, `response_body`): each entry's `time_us`;
     * `outbound`, in µs: each entry's `summary.outbound_us` (a Request
-      step's calls, every attempt and redirect, its failed ones too), a
-      called pipeline's included. Part of the steps' time, not added to it;
+      step's calls, every attempt and redirect, its failed ones too, and a
+      token fetch, an Authorize step's too), a called pipeline's included.
+      Part of the steps' time, not added to it;
     * `reductions`: each entry's `reductions` (`Pipelines.Reductions`), every
       phase's. An entry recorded before steps counted them adds nothing.
 

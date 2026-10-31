@@ -61,14 +61,29 @@ defmodule AlterneraProxy.Testing.AuthTokenCache do
   @spec ensure_token(String.t(), AuthProfile.t(), String.t() | nil, keyword()) ::
           {:ok, token()} | {:error, error()}
   def ensure_token(tenant_id, %AuthProfile{} = profile, environment_id, opts \\ []) do
+    tenant_id |> timed_token(profile, environment_id, opts) |> elem(0)
+  end
+
+  # `ensure_token/4` with the time it waited on the token service, in µs: 0
+  # on a cached token and on a remembered failure, neither of which leaves
+  # the proxy. A failure is read here as the refresh would read it, so that
+  # the wait timed below is a real fetch.
+  defp timed_token(tenant_id, profile, environment_id, opts) do
     key = key(tenant_id, profile.id, environment_id)
 
-    case lookup_valid(key) do
-      {:ok, entry} ->
-        {:ok, %{token: entry.token, header_prefix: entry.header_prefix}}
+    with :stale <- lookup_valid(key),
+         nil <- recent_failure(key) do
+      trace_id = Keyword.get(opts, :trace_id)
 
-      :stale ->
-        call_refresh({:refresh, tenant_id, profile, environment_id, Keyword.get(opts, :trace_id)})
+      {time_us, result} =
+        :timer.tc(fn ->
+          call_refresh({:refresh, tenant_id, profile, environment_id, trace_id})
+        end)
+
+      {result, time_us}
+    else
+      {:ok, entry} -> {{:ok, %{token: entry.token, header_prefix: entry.header_prefix}}, 0}
+      {:error, _detail} = failure -> {failure, 0}
     end
   end
 
@@ -92,16 +107,32 @@ defmodule AlterneraProxy.Testing.AuthTokenCache do
           keyword()
         ) :: {:ok, map() | [{String.t(), String.t()}]} | {:error, String.t()}
   def authorize(headers, tenant_id, %AuthProfile{} = profile, environment_id, opts \\ []) do
+    headers |> authorize_timed(tenant_id, profile, environment_id, opts) |> elem(0)
+  end
+
+  @doc """
+  `authorize/5` with the time it waited on the token service, in µs, for a
+  pipeline step's outbound time (`Pipelines.StepOutcomes.outbound_time/1`):
+  0 when nothing left the proxy, a cached token or a remembered failure.
+  """
+  @spec authorize_timed(
+          map() | [{String.t(), String.t()}],
+          String.t(),
+          AuthProfile.t(),
+          String.t() | nil,
+          keyword()
+        ) :: {{:ok, map() | [{String.t(), String.t()}]} | {:error, String.t()}, non_neg_integer()}
+  def authorize_timed(headers, tenant_id, %AuthProfile{} = profile, environment_id, opts \\ []) do
     {rejected, opts} = Keyword.pop(opts, :renew)
     if rejected, do: drop_rejected(key(tenant_id, profile.id, environment_id), rejected)
 
-    case ensure_token(tenant_id, profile, environment_id, opts) do
-      {:ok, %{token: token, header_prefix: prefix}} ->
-        {:ok,
-         AuthHeaderWriter.put_authorization(headers, AuthHeaderWriter.header_value(prefix, token))}
+    case timed_token(tenant_id, profile, environment_id, opts) do
+      {{:ok, %{token: token, header_prefix: prefix}}, time_us} ->
+        value = AuthHeaderWriter.header_value(prefix, token)
+        {{:ok, AuthHeaderWriter.put_authorization(headers, value)}, time_us}
 
-      {:error, %{detail: detail}} ->
-        {:error, detail}
+      {{:error, %{detail: detail}}, time_us} ->
+        {{:error, detail}, time_us}
     end
   end
 

@@ -386,9 +386,10 @@ spins until the response arrives.
   waits for a held body is in none of them. When steps waited on calls
   outside the proxy, **of which outbound** follows: the part of request
   and response spent waiting on a Request step's calls (every attempt
-  and redirect, failed calls too), the called services' time rather
-  than the proxy's. A Call step to another pipeline is not outbound in
-  itself; the Request steps of the pipeline it calls are. Last comes the
+  and redirect, failed calls too) and on fetching an auth profile's
+  token, the called services' time rather than the proxy's. A Call step
+  to another pipeline is not outbound in itself; the Request steps of the
+  pipeline it calls are. Last comes the
   steps' **reductions**, the work every pipeline's steps did as the
   Erlang VM counts it, which does not change with the machine's load
   (matching is not in it). Each step also records its
