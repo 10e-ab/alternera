@@ -7154,13 +7154,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
       {:ok, value} ->
         outs = keep_item(acc.outs, index, [item_out(out, index)])
         acc = %{acc | results: [value | acc.results], outs: outs}
-        {:cont, {:ok, acc, %{frame | ex: sub.ex}}}
+        {:cont, {:ok, acc, item_done(frame, sub, step, index)}}
 
       {:error, error} ->
-        for_each_failed(step, run, {index, [item_out(out, index)]}, error, acc, %{
-          frame
-          | ex: sub.ex
-        })
+        frame = item_done(frame, sub, step, index)
+        for_each_failed(step, run, {index, [item_out(out, index)]}, error, acc, frame)
     end
   end
 
@@ -7173,12 +7171,28 @@ defmodule AlterneraProxy.Pipelines.Runner do
         "the called pipeline answered the request; an iteration cannot answer (use Return)"
       )
 
-    for_each_failed(step, run, {index, [item_out(out, index)]}, error, acc, %{frame | ex: sub.ex})
+    frame = item_done(frame, sub, step, index)
+    for_each_failed(step, run, {index, [item_out(out, index)]}, error, acc, frame)
   end
 
   defp for_each_iterated({:failed, error, sub}, step, run, index, acc, frame) do
     outs = sub.outcomes |> Enum.reverse() |> Enum.map(&item_out(&1, index))
-    for_each_failed(step, run, {index, outs}, error, acc, %{frame | ex: sub.ex})
+    for_each_failed(step, run, {index, outs}, error, acc, item_done(frame, sub, step, index))
+  end
+
+  # The exchange as the iteration left it, without what it kept under its
+  # scope (`fresh_scope/2`): a loop never comes back to an iteration, and up
+  # to `ForEach.max_items/0` of them would stay until the exchange ends.
+  defp item_done(frame, sub, step, index) do
+    scope = "#{frame.scope}>#{Map.get(step, :path)}#item-#{index}"
+    ex = fresh_scope(%{frame | ex: sub.ex, scope: scope}, true).ex
+
+    var_scopes =
+      Map.reject(Map.get(ex, :var_scopes) || %{}, fn {key, _vars} ->
+        key == scope or String.starts_with?(key, scope <> ">")
+      end)
+
+    %{frame | ex: Map.put(ex, :var_scopes, var_scopes)}
   end
 
   # A spent time limit ends the loop whatever `on_item_error` says.

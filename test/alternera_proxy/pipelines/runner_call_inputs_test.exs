@@ -498,6 +498,27 @@ defmodule AlterneraProxy.Pipelines.RunnerCallInputsTest do
       assert answer.content_type == "application/json"
     end
 
+    test "a JSON result made in the request's body phase is application/json", %{tenant: t} do
+      table = %{
+        "id" => "canonical",
+        "plugin" => "script",
+        "settings" => %{
+          "language" => "lua",
+          "source" => ~s|return {size = #req.body}|,
+          "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "unused"}}]
+        }
+      }
+
+      cache(t, [stored(t, "part", %{implementation: [table]})])
+      p = caller(t, %{implementation: [as_response(call("get", "part"))]})
+
+      {request, _applied, _continue?} = Runner.cascade_step(p, @request)
+      result = Runner.run_body([p], :request_body, "abc", "text/plain", Runner.exchange(request))
+
+      assert %{body: ~s({"size":3}), headers: %{"Content-Type" => "application/json"}} =
+               result.exchange.building
+    end
+
     test "a JSON result replaces a Content-Type that is not JSON", %{tenant: t} do
       table = %{
         "id" => "canonical",

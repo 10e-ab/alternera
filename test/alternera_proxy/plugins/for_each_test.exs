@@ -302,6 +302,18 @@ defmodule AlterneraProxy.Plugins.ForEachTest do
     end)
   end
 
+  test "keeps nothing of an iteration under its scope", %{tenant: t} do
+    cache(t, [
+      stored(t, "each", %{implementation: [var("kept", ~s(["x"])), returns("x")]})
+    ])
+
+    result = run(t, "[1,2,3]", for_each(%{}))
+
+    assert result.status == :cont
+    refute Enum.any?(Map.keys(result.exchange.var_scopes), &(&1 =~ "#item-"))
+    refute Enum.any?(Map.keys(result.exchange.steps), fn {_id, scope} -> scope =~ "#item-" end)
+  end
+
   test "the record keeps the first iterations and every failed one", %{tenant: t} do
     cache(t, [stored(t, "each", %{implementation: [returns("x")]})])
 
