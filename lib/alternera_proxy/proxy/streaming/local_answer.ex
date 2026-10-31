@@ -35,9 +35,9 @@ defmodule AlterneraProxy.Proxy.Streaming.LocalAnswer do
   """
 
   alias AlterneraProxy.MediaType
-  alias AlterneraProxy.Pipelines.StepOutcomes
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.ExchangeMetadata
+  alias AlterneraProxy.Proxy.Interceptors.PipelineHook
 
   @type answer :: %{
           required(:status) => 100..599,
@@ -175,7 +175,7 @@ defmodule AlterneraProxy.Proxy.Streaming.LocalAnswer do
   def put_recording(%ExchangeMetadata{} = meta, nil), do: meta
 
   def put_recording(%ExchangeMetadata{} = meta, stop) do
-    meta = ExchangeMetadata.update_pipelines(meta, &StepOutcomes.record_stop(&1, stop))
+    meta = ExchangeMetadata.update_pipelines(meta, &PipelineHook.record_stop(&1, stop))
 
     # A response cache's hit (spec 062 S3) says so: `answered_by: "cache"`.
     case stop do

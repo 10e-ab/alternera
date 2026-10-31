@@ -1,0 +1,88 @@
+defmodule AlterneraProxy.Proxy.InterceptorsTest do
+  use ExUnit.Case, async: true
+
+  alias AlterneraProxy.Pipelines.ProxyHook, as: PipelinesProxyHook
+  alias AlterneraProxy.Proxy.Interceptors.PipelineHook
+  alias AlterneraProxy.Proxy.Interceptors.TestHook
+  alias AlterneraProxy.Testing.ProxyHook, as: TestingProxyHook
+
+  @proxy ~r/^Elixir\.AlterneraProxy\.(Proxy|ReverseProxy)(\.|$)/
+  @interceptors ~r/^Elixir\.AlterneraProxy\.(Pipelines|Plugins?|Testing|Review)(\.|$)/
+  # The SDK modules the proxy calls: the body handle it spools and streams, and
+  # the template language behind `HttpUtils`. Neither calls any of the above.
+  @sdk [AlterneraProxy.Plugin.Body, AlterneraProxy.Plugin.Variables]
+
+  defp beams do
+    :alternera_proxy
+    |> Application.app_dir("ebin")
+    |> Path.join("*.beam")
+    |> Path.wildcard()
+  end
+
+  defp imports(beam) do
+    {:ok, {_module, [imports: imports]}} =
+      :beam_lib.chunks(String.to_charlist(beam), [:imports])
+
+    imports
+  end
+
+  test "the configured implementations are registered at start" do
+    assert :persistent_term.get(PipelineHook) == PipelinesProxyHook
+    assert :persistent_term.get(TestHook) == TestingProxyHook
+  end
+
+  test "the proxy calls neither pipelines nor tests but through a hook" do
+    calls =
+      for beam <- beams(),
+          Path.basename(beam, ".beam") =~ @proxy,
+          {module, function, arity} <- imports(beam),
+          Atom.to_string(module) =~ @interceptors,
+          module not in @sdk do
+        {Path.basename(beam, ".beam"), module, function, arity}
+      end
+
+    assert calls == []
+  end
+
+  test "each hook function hands on to a callback of the same name and arity" do
+    for {hook, plain} <- [
+          {PipelineHook, [register: 1, stop: 1, key: 1]},
+          {TestHook,
+           [register: 1, unavailable: 1, cap_bytes: 1, control_header_key?: 1, dispatch: 6]}
+        ] do
+      functions = hook.__info__(:functions) -- plain
+      callbacks = hook.behaviour_info(:callbacks)
+
+      assert Enum.sort(functions -- [:__info__]) == Enum.sort(callbacks)
+    end
+  end
+
+  describe "a request with no pipelines reaches no implementation" do
+    test "an exchange without a stop reads nil" do
+      assert PipelineHook.stop(nil) == nil
+      assert PipelineHook.stop(%{stop: nil}) == nil
+      assert PipelineHook.stop(%{stop: %{status: :error}}) == %{status: :error}
+    end
+
+    test "a nil fill is answered by the hook" do
+      assert PipelineHook.open_fill([], %{}) == nil
+      assert PipelineHook.feed_fill(nil, "bytes") == nil
+      assert PipelineHook.fill_trailers(nil, []) == nil
+      assert PipelineHook.fill_keeping?(nil) == false
+      assert PipelineHook.finalize_fill(nil) == :ok
+      assert PipelineHook.discard_fill(nil, "aborted") == :ok
+    end
+  end
+
+  test "a pipeline goes by its id, a compiled payload by its pipeline_id" do
+    assert PipelineHook.key(%{id: "a", pipeline_id: "b"}) == "a"
+    assert PipelineHook.key(%{pipeline_id: "b"}) == "b"
+  end
+
+  test "a control header is told by its prefix, in any case" do
+    assert TestHook.control_header_key?("alternera-proxy-test-id")
+    assert TestHook.control_header_key?("ALTERNERA-PROXY-TEST-ID")
+    refute TestHook.control_header_key?("content-type")
+    refute TestHook.control_header_key?(:atom)
+  end
+end

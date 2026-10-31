@@ -39,11 +39,6 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   alias Plug.Conn.Status
 
   alias AlterneraProxy.BodyStorage
-  alias AlterneraProxy.Pipelines.BodyMatch, as: PipelinesBodyMatch
-  alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Pipelines.StepOutcomes
-  alias AlterneraProxy.Pipelines.Store.ResponseFill
-  alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.AuthRenewal
   alias AlterneraProxy.Proxy.BodySpool
@@ -56,6 +51,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   alias AlterneraProxy.Proxy.ForwardedTarget
   alias AlterneraProxy.Proxy.HeldBytesBudget
   alias AlterneraProxy.Proxy.HttpUtils
+  alias AlterneraProxy.Proxy.Interceptors.PipelineHook
+  alias AlterneraProxy.Proxy.Interceptors.TestHook
   alias AlterneraProxy.Proxy.LingeringClose
   alias AlterneraProxy.Proxy.OriginalRequest
   alias AlterneraProxy.Proxy.OriginalResponse
@@ -92,14 +89,6 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias AlterneraProxy.Proxy.Streaming.Bridge.{H1ToH2Translator, HeaderTranslator}
-
-  alias AlterneraProxy.Testing.{
-    AutoMockDispatch,
-    BodyMatch,
-    MockScript,
-    TestExecutor,
-    TestMatcher
-  }
 
   @recv_timeout_default 30_000
 
@@ -706,7 +695,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       {:ok, state, parsed} ->
         # A request body step answered or failed: served with the body
         # already read, no upstream contact.
-        case Runner.stop(exchange_of(parsed)) do
+        case PipelineHook.stop(exchange_of(parsed)) do
           nil ->
             forward_transformed(state, parsed)
 
@@ -775,7 +764,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       # `auto_mock_action != nil` (`http_proxy_server.ex`). The headers of a
       # reverse client, or of a proxy user that is not opted in, are not
       # acted on, so such a request is matched like any other.
-      AutoMockDispatch.mutation?(parsed.headers, state.reverse, state.auth_info, state.tenant_id) ->
+      TestHook.mutation?(parsed.headers, state.reverse, state.auth_info, state.tenant_id) ->
         forward_after_mock_check(state, parsed)
 
       is_nil(state.tenant_id) ->
@@ -858,7 +847,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     request = head_pipeline_request(state, parsed)
 
     try do
-      BodyMatch.decide(request, state.tenant_id, parsed.body_mode != :none)
+      TestHook.decide(request, state.tenant_id, parsed.body_mode != :none)
     rescue
       e ->
         Logger.warning(
@@ -866,7 +855,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
             Exception.format(:error, e, __STACKTRACE__)
         )
 
-        {:head, BodyMatch.unavailable(request), {:error, :no_match}, 0, nil}
+        {:head, TestHook.unavailable(request), {:error, :no_match}, 0, nil}
     end
   end
 
@@ -1001,7 +990,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp after_pipelines_with_body(state, parsed, raw_body, match_body) do
-    if AutoMockDispatch.mutation?(
+    if TestHook.mutation?(
          parsed.headers,
          state.reverse,
          state.auth_info,
@@ -1024,7 +1013,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         serve_pipeline_answer(state, parsed, stop, :drain)
 
       # As in `dispatch_after_pipelines/2`: only a mutation the client may send.
-      AutoMockDispatch.mutation?(
+      TestHook.mutation?(
         parsed.headers,
         state.reverse,
         state.auth_info,
@@ -1082,10 +1071,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp switched_mock_match(%{tenant_id: nil}, _parsed, _stop, _body), do: nil
 
   defp switched_mock_match(state, parsed, stop, body) do
-    if LocalAnswer.replaceable_by_mock?(stop) and TestMatcher.switched_mocks?(state.tenant_id) do
+    if LocalAnswer.replaceable_by_mock?(stop) and TestHook.switched_mocks?(state.tenant_id) do
       request = pipeline_answer_request(state, parsed, body)
 
-      case TestExecutor.find_switched_mock(request, state.tenant_id) do
+      case TestHook.find_switched_mock(request, state.tenant_id) do
         {{:ok, test, match_info}, lookup_us} ->
           {request, test, match_info, lookup_us}
 
@@ -1108,7 +1097,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp pipeline_answer_request(state, parsed, _drain_or_read) do
     request = head_pipeline_request(state, parsed)
-    if parsed.body_mode == :none, do: request, else: BodyMatch.unavailable(request)
+    if parsed.body_mode == :none, do: request, else: TestHook.unavailable(request)
   end
 
   # The switched mock answers: the spy that matches watches its answer, the
@@ -1138,7 +1127,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         parsed = put_spy_request(parsed, request)
         body = watched_answer_body(body)
 
-        case TestExecutor.execute_matched(test, match_info, request, state.tenant_id, lookup_us) do
+        case TestHook.execute_matched(test, match_info, request, state.tenant_id, lookup_us) do
           {:ok, mock_response} ->
             serve_switched_mock(state, parsed, stop, body, test, mock_response)
 
@@ -1162,7 +1151,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp watched_answer_body(read), do: read
 
   defp serve_switched_mock(state, parsed, stop, body, test, mock_response) do
-    response = TestExecutor.create_response(mock_response)
+    response = TestHook.create_response(mock_response)
 
     answer = %{
       status: response.status || 200,
@@ -1205,7 +1194,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp watch_pipeline_answer(state, parsed, :drain) do
     request = head_pipeline_request(state, parsed)
-    request = if parsed.body_mode == :none, do: request, else: BodyMatch.unavailable(request)
+    request = if parsed.body_mode == :none, do: request, else: TestHook.unavailable(request)
     parsed = put_watching_spy(state, parsed, request)
 
     case Map.get(parsed, :spy_info) do
@@ -1389,7 +1378,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     applied = meta.pipelines
 
     case applied != [] and
-           Runner.upstream_failure(applied, type, message, status, meta.exchange) do
+           PipelineHook.upstream_failure(applied, type, message, status, meta.exchange) do
       {:respond, answer, handled} ->
         parsed
         |> record_handler(applied, handled)
@@ -1481,7 +1470,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp report_auth_renewal(_state, _outcome), do: :ok
 
   # Each On error that ran keeps its outcomes on its own pipeline.
-  defp handler_outcomes(applied, handled), do: StepOutcomes.by_handler(applied, handled)
+  defp handler_outcomes(applied, handled), do: PipelineHook.by_handler(applied, handled)
 
   # The upstream's headers an earlier response step kept, or nil.
   defp upstream_headers_of(%{original_response: %{headers: headers}}), do: headers
@@ -1513,9 +1502,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
               label: "H1PoolForwarder"
             )
 
-          case LocalAnswer.for_stop(Runner.stop(meta.exchange)) do
+          case LocalAnswer.for_stop(PipelineHook.stop(meta.exchange)) do
             nil -> {meta, stop, %{answer | headers: headers, body: body}}
-            {_kind, second} -> {meta, Runner.stop(meta.exchange), second}
+            {_kind, second} -> {meta, PipelineHook.stop(meta.exchange), second}
           end
 
         {:fail_closed, answer} ->
@@ -1720,7 +1709,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # body step (`resolve_forward_call_body/3`), and the call fails closed
   # when it cannot be read for that.
   defp resolve_after_body_steps(state, parsed, pipelines) do
-    if stamped_call_body?(state) and Runner.stop(exchange_of(parsed)) == nil,
+    if stamped_call_body?(state) and PipelineHook.stop(exchange_of(parsed)) == nil,
       do: resolve_forward_call_body(state, parsed, pipelines),
       else: {:ok, state, parsed}
   end
@@ -2430,7 +2419,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # Returns `:keep_alive` or `:close`.
   defp serve_body_matcher_mock(state, parsed, mock_response, raw_body) do
     {parsed, status_int, resp_headers, served_body, body_bin} =
-      mock_response_after_steps(state, parsed, TestExecutor.create_response(mock_response))
+      mock_response_after_steps(state, parsed, TestHook.create_response(mock_response))
 
     keep_alive? = parsed.keep_alive?
 
@@ -2532,10 +2521,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
           nil ->
             # The body is there but was not read: body conditions fail.
-            pipeline_request = state |> head_pipeline_request(parsed) |> BodyMatch.unavailable()
+            pipeline_request = state |> head_pipeline_request(parsed) |> TestHook.unavailable()
 
             {result, lookup_us, mode} =
-              TestExecutor.find_match_measured(pipeline_request, state.tenant_id)
+              TestHook.find_match_measured(pipeline_request, state.tenant_id)
 
             {pipeline_request, result, lookup_us, add_test_matching(parsed, lookup_us, mode)}
         end
@@ -2606,7 +2595,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
          captured_body,
          lookup_us
        ) do
-    case TestExecutor.execute_matched(
+    case TestHook.execute_matched(
            test,
            match_info,
            pipeline_request,
@@ -2707,7 +2696,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       SpyInjection.assertions_touch_request_body?(Map.get(test, :assertions)) ->
         inspection_buf_cap(state)
 
-      MockScript.reads_request_body?(test) ->
+      TestHook.reads_request_body?(test) ->
         body_match_cap(state)
 
       true ->
@@ -2960,7 +2949,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       {:served, :close, state}
     else
       {parsed, status_int, resp_headers, served_body, body_bin} =
-        mock_response_after_steps(state, parsed, TestExecutor.create_response(mock_response))
+        mock_response_after_steps(state, parsed, TestHook.create_response(mock_response))
 
       {wire_headers, acc0} =
         spy_on_answer(state, parsed, acc0, status_int, resp_headers, served_body)
@@ -3074,7 +3063,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     # is what the client gets and what is recorded.
     stop =
       case meta do
-        %ExchangeMetadata{} -> Runner.stop(ExchangeMetadata.exchange(meta))
+        %ExchangeMetadata{} -> PipelineHook.stop(ExchangeMetadata.exchange(meta))
         _none -> nil
       end
 
@@ -3268,7 +3257,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     pipeline_request = build_pipeline_request(state, parsed)
     body? = parsed.body_mode != :none
 
-    case PipelinesBodyMatch.decide(pipeline_request, state.tenant_id, body?, pipeline_opts(state)) do
+    case PipelineHook.decide(pipeline_request, state.tenant_id, body?, pipeline_opts(state)) do
       {:head, decision} -> handle_pipeline_decision(state, parsed, decision)
       :read_body -> {:read_body, parsed}
     end
@@ -3289,7 +3278,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     pipeline_request = build_pipeline_request(state, parsed)
 
     decision =
-      PipelinesBodyMatch.with_body(
+      PipelineHook.with_body(
         pipeline_request,
         state.tenant_id,
         match_body,
@@ -3894,7 +3883,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp record_step_outcomes(parsed, phase, outcomes) do
     update_meta(parsed, fn meta ->
-      ExchangeMetadata.update_pipelines(meta, &StepOutcomes.record(&1, phase, outcomes))
+      ExchangeMetadata.update_pipelines(meta, &PipelineHook.record_outcomes(&1, phase, outcomes))
     end)
   end
 
@@ -3965,7 +3954,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   #      `environment_id` from spy_info. Verbatim from H2HolderCodec.
 
   # Cap for a body read to MATCH a test: the tenant's `body_match_max_bytes`.
-  defp body_match_cap(%{tenant_id: tenant_id}), do: BodyMatch.cap_bytes(tenant_id)
+  defp body_match_cap(%{tenant_id: tenant_id}), do: TestHook.cap_bytes(tenant_id)
 
   # Cap for the inspection buffer. Mirrors `H2HolderCodec.spy_buffer_cap/1`.
   defp inspection_buf_cap(%{tenant_id: nil}), do: BodyStorage.inline_threshold()
@@ -4576,7 +4565,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp secret_token_for(%{forward_call: %{secret_token: token}}) when is_binary(token),
     do: token
 
-  defp secret_token_for(_state), do: WireSecrets.new_token()
+  defp secret_token_for(_state), do: PipelineHook.new_token()
 
   # The exchange's trace (`Proxy.TraceContext`), in order: the trace of the
   # exchange whose Request step made this call, the one an internal sender
@@ -6198,7 +6187,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
           # (the upstream failed before its head, a crash on the way) ends
           # here: its waiters go upstream now, not at the flight's timeout.
           # A no-op for one already stored or abandoned.
-          Runner.abandon_response_fills(exchange_of(parsed))
+          PipelineHook.abandon_response_fills(exchange_of(parsed))
         end
 
       {:error, :budget_exhausted} ->
@@ -6411,8 +6400,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     # recording took the head as the steps left it (`Pipelines.WireSecrets`).
     token = Map.get(parsed, :secret_token)
 
-    with {:ok, h2_path} <- WireSecrets.resolve_url(h2_path, state.tenant_id, token),
-         {:ok, headers} <- WireSecrets.resolve_headers(parsed.headers, state.tenant_id, token) do
+    with {:ok, h2_path} <- PipelineHook.resolve_url(h2_path, state.tenant_id, token),
+         {:ok, headers} <- PipelineHook.resolve_headers(parsed.headers, state.tenant_id, token) do
       start_bridge(
         state,
         parsed,
@@ -8037,8 +8026,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       headers: headers_list_to_map(parsed.headers)
     }
 
-    type = Runner.fail_closed_type(request, request, nil)
-    answer = Runner.fail_closed_answer(error, request, type)
+    type = PipelineHook.fail_closed_type(request, request, nil)
+    answer = PipelineHook.fail_closed_answer(error, request, type)
     {answer.status, answer.headers, answer.body}
   end
 
@@ -8095,7 +8084,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     # pipeline steps left in the head are resolved now, after the recording
     # took the head as the steps left it (`Pipelines.WireSecrets`). A
     # retry re-enters with the same `parsed` and resolves again.
-    case WireSecrets.resolve_head(
+    case PipelineHook.resolve_head(
            parsed.request_line,
            upstream_headers_block,
            state.tenant_id,
@@ -8612,13 +8601,13 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     pipeline_request =
       case body do
         {:ok, decoded} -> state |> head_pipeline_request(parsed) |> Map.put(:body, decoded)
-        :unavailable -> state |> head_pipeline_request(parsed) |> BodyMatch.unavailable()
+        :unavailable -> state |> head_pipeline_request(parsed) |> TestHook.unavailable()
       end
 
     try do
       # Timed: this second pass belongs to the request's test decision
       # window as much as the head match did.
-      {result, lookup_us, mode} = TestExecutor.execute_timed(pipeline_request, state.tenant_id)
+      {result, lookup_us, mode} = TestHook.execute_timed(pipeline_request, state.tenant_id)
       parsed = add_test_matching(parsed, lookup_us, mode)
 
       case result do
@@ -8707,7 +8696,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         status_pseudo(status) ++ restore_response_header_case(parsed, resp_headers)
       )
 
-    case Runner.stop(exchange_of(parsed)) do
+    case PipelineHook.stop(exchange_of(parsed)) do
       nil ->
         recv_phase_continue(state, conn, parsed, acc, status, resp_headers, raw_resp_head)
 
@@ -8723,13 +8712,13 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # that end the body cleanly store it (`Recording.finish_cache_fill/1`);
   # every other end gives it up.
   defp open_cache_fill(acc, parsed, status, headers) do
-    case Runner.response_fills(exchange_of(parsed)) do
+    case PipelineHook.response_fills(exchange_of(parsed)) do
       [] ->
         acc
 
       fills ->
         head = %{status: status, headers: restore_response_header_case(parsed, headers)}
-        Recording.open_cache_fill(acc, ResponseFill.open(fills, head))
+        Recording.open_cache_fill(acc, PipelineHook.open_fill(fills, head))
     end
   end
 
@@ -8911,8 +8900,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
     cond do
       # A step that requires the body failed because it could not be held.
-      stop = Runner.stop(exchange_of(parsed)) ->
-        Runner.abandon_response_fills(exchange_of(parsed))
+      stop = PipelineHook.stop(exchange_of(parsed)) ->
+        PipelineHook.abandon_response_fills(exchange_of(parsed))
         answer_response(state, conn, parsed, acc, status, resp_headers, stop)
 
       plan = Map.get(parsed, :response_stream) ->
@@ -8938,7 +8927,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
           )
         after
           HeldBytesBudget.release(Map.get(parsed, :response_held_claim))
-          Runner.abandon_response_fills(exchange_of(parsed))
+          PipelineHook.abandon_response_fills(exchange_of(parsed))
         end
 
       # T103: a spy matched but asserts only on URL/headers (or no
@@ -9314,9 +9303,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # go on with (`Runner.stream_chunk/2`) is cut off where it is.
   # Tagged `{:ok, …}`: the runner's own results are bare 2-tuples, which a
   # `with` clause would confuse with `{:error, reason}`.
-  defp streamed_start(plan), do: tag_stream(Runner.stream_start(plan.filters))
-  defp streamed_chunk(filters, bytes), do: tag_stream(Runner.stream_chunk(filters, bytes))
-  defp streamed_finish(filters), do: tag_stream(Runner.stream_finish(filters))
+  defp streamed_start(plan), do: tag_stream(PipelineHook.stream_start(plan.filters))
+  defp streamed_chunk(filters, bytes), do: tag_stream(PipelineHook.stream_chunk(filters, bytes))
+  defp streamed_finish(filters), do: tag_stream(PipelineHook.stream_finish(filters))
 
   defp tag_stream({:error, failure}), do: {:error, {:stream_filter_failed, failure}}
   defp tag_stream({out, rest}), do: {:ok, out, rest}
@@ -9332,7 +9321,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   # A reason for the log: a streamed step's failure by its kind and its
   # error's type and message, not the whole error; anything else as it is.
-  defp failure_text({kind, %Runner.Error{type: type, message: message}}),
+  defp failure_text({kind, %{type: type, message: message}}),
     do: "#{inspect(kind)} (#{type}: #{message})"
 
   defp failure_text(reason), do: inspect(reason)
@@ -9455,7 +9444,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # a held body's do (`rewrite_response_body/4`). Returns the body as sent,
   # for the caller to release once the recording linked it.
   defp record_streamed(parsed, {plan, summaries, out_spool}, side, content_type) do
-    outcomes = Runner.stream_outcomes(plan.outcomes, summaries)
+    outcomes = PipelineHook.stream_outcomes(plan.outcomes, summaries)
 
     parsed =
       parsed
@@ -9497,7 +9486,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp answer_past_hold(state, conn, parsed, fold, status, resp_headers) do
     discard_spool(fold)
-    stop = Runner.stop(exchange_of(parsed))
+    stop = PipelineHook.stop(exchange_of(parsed))
     answer_response(state, conn, parsed, fold.rec, status, resp_headers, stop)
   end
 
@@ -9570,7 +9559,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp spy_overflow(state, parsed, resp_headers, status, bytes, fold) do
     past = response_past_hold(parsed, resp_headers, fold.skip_reason)
 
-    if Runner.stop(exchange_of(past)) != nil,
+    if PipelineHook.stop(exchange_of(past)) != nil,
       do: {:error, {:response_body_refused, past}},
       else: spy_overflow_leg(state, parsed, resp_headers, status, bytes, %{fold | past: past})
   end
@@ -9730,7 +9719,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     # redacted on a hit too. A response a step answered in place of is not
     # kept (`Recording.replace_response/4` gives it up).
     result =
-      case Runner.stop(exchange_of(parsed)) do
+      case PipelineHook.stop(exchange_of(parsed)) do
         nil ->
           acc = Recording.finish_cache_fill(acc)
           send_spy_body(state, conn, parsed, acc, eval_headers, resp_headers, status, sent_body)
@@ -10150,7 +10139,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp watch_mock_answer(_state, parsed, _request, _test), do: parsed
 
   defp put_watching_spy(state, parsed, request) do
-    case TestExecutor.watching_spy(request, state.tenant_id) do
+    case TestHook.watching_spy(request, state.tenant_id) do
       {:spy_and_continue, spy_info} ->
         parsed
         |> Map.put(:spy_info, Map.put(spy_info, :pipeline_request, request))
@@ -10172,7 +10161,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     do: state |> head_pipeline_request(parsed) |> Map.put(:body, decoded)
 
   defp request_with_match_body(state, parsed, :unavailable),
-    do: state |> head_pipeline_request(parsed) |> BodyMatch.unavailable()
+    do: state |> head_pipeline_request(parsed) |> TestHook.unavailable()
 
   # Scores the spy watching an answer the proxy gave itself on that answer
   # as the client gets it: the headers to send, with the spy's
@@ -11121,7 +11110,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     # re-create duplicates.
     request_data = with_original_identity(build_pipeline_request(state, parsed), parsed)
 
-    AutoMockDispatch.dispatch(
+    TestHook.dispatch(
       exchange_view,
       parsed.headers,
       state.tenant_id,
@@ -11144,7 +11133,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp capture_pipeline_answer({:ok, exchange_view} = result, state, parsed, %{status: :respond}) do
     request_data = with_original_identity(build_pipeline_request(state, parsed), parsed)
 
-    AutoMockDispatch.dispatch(
+    TestHook.dispatch(
       exchange_view,
       parsed.headers,
       state.tenant_id,

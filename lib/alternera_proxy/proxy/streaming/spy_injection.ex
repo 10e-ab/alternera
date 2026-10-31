@@ -23,9 +23,8 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjection do
 
   require Logger
 
+  alias AlterneraProxy.Proxy.Interceptors.TestHook
   alias AlterneraProxy.Proxy.Streaming.InspectionBuffer
-  alias AlterneraProxy.Testing.ExecutionRedaction
-  alias AlterneraProxy.Testing.TestExecutor
 
   @doc """
   Evaluate the spy's assertions against the response — the single shared
@@ -78,7 +77,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjection do
     }
 
     {status, assertion_results, evaluation_duration, _t, _req, _resp, _tid} =
-      TestExecutor.evaluate_assertions_post_response(
+      TestHook.evaluate_assertions_post_response(
         test,
         request,
         response,
@@ -100,7 +99,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjection do
 
       Logger.error(
         "[SpyInjection] spy evaluation error: " <>
-          ExecutionRedaction.format_crash(e, __STACKTRACE__, credentials?)
+          TestHook.format_crash(e, __STACKTRACE__, credentials?)
       )
 
       # A crashed evaluation must not report success: the client would see
@@ -120,7 +119,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjection do
 
       # An exception message can quote the value it was raised over.
       if credentials? do
-        {:failure, ExecutionRedaction.assertion_results(crashed)}
+        {:failure, TestHook.redact_assertion_results(crashed)}
       else
         {:failure, crashed}
       end
@@ -524,7 +523,7 @@ defmodule AlterneraProxy.Proxy.Streaming.SpyInjection do
   # very thing that was malformed: anything that is not a map carries no mark.
   defp carries_credentials?(%{} = spy_info) do
     Map.get(spy_info, :redact_credentials) == true or
-      ExecutionRedaction.carries_credentials?(Map.get(spy_info, :pipeline_request))
+      TestHook.carries_credentials?(Map.get(spy_info, :pipeline_request))
   end
 
   defp carries_credentials?(_spy_info), do: false

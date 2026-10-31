@@ -23,6 +23,7 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
 
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.StepVars
+  alias AlterneraProxy.Proxy.Interceptors.PipelineHook
 
   @entry_keys [
     :id,
@@ -161,7 +162,7 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
   names its id `id`, the compiled payload `pipeline_id`.
   """
   @spec key(map()) :: term()
-  def key(pipeline), do: Map.get(pipeline, :id) || Map.get(pipeline, :pipeline_id)
+  defdelegate key(pipeline), to: PipelineHook
 
   @doc """
   One outcome as an execution summary records it (`Pipelines.Runner`'s

@@ -1,0 +1,207 @@
+defmodule AlterneraProxy.Pipelines.ProxyHook do
+  @moduledoc """
+  Pipelines as the proxy sees them (`Proxy.Interceptors.PipelineHook`).
+
+  Hands each callback to the module that does the work.
+  """
+
+  @behaviour AlterneraProxy.Proxy.Interceptors.PipelineHook
+
+  alias AlterneraProxy.Pipelines.BodyMatch
+  alias AlterneraProxy.Pipelines.CompilationSupervisor
+  alias AlterneraProxy.Pipelines.Engine
+  alias AlterneraProxy.Pipelines.Evaluator
+  alias AlterneraProxy.Pipelines.ExecutionBuffer
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Revisions
+  alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Pipelines.Runner.Error
+  alias AlterneraProxy.Pipelines.Runtime
+  alias AlterneraProxy.Pipelines.StepOutcomes
+  alias AlterneraProxy.Pipelines.Store
+  alias AlterneraProxy.Pipelines.Store.Flight
+  alias AlterneraProxy.Pipelines.Store.ResponseFill
+  alias AlterneraProxy.Pipelines.WireSecrets
+  alias AlterneraProxy.SystemActor
+
+  require Ash.Query
+  require Logger
+
+  @impl true
+  defdelegate decide(request, tenant_id, body?, opts), to: BodyMatch
+  @impl true
+  defdelegate with_body(request, tenant_id, body, opts), to: BodyMatch
+
+  @impl true
+  defdelegate exchange(request), to: Runner
+  @impl true
+  defdelegate needs_phase?(pipelines, phase), to: Runner
+  @impl true
+  defdelegate uses_exchange?(pipelines), to: Runner
+  @impl true
+  defdelegate keep_request_body?(pipelines), to: Runner
+  @impl true
+  defdelegate charge_phase(exchange, phase, us), to: Runner
+  @impl true
+  defdelegate max_call_depth, to: Runner
+
+  @impl true
+  defdelegate run_response(pipelines, response, exchange), to: Runner
+  @impl true
+  defdelegate upstream_failure(pipelines, type, message, status, exchange), to: Runner
+
+  @impl true
+  defdelegate plan_body(pipelines, phase, exchange, content_type), to: Runner
+  @impl true
+  defdelegate run_body(pipelines, phase, body, content_type, exchange, opts), to: Runner
+  @impl true
+  defdelegate refuses_unheld?(pipeline), to: Runner
+  @impl true
+  defdelegate holding_body_steps?(pipelines, phase), to: Runner
+  @impl true
+  defdelegate runs_unheld?(pipelines, phase, opts), to: Runner
+  @impl true
+  defdelegate stream_start(filters), to: Runner
+  @impl true
+  defdelegate stream_chunk(filters, chunk), to: Runner
+  @impl true
+  defdelegate stream_finish(filters), to: Runner
+  @impl true
+  defdelegate stream_outcomes(outcomes, summaries), to: Runner
+  @impl true
+  defdelegate stream_failed(outcomes, failure), to: Runner
+  @impl true
+  defdelegate stream_body_failure?(failure), to: Runner
+
+  @impl true
+  defdelegate new_error(type, message, opts), to: Error, as: :new
+  @impl true
+  defdelegate fail_closed_type(request, failing, content_type), to: Runner
+  @impl true
+  defdelegate fail_closed_answer(error, request, type), to: Runner
+
+  @impl true
+  defdelegate record_outcomes(pipelines, phase, outcomes), to: StepOutcomes, as: :record
+  @impl true
+  defdelegate record_stop(pipelines, stop), to: StepOutcomes
+  @impl true
+  defdelegate by_handler(applied, handled), to: StepOutcomes
+  @impl true
+  defdelegate costs(pipelines), to: StepOutcomes
+
+  @impl true
+  defdelegate response_fills(exchange), to: Runner
+  @impl true
+  defdelegate abandon_response_fills(exchange), to: Runner
+  @impl true
+  defdelegate open_fill(fills, head), to: ResponseFill, as: :open
+  @impl true
+  defdelegate feed_fill(fill, bytes), to: ResponseFill, as: :feed
+  @impl true
+  defdelegate fill_trailers(fill, trailers), to: ResponseFill, as: :trailers
+  @impl true
+  defdelegate fill_keeping?(fill), to: ResponseFill, as: :keeping?
+  @impl true
+  defdelegate finalize_fill(fill), to: ResponseFill, as: :finalize
+  @impl true
+  defdelegate discard_fill(fill, reason), to: ResponseFill, as: :discard
+  @impl true
+  defdelegate release_flights(owner), to: Flight, as: :release
+
+  @impl true
+  defdelegate new_token, to: WireSecrets
+  @impl true
+  defdelegate references?(text), to: WireSecrets
+  @impl true
+  defdelegate resolve_head(request_line, headers_block, tenant_id, token), to: WireSecrets
+  @impl true
+  defdelegate resolve_headers(headers, tenant_id, token), to: WireSecrets
+  @impl true
+  defdelegate resolve_url(url, tenant_id, token), to: WireSecrets
+  @impl true
+  defdelegate resolve_body(body, tenant_id, token), to: WireSecrets
+  @impl true
+  defdelegate unstamp(text), to: WireSecrets
+  @impl true
+  defdelegate unstamp_term(term), to: WireSecrets
+  @impl true
+  defdelegate unstamp_exchange(prepared_request, response), to: WireSecrets
+
+  @impl true
+  defdelegate execution_rows(applied_pipelines, opts), to: Engine
+  @impl true
+  defdelegate save_pipeline_executions(pipelines, exchange_id, tenant_id, opts), to: Engine
+  @impl true
+  defdelegate build_execution_records(rows, exchange_id, tenant_id, redaction), to: Engine
+  @impl true
+  defdelegate save_execution_records(records, exchange_id), to: Engine
+  @impl true
+  defdelegate applied_revisions(pipelines), to: Revisions, as: :applied
+  @impl true
+  defdelegate record_exchanges?(tenant_id), to: Evaluator
+
+  # id => name of the tenant's pipelines among `ids`; a pipeline deleted
+  # meanwhile has none. A failed read is logged and names nothing.
+  @impl true
+  def pipeline_names(tenant_id, ids) do
+    Pipeline
+    |> Ash.Query.filter(id in ^ids)
+    |> Ash.Query.select([:id, :name])
+    |> Ash.read(actor: SystemActor.new(), tenant: tenant_id)
+    |> case do
+      {:ok, found} ->
+        Map.new(found, &{&1.id, &1.name})
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read pipeline names for tenant #{tenant_id}'s snapshots: #{inspect(error)}"
+        )
+
+        %{}
+    end
+  end
+
+  @impl true
+  def runtime_children do
+    [
+      # Pipeline engine for processing request transformations
+      Engine,
+      # Compiled pipelines runtime manager for hot-code reloading
+      Runtime,
+      # Compilation supervisor for managing rule compilation
+      CompilationSupervisor
+    ]
+  end
+
+  @impl true
+  def service_children do
+    [
+      # The pipeline store's writers (one partition owns a tenant's
+      # writes) and its sweeper (expired rows; at start, the cached
+      # bodies an earlier run spilled). Spec 062; the tables are the
+      # application's.
+      Store.writers_child_spec(),
+      # The cache containers' single flights (a partition per key).
+      Flight.child_spec_partitioned(),
+      Store.Sweeper
+    ]
+  end
+
+  # Before ExchangeBuffer on purpose: children stop in reverse order, so this
+  # stops after it, and the executions ExchangeBuffer queues while it drains
+  # at shutdown are still written. Off (the test suite) leaves
+  # `Pipelines.Engine` writing each exchange's executions from a task.
+  @impl true
+  def recording_children do
+    if Application.get_env(:alternera_proxy, :pipeline_execution_buffer_enabled, true) do
+      buffer_config = Application.get_env(:alternera_proxy, :pipeline_execution_buffer, [])
+      [{ExecutionBuffer, buffer_config}]
+    else
+      []
+    end
+  end
+
+  @impl true
+  def recording_buffer,
+    do: {:pipeline_execution_buffer, ExecutionBuffer, :pipeline_execution_buffer}
+end

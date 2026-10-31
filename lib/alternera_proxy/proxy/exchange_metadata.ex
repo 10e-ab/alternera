@@ -56,8 +56,7 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadata do
   """
 
   alias AlterneraProxy.Metadata
-  alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Pipelines.StepOutcomes
+  alias AlterneraProxy.Proxy.Interceptors.PipelineHook
 
   @secret_parts [
     :url,
@@ -223,7 +222,7 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadata do
   @spec from_engine(t(), map() | nil, [map()]) :: t()
   def from_engine(%__MODULE__{} = meta, tracked, applied) do
     tracked = tracked || %{}
-    exchange = if applied != [], do: Runner.exchange(tracked)
+    exchange = if applied != [], do: PipelineHook.exchange(tracked)
 
     meta =
       meta
@@ -246,7 +245,7 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadata do
   Replaces the runner's exchange (nil keeps none), and adds the parts its
   steps wrote secrets into to `secrets`.
   """
-  @spec put_exchange(t(), Runner.exchange() | nil) :: t()
+  @spec put_exchange(t(), PipelineHook.exchange() | nil) :: t()
   def put_exchange(%__MODULE__{} = meta, nil), do: %{meta | exchange: nil}
 
   def put_exchange(%__MODULE__{} = meta, exchange) when is_map(exchange) do
@@ -260,7 +259,7 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadata do
   (`Pipelines.Runner.charge_phase/3`), as the runner's exchange carries
   it; nil leaves it as it was.
   """
-  @spec put_phase_us(t(), Runner.phase_us() | nil) :: t()
+  @spec put_phase_us(t(), PipelineHook.phase_us() | nil) :: t()
   def put_phase_us(%__MODULE__{} = meta, nil), do: meta
   def put_phase_us(%__MODULE__{} = meta, %{} = spent), do: put(meta, :pipeline_phase_us, spent)
 
@@ -268,7 +267,7 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadata do
   Replaces the runner's exchange only when one is held (a pipeline
   applied), adding the parts its steps wrote secrets into either way.
   """
-  @spec update_exchange(t(), Runner.exchange()) :: t()
+  @spec update_exchange(t(), PipelineHook.exchange()) :: t()
   def update_exchange(%__MODULE__{exchange: %{}} = meta, exchange),
     do: put_exchange(meta, exchange)
 
@@ -278,9 +277,9 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadata do
   def update_exchange(%__MODULE__{} = meta, _exchange), do: meta
 
   @doc "The runner's exchange, or an empty one when none is held."
-  @spec exchange(t()) :: Runner.exchange()
+  @spec exchange(t()) :: PipelineHook.exchange()
   def exchange(%__MODULE__{exchange: %{} = exchange}), do: exchange
-  def exchange(%__MODULE__{}), do: Runner.exchange(nil)
+  def exchange(%__MODULE__{}), do: PipelineHook.exchange(nil)
 
   @doc "Maps the matched pipelines (their execution data, outcomes and stops)."
   @spec update_pipelines(t(), ([map()] -> [map()])) :: t()
@@ -297,7 +296,7 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadata do
   """
   @spec put_pipeline_time(t()) :: t()
   def put_pipeline_time(%__MODULE__{pipelines_applied: true} = meta) do
-    costs = StepOutcomes.costs(meta.pipelines)
+    costs = PipelineHook.costs(meta.pipelines)
     steps = costs.time
     window = meta.pipeline_evaluation_time_us || 0
 
@@ -334,7 +333,7 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadata do
         ]
   def pipeline_costs(%__MODULE__{pipelines: pipelines}) do
     for %{id: id} = pipeline <- pipelines, is_binary(id) do
-      costs = StepOutcomes.costs([pipeline])
+      costs = PipelineHook.costs([pipeline])
       steps = costs.time
 
       %{

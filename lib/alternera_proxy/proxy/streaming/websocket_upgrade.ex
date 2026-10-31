@@ -52,13 +52,13 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
 
   require Logger
 
-  alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Proxy.AuthRenewal
   alias AlterneraProxy.Proxy.CertificateErrorRecorder
   alias AlterneraProxy.Proxy.ExchangeMetadata
   alias AlterneraProxy.Proxy.HeaderUtils
   alias AlterneraProxy.Proxy.HttpExchangeRecorder
   alias AlterneraProxy.Proxy.HttpUtils
+  alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.Response
   alias AlterneraProxy.Proxy.ReverseHeaders
   alias AlterneraProxy.Proxy.SsrfProtection
@@ -840,7 +840,7 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
     request_line = "#{parsed.method} #{origin_target} #{parsed.version}\r\n"
     headers_block = reverse_upgrade_headers_block(state, parsed)
 
-    case WireSecrets.resolve_head(
+    case PipelineHook.resolve_head(
            request_line,
            headers_block,
            state.tenant_id,

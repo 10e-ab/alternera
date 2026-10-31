@@ -184,6 +184,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Plugins.Script.Sandbox
   alias AlterneraProxy.Proxy.ExchangeMetadata
   alias AlterneraProxy.Proxy.HeaderUtils
+  alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
   alias AlterneraProxy.Proxy.Streaming.LocalAnswer
   alias AlterneraProxy.Proxy.TraceContext
@@ -2054,8 +2055,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   the last phase left it in the exchange.
   """
   @spec stop(map() | nil) :: map() | nil
-  def stop(%{stop: stop}), do: stop
-  def stop(_exchange), do: nil
+  defdelegate stop(exchange), to: PipelineHook
 
   @doc """
   Whether a step of the applied pipelines reads the request body in a
@@ -7753,7 +7753,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   @doc "A pipeline's id: `id` in the interpreted cache, `pipeline_id` in an older compiled payload."
   @spec pipeline_id(map()) :: String.t() | nil
-  def pipeline_id(pipeline), do: Map.get(pipeline, :id) || Map.get(pipeline, :pipeline_id)
+  def pipeline_id(pipeline), do: PipelineHook.key(pipeline)
 
   defp pipeline_identity(pipeline) do
     %{

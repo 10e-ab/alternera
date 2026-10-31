@@ -23,11 +23,11 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
   alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.ContentTypeDetector
   alias AlterneraProxy.DataRedactor
-  alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Proxy.ExchangeBuffer
   alias AlterneraProxy.Proxy.HeaderUtils
   alias AlterneraProxy.Proxy.HttpProxyServer
+  alias AlterneraProxy.Proxy.Interceptors.PipelineHook
+  alias AlterneraProxy.Proxy.Interceptors.TestHook
   alias AlterneraProxy.Proxy.RecordingRetry
   alias AlterneraProxy.Proxy.RecordingTasks
   alias AlterneraProxy.Proxy.Response
@@ -36,8 +36,6 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
   alias AlterneraProxy.Proxy.TraceContext
   alias AlterneraProxy.Settings
   alias AlterneraProxy.Settings.Defaults
-  alias AlterneraProxy.Testing.TestExecutionRecorder
-  alias AlterneraProxy.Testing.TestExecutor
 
   @doc """
   Broadcast a request without inserting it into the database.
@@ -185,7 +183,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
   Otherwise, recording is async to not block the proxy response.
   """
   def record_exchange_async(prepared_request, response, response_time_us, retry_count \\ 0) do
-    {prepared_request, response} = WireSecrets.unstamp_exchange(prepared_request, response)
+    {prepared_request, response} = PipelineHook.unstamp_exchange(prepared_request, response)
     # Rate limit check is now done earlier in the request flow (before broadcast)
     # This function is only called when recording is allowed
 
@@ -260,7 +258,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
     # kept as the settings write them (`Pipelines.WireSecrets`): the view,
     # the row and a mock made from them never hold the token. An exchange
     # whose metadata says no step left one is not searched for one.
-    {prepared_request, response} = WireSecrets.unstamp_exchange(prepared_request, response)
+    {prepared_request, response} = PipelineHook.unstamp_exchange(prepared_request, response)
     record_id = prepared_request.record_id
     exchange = build_thin_view(prepared_request, response, response_time_us, retry_count)
 
@@ -513,7 +511,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
         content_type \\ "text/plain",
         opts \\ []
       ) do
-    prepared_request = WireSecrets.unstamp_term(prepared_request)
+    prepared_request = PipelineHook.unstamp_term(prepared_request)
 
     RecordingTasks.start(fn ->
       with_exchange_log_metadata(prepared_request[:record_id], prepared_request[:trace_id], fn ->
@@ -756,7 +754,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
       )
 
       # The prepared request came through `WireSecrets.unstamp_exchange/2`.
-      Pipelines.Engine.save_pipeline_executions(
+      PipelineHook.save_pipeline_executions(
         prepared_request.matching_pipelines,
         exchange.id,
         tenant_id,
@@ -804,7 +802,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
       if should_record && prepared_request[:matching_pipelines] &&
            prepared_request.matching_pipelines != [] do
         # The prepared request came through `WireSecrets.unstamp_exchange/2`.
-        case Pipelines.Engine.execution_rows(prepared_request.matching_pipelines, unstamped: true) do
+        case PipelineHook.execution_rows(prepared_request.matching_pipelines, unstamped: true) do
           [] ->
             opts
 
@@ -1457,7 +1455,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
         extract_pipeline_ids(Map.get(prepared_request, :matching_pipelines, [])),
       # The revision each of them ran at, the ones Call steps ran included.
       applied_pipeline_revisions:
-        Pipelines.Revisions.applied(Map.get(prepared_request, :matching_pipelines, [])),
+        PipelineHook.applied_revisions(Map.get(prepared_request, :matching_pipelines, [])),
       # Compiled pipelines tracking
       compiled_pipelines_version: Map.get(prepared_request, :compiled_pipelines_version),
       pipeline_evaluation_time_us: Map.get(prepared_request, :pipeline_evaluation_time_us),
@@ -1540,7 +1538,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
         extract_pipeline_ids(Map.get(prepared_request, :matching_pipelines, [])),
       # The revision each of them ran at, the ones Call steps ran included.
       applied_pipeline_revisions:
-        Pipelines.Revisions.applied(Map.get(prepared_request, :matching_pipelines, [])),
+        PipelineHook.applied_revisions(Map.get(prepared_request, :matching_pipelines, [])),
       # Compiled pipelines tracking
       compiled_pipelines_version: Map.get(prepared_request, :compiled_pipelines_version),
       pipeline_evaluation_time_us: Map.get(prepared_request, :pipeline_evaluation_time_us),
@@ -2033,7 +2031,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
           # Which ENGINE matched (compiled vs interpreted) + the compiled
           # version, threaded from TestExecutor via spy_test_info. Stored in
           # this existing map attribute, so no migration.
-          matched_conditions: TestExecutor.match_context_map(spy_test_info),
+          matched_conditions: TestHook.match_context_map(spy_test_info),
           execution_type: :spy,
           execution_result:
             if(spy_test_info[:assertion_status] == :success, do: :success, else: :failure),
@@ -2049,7 +2047,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
         # GenServer, not in its insert Task, so this must never sleep — a
         # retry here would stall the draining of every other buffered
         # exchange. create/2 attempts once by default.
-        case TestExecutionRecorder.create(execution_data) do
+        case TestHook.create_execution(execution_data) do
           {:ok, execution_id} ->
             Logger.info(
               "[HttpExchangeRecorder] Created test execution #{execution_id} for exchange #{exchange_id}"
@@ -2058,9 +2056,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
             # Broadcast to BOTH the tests-list badge and the live Executions
             # tab. This used to send only the PubSub badge message, so spy
             # executions never appeared in the Executions tab until a refresh.
-            execution_data
-            |> TestExecutionRecorder.build_execution_map(execution_id)
-            |> TestExecutor.broadcast_execution_result(tenant_id)
+            TestHook.broadcast_execution(execution_data, execution_id, tenant_id)
 
             execution_id
 

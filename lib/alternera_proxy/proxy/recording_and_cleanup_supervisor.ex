@@ -44,6 +44,9 @@ defmodule AlterneraProxy.Proxy.RecordingAndCleanupSupervisor do
   """
   use Supervisor
 
+  alias AlterneraProxy.Proxy.Interceptors.PipelineHook
+  alias AlterneraProxy.Proxy.Interceptors.TestHook
+
   def start_link(init_arg) do
     Supervisor.start_link(__MODULE__, init_arg, name: __MODULE__)
   end
@@ -57,11 +60,11 @@ defmodule AlterneraProxy.Proxy.RecordingAndCleanupSupervisor do
         # subscription on ANY restart of this process, island or not).
         AlterneraProxy.StreamBuffer
       ] ++
-        execution_buffer_child() ++
+        PipelineHook.recording_children() ++
         exchange_buffer_child() ++
         websocket_session_buffer_child() ++
         websocket_message_buffer_child() ++
-        test_execution_buffer_child() ++
+        TestHook.recording_children() ++
         [
           # StreamBuffer telemetry metrics (its ETS table is owned by
           # RecordingBufferTables in the parent tree)
@@ -126,19 +129,6 @@ defmodule AlterneraProxy.Proxy.RecordingAndCleanupSupervisor do
     end
   end
 
-  # Before ExchangeBuffer on purpose: children stop in reverse order, so this
-  # stops after it, and the executions ExchangeBuffer queues while it drains
-  # at shutdown are still written. Off (the test suite) leaves
-  # `Pipelines.Engine` writing each exchange's executions from a task.
-  defp execution_buffer_child do
-    if Application.get_env(:alternera_proxy, :pipeline_execution_buffer_enabled, true) do
-      buffer_config = Application.get_env(:alternera_proxy, :pipeline_execution_buffer, [])
-      [{AlterneraProxy.Pipelines.ExecutionBuffer, buffer_config}]
-    else
-      []
-    end
-  end
-
   defp exchange_buffer_child do
     # On by default, like the three buffers below. Off leaves HttpExchangeRecorder
     # inserting each row inline instead; the test suite switches it off so
@@ -161,11 +151,5 @@ defmodule AlterneraProxy.Proxy.RecordingAndCleanupSupervisor do
     # WebSocketMessageBuffer is always enabled - handles batching under load
     buffer_config = Application.get_env(:alternera_proxy, :websocket_message_buffer, [])
     [{AlterneraProxy.Proxy.WebSocketMessageBuffer, buffer_config}]
-  end
-
-  defp test_execution_buffer_child do
-    # TestExecutionBuffer is always enabled - batches test execution inserts
-    buffer_config = Application.get_env(:alternera_proxy, :test_execution_buffer, [])
-    [{AlterneraProxy.Testing.TestExecutionBuffer, buffer_config}]
   end
 end

@@ -60,9 +60,9 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
   require Logger
 
   alias AlterneraProxy.Accounts.ProxyUser
-  alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.BodySpool
+  alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.Streaming.{H1ChunkedDecoder, H1Grammar, H1PoolForwarder}
   alias AlterneraProxy.Proxy.TraceContext
   alias AlterneraProxy.Settings
@@ -177,8 +177,8 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
   end
 
   defp check_depth(depth) do
-    if depth >= Runner.max_call_depth() do
-      {:error, "depth_exceeded", "calls nest deeper than #{Runner.max_call_depth()}"}
+    if depth >= PipelineHook.max_call_depth() do
+      {:error, "depth_exceeded", "calls nest deeper than #{PipelineHook.max_call_depth()}"}
     else
       :ok
     end

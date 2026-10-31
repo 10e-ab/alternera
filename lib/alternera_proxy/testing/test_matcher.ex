@@ -49,6 +49,7 @@ defmodule AlterneraProxy.Testing.TestMatcher do
   alias AlterneraProxy.HostPattern.Index
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Proxy.HttpUtils
+  alias AlterneraProxy.Proxy.Interceptors.TestHook
 
   alias AlterneraProxy.Testing.{
     ConditionEvaluator,
@@ -531,15 +532,6 @@ defmodule AlterneraProxy.Testing.TestMatcher do
 
   def auto_mock_mutation?(_), do: false
 
-  @control_prefix "alternera-proxy-"
-  @control_prefix_size byte_size(@control_prefix)
-  # The prefix's first byte in both cases, taken from the prefix itself so a
-  # rename of the prefix cannot leave this check behind.
-  @control_first_bytes [
-    :binary.first(@control_prefix),
-    :binary.first(String.upcase(@control_prefix))
-  ]
-
   @doc false
   # The `alternera-proxy-*` headers, keys uppercased: the only ones
   # `check_test_header/1` reads (the TEST-* controls and the auto-labels).
@@ -547,7 +539,7 @@ defmodule AlterneraProxy.Testing.TestMatcher do
   # other keys are skipped on their first byte without being copied.
   @spec control_headers([{String.t(), String.t()}] | map()) :: map()
   def control_headers(headers) do
-    for {key, value} <- headers, control_header_key?(key), into: %{} do
+    for {key, value} <- headers, TestHook.control_header_key?(key), into: %{} do
       {String.upcase(key), value}
     end
   end
@@ -555,12 +547,7 @@ defmodule AlterneraProxy.Testing.TestMatcher do
   @doc false
   # `key` starts with `alternera-proxy-`, in any case.
   @spec control_header_key?(term()) :: boolean()
-  def control_header_key?(<<first, _::binary>> = key)
-      when first in @control_first_bytes and byte_size(key) >= @control_prefix_size do
-    String.downcase(binary_part(key, 0, @control_prefix_size), :ascii) == @control_prefix
-  end
-
-  def control_header_key?(_), do: false
+  defdelegate control_header_key?(key), to: TestHook
 
   # Resolves the request-body assertion headers into the opts every create /
   # update carries. Absent means `:auto` — the assertion is on by default, so

@@ -36,6 +36,7 @@ defmodule AlterneraProxy.Testing.BodyMatch do
   string, and is matched as such.
   """
 
+  alias AlterneraProxy.Proxy.Interceptors.TestHook
   alias AlterneraProxy.Settings
   alias AlterneraProxy.Testing.TestExecutor
 
@@ -49,13 +50,13 @@ defmodule AlterneraProxy.Testing.BodyMatch do
   The largest request body read before matching, in bytes.
   """
   @spec cap_bytes(binary() | nil) :: pos_integer()
-  def cap_bytes(tenant_id), do: Settings.get_body_match_max_bytes(tenant_id)
+  defdelegate cap_bytes(tenant_id), to: TestHook
 
   @doc """
   Marks a request whose body was not read: body conditions do not match.
   """
   @spec unavailable(map()) :: map()
-  def unavailable(request) when is_map(request), do: Map.put(request, :body_match, :unavailable)
+  defdelegate unavailable(request), to: TestHook
 
   @doc """
   Matches a request on its head and says whether its body is needed.

@@ -23,6 +23,7 @@ defmodule AlterneraProxy.Application do
   alias AlterneraProxy.Proxy.Authenticator
   alias AlterneraProxy.Proxy.ConnectionCleanupWorker
   alias AlterneraProxy.Proxy.ConnectionTracker
+  alias AlterneraProxy.Proxy.Interceptors
   alias AlterneraProxy.Proxy.ProxyHelpers
   alias AlterneraProxy.Proxy.RecordingTasks
   alias AlterneraProxy.Proxy.SecureIngress
@@ -45,6 +46,10 @@ defmodule AlterneraProxy.Application do
   @impl true
   def start(_type, _args) do
     maybe_enable_ssl_debug()
+
+    # What intercepts the proxy's traffic. Before the supervision tree, whose
+    # proxy children come from these hooks.
+    Interceptors.load!()
 
     # Addresses of the HTTP-terminating proxies allowed to report a client
     # address for the web endpoint. Parsed here rather than in runtime.exs (a
