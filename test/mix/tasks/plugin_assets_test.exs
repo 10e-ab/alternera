@@ -27,10 +27,12 @@ defmodule Mix.Tasks.Alternera.PluginAssetsTest do
     {js, css} = PluginAssets.render()
 
     assert File.read!(PluginAssets.js_path()) == js,
-           "#{PluginAssets.js_path()} is out of date: run mix alternera.plugin_assets"
+           "#{PluginAssets.js_path()} is out of date: run mix alternera.plugin_assets " <>
+             "(it compiles first; a partial _build leaves a package out)"
 
     assert File.read!(PluginAssets.css_path()) == css,
-           "#{PluginAssets.css_path()} is out of date: run mix alternera.plugin_assets"
+           "#{PluginAssets.css_path()} is out of date: run mix alternera.plugin_assets " <>
+             "(it compiles first; a partial _build leaves a package out)"
   end
 
   test "the Map package's colocated hook is imported and its lib scanned" do
