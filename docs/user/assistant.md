@@ -347,7 +347,11 @@ allow the save as well). You can also save the
 draft yourself in the editor. A new pipeline you have open in the editor
 works the same way before it is first saved: the agent joins its draft,
 and when the draft is saved the editor moves on to the stored pipeline. People who have the pipeline open in the editor see
-its changes arrive, under the name "Assistant for" followed by yours.
+its changes arrive, under the name "Assistant for" followed by yours. This
+holds in every layout: Parallel marks the card or field, Horizontal and
+Vertical the step on the canvas (open the step for the before and after and
+**Seen**), and Text tints the line with a flag beside it (click a "changed"
+flag when you have seen it).
 Nothing it changes in a draft reaches traffic until the draft is saved.
 Before it saves, the agent can run the draft against a recorded exchange
 as the editor's preview does; at **Configuration only** it sees only

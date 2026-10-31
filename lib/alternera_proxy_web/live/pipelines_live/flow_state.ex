@@ -34,6 +34,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   alias AlterneraProxy.Pipelines.Revisions
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxyWeb.Components.ExchangeChanges
+  alias AlterneraProxyWeb.EditingFeedback
   alias AlterneraProxyWeb.Live.Shared.PipelineEditorHost
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
@@ -149,6 +150,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           selected: FlowGraph.view_node() | nil,
           deleted?: boolean(),
           follow_timer: reference() | nil,
+          marks_seen: MapSet.t(String.t()),
           revision: revision() | nil,
           created: String.t() | nil
         }
@@ -434,6 +436,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       preview_choice: nil,
       drawn_from: drawn_from,
       follow_timer: nil,
+      marks_seen: MapSet.new(),
       revision: revision,
       editing?: false,
       close_warning: false,
@@ -547,6 +550,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
         client_id: client_id,
         dirty?: unsaved?(snapshot),
         changes: length(snapshot.changes || []),
+        change_items: snapshot.changes || [],
+        clients: snapshot.clients || [],
         errors: snapshot.errors || %{},
         # The match conditions with their editing ids (`"_eid"`), which
         # the stored form drops: what the flow's match editor names.
@@ -681,6 +686,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
               tests_page: state.tests_page,
               preview: state.preview,
               follow_timer: state.follow_timer,
+              marks_seen: state.marks_seen,
               editing?: state.editing?,
               close_warning: state.close_warning,
               own_client: state.own_client,
@@ -1722,6 +1728,63 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       }
     end
   end
+
+  @doc """
+  Who is in the draft and what it changed read again, for the chips and
+  marks on the canvas: what an `{:editing_observed_presence, key}` asks for.
+  The draft itself is not drawn again.
+  """
+  @spec follow_presence(t()) :: t()
+  def follow_presence(%{draft: %{session: session} = draft} = state) do
+    snapshot = Session.snapshot(session, @draft_read_ms)
+
+    %{
+      state
+      | draft: %{draft | clients: snapshot.clients || [], change_items: snapshot.changes || []}
+    }
+  catch
+    :exit, reason ->
+      Logger.warning(
+        "Pipeline flow: who is in the draft of #{state.pipeline.id} could not be read: #{inspect(reason)}"
+      )
+
+      state
+  end
+
+  def follow_presence(state), do: state
+
+  @doc """
+  What the canvas's chips and marks read (`EditingFeedback.collab/7`), nil
+  without a draft. The node picked is the one whose marks the details open.
+  """
+  @spec collab(t(), term(), String.t()) :: map() | nil
+  def collab(%{draft: %{clients: clients} = draft} = state, target, id_prefix) do
+    node = mark_node(state.selected)
+
+    EditingFeedback.collab(
+      %{client_id: draft.client_id},
+      clients,
+      draft.change_items,
+      %{seen: state.marks_seen},
+      target,
+      node && "node:" <> node,
+      id_prefix
+    )
+  end
+
+  def collab(_state, _target, _id_prefix), do: nil
+
+  @doc "The document's node a selection is, for its marks."
+  @spec mark_node(map() | nil) :: String.t() | nil
+  def mark_node(%{kind: :match}), do: "match"
+  def mark_node(%{kind: :pipeline}), do: "meta"
+  def mark_node(%{step_id: id}) when is_binary(id), do: id
+  def mark_node(_selected), do: nil
+
+  @doc "The page's user has seen these marks (`editing_mark_seen`)."
+  @spec marks_seen(t(), [String.t()]) :: t()
+  def marks_seen(state, keys),
+    do: %{state | marks_seen: MapSet.union(state.marks_seen, MapSet.new(keys))}
 
   @follow_draft_ms Application.compile_env(:alternera_proxy, :flow_follow_draft_ms, 300)
 

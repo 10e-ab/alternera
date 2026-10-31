@@ -44,6 +44,11 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
   the run picked (`Tabs.picked/2`), History a version, and a comparison the
   newer one with the nodes that changed marked (`changed_nodes/2`, in words
   as well as the border's colour).
+
+  On Configuration the nodes show who else is in them and what an agent
+  changed (`collab`, `EditingPresence.node_badges/1`): the session's places
+  as the canvas's nodes (`on_canvas/2`). The form's fields beside it open
+  the before and after, as in Parallel.
   """
 
   use AlterneraProxyWeb, :html
@@ -57,6 +62,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
   alias AlterneraProxyWeb.Components.AssertionDiff
   alias AlterneraProxyWeb.DiffHelper
   alias AlterneraProxyWeb.Live.Shared.TestExecutionView
+  alias AlterneraProxyWeb.PipelinesLive.EditingPresence
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
@@ -233,6 +239,39 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
 
   defp comparable(value), do: value
 
+  # The session's places as the canvas's nodes, so its chips and marks read
+  # them as a card's read the document's.
+  defp on_canvas(nil, _doc), do: nil
+
+  defp on_canvas(collab, doc) do
+    spy? = to_string(doc["type"]) == "spy"
+
+    %{
+      collab
+      | clients:
+          Enum.map(collab.clients, &%{&1 | focus: canvas_node(&1.focus, &1[:field], spy?)}),
+        marks: Enum.map(collab.marks, &%{&1 | node: canvas_node(&1.node, &1.field, spy?)})
+    }
+  end
+
+  defp canvas_node(nil, _field, _spy?), do: nil
+  defp canvas_node("match", _field, _spy?), do: "match"
+  defp canvas_node("labels", _field, _spy?), do: "test"
+
+  defp canvas_node(list, _field, _spy?) when list in ["request_headers", "query_params"],
+    do: "request"
+
+  defp canvas_node(_eid, "condition", _spy?), do: "match"
+  defp canvas_node(_id, "header", _spy?), do: "answer"
+  defp canvas_node("meta", "assertions", true), do: "response_assertions"
+  defp canvas_node("meta", "assertions", false), do: "request_assertions"
+
+  defp canvas_node("meta", field, _spy?) do
+    Enum.find_value(@node_fields, "test", fn {node, fields} -> if field in fields, do: node end)
+  end
+
+  defp canvas_node(_node, _field, _spy?), do: "test"
+
   attr :doc, :map, required: true
   attr :layout, :atom, required: true
   attr :run, :any, required: true
@@ -241,6 +280,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
   attr :scope, :string, default: "", doc: "a tab's prefix in the canvas's id"
   attr :changed, :list, default: [], doc: "the nodes a comparison marks"
   attr :run_label, :any, default: "Last run", doc: "what `run` is; nil when a run has no place"
+  attr :collab, :map, default: nil, doc: "who is where, `EditingFeedback.collab/7`"
   attr :user, :any, required: true
   attr :myself, :any, required: true
   attr :dom_prefix, :string, required: true
@@ -250,6 +290,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
 
     assigns =
       assign(assigns,
+        collab: on_canvas(assigns.collab, assigns.doc),
         id: assigns.dom_prefix <> "test-flow-#{assigns.scope}#{assigns.layout}",
         spy?: to_string(assigns.doc["type"]) == "spy",
         results: results,
@@ -328,6 +369,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
               selected={@selected}
               changed={@changed}
               run_label={@run_label}
+              collab={@collab}
             />
 
             <div class="alternera-flow-seq">
@@ -337,9 +379,14 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
                 data-flow-node="request"
                 data-selected={selected(@selected, "request")}
                 data-diff={diff(@changed, "request")}
-                class="alternera-flow-terminal"
+                class={["alternera-flow-terminal", EditingPresence.node_accent(@collab, "request")]}
                 title="The request the test was made from"
               >
+                <EditingPresence.node_badges
+                  id={@id <> "-node-request-editing"}
+                  node="request"
+                  collab={@collab}
+                />
                 <FlowHistoryPanel.diff_badge :if={diff(@changed, "request")} mark={:changed} />
                 Request
                 <span :if={method(@doc)} class="alternera-pill alternera-pill-gray font-mono">{method(
@@ -348,7 +395,14 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
               </button>
               <span class="alternera-flow-arrow"></span>
 
-              <.box id={@id} node="match" name="Match" selected={@selected} changed={@changed}>
+              <.box
+                id={@id}
+                node="match"
+                name="Match"
+                selected={@selected}
+                changed={@changed}
+                collab={@collab}
+              >
                 <:note>{count(conditions(@doc), "condition")}</:note>
                 <span :if={present(@doc["host_pattern"])} class="block font-mono">
                   {@doc["host_pattern"]}
@@ -387,6 +441,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
                   name="Assertions"
                   selected={@selected}
                   changed={@changed}
+                  collab={@collab}
                 >
                   <:note>on the answer</:note>
                   <.tally assertions={@on_response} results={@results} />
@@ -398,6 +453,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
                   name="Mock answer"
                   selected={@selected}
                   changed={@changed}
+                  collab={@collab}
                 >
                   <:note>{@doc["status_code"]} {content_type(@doc)}</:note>
                   <span class="block">{answer_text(@doc)}</span>
@@ -661,6 +717,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
   attr :selected, :string, default: nil
   attr :changed, :list, required: true
   attr :run_label, :any, required: true
+  attr :collab, :map, default: nil
 
   defp sheet(assigns) do
     ~H"""
@@ -671,9 +728,10 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
       data-flow-node="test"
       data-selected={selected(@selected, "test")}
       data-diff={diff(@changed, "test")}
-      class="alternera-flow-sheet"
+      class={["alternera-flow-sheet", EditingPresence.node_accent(@collab, "test")]}
       title="The test's own settings"
     >
+      <EditingPresence.node_badges id={@id <> "-node-test-editing"} node="test" collab={@collab} />
       <span class="alternera-flow-sheet-band">
         <span class="alternera-flow-sheet-kind">{if @spy?, do: "Spy", else: "Mock"}</span>
         <span class="alternera-flow-sheet-name">{@doc["name"]}</span>
@@ -703,6 +761,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
   attr :selected, :string, default: nil
   attr :class, :any, default: nil
   attr :changed, :list, default: []
+  attr :collab, :map, default: nil
   slot :note
   slot :inner_block, required: true
 
@@ -714,8 +773,13 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
       data-flow-node={@node}
       data-selected={selected(@selected, @node)}
       data-diff={diff(@changed, @node)}
-      class={["alternera-flow-node", @class]}
+      class={["alternera-flow-node", @class, EditingPresence.node_accent(@collab, @node)]}
     >
+      <EditingPresence.node_badges
+        id={@id <> "-node-" <> @node <> "-editing"}
+        node={@node}
+        collab={@collab}
+      />
       <FlowHistoryPanel.diff_badge
         :if={diff(@changed, @node)}
         mark={:changed}

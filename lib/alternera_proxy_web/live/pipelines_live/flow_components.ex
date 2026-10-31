@@ -28,6 +28,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   alias AlterneraProxyWeb.Components.HttpExchangeComponents
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.Live.Shared.PipelineEditorHost
+  alias AlterneraProxyWeb.PipelinesLive.EditingPresence
   alias AlterneraProxyWeb.PipelinesLive.FlowAddPanel
   alias AlterneraProxyWeb.PipelinesLive.FlowContainerPanel
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
@@ -159,6 +160,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         revision_panel?: revision_panel?(assigns.state),
         ctx: %{
           id: assigns.id,
+          collab:
+            if(not FlowParallel.parallel?(assigns.state),
+              do: FlowState.collab(assigns.state, assigns.target, assigns.id <> "-editing")
+            ),
           called: assigns.state.called,
           outcomes: FlowState.outcomes(assigns.state),
           timings: FlowTimings.build(assigns.state),
@@ -217,6 +222,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <%!-- What the step details and the diagram show: the steps as set,
              or what they did on the preview exchange (`FlowState.preview`,
              chosen as the editor chooses it, in the row below). --%>
+        <EditingPresence.header
+          :if={@ctx.collab}
+          id_prefix={"#{@id}-editing"}
+          clients={@ctx.collab.clients}
+          me={@ctx.collab.me}
+          noun="pipeline"
+        />
         <div id={"#{@id}-mode"} class="alternera-segmented" role="radiogroup" aria-label="Show">
           <button
             type="button"
@@ -678,6 +690,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             />
             <FlowMatchPanel.panel
               :if={@selection? && @state.selected.kind == :match}
+              collab={@ctx.collab}
               id={@id}
               flow={@state}
               target={@target}
@@ -685,6 +698,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             />
             <FlowPipelinePanel.panel
               :if={@selection? && @state.selected.kind == :pipeline}
+              collab={@ctx.collab}
               id={@id}
               flow={@state}
               target={@target}
@@ -728,6 +742,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               pipeline_id={to_string(@state.pipeline.id)}
               flow={@state}
               current_user={@current_user}
+              collab={@ctx.collab}
             />
           </div>
         </div>
@@ -822,9 +837,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       type="button"
       id={"#{@ctx.id}-node-pipeline"}
       data-flow-node="pipeline"
-      class="alternera-flow-sheet"
+      class={["alternera-flow-sheet", EditingPresence.node_accent(@ctx.collab, "meta")]}
       title="The pipeline's own settings"
     >
+      <EditingPresence.node_badges
+        id={"#{@ctx.id}-node-pipeline-editing"}
+        node="meta"
+        collab={@ctx.collab}
+      />
       <span class="alternera-flow-sheet-band">
         <span class="alternera-flow-sheet-kind">
           <.icon name="hero-cog-6-tooth" class="h-3 w-3" /> Pipeline
@@ -1012,9 +1032,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       type="button"
       id={"#{@ctx.id}-node-match"}
       data-flow-node="match"
-      class="alternera-flow-node alternera-flow-match"
+      class={[
+        "alternera-flow-node alternera-flow-match",
+        EditingPresence.node_accent(@ctx.collab, "match")
+      ]}
       title={"Host: #{@host_text}. " <> FlowGraph.conditions_text(@conditions, :infinity)}
     >
+      <EditingPresence.node_badges
+        id={"#{@ctx.id}-node-match-editing"}
+        node="match"
+        collab={@ctx.collab}
+      />
       <span
         :if={@ctx.match}
         id={"#{@ctx.id}-node-match-result"}
@@ -1501,6 +1529,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   defp draggable?(_node, _ctx), do: false
 
+  # Who else is in a step of this pipeline's draft and what an agent changed
+  # there (`FlowState.collab/3`). A wrapper's or a callee's steps are not in
+  # the draft: their paths carry a scope (`FlowGraph.build/2`, `"w0:before/1"`).
+  defp draft_node(node, %{collab: %{}}) do
+    if not String.contains?(node.path |> String.split("/") |> hd(), ":"), do: node[:step_id]
+  end
+
+  defp draft_node(_node, _ctx), do: nil
+
+  defp editing_accent(node, ctx),
+    do: EditingPresence.node_accent(ctx.collab, draft_node(node, ctx))
+
+  attr :node, :map, required: true
+  attr :ctx, :map, required: true
+
+  defp editing_badges(assigns) do
+    ~H"""
+    <EditingPresence.node_badges
+      id={"#{@ctx.id}-node-#{@node.path}-editing"}
+      node={draft_node(@node, @ctx)}
+      collab={@ctx.collab}
+    />
+    """
+  end
+
   attr :node, :map, required: true
   attr :inner, :list, required: true
   attr :ctx, :map, required: true
@@ -1530,9 +1583,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       class={[
         "alternera-flow-container alternera-flow-call",
         @node.note && "alternera-flow-node-inactive",
-        idle?(@node, @ctx) && "alternera-flow-node-idle"
+        idle?(@node, @ctx) && "alternera-flow-node-idle",
+        editing_accent(@node, @ctx)
       ]}
     >
+      <.editing_badges node={@node} ctx={@ctx} />
       <div class="flex items-stretch border-b border-gray-200 dark:border-gray-700">
         <.call_toggle node={@node} ctx={@ctx} open />
         <button
@@ -1577,11 +1632,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       class={[
         "alternera-flow-node relative",
         @node.note && "alternera-flow-node-inactive",
-        idle?(@node, @ctx) && "alternera-flow-node-idle"
+        idle?(@node, @ctx) && "alternera-flow-node-idle",
+        editing_accent(@node, @ctx)
       ]}
       data-diff={diff_mark(@node, @ctx)}
       title={@node.description || "Calls " <> @callee}
     >
+      <.editing_badges node={@node} ctx={@ctx} />
       <.call_toggle
         :if={MapSet.member?(@ctx.closed_calls, @node.path)}
         node={@node}
@@ -1625,11 +1682,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         "alternera-flow-node",
         @node.pivot? && "alternera-flow-node-pivot",
         @node.note && "alternera-flow-node-inactive",
-        idle?(@node, @ctx) && "alternera-flow-node-idle"
+        idle?(@node, @ctx) && "alternera-flow-node-idle",
+        editing_accent(@node, @ctx)
       ]}
       data-diff={diff_mark(@node, @ctx)}
       title={@node.description || @node.summary}
     >
+      <.editing_badges node={@node} ctx={@ctx} />
       <FlowHistoryPanel.diff_badge
         :if={diff_mark(@node, @ctx)}
         mark={diff_mark(@node, @ctx)}
@@ -1665,10 +1724,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         "alternera-flow-container",
         @node.pivot? && "alternera-flow-node-pivot",
         @node.disabled? && "alternera-flow-node-inactive",
-        idle?(@node, @ctx) && "alternera-flow-node-idle"
+        idle?(@node, @ctx) && "alternera-flow-node-idle",
+        editing_accent(@node, @ctx)
       ]}
       data-diff={diff_mark(@node, @ctx)}
     >
+      <.editing_badges node={@node} ctx={@ctx} />
       <button
         type="button"
         data-flow-node={@node.path}
@@ -2095,6 +2156,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   attr :pipeline_id, :string, required: true, doc: "the pipeline the flow is of"
   attr :flow, :map, required: true, doc: "the `FlowState` the node is from"
   attr :current_user, :any, required: true
+  attr :collab, :map, default: nil
 
   # The details of the node picked: what it is and where, Edit step, its
   # policy, and its settings one row each, a long or structured value in a
@@ -2111,6 +2173,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
     ~H"""
     <aside id={"#{@id}-details"} class="alternera-flow-details" aria-label="Step details">
+      <%!-- What an agent changed here: its pill on the canvas says so. --%>
+      <div :if={@collab} class="px-3 pb-2">
+        <EditingPresence.node_mark_panel
+          id={"#{@id}-mark-panel"}
+          node={FlowState.mark_node(@node)}
+          collab={@collab}
+        />
+      </div>
       <div class="border-b border-gray-200 px-4 py-3 dark:border-gray-700">
         <div class="flex items-start gap-2">
           <div class="min-w-0 flex-1">

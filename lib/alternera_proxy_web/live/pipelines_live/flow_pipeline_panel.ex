@@ -33,6 +33,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.PathLabel
   alias AlterneraProxyWeb.Components.HostPatternField
+  alias AlterneraProxyWeb.PipelinesLive.EditingPresence
   alias AlterneraProxyWeb.PipelinesLive.Editor.Panels
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
@@ -55,6 +56,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
   attr :flow, :map, required: true
   attr :target, :any, default: nil
   attr :current_user, :any, required: true
+  attr :collab, :map, default: nil, doc: "what the canvas's marks read"
 
   def panel(assigns) do
     pipeline = assigns.flow.drawn_from
@@ -93,6 +95,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
 
     ~H"""
     <aside id={"#{@id}-details"} class="alternera-flow-details" aria-label="Pipeline settings">
+      <%!-- What an agent changed here: its pill on the canvas says so. --%>
+      <div :if={@collab} class="px-3 pb-2">
+        <EditingPresence.node_mark_panel id={"#{@id}-mark-panel"} node="meta" collab={@collab} />
+      </div>
       <div class="flex items-start gap-2 border-b border-gray-200 px-4 py-3 dark:border-gray-700">
         <div class="min-w-0 flex-1">
           <h2 class="text-base font-semibold text-gray-900 dark:text-white">Pipeline</h2>

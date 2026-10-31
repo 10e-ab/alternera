@@ -178,10 +178,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   # keys come joined by "|" from the mark's Seen, as a list from the
   # EditingFocus hook (the ones this browser saw on an earlier visit).
   defp session_event("editing_mark_seen", %{"keys" => keys}, socket) when is_binary(keys),
-    do: {:noreply, EditingFeedback.seen(socket, String.split(keys, "|", trim: true))}
+    do:
+      {:noreply,
+       socket
+       |> EditingFeedback.seen(String.split(keys, "|", trim: true))
+       |> TextMode.push_marks()}
 
   defp session_event("editing_mark_seen", %{"keys" => keys}, socket) when is_list(keys),
-    do: {:noreply, EditingFeedback.seen(socket, keys)}
+    do: {:noreply, socket |> EditingFeedback.seen(keys) |> TextMode.push_marks()}
 
   defp session_event("editing_mark_seen", params, socket) do
     Editor.log(:warning, "Editor ignored a malformed editing_mark_seen: #{inspect(params)}")

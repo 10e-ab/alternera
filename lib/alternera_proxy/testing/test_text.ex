@@ -363,6 +363,19 @@ defmodule AlterneraProxy.Testing.TestText do
 
   defp error_message(error), do: Exception.message(error)
 
+  @doc """
+  The line (1-based) of an editing session's place (`{node, field}`, as
+  `Editing.Session.focus/4` names it), or nil where the text does not show it.
+  """
+  @spec place_line(String.t(), {String.t() | nil, String.t() | nil}) :: pos_integer() | nil
+  def place_line(_text, {nil, _field}), do: nil
+  def place_line(text, {"meta", nil}), do: YamlText.key_line(text, "name")
+  def place_line(text, {"meta", field}), do: YamlText.key_line(text, field)
+  def place_line(text, {"match", _field}), do: YamlText.key_line(text, "conditions")
+  def place_line(text, {_eid, "condition"}), do: YamlText.key_line(text, "conditions")
+  def place_line(text, {_id, "header"}), do: YamlText.key_line(text, "response_headers")
+  def place_line(text, {node, _field}), do: YamlText.key_line(text, node)
+
   @doc "The save check's errors (`check/3`) on the lines of `text` they are about."
   @spec diagnostics(String.t(), [%{field: String.t() | nil, message: String.t()}]) ::
           [diagnostic()]
