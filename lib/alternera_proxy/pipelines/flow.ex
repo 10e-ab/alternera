@@ -463,8 +463,7 @@ defmodule AlterneraProxy.Pipelines.Flow do
   """
   @spec script_call_targets(String.t()) :: [String.t()]
   def script_call_targets(source) do
-    @lua_pipeline_call
-    |> Regex.scan(source, capture: :all_but_first)
+    Regex.scan(@lua_pipeline_call, source, capture: :all_but_first)
     |> Enum.map(fn match -> Enum.find(match, &(&1 != "")) end)
     |> Enum.reject(&is_nil/1)
     |> Enum.uniq()
