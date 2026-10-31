@@ -296,7 +296,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive.Show do
                   </tr>
                   <%= if result.error_message do %>
                     <tr>
-                      <td colspan="3" class="bg-red-50 dark:bg-red-900/10">
+                      <td colspan="3" class="bg-white dark:bg-gray-900/60 border-l-4 border-l-red-500">
                         <details>
                           <summary class="text-sm text-red-600 cursor-pointer">Error details</summary>
                           <pre

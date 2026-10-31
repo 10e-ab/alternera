@@ -124,7 +124,7 @@
                 do: "Tenant admins may always use the assistant",
                 else: "Super admins may always use the assistant"
             }
-            class="rounded border-gray-300 text-blue-600 dark:bg-gray-700 dark:border-gray-600 opacity-60"
+            class="ap-check opacity-60"
           />
         <% true -> %>
           <input
@@ -140,7 +140,7 @@
                 do: "May use the assistant. Untick to stop.",
                 else: "May not use the assistant. Tick to allow."
             }
-            class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+            class="ap-check"
           />
       <% end %>
     </:col>

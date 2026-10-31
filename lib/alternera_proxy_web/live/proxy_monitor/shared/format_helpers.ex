@@ -3,6 +3,8 @@ defmodule AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers do
   Shared formatting helper functions for proxy monitor components.
   """
 
+  require Logger
+
   @doc """
   Formats a duration for a WebSocket session based on connected_at and disconnected_at timestamps.
   """
@@ -89,14 +91,25 @@ defmodule AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers do
   defp one_decimal(n), do: :erlang.float_to_binary(Float.round(n / 1, 1), decimals: 1)
 
   @doc """
-  Formats a timestamp for display in a specific timezone.
+  Formats a timestamp for display in a specific timezone, or `blank` when
+  there is none. A timezone that cannot be applied leaves the time in UTC.
   """
-  def format_timestamp(nil, _timezone), do: "-"
+  def format_timestamp(timestamp, timezone, blank \\ "-")
 
-  def format_timestamp(timestamp, timezone) do
-    timestamp
-    |> DateTime.shift_zone!(timezone)
-    |> Calendar.strftime("%Y-%m-%d %H:%M:%S")
+  def format_timestamp(nil, _timezone, blank), do: blank
+
+  def format_timestamp(timestamp, timezone, _blank) do
+    local =
+      case DateTime.shift_zone(timestamp, timezone) do
+        {:ok, shifted} ->
+          shifted
+
+        {:error, reason} ->
+          Logger.warning("Could not show a time in #{inspect(timezone)}: #{inspect(reason)}")
+          timestamp
+      end
+
+    Calendar.strftime(local, "%Y-%m-%d %H:%M:%S")
   end
 
   @doc """

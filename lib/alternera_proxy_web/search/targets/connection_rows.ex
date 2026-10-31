@@ -131,12 +131,6 @@ defmodule AlterneraProxyWeb.Search.Targets.ConnectionRows do
     do: Enum.map(buckets, &%{t: DateTime.to_iso8601(&1.bucket_start), count: &1.count})
 
   @doc "A tree leaf's timestamp in the viewer's zone."
-  def format_timestamp(nil, _timezone), do: "-"
-
-  def format_timestamp(timestamp, timezone) do
-    case DateTime.shift_zone(timestamp, timezone) do
-      {:ok, shifted} -> Calendar.strftime(shifted, "%Y-%m-%d %H:%M:%S")
-      {:error, _} -> Calendar.strftime(timestamp, "%Y-%m-%d %H:%M:%S")
-    end
-  end
+  defdelegate format_timestamp(timestamp, timezone),
+    to: AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
 end

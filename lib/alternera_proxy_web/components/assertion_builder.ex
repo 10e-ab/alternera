@@ -140,7 +140,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
             phx-value-path={@path}
             phx-target={@target}
             aria-label={if @enabled, do: "Disable this group", else: "Enable this group"}
-            class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+            class="ap-check"
           />
         </label>
 
@@ -445,7 +445,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
               phx-value-index={@index}
               phx-target={@target}
               aria-label={if @enabled, do: "Disable this assertion", else: "Enable this assertion"}
-              class="rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+              class="ap-check"
             />
           </label>
 
@@ -1069,7 +1069,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
               phx-value-path={@path}
               phx-value-index={@index}
               phx-target={@target}
-              class="rounded border border-gray-300 dark:border-gray-600"
+              class="ap-check"
             />
             <span class="text-sm text-gray-600 dark:text-gray-300">
               Normalize JSON before comparison

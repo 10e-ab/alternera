@@ -19,6 +19,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdate do
   says why.
   """
 
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   use Phoenix.Component
 
   require Logger
@@ -303,15 +304,5 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewUpdate do
   defp value(value, false) when is_binary(value), do: String.slice(value, 0, 300)
   defp value(value, false), do: inspect(value, limit: 20, printable_limit: 300)
 
-  defp format_time(nil, _timezone), do: ""
-
-  defp format_time(%DateTime{} = at, timezone) do
-    local =
-      case DateTime.shift_zone(at, timezone) do
-        {:ok, local} -> local
-        {:error, _reason} -> at
-      end
-
-    Calendar.strftime(local, "%Y-%m-%d %H:%M:%S")
-  end
+  defp format_time(at, timezone), do: FormatHelpers.format_timestamp(at, timezone, "")
 end

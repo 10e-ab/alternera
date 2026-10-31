@@ -79,7 +79,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
 
   @input_class "alternera-input-sm w-full"
   @select_class "alternera-input-sm"
-  @checkbox_class "h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:border-gray-600 dark:bg-gray-700"
+  @checkbox_class "alternera-check"
 
   @impl true
   def update(assigns, socket) do

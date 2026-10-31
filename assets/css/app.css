@@ -218,6 +218,15 @@
    * (margins, width, `whitespace-nowrap`) stays a utility on the element and
    * always wins. Text links, menu rows and toggle groups whose look follows
    * their state are not buttons in this sense and keep their own classes. */
+  /* A checkbox or radio: the native control, sized and in the app's blue.
+   * The forms plugin is not loaded, so `rounded`, `border-*`, `text-*` and
+   * `focus:ring-*` do nothing on it; `accent-*` is what colours it. A
+   * utility beside it (`mt-1`, `h-3 w-3`) wins. */
+  .alternera-check,
+  .alternera-radio {
+    @apply h-4 w-4 accent-blue-600 disabled:opacity-50;
+  }
+
   .alternera-btn {
     @apply inline-flex items-center justify-center whitespace-nowrap rounded-md border border-transparent px-4 py-2 text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed dark:focus-visible:ring-offset-gray-900;
   }

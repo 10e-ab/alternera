@@ -83,6 +83,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
   exchange, owned by the pipeline being edited.
   """
 
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   use Phoenix.Component
 
   require Logger
@@ -1536,20 +1537,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
     end
   end
 
-  defp format_time(nil, _timezone), do: ""
-
   defp format_time(%NaiveDateTime{} = at, timezone),
     do: format_time(DateTime.from_naive!(at, "Etc/UTC"), timezone)
 
-  defp format_time(%DateTime{} = at, timezone) do
-    local =
-      case DateTime.shift_zone(at, timezone) do
-        {:ok, local} -> local
-        {:error, _reason} -> at
-      end
-
-    Calendar.strftime(local, "%Y-%m-%d %H:%M:%S")
-  end
+  defp format_time(at, timezone), do: FormatHelpers.format_timestamp(at, timezone, "")
 
   @doc """
   What a run's result says beyond its pill: a failure's table of the

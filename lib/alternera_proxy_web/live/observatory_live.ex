@@ -3328,7 +3328,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                           checked={MapSet.member?(@selected_system_test_files, file)}
                           phx-click="toggle_system_test_file"
                           phx-value-file={file}
-                          class="rounded border-gray-300 dark:border-gray-600"
+                          class="ap-check"
                         />
                         <span class="text-gray-800 dark:text-gray-200">
                           {file |> Path.basename() |> String.replace_suffix("_test.exs", "")}
@@ -3450,7 +3450,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                         disabled={not suite.available?}
                         phx-click="toggle_conformance_suite"
                         phx-value-suite={suite.id}
-                        class="mt-0.5 rounded border-gray-300 dark:border-gray-600"
+                        class="ap-check mt-0.5"
                       />
                       <span class="min-w-0">
                         <span class={[
@@ -3669,7 +3669,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                             checked={MapSet.member?(@selected_load_protocols, protocol)}
                             phx-click="toggle_load_protocol"
                             phx-value-protocol={protocol}
-                            class="rounded border-gray-300 dark:border-gray-600"
+                            class="ap-check"
                           />
                           <span class="text-gray-800 dark:text-gray-200">{protocol}</span>
                         </label>
@@ -3719,7 +3719,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                                 phx-click="toggle_load_axis"
                                 phx-value-axis={axis}
                                 phx-value-option={value}
-                                class="rounded border-gray-300 dark:border-gray-600"
+                                class="ap-check"
                               />
                               <span class="text-gray-800 dark:text-gray-200">{value}</span>
                             </label>
@@ -3740,7 +3740,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                               checked={MapSet.member?(@selected_payloads, payload)}
                               phx-click="toggle_load_payload"
                               phx-value-payload={payload}
-                              class="rounded border-gray-300 dark:border-gray-600"
+                              class="ap-check"
                             />
                             <span class="text-gray-800 dark:text-gray-200">
                               {String.capitalize(payload)}
@@ -3762,7 +3762,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                               checked={MapSet.member?(@selected_methods, method)}
                               phx-click="toggle_load_method"
                               phx-value-method={method}
-                              class="rounded border-gray-300 dark:border-gray-600"
+                              class="ap-check"
                             />
                             <span class="text-gray-800 dark:text-gray-200">
                               {String.upcase(method)}
@@ -3888,7 +3888,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                   phx-click="toggle_select"
                   phx-value-id={run.id}
                   aria-label={"Select #{run_row_label(run)}"}
-                  class="rounded border-gray-300"
+                  class="ap-check"
                 />
                 <% {run_label, run_note} = run_label(run, @active_tab) %>
                 <span class="font-medium">{run_label}</span>
@@ -4347,7 +4347,10 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                   </tr>
                   <%= if result.error_message do %>
                     <tr>
-                      <td colspan="3" class="py-2 bg-red-50 dark:bg-red-900/10">
+                      <td
+                        colspan="3"
+                        class="py-2 bg-white dark:bg-gray-900/60 border-l-4 border-l-red-500"
+                      >
                         <details>
                           <summary class="text-xs font-medium text-red-600 dark:text-red-400 cursor-pointer">
                             Error details
@@ -4356,7 +4359,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                             tabindex="0"
                             role="region"
                             aria-label="Error details"
-                            class="mt-2 p-2 text-xs font-mono bg-red-100 dark:bg-red-900/20 rounded overflow-auto max-h-40 whitespace-pre-wrap text-red-800 dark:text-red-300"
+                            class="mt-2 p-2 text-xs font-mono bg-gray-50 dark:bg-gray-800 rounded overflow-auto max-h-40 whitespace-pre-wrap text-gray-800 dark:text-gray-200"
                           >{result.error_message}</pre>
                           <%= if result.stacktrace do %>
                             <details class="mt-1">
@@ -4573,10 +4576,10 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
           <% end %>
           <%= if @summary[:success_rate] do %>
             <div class={[
-              "rounded-lg p-3 border",
+              "rounded-lg p-3 bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4",
               if(@summary.success_rate >= 99.0,
-                do: "bg-sky-50 dark:bg-sky-900/10 border-sky-200 dark:border-sky-800",
-                else: "bg-amber-50 dark:bg-amber-900/10 border-amber-200 dark:border-amber-800"
+                do: "border-l-sky-500",
+                else: "border-l-amber-500"
               )
             ]}>
               <div class="text-xs text-gray-500 dark:text-gray-300 mb-1">Success Rate</div>
@@ -5923,7 +5926,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                     name="schedule[suites][]"
                     value={suite.id}
                     checked={suite.id in List.wrap(@form[:suites].value || [])}
-                    class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="ap-check"
                   />
                   <span class="text-gray-800 dark:text-gray-200">{suite.name}</span>
                   <span class="text-xs text-gray-500 dark:text-gray-300 truncate">
@@ -5986,7 +5989,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                     name="schedule[protocols][]"
                     value={protocol}
                     checked={protocol in List.wrap(@form[:protocols].value || [])}
-                    class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="ap-check"
                   />
                   <span class="text-gray-800 dark:text-gray-200">{protocol}</span>
                 </label>
@@ -6006,7 +6009,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                     name="schedule[payloads][]"
                     value={payload}
                     checked={payload in List.wrap(@form[:payloads].value || [])}
-                    class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="ap-check"
                   />
                   <span class="text-gray-800 dark:text-gray-200">{String.capitalize(payload)}</span>
                 </label>
@@ -6026,7 +6029,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                     name="schedule[methods][]"
                     value={method}
                     checked={method in List.wrap(@form[:methods].value || [])}
-                    class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                    class="ap-check"
                   />
                   <span class="text-gray-800 dark:text-gray-200">{String.upcase(method)}</span>
                 </label>
@@ -6080,7 +6083,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                       name={"schedule[#{key}][]"}
                       value={value}
                       checked={value in List.wrap(@form.params[key] || [])}
-                      class="rounded border-gray-300 text-blue-600 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600"
+                      class="ap-check"
                     />
                     <span class="text-gray-800 dark:text-gray-200">{value}</span>
                   </label>

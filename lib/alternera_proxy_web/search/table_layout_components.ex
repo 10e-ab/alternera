@@ -268,7 +268,7 @@ defmodule AlterneraProxyWeb.Search.TableLayoutComponents do
                   name="fit"
                   value="window"
                   checked={@fit == "window"}
-                  class="mt-0.5"
+                  class="ap-radio mt-0.5"
                 />
                 <span>
                   <span class="font-medium">Fit to window</span>
@@ -284,7 +284,7 @@ defmodule AlterneraProxyWeb.Search.TableLayoutComponents do
                   name="fit"
                   value="scroll"
                   checked={@fit == "scroll"}
-                  class="mt-0.5"
+                  class="ap-radio mt-0.5"
                 />
                 <span>
                   <span class="font-medium">Scroll horizontally</span>

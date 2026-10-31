@@ -769,48 +769,55 @@
                       Map.get(body_rules, "ignored_text_line_patterns", []) != [] %>
 
                   <%= if body_rules["ignore_all"] == true do %>
-                    <div class="flex items-center justify-between p-2 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded">
-                      <div>
-                        <.icon name="hero-eye-slash" class="w-4 h-4 inline mr-1 text-yellow-600" />
-                        <span class="text-sm text-yellow-800 dark:text-yellow-200">
-                          All body changes ignored
-                        </span>
+                    <.callout kind={:warning} size={:sm} icon={nil}>
+                      <div class="flex items-center justify-between">
+                        <div>
+                          <.icon
+                            name="hero-eye-slash"
+                            class="w-4 h-4 inline mr-1 text-yellow-600"
+                          />
+                          <span class="text-sm text-yellow-800 dark:text-yellow-200">
+                            All body changes ignored
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          phx-click="remove_ignore_rule"
+                          phx-target={@myself}
+                          phx-value-rule-type="body"
+                          phx-value-identifier="ignore_all"
+                          class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                        >
+                          Remove
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        phx-click="remove_ignore_rule"
-                        phx-target={@myself}
-                        phx-value-rule-type="body"
-                        phx-value-identifier="ignore_all"
-                        class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
-                      >
-                        Remove
-                      </button>
-                    </div>
+                    </.callout>
                   <% end %>
 
                   <%= if body_rules["ignore_value_changes"] == true do %>
-                    <div class="flex items-center justify-between p-2 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded">
-                      <div>
-                        <.icon name="hero-pencil" class="w-4 h-4 inline mr-1 text-blue-600" />
-                        <span class="text-sm text-blue-800 dark:text-blue-200">
-                          Value changes ignored
-                        </span>
-                        <span class="ml-1 text-xs text-blue-600 dark:text-blue-400">
-                          (when field values change)
-                        </span>
+                    <.callout kind={:info} size={:sm} icon={nil}>
+                      <div class="flex items-center justify-between">
+                        <div>
+                          <.icon name="hero-pencil" class="w-4 h-4 inline mr-1 text-blue-600" />
+                          <span class="text-sm text-blue-800 dark:text-blue-200">
+                            Value changes ignored
+                          </span>
+                          <span class="ml-1 text-xs text-blue-600 dark:text-blue-400">
+                            (when field values change)
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          phx-click="remove_ignore_rule"
+                          phx-target={@myself}
+                          phx-value-rule-type="body"
+                          phx-value-identifier="ignore_value_changes"
+                          class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                        >
+                          Remove
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        phx-click="remove_ignore_rule"
-                        phx-target={@myself}
-                        phx-value-rule-type="body"
-                        phx-value-identifier="ignore_value_changes"
-                        class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
-                      >
-                        Remove
-                      </button>
-                    </div>
+                    </.callout>
                   <% end %>
 
                   <%= if body_rules["ignore_structural_changes"] == true do %>
@@ -841,27 +848,32 @@
                   <% end %>
 
                   <%= if body_rules["ignore_array_length_changes"] == true do %>
-                    <div class="flex items-center justify-between p-2 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded">
-                      <div>
-                        <.icon name="hero-queue-list" class="w-4 h-4 inline mr-1 text-green-600" />
-                        <span class="text-sm text-green-800 dark:text-green-200">
-                          Array length changes ignored
-                        </span>
-                        <span class="ml-1 text-xs text-green-600 dark:text-green-400">
-                          (when arrays have different item counts)
-                        </span>
+                    <.callout kind={:success} size={:sm} icon={nil}>
+                      <div class="flex items-center justify-between">
+                        <div>
+                          <.icon
+                            name="hero-queue-list"
+                            class="w-4 h-4 inline mr-1 text-green-600"
+                          />
+                          <span class="text-sm text-green-800 dark:text-green-200">
+                            Array length changes ignored
+                          </span>
+                          <span class="ml-1 text-xs text-green-600 dark:text-green-400">
+                            (when arrays have different item counts)
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          phx-click="remove_ignore_rule"
+                          phx-target={@myself}
+                          phx-value-rule-type="body"
+                          phx-value-identifier="ignore_array_length_changes"
+                          class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                        >
+                          Remove
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        phx-click="remove_ignore_rule"
-                        phx-target={@myself}
-                        phx-value-rule-type="body"
-                        phx-value-identifier="ignore_array_length_changes"
-                        class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
-                      >
-                        Remove
-                      </button>
-                    </div>
+                    </.callout>
                   <% end %>
 
                   <%= if body_rules["ignore_whitespace"] == true do %>
@@ -1005,27 +1017,29 @@
 
                   <%!-- Global header ignore rules --%>
                   <%= if header_ignore_all do %>
-                    <div class="flex items-center justify-between p-2 bg-orange-50 dark:bg-orange-900/20 rounded border border-orange-200 dark:border-orange-800">
-                      <div class="flex items-center gap-2">
-                        <.icon
-                          name="hero-eye-slash"
-                          class="w-4 h-4 text-orange-600 dark:text-orange-400"
-                        />
-                        <span class="text-xs font-medium text-orange-700 dark:text-orange-300">
-                          Ignore all header changes
-                        </span>
+                    <.callout kind={:warning} size={:sm} icon={nil}>
+                      <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-2">
+                          <.icon
+                            name="hero-eye-slash"
+                            class="w-4 h-4 text-orange-600 dark:text-orange-400"
+                          />
+                          <span class="text-xs font-medium text-orange-700 dark:text-orange-300">
+                            Ignore all header changes
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          phx-click="remove_ignore_rule"
+                          phx-target={@myself}
+                          phx-value-rule-type="headers"
+                          phx-value-identifier="ignore_all"
+                          class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                        >
+                          Remove
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        phx-click="remove_ignore_rule"
-                        phx-target={@myself}
-                        phx-value-rule-type="headers"
-                        phx-value-identifier="ignore_all"
-                        class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
-                      >
-                        Remove
-                      </button>
-                    </div>
+                    </.callout>
                   <% end %>
 
                   <%= if header_ignore_value_changes do %>
@@ -1127,57 +1141,61 @@
                     has_ignore_changes || allowed_status_codes != [] || transitions != [] %>
 
                   <%= if has_ignore_changes do %>
-                    <div class="flex items-center justify-between p-2 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded">
-                      <span class="text-sm text-yellow-800 dark:text-yellow-200">
-                        All status code changes ignored
-                      </span>
-                      <button
-                        type="button"
-                        phx-click="remove_ignore_rule"
-                        phx-target={@myself}
-                        phx-value-rule-type="status_code"
-                        phx-value-identifier="ignore_changes"
-                        class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
-                      >
-                        Remove
-                      </button>
-                    </div>
+                    <.callout kind={:warning} size={:sm} icon={nil}>
+                      <div class="flex items-center justify-between">
+                        <span class="text-sm text-yellow-800 dark:text-yellow-200">
+                          All status code changes ignored
+                        </span>
+                        <button
+                          type="button"
+                          phx-click="remove_ignore_rule"
+                          phx-target={@myself}
+                          phx-value-rule-type="status_code"
+                          phx-value-identifier="ignore_changes"
+                          class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </.callout>
                   <% end %>
 
                   <%!-- Allowed Status Codes --%>
                   <%= if allowed_status_codes != [] do %>
-                    <div class="flex items-center justify-between p-2 bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded">
-                      <div class="flex items-center gap-2 flex-wrap">
-                        <span class="text-sm text-green-800 dark:text-green-200">Allowed codes:</span>
-                        <%= for code <- allowed_status_codes do %>
-                          <span class="alternera-pill alternera-pill-green gap-1 font-mono">
-                            {code}
-                            <button
-                              type="button"
-                              phx-click="remove_ignore_rule"
-                              phx-target={@myself}
-                              phx-value-rule-type="status_code"
-                              phx-value-identifier={"allowed:#{code}"}
-                              class="text-green-600 hover:text-red-600 dark:text-green-400 dark:hover:text-red-400"
-                              title={"Remove #{code} from allowed list"}
-                            >
-                              <.icon name="hero-x-mark" class="w-3 h-3" />
-                            </button>
-                          </span>
-                        <% end %>
+                    <.callout kind={:success} size={:sm} icon={nil}>
+                      <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-2 flex-wrap">
+                          <span class="text-sm text-green-800 dark:text-green-200">Allowed codes:</span>
+                          <%= for code <- allowed_status_codes do %>
+                            <span class="alternera-pill alternera-pill-green gap-1 font-mono">
+                              {code}
+                              <button
+                                type="button"
+                                phx-click="remove_ignore_rule"
+                                phx-target={@myself}
+                                phx-value-rule-type="status_code"
+                                phx-value-identifier={"allowed:#{code}"}
+                                class="text-green-600 hover:text-red-600 dark:text-green-400 dark:hover:text-red-400"
+                                title={"Remove #{code} from allowed list"}
+                              >
+                                <.icon name="hero-x-mark" class="w-3 h-3" />
+                              </button>
+                            </span>
+                          <% end %>
+                        </div>
+                        <button
+                          type="button"
+                          phx-click="remove_ignore_rule"
+                          phx-target={@myself}
+                          phx-value-rule-type="status_code"
+                          phx-value-identifier="allowed_status_codes"
+                          class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
+                          title="Remove all allowed codes"
+                        >
+                          Clear All
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        phx-click="remove_ignore_rule"
-                        phx-target={@myself}
-                        phx-value-rule-type="status_code"
-                        phx-value-identifier="allowed_status_codes"
-                        class="text-xs text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-200"
-                        title="Remove all allowed codes"
-                      >
-                        Clear All
-                      </button>
-                    </div>
+                    </.callout>
                   <% end %>
 
                   <%!-- Ignored Transitions --%>

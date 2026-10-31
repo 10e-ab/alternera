@@ -351,7 +351,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Test do
               <h4 class="text-xs font-medium text-gray-500 dark:text-gray-300 uppercase tracking-wide">
                 Transformed Request
               </h4>
-              <div class="mt-1 bg-green-50 dark:bg-green-900/20 p-2 rounded text-xs font-mono">
+              <div class="mt-1 bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-green-500 p-2 rounded text-xs font-mono">
                 <div>{@test_result.transformed.method} {@test_result.transformed.url}</div>
                 <div
                   :for={{k, v} <- @test_result.transformed.headers}
