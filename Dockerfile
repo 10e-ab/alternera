@@ -159,6 +159,8 @@ RUN mix deps.compile
 
 COPY priv priv
 COPY lib lib
+# The user guide compiles from these, as in the builder stage.
+COPY docs/user docs/user
 RUN mix compile
 
 COPY config/runtime.exs config/
