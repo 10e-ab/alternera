@@ -1969,6 +1969,20 @@ keep the first 20 iterations and every failed one, each with the element's
 position as `item` in its summary; a step that failed records only its
 error, because `settle/5` goes on from the frame from before the step.
 
+A `for_each` with `"inline": true` in its settings holds its own nodes in
+`"steps"` on the step, the shape of a cache, and has no `pipeline_id`.
+`Node.children/1` gives them the segment `each`, so every walk of the tree
+sees them: ids stay unique across the pipeline, and store, secret, export and
+import walks work unchanged. `Runner.with_inline_callee/4` prepares them as a
+pipeline at `opts.callee`, on the step's side, which `callee/3` finds first, so
+an iteration runs them as any callee. Scope is kept by the checks, not the
+walks: `Node.without_inline/1` and `Node.inline_loops/1` split the tree, and
+`FlowCheck` checks variables, step outputs and path values of the pipeline and
+of each loop apart, with the inputs a loop's steps read held to `item`, `index`
+and its own rows. `CallInputs.refs/1` leaves the steps inside out, as their
+inputs are the loop's and not the pipeline's. In an editor a step set back to a
+pipeline keeps its list parked, and `Document.to_stored` drops it on the save.
+
 ==== Request steps and the forward side
 
 A `request` step (`Plugins.Request`) calls a service as a proxy user of

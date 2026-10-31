@@ -298,6 +298,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingPanels do
   defp list_name("catch:" <> index), do: "catch #{ordinal(index)}"
   defp list_name("try"), do: "steps"
   defp list_name("cache"), do: "steps"
+  defp list_name("each"), do: "steps"
   defp list_name(list), do: list
 
   defp ordinal(index) do

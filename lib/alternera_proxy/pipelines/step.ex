@@ -107,6 +107,7 @@ defmodule AlterneraProxy.Pipelines.Step do
           normalize_policy(Map.get(step, "on_error", Map.get(step, :on_error)))
         )
         |> put_present("timeout_ms", Map.get(step, "timeout_ms", Map.get(step, :timeout_ms)))
+        |> put_present("steps", inline_steps(step, plugin))
 
       {:ok, normalized}
     else
@@ -115,6 +116,10 @@ defmodule AlterneraProxy.Pipelines.Step do
   end
 
   def normalize(_step), do: :error
+
+  # What an inline For each holds; `FlowCheck` checks it as nodes.
+  defp inline_steps(step, "for_each"), do: Map.get(step, "steps", Map.get(step, :steps))
+  defp inline_steps(_step, _plugin), do: nil
 
   defp put_present(map, _key, nil), do: map
   defp put_present(map, key, value), do: Map.put(map, key, value)

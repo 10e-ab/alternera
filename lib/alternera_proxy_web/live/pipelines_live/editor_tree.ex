@@ -31,12 +31,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
       branch's they are stored without editing ids, as `set_cache` sets
       them whole (`AlterneraProxy.Editing.Document`).
 
+  A For each that runs its own steps stays a step (`inline_loop?/1`, its
+  settings hold `"inline" => true`) and has a list of nodes under `steps`.
+  Set back to a pipeline it keeps that list, parked: nothing walks it and
+  `to_stored/2` leaves it out, while `to_document/2` keeps it, so the draft
+  loses nothing until a save.
+
   Conditions are held as the condition editor edits them, a map of key to
   condition (`AlterneraProxyWeb.Components.ConditionEditor`); their keys are
   unique across the editor, so an event names a condition by its key alone.
 
   A list of nodes is named by a list key: a top-level list's name
-  (`before`, `implementation`, `after`, `on_error`), a branch's key, `<choice key>/otherwise`, `<try key>/try`, `<cache key>/cache` or a
+  (`before`, `implementation`, `after`, `on_error`), a branch's key, `<choice key>/otherwise`, `<try key>/try`, `<cache key>/cache`, `<for each key>/each` or a
   catch's key. `drop` and `insert` take one.
 
   `info/2` gives every node the step id it has or will get on save
@@ -47,7 +53,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
 
   ## Sides
 
-  A node's side is its section's (`section_side/2`): Before
+  The steps inside an inline For each run as a called pipeline's do, on
+  `inline_side/1` of the loop's side. Every other node's side is its
+  section's (`section_side/2`): Before
   `"request"`, After `"response"`, On error `"on_error"`, and
   Implementation `"answer"` for its own steps (the request side that may
   write the response it makes, `Runner.side_direction/2`), or
@@ -205,7 +213,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
 
     case node.kind do
       :step ->
-        node
+        case node do
+          %{steps: steps} -> %{node | steps: Enum.map(steps, &rekey(&1, known))}
+          _no_steps -> node
+        end
 
       :choice ->
         %{
@@ -282,8 +293,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
   defp collect_container_lists(%{kind: :choice, otherwise: list}, acc) when is_list(list),
     do: Enum.reduce(list, acc, &collect_keys/2)
 
-  defp collect_container_lists(%{kind: kind, steps: steps}, acc) when kind in [:try, :cache],
-    do: Enum.reduce(steps, acc, &collect_keys/2)
+  defp collect_container_lists(%{kind: kind, steps: steps}, acc)
+       when kind in [:try, :cache, :step],
+       do: Enum.reduce(steps, acc, &collect_keys/2)
 
   defp collect_container_lists(_node, acc), do: acc
 
@@ -328,6 +340,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
           timeout_ms: timeout_text(Map.get(normalized, "timeout_ms")),
           stored: %{settings: settings, skipped: skipped.(plugin, settings, section)}
         })
+        |> with_inline_steps(normalized, section, skipped)
 
       :error ->
         Logger.warning(
@@ -337,6 +350,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
         nil
     end
   end
+
+  defp with_inline_steps(step, %{"steps" => steps}, section, skipped) when is_list(steps),
+    do: Map.put(step, :steps, editor_nodes(steps, inline_side(section), skipped))
+
+  defp with_inline_steps(step, _normalized, _section, _skipped), do: step
 
   defp editor_choice(node, section, skipped) do
     branches =
@@ -621,6 +639,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
     |> identity(step, ids?)
     |> put_policy(Map.get(step, :on_error))
     |> put_timeout(Map.get(step, :timeout_ms))
+    |> put_inline_steps(step, strip, ids?)
   end
 
   defp stored_node(%{kind: :choice} = choice, strip, ids?) do
@@ -686,6 +705,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
     |> put_list("store_when", conditions_list(Map.get(node, :store_when), false))
     |> put_response(node)
     |> identity(node, ids?)
+  end
+
+  # What a For each holds: what it runs, and in the document what it
+  # parked too (see the moduledoc), which a save leaves out.
+  defp put_inline_steps(stored, step, strip, ids?) do
+    if inline_loop?(step) or (ids? and Map.has_key?(step, :steps)),
+      do: Map.put(stored, "steps", stored_nodes(Map.get(step, :steps, []), strip, ids?)),
+      else: stored
   end
 
   # A response cache's rules, only those away from their default; none
@@ -899,7 +926,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
 
   def child_lists(%{kind: :cache} = node), do: [{node.key <> "/cache", node.steps}]
 
-  def child_lists(_step), do: []
+  def child_lists(node) do
+    if inline_loop?(node), do: [{node.key <> "/each", Map.get(node, :steps, [])}], else: []
+  end
+
+  @doc "Whether an editor node is a For each that runs its own steps."
+  @spec inline_loop?(node_map()) :: boolean()
+  def inline_loop?(%{kind: :step, plugin: "for_each", settings: %{"inline" => true}}), do: true
+  def inline_loop?(_node), do: false
+
+  @doc """
+  The side of the steps inside an inline For each that stands on `side`:
+  they run as a called pipeline's, on the request or the response
+  (`Pipelines.FlowCheck`), so `answer` is the request and `on_error` the
+  response.
+  """
+  @spec inline_side(String.t()) :: String.t()
+  def inline_side(side) when side in ["response", "on_error"], do: "response"
+  def inline_side(_side), do: "request"
 
   @doc "Every list key of `sections`."
   @spec list_keys(sections()) :: [String.t()]
@@ -955,9 +999,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
   """
   @spec steps_before(sections(), String.t(), String.t()) :: [node_map()]
   def steps_before(sections, section, key) do
+    # A step inside a loop runs after what stands before the outermost one.
+    stop =
+      case loops_around(sections, key) do
+        [loop | _inner] -> loop.key
+        [] -> key
+      end
+
     %{section => Map.get(sections, section, [])}
     |> walk()
-    |> Enum.take_while(fn {node, _list, _index} -> node.key != key end)
+    |> outside_loops()
+    |> Enum.take_while(fn {node, _list, _index} -> node.key != stop end)
     |> Enum.map(&elem(&1, 0))
     |> Enum.filter(&(&1.kind == :step))
   end
@@ -970,11 +1022,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
   the walk, do not). An On error node reads every step of those three
   and the On error steps before it. `Pipelines.FlowCheck` refuses any
   other at save. `[]` for a key not in `sections`.
+
+  The steps inside an inline For each are a pipeline of their own: one of
+  them reads the steps before it there, and nothing outside reads them.
   """
   @spec steps_before(sections(), String.t()) :: [node_map()]
   def steps_before(sections, key) do
-    flow = walk(Map.take(sections, ~w(before implementation after)))
-    on_error = walk(%{"on_error" => Map.get(sections, "on_error", [])})
+    case sections |> loops_around(key) |> List.last() do
+      nil -> steps_before_outside(sections, key)
+      loop -> loop |> loop_walk() |> outside_loops() |> nodes_until(key) |> only_steps()
+    end
+  end
+
+  defp steps_before_outside(sections, key) do
+    flow = sections |> Map.take(~w(before implementation after)) |> walk() |> outside_loops()
+
+    on_error =
+      %{"on_error" => Map.get(sections, "on_error", [])} |> walk() |> outside_loops()
 
     cond do
       Enum.any?(flow, &(elem(&1, 0).key == key)) ->
@@ -995,6 +1059,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
   end
 
   defp only_steps(nodes), do: Enum.filter(nodes, &(&1.kind == :step))
+
+  defp loop_walk(loop), do: walk_list(Map.get(loop, :steps, []), loop.key <> "/each")
+
+  # The inline loops `key` lies in, outermost first.
+  defp loops_around(sections, key) do
+    for {node, _list, _index} <- walk(sections),
+        inline_loop?(node),
+        Enum.any?(loop_walk(node), fn {inner, _list, _index} -> inner.key == key end),
+        do: node
+  end
+
+  # A walk without what its inline loops hold.
+  defp outside_loops(walked) do
+    inside =
+      for {node, _list, _index} <- walked,
+          inline_loop?(node),
+          {inner, _list, _index} <- loop_walk(node),
+          into: MapSet.new(),
+          do: inner.key
+
+    Enum.reject(walked, fn {node, _list, _index} -> MapSet.member?(inside, node.key) end)
+  end
 
   # ── changing ────────────────────────────────────────────────────────────
 
@@ -1029,7 +1115,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
   defp map_node_lists(%{kind: :cache} = node, fun),
     do: %{node | steps: map_list(node.key <> "/cache", node.steps, fun)}
 
-  defp map_node_lists(node, _fun), do: node
+  defp map_node_lists(node, fun) do
+    if inline_loop?(node),
+      do: Map.put(node, :steps, map_list(node.key <> "/each", Map.get(node, :steps, []), fun)),
+      else: node
+  end
 
   @doc "`fun` applied to the node with `key`."
   @spec update_node(sections(), String.t(), (node_map() -> node_map())) :: sections()
@@ -1417,9 +1507,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
   @spec side_of_list(sections(), String.t()) :: String.t() | nil
   def side_of_list(sections, list_key) do
     case section_of_list(sections, list_key) do
-      nil -> nil
-      section -> section_side(sections, section)
+      nil ->
+        nil
+
+      section ->
+        side = section_side(sections, section)
+        if loop_list?(sections, list_key), do: inline_side(side), else: side
     end
+  end
+
+  defp loop_list?(sections, list_key) do
+    Enum.any?(walk(sections), fn {node, _list, _index} ->
+      inline_loop?(node) and list_key in inner_list_keys(node)
+    end)
   end
 
   # ── ids and paths ───────────────────────────────────────────────────────

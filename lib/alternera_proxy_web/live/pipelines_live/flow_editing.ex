@@ -47,6 +47,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   alias AlterneraProxyWeb.Components.ConditionEditor
   alias AlterneraProxyWeb.PipelinesLive.DeclarationRows
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
+  alias AlterneraProxyWeb.PipelinesLive.EditorTree
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
   alias AlterneraProxyWeb.PipelinesLive.FlowParallel
   alias AlterneraProxyWeb.PipelinesLive.FlowState
@@ -994,10 +995,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
     end
   end
 
-  defp list_side("before" <> _rest), do: "request"
-  defp list_side("implementation" <> _rest), do: "answer"
-  defp list_side("after" <> _rest), do: "response"
-  defp list_side("on_error" <> _rest), do: "on_error"
+  defp list_side(list) do
+    side = section_side(list)
+    if String.contains?(list <> "/", "/each/"), do: EditorTree.inline_side(side), else: side
+  end
+
+  defp section_side("before" <> _rest), do: "request"
+  defp section_side("implementation" <> _rest), do: "answer"
+  defp section_side("after" <> _rest), do: "response"
+  defp section_side("on_error" <> _rest), do: "on_error"
 
   # The section or lane drawn for `list`.
   defp find_list(%{sections: sections, on_error: on_error}, list),
@@ -1083,7 +1089,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   defp lane(node, id, "catch:" <> n), do: part(node["catches"], n, id, "catches")
   defp lane(node, id, "otherwise"), do: {:ok, List.wrap(node["otherwise"]), "#{id}/otherwise"}
 
-  defp lane(node, id, lane) when lane in ["try", "cache"],
+  defp lane(node, id, lane) when lane in ["try", "cache", "each"],
     do: {:ok, List.wrap(node["steps"]), "#{id}/steps"}
 
   defp lane(_node, _id, _lane), do: :error

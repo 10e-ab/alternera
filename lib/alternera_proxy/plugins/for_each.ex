@@ -59,7 +59,7 @@ defmodule AlterneraProxy.Plugins.ForEach do
   alias AlterneraProxy.Pipelines.Targets
   alias AlterneraProxy.Plugin.Location
 
-  @keys ~w(pipeline_id pipeline_name each inputs targets target direction on_item_error max_items)
+  @keys ~w(pipeline_id pipeline_name inline each inputs targets target direction on_item_error max_items)
   @default_max_items 100
   @max_items 1000
   @on_item_error ~w(stop collect)
@@ -107,11 +107,28 @@ defmodule AlterneraProxy.Plugins.ForEach do
   end
 
   @impl true
+  def init(%{"inline" => true} = settings) do
+    if Map.has_key?(settings, "pipeline_id"),
+      do: {:error, ["a for each runs its own steps or a pipeline, not both"]},
+      else: load(nil, settings)
+  end
+
   def init(%{"pipeline_id" => id} = settings) when is_binary(id) do
+    case String.trim(id) do
+      "" -> {:error, ["a for each names the pipeline it runs (pipeline_id)"]}
+      id -> load(id, settings)
+    end
+  end
+
+  def init(%{} = _settings),
+    do: {:error, ["a for each names the pipeline it runs (pipeline_id)"]}
+
+  def init(_settings), do: {:error, ["For each settings must be an object"]}
+
+  defp load(id, settings) do
     {direction, access} = direction(Map.get(settings, "direction"))
 
-    with {:id, id} when id != "" <- {:id, String.trim(id)},
-         [] <- Map.keys(settings) -- @keys,
+    with [] <- Map.keys(settings) -- @keys,
          {:ok, each} <- each(Map.get(settings, "each"), access),
          {:ok, inputs} <- inputs(Map.get(settings, "inputs"), access),
          {:ok, on_item_error} <- on_item_error(Map.get(settings, "on_item_error", "stop")),
@@ -129,9 +146,6 @@ defmodule AlterneraProxy.Plugins.ForEach do
          answer?: access == :answer
        }}
     else
-      {:id, ""} ->
-        {:error, ["a for each names the pipeline it runs (pipeline_id)"]}
-
       [_ | _] = unknown ->
         {:error, ["unknown For each setting(s): #{Enum.join(Enum.sort(unknown), ", ")}"]}
 
@@ -139,11 +153,6 @@ defmodule AlterneraProxy.Plugins.ForEach do
         {:error, [message]}
     end
   end
-
-  def init(%{} = _settings),
-    do: {:error, ["a for each names the pipeline it runs (pipeline_id)"]}
-
-  def init(_settings), do: {:error, ["For each settings must be an object"]}
 
   # `answer` (an Implementation of own steps) runs as a request step.
   defp direction("response"), do: {:response, :response}
@@ -247,6 +256,7 @@ defmodule AlterneraProxy.Plugins.ForEach do
   def stoppable?(_opts), do: true
 
   @impl true
+  def calls(%{pipeline_id: nil}), do: []
   def calls(%{pipeline_id: id}), do: [id]
 
   # The runner runs the loop itself (`Runner.for_each`); these phases are
@@ -335,6 +345,7 @@ defmodule AlterneraProxy.Plugins.ForEach do
   end
 
   @impl true
+  def describe(%{"inline" => true}), do: "For each: its own steps"
   def describe(%{"pipeline_name" => name}) when is_binary(name), do: "For each: #{name}"
   def describe(%{"pipeline_id" => id}) when is_binary(id), do: "For each: pipeline #{id}"
   def describe(_settings), do: "Runs a pipeline for each element"

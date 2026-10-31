@@ -11,6 +11,7 @@ defmodule AlterneraProxy.Pipelines.ForEachSkips do
   neutral or following step was placed, and the callee's steps are its
   `call` nodes for the loop's side. A disabled step and one whose plugin
   refuses its settings are left out: neither is skipped by the phase.
+  An inline loop's own steps are read the same way.
 
   A For each in On error is not read: a handler runs where the error
   happened. Only a write of the calling pipeline is checked, so a callee
@@ -60,7 +61,7 @@ defmodule AlterneraProxy.Pipelines.ForEachSkips do
   end
 
   defp warning(%{step: step, side: side, phase: phase}, callees) do
-    with %{} = callee <- Map.get(callees, step.opts.pipeline_id),
+    with %{} = callee <- callee(step, callees),
          [_ | _] = skipped <- skipped(callee, side, phase) do
       section = step.path |> String.split("/") |> hd()
 
@@ -73,8 +74,15 @@ defmodule AlterneraProxy.Pipelines.ForEachSkips do
     end
   end
 
+  # An inline loop's steps are prepared with it, in its own side.
+  defp callee(%{opts: %{callee: %{flow: flow}}}, _callees),
+    do: %{name: "its inline steps", flow: flow}
+
+  defp callee(step, callees), do: Map.get(callees, step.opts.pipeline_id)
+
   defp skipped(callee, side, phase) do
-    %{flow: %{call: call}} = Runner.prepare(callee.lists, @quiet)
+    %{call: call} =
+      Map.get(callee, :flow) || Runner.prepare(callee.lists, @quiet).flow
 
     for step <- steps(Map.fetch!(call, side)), runnable?(step), not runs_in?(step, phase) do
       step.id || step.plugin
@@ -108,6 +116,7 @@ defmodule AlterneraProxy.Pipelines.ForEachSkips do
     ids =
       loops
       |> Enum.map(& &1.step.opts.pipeline_id)
+      |> Enum.reject(&is_nil/1)
       |> Enum.uniq()
       |> Enum.reject(&(&1 == own))
       |> Enum.filter(&match?({:ok, _uuid}, Ecto.UUID.cast(&1)))

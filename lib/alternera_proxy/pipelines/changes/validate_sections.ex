@@ -220,6 +220,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
       |> Map.values()
       |> Enum.filter(&is_list/1)
       |> Enum.concat()
+      |> Node.without_inline()
       |> Node.steps_in()
       |> Enum.any?(&(&1["plugin"] == "return"))
 
@@ -335,7 +336,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
       |> Enum.flat_map(fn {name, nodes} ->
         nodes
         |> Node.steps_in()
-        |> Enum.filter(&(&1["plugin"] in ["call", "for_each"]))
+        |> Enum.filter(&(&1["plugin"] in ["call", "for_each"] and not Node.inline_loop?(&1)))
         |> Enum.map(&{name, &1})
       end)
 

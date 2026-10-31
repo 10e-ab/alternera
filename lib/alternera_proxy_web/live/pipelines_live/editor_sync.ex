@@ -58,7 +58,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSync do
 
     case node.kind do
       :step ->
-        {node, taken}
+        case node do
+          %{steps: steps} ->
+            {steps, taken} = Enum.map_reduce(steps, taken, &node_ids/2)
+            {%{node | steps: steps}, taken}
+
+          _no_steps ->
+            {node, taken}
+        end
 
       :choice ->
         {branches, taken} = Enum.map_reduce(node.branches, taken, &part_ids(&1, "b", &2))

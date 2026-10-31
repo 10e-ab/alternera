@@ -15,6 +15,11 @@ defmodule AlterneraProxy.Pipelines.Node do
       `"skip_lookup_when"`, `"store_when"`, `"wait_ms"`, `"limits"`;
       spec 062, `Pipelines.Runner`).
 
+  A For each step (`Plugins.ForEach`) is a step that may hold nodes too:
+  its `"steps"`, with `"inline" => true` in its settings, are an inline
+  pipeline of its own, under the path segment `each`. `without_inline/1`
+  and `inline_loops/1` are how a check keeps that pipeline's scope apart.
+
   Every node has an `"id"`, unique across the pipeline (the flow and On
   error, all depths), and may be disabled (`"enabled" => false`); a disabled
   container skips everything in it.
@@ -75,7 +80,7 @@ defmodule AlterneraProxy.Pipelines.Node do
   def children(node) do
     case type(node) do
       :step ->
-        []
+        if inline_loop?(node), do: [{"each", steps(node)}], else: []
 
       :choice ->
         branches =
@@ -99,6 +104,37 @@ defmodule AlterneraProxy.Pipelines.Node do
         [{"cache", steps(node)}]
     end
   end
+
+  @doc "Whether the node is a For each that holds its own steps."
+  @spec inline_loop?(t()) :: boolean()
+  def inline_loop?(node) when is_map(node),
+    do: to_string(get(node, :plugin)) == "for_each" and is_list(get(node, :steps))
+
+  def inline_loop?(_node), do: false
+
+  @doc """
+  `nodes` without what their inline loops hold: the pipeline itself, as
+  against the inline pipelines in it.
+  """
+  @spec without_inline([t()]) :: [t()]
+  def without_inline(nodes) when is_list(nodes) do
+    map_tree(nodes, "", fn
+      node, _path when is_map(node) ->
+        if inline_loop?(node), do: Map.drop(node, ["steps", :steps]), else: node
+
+      node, _path ->
+        node
+    end)
+  end
+
+  def without_inline(other), do: other
+
+  @doc """
+  The For each steps of `nodes` that hold their own steps, at any depth,
+  an inline loop in another's included.
+  """
+  @spec inline_loops([t()]) :: [t()]
+  def inline_loops(nodes), do: nodes |> steps_in() |> Enum.filter(&inline_loop?/1)
 
   @doc ~s{A path from its list and segments: `path("flow", [2, "branch:0", 1])`.}
   @spec path(String.t() | atom(), [String.t() | non_neg_integer()]) :: path()
@@ -195,7 +231,9 @@ defmodule AlterneraProxy.Pipelines.Node do
   defp map_children(node, path, fun) when is_map(node) do
     case type(node) do
       :step ->
-        node
+        if inline_loop?(node),
+          do: update(node, :steps, &map_list(&1, path, "each", fun)),
+          else: node
 
       :choice ->
         node
@@ -245,7 +283,9 @@ defmodule AlterneraProxy.Pipelines.Node do
   defp map_reduce_children(node, acc, fun) when is_map(node) do
     case type(node) do
       :step ->
-        {node, acc}
+        if inline_loop?(node),
+          do: reduce_key(node, :steps, acc, &map_reduce_tree(&1, &2, fun)),
+          else: {node, acc}
 
       :choice ->
         {node, acc} =

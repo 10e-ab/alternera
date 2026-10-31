@@ -11,6 +11,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
 
     * a step: `%{kind: :step, id, name, summary, description, disabled?,
       pivot?, continue?, plugin, settings, calls, note, lanes: []}`;
+      `lanes` is empty but for a For each that holds its own steps, which
+      is a step (its details open its editor) drawn with one lane;
       `continue?` marks the Continue step the next matched pipeline runs
       in; `step_id` is the id the pipeline stores (nil for a node saved
       before step ids, whose `id` is `Step.display_id/2`'s stand-in), the
@@ -31,7 +33,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
 
   Every section and lane names the list it draws (`list`: the section's
   name, or the container's path and the lane, `"implementation/0/branch:1"`,
-  `".../otherwise"`, `".../try"`, `".../catch:0"`, `".../cache"`), under
+  `".../otherwise"`, `".../try"`, `".../catch:0"`, `".../cache"`, `".../each"`), under
   the same scope as its nodes: where the flow's edit mode adds and moves
   steps (`FlowEditing`). `pivot_list?` marks a list holding the step the
   response comes from, which holds nothing else.
@@ -245,7 +247,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
         |> Map.merge(%{
           continue?: continue?(node, section),
           on_error: if(field(node, :on_error) == "continue", do: "continue", else: "fail"),
-          timeout_ms: field(node, :timeout_ms)
+          timeout_ms: field(node, :timeout_ms),
+          lanes: inline_lanes(node, path)
         })
 
       :choice ->
@@ -375,6 +378,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
 
   defp cache_lanes(node, path, pivot?) do
     [lane("On a miss", nil, field(node, :steps), "#{path}/cache", pivot_lane(pivot?))]
+  end
+
+  defp inline_lanes(node, path) do
+    if Node.inline_loop?(node),
+      do: [lane("Each element", nil, field(node, :steps), "#{path}/each")],
+      else: []
   end
 
   defp pivot_lane(true), do: :pivot_lane

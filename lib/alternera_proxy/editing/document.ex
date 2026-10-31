@@ -42,7 +42,14 @@ defmodule AlterneraProxy.Editing.Document do
   A list is named by a path: a section (`"before"`), or a container's
   id and the list in it: `"<choice id>/branches/<eid>"`,
   `"<choice id>/otherwise"`, `"<try id>/steps"`,
-  `"<try id>/catches/<eid>"`, `"<cache id>/steps"`.
+  `"<try id>/catches/<eid>"`, `"<cache id>/steps"`, `"<for each id>/steps"`.
+
+  A For each step holds a list once its settings say `"inline": true`:
+  `set_settings` then creates its `"steps"`, and `drop_steps` removes them
+  (`id`; a step made to call a saved pipeline instead). Choosing Pipeline
+  again in the editor only takes `"inline"` away: the steps stay in the
+  document, parked, so choosing Inline steps brings them back, and
+  `to_stored/1` leaves them out, so a save drops them.
 
   A cache container's own settings (spec 062) are set one field at a time
   with `set_cache` (`cache_fields/0`); a value of nil removes the field,
@@ -323,8 +330,21 @@ defmodule AlterneraProxy.Editing.Document do
       id,
       fn node ->
         if Node.type(node) == :step,
-          do: {:ok, Map.put(node, "settings", stringify(settings))},
+          do: {:ok, node |> Map.put("settings", stringify(settings)) |> hold_steps()},
           else: {:error, {:invalid, "#{id} is a container, it has no settings"}}
+      end,
+      op
+    )
+  end
+
+  defp run(doc, "drop_steps", %{"id" => id} = op) when is_binary(id) do
+    update_node(
+      doc,
+      id,
+      fn node ->
+        if Node.inline_loop?(node),
+          do: {:ok, Map.delete(node, "steps")},
+          else: {:error, {:invalid, "#{id} holds no steps of its own"}}
       end,
       op
     )
@@ -740,6 +760,12 @@ defmodule AlterneraProxy.Editing.Document do
 
   defp cache_value(_field, value), do: value
 
+  # A For each set to run its own steps gets the list they go in.
+  defp hold_steps(%{"plugin" => "for_each", "settings" => %{"inline" => true}} = node),
+    do: Map.put_new(node, "steps", [])
+
+  defp hold_steps(node), do: node
+
   defp put_condition_field(condition, field, nil), do: Map.delete(condition, field)
   defp put_condition_field(condition, field, value), do: Map.put(condition, field, value)
 
@@ -869,7 +895,12 @@ defmodule AlterneraProxy.Editing.Document do
   defp map_child_lists(node, acc, fun) when is_map(node) do
     case Node.type(node) do
       :step ->
-        {node, acc}
+        if Node.inline_loop?(node) do
+          {steps, acc} = fun.(List.wrap(node["steps"]), "steps", acc)
+          {Map.put(node, "steps", steps), acc}
+        else
+          {node, acc}
+        end
 
       :choice ->
         {branches, acc} =
@@ -939,10 +970,23 @@ defmodule AlterneraProxy.Editing.Document do
     else
       [container_id | _] = String.split(path, "/", parts: 2)
 
-      Enum.find(Flow.names(), fn name ->
-        container_id in Node.ids(List.wrap(doc[name]))
-      end)
+      section =
+        Enum.find(Flow.names(), fn name ->
+          container_id in Node.ids(List.wrap(doc[name]))
+        end)
+
+      # The steps a loop holds in On error run on the response.
+      if section == "on_error" and in_loop?(doc[section], container_id),
+        do: "after",
+        else: section
     end
+  end
+
+  defp in_loop?(nodes, id) do
+    nodes
+    |> List.wrap()
+    |> Node.inline_loops()
+    |> Enum.any?(&(Node.id(&1) == id or id in Node.ids(&1["steps"])))
   end
 
   defp update_node(doc, id, fun, op) do
@@ -1053,10 +1097,27 @@ defmodule AlterneraProxy.Editing.Document do
         :try ->
           Map.update(node, "catches", [], &Enum.map(&1, fn part -> strip_catch(part) end))
 
-        _step_or_cache ->
+        :step ->
+          unpark(node)
+
+        :cache ->
           node
       end
     end)
+  end
+
+  @doc """
+  `nodes` without the steps parked on a For each that no longer runs them
+  (see the moduledoc): the steps a save would keep.
+  """
+  @spec without_parked([map()]) :: [map()]
+  def without_parked(nodes),
+    do: Node.map_tree(List.wrap(nodes), "", fn node, _path -> unpark(node) end)
+
+  defp unpark(node) do
+    if Node.inline_loop?(node) and get_in(node, ["settings", "inline"]) != true,
+      do: Map.delete(node, "steps"),
+      else: node
   end
 
   # A catch is stored without an empty `errors` or `when`: none means any

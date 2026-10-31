@@ -75,6 +75,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   alias AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge
   alias AlterneraProxyWeb.PipelinesLive.Editor.TextMode
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
+  alias AlterneraProxyWeb.PipelinesLive.LoopPipeline
   alias AlterneraProxyWeb.PipelinesLive.PreviewPanel
   alias AlterneraProxyWeb.PipelinesLive.TestSchedule
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
@@ -129,6 +130,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   editor's own clauses.
   """
   def log(level, message), do: Logger.log(level, message)
+
+  @doc """
+  Called by a For each's editor for **Make it a pipeline** (`LoopPipeline`):
+  `assigns` are its own, as for `notify_step_settings_changed/2`.
+  """
+  @spec request_loop_pipeline(map()) :: :ok
+  def request_loop_pipeline(%{notify: notify, node_key: key}) do
+    send_update(notify, %{make_loop_pipeline: key})
+    :ok
+  end
 
   @doc """
   Called by a step editor (a plugin's LiveComponent) with the step's new
@@ -256,6 +267,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
 
       true ->
         Logger.warning("PipelinesLive.Editor ignored a change to step #{key}: no such step")
+        {:ok, socket}
+    end
+  end
+
+  # Make it a pipeline on a For each (`LoopPipeline`). The private pipeline
+  # is saved now; the step's change goes into the draft as any other.
+  def update(%{make_loop_pipeline: key}, socket) do
+    sections = socket.assigns.sections
+
+    with false <- socket.assigns.read_only,
+         {:ok, %{kind: :step} = node, _list, _index} <- EditorTree.find(sections, key),
+         true <- EditorTree.inline_loop?(node) do
+      {:ok, make_loop_pipeline(socket, node)}
+    else
+      _no_such_loop ->
+        Logger.warning("PipelinesLive.Editor ignored Make it a pipeline on #{key}")
         {:ok, socket}
     end
   end
@@ -475,6 +502,37 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   defp assign_dom_prefix(socket) do
     socket = assign_new(socket, :dom_prefix, fn -> "" end)
     assign(socket, :editing_scope, socket.assigns.dom_prefix <> "pipeline-editor-form")
+  end
+
+  defp make_loop_pipeline(socket, node) do
+    %{form: form, tenant_id: tenant_id, current_user: user} = socket.assigns
+    [loop] = EditorTree.stored_nodes([node], &Draft.strip_direction/2)
+
+    source = %{
+      name: Ecto.Changeset.get_field(form.source, :name),
+      host_pattern: Ecto.Changeset.get_field(form.source, :host_pattern),
+      labels: Ecto.Changeset.get_field(form.source, :labels)
+    }
+
+    case LoopPipeline.create(loop, source, tenant_id: tenant_id, actor: user) do
+      {:ok, pipeline} ->
+        sections =
+          EditorTree.update_node(socket.assigns.sections, node.key, fn step ->
+            step
+            |> Map.delete(:steps)
+            |> Map.put(:settings, LoopPipeline.call_settings(step.settings, pipeline))
+          end)
+
+        socket
+        |> assign(:call_targets, [call_target(pipeline) | socket.assigns.call_targets])
+        |> put_sections(sections)
+        |> SessionBridge.sync_session()
+        |> PreviewRuntime.draft_changed()
+        |> NotificationHelpers.notify_success("The steps are now the pipeline #{pipeline.name}.")
+
+      {:error, message} ->
+        NotificationHelpers.notify_error(socket, message)
+    end
   end
 
   defp maybe_reveal_step(

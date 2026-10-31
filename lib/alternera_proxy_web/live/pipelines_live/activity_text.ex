@@ -15,6 +15,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityText do
     "move_node" => "{by} moved {target}",
     "set_node" => "{by} changed the {field} of {target}",
     "set_settings" => "{by} changed the settings of {target}",
+    "drop_steps" => "{by} removed the steps of {target}",
     "add_branch" => "{by} added a branch to {target}",
     "remove_branch" => "{by} removed a branch of {target}",
     "set_branch" => "{by} changed a branch of {target}",

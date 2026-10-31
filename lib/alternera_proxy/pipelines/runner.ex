@@ -1095,6 +1095,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   @spec produces_response?([map()]) :: boolean()
   def produces_response?(nodes) do
     nodes
+    |> Node.without_inline()
     |> Node.steps_in(skip_disabled: true)
     |> Enum.any?(fn step ->
       plugin = to_string(Map.get(step, "plugin", Map.get(step, :plugin)))
@@ -1204,6 +1205,48 @@ defmodule AlterneraProxy.Pipelines.Runner do
        otherwise: otherwise
      }, body_seen?}
   end
+
+  # The steps an inline For each holds, prepared as a pipeline of their own
+  # that the step's `callee/3` finds: the loop's iterations cannot tell it
+  # from a saved one, and the marks of a called pipeline's lists are made
+  # here as `prepare/2` makes them.
+  defp with_inline_callee(%{opts: %{} = opts, error: nil} = step, node, path, ctx) do
+    if Node.inline_loop?(node) do
+      side = if ctx.direction == "response", do: :response, else: :request
+      steps = node_get(node, "steps")
+      identity = quiet(ctx.identity)
+
+      inner = %{
+        ctx
+        | section: :flow,
+          side: side,
+          direction: Atom.to_string(side),
+          identity: identity
+      }
+
+      {nodes, _body_seen?} = prepare_list(steps, path, "each", inner, false)
+
+      callee =
+        %{
+          flow: %{request: nodes, pivot: nil, response: [], call: %{side => nodes}},
+          on_error: %{request: [], response: []}
+        }
+        |> with_step_reads(step_refs(steps))
+        |> with_call_results()
+        |> Map.merge(%{
+          id: Map.get(ctx.identity, :pipeline_id),
+          name: Map.get(ctx.identity, :pipeline_name),
+          tenant_id: Map.get(ctx.identity, :tenant_id),
+          inline?: true
+        })
+
+      %{step | opts: Map.put(opts, :callee, callee)}
+    else
+      step
+    end
+  end
+
+  defp with_inline_callee(step, _node, _path, _ctx), do: step
 
   defp prepare_try(node, path, ctx, body_seen?) do
     {steps, body_seen?} = prepare_list(node_get(node, "steps"), path, "try", ctx, body_seen?)
@@ -1332,6 +1375,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
         description: node_get(node, "description")
       })
       |> with_cache_target(ctx.identity)
+      |> with_inline_callee(node, path, ctx)
       |> stranded(ctx)
 
     {step, body_seen? or body_phase?(step, ctx.direction)}

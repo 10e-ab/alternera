@@ -226,7 +226,8 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
   """
   @spec refs(map()) :: [String.t()]
   def refs(lists) when is_map(lists) do
-    nodes = Enum.flat_map(Flow.keys(), &Flow.get(lists, &1))
+    # What an inline For each's steps read is that loop's, not the pipeline's.
+    nodes = Enum.flat_map(Flow.keys(), &Node.without_inline(Flow.get(lists, &1)))
 
     scripts =
       nodes
@@ -254,6 +255,7 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
   @spec node_refs([map()], atom() | String.t()) :: [{String.t(), [String.t()]}]
   def node_refs(nodes, section) when is_list(nodes) do
     nodes
+    |> Node.without_inline()
     |> Node.walk(section, fn node, path -> {Node.id(node) || path, own_refs(node)} end)
     |> Enum.reject(fn {_node, names} -> names == [] end)
   end
@@ -268,6 +270,7 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
   @spec node_refs_at([map()], atom() | String.t()) :: [{String.t(), String.t(), [String.t()]}]
   def node_refs_at(nodes, section) when is_list(nodes) do
     nodes
+    |> Node.without_inline()
     |> Node.walk(section, fn node, path -> {Node.id(node) || path, path, own_refs(node)} end)
     |> Enum.reject(fn {_node, _path, names} -> names == [] end)
   end

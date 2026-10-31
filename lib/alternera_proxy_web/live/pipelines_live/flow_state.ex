@@ -36,6 +36,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   alias AlterneraProxyWeb.Components.ExchangeChanges
   alias AlterneraProxyWeb.EditingFeedback
   alias AlterneraProxyWeb.Live.Shared.PipelineEditorHost
+  alias AlterneraProxyWeb.PipelinesLive.EditorTree
   alias AlterneraProxyWeb.PipelinesLive.FlowContextValues
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
@@ -48,6 +49,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
   alias AlterneraProxyWeb.PipelinesLive.LastMatch
+  alias AlterneraProxyWeb.PipelinesLive.LoopPipeline
   alias AlterneraProxyWeb.PipelinesLive.PreviewSetup
   alias AlterneraProxyWeb.PipelineWriteAccess
 
@@ -809,6 +811,94 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
   def save_step(state, node, settings, user),
     do: write_step(state, node.pipeline_id, node.path, settings, node.plugin, user)
+
+  @doc """
+  **Make it a pipeline** on the For each `node` of the draft
+  (`LoopPipeline`): the steps it holds become a private pipeline, and the
+  draft's step calls that pipeline. `{:ok, pipeline}`, or `{:error,
+  message}` with the draft as it was. The For each must be a step of this
+  pipeline's draft.
+  """
+  @spec make_loop_pipeline(t(), map(), map(), term()) :: {:ok, map()} | {:error, String.t()}
+  def make_loop_pipeline(
+        %{draft: %{session: session} = draft} = state,
+        %{step_id: step_id} = node,
+        settings,
+        user
+      )
+      when is_binary(step_id) do
+    with {:ok, document} <- draft_document(session),
+         %{} = loop <- draft_node(document, step_id),
+         {:ok, pipeline} <-
+           LoopPipeline.create(loop, loop_source(document), loop_opts(state, user)),
+         :ok <- put_loop_call(draft, node, settings, pipeline) do
+      {:ok, pipeline}
+    else
+      nil ->
+        Logger.warning("Pipeline flow: no For each #{step_id} in the draft to make a pipeline")
+        {:error, "This step is no longer in your draft."}
+
+      {:error, message} ->
+        {:error, message}
+    end
+  end
+
+  def make_loop_pipeline(_state, _node, _settings, _user) do
+    Logger.warning("Pipeline flow: Make it a pipeline asked for outside a draft")
+    {:error, "Open the step on Configuration to change it."}
+  end
+
+  defp draft_document(session) do
+    {:ok, Session.snapshot(session, @draft_read_ms).document}
+  catch
+    :exit, reason ->
+      Logger.warning("Pipeline flow: the draft could not be read: #{inspect(reason)}")
+      {:error, "The editor's draft closed. Open the flow again."}
+  end
+
+  defp loop_opts(state, user), do: [tenant_id: state.tenant_id, actor: user]
+
+  # A draft's document is string-keyed once it has been through a session's
+  # store, atom-keyed from a seed.
+  defp loop_source(document) do
+    Map.new([:name, :host_pattern, :labels], fn key ->
+      {key, Map.get(document, key, Map.get(document, Atom.to_string(key)))}
+    end)
+  end
+
+  defp draft_node(document, id) do
+    Enum.find_value(Flow.keys(), fn key ->
+      document
+      |> Flow.get(key)
+      |> Node.flatten(key)
+      |> Enum.find_value(fn {node, _path} -> if Node.id(node) == id, do: node end)
+    end)
+  end
+
+  defp put_loop_call(draft, node, settings, pipeline) do
+    settings = LoopPipeline.call_settings(stored_settings(node.plugin, settings), pipeline)
+
+    # `drop_steps` asks for an inline loop, so it goes first.
+    ops = [
+      %{"type" => "drop_steps", "id" => node.step_id},
+      %{"type" => "set_settings", "id" => node.step_id, "settings" => settings}
+    ]
+
+    Enum.reduce_while(ops, :ok, fn op, :ok ->
+      case apply_to_draft(draft, op) do
+        {:ok, _rev} ->
+          {:cont, :ok}
+
+        other ->
+          Logger.error(
+            "Pipeline flow: #{op["type"]} on #{node.step_id} after pipeline #{pipeline.id} " <>
+              "was created: #{inspect(other)}"
+          )
+
+          {:halt, {:error, "The pipeline was made, but the draft did not take the change."}}
+      end
+    end)
+  end
 
   # The draft's editing session may have stopped since the flow read it.
   defp apply_to_draft(draft, op) do
@@ -1980,11 +2070,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
         _on_error -> :on_error
       end
 
+    side = side(section, pipeline)
+
     %{
       pipeline_id: to_string(pipeline.id),
       pipeline_name: pipeline.name,
       section: section,
-      side: side(section, pipeline)
+      side:
+        if(String.contains?(local_path, "/each/"), do: EditorTree.inline_side(side), else: side)
     }
   end
 

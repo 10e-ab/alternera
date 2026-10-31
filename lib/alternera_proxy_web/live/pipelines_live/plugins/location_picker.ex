@@ -368,6 +368,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker do
   # What the field asks for; a source may leave a query or header name
   # empty for all of them.
   defp placeholder("response_status", _role), do: nil
+  defp placeholder("value", _role), do: "Text or a template"
   defp placeholder(kind, _role) when kind in @bodies, do: "JSON path (empty: the whole body)"
   defp placeholder("vars", _role), do: "Variable name"
   defp placeholder("outer", _role), do: "Outer pipeline parameter name"
@@ -388,6 +389,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker do
   defp kind_icon("response_status"), do: "hero-hashtag"
   defp kind_icon("steps:" <> _rest), do: "hero-arrow-down-on-square"
   defp kind_icon("path"), do: "hero-slash"
+  defp kind_icon("value"), do: "hero-pencil"
   defp kind_icon(_kind), do: "hero-question-mark-circle"
 
   @doc """

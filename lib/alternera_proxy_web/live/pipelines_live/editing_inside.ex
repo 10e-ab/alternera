@@ -66,8 +66,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingInside do
       :cache ->
         index_nodes(node.steps, section, inner, parts, acc)
 
-      _step ->
-        acc
+      :step ->
+        index_nodes(Map.get(node, :steps, []), section, inner, parts, acc)
     end
   end
 

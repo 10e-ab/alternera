@@ -14,6 +14,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   While it is unlocked the step editor is not drawn again from the draft
   on its own changes, only when another step is picked or edit mode ends.
 
+  A For each's **Make it a pipeline** arrives here too
+  (`make_loop_pipeline`, `FlowState.make_loop_pipeline/4`).
+
   A Script editor's "Generate from step input" builds its starter
   (`Plugins.Script.Starter`) from the body the step gets in the flow's dry
   run (`FlowState.step_input/2`), saves it as any change, and hands the
@@ -76,6 +79,34 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
       {:error, message} ->
         {:ok, assign(socket, :message, {:error, message})}
     end
+  end
+
+  # Make it a pipeline (`LoopPipeline`), asked for by the For each's editor.
+  def update(%{make_loop_pipeline: _key}, %{assigns: %{editing?: true}} = socket) do
+    %{flow: flow, node: node, current_user: user} = socket.assigns
+
+    case FlowState.make_loop_pipeline(flow, node, current_settings(socket), user) do
+      {:ok, pipeline} ->
+        {:ok,
+         socket
+         |> assign(:call_targets, nil)
+         |> reset(
+           socket.assigns.step,
+           {:info, "The steps are now the pipeline #{pipeline.name}."}
+         )}
+
+      {:error, message} ->
+        {:ok, assign(socket, :message, {:error, message})}
+    end
+  end
+
+  def update(%{make_loop_pipeline: _key}, socket) do
+    Logger.warning(
+      "PipelinesLive.FlowStepEditor: Make it a pipeline on #{socket.assigns.node.path} " <>
+        "while locked, dropped"
+    )
+
+    {:ok, socket}
   end
 
   def update(%{step_settings_changed: _change}, socket) do
