@@ -294,7 +294,8 @@ jobs:
       id: sobelow
       if: always() && !cancelled()
       run: |
-        output=$(runuser -u ci -- mix sobelow --exit=high -i Config.CSP,Config.HTTPS --compact 2>&1) || exit_code=$?
+        # A scan stops at its root's `lib`, so the SDK package is a scan of its own.
+        output=$(runuser -u ci -- sh -c 'mix sobelow --exit=high -i Config.CSP,Config.HTTPS --compact && mix sobelow --root packages/alternera_plugin_sdk --threshold medium --exit=high -i Config.CSP,Config.HTTPS --compact' 2>&1) || exit_code=$?
         echo "$output"
         delimiter=$(openssl rand -hex 16)
         echo "output<<$delimiter" >> $GITHUB_OUTPUT

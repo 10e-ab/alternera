@@ -49,6 +49,7 @@ ENV MIX_ENV="prod"
 
 # install mix dependencies
 COPY mix.exs mix.lock ./
+COPY packages packages
 RUN mix deps.get --only $MIX_ENV
 RUN mkdir config
 
@@ -150,6 +151,7 @@ RUN mix local.hex --force \
   && mix local.rebar --force
 
 COPY mix.exs mix.lock ./
+COPY packages packages
 RUN mix deps.get
 
 COPY config/config.exs config/dev.exs config/

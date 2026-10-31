@@ -5,6 +5,7 @@
       files: %{
         included: [
           "lib/",
+          "packages/*/lib/",
           "src/",
           "test/",
           "web/",

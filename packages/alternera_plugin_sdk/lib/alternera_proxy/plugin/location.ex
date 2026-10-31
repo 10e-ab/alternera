@@ -107,12 +107,13 @@ defmodule AlterneraProxy.Plugin.Location do
   """
 
   alias AlterneraProxy.Plugin.Body
+  alias AlterneraProxy.Plugin.Host
   alias AlterneraProxy.Plugin.Input
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.StepOutputs
   alias AlterneraProxy.Plugin.ValueType
-  alias AlterneraProxy.Proxy.Streaming.H1Grammar
-  alias AlterneraProxy.Settings.Defaults
+
+  @tchars ~c"!#$%&'*+-.^_`|~"
 
   @kinds [
     :query,
@@ -448,12 +449,21 @@ defmodule AlterneraProxy.Plugin.Location do
   end
 
   defp check_name(kind, name) when kind in [:request_headers, :response_headers] do
-    if H1Grammar.token?(name),
+    if header_name?(name),
       do: {:ok, %{in: kind, name: name}},
       else: {:error, "#{inspect(name)} is not a valid header name"}
   end
 
   defp check_name(:query, name), do: {:ok, %{in: :query, name: name}}
+
+  # RFC 9110 `token`, the rule `Proxy.Streaming.H1Grammar.token?/1` holds for
+  # the proxy, which this package cannot call; a test keeps the two equal.
+  defp header_name?(name) when is_binary(name) and name != "",
+    do: name |> :binary.bin_to_list() |> Enum.all?(&tchar?/1)
+
+  defp header_name?(_name), do: false
+
+  defp tchar?(byte), do: byte in ?a..?z or byte in ?A..?Z or byte in ?0..?9 or byte in @tchars
 
   @doc "A parsed location back in its stored form."
   @spec to_settings(t()) :: map()
@@ -757,7 +767,7 @@ defmodule AlterneraProxy.Plugin.Location do
   # A body held in a file is in a view only for a step that takes handles
   # (`body_handles?/1`, the Request step): whole, it is handed back as it
   # is, for the step to send from the file; by a path it is read into
-  # memory, at most `Defaults.in_memory_hold_max_bytes/0`.
+  # memory, at most `Host.in_memory_hold_max_bytes/0`.
   def read(%{in: kind, path: path} = location, view) when kind in @bodies do
     case Map.get(view, kind) do
       nil -> {:error, "the #{describe(%{location | path: nil})} is not held"}
@@ -1050,9 +1060,9 @@ defmodule AlterneraProxy.Plugin.Location do
   defp as_binary(body), do: Body.read(body)
 
   # Whether a body may be read whole into memory for a path: a file is,
-  # up to `Defaults.in_memory_hold_max_bytes/0`, judged from its handle.
+  # up to `Host.in_memory_hold_max_bytes/0`, judged from its handle.
   defp readable({:file, _path, size}) do
-    max = Defaults.in_memory_hold_max_bytes()
+    max = Host.in_memory_hold_max_bytes()
 
     if size <= max,
       do: :ok,
