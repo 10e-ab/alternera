@@ -221,6 +221,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
     if disabled?(option), do: label, else: label |> String.split(" · ") |> hd()
   end
 
+  defp option_label(%{kind: :opened, selection?: true} = option, copy_at, user),
+    do: option_label(%{option | kind: :selected}, copy_at, user)
+
   defp option_label(%{kind: :source, disabled: true}, _copy_at, _user),
     do: "Connected exchange · none"
 
