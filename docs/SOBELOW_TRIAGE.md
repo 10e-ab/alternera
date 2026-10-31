@@ -378,3 +378,40 @@ printed beside the new ones; 29 were new. All were false positives.
   `Ecto.UUID.generate/0` or the conversation's UUIDv7 primary key, with
   literal suffixes. `Turn` creates, chmods, writes, reads and removes only
   those paths.
+
+## Fifth pass (2026-10-31)
+
+The audit listed 18 findings beyond the baseline on `main`. All were false
+positives, so none changes the code.
+
+- **Assistant history (5)** — `Paths.history_dir/1` is built from the
+  `:assistant_dir` config and the conversation's UUIDv7 primary key.
+  `Paths.history_path/2` adds `agent_session_id`, which `ConversationServer`
+  mints with `Ecto.UUID.generate/0` on the first turn and stores through
+  `Conversation.set_agent_session`. No screen or API sets it: the only caller
+  is the server, as the system actor, and the resource is not exposed through
+  JSON:API. A CLI backend reports its own session id, but `Turn.Api`, the only
+  reader and writer of the path, echoes the id it was given.
+- **Atom (1)** — `UiForms.tool_for/1` builds `:"update_tenant_#{group}"` from
+  `Tenant.settings_field_groups/0`, a list in the code. The `field` argument
+  only picks a group.
+- **Body handles (2)** — `CallInputs.read_bodies/1` and `Runner.read_result/3`
+  read the path of a `{:file, path, size}` handle. Stored settings are JSON and
+  cannot hold a tuple; see "Body handles" in the third pass.
+- **Response cache (7)** — `ResponseFill` works under
+  `{storage}/tenants/<tenant>/cache/<hash>/`. The tenant is an internal id, the
+  directory is a truncated SHA-256 of the store's reference and the file name
+  is a unique integer, so the cache's keys never reach a path. `pin/2` links to
+  a path from `BodyStorage.generate_file_path/4`, and the sources are this
+  module's own spill files.
+- **Sweeper (1)** — `Store.Sweeper.wipe_spill_dirs/0` removes what
+  `Path.wildcard/1` finds under the storage root; the root comes from config.
+- **SQL (1)** — `PipelineTests.latest_results/2` is a literal query, with the
+  tenant and the pipeline ids bound as `$1` and `$2`.
+- **Raw HTML (1)** — `Assistant.Markdown.to_html/2` marks its output safe, and
+  this one was worth reading, since the agent's text can carry what recorded
+  traffic talked it into. `clean/2` keeps only `@allowed` tags and drops their
+  attributes, and raw HTML comes back as its source text. `UserDocs.Html`
+  escapes text and attribute values. The one attribute that survives is a
+  link's `href`, and `AppLinks.agent_link/2` accepts only an `app:` path it can
+  resolve to a route of the agent's own tenant. A test covers `<script>`.

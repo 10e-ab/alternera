@@ -306,6 +306,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewTest do
     assert has_element?(view, "#pipeline-test-review-failures", "Body Changed")
 
     view |> element("#pipeline-test-review-update-headers") |> render_click()
+    # Twice, for the reason `outcome/1` gives: the verdict starts the rerun.
+    render_async(view, 10_000)
     render_async(view, 10_000)
     assert has_element?(view, "#pipeline-test-review-headers[data-handled=true]", "Updated")
     assert has_element?(view, "#pipeline-test-review-update-headers[disabled]")
