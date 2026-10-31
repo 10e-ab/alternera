@@ -573,6 +573,13 @@ A list holding the response's source (`pivot_list?`) takes no add or
 drop, and that step does not move. Dragging is the `FlowCanvas` hook's:
 in edit mode a `data-flow-draggable` node is picked up instead of
 panning, and letting go over a `data-flow-slot` pushes `flow_move`.
+Each node `FlowGraph` builds carries what it does with context itself
+(`ContextRefs.node_use/1`: names read and written, and `whole?` for a
+Script using the `context` table, `Script.Reads.reads_whole_context?/1`),
+so a build reads a Script's text once, a wrapper's or a callee's frame
+carries its own pipeline's, and a draft's change arrives with the
+redrawn flow. `FlowComponents` draws these as chips, three and a count,
+as spans inside the node, so a click or a drag lands on the node.
 The side panels' widths are the hook's too: dragging a
 `data-flow-resize` handle sets `--flow-details-width`,
 `--flow-tests-width` or `--flow-history-width` on the flow's root, or on

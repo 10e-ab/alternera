@@ -825,6 +825,21 @@
   .alternera-flow-node-summary {
     @apply line-clamp-2 max-w-full text-[11px] leading-snug text-gray-600 dark:text-gray-300;
   }
+  /* The context a node uses (`FlowComponents.context_chips/1`), under its
+   * name: a wrapped row inside the node's fixed width. On a container's
+   * head the row has no width to fill, so it takes one rather than
+   * widening the lanes under it. */
+  .alternera-flow-context {
+    @apply mt-0.5 flex max-w-full flex-wrap items-center gap-1;
+  }
+  .alternera-flow-container-head .alternera-flow-context {
+    @apply mt-0 max-w-[16rem];
+  }
+  /* A declared or context name in a pill: a long name wraps inside the
+   * pill, up to 64 characters of it, and is never cut. */
+  .alternera-flow-name-pill {
+    @apply block max-w-full whitespace-normal wrap-anywhere;
+  }
   .alternera-flow-container {
     @apply flex flex-none flex-col rounded-lg border border-gray-300 bg-white/70 dark:border-gray-600 dark:bg-gray-800/60;
   }

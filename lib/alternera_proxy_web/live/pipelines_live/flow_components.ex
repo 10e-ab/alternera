@@ -23,6 +23,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   import AlterneraProxyWeb.Components.EnabledSwitch, only: [switch_button: 1]
   import AlterneraProxyWeb.Components.HelpLink, only: [help_link: 1]
 
+  alias AlterneraProxy.Pipelines.ContextDeclarations
+  alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.PreviewInputs
   alias AlterneraProxyWeb.Components.HostPatternField
   alias AlterneraProxyWeb.Components.HttpExchangeComponents
@@ -828,7 +830,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         priority: field(assigns.pipeline, :priority),
         deadline: field(assigns.pipeline, :deadline_ms),
         labels: Enum.take(labels, 3),
-        more_labels: max(length(labels) - 3, 0)
+        more_labels: max(length(labels) - 3, 0),
+        parameters: declared(Declarations.names(field(assigns.pipeline, :parameters))),
+        context: declared(ContextDeclarations.names(field(assigns.pipeline, :context)))
       )
 
     ~H"""
@@ -885,8 +889,46 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           </span>
           <span :if={@more_labels > 0} class="alternera-flow-sheet-label">+{@more_labels}</span>
         </span>
+        <.declared_row
+          id={"#{@ctx.id}-pipeline-card-parameters"}
+          label="Parameters"
+          names={@parameters}
+        />
+        <.declared_row id={"#{@ctx.id}-pipeline-card-context"} label="Context" names={@context} />
       </span>
     </button>
+    """
+  end
+
+  # The names as a row shows them: a row of a draft may have none yet, or
+  # one a second row repeats until the save refuses it.
+  defp declared(names), do: names |> Enum.reject(&(&1 in [nil, ""])) |> Enum.uniq()
+
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :names, :list, required: true
+
+  # A row of the Pipeline card naming what is declared; none when nothing is.
+  defp declared_row(assigns) do
+    assigns = assign(assigns, shown: Enum.take(assigns.names, 3), more: length(assigns.names) - 3)
+
+    ~H"""
+    <span
+      :if={@names != []}
+      id={@id}
+      class="flex flex-wrap items-center gap-1"
+      title={Enum.join(@names, ", ")}
+    >
+      <span class="alternera-flow-sheet-label">{@label}</span>
+      <span
+        :for={name <- @shown}
+        id={"#{@id}-#{name}"}
+        class="alternera-pill alternera-pill-gray alternera-flow-name-pill font-mono"
+      >
+        {name}
+      </span>
+      <span :if={@more > 0} id={"#{@id}-more"} class="alternera-flow-sheet-label">+{@more}</span>
+    </span>
     """
   end
 
@@ -1567,6 +1609,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
                time: 150
              )
 
+  # The context chips a node shows before counting the rest.
+  @context_chips 3
+
   # A Call step with its callee drawn inside it (the Called pipelines
   # switch): the step heads a box holding the called pipeline's flow.
   defp flow_node(%{node: %{kind: :step, path: path}, ctx: %{calls: calls}} = assigns)
@@ -1601,6 +1646,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           <span class="alternera-flow-node-name">{@node.name}</span>
           <span class="alternera-flow-node-id">{@node.id}</span>
           <.outcome_pill outcome={outcome(@node, @ctx)} />
+          <.context_chips node={@node} ctx={@ctx} />
         </button>
       </div>
       <%!-- Fades in when the callee is opened (`@call_open`). --%>
@@ -1668,6 +1714,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         </.link>
       </span>
       <span :if={@node.note} class="alternera-pill alternera-pill-gray mt-1 self-start">{@node.note}</span>
+      <.context_chips node={@node} ctx={@ctx} />
     </div>
     """
   end
@@ -1700,6 +1747,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <span class="alternera-flow-node-id">{@node.id}</span>
       <span :if={@node.summary} class="alternera-flow-node-summary">{summary(@node, @ctx.called)}</span>
       <span :if={@node.note} class="alternera-pill alternera-pill-gray mt-1 self-start">{@node.note}</span>
+      <.context_chips node={@node} ctx={@ctx} />
       <.test_facts path={@node.path} ctx={@ctx} />
     </button>
     <%= if @node.continue? and @inner != [] do %>
@@ -1744,6 +1792,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <FlowHistoryPanel.diff_badge :if={diff_mark(@node, @ctx)} mark={diff_mark(@node, @ctx)} />
         <.outcome_pill outcome={outcome(@node, @ctx)} />
         <span :if={@node.note} class="alternera-pill alternera-pill-gray">{@node.note}</span>
+        <.context_chips node={@node} ctx={@ctx} />
         <.test_facts path={@node.path} ctx={@ctx} />
       </button>
       <div class="alternera-flow-lanes">
@@ -1812,6 +1861,82 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       </div>
     </div>
     """
+  end
+
+  attr :node, :map, required: true
+  attr :ctx, :map, required: true
+
+  # The context a node uses itself (`FlowGraph`'s `context`), the arrow and
+  # the name saying which way so the colour need not. Spans, so a click
+  # falls through to the node. A node shows at most `@context_chips`; the
+  # box's title has them all.
+  defp context_chips(assigns) do
+    chips = context_uses(assigns.node.context)
+
+    assigns =
+      assign(assigns,
+        box: "#{assigns.ctx.id}-node-#{assigns.node.path}-context",
+        chips: chips,
+        shown: Enum.take(chips, @context_chips),
+        more: length(chips) - @context_chips
+      )
+
+    ~H"""
+    <span
+      :if={@chips != []}
+      id={@box}
+      class="alternera-flow-context"
+      title={Enum.map_join(@chips, "\n", & &1.title)}
+    >
+      <span
+        :for={chip <- @shown}
+        id={"#{@box}-#{chip.id}"}
+        class={["alternera-pill alternera-flow-name-pill font-mono", chip.colour]}
+        title={chip.title}
+      >
+        {chip.text}
+      </span>
+      <span :if={@more > 0} id={"#{@box}-more"} class="alternera-flow-node-id">+{@more}</span>
+    </span>
+    """
+  end
+
+  defp context_uses(%{reads: reads, writes: writes, whole?: whole?}) do
+    written =
+      for name <- writes do
+        %{
+          id: "write-#{name}",
+          text: "→ #{name}",
+          title: "Writes context #{name}",
+          colour: "alternera-pill-purple"
+        }
+      end
+
+    whole =
+      if whole? do
+        [
+          %{
+            id: "whole",
+            text: "← context",
+            title: "Reads the whole context",
+            colour: "alternera-pill-gray"
+          }
+        ]
+      else
+        []
+      end
+
+    read =
+      for name <- reads do
+        %{
+          id: "read-#{name}",
+          text: "← #{name}",
+          title: "Reads context #{name}",
+          colour: "alternera-pill-gray"
+        }
+      end
+
+    written ++ whole ++ read
   end
 
   attr :node, :map, required: true

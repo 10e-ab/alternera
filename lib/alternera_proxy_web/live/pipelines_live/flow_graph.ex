@@ -19,6 +19,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
       name, `summary` its `describe/1` of the settings, `calls` the id of
       the pipeline a Call step runs (nil otherwise), `note` says why a step
       does nothing (`"disabled"`, `"not installed"`, `"not licensed"`);
+      `context` is what the node itself does with context
+      (`ContextRefs.node_use/1`), read here, from the pipeline the flow
+      is built from, so a frame's nodes carry that frame's own;
     * a container (`:choice`, `:try`, `:cache`) with the same keys and
       `lanes`, each `%{label, title, nodes, list, pivot_list?, branch}`: a
       choice's branches then Otherwise, a try's body then its catches, a
@@ -37,6 +40,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
   positions: the orientation is a class on the canvas.
   """
 
+  alias AlterneraProxy.Pipelines.ContextRefs
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Step
@@ -68,6 +72,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
           script_calls: [String.t()],
           settings: map() | nil,
           note: String.t() | nil,
+          context: ContextRefs.context_use(),
           lanes: [lane()]
         }
   @type section :: %{
@@ -229,6 +234,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
       script_calls: [],
       settings: nil,
       note: if(disabled?, do: "disabled"),
+      context: ContextRefs.node_use(node),
       lanes: []
     }
 

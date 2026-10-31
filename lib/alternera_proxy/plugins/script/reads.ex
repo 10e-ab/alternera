@@ -36,7 +36,10 @@ defmodule AlterneraProxy.Plugins.Script.Reads do
   make the result `unknown`: reading a step output reads no body.
   `input.<name>` and `input["<name>"]`, an input of a called pipeline
   (`Pipelines.CallInputs`) or a wrapper's inner parameter, are
-  recorded as `"input.<name>"`.
+  recorded as `"input.<name>"`. `context.<name>` and `context["<name>"]`
+  are recorded as `"context.<name>"`, and `context` reached any other way
+  (`context[k]`, `pairs(context)`, `local c = context`) as `"context"`
+  (`reads_whole_context?/1`).
 
   The result is plain data, part of the step's prepared settings: the
   compiler embeds it, and no request parses anything.
@@ -96,6 +99,15 @@ defmodule AlterneraProxy.Plugins.Script.Reads do
   @spec reads_body?(t(), String.t()) :: boolean()
   def reads_body?(%{unknown: true}, _base), do: true
   def reads_body?(%{fields: fields}, base), do: "#{base}.body" in fields
+
+  @doc """
+  Whether the script uses the `context` table itself rather than a named
+  value of it, so that what it reads cannot be listed by name. The walk
+  does not follow `_G` or `rawget` here: a script reaching `context`
+  through them is not one.
+  """
+  @spec reads_whole_context?(t()) :: boolean()
+  def reads_whole_context?(%{fields: fields}), do: "context" in fields
 
   @doc """
   Whether the script defines a top-level global `each`, a record script

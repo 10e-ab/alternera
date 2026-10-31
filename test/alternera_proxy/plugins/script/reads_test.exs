@@ -137,4 +137,27 @@ defmodule AlterneraProxy.Plugins.Script.ReadsTest do
       refute Reads.calls_pipeline?("return vars.pipeline")
     end
   end
+
+  describe "reads_whole_context?/1" do
+    test "a use of the context table that names nothing" do
+      for source <- [
+            "for k, v in pairs(context) do end",
+            "local c = context",
+            "return context[vars.key]"
+          ] do
+        assert source |> Reads.analyse() |> Reads.reads_whole_context?(), source
+      end
+    end
+
+    test "not a named read, nor a variable of the script's own" do
+      for source <- [
+            "return context.a",
+            ~s|return context["a"]|,
+            "local context = {}\nfor k in pairs(context) do end",
+            "return req.path"
+          ] do
+        refute source |> Reads.analyse() |> Reads.reads_whole_context?(), source
+      end
+    end
+  end
 end

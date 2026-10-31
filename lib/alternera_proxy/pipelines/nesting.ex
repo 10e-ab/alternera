@@ -408,12 +408,20 @@ defmodule AlterneraProxy.Pipelines.Nesting do
   def place_writes_at(nodes, section, place) when is_list(nodes) do
     nodes
     |> Node.walk(section, fn node, path ->
-      {Node.id(node) || path, path, node |> own() |> writes(place) |> Enum.uniq() |> Enum.sort()}
+      {Node.id(node) || path, path, own_writes(node, place)}
     end)
     |> Enum.reject(fn {_id, _path, names} -> names == [] end)
   end
 
   def place_writes_at(_other, _section, _place), do: []
+
+  @doc """
+  The names `node` writes to `place` itself, sorted: a container's own
+  conditions count, the steps inside it do not.
+  """
+  @spec own_writes(map(), String.t()) :: [String.t()]
+  def own_writes(node, place) when is_map(node),
+    do: node |> own() |> writes(place) |> Enum.uniq() |> Enum.sort()
 
   # What a node holds itself: a step whole, a container's conditions.
   defp own(node) when is_map(node) do

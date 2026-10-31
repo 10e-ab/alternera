@@ -134,4 +134,41 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraphTest do
     assert FlowState.split_scope("before/0/branch:1/0") == {nil, "before/0/branch:1/0"}
     assert FlowState.split_scope("request") == {nil, "request"}
   end
+
+  test "every node carries its own context use, under any scope" do
+    choice = %{
+      "type" => "choice",
+      "id" => "pick",
+      "branches" => [
+        %{
+          "when" => [%{"type" => "context", "name" => "tier", "operator" => "exists"}],
+          "steps" => [
+            step("respond", %{"id" => "answer", "settings" => %{"body" => "${context.id}"}})
+          ]
+        }
+      ]
+    }
+
+    flow =
+      FlowGraph.build(
+        %{
+          "before" => [
+            choice,
+            step("fail", %{
+              "id" => "write",
+              "targets" => [%{"output" => "body", "to" => %{"in" => "context", "name" => "id"}}]
+            }),
+            step("fail", %{"id" => "plain"})
+          ]
+        },
+        scope: "w0"
+      )
+
+    assert FlowGraph.find(flow, "w0:before/0").context.reads == ["tier"]
+    assert FlowGraph.find(flow, "w0:before/0/branch:0/0").context.reads == ["id"]
+    assert FlowGraph.find(flow, "w0:before/1").context.writes == ["id"]
+
+    assert FlowGraph.find(flow, "w0:before/2").context ==
+             %{reads: [], writes: [], whole?: false}
+  end
 end
