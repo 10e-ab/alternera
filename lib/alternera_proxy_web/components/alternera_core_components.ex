@@ -1772,7 +1772,7 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
           value={@value}
           checked={@checked}
           disabled={@disabled}
-          class="ap-check"
+          class="alternera-check"
           {@rest}
         />
         <span class="ml-2 text-sm font-medium text-gray-700 dark:text-gray-300">

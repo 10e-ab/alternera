@@ -93,7 +93,7 @@ defmodule AlterneraProxyWeb.Filters.AlterneraFilterCheckboxGroup do
             name={@name}
             value={value}
             checked={checked?}
-            class="ap-check"
+            class="alternera-check"
           />
           <span class="text-gray-700 dark:text-gray-300">{label}</span>
         </label>

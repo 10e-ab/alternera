@@ -265,7 +265,7 @@ defmodule AlterneraProxyWeb.Components.SavePipelineTest do
             >
               <input
                 type="radio"
-                class="ap-radio"
+                class="alternera-radio"
                 id={"pipeline-test-owner-#{option.id}"}
                 name="owner_id"
                 value={option.id}

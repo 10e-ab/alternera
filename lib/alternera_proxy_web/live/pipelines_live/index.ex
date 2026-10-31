@@ -5386,7 +5386,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
                 checked={@compile_options.record_execution}
                 phx-click="toggle_compile_option"
                 phx-value-option="record_execution"
-                class="ap-check"
+                class="alternera-check"
               />
             </div>
             <div class="ml-3 text-sm">
@@ -5406,7 +5406,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
                 checked={@compile_options.record_exchanges}
                 phx-click="toggle_compile_option"
                 phx-value-option="record_exchanges"
-                class="ap-check"
+                class="alternera-check"
               />
             </div>
             <div class="ml-3 text-sm">
@@ -5426,7 +5426,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
                 checked={@compile_options.debug_mode}
                 phx-click="toggle_compile_option"
                 phx-value-option="debug_mode"
-                class="ap-check"
+                class="alternera-check"
               />
             </div>
             <div class="ml-3 text-sm">

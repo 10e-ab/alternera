@@ -177,7 +177,7 @@ defmodule AlterneraProxyWeb.Components.VersionHistory do
                   phx-target={@myself}
                   phx-value-version-id={version.id}
                   aria-label={"Select the version from #{timestamp} for comparison"}
-                  class="ap-check"
+                  class="alternera-check"
                 />
               </label>
 

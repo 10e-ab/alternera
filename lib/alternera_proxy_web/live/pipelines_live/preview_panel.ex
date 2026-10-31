@@ -785,7 +785,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
           <input type="hidden" name="inputs[as_call]" value="false" />
           <input
             type="checkbox"
-            class="ap-check"
+            class="alternera-check"
             id={@dom_prefix <> "pipeline-preview-as-call"}
             name="inputs[as_call]"
             value="true"
@@ -796,7 +796,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
                 do: "A private pipeline runs only as a call"
               )
             }
-            class="ap-check"
+            class="alternera-check"
           /> Run as a call
         </label>
       </div>
@@ -2055,12 +2055,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
         <input type="hidden" name="sampling[enabled]" value="false" />
         <input
           type="checkbox"
-          class="ap-check"
+          class="alternera-check"
           id={@dom_prefix <> "pipeline-preview-sampling-enabled"}
           name="sampling[enabled]"
           value="true"
           checked={@sampling.enabled}
-          class="ap-check"
+          class="alternera-check"
         /> The response is over {@threshold_kb} KB: preview it on a sample
       </label>
       <label for={@dom_prefix <> "pipeline-preview-sampling-items"} class="flex flex-col gap-1 mb-2">

@@ -882,7 +882,7 @@
                           do: "Disable step",
                           else: "Enable step"
                       }
-                      class="ap-check"
+                      class="alternera-check"
                     />
 
                     <%!-- Delete button --%>
@@ -951,7 +951,7 @@
                       phx-target={@myself}
                       phx-value-index={index}
                       checked={step["continue_on_failure"]}
-                      class="ap-check h-3 w-3"
+                      class="alternera-check h-3 w-3"
                     />
                     <label class="ml-2 text-xs text-gray-600 dark:text-gray-300">
                       Continue on failure
@@ -1023,7 +1023,7 @@
               name="scenario[enabled]"
               value="true"
               checked={@selected_scenario.enabled}
-              class="ap-check"
+              class="alternera-check"
             />
             <label class="ml-2 text-sm text-gray-700 dark:text-gray-300">
               Enabled
@@ -1039,7 +1039,7 @@
               phx-click="toggle_schedule_enabled"
               phx-target={@myself}
               checked={@selected_scenario.schedule_enabled}
-              class="ap-check"
+              class="alternera-check"
             />
             <label class="ml-2 text-sm text-gray-700 dark:text-gray-300">
               Schedule Enabled
@@ -1055,7 +1055,7 @@
               phx-click="toggle_webhook_enabled"
               phx-target={@myself}
               checked={@selected_scenario.webhook_enabled}
-              class="ap-check"
+              class="alternera-check"
             />
             <label class="ml-2 text-sm text-gray-700 dark:text-gray-300">
               Webhook Enabled

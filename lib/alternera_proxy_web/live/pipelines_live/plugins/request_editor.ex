@@ -807,7 +807,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
         checked={@checked}
         phx-change="change"
         phx-target={@target}
-        class="ap-check"
+        class="alternera-check"
       />
       {@label}
     </label>

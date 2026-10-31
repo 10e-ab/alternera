@@ -3328,7 +3328,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                           checked={MapSet.member?(@selected_system_test_files, file)}
                           phx-click="toggle_system_test_file"
                           phx-value-file={file}
-                          class="ap-check"
+                          class="alternera-check"
                         />
                         <span class="text-gray-800 dark:text-gray-200">
                           {file |> Path.basename() |> String.replace_suffix("_test.exs", "")}
@@ -3450,7 +3450,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                         disabled={not suite.available?}
                         phx-click="toggle_conformance_suite"
                         phx-value-suite={suite.id}
-                        class="ap-check mt-0.5"
+                        class="alternera-check mt-0.5"
                       />
                       <span class="min-w-0">
                         <span class={[
@@ -3669,7 +3669,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                             checked={MapSet.member?(@selected_load_protocols, protocol)}
                             phx-click="toggle_load_protocol"
                             phx-value-protocol={protocol}
-                            class="ap-check"
+                            class="alternera-check"
                           />
                           <span class="text-gray-800 dark:text-gray-200">{protocol}</span>
                         </label>
@@ -3719,7 +3719,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                                 phx-click="toggle_load_axis"
                                 phx-value-axis={axis}
                                 phx-value-option={value}
-                                class="ap-check"
+                                class="alternera-check"
                               />
                               <span class="text-gray-800 dark:text-gray-200">{value}</span>
                             </label>
@@ -3740,7 +3740,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                               checked={MapSet.member?(@selected_payloads, payload)}
                               phx-click="toggle_load_payload"
                               phx-value-payload={payload}
-                              class="ap-check"
+                              class="alternera-check"
                             />
                             <span class="text-gray-800 dark:text-gray-200">
                               {String.capitalize(payload)}
@@ -3762,7 +3762,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                               checked={MapSet.member?(@selected_methods, method)}
                               phx-click="toggle_load_method"
                               phx-value-method={method}
-                              class="ap-check"
+                              class="alternera-check"
                             />
                             <span class="text-gray-800 dark:text-gray-200">
                               {String.upcase(method)}
@@ -3888,7 +3888,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                   phx-click="toggle_select"
                   phx-value-id={run.id}
                   aria-label={"Select #{run_row_label(run)}"}
-                  class="ap-check"
+                  class="alternera-check"
                 />
                 <% {run_label, run_note} = run_label(run, @active_tab) %>
                 <span class="font-medium">{run_label}</span>
@@ -5926,7 +5926,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                     name="schedule[suites][]"
                     value={suite.id}
                     checked={suite.id in List.wrap(@form[:suites].value || [])}
-                    class="ap-check"
+                    class="alternera-check"
                   />
                   <span class="text-gray-800 dark:text-gray-200">{suite.name}</span>
                   <span class="text-xs text-gray-500 dark:text-gray-300 truncate">
@@ -5989,7 +5989,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                     name="schedule[protocols][]"
                     value={protocol}
                     checked={protocol in List.wrap(@form[:protocols].value || [])}
-                    class="ap-check"
+                    class="alternera-check"
                   />
                   <span class="text-gray-800 dark:text-gray-200">{protocol}</span>
                 </label>
@@ -6009,7 +6009,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                     name="schedule[payloads][]"
                     value={payload}
                     checked={payload in List.wrap(@form[:payloads].value || [])}
-                    class="ap-check"
+                    class="alternera-check"
                   />
                   <span class="text-gray-800 dark:text-gray-200">{String.capitalize(payload)}</span>
                 </label>
@@ -6029,7 +6029,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                     name="schedule[methods][]"
                     value={method}
                     checked={method in List.wrap(@form[:methods].value || [])}
-                    class="ap-check"
+                    class="alternera-check"
                   />
                   <span class="text-gray-800 dark:text-gray-200">{String.upcase(method)}</span>
                 </label>
@@ -6083,7 +6083,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
                       name={"schedule[#{key}][]"}
                       value={value}
                       checked={value in List.wrap(@form.params[key] || [])}
-                      class="ap-check"
+                      class="alternera-check"
                     />
                     <span class="text-gray-800 dark:text-gray-200">{value}</span>
                   </label>

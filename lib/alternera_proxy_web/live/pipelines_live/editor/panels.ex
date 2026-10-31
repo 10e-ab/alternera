@@ -323,7 +323,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
                   checked={row["required"] == true}
                   phx-change="parameter_change"
                   phx-target={@myself}
-                  class="ap-check"
+                  class="alternera-check"
                 /> Required
               </label>
               <button

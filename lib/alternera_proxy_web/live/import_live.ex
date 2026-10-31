@@ -395,7 +395,7 @@ defmodule AlterneraProxyWeb.ImportLive do
                     disabled={not @can_import_tests}
                     phx-click="toggle_include"
                     phx-value-group="tests"
-                    class="ap-check"
+                    class="alternera-check"
                   />
                   <span class="text-sm text-gray-700 dark:text-gray-300">Tests</span>
                   <span
@@ -429,7 +429,7 @@ defmodule AlterneraProxyWeb.ImportLive do
                     disabled={not @can_import_pipelines}
                     phx-click="toggle_include"
                     phx-value-group="pipelines"
-                    class="ap-check"
+                    class="alternera-check"
                   />
                   <span class="text-sm text-gray-700 dark:text-gray-300">Pipelines</span>
                   <span
@@ -446,7 +446,7 @@ defmodule AlterneraProxyWeb.ImportLive do
                     checked={@include_settings}
                     phx-click="toggle_include"
                     phx-value-group="settings"
-                    class="ap-check"
+                    class="alternera-check"
                   />
                   <span class="text-sm text-gray-700 dark:text-gray-300">Settings</span>
                 </label>

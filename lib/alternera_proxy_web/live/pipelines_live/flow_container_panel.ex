@@ -444,7 +444,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
             name={rule}
             value="true"
             checked={@response[rule] == true}
-            class="ap-check"
+            class="alternera-check"
           /> {label}
         </label>
       </div>

@@ -126,7 +126,7 @@ defmodule AlterneraProxyWeb.Components.InputField do
           name={@name}
           value="true"
           checked={@checked}
-          class={@class || "ap-check"}
+          class={@class || "alternera-check"}
           {@rest}
         /> {@label}
       </label>

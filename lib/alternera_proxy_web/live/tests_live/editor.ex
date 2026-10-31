@@ -7564,7 +7564,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
                   type="checkbox"
                   checked={false}
                   disabled
-                  class="ap-check cursor-not-allowed"
+                  class="alternera-check cursor-not-allowed"
                 />
                 <.icon
                   name="hero-lock-closed"
@@ -7578,7 +7578,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
                 phx-click="toggle_response_header"
                 phx-value-key={key}
                 phx-target={@myself}
-                class="ap-check cursor-pointer"
+                class="alternera-check cursor-pointer"
               />
             <% end %>
 

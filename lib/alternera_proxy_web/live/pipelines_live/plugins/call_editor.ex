@@ -621,7 +621,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
                   checked={field.omit?}
                   phx-change="omit"
                   phx-target={@myself}
-                  class="ap-check"
+                  class="alternera-check"
                 /> Leave out when empty
               </label>
             </div>

@@ -1755,7 +1755,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
                       value="true"
                       checked={@mode == "proxy" && @record_exchange}
                       disabled={@mode == "direct"}
-                      class="ap-check"
+                      class="alternera-check"
                     />
                     <span class="text-gray-600 dark:text-gray-300">Record this replay</span>
                   </label>
@@ -1795,7 +1795,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
                       name="reauthorize"
                       value="true"
                       checked={@reauthorize}
-                      class="ap-check"
+                      class="alternera-check"
                     />
                     <span class="text-gray-600 dark:text-gray-300">
                       Re-authorize before sending (replaces recorded Authorization header)
@@ -2111,7 +2111,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
           name={"#{@field}[#{index}][enabled]"}
           value="true"
           checked={row.enabled}
-          class="ap-check"
+          class="alternera-check"
         />
         <%!-- Masked rows: disabled inputs (not submitted), key shown, value
              rendered as the mask token — the real value stays server-side and

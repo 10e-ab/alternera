@@ -837,7 +837,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
             data-editing-field="response"
             phx-change="set_cache_rule"
             phx-target={@ctx.myself}
-            class="ap-check"
+            class="alternera-check"
           /> {label}
         </label>
       </div>
