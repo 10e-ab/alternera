@@ -29,10 +29,10 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
 
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
-  alias AlterneraProxy.Plugins.JsonPath
+  alias AlterneraProxy.Plugin.JsonPath
+  alias AlterneraProxy.Plugin.Template
   alias AlterneraProxy.Plugins.Location
   alias AlterneraProxy.Plugins.Script.Reads
-  alias AlterneraProxy.Plugins.Template
 
   @name ~r/\A[A-Za-z_][A-Za-z0-9_]{0,63}\z/
   @template ~r/\$\{input\.([A-Za-z_][A-Za-z0-9_]{0,63})(?:\.([^}]*))?\}/

@@ -93,8 +93,8 @@ defmodule AlterneraProxy.Plugins.Script do
   alias AlterneraProxy.Pipelines.AllowedMethods
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Targets
+  alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugins.JsonArrayStream
-  alias AlterneraProxy.Plugins.JsonPath
   alias AlterneraProxy.Plugins.JsonPathSeek
   alias AlterneraProxy.Plugins.Location
   alias AlterneraProxy.Plugins.Script.Lua

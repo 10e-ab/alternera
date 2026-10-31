@@ -124,10 +124,10 @@ defmodule AlterneraProxy.Plugins.Request do
   alias AlterneraProxy.Pipelines.SecretParts
   alias AlterneraProxy.Pipelines.Targets
   alias AlterneraProxy.Pipelines.WireSecrets
-  alias AlterneraProxy.Plugins.JsonPath
+  alias AlterneraProxy.Plugin.JsonPath
+  alias AlterneraProxy.Plugin.Template
   alias AlterneraProxy.Plugins.Location
   alias AlterneraProxy.Plugins.Request.ContentCoding
-  alias AlterneraProxy.Plugins.Template
   alias AlterneraProxy.Proxy.ForwardCall
   alias AlterneraProxy.Proxy.RecordedBody
   alias AlterneraProxy.Settings

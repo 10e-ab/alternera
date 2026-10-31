@@ -23,7 +23,7 @@ defmodule AlterneraProxy.Plugins.JsonPathSeek do
   of the body too.
   """
 
-  alias AlterneraProxy.Plugins.JsonPath
+  alias AlterneraProxy.Plugin.JsonPath
   alias Jason.OrderedObject
 
   defstruct path: [],

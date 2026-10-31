@@ -10,8 +10,8 @@ defmodule AlterneraProxy.Plugins.LocationOuterTest do
   """
   use ExUnit.Case, async: true
 
+  alias AlterneraProxy.Plugin.Template
   alias AlterneraProxy.Plugins.Location
-  alias AlterneraProxy.Plugins.Template
 
   defp location(name) do
     {:ok, location} = Location.parse(%{"in" => "outer", "name" => name})

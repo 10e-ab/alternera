@@ -10,7 +10,7 @@ defmodule AlterneraProxy.Proxy.HttpUtils do
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.StepOutputs
   alias AlterneraProxy.Pipelines.TenantVars
-  alias AlterneraProxy.Plugins.JsonPath
+  alias AlterneraProxy.Plugin.JsonPath
 
   @doc """
   Builds a URL from request components with consistent formatting.
@@ -291,7 +291,7 @@ defmodule AlterneraProxy.Proxy.HttpUtils do
   `data[:pipeline_vars]` (`Pipelines.Runner`): a string as it is, any
   other JSON value as JSON text, nothing for a variable no step set;
   `${var.<name>.<path>}`, the value at a JSON path inside it
-  (`Plugins.JsonPath.dig/2`: text is read as JSON first, a plain map is
+  (`Plugin.JsonPath.dig/2`: text is read as JSON first, a plain map is
   walked by key), read the same way and nothing when the path leads
   nowhere; and
   `${error.<name>}` (`type`, `message`, `step_id`, `status`, `attempt`),

@@ -11,7 +11,7 @@ defmodule AlterneraProxy.Plugins.Store do
         "mode" => "increment", "by" => 1, "create_if_missing" => true}
       %{"operation" => "delete", "store" => "seen", "key" => "${path}"}
 
-  `key` and a text `value` or `default` are templates (`Plugins.Template`);
+  `key` and a text `value` or `default` are templates (`Plugin.Template`);
   a JSON `value` (an object, a list, a number, a boolean) is written as it
   is, and `from`, a location (`Plugins.Location`), writes what it reads.
   `ttl` is in seconds, 0 for never; without one the store's default
@@ -75,8 +75,8 @@ defmodule AlterneraProxy.Plugins.Store do
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.Store.Limits
   alias AlterneraProxy.Pipelines.Targets
+  alias AlterneraProxy.Plugin.Template
   alias AlterneraProxy.Plugins.Location
-  alias AlterneraProxy.Plugins.Template
 
   @operations ~w(get put update delete list invalidate)
   @modes ~w(replace increment merge)

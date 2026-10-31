@@ -30,7 +30,7 @@ defmodule AlterneraProxy.Pipelines.StepOutputs do
   with `step_output_too_large` (`check_size/3`).
   """
 
-  alias AlterneraProxy.Plugins.JsonPath
+  alias AlterneraProxy.Plugin.JsonPath
 
   @typedoc "One step's outputs: output name to value."
   @type values :: %{String.t() => term()}

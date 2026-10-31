@@ -20,7 +20,7 @@ defmodule AlterneraProxy.Pipelines.Matcher do
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.StepOutputs
   alias AlterneraProxy.Pipelines.TenantVars
-  alias AlterneraProxy.Plugins.JsonPath
+  alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugins.Location
   alias AlterneraProxy.Proxy.HttpUtils
   alias AlterneraProxy.RegexCache

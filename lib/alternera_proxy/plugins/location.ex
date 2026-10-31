@@ -24,7 +24,7 @@ defmodule AlterneraProxy.Plugins.Location do
     * `request_headers` / `response_headers` — a header, by name, matched
       without regard to case, or, without a name, all of them;
     * `request_body` / `response_body` — the whole body, or the value at a
-      JSON path in it (`Plugins.JsonPath`);
+      JSON path in it (`Plugin.JsonPath`);
     * `vars` — a variable of the exchange, by name, with an optional
       `path`, the value at that JSON path inside it: read with
       `JsonPath.dig/2` (a plain map is walked by key, text is read as JSON
@@ -110,7 +110,7 @@ defmodule AlterneraProxy.Plugins.Location do
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.ContextDeclarations
   alias AlterneraProxy.Pipelines.StepOutputs
-  alias AlterneraProxy.Plugins.JsonPath
+  alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Proxy.Response
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
   alias AlterneraProxy.Settings.Defaults

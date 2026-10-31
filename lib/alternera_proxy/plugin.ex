@@ -292,7 +292,7 @@ defmodule AlterneraProxy.Plugin do
   the client or into an error). The save checks those texts, the runner
   loads the tenant's variables for a step only when they reference one,
   and puts them in the context as `:tenant_vars` (and on the view as
-  `tenant_vars`, for `Plugins.Template.resolve/3`). A step that reads
+  `tenant_vars`, for `Plugin.Template.resolve/3`). A step that reads
   variables by a name it only knows when it runs (a script's
   `tenant.var/1`) says so with the optional `tenant_vars?/1`.
 

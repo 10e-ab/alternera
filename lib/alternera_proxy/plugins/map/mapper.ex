@@ -19,7 +19,7 @@ defmodule AlterneraProxy.Plugins.Map.Mapper do
   not an object maps like an object without the fields (all missing).
   """
 
-  alias AlterneraProxy.Plugins.JsonPath
+  alias AlterneraProxy.Plugin.JsonPath
   alias Jason.OrderedObject
 
   @doc """

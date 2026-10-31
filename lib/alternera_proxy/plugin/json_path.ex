@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.JsonPath do
+defmodule AlterneraProxy.Plugin.JsonPath do
   @moduledoc """
   The JSON paths and literals the body plugins share (`Plugins.Transform`,
   `Plugins.Map`, `Plugins.Location`).
@@ -26,10 +26,10 @@ defmodule AlterneraProxy.Plugins.JsonPath do
   Splits a path into segments. Anything that is not a string has no
   segments.
 
-      iex> AlterneraProxy.Plugins.JsonPath.segments("$.items.0.price")
+      iex> AlterneraProxy.Plugin.JsonPath.segments("$.items.0.price")
       ["items", "0", "price"]
 
-      iex> AlterneraProxy.Plugins.JsonPath.segments("$")
+      iex> AlterneraProxy.Plugin.JsonPath.segments("$")
       []
   """
   @spec segments(term()) :: segments()

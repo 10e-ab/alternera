@@ -1866,7 +1866,7 @@ before its callee, one file at a time, ends with the call working.
 A `request` step (`Plugins.Request`) calls a service as a proxy user of
 the tenant. The URL's scheme, host and port are fixed at `init/1`; the
 path and query and the header values are resolved against the view
-(`Plugins.Template.resolve/2`) when it runs. `source` is the body sent.
+(`Plugin.Template.resolve/2`) when it runs. `source` is the body sent.
 The step registers three outputs (`outputs/0`): `body` (the default),
 `status` and `headers`, keyed. Its To list (`"targets"`,
 `Targets.parse/3`) takes at least one row and the body to one place at
@@ -5140,7 +5140,7 @@ a Script's `json.decode` decodes what the script hands it, with
 does not decode; `json.decode` raises a Lua error): objects stay
 `Jason.OrderedObject`, which keeps key order and a key that appears twice,
 and decoding into ordered objects is faster than
-into maps. `Plugins.JsonPath` holds what they share with Transform: a
+into maps. `Plugin.JsonPath` holds what they share with Transform: a
 path is dot-separated keys, a non-negative integer segment indexes an
 array, a leading `$.` is dropped and `$` or blank is the root; a literal
 is a setting's text read as JSON, or the text itself when it is not JSON.
@@ -5623,7 +5623,7 @@ Without a view (a step that reads only its own body) only its own side is
 set. The request facts come from `HttpUtils.request_fact/2`, the function
 `${path}`, `${method}`, `${request_id}`, `${timestamp}` and
 `${client_ip}` resolve through, on the view's request, the map
-`Plugins.Template.resolve/3` reads: `req.path` is the path without the
+`Plugin.Template.resolve/3` reads: `req.path` is the path without the
 query as the exchange holds it at the step, after any earlier Rewrite
 (`Transform.Head` puts the new path on the request), the same string
 `${path}` gives a Respond or Fail there. `timestamp` is

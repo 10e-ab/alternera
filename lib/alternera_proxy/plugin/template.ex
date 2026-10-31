@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.Template do
+defmodule AlterneraProxy.Plugin.Template do
   @moduledoc """
   Resolves a template a step's settings hold (a Respond body or header,
   a Fail message) against the exchange view (`Plugins.Location.view/0`),

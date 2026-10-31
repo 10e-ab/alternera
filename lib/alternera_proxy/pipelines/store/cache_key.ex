@@ -44,7 +44,7 @@ defmodule AlterneraProxy.Pipelines.Store.CacheKey do
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.StepOutputs
   alias AlterneraProxy.Pipelines.TenantVars
-  alias AlterneraProxy.Plugins.JsonPath
+  alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Proxy.HttpUtils
 
   @default "${method} ${scheme} ${host} ${port} ${path}?${query}"

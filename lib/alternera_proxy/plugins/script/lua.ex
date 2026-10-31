@@ -106,8 +106,8 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
 
   alias AlterneraProxy.Pipelines.Runner.Error, as: RunnerError
   alias AlterneraProxy.Pipelines.TenantVars
+  alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugins.JsonArrayStream
-  alias AlterneraProxy.Plugins.JsonPath
   alias AlterneraProxy.Plugins.JsonPathSeek
   alias AlterneraProxy.Plugins.Location
   alias AlterneraProxy.Plugins.Script.Helpers

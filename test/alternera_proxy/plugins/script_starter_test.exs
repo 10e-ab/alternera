@@ -13,7 +13,7 @@ defmodule AlterneraProxy.Plugins.ScriptStarterTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Plugins.JsonPath
+  alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugins.Script
   alias AlterneraProxy.Plugins.Script.Settings
   alias AlterneraProxy.Plugins.Script.Starter

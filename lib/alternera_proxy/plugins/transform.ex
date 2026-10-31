@@ -68,7 +68,7 @@ defmodule AlterneraProxy.Plugins.Transform do
 
   alias AlterneraProxy.Pipelines.Targets
   alias AlterneraProxy.Pipelines.TenantVars
-  alias AlterneraProxy.Plugins.JsonPath
+  alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugins.Location
   alias AlterneraProxy.Plugins.Transform.Body
   alias AlterneraProxy.Plugins.Transform.Settings

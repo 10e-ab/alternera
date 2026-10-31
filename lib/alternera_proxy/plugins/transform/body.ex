@@ -24,7 +24,7 @@ defmodule AlterneraProxy.Plugins.Transform.Body do
   `field` is a dot-separated path of object keys (`user.address.city`); a
   leading `$.` is accepted and ignored. A segment that names an array
   element by index (`items.0.price`) addresses that element
-  (`Plugins.JsonPath`, shared with the Map plugin). `json_set`
+  (`Plugin.JsonPath`, shared with the Map plugin). `json_set`
   creates missing (or null) objects along the path, and skips when a string,
   number or boolean is in the way; its `value` is read as JSON
   (`"42"` is a number, `"\\"42\\""` a string, `"{\\"a\\": 1}"` an object), and
@@ -52,7 +52,7 @@ defmodule AlterneraProxy.Plugins.Transform.Body do
   limit is skipped, and reported (`apply/2`).
   """
 
-  alias AlterneraProxy.Plugins.JsonPath
+  alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.RegexCache
   alias Jason.OrderedObject
 

@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.Plugins.LocationTest do
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Plugins.JsonPath
+  alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugins.Location
   alias AlterneraProxy.Proxy.Response
 
