@@ -78,6 +78,26 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
         )
   end
 
+  defmodule GatedOtherwise do
+    use AlterneraProxy.Plugin,
+      id: "gated_otherwise_doc",
+      name: "Gated otherwise",
+      description: "Gated.",
+      feature: :auth_profiles
+
+    def init(settings), do: {:ok, settings}
+    def editor, do: __MODULE__
+    def describe(_settings), do: "gated"
+
+    def user_doc do
+      String.replace(
+        AlterneraProxyWeb.UserDocsPluginPagesTest.page(),
+        "verified:",
+        "licensed: variables\nverified:"
+      )
+    end
+  end
+
   defmodule Misfiled do
     use AlterneraProxy.Plugin, id: "misfiled_doc", name: "Misfiled", description: "Misfiled."
     def init(settings), do: {:ok, settings}
@@ -146,6 +166,10 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
     assert_raise ArgumentError, ~r/cannot name `licensed`/, fn ->
       PluginPages.page(SelfGated)
     end
+  end
+
+  test "a gated plugin's feature outranks a gate its page names" do
+    assert PluginPages.page(GatedOtherwise).licensed == :auth_profiles
   end
 
   test "a word licensed in the page's text is not a gate" do
