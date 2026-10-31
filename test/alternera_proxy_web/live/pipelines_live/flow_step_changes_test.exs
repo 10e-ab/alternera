@@ -371,6 +371,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
 
       render_hook(view, "flow_add_at", %{"list" => "after", "index" => "0"})
       view |> element("#pipeline-flow-add-script") |> render_click()
+      # Twice: a dry run's result starts the work that follows from it, and
+      # `render_async/2` waits only for the tasks running when it is called.
+      render_async(view)
       render_async(view)
 
       source = script_source(key)
@@ -518,6 +521,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
       # The step's header value changed in the draft: the dry run is due
       # again and runs off the page's process.
       render_hook(view, "flow_move_by", %{"path" => "before/0", "step" => "1"})
+      # Twice: a dry run's result starts the work that follows from it, and
+      # `render_async/2` waits only for the tasks running when it is called.
+      render_async(view)
       render_async(view)
 
       render_hook(view, "select_node", %{"path" => "before/1"})
@@ -532,5 +538,113 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
 
     refute Enum.any?(result.request_outcomes, &Map.has_key?(&1, :changes))
     refute Enum.any?(result.request_outcomes, &Map.has_key?(&1, :trace))
+  end
+
+  describe "a Call step's inputs on the canvas" do
+    alias AlterneraProxyWeb.PipelinesLive.FlowStepChanges
+
+    test "compact/1 lists them first, sorted, as text" do
+      assert [
+               %{label: "Inputs", lines: lines, more: 0},
+               %{label: "Failed"}
+             ] =
+               FlowStepChanges.compact([
+                 %{
+                   inputs: %{"b" => "two", "a" => 1, "c" => %{"k" => "v"}},
+                   outcome: :failed,
+                   error: "no"
+                 }
+               ])
+
+      assert lines == [{:note, "a = 1"}, {:note, "b = two"}, {:note, ~s(c = {"k":"v"})}]
+    end
+
+    test "compact/1 gives them once for a step with an outcome per phase" do
+      step = %{inputs: %{"a" => "1"}}
+
+      assert [%{label: "Inputs", lines: [{:note, "a = 1"}]}] =
+               FlowStepChanges.compact([step, step])
+    end
+
+    test "compact/1 keeps to the box's limits" do
+      inputs = Map.new(1..45, &{"n#{&1}", String.duplicate("x", 200)})
+
+      assert [%{lines: lines, more: 5}] = FlowStepChanges.compact([%{inputs: inputs}])
+      assert length(lines) == 40
+      assert {:note, text} = hd(lines)
+      assert String.ends_with?(text, "…")
+    end
+
+    test "compact/1 has no row for a step without inputs" do
+      assert FlowStepChanges.compact([%{inputs: %{}}, %{outcome: :applied}]) == []
+    end
+
+    test "the selected Call step's box shows them, masked for a viewer",
+         %{conn: conn} do
+      tenant = create_tenant(%{mask_headers: ["item_number"]})
+      SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+      exchange =
+        create_http_exchange(tenant, %{url: "https://changes-#{tenant.id}.example.com/a"})
+
+      callee =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            name: "Callee #{System.unique_integer([:positive])}",
+            host_pattern: "callee-#{tenant.id}.example.com",
+            priority: 100,
+            parameters: [
+              %{"name" => "item_number", "type" => "text"},
+              %{"name" => "plain", "type" => "text"}
+            ],
+            implementation: [
+              %{"id" => "answer", "plugin" => "respond", "settings" => %{"status" => 200}}
+            ]
+          },
+          authorize?: false,
+          tenant: tenant.id
+        )
+        |> Ash.create!(tenant: tenant.id)
+
+      caller =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            name: "Caller #{System.unique_integer([:positive])}",
+            host_pattern: "changes-#{tenant.id}.example.com",
+            priority: 90,
+            implementation: [
+              %{
+                "id" => "get",
+                "plugin" => "call",
+                "settings" => %{
+                  "pipeline_id" => callee.id,
+                  "inputs" => [
+                    %{"name" => "item_number", "value" => @secret},
+                    %{"name" => "plain", "value" => "shown"}
+                  ]
+                }
+              }
+            ]
+          },
+          authorize?: false,
+          tenant: tenant.id
+        )
+        |> Ash.create!(tenant: tenant.id)
+
+      view = open_preview(conn, MaskingFixtures.member(tenant, "log_viewer"), caller, exchange)
+
+      render_hook(view, "select_node", %{"path" => "implementation/0"})
+
+      result = "[id='pipeline-flow-result-implementation/0']"
+      assert has_element?(view, result, "Inputs")
+      assert has_element?(view, result, "plain = shown")
+      refute has_element?(view, "[data-flow-result]", @secret)
+    end
   end
 end

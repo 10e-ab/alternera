@@ -16,6 +16,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowInputs do
       the names the steps read and the names an outer pipeline wrote on
       the exchange, less those the pipeline declares itself, each with its
       recorded value (`PreviewSetup.recorded_context/3`);
+    * the request itself (`request`, `FlowRequest`): method, URL, headers
+      and body typed over the recorded ones;
     * the sampling of a large response body (`sampling`, the editor's
       `%{enabled, max_items, max_kb}`), and one run on the whole body
       (`full?`, taken by the next dry run).
@@ -34,6 +36,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowInputs do
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxyWeb.PipelinesLive.Editor.PreviewFields
   alias AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime
+  alias AlterneraProxyWeb.PipelinesLive.FlowRequest
   alias AlterneraProxyWeb.PipelinesLive.PreviewSetup
 
   @type t :: %{
@@ -41,6 +44,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowInputs do
           call: %{String.t() => String.t()},
           as_call: boolean() | nil,
           context: [map()] | nil,
+          request: FlowRequest.t(),
           sampling: %{enabled: boolean(), max_items: pos_integer(), max_kb: pos_integer()},
           full?: boolean()
         }
@@ -53,6 +57,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowInputs do
       call: %{},
       as_call: nil,
       context: nil,
+      request: FlowRequest.new(),
       sampling: sampling || PreviewRuntime.default_sampling(),
       full?: false
     }
@@ -87,6 +92,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowInputs do
     })
   end
 
+  @doc """
+  Whether the preview runs on anything but what was recorded: the request,
+  or the values, parameters and context (`values_edited?/1`). The sampling
+  says how much of the response is shown, not what runs, so it does not
+  count.
+  """
+  @spec edited?(term()) :: boolean()
+  def edited?(%{edit: _} = preview), do: values_edited?(preview) or FlowRequest.edited?(preview)
+  def edited?(_preview), do: false
+
+  @doc "Whether a recorded variable, a parameter, the call or the context was changed."
+  @spec values_edited?(term()) :: boolean()
+  def values_edited?(%{edit: edit}) do
+    Enum.any?(edit.inputs, fn {_group, typed} -> typed != %{} end) or edit.call != %{} or
+      not is_nil(edit.as_call) or not is_nil(edit.context)
+  end
+
+  def values_edited?(_preview), do: false
+
   @doc "Whether there is anything to show or change besides the request."
   @spec any?(map()) :: boolean()
   def any?(inputs), do: inputs.rows != [] or inputs.parameters != nil or inputs.context != nil
@@ -112,7 +136,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowInputs do
         do: Map.put(values, :call, PreviewFields.call_texts(setup.parameters, edit.call)),
         else: values
 
-    {values, sample(edit)}
+    {request_values(values, state.preview), sample(edit)}
   end
 
   @doc "The Inputs form posted (`inputs[…]`): the typed values, call and context."
@@ -127,6 +151,47 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowInputs do
   end
 
   def change(state, _params), do: state
+
+  @doc """
+  The switch and the Context group forgotten when they say what they start
+  from anyway. The Inputs form posts both whole on any change, so a change
+  elsewhere in it does not read as one to them (`edited?/1`).
+  """
+  @spec settle(map(), map(), term()) :: map()
+  def settle(%{preview: %{edit: edit} = preview} = state, pipeline, user) do
+    untouched = %{state | preview: %{preview | edit: %{edit | as_call: nil, context: nil}}}
+
+    as_call =
+      if edit.as_call == as_call?(untouched, pipeline), do: nil, else: edit.as_call
+
+    context =
+      if edit.context == context_rows(untouched, pipeline, user), do: nil, else: edit.context
+
+    update(state, &%{&1 | as_call: as_call, context: context})
+  end
+
+  def settle(state, _pipeline, _user), do: state
+
+  @doc "The Request form posted (`request[…]`)."
+  @spec change_request(map(), map()) :: map()
+  def change_request(state, params),
+    do: update(state, &%{&1 | request: FlowRequest.change(&1.request, params)})
+
+  @doc "The Request form with a header row more."
+  @spec add_request_header(map()) :: map()
+  def add_request_header(%{preview: %{request_base: %{} = base}} = state),
+    do: update(state, &%{&1 | request: FlowRequest.add_header(base, &1.request)})
+
+  def add_request_header(state), do: state
+
+  @doc "The Request form without the header row at `index`; :error for none."
+  @spec remove_request_header(map(), term()) :: {:ok, map()} | :error
+  def remove_request_header(%{preview: %{request_base: %{} = base, edit: edit}} = state, index) do
+    with {:ok, request} <- FlowRequest.remove_header(base, edit.request, index),
+         do: {:ok, update(state, &%{&1 | request: request})}
+  end
+
+  def remove_request_header(_state, _index), do: :error
 
   @doc "Back to the recorded values; the sampling stays."
   @spec reset(map()) :: map()
@@ -177,6 +242,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowInputs do
       {sample(edit),
        %{preview | edit: %{edit | full?: false}}
        |> Map.put(:full_ran?, edit.full? and edit.sampling.enabled)}
+
+  # The request as typed, when it differs from the recorded one.
+  defp request_values(values, preview) do
+    case FlowRequest.values(Map.get(preview, :request_base), preview.edit.request) do
+      request when map_size(request) == 0 -> values
+      request -> Map.put(values, :request, request)
+    end
+  end
 
   defp update(%{preview: %{edit: edit} = preview} = state, fun),
     do: %{state | preview: %{preview | edit: fun.(edit)}}

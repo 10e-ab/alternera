@@ -652,6 +652,13 @@ row builders the editor's `Editor.PreviewFields` shares
 (`input_group_rows/4`, `parameter_rows/4`, `posted_input_edits/2`,
 `posted_context/1`, `posted_sampling/2`), and a parameter the viewer is
 shown masked (`masked_parameters/4`) is listed, not typed over, in both.
+The request typed over the recorded one is the flow's alone
+(`FlowRequest`, the edit's `request`, read off the exchange once as the
+preview's `request_base`). It reaches the run as `Preview`'s `:inputs`
+`request`, which puts the head where `Proxy.OriginalRequest` keeps the
+client's and a given body in place of the stored one. Posted text is
+compared with what the viewer was shown, so a masked value left alone
+runs as recorded and the raw value never reaches the page.
 The Tests mode's
 actions (`FlowTestActions`, on `FlowState`'s `tests`) call what the
 editor's `TestsPanel` calls: `PipelineTests.accept_result/3`,

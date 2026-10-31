@@ -14,6 +14,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewTest do
   # and the licence override reaches them through `$callers`.
   use AlterneraProxyWeb.ConnCase, async: false
 
+  # 10 s timed out on a busy CI runner.
+  @async_ms 30_000
+
   import Phoenix.LiveViewTest
   import AlterneraProxy.TestHelpers
 
@@ -122,8 +125,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewTest do
     # `render_async/2` waits for the tasks running when it is called. A
     # verdict's task starts the rerun's task from its `handle_async/3`, so
     # the second call waits for that one (and costs nothing without it).
-    render_async(view, 10_000)
-    render_async(view, 10_000)
+    render_async(view, @async_ms)
+    render_async(view, @async_ms)
 
     [value] =
       view
@@ -307,8 +310,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewTest do
 
     view |> element("#pipeline-test-review-update-headers") |> render_click()
     # Twice, for the reason `outcome/1` gives: the verdict starts the rerun.
-    render_async(view, 10_000)
-    render_async(view, 10_000)
+    render_async(view, @async_ms)
+    render_async(view, @async_ms)
     assert has_element?(view, "#pipeline-test-review-headers[data-handled=true]", "Updated")
     assert has_element?(view, "#pipeline-test-review-update-headers[disabled]")
     assert has_element?(view, "#pipeline-test-review-failures", "Body Changed")
@@ -364,7 +367,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewTest do
     conn = log_in_user(ctx.conn, ctx.admin)
 
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/flow")
-    render_async(view, 10_000)
+    render_async(view, @async_ms)
     assert has_element?(view, "#pipeline-flow-review-failures", "Review 1 failure")
 
     view |> element("#pipeline-flow-mode-tests") |> render_click()
@@ -497,8 +500,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewTest do
     assert has_element?(bob_view, "#pipeline-test-review-presence [data-editing-client]", "Ada")
     assert has_element?(ada_view, "#pipeline-test-review-presence [data-editing-place]", "2")
 
-    render_async(ada_view, 10_000)
-    render_async(bob_view, 10_000)
+    render_async(ada_view, @async_ms)
+    render_async(bob_view, @async_ms)
   end
 
   test "one person in two tabs: a verdict in one reloads the item in the other", ctx do
