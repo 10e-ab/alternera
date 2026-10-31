@@ -100,10 +100,12 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   alias AlterneraProxyWeb.Components.ProxyUserCondition
   alias AlterneraProxyWeb.EditingFeedback
   alias AlterneraProxyWeb.EditingPostedFields
+  alias AlterneraProxyWeb.Live.Shared.TestExecutionView
   alias AlterneraProxyWeb.PipelinesLive.EditingPanels
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.Tests.BodyPathSuggestions
+  alias AlterneraProxyWeb.TestsLive.Editor.FlowMode
   alias AlterneraProxyWeb.TestsLive.Editor.History
   alias AlterneraProxyWeb.TestsLive.Editor.Tabs
   alias AlterneraProxyWeb.TestsLive.Editor.TextMode
@@ -122,8 +124,9 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
     editing_focus editing_blur editing_cursor editing_start_editing
     toggle_change_diff toggle_activity_all editing_mark_seen editing_mark_open
     script_preview_run test_tab test_executions_refresh test_executions_range test_executions_step
-    test_executions_dates test_executions_page test_execution_open
-    test_history_pick test_history_compare test_history_page test_layout test_text_open)
+    test_executions_dates test_executions_page test_execution_open test_execution_pick
+    test_executions_address
+    test_history_pick test_history_compare test_history_page test_layout test_text_open select_node test_flow_close)
 
   # Events that change nothing the editing session holds: reads, buffers
   # that are not the test yet, and Save and the session's own buttons,
@@ -132,7 +135,8 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
                      ~w(save set_exchange_id_input cancel_body_upload
                         editing_confirm_resolve editing_take_theirs editing_overwrite
                         editing_discard_ask editing_discard_cancel editing_discard
-                        editing_discard_close test_text_suggest test_history_restore)
+                        editing_discard_close test_text_suggest test_history_restore
+                        test_touched)
 
   # The Activity panel keeps as many entries as the session's snapshot
   # carries.
@@ -1211,7 +1215,8 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
          socket
          |> on_session_message(message)
          |> follow_script_preview(before)
-         |> follow_text(text)}
+         |> follow_text(text)
+         |> assign_flow()}
     end
   end
 
@@ -1296,6 +1301,9 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
       |> assign_new(:show_ignore_rules, fn -> false end)
       |> assign_new(:editor_tab, fn -> :configuration end)
       |> assign_new(:editor_executions, fn -> nil end)
+      |> assign_new(:execution_picked, fn -> nil end)
+      |> assign_new(:execution_shown, fn -> nil end)
+      |> assign_new(:execution_unread, fn -> nil end)
       |> assign_new(:executions_window, &FlowExecutions.default_window/0)
       |> assign_new(:editor_history, fn -> nil end)
       |> assign_editor_layout(assigns[:editor_layout])
@@ -1339,6 +1347,9 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
       # the preview runs on what the editor shows.
       |> assign_script_preview(should_update_test)
       |> assign_text_ai()
+      |> first_tab(assigns[:editor_tab_given])
+      |> show_execution(assigns[:show_execution])
+      |> assign_flow()
 
     Logger.debug("[TestEditor.update] ===== UPDATE END =====")
     {:ok, socket}
@@ -2771,6 +2782,94 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
     end
   end
 
+  # The tab the address names, from the first render, so an editor does not
+  # draw Configuration and then jump. Once: after that the tab is the viewer's.
+  defp first_tab(%{assigns: %{editor_tab_first: true}} = socket, _given), do: socket
+
+  defp first_tab(socket, given) do
+    socket = assign(socket, :editor_tab_first, true)
+
+    case {Tabs.tab(given), Tabs.saved?(socket.assigns.test)} do
+      {:executions, true} ->
+        socket |> assign(:editor_tab, :executions) |> Tabs.load_executions()
+
+      {:history, true} ->
+        socket |> assign(:editor_tab, :history) |> History.enter()
+
+      _configuration ->
+        socket
+    end
+  end
+
+  # An execution's Show in Test: Executions, drawing that run. It is held
+  # beside the list, which may not hold it in the range the address names.
+  defp show_execution(socket, nil), do: socket
+
+  defp show_execution(%{assigns: %{execution_asked: id}} = socket, id), do: socket
+
+  defp show_execution(socket, id) do
+    %{test: test, current_user: user, tenant_id: tenant_id} = socket.assigns
+    socket = assign(socket, :execution_asked, id)
+    test_id = Map.get(test, :id)
+
+    case TestExecutionView.load(id, user, tenant_id) do
+      {:ok, %{test_id: ^test_id} = execution} ->
+        socket
+        |> assign(:execution_shown, execution)
+        |> assign(:execution_picked, id)
+        |> assign(:editor_tab, :executions)
+        |> Tabs.load_executions()
+
+      {:ok, execution} ->
+        Logger.warning("Execution #{id} is of test #{execution.test_id}, not #{test_id}")
+        socket
+
+      {:error, error} ->
+        Logger.error("Failed to read execution #{id} of test #{test_id}: #{inspect(error)}")
+        socket
+    end
+  end
+
+  # The whole of the run Executions draws: the list holds only its columns,
+  # and a failure's diff needs the test and the recorded answer.
+  defp read_run(%{assigns: %{editor_tab: :executions} = assigns} = socket) do
+    shown = assigns.execution_shown
+
+    case Tabs.picked(assigns.editor_executions, assigns.execution_picked, shown) do
+      %{id: id} when id != assigns.execution_unread and (is_nil(shown) or shown.id != id) ->
+        case TestExecutionView.load(id, assigns.current_user, assigns.tenant_id) do
+          {:ok, execution} ->
+            assign(socket, :execution_shown, execution)
+
+          {:error, error} ->
+            Logger.error("Failed to read execution #{id}: #{inspect(error)}")
+            assign(socket, :execution_unread, id)
+        end
+
+      _nothing_to_read ->
+        socket
+    end
+  end
+
+  defp read_run(socket), do: socket
+
+  # The canvas's copy of the test, when it is shown, and what the footer offers
+  # (`FlowMode`): the page, whose Save sits outside the component, hears
+  # when the canvas stops or starts showing.
+  defp assign_flow(socket) do
+    socket =
+      if FlowMode.shown?(socket.assigns),
+        do: socket |> FlowMode.assign_flow(wanted_doc(socket)) |> read_run(),
+        else: socket
+
+    viewing? = FlowMode.viewing?(socket.assigns)
+
+    if socket.assigns[:flow_viewing_told] != viewing?,
+      do: notify_host(socket, {:test_editor_viewing, viewing?})
+
+    assign(socket, :flow_viewing_told, viewing?)
+  end
+
   # The Text layout's text of the working copy, nil in Parallel.
   defp shown_text(%{assigns: %{editor_layout: :text, test: %{}} = assigns} = socket),
     do: TextMode.text(wanted_doc(socket), assigns.masking)
@@ -2808,7 +2907,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
     {:noreply, socket} = editor_event(event, params, socket)
     # The response script's preview is live: an edit to the script, or to
     # the stored response or conditions it reads, runs it again.
-    socket = socket |> follow_script_preview(before) |> follow_text(text)
+    socket = socket |> follow_script_preview(before) |> follow_text(text) |> assign_flow()
 
     if event in @unsynced_events,
       do: {:noreply, socket},
@@ -3088,7 +3187,20 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
        socket
        |> assign(:editor_layout, TextMode.layout(layout))
        |> assign(:editor_layout_pick, TextMode.layout(layout))
+       |> assign(:flow_run, nil)
        |> assign_text_ai()}
+
+  # A key pressed in a field that reaches the server only on blur
+  # (`TouchedFields`): Save is offered from here on.
+  defp editor_event("test_touched", _params, socket),
+    do: {:noreply, put_dirty(socket, true)}
+
+  # The canvas (`FlowMode`): a node picked, or its panel closed.
+  defp editor_event("select_node", %{"path" => node}, socket) when is_binary(node),
+    do: {:noreply, assign(socket, :flow_selected, node)}
+
+  defp editor_event("test_flow_close", _params, socket),
+    do: {:noreply, assign(socket, :flow_selected, nil)}
 
   # The Text layout's editor opened: the text as the working copy is now
   # (the element's first render may be older, and it is never patched), and
@@ -4617,8 +4729,14 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
     {:noreply, Tabs.change_window(socket, &FlowExecutions.change_page(&1, page, user))}
   end
 
+  defp editor_event("test_executions_address", params, socket),
+    do: {:noreply, Tabs.from_address(socket, params)}
+
   defp editor_event("test_execution_open", %{"id" => id}, socket),
     do: {:noreply, open_execution(socket, id)}
+
+  defp editor_event("test_execution_pick", %{"id" => id}, socket),
+    do: {:noreply, assign(socket, :execution_picked, id)}
 
   defp editor_event("test_history_page", %{"page" => page}, socket),
     do: {:noreply, History.change_page(socket, page)}

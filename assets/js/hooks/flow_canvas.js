@@ -1,4 +1,5 @@
-// FlowCanvas: the pipeline flow view's canvas (PipelinesLive.Flow).
+// FlowCanvas: the pipeline flow view's canvas (PipelinesLive.Flow), and the
+// test editor's (TestsLive.Editor.FlowMode), which keeps the address itself.
 //
 // The server renders the nodes with nested flexbox; everything about how
 // they are looked at is the browser's alone and never reaches the server:
@@ -171,6 +172,17 @@ export default {
     this.applyOrientation();
     this.applyResultSize();
     this.fit();
+
+    // data-flow-refit: the canvas opens inside something still taking its
+    // size (the test editor's modal), so it follows the viewport's size
+    // until the user has moved the view.
+    if ("flowRefit" in this.el.dataset) {
+      this.onMoved = () => this.refit && this.refit.disconnect();
+      this.el.addEventListener("pointerdown", this.onMoved);
+      this.el.addEventListener("wheel", this.onMoved, { passive: true });
+      this.refit = new ResizeObserver(() => this.fit());
+      this.refit.observe(this.viewport);
+    }
   },
 
   updated() {
@@ -193,6 +205,7 @@ export default {
   },
 
   destroyed() {
+    if (this.refit) this.refit.disconnect();
     this.endMove(false);
     window.removeEventListener("pointerup", this.onResultResized);
     document.removeEventListener("fullscreenchange", this.onFullscreen);

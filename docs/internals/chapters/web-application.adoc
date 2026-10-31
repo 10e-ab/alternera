@@ -1014,8 +1014,9 @@ of those texts, so masking is the Text layout's. Restore
 where `Components.VersionHistory`, which the tests list's History modal
 still uses, re-applies only the fields of the version's own record.
 
-Configuration has two layouts (`TestsLive.Editor.TextMode`, the
-assign `editor_layout`): Parallel, the form's columns, and Text, the test
+Configuration has four layouts (`TestsLive.Editor.TextMode`, the
+assign `editor_layout`): Horizontal and Vertical, a mock or spy on a canvas
+(`Editor.FlowMode`, below), Parallel, the form's columns, and Text, the test
 as YAML (`Testing.TestText`, on the same `YamlText` core as
 `PipelineText`) in the `YamlTextEditor` component (`data-events="test_text"`,
 the `test_yaml` mode: YAML with a `response_script: |` block coloured as
@@ -1046,6 +1047,64 @@ as it mounts asks for the address's layout when the server drew another
 kept under `editor_layout_pick`, as the host's assigns are put on the
 socket each time a test opens. Suggest is `TextSuggestions` with kind
 `:test`, under the same two switches as a pipeline's.
+
+`Editor.FlowMode` draws one test on the `FlowCanvas` hook and the `ap-flow`
+classes of the pipeline flow. It has no `FlowState`: the nodes are worked out
+from `:flow_doc`, the working copy masked as Text's is, refreshed after every
+event and session message, and the outcomes from `:flow_run`, the newest
+execution, read when the layout is picked. `select_node` (the hook's click)
+sets `:flow_selected`, and a node's contents show in the panel beside the
+canvas. Configuration always edits, so the form's fieldset stands in that
+panel's place (`ap-test-flow-edit`), `FlowMode.column/1` picking the
+`data-test-column` shown and the rest hidden by CSS, still in the form Save
+submits. A node with nothing to edit (Whoever answers, Response) is column
+`none` and keeps the read panel, as does a reader or watcher
+(`FlowMode.reading?/1`). `{:test_editor_viewing, true}` tells the host on
+Executions and History, which only show, and its footer drops Save
+(`TestEditorHost.save_buttons/1`), which enables Save only for a new test or
+a draft with unsaved changes (`dirty`); the `TouchedFields` hook sets that at
+the first keystroke, since an assertion's, condition's or header's value
+reaches the server only on blur. In Text the sidebar, right of the text, follows it as `:flow_doc`
+does: the test's output and its assertions' results (`FlowMode.sidebar/1`).
+On Configuration `FlowMode.assign_live/2` evaluates the working copy's
+assertions on the previewed exchange, as the form's rows do, over the last
+run's outcomes, which gives the Assertions nodes and Response their pills.
+A mock's assertions on the request sit under the
+`assertions` map's `request` key, a spy's on the answer at its top level, and
+`FlowMode.assertions/2` flattens the groups. The orientation is the layout,
+given to the hook as `data-url-orientation`; the canvas's DOM id names it, so
+a change of orientation mounts the hook again and refits. The hook's
+`data-sync-url` is left unset, because `LayoutAddress` on the switch keeps
+`?test_layout=`. A probe keeps Parallel and Text only.
+
+The Executions tab's time range is the app's shared `time_range`, `time_at`,
+`date_from` and `date_to`: the `TimeAddress` hook hands the server what the
+address names as it mounts (`Tabs.from_address/2`) and writes what the range
+control picks, on the page and in the Workbench alike.
+
+An execution's Show in Test opens `test:<id>?run=<execution id>`
+(`TestEditorItem`, without the Workbench the address's `?test_run=`). The
+editor reads that run and holds it as `:execution_shown` beside the list, so
+it is drawn whatever range the address names, and `data-read="false"` keeps
+`LayoutAddress` from reading the tab back.
+
+Executions and History take the same switch for a mock or spy (`shown?/1`
+holds `:flow_doc` there too) and draw read only. Executions draws `:flow_doc`
+with the run `Tabs.picked/2` finds, `:execution_picked` or else the newest row
+(`TestExecutionView.in_window/5` selects `assertion_results` for this), the
+list left of whichever layout draws: the canvas, `FlowMode.columns/1` without
+the test's own column (`outcomes_only`), or the text and sidebar in Text. `History` keeps each version's masked document in
+`editor_history.doc`; a comparison draws the newer one and marks
+`FlowMode.changed_nodes/2`, which compares what each node shows without the
+editing ids, by `data-diff` and the word. The panel reads as
+`PipelineTestEditorStep` does read only: disabled fields without a name, so
+the form posts none, and folding assertion rows with what the run recorded,
+a failure's diff and reason among them, masked by
+`TestDisplayMasking.assertion_results/2`. Executions reads the whole run
+drawn (`read_run/1`), as its list holds only the columns it shows. After Edit,
+Match stands alone: it
+is `data-test-column="match"` inside the test's column, and
+`FlowMode.column/1` picks it.
 
 In tests a session inherits its opener's `$callers` and settings-cache
 instance (`SettingsCache.instance_pdict_entries/0`), as a Task would, so

@@ -39,6 +39,8 @@ import MermaidDiagram from "./hooks/mermaid_diagram";
 import LuaEditor from "./hooks/lua_editor";
 import YamlText from "./hooks/yaml_text";
 import LayoutAddress from "./hooks/layout_address";
+import TouchedFields from "./hooks/touched_fields";
+import TimeAddress from "./hooks/time_address";
 import EditorColumns from "./hooks/editor_columns";
 import EditingFocus from "./hooks/editing_focus";
 import RememberCollapse from "./hooks/remember_collapse";
@@ -2180,6 +2182,8 @@ const liveSocket = new LiveSocket("/live", Socket, {
     LuaEditor: LuaEditor,
     YamlText: YamlText,
     LayoutAddress: LayoutAddress,
+    TouchedFields: TouchedFields,
+    TimeAddress: TimeAddress,
     EditorColumns: EditorColumns,
     EditingFocus: EditingFocus,
     RememberCollapse: RememberCollapse,

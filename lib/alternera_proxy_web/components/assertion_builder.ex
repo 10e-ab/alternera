@@ -1371,8 +1371,12 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
   defp get_header_value_placeholder("matches_regex"), do: "application/(json|xml)"
   defp get_header_value_placeholder(_), do: "value"
 
-  # Live evaluation of assertions against exchange data
-  defp evaluate_assertion_live(assertion, exchange_data) when is_map(exchange_data) do
+  @doc """
+  Whether `assertion` holds against the exchange the editor previews, as its
+  row's Pass or Fail says: `%{passed: boolean}`, or nil with nothing to check
+  it against.
+  """
+  def evaluate_assertion_live(assertion, exchange_data) when is_map(exchange_data) do
     # Only evaluate if we have exchange data to compare against
     if map_size(exchange_data) == 0 or exchange_data[:suggest_only] do
       nil
@@ -1403,5 +1407,5 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
     _ -> nil
   end
 
-  defp evaluate_assertion_live(_, _), do: nil
+  def evaluate_assertion_live(_, _), do: nil
 end

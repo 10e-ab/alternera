@@ -224,7 +224,8 @@ defmodule AlterneraProxyWeb.WorkbenchViewerItemsTest do
       assert assertion["normalize_json"] == true
     end
 
-    test "Edit Test opens the test's editor as a tab after it", %{conn: conn} = ctx do
+    test "Show in Test opens the run in the test's editor as a tab after it",
+         %{conn: conn} = ctx do
       spy = create_spy(ctx.tenant, "Edit Spy", "old-value")
       execution = record_failed_assertion(ctx.tenant, spy, "old-value", "new-value")
 
@@ -235,6 +236,11 @@ defmodule AlterneraProxyWeb.WorkbenchViewerItemsTest do
       assert tab_keys(view) == ["test-execution:#{execution.id}", "test:#{spy.id}"]
       assert has_element?(view, "#workbench-item-test-#{spy.id} #test-editor-form")
       refute has_element?(view, "#workbench-pill")
+
+      assert has_element?(
+               view,
+               "#workbench-item-test-#{spy.id} [id$='test-tab-executions'][aria-checked='true']"
+             )
 
       # The editor's editing session runs under the application's
       # supervisor, not the test's.

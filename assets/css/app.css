@@ -479,6 +479,74 @@
   .ap-flow:fullscreen .ap-flow-details {
     @apply max-h-none;
   }
+  /* The test editor's canvas after Edit (`TestsLive.Editor.FlowMode`): the
+   * form stands where the panel was, showing the column that holds the node
+   * picked. The other columns stay in the form Save submits. The Text
+   * layout's sidebar sits right of the text. */
+  .ap-test-flow-edit {
+    @apply mt-3 flex flex-col gap-3 sm:flex-row;
+  }
+  .ap-test-flow-edit > .ap-flow {
+    @apply mt-0 min-w-0 flex-1;
+  }
+  .ap-test-flow-edit > fieldset {
+    @apply max-h-[70vh] flex-none overflow-y-auto sm:w-[30rem];
+  }
+  /* A node with nothing to edit keeps its panel inside the canvas. */
+  .ap-test-flow-edit[data-column="none"] > fieldset {
+    display: none;
+  }
+  .ap-test-flow-edit [data-test-column] {
+    display: none !important;
+  }
+  .ap-test-flow-edit[data-column="test"] [data-test-column="test"],
+  .ap-test-flow-edit[data-column="answer"] [data-test-column="answer"],
+  .ap-test-flow-edit[data-column="request"] [data-test-column="request"] {
+    display: block !important;
+  }
+  /* Match sits inside the test's column, and stands alone there. */
+  .ap-test-flow-edit[data-column="match"] [data-test-column="test"],
+  .ap-test-flow-edit[data-column="match"] [data-test-column="match"] {
+    display: block !important;
+  }
+  .ap-test-flow-edit[data-column="match"]
+    [data-test-column="test"]
+    > :not([data-test-column="match"]) {
+    display: none !important;
+  }
+  .ap-test-flow-edit[data-column="match"] [data-test-column="match"] {
+    @apply border-t-0 pt-0;
+  }
+  /* Executions on the canvas: the runs' list left of it. */
+  .ap-test-run-canvas {
+    @apply flex flex-col gap-3 xl:flex-row xl:items-start;
+  }
+  .ap-test-run-canvas > :first-child {
+    @apply xl:w-[22rem] xl:flex-none;
+  }
+  /* Parallel read only (`FlowMode.columns/1`): a card that changed is
+   * ringed as a canvas node is, and says so in words. */
+  .ap-test-columns {
+    @apply mt-3 grid gap-3;
+    grid-template-columns: repeat(auto-fit, minmax(18rem, 1fr));
+  }
+  .ap-test-columns [data-diff="changed"] {
+    border-width: 2px;
+    border-color: var(--color-amber-500);
+  }
+  .ap-flow-sheet[data-diff="changed"],
+  .ap-flow-terminal[data-diff="changed"] {
+    @apply border-2 border-amber-500 dark:border-amber-400;
+  }
+  .ap-test-text-side {
+    @apply flex flex-col gap-3 lg:flex-row lg:items-start;
+  }
+  .ap-test-text-side > :first-child {
+    @apply min-w-0 flex-1;
+  }
+  .ap-test-text-side > :last-child {
+    @apply lg:w-[30rem] lg:flex-none;
+  }
   /* Parallel and Text scroll with the page, so its mode row sticks: under the
    * app header (h-14) on the page, at the top edge of the Workbench's
    * scroller there (minus its top padding, pt-4 in the modal, pt-3 in a

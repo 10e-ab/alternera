@@ -3,10 +3,13 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.History do
   The test editor's History tab, as the pipeline flow's History
   (`PipelinesLive.FlowHistory`): the versions in a column
   (`Components.VersionList`), a click drawing one read only and two ticked
-  comparing them. A test has no diagram, so a version is drawn as its text
-  and a comparison as a line diff of the two texts, both as the Text layout
-  writes them, masked as there (`TextMode.text/2`). Restore saves a
-  version's whole state as the test (`Testing.TestVersions.restore/4`).
+  comparing them. Text draws a version as its text and a comparison as a
+  line diff of the two texts, both as the Text layout writes them, masked
+  as there (`TextMode.text/2`). A mock or spy has the other layouts too: the
+  canvas and Parallel's columns (`Editor.FlowMode`) draw a version, and of a
+  comparison the newer one with the nodes that changed marked. A probe has
+  Text alone. Restore saves a version's whole state as the test
+  (`Testing.TestVersions.restore/4`).
 
   The versions come 20 a page. Ticks are held by revision, so they stay
   across pages and two on different pages compare; the version drawn may be
@@ -15,7 +18,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.History do
   The assign `editor_history` holds the page's `versions` (without their
   states, which are read again when something is drawn, since they carry
   whole bodies), `current`, `page`, `has_next?`, `drawn`, `compare`, `text`,
-  `lines` and `changed`; nil while the tab has not been opened, or `:error`
+  `lines`, `changed`, `doc` and `nodes`; nil while the tab has not been opened, or `:error`
   when the versions could not be read.
   """
 
@@ -28,6 +31,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.History do
   alias AlterneraProxyWeb.Components.VersionList
   alias AlterneraProxyWeb.DiffHelper
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
+  alias AlterneraProxyWeb.TestsLive.Editor.FlowMode
   alias AlterneraProxyWeb.TestsLive.Editor.TextMode
 
   @per_page 20
@@ -46,7 +50,9 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.History do
             compare: [],
             text: nil,
             lines: nil,
-            changed: []
+            changed: [],
+            doc: nil,
+            nodes: []
           },
           versions,
           1
@@ -157,20 +163,34 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.History do
       | drawn: newer.revision,
         text: nil,
         lines: DiffHelper.numbered_diff(text(older, masking), text(newer, masking)),
-        changed: TestVersions.changed_fields(older.state, newer.state)
+        changed: TestVersions.changed_fields(older.state, newer.state),
+        doc: doc(newer, masking),
+        nodes: FlowMode.changed_nodes(doc(older, masking), doc(newer, masking))
     })
   end
 
   defp draw(socket, history, versions) do
     drawn = version(versions, history.drawn)
     text = drawn && text(drawn, socket.assigns.masking)
-    assign(socket, :editor_history, %{history | text: text, lines: nil, changed: []})
+    doc = drawn && doc(drawn, socket.assigns.masking)
+
+    assign(socket, :editor_history, %{
+      history
+      | text: text,
+        lines: nil,
+        changed: [],
+        doc: doc,
+        nodes: []
+    })
   end
 
   defp version(versions, revision), do: Enum.find(versions, &(&1.revision == revision))
 
   defp text(version, masking),
     do: version.state |> TestVersions.document() |> TextMode.text(masking)
+
+  defp doc(version, masking),
+    do: version.state |> TestVersions.document() |> TextMode.display(masking)
 
   defp number(revision) when is_integer(revision), do: revision
 
@@ -185,6 +205,9 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.History do
 
   attr :history, :any, required: true
   attr :can_restore, :boolean, required: true
+  attr :layout, :atom, default: :text, doc: "the layout picked; a probe's stays Text"
+  attr :selected, :string, default: nil
+  attr :user, :any, default: nil
   attr :myself, :any, required: true
   attr :dom_prefix, :string, required: true
 
@@ -252,9 +275,10 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.History do
           <p :if={@history.lines == []} class="text-sm text-gray-500 dark:text-gray-400">
             The two revisions read the same.
           </p>
-          <div id={@id <> "-history-diff"}>
+          <div :if={@layout == :text} id={@id <> "-history-diff"}>
             <VersionDiff.diff_lines :if={@history.lines != []} lines={@history.lines} />
           </div>
+          <.drawn :if={@layout != :text} {assigns} />
         <% else %>
           <div class="flex flex-wrap items-start justify-between gap-2">
             <div class="min-w-0">
@@ -281,10 +305,46 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.History do
               Restore revision {@history.drawn}
             </.alternera_button>
           </div>
-          <.code_block :if={@history.text} id={@id <> "-history-text"} phx-no-format>{@history.text}</.code_block>
+          <.code_block
+            :if={@history.text && @layout == :text}
+            id={@id <> "-history-text"}
+            phx-no-format
+          >{@history.text}</.code_block>
+          <.drawn :if={@history.doc && @layout != :text} {assigns} />
         <% end %>
       </div>
     </div>
+    """
+  end
+
+  # What a mock's or spy's version is drawn as, off the Text layout.
+  defp drawn(%{layout: :parallel} = assigns) do
+    ~H"""
+    <FlowMode.columns
+      id={@id <> "-history-columns"}
+      doc={@history.doc}
+      run={nil}
+      changed={@history.nodes}
+      run_label={nil}
+      user={@user}
+    />
+    """
+  end
+
+  defp drawn(assigns) do
+    ~H"""
+    <FlowMode.canvas
+      scope="history-"
+      doc={@history.doc}
+      layout={@layout}
+      run={nil}
+      selected={@selected}
+      changed={@history.nodes}
+      run_label={nil}
+      user={@user}
+      myself={@myself}
+      dom_prefix={@dom_prefix}
+    />
     """
   end
 

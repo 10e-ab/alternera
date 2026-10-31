@@ -233,6 +233,8 @@
           tenant_id={@tenant_id}
           current_user={@current_user}
           editor_layout={@url_params["test_layout"]}
+          editor_tab_given={@url_params["test_tab"]}
+          show_execution={@url_params["test_run"]}
         />
       <% end %>
     </:body>
@@ -242,7 +244,13 @@
          stays open. While the draft has unsaved changes Close asks first:
          the row turns into the question, in the page. --%>
     <:actions :if={@show_editor and not @editor_close_warning}>
-      <TestEditorHost.save_buttons watching={@editor_watching} close_event="close_editor" />
+      <TestEditorHost.save_buttons
+        watching={@editor_watching}
+        viewing={@editor_viewing}
+        dirty={@editor_dirty}
+        new={is_nil(Map.get(@selected_test, :id))}
+        close_event="close_editor"
+      />
     </:actions>
     <:actions :if={@show_editor and @editor_close_warning}>
       <TestEditorHost.close_warning

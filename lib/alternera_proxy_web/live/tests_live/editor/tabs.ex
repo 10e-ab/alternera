@@ -26,14 +26,18 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
   require Logger
 
   alias AlterneraProxy.Licensing
+  alias AlterneraProxy.Testing.TestText
   alias AlterneraProxyWeb.Components.TestExecutionComponents
   alias AlterneraProxyWeb.Filters.RangeSelect
   alias AlterneraProxyWeb.Live.Shared.TestExecutionView
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
+  alias AlterneraProxyWeb.TestsLive.Editor.FlowMode
 
   @per_page 20
+  @address_event "test-time-address"
+  @time_params ~w(time_range time_at date_from date_to)
   @read_ms 5_000
 
   @doc "The tab a click names; anything else is Configuration."
@@ -102,7 +106,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
   def change_window(socket, change) do
     window = socket.assigns.executions_window
     %{executions_window: changed} = change.(%{executions_window: window})
-    socket = assign(socket, :executions_window, changed)
+    socket = socket |> assign(:executions_window, changed) |> write_address(changed)
 
     # A custom range reads nothing until its dates are in.
     if changed.range == :custom and (changed.date_from == "" or changed.errors != %{}),
@@ -110,17 +114,43 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
       else: load_executions(socket)
   end
 
+  @doc """
+  The time range the address names (`TimeAddress`), the app's shared
+  parameters: the list read again unless it is the one shown.
+  """
+  @spec from_address(Phoenix.LiveView.Socket.t(), map()) :: Phoenix.LiveView.Socket.t()
+  def from_address(socket, params) do
+    window = FlowExecutions.window_from_params(params, socket.assigns.current_user)
+    shown = socket.assigns.executions_window
+
+    if time_params(window) == time_params(shown),
+      do: socket,
+      else: socket |> assign(:executions_window, window) |> load_executions()
+  end
+
+  defp write_address(socket, window),
+    do: Phoenix.LiveView.push_event(socket, @address_event, time_params(window))
+
+  defp time_params(window),
+    do: window |> FlowExecutions.url_params() |> Map.take(@time_params)
+
   @doc "Whether the test has a History tab."
   def history?(_test), do: Licensing.feature_enabled?(:version_history)
 
   @doc "Whether the form's fields are drawn: Configuration, in Parallel."
-  def fields?(%{editor_tab: :configuration, editor_layout: layout}), do: layout != :text
+  def fields?(%{editor_tab: :configuration, editor_layout: :text}), do: false
+
+  def fields?(%{editor_tab: :configuration} = assigns),
+    do: not FlowMode.reading?(assigns)
+
   def fields?(_assigns), do: false
 
   @doc "Whether the test is saved."
   def saved?(test), do: not is_nil(Map.get(test, :id))
 
   attr :active, :atom, required: true
+  attr :for, :any, default: nil, doc: "the test's id, for the `LayoutAddress` hook"
+  attr :read_address, :boolean, default: true, doc: "false: the tab was asked for by a run"
   attr :saved, :boolean, required: true, doc: "the test is saved, so it can have run"
   attr :history, :boolean, required: true
   attr :myself, :any, required: true
@@ -136,6 +166,8 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
         phx-hook="LayoutAddress"
         phx-target={@myself}
         data-param="test_tab"
+        data-for={@for}
+        data-read={to_string(@read_address)}
         data-event="test_tab"
         class="ap-segmented"
         role="radiogroup"
@@ -174,130 +206,231 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
     |> Enum.filter(& &1)
   end
 
+  @doc "The run a mock's or spy's Executions tab draws: the one picked, else the newest."
+  @spec picked(map() | nil, String.t() | nil, map() | nil) :: map() | nil
+  def picked(executions, id, shown \\ nil)
+
+  def picked(_executions, id, %{id: id} = shown) when not is_nil(id), do: shown
+
+  def picked(%{rows: rows}, id, shown) do
+    row = Enum.find(rows, List.first(rows), &(&1.id == id))
+    if row && shown && row.id == shown.id, do: shown, else: row
+  end
+
+  def picked(_none, _id, _shown), do: nil
+
   attr :executions, :any, required: true, doc: "`load_executions/1`'s, or nil before it"
   attr :window, :map, required: true
+  attr :for, :any, default: nil, doc: "the test's id, for the `TimeAddress` hook"
+  attr :picked, :any, default: nil, doc: "the run drawn; nil where a click opens its details"
+  attr :doc, :map, default: nil, doc: "the test as the layouts draw it; nil for a probe"
+  attr :selected, :string, default: nil
+  attr :layout, :atom, default: :parallel
+  attr :mask, :any, default: nil, doc: "the masking scope a run's recorded values go through"
   attr :user, :any, required: true
   attr :myself, :any, required: true
   attr :dom_prefix, :string, required: true
 
-  @doc "The Executions tab: the test's runs in the range, each opening its details."
+  @doc """
+  The Executions tab: the test's runs in the range. A probe's open their
+  details. A mock's or spy's are picked, and the test is drawn beside the
+  list in the layout picked, with that run's outcomes; Parallel leaves out
+  the test's own column, which a run says nothing about.
+  """
   def executions(assigns) do
-    assigns = assign(assigns, :id, assigns.dom_prefix <> "test-executions")
+    assigns =
+      assign(assigns,
+        id: assigns.dom_prefix <> "test-executions",
+        run: assigns.picked && %{execution: assigns.picked, mask: assigns.mask},
+        canvas?: assigns.doc != nil and FlowMode.layout?(assigns.layout),
+        beside?: assigns.doc != nil
+      )
 
     ~H"""
-    <div id={@id}>
-      <div class="mb-3 flex flex-wrap items-start justify-between gap-3">
-        <%!-- Each field has its own change event; the form is what they
+    <div
+      id={@id}
+      phx-hook="TimeAddress"
+      phx-target={@myself}
+      data-event="test_executions_address"
+      data-for={@for}
+      data-write={address_event()}
+      class={@beside? && "ap-test-run-canvas"}
+    >
+      <div class="min-w-0">
+        <div class="mb-3 flex flex-wrap items-start justify-between gap-3">
+          <%!-- Each field has its own change event; the form is what they
              post through. --%>
-        <form
-          id={@id <> "-filter"}
-          class="flex flex-wrap items-start gap-2"
-          phx-submit="test_executions_refresh"
-          phx-target={@myself}
-        >
-          <RangeSelect.range_select
-            id={@id <> "-range"}
-            name="time_range"
-            range={@window.range}
-            anchor={@window.anchor}
-            date_from={@window.date_from}
-            date_to={@window.date_to}
-            timezone={FlowExecutions.timezone(@user)}
-            default={FlowExecutions.default_range()}
-            compact
-            step_event="test_executions_step"
-            step_target={@myself}
-            phx-change="test_executions_range"
+          <form
+            id={@id <> "-filter"}
+            class="flex flex-wrap items-start gap-2"
+            phx-submit="test_executions_refresh"
+            phx-target={@myself}
+          >
+            <RangeSelect.range_select
+              id={@id <> "-range"}
+              name="time_range"
+              range={@window.range}
+              anchor={@window.anchor}
+              date_from={@window.date_from}
+              date_to={@window.date_to}
+              timezone={FlowExecutions.timezone(@user)}
+              default={FlowExecutions.default_range()}
+              compact
+              step_event="test_executions_step"
+              step_target={@myself}
+              phx-change="test_executions_range"
+              phx-target={@myself}
+            />
+            <%= if @window.range == :custom do %>
+              <FlowExecutionsPanel.date_field
+                id={@id <> "-date-from"}
+                name="date_from"
+                label="From"
+                value={@window.date_from}
+                error={@window.errors[:date_from]}
+                event="test_executions_dates"
+                target={@myself}
+              />
+              <FlowExecutionsPanel.date_field
+                id={@id <> "-date-to"}
+                name="date_to"
+                label="To"
+                value={@window.date_to}
+                error={@window.errors[:date_to]}
+                event="test_executions_dates"
+                target={@myself}
+              />
+            <% end %>
+          </form>
+          <.refresh_button
+            id={@id <> "-reload"}
+            phx-click="test_executions_refresh"
             phx-target={@myself}
           />
-          <%= if @window.range == :custom do %>
-            <FlowExecutionsPanel.date_field
-              id={@id <> "-date-from"}
-              name="date_from"
-              label="From"
-              value={@window.date_from}
-              error={@window.errors[:date_from]}
-              event="test_executions_dates"
-              target={@myself}
-            />
-            <FlowExecutionsPanel.date_field
-              id={@id <> "-date-to"}
-              name="date_to"
-              label="To"
-              value={@window.date_to}
-              error={@window.errors[:date_to]}
-              event="test_executions_dates"
-              target={@myself}
-            />
-          <% end %>
-        </form>
-        <.refresh_button
-          id={@id <> "-refresh"}
-          phx-click="test_executions_refresh"
-          phx-target={@myself}
+        </div>
+        <.callout :if={@executions && @executions.error} kind={:error}>
+          {@executions.error}
+        </.callout>
+        <p
+          :if={@executions && is_nil(@executions.error) && @executions.rows == []}
+          id={@id <> "-empty"}
+          class="text-sm text-gray-600 dark:text-gray-300"
+        >
+          No executions in this time range.
+        </p>
+        <table
+          :if={@executions && @executions.rows != []}
+          class="ap-table ap-table-compact text-sm"
+        >
+          <thead>
+            <tr>
+              <th>Result</th>
+              <th>When</th>
+              <th :if={not @beside?}>Triggered by</th>
+              <th class="text-right">Duration</th>
+              <th :if={@doc}><span class="sr-only">Details</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <%!-- The row takes the click; the button is its keyboard stop. --%>
+            <tr
+              :for={execution <- @executions.rows}
+              id={@dom_prefix <> "test-execution-#{execution.id}"}
+              phx-click={if(@doc, do: "test_execution_pick", else: "test_execution_open")}
+              phx-value-id={execution.id}
+              phx-target={@myself}
+              aria-current={@picked && @picked.id == execution.id && "true"}
+              class="cursor-pointer hover:bg-gray-50 aria-[current]:bg-blue-50 dark:hover:bg-gray-700/50 dark:aria-[current]:bg-gray-700"
+            >
+              <td>
+                <button
+                  type="button"
+                  title={if(@doc, do: "Draw this run", else: "Open this execution's details")}
+                >
+                  <.alternera_badge color={result_colour(execution.execution_result)}>
+                    {result_label(execution.execution_result)}
+                  </.alternera_badge>
+                </button>
+              </td>
+              <td class="font-mono">{at(execution.inserted_at, @user)}</td>
+              <td :if={not @beside?}>{trigger(execution)}</td>
+              <td class="text-right font-mono">
+                {FormatHelpers.format_duration_us(
+                  TestExecutionComponents.total_duration_us(execution)
+                )}
+              </td>
+              <td :if={@doc} class="w-8">
+                <button
+                  type="button"
+                  id={@dom_prefix <> "test-execution-open-#{execution.id}"}
+                  phx-click="test_execution_open"
+                  phx-value-id={execution.id}
+                  phx-target={@myself}
+                  class="ap-icon-btn"
+                  title="Open this execution's details"
+                  aria-label="Open this execution's details"
+                >
+                  <.icon name="hero-arrow-top-right-on-square" class="w-4 h-4" />
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+        <.alternera_pagination
+          :if={@executions}
+          id={@id <> "-pager"}
+          current_page={@window.page}
+          has_next_page={@executions.has_next?}
+          per_page={per_page()}
+          page_event="test_executions_page"
+          target={@myself}
         />
       </div>
-      <.callout :if={@executions && @executions.error} kind={:error}>
-        {@executions.error}
-      </.callout>
-      <p
-        :if={@executions && is_nil(@executions.error) && @executions.rows == []}
-        id={@id <> "-empty"}
-        class="text-sm text-gray-600 dark:text-gray-300"
-      >
-        No executions in this time range.
-      </p>
-      <table
-        :if={@executions && @executions.rows != []}
-        class="ap-table ap-table-compact text-sm"
-      >
-        <thead>
-          <tr>
-            <th>Result</th>
-            <th>When</th>
-            <th>Triggered by</th>
-            <th class="text-right">Duration</th>
-          </tr>
-        </thead>
-        <tbody>
-          <%!-- The row takes the click; the button is its keyboard stop. --%>
-          <tr
-            :for={execution <- @executions.rows}
-            id={@dom_prefix <> "test-execution-#{execution.id}"}
-            phx-click="test_execution_open"
-            phx-value-id={execution.id}
-            phx-target={@myself}
-            class="cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50"
-          >
-            <td>
-              <button type="button" title="Open this execution's details">
-                <.alternera_badge color={result_colour(execution.execution_result)}>
-                  {result_label(execution.execution_result)}
-                </.alternera_badge>
-              </button>
-            </td>
-            <td class="font-mono">{at(execution.inserted_at, @user)}</td>
-            <td>{trigger(execution)}</td>
-            <td class="text-right font-mono">
-              {FormatHelpers.format_duration_us(TestExecutionComponents.total_duration_us(execution))}
-            </td>
-          </tr>
-        </tbody>
-      </table>
-      <.alternera_pagination
-        :if={@executions}
-        id={@id <> "-pager"}
-        current_page={@window.page}
-        has_next_page={@executions.has_next?}
-        per_page={per_page()}
-        page_event="test_executions_page"
-        target={@myself}
-      />
+      <%= if @doc do %>
+        <div class="min-w-0 flex-1">
+          <%= cond do %>
+            <% @canvas? -> %>
+              <FlowMode.canvas
+                scope="executions-"
+                doc={@doc}
+                layout={@layout}
+                run={@run}
+                selected={@selected}
+                run_label="This run"
+                user={@user}
+                myself={@myself}
+                dom_prefix={@dom_prefix}
+              />
+            <% @layout == :text -> %>
+              <div class="ap-test-text-side mt-3">
+                <.code_block id={@id <> "-text"} phx-no-format>{TestText.render(@doc)}</.code_block>
+                <FlowMode.sidebar
+                  doc={@doc}
+                  run={@run}
+                  run_label="This run"
+                  user={@user}
+                  dom_prefix={@dom_prefix}
+                />
+              </div>
+            <% true -> %>
+              <FlowMode.columns
+                id={@id <> "-columns"}
+                doc={@doc}
+                run={@run}
+                run_label="This run"
+                outcomes_only
+                user={@user}
+              />
+          <% end %>
+        </div>
+      <% end %>
     </div>
     """
   end
 
   defp per_page, do: @per_page
+
+  defp address_event, do: @address_event
 
   # Sky and orange, told apart under red-green colour blindness, and the
   # word says it too.
@@ -317,7 +450,8 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
   defp trigger(%{execution_type: :probe, triggered_by: by}), do: by || :manual
   defp trigger(_execution), do: "Traffic"
 
-  defp at(at, user) do
+  @doc "When something happened, in the user's time zone."
+  def at(at, user) do
     timezone = (user && Map.get(user, :timezone)) || "Etc/UTC"
 
     case DateTime.shift_zone(at, timezone) do
