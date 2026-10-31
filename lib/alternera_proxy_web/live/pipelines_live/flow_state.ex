@@ -108,6 +108,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           wrappers: [wrapper()],
           callers: [%{id: String.t(), name: String.t()}],
           called: %{String.t() => String.t()},
+          script_called: %{String.t() => %{id: String.t(), name: String.t()}},
           can_write?: boolean(),
           show_wrappers?: boolean(),
           draft:
@@ -407,6 +408,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       wrappers: wrappers,
       callers: callers,
       called: called,
+      script_called: script_called(flow, wrappers, calls, pipeline.tenant_id, user),
       can_write?:
         not historical? and
           PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id)),
@@ -486,6 +488,43 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       |> Enum.uniq()
 
     {calls, called_names(called_ids, pipeline.tenant_id, user)}
+  end
+
+  # What the drawn flows' Script steps name to `pipeline.call`, each by the
+  # id or name the script wrote, that the user can read: the step links to
+  # those. A callee is not drawn inside a Script, which runs it from code.
+  defp script_called(flow, wrappers, calls, tenant_id, user) do
+    [flow | Enum.map(wrappers, & &1.flow) ++ Enum.map(Map.values(calls), & &1.flow)]
+    |> Enum.flat_map(&FlowGraph.script_targets/1)
+    |> Enum.uniq()
+    |> read_script_called(tenant_id, user)
+  end
+
+  defp read_script_called([], _tenant_id, _user), do: %{}
+
+  defp read_script_called(targets, tenant_id, user) do
+    ids = Enum.filter(targets, &match?({:ok, _uuid}, Ecto.UUID.cast(&1)))
+
+    Pipeline
+    |> Ash.Query.filter(name in ^targets or id in ^ids)
+    |> Ash.Query.select([:id, :name])
+    |> Ash.read(actor: user, tenant: tenant_id)
+    |> case do
+      {:ok, pipelines} ->
+        for pipeline <- pipelines,
+            id = to_string(pipeline.id),
+            key <- [id, pipeline.name],
+            into: %{},
+            do: {key, %{id: id, name: pipeline.name}}
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline flow: failed to read the pipelines scripts call " <>
+            "#{inspect(targets)}: #{inspect(error)}"
+        )
+
+        %{}
+    end
   end
 
   # The pipelines the drawn flows' Call steps call, and theirs in turn,
@@ -1705,6 +1744,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           unseen_draft?: unseen_draft?(read, state.pipeline)
       }
       |> follow_calls(FlowGraph.call_nodes(state.flow), user)
+      |> follow_script_calls(FlowGraph.script_targets(state.flow), user)
       |> redo_dry_run(user)
 
     if state.selected, do: select_again(state, state.selected.path, user), else: state
@@ -1726,6 +1766,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           called: called,
           call_overrides: Map.take(state.call_overrides, Map.keys(calls))
       }
+    end
+  end
+
+  defp follow_script_calls(state, targets_before, user) do
+    if FlowGraph.script_targets(state.flow) == targets_before do
+      state
+    else
+      script_called =
+        script_called(state.flow, state.wrappers, state.calls, state.pipeline.tenant_id, user)
+
+      %{state | script_called: script_called}
     end
   end
 

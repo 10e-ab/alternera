@@ -134,6 +134,40 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPrivateTest do
     refute has_element?(view, "#pipeline-flow-no-wrappers")
   end
 
+  test "a Script calling through pcall is a caller, and its step links the callee", %{
+    conn: conn,
+    tenant: tenant,
+    private: private
+  } do
+    script =
+      create_pipeline(tenant, %{
+        name: "Scripted #{System.unique_integer([:positive])}",
+        implementation: [
+          %{
+            "id" => "costs",
+            "plugin" => "script",
+            "settings" => %{
+              "language" => "lua",
+              "source" =>
+                ~s|local ok, r = pcall(pipeline.call, "#{private.name}", {item_number = "1"})\n| <>
+                  ~s|pcall(pipeline.call, "nobody")\nreturn "x"|
+            }
+          }
+        ]
+      })
+
+    {:ok, callee, _html} = live(conn, ~p"/pipelines/#{private.id}/flow")
+    assert has_element?(callee, "#pipeline-flow-called-by-#{script.id}")
+
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{script.id}/flow")
+    assert has_element?(view, "#pipeline-flow", "calls 2 pipelines")
+
+    render_hook(view, "select_node", %{"path" => "implementation/0"})
+
+    assert has_element?(view, ~s|a[href^="/pipelines/#{private.id}/flow"]|, private.name)
+    assert render(view) =~ "(not found)"
+  end
+
   test "an ordinary pipeline keeps its request and its match", %{conn: conn, caller: caller} do
     {:ok, view, _html} = live(conn, ~p"/pipelines/#{caller}/flow")
 

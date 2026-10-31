@@ -733,6 +733,13 @@ converted, and a missing required one or a name it does not declare
 raised as an `input_error`. The table is checked only when the call
 runs; a save cannot read it.
 
+A name written as a literal, in `pipeline.call("tax")` or
+`pcall(pipeline.call, "tax", inputs)`, counts as a call: the flow view
+shows it on the step and in its panel's **Calls**, the called pipeline
+lists this one under **Called by**, and the called pipeline cannot be
+deleted while it does. A name the script builds at run time cannot be
+seen.
+
 A failure of the called pipeline is raised as a Lua
 error naming the pipeline and its message; a script that does not catch
 it with `pcall` fails with the called pipeline's error type. The call

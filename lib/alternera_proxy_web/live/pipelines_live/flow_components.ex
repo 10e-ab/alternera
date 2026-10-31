@@ -505,7 +505,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         class="alternera-flow-private-band"
       >
         <.alternera_badge color="indigo">Private</.alternera_badge>
-        <span class="flex-1">No request reaches it: it runs only when a Call step calls it.</span>
+        <span class="flex-1">No request reaches it: it runs only when another pipeline calls it.</span>
         <span id={"#{@id}-private-callers"} class="text-gray-500 dark:text-gray-400">
           {case length(@state.callers) do
             0 -> "No pipeline calls it"
@@ -738,6 +738,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               id={@id}
               node={@state.selected}
               called={@state.called}
+              script_called={@state.script_called}
               target={@target}
               pipeline_id={to_string(@state.pipeline.id)}
               flow={@state}
@@ -991,7 +992,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     <div id={"#{@id}-called-by"} class="alternera-flow-called-by">
       <span class="alternera-flow-sheet-label">Called by</span>
       <span :if={@callers == []} class="text-gray-500 dark:text-gray-400">
-        no pipeline: a Call step names it by id or name
+        no pipeline: a Call step or a Script's pipeline.call names it by id or name
       </span>
       <.link
         :for={caller <- @callers}
@@ -2152,6 +2153,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   attr :id, :string, required: true
   attr :node, :map, required: true
   attr :called, :map, required: true
+  attr :script_called, :map, required: true
   attr :target, :any, required: true
   attr :pipeline_id, :string, required: true, doc: "the pipeline the flow is of"
   attr :flow, :map, required: true, doc: "the `FlowState` the node is from"
@@ -2334,6 +2336,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               </.link>
             <% else %>
               <span class="font-mono">{@node.calls}</span> (not found)
+            <% end %>
+          </:item>
+        </.alternera_detail_list>
+        <.alternera_detail_list :if={@node.script_calls != []} layout="rows" size="xs">
+          <:item :for={target <- @node.script_calls} label="Calls">
+            <%= if callee = @script_called[target] do %>
+              <.link
+                navigate={flow_path(callee.id, FlowState.link_exchange(@flow), @flow.details_tab)}
+                data-workbench-open={
+                  workbench_key(callee.id, FlowState.link_exchange(@flow), @flow.details_tab)
+                }
+                class="text-blue-600 hover:underline dark:text-blue-400"
+              >
+                {callee.name}
+              </.link>
+            <% else %>
+              <span class="font-mono">{target}</span> (not found)
             <% end %>
           </:item>
         </.alternera_detail_list>
@@ -2963,6 +2982,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     case called[id] do
       nil -> node.summary
       name -> "Calls " <> name
+    end
+  end
+
+  # A Script's calls are in its source, out of sight on the card.
+  defp summary(%{script_calls: [_ | _] = targets, summary: summary}, _called)
+       when is_binary(summary) do
+    case targets do
+      [target] -> summary <> ", calls " <> target
+      _several -> summary <> ", calls #{length(targets)} pipelines"
     end
   end
 

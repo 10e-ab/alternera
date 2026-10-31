@@ -793,7 +793,8 @@ editor so a flow change that does not touch what it follows
 preview again. A private pipeline (`Pipelines.Private`,
 `FlowState.private?/1`) is drawn as a call: `data-private` on the
 flow, a band, its callers under the card (`FlowState`'s `callers`,
-`Pipelines.Callers.callers_in/2` over the tenant's other pipelines), Call
+`Pipelines.Callers.callers_in/2` over the tenant's other pipelines,
+`Flow.script_call_targets/1` reading a Script's literal names), Call
 in and Return ends and a Parameters box in the Match box's place. Its
 Preview's last option is the last call into it
 (`LastMatch.fetch_call/4`: the callers' newest 50 executions in the day,

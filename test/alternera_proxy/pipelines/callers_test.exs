@@ -32,6 +32,17 @@ defmodule AlterneraProxy.Pipelines.CallersTest do
   defp script(source),
     do: %{"plugin" => "script", "settings" => %{"language" => "lua", "source" => source}}
 
+  test "a pipeline.call passed to pcall is a call, by name or id", %{tenant_id: t} do
+    tax = create_named(t, "tax · rate")
+
+    source = ~s|local ok, r = pcall(pipeline.call, "tax · rate", {a = 1}) return r|
+    by_name = create_named(t, "by name", %{on_receive: [script(source)]})
+    by_id = create_named(t, "by id", %{on_receive: [script("pcall(pipeline.call, '#{tax.id}')")]})
+
+    assert {:ok, callers} = Callers.callers_of(tax)
+    assert callers == [%{id: by_id.id, name: "by id"}, %{id: by_name.id, name: "by name"}]
+  end
+
   test "every kind of call, sorted by name, with id and name", %{tenant_id: t} do
     tax = create_named(t, "tax")
     by_id = create_named(t, "zeta", %{on_receive: [call(tax.id)]})

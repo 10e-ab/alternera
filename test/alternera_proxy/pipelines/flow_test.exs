@@ -180,6 +180,19 @@ defmodule AlterneraProxy.Pipelines.FlowTest do
       assert %{"implementation" => []} = Flow.from_legacy(%{}, false)
     end
 
+    test "script_call_targets/1 reads direct and pcall calls, each once" do
+      source = ~s"""
+      pipeline.call("a", {x = 1})
+      local ok, r = pcall(pipeline.call, "b", {x = 1})
+      pcall( pipeline.call , 'c')
+      pipeline.call("a")
+      pipeline.call(name)
+      pcall(pipeline.call, name)
+      """
+
+      assert Flow.script_call_targets(source) == ["a", "b", "c"]
+    end
+
     test "call_targets/1 names a Call step's pipeline and a literal pipeline.call" do
       nodes = [
         %{"id" => "c", "plugin" => "call", "settings" => %{"pipeline_id" => " abc "}},
