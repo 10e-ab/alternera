@@ -87,7 +87,7 @@ defmodule AlterneraProxyWeb.Components.EnabledSwitch do
       <span
         :if={@inner_block == []}
         id={"#{@id}-off"}
-        class="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 font-medium text-amber-800 peer-checked:hidden dark:bg-amber-900/40 dark:text-amber-300"
+        class="ap-pill ap-pill-round ap-pill-amber gap-1 peer-checked:hidden"
       >
         <.icon name="hero-exclamation-triangle" class="h-3.5 w-3.5" /> Disabled · matches no traffic
       </span>

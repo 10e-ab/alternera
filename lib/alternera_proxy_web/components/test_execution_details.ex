@@ -258,7 +258,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionDetails do
                                 phx-click="enable_normalize_json"
                                 phx-target={@target}
                                 phx-value-assertion-id={assertion_id}
-                                class="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md bg-blue-100 text-blue-800 hover:bg-blue-200 dark:bg-gray-900/60 dark:text-blue-200 dark:border dark:border-blue-400/40 dark:hover:bg-gray-700 transition-colors"
+                                class="ap-btn ap-btn-outline ap-btn-xs gap-1.5 py-1"
                               >
                                 <.icon name="hero-wrench-screwdriver" class="w-3.5 h-3.5" />
                                 Enable JSON normalization

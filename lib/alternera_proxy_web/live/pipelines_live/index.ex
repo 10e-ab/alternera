@@ -3059,7 +3059,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       change_mark={@state[:change_mark]}
     >
       <:tag>
-        <span class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-semibold rounded bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300">
+        <span class="ap-pill ap-pill-gray flex-shrink-0 px-1.5 text-[10px] font-semibold">
           P{@item.priority}
         </span>
       </:tag>
@@ -3069,7 +3069,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
           :if={draft = @ctx[:drafts][to_string(@item.id)]}
           id={"pipeline-tree-draft-#{@item.id}"}
           title={draft_title(draft)}
-          class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200"
+          class="ap-pill ap-pill-amber flex-shrink-0 px-1.5 text-[10px]"
         >
           Draft
         </span>
@@ -3146,7 +3146,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
         </code>
         <span
           :if={Flow.pivot_kind(Map.get(@item, :implementation)) == :continue}
-          class="flex-shrink-0 inline-flex items-center px-1.5 py-0.5 text-[10px] font-medium rounded bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200"
+          class="ap-pill ap-pill-blue flex-shrink-0 px-1.5 text-[10px]"
           title="Its Implementation continues to the next pipeline"
         >
           <.icon name="hero-arrow-right" class="w-2.5 h-2.5 mr-0.5" />Continue

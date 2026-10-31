@@ -4536,7 +4536,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
       phx-click="toggle_labels_node"
       phx-target={@ctx.myself}
       phx-value-path={@node.group.path}
-      class="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-medium rounded-full bg-red-100 dark:bg-red-900/40 text-red-800 dark:text-red-200 cursor-pointer hover:bg-red-200 dark:hover:bg-red-900/60"
+      class="ap-pill ap-pill-round ap-pill-red gap-1 px-1.5 cursor-pointer hover:bg-red-200 dark:hover:bg-red-900/50"
       title={"#{@node.failures} mock(s) in this group are failing"}
     >
       <.icon name="hero-x-circle" class="w-3 h-3" />{@node.failures}
@@ -4546,7 +4546,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
       phx-click="toggle_labels_node"
       phx-target={@ctx.myself}
       phx-value-path={@node.group.path}
-      class="inline-flex items-center gap-1 px-1.5 py-0.5 text-xs font-medium rounded-full bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-200 cursor-pointer hover:bg-amber-200 dark:hover:bg-amber-900/60"
+      class="ap-pill ap-pill-round ap-pill-amber gap-1 px-1.5 cursor-pointer hover:bg-amber-200 dark:hover:bg-amber-900/50"
       title={"#{@node.updates} mock(s) in this group have updates to review"}
     >
       <.icon name="hero-exclamation-circle" class="w-3 h-3" />{@node.updates}
@@ -6493,7 +6493,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
             phx-click="take_review_proposal"
             phx-target={@myself}
             phx-value-item={@proposal.item}
-            class="px-3 py-1.5 text-xs font-medium rounded bg-violet-600 text-white hover:bg-violet-700"
+            class="ap-btn ap-btn-primary ap-btn-sm"
           >
             Take
           </button>

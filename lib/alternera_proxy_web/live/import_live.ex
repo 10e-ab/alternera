@@ -264,11 +264,11 @@ defmodule AlterneraProxyWeb.ImportLive do
                   type="submit"
                   disabled={@uploads.import_file.entries == []}
                   class={[
-                    "inline-flex items-center px-4 py-2 text-sm font-medium rounded-md",
+                    "ap-btn",
                     @uploads.import_file.entries == [] &&
                       "bg-gray-100 text-gray-400 cursor-not-allowed dark:bg-gray-700",
                     @uploads.import_file.entries != [] &&
-                      "bg-indigo-600 text-white hover:bg-indigo-700"
+                      "ap-btn-primary"
                   ]}
                 >
                   Validate & Preview

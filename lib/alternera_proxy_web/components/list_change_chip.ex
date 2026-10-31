@@ -61,7 +61,7 @@ defmodule AlterneraProxyWeb.Components.ListChangeChip do
       <button
         type="button"
         id={"#{@id}-toggle"}
-        class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200 hover:bg-amber-200 dark:hover:bg-amber-900/60"
+        class="ap-pill ap-pill-round ap-pill-amber gap-1.5 px-2.5 hover:bg-amber-200 dark:hover:bg-amber-900/50"
         phx-click={JS.toggle_class("hidden", to: "##{@id}-popover")}
         aria-haspopup="true"
       >

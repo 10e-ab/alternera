@@ -2910,7 +2910,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     >
       <summary class="cursor-pointer select-none font-mono break-all text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
         {@name}
-        <span class="ml-1 px-1 py-0.5 rounded font-sans font-medium bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300">
+        <span class="ap-pill ap-pill-gray ml-1 px-1 font-sans">
           Headers
         </span>
         <span class="ml-1 font-sans text-gray-500 dark:text-gray-400">
@@ -3015,7 +3015,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     >
       <summary class="cursor-pointer select-none font-mono break-all text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white">
         {@name}
-        <span class="ml-1 px-1 py-0.5 rounded font-sans font-medium bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300">
+        <span class="ap-pill ap-pill-gray ml-1 px-1 font-sans">
           {@fold.kind}
         </span>
         <span class="ml-1 font-sans text-gray-500 dark:text-gray-400">{@fold.size}</span>

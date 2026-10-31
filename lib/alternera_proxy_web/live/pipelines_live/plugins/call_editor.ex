@@ -573,7 +573,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
               <span
                 :if={field.required?}
                 id={"#{@prefix}-input-#{field.name}-required"}
-                class="shrink-0 px-1 rounded font-sans text-[10px] uppercase tracking-wide bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-200"
+                class="ap-pill ap-pill-blue shrink-0 px-1 py-0 font-sans text-[10px] font-normal uppercase tracking-wide"
               >
                 required
               </span>

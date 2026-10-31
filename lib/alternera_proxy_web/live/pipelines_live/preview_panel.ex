@@ -394,7 +394,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
             phx-click="run_preview"
             phx-target={@target}
             title="Read the exchange again and re-run the preview"
-            class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
+            class="ap-btn ap-btn-secondary ap-btn-xs py-1"
           >
             <.icon name="hero-arrow-path" class="w-3.5 h-3.5 mr-1 phx-click-loading:animate-spin" />
             Refresh
@@ -689,7 +689,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
             id={@dom_prefix <> "pipeline-preview-inputs-reset"}
             phx-click="preview_inputs_reset"
             phx-target={@target}
-            class="inline-flex items-center px-2 py-1 text-xs font-medium rounded-md bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
+            class="ap-btn ap-btn-secondary ap-btn-xs py-1"
           >
             Reset to the recorded values
           </button>
@@ -885,7 +885,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
           id={@dom_prefix <> "pipeline-preview-context-add"}
           phx-click="preview_context_add"
           phx-target={@target}
-          class="inline-flex items-center px-2 py-0.5 text-xs font-medium rounded-md bg-gray-100 text-gray-700 hover:bg-gray-200 dark:bg-gray-700 dark:text-gray-200 dark:hover:bg-gray-600"
+          class="ap-btn ap-btn-secondary ap-btn-xs"
         >
           <.icon name="hero-plus" class="w-3 h-3 mr-1" /> Add
         </button>
@@ -1587,13 +1587,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
                 {row.label}
                 <span
                   :if={row.written?}
-                  class="ml-1 rounded px-1 py-0.5 font-sans text-[10px] font-medium bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300"
+                  class="ap-pill ap-pill-blue ml-1 px-1 font-sans text-[10px]"
                 >
                   set here
                 </span>
                 <span
                   :if={row.differs?}
-                  class="ml-1 rounded px-1 py-0.5 font-sans text-[10px] font-medium bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300"
+                  class="ap-pill ap-pill-amber ml-1 px-1 font-sans text-[10px]"
                 >
                   differs
                 </span>
