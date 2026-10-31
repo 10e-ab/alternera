@@ -918,6 +918,16 @@ clause for such a plugin's editor, so its `editor/0` returns its
 LiveComponent module, and `Editor.StepBodies.step_editor/1` passes any
 atom it has no clause for straight through.
 
+`AlterneraProxy.Plugin.*` is the SDK a plugin builds on: `Location`,
+`Body`, `StepOutputs`, `Input`, `ValueType`, `JsonPath`, `Template` and
+`Variables`, the template language `Proxy.HttpUtils.resolve_variables/2`
+delegates to. It calls no `Pipelines` or `Proxy` module except
+`Proxy.Streaming.H1Grammar`, which
+`test/alternera_proxy/plugin/sdk_dependencies_test.exs` checks. Tenant
+variables and `${allowed_methods}` need the running pipelines, so
+`Plugin.Host` calls them through the implementation named under
+`:alternera_proxy, :plugin_host`, `Pipelines.PluginHost`.
+
 * *Rewrite* (`rewrite`) and *Transform* (`transform`), no feature, are
   split by what they change: Rewrite the message head, Transform the
   body. Both take a required `direction` (`request` or `response`), which
