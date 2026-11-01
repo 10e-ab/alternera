@@ -99,6 +99,7 @@ defmodule AlterneraProxy.Plugins.Script do
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.MediaType
+  alias AlterneraProxy.Plugin.Provisional.Calls
   alias AlterneraProxy.Plugin.Provisional.Reads, as: ProxyReads
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugin.Variables
@@ -1063,15 +1064,22 @@ defmodule AlterneraProxy.Plugins.Script do
   end
 
   # `pipeline.call` (`Script.Sandbox.run_with_calls/5`): the runner's
-  # handler (`call_pipeline` in the context) runs the pipeline on the
+  # handler (`Plugin.Provisional.Calls`) runs the pipeline on the
   # exchange as the step started it plus what earlier calls wrote, never
   # on the script's own edits to its tables; the script then reads what
   # the call left. Nil when the runner offers none (a test, a preview).
-  defp calls(%{call_pipeline: %{run: run, state: state}} = context, opts, mode) do
+  defp calls(context, opts, mode) do
+    case Calls.start(context) do
+      nil -> nil
+      handle -> calls(handle, context, opts, mode)
+    end
+  end
+
+  defp calls(handle, context, opts, mode) do
     %{
-      state: %{inner: state, called?: false, current: nil, error: nil},
+      state: %{inner: handle, called?: false, current: nil, error: nil},
       run: fn name, acc, time_left_ms ->
-        case run.(name, acc.inner, time_left_ms) do
+        case Calls.call(acc.inner, name, time_left_ms) do
           {{:ok, %{current: current} = reply}, inner} ->
             body = if is_map(current), do: nil, else: current
             env = env(body, opts, called_context(context, reply), mode)
@@ -1090,8 +1098,6 @@ defmodule AlterneraProxy.Plugins.Script do
     }
   end
 
-  defp calls(_context, _opts, _mode), do: nil
-
   # The context after a call: its view and, in a body phase, the content
   # type the callee left the body with.
   defp called_context(context, %{view: view} = reply) do
@@ -1104,7 +1110,7 @@ defmodule AlterneraProxy.Plugins.Script do
   end
 
   # What the calls left joins the step's result: the runner goes on from
-  # the exchange after them (`:calls_state`), with the step's own write on
+  # the exchange after them (`Calls.finish/2`), with the step's own write on
   # top; a body or a message the step did not replace is the one the calls
   # left. A script that stopped on a call's failure fails with the called
   # pipeline's error.
@@ -1144,7 +1150,7 @@ defmodule AlterneraProxy.Plugins.Script do
 
   defp called_result(%{current: current} = calls, _own, body, summary, extras)
        when is_map(current) do
-    extras = extras |> Map.put(:calls_state, calls.inner) |> Map.put(:called_message, current)
+    extras = extras |> Calls.finish(calls.inner) |> Map.put(:called_message, current)
     {:ok, body, summary, extras}
   end
 
@@ -1158,7 +1164,7 @@ defmodule AlterneraProxy.Plugins.Script do
         true -> body
       end
 
-    {:ok, new_body, summary, Map.put(extras, :calls_state, calls.inner)}
+    {:ok, new_body, summary, Calls.finish(extras, calls.inner)}
   end
 
   # A body, a header or a query parameter takes a string; a variable any
