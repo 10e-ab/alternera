@@ -58,9 +58,27 @@ defmodule AlterneraProxy.Plugin.TestHostTest do
     end
   end
 
-  test "the in-memory limit is the proxy's default" do
-    assert Host.in_memory_hold_max_bytes() ==
-             Defaults.in_memory_hold_max_bytes()
+  test "the limits are the proxy's defaults" do
+    assert Host.in_memory_hold_max_bytes() == Defaults.in_memory_hold_max_bytes()
+    assert Host.read_timeout_ms(nil) == Defaults.pool_defaults()[:read_timeout_ms]
+    assert Host.script_cache_max_entries(nil) == Defaults.script_cache_max_entries()
+  end
+
+  test "it answers every host call the proxy's host does" do
+    for {name, arity} <- Plugin.Host.behaviour_info(:callbacks) do
+      assert function_exported?(Host, name, arity), "#{name}/#{arity}"
+    end
+  end
+
+  test "a tenant variable reads as a reference does" do
+    assert Host.tenant_var_value(:plain, "KEY", %{"KEY" => "v"}, []) == {:ok, "v"}
+    assert {:error, _message} = Host.tenant_var_value(:plain, "NOPE", nil, [])
+    assert Host.tenant_var_value(:secret, "KEY", nil, []) == {:ok, "{{secret.KEY}}"}
+    assert {:error, _message} = Host.tenant_var_value(:secret, "KEY", nil, allow_secret?: false)
+  end
+
+  test "an error's map has string keys" do
+    assert Host.error_map(%{type: "boom"}) == %{"type" => "boom"}
   end
 
   test "an unresolved reference is the step's failure under Plugin.Test.run" do

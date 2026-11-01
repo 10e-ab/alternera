@@ -5000,7 +5000,7 @@ Two guards bound what a raised hold costs. A body step whose body is
 over the inline threshold (`BodyStorage.inline_threshold/0`, 64 KiB) runs
 in a task of its own (`Runner.invoke/4`, the same
 `Task.Supervisor.async_nolink` path as `run_in_task?/1`) under
-`max_heap_size` of `Pipelines.StepHeap.max_words/1` (16 words
+`max_heap_size` of `Plugin.Provisional.StepHeap.max_words/1` (16 words
 per body byte, at least 16 Mi words) with `kill: true` and
 `include_shared_binaries: true`; a kill is the step error `memory_limit`,
 and the step's time left now stops it instead of being measured after it

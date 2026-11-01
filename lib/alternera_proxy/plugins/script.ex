@@ -95,12 +95,11 @@ defmodule AlterneraProxy.Plugins.Script do
 
   require Logger
 
-  alias AlterneraProxy.Pipelines.AllowedMethods
-  alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Plugin.JsonArrayStream
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.MediaType
+  alias AlterneraProxy.Plugin.Provisional.Reads, as: ProxyReads
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugin.Variables
   alias AlterneraProxy.Plugins.Script.JsonPathSeek
@@ -109,8 +108,6 @@ defmodule AlterneraProxy.Plugins.Script do
   alias AlterneraProxy.Plugins.Script.Sandbox
   alias AlterneraProxy.Plugins.Script.Settings
   alias AlterneraProxy.Plugins.Script.XmlRecordStream
-  alias AlterneraProxy.Settings, as: TenantSettings
-  alias AlterneraProxy.Settings.Defaults
 
   @impl true
   def init(settings), do: Settings.init(settings)
@@ -673,11 +670,8 @@ defmodule AlterneraProxy.Plugins.Script do
 
   defp stream_total_ms(context) do
     case Map.get(context, :tenant_id) do
-      tenant_id when is_binary(tenant_id) ->
-        TenantSettings.get_pool_setting(tenant_id, :read_timeout_ms)
-
-      _none ->
-        Defaults.pool_defaults()[:read_timeout_ms]
+      tenant_id when is_binary(tenant_id) -> ProxyReads.read_timeout_ms(tenant_id)
+      _none -> ProxyReads.read_timeout_ms(nil)
     end
   end
 
@@ -1258,7 +1252,7 @@ defmodule AlterneraProxy.Plugins.Script do
 
     if unknown or "req.allowed_methods" in fields do
       request = view && Map.get(view, :request)
-      Map.put(message, :allowed_methods, AllowedMethods.for_request(request))
+      Map.put(message, :allowed_methods, ProxyReads.allowed_methods(request))
     else
       message
     end
@@ -1268,7 +1262,7 @@ defmodule AlterneraProxy.Plugins.Script do
   defp error_table(nil), do: nil
 
   defp error_table(error),
-    do: error |> Error.to_map() |> Map.delete("pipeline_id")
+    do: error |> ProxyReads.error_map() |> Map.delete("pipeline_id")
 
   defp own_head(view, :request), do: view.request
   defp own_head(view, :response), do: view.response

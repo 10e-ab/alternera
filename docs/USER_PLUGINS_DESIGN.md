@@ -120,13 +120,7 @@ reconciled by hand against its source.
 
 | Script uses | Proposal | Promise |
 |---|---|---|
-| `StepHeap.max_words/floor_words` | Pure: move into the SDK | Provisional |
-| `Runner.Error.to_map/1` | Hand the step a map, or move `to_map` and the struct | Check |
 | `Pipelines.Targets` (3 calls) | Move onto `Plugin.Targets` | Stable once named |
-| `Settings.get_pool_setting`, `Defaults.pool_defaults` | Through `Plugin.Host` | Provisional |
-| `script_cache_max_entries` | A per-tenant Ash attribute, also read at compile time for the default. A provisional read for Script; a plugin from elsewhere has no tenant setting of its own, and this design does not give it one yet | Provisional |
-| `AllowedMethods.for_request` | `Plugin.Host.allowed_methods/1` returns the joined header string; Script needs the list. Add a list variant | Provisional |
-| `TenantVars.value/4` | A read function in the SDK, with the secret stamping | Provisional |
 | `Store.*` (8 functions), `CacheKey.reserved?` | A store capability through `Plugin.Host`, taking `:store_tenant` from the context, with dry-run inside. Five operations are enough: `lookup`, `preview_update` and `valid_name?` drop out | Provisional |
 | The pipeline call | See below | Provisional, last |
 | Supervisor children `Cache`, `ReaperTable`, `Reaper` | Stay in `application.ex` while Script is here. A plugin elsewhere has an OTP application of its own | None |
@@ -220,9 +214,9 @@ logic was a few lines of Gleam, so this proves the route, not a scripting plugin
 2. A trivial Gleam plugin through a hand-written plugins file, on a branch, not to
    merge. Done: see "Other BEAM languages".
 3. Move what is Script's own into Script, and the one-line fixes. Done.
-4. The `Plugin.Host` stand-in, `Plugin.Test.Host`, and `Plugin.Provisional.Reductions`
-   are done. Then the other provisional capabilities, one PR each, smallest first,
-   the pipeline call last.
+4. The `Plugin.Host` stand-in, `Plugin.Test.Host`, and `Plugin.Provisional.Reductions`,
+   `StepHeap` and `Reads` are done. Then the store capability and the pipeline call,
+   in that order.
 5. The analysis callback.
 6. The web side, starting with moving the pickers into the editor package.
 7. The plugins file, the required `sdk:`, and the SDK reachable from outside.

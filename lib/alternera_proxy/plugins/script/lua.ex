@@ -104,11 +104,11 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
 
   require Record
 
-  alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Plugin.Error, as: PluginError
   alias AlterneraProxy.Plugin.JsonArrayStream
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Provisional.Reads
   alias AlterneraProxy.Plugin.Variables
   alias AlterneraProxy.Plugins.Script.Helpers
   alias AlterneraProxy.Plugins.Script.JsonPathSeek
@@ -1602,7 +1602,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
     %{scope: scope, allow_secret?: allow_secret?} =
       :luerl.get_private(@tenant_vars, st) || %{scope: nil, allow_secret?: false}
 
-    case TenantVars.value(kind, name, scope, allow_secret?: allow_secret?) do
+    case Reads.tenant_var(kind, name, scope, allow_secret?: allow_secret?) do
       {:ok, value} -> {[value], st}
       {:error, message} -> :luerl_lib.lua_error({:unresolved_variable, message}, st)
     end

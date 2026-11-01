@@ -43,10 +43,9 @@ defmodule AlterneraProxy.Plugins.Script.Cache do
 
   require Logger
 
+  alias AlterneraProxy.Plugin.Provisional.Reads
   alias AlterneraProxy.Plugins.Script.Lua
-  alias AlterneraProxy.Settings
 
-  @default_max_entries AlterneraProxy.Settings.Defaults.script_cache_max_entries()
   @default_stamp_interval_ms 1_000
 
   def start_link(opts \\ []) do
@@ -239,6 +238,5 @@ defmodule AlterneraProxy.Plugins.Script.Cache do
 
   defp max_entries(%{max_entries: max}, _owner) when is_integer(max), do: max
   defp max_entries(%{max_entries: max}, owner) when is_function(max, 1), do: max.(owner)
-  defp max_entries(_state, nil), do: @default_max_entries
-  defp max_entries(_state, tenant_id), do: Settings.get_script_cache_max_entries(tenant_id)
+  defp max_entries(_state, tenant_id), do: Reads.script_cache_max_entries(tenant_id)
 end

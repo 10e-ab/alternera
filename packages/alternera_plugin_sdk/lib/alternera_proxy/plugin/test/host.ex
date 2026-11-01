@@ -8,8 +8,8 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   `:tenant_vars`. A plain reference resolves to its value and raises
   `AlterneraProxy.Plugin.UnresolvedVariableError` when the map does not hold it.
   A secret reference stays as it was written, which is what a step sees in the
-  proxy too, and raises under `allow_secret?: false`. No method is allowed, and
-  the in-memory limit is the proxy's default.
+  proxy too, and raises under `allow_secret?: false`. No method is allowed, the
+  limits are the proxy's defaults, and an error's map is its own fields.
   """
 
   @behaviour AlterneraProxy.Plugin.Host
@@ -27,8 +27,8 @@ defmodule AlterneraProxy.Plugin.Test.Host do
     |> Regex.split(text, include_captures: true)
     |> Enum.map_join(fn part ->
       case Regex.run(@ref, part) do
-        [^part, "", name] -> plain(name, scope)
-        [^part, _secret, name] -> secret(part, name, opts)
+        [^part, "", name] -> value!(:plain, name, scope, opts)
+        [^part, _secret, name] -> value!(:secret, name, scope, opts)
         _text -> literal.(part)
       end
     end)
@@ -40,19 +40,37 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   @impl true
   def in_memory_hold_max_bytes, do: 16_777_216
 
-  defp plain(name, scope) do
+  @impl true
+  def allowed_method_list(_request), do: []
+
+  @impl true
+  def tenant_var_value(:plain, name, scope, _opts) do
     case scope do
-      %{^name => value} -> value
-      _none -> raise UnresolvedVariableError, message: "variable {{#{name}}} is not defined"
+      %{^name => value} -> {:ok, value}
+      _none -> {:error, "variable {{#{name}}} is not defined"}
     end
   end
 
-  defp secret(reference, name, opts) do
-    if Keyword.get(opts, :allow_secret?, true) do
-      reference
-    else
-      raise UnresolvedVariableError,
-        message: "a secret reference ({{secret.#{name}}}) cannot be used here"
+  def tenant_var_value(:secret, name, _scope, opts) do
+    if Keyword.get(opts, :allow_secret?, true),
+      do: {:ok, "{{secret.#{name}}}"},
+      else: {:error, "a secret reference ({{secret.#{name}}}) cannot be used here"}
+  end
+
+  @impl true
+  def read_timeout_ms(_tenant_id), do: 60_000
+
+  @impl true
+  def script_cache_max_entries(_tenant_id), do: 256
+
+  @impl true
+  def error_map(%_{} = error), do: error |> Map.from_struct() |> error_map()
+  def error_map(%{} = error), do: Map.new(error, fn {key, value} -> {to_string(key), value} end)
+
+  defp value!(kind, name, scope, opts) do
+    case tenant_var_value(kind, name, scope, opts) do
+      {:ok, value} -> value
+      {:error, message} -> raise UnresolvedVariableError, message: message
     end
   end
 end

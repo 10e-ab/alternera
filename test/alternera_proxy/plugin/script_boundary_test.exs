@@ -7,8 +7,7 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
   so does a call that went away: remove the line.
 
   A beam's imports list its remote calls, whatever alias wrote them. They do not
-  list a compile-time call or a struct in a pattern. Two such reaches are known:
-  `Settings.Defaults.script_cache_max_entries/0` in `Plugins.Script.Cache`, and
+  list a compile-time call or a struct in a pattern. One such reach is known:
   the `"script"` literals, which `@script_literals` counts.
   """
   use ExUnit.Case, async: true
@@ -19,9 +18,6 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
 
   # Script's calls past the SDK, with where each is meant to go.
   @past_the_sdk %{
-    # Script needs the list; `Plugin.Host.allowed_methods/1` gives the header.
-    AlterneraProxy.Pipelines.AllowedMethods => [for_request: 1],
-    AlterneraProxy.Pipelines.Runner.Error => [to_map: 1],
     # A store capability through `Plugin.Host`.
     AlterneraProxy.Pipelines.Store => [
       delete: 3,
@@ -33,14 +29,7 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
       update: 5,
       valid_name?: 1
     ],
-    AlterneraProxy.Pipelines.Store.CacheKey => [reserved?: 1],
-    # The body step's heap, which the runner sizes too: into the SDK.
-    AlterneraProxy.Pipelines.StepHeap => [floor_words: 0, max_words: 1],
-    # A read in the SDK, with the secret stamping.
-    AlterneraProxy.Pipelines.TenantVars => [value: 4],
-    # Through `Plugin.Host`, and a provisional read of the tenant's cache limit.
-    AlterneraProxy.Settings => [get_pool_setting: 2, get_script_cache_max_entries: 1],
-    AlterneraProxy.Settings.Defaults => [pool_defaults: 0]
+    AlterneraProxy.Pipelines.Store.CacheKey => [reserved?: 1]
   }
 
   @reads AlterneraProxy.Plugins.Script.Reads

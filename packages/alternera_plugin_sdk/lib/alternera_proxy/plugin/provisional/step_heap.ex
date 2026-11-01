@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Pipelines.StepHeap do
+defmodule AlterneraProxy.Plugin.Provisional.StepHeap do
   @moduledoc """
   The heap a step's process may reach while it holds a body. The runner limits
   a plugin's body phase with it when the body is past the inline threshold, and
