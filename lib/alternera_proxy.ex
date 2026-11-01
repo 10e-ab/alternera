@@ -37,10 +37,6 @@ defmodule AlterneraProxy do
   use Boundary,
     deps: [],
     dirty_xrefs: [
-      # Matching and host patterns use helpers that live a layer up.
-      AlterneraProxy.Pipelines.Matcher,
-      AlterneraProxy.Proxy.HttpUtils,
-      AlterneraProxy.Testing.VariableSubstitutor,
       # A settings change reaches the running proxy.
       AlterneraProxy.Proxy.PoolManager,
       AlterneraProxy.Proxy.SsrfAllowlist,

@@ -59,7 +59,7 @@ defmodule AlterneraProxy.Plugin.StepOutputs do
   @spec scope_key(String.t() | nil, String.t()) :: scope_key()
   def scope_key(pipeline_id, call_scope), do: {pipeline_id, call_scope}
 
-  @doc "The template that reads a step output, for `Proxy.HttpUtils`."
+  @doc "The template that reads a step output, for `HttpUtils`."
   @spec template() :: Regex.t()
   def template, do: @template
 

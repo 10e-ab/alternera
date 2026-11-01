@@ -33,7 +33,7 @@ defmodule AlterneraProxy.HostPattern.Upgrade do
   """
 
   alias AlterneraProxy.HostPattern
-  alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Matching
 
   @host_operators ["equals", "wildcard", "matches"]
 
@@ -148,7 +148,7 @@ defmodule AlterneraProxy.HostPattern.Upgrade do
       Map.get(condition, "enabled", true) in [false, nil] ->
         {:ok, host, port}
 
-      Pipelines.Matcher.negated?(condition) ->
+      Matching.negated?(condition) ->
         {:unconvertible, "a negated host condition (#{inspect(value)})"}
 
       is_binary(value) and String.contains?(value, "{{") ->

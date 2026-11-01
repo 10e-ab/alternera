@@ -7,7 +7,7 @@ defmodule AlterneraProxy.Pipelines.VarRefs do
 
     * Reads: `vars.<name>` and `vars["<name>"]` in a script's `source`
       (Lua, outside its comments), `${var.<name>}` (with or without a path
-      after it) in any setting that takes a template (`Proxy.HttpUtils`),
+      after it) in any setting that takes a template (`HttpUtils`),
       a `{"in": "vars"}` location a step reads (any but a To row's `to` or
       a step's `target`) and a `var` condition. A name built at run time
       (`vars[k]`) is not found.

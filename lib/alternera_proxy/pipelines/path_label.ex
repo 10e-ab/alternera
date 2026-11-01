@@ -18,7 +18,7 @@ defmodule AlterneraProxy.Pipelines.PathLabel do
   operator does (a regex or a wildcard is not a path a reader groups by).
   """
 
-  alias AlterneraProxy.Pipelines.Matcher
+  alias AlterneraProxy.Matching
 
   @key "path"
   @exact ~w(equals template)
@@ -53,7 +53,7 @@ defmodule AlterneraProxy.Pipelines.PathLabel do
     Enum.find_value(conditions, fn
       %{"type" => "path"} = condition ->
         if operator(condition) in operators and enabled?(condition) and
-             not Matcher.negated?(condition) do
+             not Matching.negated?(condition) do
           pattern(condition)
         end
 

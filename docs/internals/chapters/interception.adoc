@@ -85,8 +85,8 @@ its deps, so such a reference fails the compile
 (xref:appendix.adoc#appendix-boundaries[Boundaries]), and
 `Proxy.InterceptorsTest` reads every proxy module's BEAM import table as a
 second check, the one that also limits the SDK calls below. From the plugin SDK the proxy
-calls `Plugin.Body` and, behind `HttpUtils`, `Plugin.Variables`; neither calls
-any of them, and what `Plugin.Variables` needs from pipelines it asks of
+calls `Plugin.Body`, and reaches `Plugin.Variables` through the Kernel's
+`HttpUtils`; neither calls any of them, and what `Plugin.Variables` needs from pipelines it asks of
 `Plugin.Host`. The dependency runs one way: pipelines and tests call the
 proxy, never the reverse. The one name left is in the `Proxy` Ash domain,
 whose resource list holds `Testing.Test`: AshAdmin is given that domain and
@@ -990,7 +990,7 @@ xref:plugins.adoc[the plugins guide].
 
 `AlterneraProxy.Plugin.*` is the SDK a plugin builds on: `Location`,
 `Body`, `StepOutputs`, `Input`, `ValueType`, `JsonPath`, `Template` and
-`Variables`, the template language `Proxy.HttpUtils.resolve_variables/2`
+`Variables`, the template language `HttpUtils.resolve_variables/2`
 delegates to. It calls no `Pipelines` or `Proxy` module except
 `Proxy.Streaming.H1Grammar`, which
 `test/alternera_proxy/plugin/sdk_dependencies_test.exs` checks. Tenant
@@ -5809,6 +5809,8 @@ slot reads `:method`, the path slot `:path`, the header and query slots
 is unset also the headers (the Host header) and `:url`
 (`HttpUtils.host_inputs_equal?/2`), the port slot likewise `:port`, then
 the headers, `:url` and `:scheme` (`HttpUtils.port_inputs_equal?/2`).
+The generated code calls these helpers as `Proxy.HttpUtils`, a shim of
+delegates to `HttpUtils` that keeps stored modules working.
 A header rewrite leaves host and path derived once per request. Licensing is not baked in: the runner
 checks a gated step's feature per request, so a compiled Configuration
 step follows the installation's current licence. A step loaded with
@@ -6405,7 +6407,7 @@ loaded per serve, and only for a script whose source contains
 
 `req` is the request the matcher held: headers in lower case, the query
 from `query_params` (else `query_string`), the decoded body, and the
-request facts `Proxy.HttpUtils.request_facts/0` reads.
+request facts `HttpUtils.request_facts/0` reads.
 
 The body is there whenever the script reads it, not only when a condition
 made the codec read it. `MockScript.reads_request_body?/1` answers from
@@ -6749,8 +6751,9 @@ and always disable what it enabled. Both can run manually, on a cron
 schedule through `Workers.ProbeScheduler` and `Workers.ScenarioScheduler`,
 or by webhook; scheduling is the licensed part.
 
-`VariableSubstitutor` resolves `{{NAME}}` from the environment its caller
-names (a test's or probe's `environment_id`; nothing reads
+`VariablePlaceholders` is the `{{NAME}}` text: it finds the names and
+substitutes a map of values. `VariableSubstitutor` loads that map from the
+environment its caller names (a test's or probe's `environment_id`; nothing reads
 `Environment.is_active`) over the global variables, decrypts secret
 values when it builds its cache, and caches the map per tenant and
 environment in the public ETS table `:variable_substitutor_cache`, which

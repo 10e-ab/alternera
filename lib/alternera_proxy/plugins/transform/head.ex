@@ -4,8 +4,8 @@ defmodule AlterneraProxy.Plugins.Transform.Head do
   host, protocol, path, query and header rewriting.
   """
 
+  alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.Pipelines.TenantVars
-  alias AlterneraProxy.Proxy.HttpUtils
   alias AlterneraProxy.Proxy.Response
 
   @protocols ~w(http https)

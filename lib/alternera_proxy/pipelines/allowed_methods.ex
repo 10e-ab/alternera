@@ -131,7 +131,7 @@ defmodule AlterneraProxy.Pipelines.AllowedMethods do
     {methods, rest} = Enum.split_with(conditions, &(Map.get(&1, "type") == "method"))
 
     with [_ | _] <- methods,
-         false <- Enum.any?(methods, &Matcher.negated?/1),
+         false <- Enum.any?(methods, &Matching.negated?/1),
          false <- Enum.any?(rest, &Matcher.body_condition?/1),
          # A private pipeline matches no request (`Pipelines.Private`).
          false <- Private.private?(pipeline),

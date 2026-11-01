@@ -72,13 +72,13 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   alias AlterneraProxy.Compression
   alias AlterneraProxy.DataRedactor
   alias AlterneraProxy.HeaderUtils
+  alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.BodyTee
   alias AlterneraProxy.Proxy.CredentialRedaction
   alias AlterneraProxy.Proxy.ExchangeMetadata
   alias AlterneraProxy.Proxy.ForwardedTarget
   alias AlterneraProxy.Proxy.HttpExchangeRecorder
-  alias AlterneraProxy.Proxy.HttpUtils
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.Interceptors.TestHook
   alias AlterneraProxy.Proxy.OriginalRequest

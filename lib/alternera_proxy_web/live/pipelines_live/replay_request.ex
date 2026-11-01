@@ -19,7 +19,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayRequest do
   """
 
   alias AlterneraProxy.Matching
-  alias AlterneraProxy.Pipelines.Matcher
   alias AlterneraProxy.Pipelines.PathLabel
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Proxy.ReplayExecutor
@@ -51,7 +50,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayRequest do
   end
 
   defp condition_method(%{"type" => "method"} = condition) do
-    unless Matcher.negated?(condition) do
+    unless Matching.negated?(condition) do
       condition
       |> Map.get("value")
       |> List.wrap()

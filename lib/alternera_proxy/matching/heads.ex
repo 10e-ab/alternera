@@ -43,7 +43,7 @@ defmodule AlterneraProxy.Matching.Heads do
   ## Never baked
 
   A condition that is not a map, is disabled (`"enabled"` falsy), is
-  negated (`Pipelines.Matcher.negated?/1`), or carries `{{` in `value`,
+  negated (`Matching.negated?/1`), or carries `{{` in `value`,
   `pattern` or `expected_value` (a variable substituted at evaluation time)
   is never baked and never covered.
 
@@ -56,7 +56,6 @@ defmodule AlterneraProxy.Matching.Heads do
 
   alias AlterneraProxy.HostPattern
   alias AlterneraProxy.Matching.{Conditions, PathTemplate, URL}
-  alias AlterneraProxy.Pipelines
 
   @type slot :: :method | :path | :host | :port | :header | :query | :url
 
@@ -154,7 +153,7 @@ defmodule AlterneraProxy.Matching.Heads do
 
   defp bakeable?(condition) when is_map(condition) do
     Map.get(condition, "enabled", true) not in [false, nil] and
-      not Pipelines.Matcher.negated?(condition) and
+      not Conditions.negated?(condition) and
       not carries_variable?(condition)
   end
 

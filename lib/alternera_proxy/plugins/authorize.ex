@@ -53,6 +53,7 @@ defmodule AlterneraProxy.Plugins.Authorize do
   alias AlterneraProxy.Testing.AuthHostMatcher
   alias AlterneraProxy.Testing.AuthTokenCache
   alias AlterneraProxy.Testing.VariableSubstitutor
+  alias AlterneraProxy.VariablePlaceholders
 
   @header "Authorization"
 
@@ -151,7 +152,7 @@ defmodule AlterneraProxy.Plugins.Authorize do
 
   defp token_url(tenant_id, %{token_url: url}) do
     if String.contains?(url, "{{") do
-      VariableSubstitutor.substitute(url, VariableSubstitutor.load_variables(tenant_id, nil))
+      VariablePlaceholders.substitute(url, VariableSubstitutor.load_variables(tenant_id, nil))
     else
       url
     end

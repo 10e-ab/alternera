@@ -47,8 +47,8 @@ defmodule AlterneraProxy.Testing.TestMatcher do
   require Logger
   alias AlterneraProxy.HostPattern
   alias AlterneraProxy.HostPattern.Index
-  alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Proxy.HttpUtils
+  alias AlterneraProxy.HttpUtils
+  alias AlterneraProxy.Matching
   alias AlterneraProxy.Proxy.Interceptors.TestHook
 
   alias AlterneraProxy.Testing.{
@@ -1098,7 +1098,7 @@ defmodule AlterneraProxy.Testing.TestMatcher do
     %{
       type: "proxy_user",
       expected: Map.get(condition, "value"),
-      actual: Pipelines.Matcher.request_proxy_user_id(request)
+      actual: Matching.request_proxy_user_id(request)
     }
   end
 

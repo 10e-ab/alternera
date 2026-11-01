@@ -18,6 +18,7 @@ defmodule AlterneraProxy.Testing.ProbeExecutor do
   alias AlterneraProxy.Testing.TestExecutor
   alias AlterneraProxy.Testing.Variable
   alias AlterneraProxy.Testing.VariableSubstitutor
+  alias AlterneraProxy.VariablePlaceholders
 
   # Distinct failure marker for host-auth token acquisition failures so the
   # execution record (and tests) can identify them (025 FR-019).
@@ -431,9 +432,9 @@ defmodule AlterneraProxy.Testing.ProbeExecutor do
   end
 
   defp collect_all_placeholders(test) do
-    VariableSubstitutor.extract_variables(test.target_url || "") ++
+    VariablePlaceholders.extract_variables(test.target_url || "") ++
       extract_map_placeholders(test.request_headers) ++
-      VariableSubstitutor.extract_variables(test.request_text_body || "")
+      VariablePlaceholders.extract_variables(test.request_text_body || "")
   end
 
   defp find_missing_variable(placeholders, variables) do
@@ -444,12 +445,12 @@ defmodule AlterneraProxy.Testing.ProbeExecutor do
   end
 
   defp apply_substitutions(test, variables) do
-    substituted_url = VariableSubstitutor.substitute(test.target_url || "", variables)
+    substituted_url = VariablePlaceholders.substitute(test.target_url || "", variables)
 
     substituted_headers =
-      VariableSubstitutor.substitute_map(test.request_headers || %{}, variables)
+      VariablePlaceholders.substitute_map(test.request_headers || %{}, variables)
 
-    substituted_body = VariableSubstitutor.substitute(test.request_text_body || "", variables)
+    substituted_body = VariablePlaceholders.substitute(test.request_text_body || "", variables)
 
     %{
       test
@@ -481,7 +482,7 @@ defmodule AlterneraProxy.Testing.ProbeExecutor do
     map
     |> Enum.flat_map(fn
       {_key, value} when is_binary(value) ->
-        VariableSubstitutor.extract_variables(value)
+        VariablePlaceholders.extract_variables(value)
 
       _ ->
         []

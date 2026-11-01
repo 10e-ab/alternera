@@ -10,9 +10,9 @@ defmodule AlterneraProxy.Plugins.RewriteVariablesTest do
   """
   use ExUnit.Case, async: true
 
+  alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Plugins.Rewrite
-  alias AlterneraProxy.Proxy.HttpUtils
 
   defp rewrite(set),
     do: %{

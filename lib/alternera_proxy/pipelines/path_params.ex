@@ -9,15 +9,15 @@ defmodule AlterneraProxy.Pipelines.PathParams do
   pipeline: `ex.path_params[pipeline_id]` (decision D2). While a pipeline's
   steps run, its own values ride on the request as `:path_params`, the way
   its variables ride as `:pipeline_vars`, so a template (`${path.id}`,
-  `Proxy.HttpUtils`), the location `{"in": "path", "name": "id"}`
+  `HttpUtils`), the location `{"in": "path", "name": "id"}`
   (`Plugin.Location`) and Lua's `req.path_params` read them. A called
   pipeline does not inherit its caller's.
 
   `${path}` stays the whole request path (D1).
   """
 
+  alias AlterneraProxy.Matching
   alias AlterneraProxy.Matching.PathTemplate
-  alias AlterneraProxy.Pipelines.Matcher
 
   @reference ~r/\$\{path\.([^}]*)\}/
 
@@ -36,7 +36,7 @@ defmodule AlterneraProxy.Pipelines.PathParams do
   def template(conditions) when is_list(conditions) do
     Enum.find_value(conditions, fn condition ->
       if template_condition?(condition) and enabled?(condition) and
-           not Matcher.negated?(condition) do
+           not Matching.negated?(condition) do
         case Map.get(condition, "pattern") || Map.get(condition, "value") do
           pattern when is_binary(pattern) -> pattern
           _other -> nil

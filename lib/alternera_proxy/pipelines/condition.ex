@@ -116,7 +116,7 @@ defmodule AlterneraProxy.Pipelines.Condition do
   end
 
   # This changeset validates; it does not write. What reaches the engines is
-  # the raw map, and `Pipelines.Matcher.negated?/1` — the one predicate the
+  # the raw map, and `Matching.negated?/1` — the one predicate the
   # interpreted matcher and the compiler both ask — reads only `true` and
   # `"true"`. Ecto's boolean cast is wider than that, so `"negate": "1"`
   # validated here and then matched the opposite of what its author asked

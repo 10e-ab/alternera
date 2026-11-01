@@ -15,6 +15,7 @@ defmodule AlterneraProxy.Integration.ProbeVariableSubstitutionTest do
   alias AlterneraProxy.Testing.TestExecution
   alias AlterneraProxy.Testing.Variable
   alias AlterneraProxy.Testing.VariableSubstitutor
+  alias AlterneraProxy.VariablePlaceholders
 
   describe "probe execution with variable substitution" do
     setup do
@@ -47,7 +48,7 @@ defmodule AlterneraProxy.Integration.ProbeVariableSubstitutionTest do
       probe_url = "{{BASE_URL}}/health"
 
       variables = VariableSubstitutor.load_variables(tenant_id, env_id)
-      substituted_url = VariableSubstitutor.substitute(probe_url, variables)
+      substituted_url = VariablePlaceholders.substitute(probe_url, variables)
 
       assert substituted_url == "https://api.example.com/health"
     end
@@ -68,7 +69,7 @@ defmodule AlterneraProxy.Integration.ProbeVariableSubstitutionTest do
       }
 
       variables = VariableSubstitutor.load_variables(tenant_id, env_id)
-      substituted_headers = VariableSubstitutor.substitute_map(headers, variables)
+      substituted_headers = VariablePlaceholders.substitute_map(headers, variables)
 
       assert substituted_headers["Authorization"] == "Bearer secret-token-123"
       assert substituted_headers["Content-Type"] == "application/json"
@@ -87,7 +88,7 @@ defmodule AlterneraProxy.Integration.ProbeVariableSubstitutionTest do
       body = ~s({"client_id": "{{CLIENT_ID}}", "action": "test"})
 
       variables = VariableSubstitutor.load_variables(tenant_id, env_id)
-      substituted_body = VariableSubstitutor.substitute(body, variables)
+      substituted_body = VariablePlaceholders.substitute(body, variables)
 
       assert substituted_body == ~s({"client_id": "my-client-123", "action": "test"})
     end
@@ -241,7 +242,7 @@ defmodule AlterneraProxy.Integration.ProbeVariableSubstitutionTest do
       url_template = "{{BASE_URL}}/api/v1/users"
 
       variables = VariableSubstitutor.load_variables(tenant_id, prod_env_id)
-      substituted = VariableSubstitutor.substitute(url_template, variables)
+      substituted = VariablePlaceholders.substitute(url_template, variables)
 
       assert substituted == "https://prod.example.com/api/v1/users"
     end

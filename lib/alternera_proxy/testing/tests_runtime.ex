@@ -27,8 +27,8 @@ defmodule AlterneraProxy.Testing.TestsRuntime do
   use GenServer
   require Logger
 
+  alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.Matching
-  alias AlterneraProxy.Proxy.HttpUtils
   alias AlterneraProxy.Testing.ConditionEvaluator
   alias AlterneraProxy.Testing.TestMatcher
   alias AlterneraProxy.Testing.TestsCompiler

@@ -39,6 +39,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   alias Plug.Conn.Status
 
   alias AlterneraProxy.BodyStorage
+  alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Proxy.AuthRenewal
   alias AlterneraProxy.Proxy.BodySpool
@@ -50,7 +51,6 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   alias AlterneraProxy.Proxy.ForwardCall
   alias AlterneraProxy.Proxy.ForwardedTarget
   alias AlterneraProxy.Proxy.HeldBytesBudget
-  alias AlterneraProxy.Proxy.HttpUtils
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.Interceptors.TestHook
   alias AlterneraProxy.Proxy.LingeringClose

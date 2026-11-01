@@ -19,7 +19,7 @@ defmodule AlterneraProxy.Proxy.ForwardedTarget do
   forwarded, records neither either.
   """
 
-  alias AlterneraProxy.Proxy.HttpUtils
+  alias AlterneraProxy.HttpUtils
 
   @doc """
   Whether the pipelines moved a request: the engine's output names another

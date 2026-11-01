@@ -40,12 +40,12 @@ defmodule AlterneraProxy.Pipelines.Store.CacheKey do
   value is never read as a placeholder.
   """
 
+  alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.StepOutputs
-  alias AlterneraProxy.Proxy.HttpUtils
 
   @default "${method} ${scheme} ${host} ${port} ${path}?${query}"
   @entry_prefix "$cache/"

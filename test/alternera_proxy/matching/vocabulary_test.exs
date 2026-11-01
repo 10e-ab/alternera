@@ -18,7 +18,6 @@ defmodule AlterneraProxy.Matching.VocabularyTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Matching
-  alias AlterneraProxy.Pipelines
 
   # The pipeline-request map both codecs build; same shape as
   # `base_request/1` in compiled_pipelines_parity_test.exs.
@@ -80,11 +79,6 @@ defmodule AlterneraProxy.Matching.VocabularyTest do
     test "body_types/0 lists the three body types" do
       assert Enum.sort(Matching.body_types()) ==
                ["request_body", "request_body_json", "request_body_xml"]
-    end
-
-    # §1: node_types/0 is unchanged and pipelines-only.
-    test "node_types/0 is the pipelines node types" do
-      assert Matching.node_types() == Pipelines.Matcher.node_condition_types()
     end
   end
 

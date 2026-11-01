@@ -11,7 +11,7 @@ defmodule AlterneraProxy.Matching.URL do
   `AlterneraProxy.Matching.semantics_version/0`.
   """
 
-  alias AlterneraProxy.Proxy.HttpUtils
+  alias AlterneraProxy.HttpUtils
 
   @doc """
   Builds the full request URL from the request's scheme, host, port, path
