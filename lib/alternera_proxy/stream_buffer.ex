@@ -605,7 +605,8 @@ defmodule AlterneraProxy.StreamBuffer do
       watched: MapSet.new(),
       # The ClusterRelay, and the local watchers it was last told about.
       relay_pid: nil,
-      local_watched: nil
+      local_watched: nil,
+      relay_skipped: 0
     }
 
     purge_dead_servers_watch_rows()
@@ -1001,6 +1002,7 @@ defmodule AlterneraProxy.StreamBuffer do
   end
 
   defp process_batch_for_stream(state, stream_type, buffer) do
+    state = count_relay_skip(state, stream_type, buffer)
     active_subscribers = get_active_subscribers_for_stream(state, stream_type)
 
     log_batch_debug_info(buffer, stream_type, active_subscribers, state.subscribers)
@@ -1376,42 +1378,55 @@ defmodule AlterneraProxy.StreamBuffer do
   end
 
   defp get_active_subscribers_for_stream(state, stream_type) do
+    state |> active_subscriber_pids(stream_type) |> skip_busy_relay(state)
+  end
+
+  defp active_subscriber_pids(state, stream_type) do
     state.subscribers
     |> Enum.filter(fn {_pid, config} ->
       MapSet.member?(config.active_streams, stream_type) &&
         !MapSet.member?(config.paused_streams, stream_type)
     end)
     |> Enum.map(fn {pid, _config} -> pid end)
-    |> skip_busy_relay(state, stream_type)
   end
 
-  defp skip_busy_relay(subscribers, state, stream_type) do
-    relay = Map.get(state, :relay_pid)
+  defp skip_busy_relay(subscribers, state) do
+    if relay_busy?(subscribers, state) do
+      List.delete(subscribers, Map.get(state, :relay_pid))
+    else
+      subscribers
+    end
+  end
 
-    if relay in subscribers and not mailbox_below_limit?(relay, @max_relay_queue) do
-      log_relay_busy(stream_type)
+  defp relay_busy?(subscribers, state) do
+    relay = Map.get(state, :relay_pid)
+    relay in subscribers and not mailbox_below_limit?(relay, @max_relay_queue)
+  end
+
+  # Counted on the batch tick, the one place a skipped relay costs a batch that
+  # was actually there and the state can be updated. A stalled link skips every
+  # stream on every tick, hence one log line in a hundred.
+  defp count_relay_skip(state, _stream_type, %{count: 0}), do: state
+
+  defp count_relay_skip(state, stream_type, _buffer) do
+    if state |> active_subscriber_pids(stream_type) |> relay_busy?(state) do
+      skipped = Map.get(state, :relay_skipped, 0) + 1
 
       emit_telemetry(:message_dropped, %{count: 1}, %{
         stream_type: stream_type,
         reason: :relay_busy
       })
 
-      List.delete(subscribers, relay)
+      if rem(skipped, 100) == 1 do
+        Logger.warning(
+          "[StreamBuffer] ClusterRelay is behind, other nodes are missing batches " <>
+            "(latest #{stream_type}, #{skipped} skipped so far)"
+        )
+      end
+
+      Map.put(state, :relay_skipped, skipped)
     else
-      subscribers
-    end
-  end
-
-  # A stalled link skips every stream on every tick, hence one line in a hundred.
-  defp log_relay_busy(stream_type) do
-    skipped = Process.get(:stream_buffer_relay_skipped, 0) + 1
-    Process.put(:stream_buffer_relay_skipped, skipped)
-
-    if rem(skipped, 100) == 1 do
-      Logger.warning(
-        "[StreamBuffer] ClusterRelay is behind, other nodes are missing batches " <>
-          "(latest #{stream_type}, #{skipped} skipped so far)"
-      )
+      state
     end
   end
 
