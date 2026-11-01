@@ -1,5 +1,6 @@
 defmodule AlterneraProxy.Pipelines.PluginCacheTest do
   @moduledoc "`Plugin.Provisional.Cache` on the proxy's `:pipelines_cache` table."
+  # async: false — it clears the application's shared `:pipelines_cache` table.
   use ExUnit.Case, async: false
 
   alias AlterneraProxy.Pipelines.Cache, as: PipelinesCache
