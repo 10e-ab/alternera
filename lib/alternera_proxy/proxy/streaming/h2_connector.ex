@@ -48,10 +48,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H2Connector do
   # actual advertised value is adaptive: see `initial_stream_recv_window/0`.
   @max_stream_recv_window 4_194_304
   # Floor: never advertise below the RFC default. The lazy WINDOW_UPDATE
-  # crediting threshold (half the RFC default, see
-  # `H2FlowControl.window_update_to_send/2`) must stay below the advertised
-  # window or the peer's send window can drain to zero before we ever owe a
-  # credit (deadlock). MemoryPressure's lowest tier is exactly this value.
+  # crediting threshold (a thirty-second of this window, at least half the RFC
+  # default, see `H2FlowControl.pace_stream_credit/1`) must stay below the
+  # advertised window or the peer's send window can drain to zero before we
+  # ever owe a credit (deadlock). MemoryPressure's lowest tier is exactly this
+  # value.
   @rfc_default_window 65_535
 
   @doc """

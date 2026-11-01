@@ -35,6 +35,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2FlowControl do
 
   @rfc_default_window 65_535
   @max_window 2_147_483_647
+  # The most stream WINDOW_UPDATEs one window of DATA earns once
+  # `pace_stream_credit/1` is applied.
+  @stream_credits_per_window 32
 
   defstruct connection_send: @rfc_default_window,
             connection_recv: @rfc_default_window,
@@ -45,7 +48,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2FlowControl do
             connection_unacked: 0,
             stream_unacked: %{},
             initial_window_size: @rfc_default_window,
-            local_initial_window_size: @rfc_default_window
+            local_initial_window_size: @rfc_default_window,
+            stream_credit_threshold: div(@rfc_default_window, 2)
 
   @opaque t :: %__MODULE__{
             connection_send: integer,
@@ -57,7 +61,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2FlowControl do
             connection_unacked: non_neg_integer,
             stream_unacked: %{pos_integer => non_neg_integer},
             initial_window_size: non_neg_integer,
-            local_initial_window_size: non_neg_integer
+            local_initial_window_size: non_neg_integer,
+            stream_credit_threshold: non_neg_integer
           }
 
   @doc """
@@ -385,6 +390,28 @@ defmodule AlterneraProxy.Proxy.Streaming.H2FlowControl do
     }
   end
 
+  @doc """
+  Spread stream WINDOW_UPDATEs in proportion to the window we advertised,
+  for a side whose peer may not read them as they arrive: past a thirty-second
+  of `local_initial_window_size`, never below half the RFC default.
+
+  Each update is a message to the peer's stream, and a stream that is busy
+  sending may not read them until its send window runs out, so one window can
+  leave window/threshold of them unread. At 4 MiB and half the RFC default
+  that was 128, past the 100 at which Bandit 1.14 resets a stream with
+  ENHANCE_YOUR_CALM; a thirty-second of the window bounds it at 32. It stops
+  well short of the usual half window because an update is also what a blocked
+  sender waits for: Bandit fails a send 15 seconds after it blocks, so a
+  consumer has to drain one threshold in that time, about 9 KiB/s at 128 KiB
+  where half the window would ask for 140 KiB/s.
+  """
+  @spec pace_stream_credit(t()) :: t()
+  def pace_stream_credit(%__MODULE__{} = fc) do
+    paced = div(fc.local_initial_window_size, @stream_credits_per_window)
+
+    %__MODULE__{fc | stream_credit_threshold: max(fc.stream_credit_threshold, paced)}
+  end
+
   @spec window_update_to_send(t(), non_neg_integer) ::
           {:ok, pos_integer} | :no_update_needed
   def window_update_to_send(%__MODULE__{} = fc, 0) do
@@ -399,19 +426,19 @@ defmodule AlterneraProxy.Proxy.Streaming.H2FlowControl do
 
   def window_update_to_send(%__MODULE__{} = fc, stream_id)
       when is_integer(stream_id) and stream_id > 0 do
-    # Use the RFC default as the threshold base, NOT `fc.initial_window_size`.
-    # `fc.initial_window_size` tracks the PEER's advertised initial window
-    # (what they accept on streams we send to) — irrelevant to when WE
-    # should send WINDOW_UPDATE for our recv side. The peer's send window
-    # was sized from OUR advertised initial window in SETTINGS; if we
-    # haven't advertised an override they assume RFC default 65,535.
-    # Triggering at half the RFC default keeps the peer's send window
-    # replenished frequently regardless of what they advertised on their
-    # side. (Real upstreams — e.g. Cloudflare-fronted hosts — advertise
-    # 1 MiB, which made the old threshold 512 KiB and stalled streams
-    # at exactly 65,535 bytes since we never drained enough to trigger
-    # an update under the peer's value.)
-    threshold = div(@rfc_default_window, 2)
+    # The threshold never derives from `fc.initial_window_size`. That field
+    # tracks the PEER's advertised initial window (what they accept on streams
+    # we send to) — irrelevant to when WE should send WINDOW_UPDATE for our
+    # recv side. The peer's send window was sized from OUR advertised initial
+    # window in SETTINGS; if we haven't advertised an override they assume RFC
+    # default 65,535. It stands at half the RFC default until
+    # `pace_stream_credit/1`, which keeps the peer's send window replenished
+    # frequently regardless of what they advertised on their side. (Real
+    # upstreams — e.g. Cloudflare-fronted hosts — advertise 1 MiB, which made
+    # a threshold of half the peer's value 512 KiB and stalled streams at
+    # exactly 65,535 bytes since we never drained enough to trigger an update
+    # under the peer's value.)
+    threshold = fc.stream_credit_threshold
 
     case Map.get(fc.stream_drained, stream_id, 0) do
       drained when drained > threshold -> {:ok, drained}
