@@ -2566,6 +2566,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
                 :if={@recorded[:exchange_id]}
                 id={"#{@prefix}-output-exchange"}
                 navigate={"/search?exchange_id=#{@recorded[:exchange_id]}"}
+                data-workbench-open={"exchange:#{@recorded[:exchange_id]}"}
                 class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
               >
                 · View exchange
@@ -2864,6 +2865,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
         :if={saved(@saved, :exchange_id)}
         id={@ids.exchange}
         navigate={"/search?exchange_id=#{saved(@saved, :exchange_id)}"}
+        data-workbench-open={"exchange:#{saved(@saved, :exchange_id)}"}
         class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
       >
         View exchange

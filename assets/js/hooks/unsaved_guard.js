@@ -2,8 +2,11 @@
 // which a reload or a navigation would lose: the browser asks first. A reload, a
 // closed tab or an ordinary link ask through `beforeunload`; a LiveView
 // navigation (`data-phx-link="redirect"`) never fires it, so a click on one asks
-// through `confirm`, as `data-confirm` does. A patch stays on the page. Two of
-// these can be drawn at once (a flow test's bar, its text); one answer does for both.
+// through `confirm`, as `data-confirm` does. A patch stays on the page, and so
+// does a link the Workbench opens as a tab. Two of these can be drawn at once
+// (a flow test's bar, its text); one answer does for both.
+import { takesClick } from "./workbench";
+
 export default {
   mounted() {
     this.onBeforeUnload = (event) => {
@@ -12,7 +15,7 @@ export default {
     };
     this.onClick = (event) => {
       const link = event.target.closest?.('a[data-phx-link="redirect"]');
-      if (!link || event.unsavedGuardAsked) return;
+      if (!link || event.unsavedGuardAsked || takesClick(event)) return;
       event.unsavedGuardAsked = true;
       if (!window.confirm(this.el.dataset.message)) {
         event.preventDefault();

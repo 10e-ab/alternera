@@ -3368,8 +3368,8 @@ A saved pipeline's expanded row in the
 heading, show two lines linking it to recorded traffic:
 
 - **Connected exchange · View exchange** for a pipeline connected to an
-  exchange; **View exchange** opens it on the
-  [Search](app:/search) page. Once retention has removed it, the line
+  exchange; **View exchange** opens it in a tab of the Workbench, so the
+  pipeline stays where it is. Once retention has removed it, the line
   reads **Connected exchange no longer stored · preview uses the copy from
   <time>**, the time the pipeline [copied
   it](#the-copy-of-the-connected-exchange), in your timezone (only **Connected

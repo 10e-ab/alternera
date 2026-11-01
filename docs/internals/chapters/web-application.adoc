@@ -819,7 +819,8 @@ Done, a pick, a flow tab and the Workbench's
 Discard goes on with `pending`. The same test saved elsewhere meanwhile
 refuses the later save on `updated_at` (`PipelineTestDraft.save/5`). The
 `UnsavedGuard` hook, drawn only while the draft is unsaved, covers leaving
-the page: `beforeunload`, and a `confirm` on a live navigation link. Step assertions
+the page: `beforeunload`, and a `confirm` on a live navigation link that the
+Workbench does not open as a tab. Step assertions
 (`step_called`, `step_input`, `step_output`, `step_summary`, and
 `step_outcome`, which the sidebar no longer adds but still evaluates and
 shows) sit in the test's `expectations` tree with the others, naming `pipeline_id` and `step_id`, and
