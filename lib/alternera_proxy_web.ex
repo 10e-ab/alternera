@@ -25,6 +25,7 @@ defmodule AlterneraProxyWeb do
     deps: [
       AlterneraProxy,
       AlterneraProxy.Monitoring.HealthCheck,
+      AlterneraProxy.Testing.Assertions,
       AlterneraProxy.{
         Assistant,
         CompiledVersionPruner,

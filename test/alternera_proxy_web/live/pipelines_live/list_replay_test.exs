@@ -10,11 +10,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.ListReplayTest do
   import Phoenix.LiveViewTest
   import AlterneraProxy.TestHelpers
 
+  alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Repo
-  alias AlterneraProxy.Testing.ExchangeSnapshot
   alias AlterneraProxyWeb.Components.ReplayModal
 
   @tree "/pipelines"

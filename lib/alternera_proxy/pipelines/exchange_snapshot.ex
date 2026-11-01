@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Testing.ExchangeSnapshot do
+defmodule AlterneraProxy.Pipelines.ExchangeSnapshot do
   @moduledoc """
   Builds snapshots of HTTP exchange data for test autocomplete.
 

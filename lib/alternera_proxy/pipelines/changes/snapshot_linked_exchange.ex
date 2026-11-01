@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.Pipelines.Changes.SnapshotLinkedExchange do
   @moduledoc """
   Keeps `linked_exchange_snapshot` in step with `source_exchange_id`: a copy
-  of the exchange (`Testing.ExchangeSnapshot.build_for_pipeline/1`) and the
+  of the exchange (`Pipelines.ExchangeSnapshot.build_for_pipeline/1`) and the
   time it was taken (`linked_exchange_snapshot_at`) whenever the link is
   set or changed, both cleared when the link is cleared. A write that
   leaves the link alone leaves the copy alone.
@@ -27,9 +27,9 @@ defmodule AlterneraProxy.Pipelines.Changes.SnapshotLinkedExchange do
 
   alias AlterneraProxy.Pipelines.ApiActions
   alias AlterneraProxy.Pipelines.ExchangeExecutions
+  alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.SystemActor
-  alias AlterneraProxy.Testing.ExchangeSnapshot
 
   @impl true
   def change(%Ash.Changeset{valid?: false} = changeset, _opts, _context), do: changeset

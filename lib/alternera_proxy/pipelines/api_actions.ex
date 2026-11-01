@@ -19,6 +19,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   alias AlterneraProxy.DataRedactor
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.ExchangeExecutions
+  alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.MatchTest
   alias AlterneraProxy.Pipelines.Pipeline
@@ -35,7 +36,6 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Proxy.TrafficQuery
   alias AlterneraProxy.Settings.Defaults
-  alias AlterneraProxy.Testing.ExchangeSnapshot
   alias Ash.Error.Action.InvalidArgument
   alias Ash.Error.Forbidden
   alias Ash.Error.Query.NotFound

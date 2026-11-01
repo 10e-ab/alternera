@@ -7,7 +7,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
   `load_exchange/3` reads the exchange raw, once per editor session;
   Once the linked exchange is no longer stored, the editor runs the preview
   against the pipeline's copy of it (`linked_exchange_snapshot`, made an
-  exchange-shaped map by `Testing.ExchangeSnapshot.as_exchange/2`) and
+  exchange-shaped map by `Pipelines.ExchangeSnapshot.as_exchange/2`) and
   hands its time to `selector/1` and `panel/1` as `copy_at`: the selector
   then reads "Connected exchange · copy from <time>" and the panel says so in
   place of its View Exchange link, which would lead nowhere.
@@ -77,10 +77,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.BodySample
+  alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Pipelines.Preview
   alias AlterneraProxy.Plugins.Configuration.Overrides
   alias AlterneraProxy.Settings.Defaults
-  alias AlterneraProxy.Testing.ExchangeSnapshot
   alias AlterneraProxyWeb.Components.AlterneraDetailsView
   alias AlterneraProxyWeb.Components.BeforeAfterComponents
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents

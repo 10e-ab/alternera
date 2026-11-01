@@ -45,12 +45,12 @@ defmodule AlterneraProxy.Pipelines.SavedStepOutputs do
 
   alias AlterneraProxy.DataRedactor
   alias AlterneraProxy.EndpointConfig
+  alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Pipelines.PreviewUpstream
   alias AlterneraProxy.Pipelines.StepVars
   alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Testing.ExchangeSnapshot
 
   @type entry :: %{String.t() => term()}
 

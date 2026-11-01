@@ -22,11 +22,11 @@ defmodule AlterneraProxy.Pipelines.ExchangeExecutions do
   require Logger
 
   alias AlterneraProxy.Pipelines.DeletedNames
+  alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Proxy.TrafficQuery
-  alias AlterneraProxy.Testing.ExchangeSnapshot
 
   @typedoc """
   The exchange as read: the record, `:gone` when it is not stored (or not

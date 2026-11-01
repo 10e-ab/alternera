@@ -12,6 +12,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.Cache
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Hooks
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
@@ -20,7 +21,6 @@ defmodule AlterneraProxy.Pipelines.Engine do
   alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Proxy.RecordingRetry
   alias AlterneraProxy.Proxy.RecordingTasks
-  alias AlterneraProxy.Testing.VariableSubstitutor
   alias AlterneraProxy.TrafficRepo
   alias Ecto.Adapters.SQL.Sandbox
 
@@ -709,7 +709,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
   # it twice is harmless.
   @impl true
   def handle_info({:variables_changed, tenant_id}, state) do
-    VariableSubstitutor.invalidate_cache(tenant_id)
+    Hooks.invalidate_variable_cache(tenant_id)
     {:noreply, state}
   end
 

@@ -159,7 +159,9 @@ the same through `SSL.Notifiers.Effects` (`:ssl_notifier_effects`), and
 `Accounts` reaches the parts above the Kernel through `Accounts.Hooks`
 (`:accounts_hooks`, implemented by `Application.AccountsHooks`), and
 `SettingsCache` through `SettingsCache.Hooks` (`:settings_cache_hooks`,
-implemented by `Application.SettingsCacheHooks`). The
+implemented by `Application.SettingsCacheHooks`). `Pipelines` reaches
+`Testing` the same way, through `Pipelines.Hooks` (`:pipelines_hooks`,
+implemented by `Application.PipelinesHooks`). The
 router names `LiveUserAuth` in `sign_in_route`'s `on_mount` through
 `AlterneraProxyWeb.runtime_aliases/1`, so it is a runtime dependency there
 as it is in Phoenix's own `live_session`. The Pipelines domain's code
@@ -184,7 +186,7 @@ that parent could then call its siblings.
 | Layer | Boundaries | May use
 
 | Kernel
-| `AlterneraProxy` (`lib/alternera_proxy.ex`): every core module no other boundary claims, which includes `Accounts`, the repos, `Settings`, `Matching`, `BodyStorage`, `DataRedactor`, `Monitoring` except `HealthCheck`, `Compression`, `Partition` and `RateLimiting`
+| `AlterneraProxy` (`lib/alternera_proxy.ex`): every core module no other boundary claims, which includes `Accounts`, the repos, `Settings`, `Matching`, `BodyStorage`, `DataRedactor`, `Monitoring` except `HealthCheck`, `Compression`, `Partition`, `RateLimiting`, `SsrfProtection` and `SsrfAllowlist`
 | nothing
 
 | Proxy
@@ -196,8 +198,8 @@ that parent could then call its siblings.
 | Kernel, `Proxy`, `Telemetry`, and in that order each other
 
 | Pipelines and tests
-| `Pipelines`, `Testing`, `Plugins`, `Editing`, `Review`
-| Kernel, `Proxy`, and in that order each other; `Testing` also `Telemetry` and `Conformance`
+| `Testing.Assertions`, `Pipelines`, `Testing`, `Plugins`, `Editing`, `Review`
+| Kernel, `Proxy`, and in that order each other; `Testing.Assertions` the Kernel alone; `Testing` also `Telemetry` and `Conformance`
 
 | Above them
 | `Search`, `ExportImport`, `CompiledVersionPruner`, `Monitoring.HealthCheck`, `Assistant`, `Workers`, `Mcp`, `Seeds`, `Release`
@@ -252,10 +254,18 @@ so does `SsrfAllowlist.Loader`, which fills the saved list's snapshot: `Proxy`,
 Kernel, and `SystemSettings` and `InstallationSettings` validate and save the
 list.
 
+`Testing` depends on `Pipelines`, so nothing in `Pipelines` names `Testing`
+except `Testing.Assertions`, a boundary of its own below both, because
+`Pipelines.TestRun.Compare` evaluates a pipeline test's expectations with it and
+it needs only the Kernel. `Pipelines.ExchangeSnapshot` is in `Pipelines` because
+pipeline previews and linked exchanges read it, and `Testing` calls down to it.
+Tenant variables are `Testing` resources, so a step's values come through
+`Pipelines.Hooks`.
+
 The boundary graph may not have a cycle, and the code has some: `Proxy` and
 `SSL`, `Proxy` and `ReverseProxy`, and `Pipelines`, `Plugins` and `Testing`.
 The reference against the direction of the layers is listed in the caller's
-`dirty_xrefs`, 29 modules in all, none of them on the Kernel. The compiler
+`dirty_xrefs`, 23 modules in all, none of them on the Kernel. The compiler
 reports an entry nothing references any more, so the list only shrinks.
 
 The tenant lifecycle is not one of those cycles, although nearly every part

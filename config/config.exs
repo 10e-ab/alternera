@@ -739,6 +739,9 @@ config :alternera_proxy, :ssl_notifier_effects, AlterneraProxy.SSL.NotifierEffec
 config :alternera_proxy, :accounts_hooks, AlterneraProxy.Application.AccountsHooks
 config :alternera_proxy, :settings_cache_hooks, AlterneraProxy.Application.SettingsCacheHooks
 
+# What `Pipelines` asks of `Testing`, which sits above it (`AlterneraProxy.Pipelines.Hooks`).
+config :alternera_proxy, :pipelines_hooks, AlterneraProxy.Application.PipelinesHooks
+
 # What intercepts the proxy's traffic (`AlterneraProxy.Proxy.Interceptors`): the proxy
 # owns the hooks and names neither implementation.
 config :alternera_proxy, :proxy_interceptors,

@@ -15,11 +15,11 @@ defmodule AlterneraProxy.Pipelines.LinkedExchangeSnapshotTest do
   require Ash.Query
 
   alias AlterneraProxy.PipelineFactory
+  alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Preview
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Repo
-  alias AlterneraProxy.Testing.ExchangeSnapshot
 
   @migration AlterneraProxy.Repo.Migrations.AddPipelineLinkedExchangeSnapshot
   @migration_file "priv/repo/migrations/20261006093219_add_pipeline_linked_exchange_snapshot.exs"

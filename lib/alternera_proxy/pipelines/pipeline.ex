@@ -855,7 +855,7 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
     # is set or changed (`Changes.SnapshotLinkedExchange`) and cleared with
     # it, so the editor's preview, its completions and the "Connected
     # exchange" line still work once retention has removed the exchange, or
-    # its executions. Built by `Testing.ExchangeSnapshot.build_for_pipeline/1`
+    # its executions. Built by `Pipelines.ExchangeSnapshot.build_for_pipeline/1`
     # from the exchange as recorded (already redacted), with its executions
     # and the outputs of its calls; masked where it is shown, as the
     # exchange is. Private (not in the JSON:API or the MCP tools: it holds

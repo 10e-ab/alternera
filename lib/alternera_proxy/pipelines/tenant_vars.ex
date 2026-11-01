@@ -41,11 +41,11 @@ defmodule AlterneraProxy.Pipelines.TenantVars do
 
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Hooks
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.UnresolvedVariableError
   alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Plugins
-  alias AlterneraProxy.Testing.VariableSubstitutor
 
   @ref ~r/\{\{(secret\.)?([A-Z0-9_]+)\}\}/
 
@@ -82,8 +82,7 @@ defmodule AlterneraProxy.Pipelines.TenantVars do
   def scope(nil, _environment), do: nil
 
   def scope(tenant_id, environment) do
-    {values, secret_keys} =
-      VariableSubstitutor.load_variables_with_secrets(tenant_id, environment)
+    {values, secret_keys} = Hooks.load_variables_with_secrets(tenant_id, environment)
 
     %{
       tenant_id: tenant_id,

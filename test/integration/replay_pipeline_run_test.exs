@@ -14,9 +14,9 @@ defmodule AlterneraProxyWeb.Integration.ReplayPipelineRunTest do
   import AlterneraProxy.TestHelpers
   import Phoenix.LiveViewTest
 
+  alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Repo
-  alias AlterneraProxy.Testing.ExchangeSnapshot
   alias AlterneraProxyWeb.Components.ReplayModal
 
   @moduletag :integration
