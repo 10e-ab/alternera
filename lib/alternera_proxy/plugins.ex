@@ -98,12 +98,16 @@ defmodule AlterneraProxy.Plugins do
   def package_apps do
     (@shipped ++ @experimental ++ @configured)
     |> Enum.map(fn module ->
+      # `get_application/1` answers `:undefined` for a module not yet
+      # loaded, which would drop the package from the bundle in silence.
+      Code.ensure_loaded!(module)
+
       case :application.get_application(module) do
         {:ok, app} -> app
-        :undefined -> nil
+        :undefined -> raise ArgumentError, "#{inspect(module)} belongs to no application"
       end
     end)
-    |> Enum.reject(&(&1 in [nil, :alternera_proxy]))
+    |> Enum.reject(&(&1 == :alternera_proxy))
     |> Enum.uniq()
   end
 
