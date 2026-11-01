@@ -30,6 +30,9 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
       Enum.each(1..200_000, fn _turn -> :ok end)
       {:ok, body, %{}}
     end
+
+    def editor, do: __MODULE__
+    def describe(_settings), do: "burner"
   end
 
   defmodule Probe do

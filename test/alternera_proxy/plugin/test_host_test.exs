@@ -5,8 +5,16 @@ defmodule AlterneraProxy.Plugin.TestHostTest do
   alias AlterneraProxy.Plugin
   alias AlterneraProxy.Plugin.Test.Host
   alias AlterneraProxy.Plugin.UnresolvedVariableError
-  alias AlterneraProxy.Plugin.Variables
   alias AlterneraProxy.Settings.Defaults
+
+  defmodule Resolves do
+    alias AlterneraProxy.Plugin.Variables
+
+    def request(_message, _opts, context) do
+      Variables.resolve("{{NOPE}}", %{tenant_vars: context.vars})
+      {:cont, %{}}
+    end
+  end
 
   test "the SDK defaults to the stand-in, and the proxy names its own host" do
     app = Path.join(:code.lib_dir(:alternera_plugin_sdk), "ebin/alternera_plugin_sdk.app")
@@ -56,13 +64,6 @@ defmodule AlterneraProxy.Plugin.TestHostTest do
   end
 
   test "an unresolved reference is the step's failure under Plugin.Test.run" do
-    defmodule Resolves do
-      def request(_message, _opts, context) do
-        Variables.resolve("{{NOPE}}", %{tenant_vars: context.vars})
-        {:cont, %{}}
-      end
-    end
-
     context = Plugin.Test.context(%{vars: nil})
 
     assert {:error, "unresolved_variable", _message} =
