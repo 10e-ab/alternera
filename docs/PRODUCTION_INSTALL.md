@@ -1,0 +1,87 @@
+# Installing with docker-compose.prod.yml
+
+`docker-compose.prod.yml` runs the release image with PostgreSQL and Caddy. The
+app uses the host's network. Postgres publishes on `127.0.0.1:5433`.
+
+## `.env.prod`
+
+Create `.env.prod` next to the compose file. It is git-ignored and holds the
+secrets, so back it up: without `CLOAK_KEY` the encrypted columns cannot be read.
+
+```bash
+POSTGRES_USER=postgres
+POSTGRES_PASSWORD=<a password>
+POSTGRES_DB=alternera_proxy
+DATABASE_URL=ecto://postgres:<the same password>@127.0.0.1:5433/alternera_proxy
+SECRET_KEY_BASE=<openssl rand -base64 48>
+LIVE_VIEW_SIGNING_SALT=<openssl rand -base64 8>
+TOKEN_SIGNING_SECRET=<openssl rand -base64 48>
+CLOAK_KEY=<openssl rand -base64 32>
+PHX_HOST=<the name clients use for the web UI>
+```
+
+The release refuses to start without `DATABASE_URL`, `SECRET_KEY_BASE`,
+`LIVE_VIEW_SIGNING_SALT`, `TOKEN_SIGNING_SECRET` or `CLOAK_KEY`, and that
+includes `bin/migrate` and `bin/seed`. The password goes into a URL, so use
+characters that need no escaping. The compose file sets `PHX_SERVER=true` for
+the app service, so `.env.prod` does not need it. Any other way of running the
+release, such as `bin/alternera_proxy start`, does: without it the node boots
+and the web port never opens. `bin/server` sets it for you.
+
+The app runs on the host's network, so `deploy/app.env` sets
+`WEB_BIND_ADDRESS=127.0.0.1` and the web UI is reachable only through Caddy on
+443. A value in `.env.prod` overrides it; it must be a literal IP address, and a
+blank value stops the boot.
+
+## First install
+
+```bash
+docker compose -f docker-compose.prod.yml build
+```
+
+```bash
+docker compose -f docker-compose.prod.yml up -d postgres
+```
+
+```bash
+docker compose -f docker-compose.prod.yml run --rm app /app/bin/migrate
+```
+
+```bash
+docker compose -f docker-compose.prod.yml run --rm app /app/bin/seed
+```
+
+```bash
+docker compose -f docker-compose.prod.yml up -d
+```
+
+`bin/seed` creates the default tenant with its partitions and its CA, the
+initial admin user and a proxy user for localhost. Running it again changes
+nothing that exists, and repairs a default tenant that has no CA.
+
+Then open the web UI straight away: the first visitor sets the admin password
+and so owns the installation.
+
+## Every deploy
+
+The app does not migrate on boot. Run `bin/migrate` on every deploy, before the
+new image starts:
+
+```bash
+docker compose -f docker-compose.prod.yml build
+```
+
+```bash
+docker compose -f docker-compose.prod.yml run --rm app /app/bin/migrate
+```
+
+```bash
+docker compose -f docker-compose.prod.yml up -d
+```
+
+`bin/seed` is for the first install only.
+
+## Checking the install path
+
+`scripts/test_release_first_install.sh` walks these steps on a built image
+against an empty database, in a throwaway compose project of its own.
