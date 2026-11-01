@@ -44,8 +44,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
       Send request, `FlowExecutions.replay/3`),
       `flow_execution_panel` (`tab`), `flow_execution_range` (`time_range`),
       `flow_execution_step` (`dir`), `flow_execution_dates` (`date_from`,
-      `date_to`) and `flow_execution_page` (`page`): the Executions mode
-      (`FlowExecutions`).
+      `date_to`), `flow_execution_page` (`page`) and
+      `flow_execution_refresh`: the Executions mode (`FlowExecutions`).
     * `flow_history_page` and `flow_tests_page` (`page`): the page of
       History's versions (`FlowHistory`) and of the tests (`FlowTests`).
     * `flow_link_exchange` (`exchange_id`, pasted), `flow_link_last_match`,
@@ -71,6 +71,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowInputs
+  alias AlterneraProxyWeb.PipelinesLive.FlowParallel
   alias AlterneraProxyWeb.PipelinesLive.FlowRuns
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
@@ -84,7 +85,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
              flow_test_edit_discard run_preview flow_toggle_result flow_toggle_enabled flow_set_node
              flow_history_pick flow_history_compare flow_history_text flow_history_clear
              flow_history_restore flow_history_panel flow_execution_pick flow_execution_connect flow_execution_replay flow_execution_panel
-             flow_execution_range flow_execution_step flow_execution_dates flow_execution_page
+             flow_execution_range flow_execution_step flow_execution_dates flow_execution_page flow_execution_refresh
              flow_history_page flow_tests_page
              add_parameter remove_parameter
              declare_parameters parameter_change add_context remove_context context_change
@@ -137,9 +138,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
     do: FlowState.marks_seen(state, Enum.filter(keys, &is_binary/1))
 
   # The layout switch: Parallel (the editor's cards), Text (its text), or
-  # back to the canvas from Horizontal or Vertical (`FlowParallel`).
-  def handle("flow_layout", %{"layout" => layout}, state, user) when is_binary(layout),
-    do: state |> FlowTestEditing.set_layout(layout, user) |> FlowEditing.settle(user)
+  # back to the canvas from Horizontal or Vertical (`FlowParallel`). The
+  # step goes after `settle/2`, which joins the draft it may only be in.
+  def handle("flow_layout", %{"layout" => layout}, state, user) when is_binary(layout) do
+    state
+    |> FlowTestEditing.set_layout(layout, user)
+    |> FlowEditing.settle(user)
+    |> FlowParallel.select_step(user)
+  end
 
   def handle(
         "flow_set_meta",
@@ -280,6 +286,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
 
   def handle("flow_execution_page", %{"page" => page}, state, user) when is_binary(page),
     do: FlowExecutions.change_page(state, page, user)
+
+  def handle("flow_execution_refresh", _params, state, user),
+    do: FlowExecutions.refresh(state, user)
 
   def handle("flow_history_page", %{"page" => page}, state, _user) when is_binary(page),
     do: FlowHistory.change_page(state, FlowExecutions.parse_page(page))

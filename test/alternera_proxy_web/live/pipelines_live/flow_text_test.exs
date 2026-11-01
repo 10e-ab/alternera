@@ -518,8 +518,5 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextTest do
 
     {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?revision=1")
     refute has_element?(view, "#pipeline-flow-layout-text")
-
-    {:ok, view, _html} = live(conn, ~p"/pipelines/new/flow")
-    refute has_element?(view, "#pipeline-flow-layout-text")
   end
 end

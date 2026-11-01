@@ -14,11 +14,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
       `range_select` control and its `time_range`, `time_at`, `date_from`
       and `date_to`, Today by default, and the pipelines Executions tab's
       `pipelines_exec_page`, 20 rows a page. `change_range/3`, `step_range/3`,
-      `change_dates/3` and `change_page/3` read the list again and keep a
-      pick still offered; a changed window goes back to page 1. The flow
-      page keeps them in its address (`url_params/1`, `put_params/3`); a
-      Workbench tab opens on the page's under it and writes its own back
-      there (`shared_params/1`, `FlowCanvas`).
+      `change_dates/3`, `change_page/3` and `refresh/2` read the list again
+      and keep a pick still offered; a changed window goes back to page 1,
+      and a rolling range ends at the moment of the read. The flow page keeps
+      them in its address (`url_params/1`, `put_params/3`); a Workbench tab
+      opens on the page's under it and writes its own back there
+      (`shared_params/1`, `FlowCanvas`).
     * `pick/3` makes a row's exchange the flow's opened exchange
       (`FlowState.open_exchange/2`), so it stays the Preview exchange in
       Configuration. It shows the Execution tab of the details column.
@@ -302,6 +303,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutions do
   def change_page(%{executions_window: window} = state, page, user) do
     reload(%{state | executions_window: %{window | page: parse_page(page)}}, user)
   end
+
+  @doc "The sidebar's Refresh: the same window and page read again, as of now."
+  @spec refresh(map(), term()) :: map()
+  def refresh(state, user), do: reload(state, user)
 
   # The list read again for the window: a pick still offered stays.
   defp reload(%{executions: %{} = executions} = state, user) do

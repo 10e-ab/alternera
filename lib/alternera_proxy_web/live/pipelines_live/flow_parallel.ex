@@ -20,8 +20,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   (`reveal`). A page closed needs nothing: the session monitors the
   process that joined and drops its client when it goes.
 
-  Parallel is for a saved pipeline as it is now: not a new one (it is
-  created on the canvas) nor an earlier revision (read only, drawn).
+  Parallel is for a pipeline as it is now, not an earlier revision (read
+  only, drawn). A new pipeline has it too: the canvas and the editor work on
+  one draft, the session of its document id (`FlowState.new_pipeline/3`). The
+  editor is given the blank pipeline with no id and that document id
+  (`new_document_id`), as on the Pipelines page, so it joins the draft and
+  takes what it holds; its Create ends in `{:created_open, pipeline}`, which
+  sets `created` and asks the host for `:created`: the host moves to the
+  created pipeline's flow in the same layout (`carry_over/3`). The draft
+  discarded leaves the host nothing to show: `{:gone, level, text}`.
 
   The Text layout (`layout: :text`) is the same editor in its text mode
   (`Editor.TextMode`): the pipeline as YAML in place of the cards, the
@@ -39,6 +46,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowState
 
+  @created_message "Pipeline created."
   @reading_note "Read-only on this tab: change the pipeline on Configuration."
 
   @type t :: %{
@@ -65,9 +73,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   def text?(%{layout: :text}), do: true
   def text?(_state), do: false
 
-  @doc "Whether Parallel can be picked: a saved pipeline, as it is now."
+  @doc "Whether Parallel can be picked: a pipeline as it is now, new or saved."
   @spec available?(map()) :: boolean()
-  def available?(state), do: not FlowState.new?(state) and not FlowState.historical?(state)
+  def available?(state), do: not FlowState.historical?(state)
 
   @doc """
   The layout a flow opens in: the one its address names
@@ -86,8 +94,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   or Vertical the canvas hook keeps). Into Parallel or Text the flow's own
   edit mode ends (the editor edits the draft) and the step selected is
   brought into view; between the two the editor stays in its session;
-  back on the canvas the editor's session is left, the draft drawn again,
-  and the step last gone into in the editor (`step`) selected.
+  back on the canvas the editor's session is left and the draft drawn
+  again. The step last gone into in the editor (`step`) waits for
+  `select_step/2`: a draft joined only by the editor is out of reach until
+  the flow joins it itself (`FlowEditing.settle/2`).
   """
   @spec set_layout(map(), String.t(), term()) :: map()
   def set_layout(state, name, _user) when is_map_key(@layouts, name) do
@@ -111,7 +121,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
 
       true ->
         Logger.warning(
-          "Pipeline flow: #{name} refused on #{inspect(state.pipeline.id)}: new or an earlier revision"
+          "Pipeline flow: #{name} refused on #{inspect(state.pipeline.id)}: an earlier revision"
         )
 
         state
@@ -123,7 +133,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
     |> leave()
     |> Map.put(:layout, :canvas)
     |> FlowState.follow_draft(user)
-    |> select_step(user)
   end
 
   def set_layout(state, _canvas, _user), do: state
@@ -147,9 +156,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
 
   defp reveal(_state), do: nil
 
-  # The step gone into in the editor, selected on the canvas; one the
-  # draft no longer has selects nothing new.
-  defp select_step(%{parallel: %{step: id}} = state, user) when is_binary(id) do
+  @doc """
+  Back on the canvas, the step gone into in the editor is selected; one the
+  drawn flow does not have selects nothing new. Runs after the flow has
+  joined the draft, so a step only the draft holds is found.
+  """
+  @spec select_step(map(), term()) :: map()
+  def select_step(%{layout: :canvas, parallel: %{step: id}} = state, user) when is_binary(id) do
     state = put_in(state.parallel.step, nil)
 
     case FlowGraph.find_by_id(state.flow, id) do
@@ -158,7 +171,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
     end
   end
 
-  defp select_step(state, _user), do: state
+  def select_step(state, _user), do: state
 
   @doc """
   Lets go of the editor's editing session: the layout went back to the
@@ -172,8 +185,33 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
     %{state | parallel: %{parallel | session: nil, host: PipelineEditorHost.stay(parallel.host)}}
   end
 
-  @doc "The editor component's id: one per pipeline."
+  @doc """
+  What a flow that just created its pipeline hands to the created pipeline's
+  (`created`, read by the Workbench tab): its layout and the save's warnings
+  for the footer.
+  """
+  @spec carry_over(map(), map(), term()) :: map()
+  def carry_over(created, %{layout: layout} = state, user) when layout in [:parallel, :text] do
+    created = set_layout(created, Atom.to_string(layout), user)
+    put_in(created.parallel.host.save_warnings, state.parallel.host.save_warnings)
+  end
+
+  def carry_over(created, _canvas, _user), do: created
+
+  @doc """
+  What the host says once the pipeline is created, the save's warnings with
+  it.
+  """
+  @spec created_message(map()) :: String.t()
+  def created_message(%{parallel: %{host: %{save_warnings: %{warnings: warnings}}}}) do
+    @created_message <> " " <> PipelineEditorHost.save_warnings_notice(warnings)
+  end
+
+  def created_message(_state), do: @created_message
+
+  @doc "The editor component's id: one per pipeline. It ends up in a DOM id."
   @spec editor_id(map()) :: String.t()
+  def editor_id(%{pipeline: %{id: "new:" <> uuid}}), do: "flow-parallel-new-" <> uuid
   def editor_id(state), do: "flow-parallel-#{state.pipeline.id}"
 
   @doc """
@@ -186,13 +224,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   def editor_assigns(state, user, host_tag, dom_prefix) do
     %{
       id: editor_id(state),
-      pipeline: state.pipeline,
+      pipeline: editor_pipeline(state),
       tenant_id: state.tenant_id,
       current_user: user,
       # Executions and History look at the pipeline: the editor is there to read.
       read_only: not can_save?(state),
       read_only_note: if(can_edit?(state) and not can_save?(state), do: @reading_note),
-      new_document_id: nil,
+      new_document_id: if(FlowState.new?(state), do: to_string(state.pipeline.id)),
       preview_choice: editor_choice(state.preview_choice),
       opened_is_selection: state.preview_choice == :selected,
       opened_from_exchange_id: state.opened_exchange_id,
@@ -205,6 +243,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
       force_collapsed: force_collapsed(state.details_tab),
       diff_marks: diff_marks(state)
     }
+  end
+
+  # A new pipeline is the blank one, with no id, as the editor takes it on the
+  # Pipelines page: `new_document_id` is its draft, which holds what was typed.
+  defp editor_pipeline(state) do
+    if FlowState.new?(state),
+      do: PipelineEditorHost.blank_pipeline(state.tenant_id),
+      else: state.pipeline
   end
 
   # The editor knows the exchange it was opened on, not a list's pick.
@@ -264,8 +310,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   One of the editor's messages (`PipelineEditorHost.message/2`), as the
   flow's next state and what the host does: `{:forward, message}` (a
   `send_update` of the editor with `editing_message:`), `{:notify, level,
-  text}` (a toast) and `:refresh` (the pipeline was saved: read it again).
-  `:unhandled` for anything else, or while the editor is not drawn.
+  text}` (a toast), `:refresh` (the pipeline was saved: read it again),
+  `:created` (a new pipeline was created: `created` is its id, move to its
+  flow) and `{:gone, level, text}` (a new pipeline's draft ended and there is
+  nothing to show: say so and leave). `:unhandled` for anything else, or
+  while the editor is not drawn.
   """
   @spec message(map(), term(), term()) :: {map(), [term()]} | :unhandled
   def message(%{layout: layout} = state, message, _user)
@@ -311,11 +360,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   defp effect(state, {:forward, _key, message}), do: {state, [{:forward, message}]}
 
   defp effect(state, {:kept_open, _pipeline}),
-    do: {state, [:refresh, {:notify, :info, PipelineEditorHost.saved_message(:updated)}]}
+    do:
+      {state,
+       [:refresh, {:notify, :info, PipelineEditorHost.saved_message(:updated)}]}
+
+  # The editor's Create: the host moves to the created pipeline's flow.
+  defp effect(state, {:created_open, pipeline}),
+    do: {%{state | created: to_string(pipeline.id)}, [:created]}
+
+  # A create whose pipeline could not be read back (logged): no flow to go to.
+  defp effect(%{pipeline: %{id: "new:" <> _uuid}} = state, {:saved, action, _warnings}),
+    do: {state, [{:gone, :info, PipelineEditorHost.saved_message(action)}]}
 
   # Save and close has nothing to close here: the flow stays, saved.
   defp effect(state, {:saved, action, _warnings}),
-    do: {state, [:refresh, {:notify, :info, PipelineEditorHost.saved_message(action)}]}
+    do:
+      {state,
+       [:refresh, {:notify, :info, PipelineEditorHost.saved_message(action)}]}
+
+  # A new pipeline is only its draft: discarded, no flow is left to draw.
+  defp effect(%{pipeline: %{id: "new:" <> _uuid}} = state, {:discarded, message}),
+    do: {state, [{:gone, :info, message}]}
 
   defp effect(state, {:discarded, message}), do: {state, [:refresh, {:notify, :info, message}]}
   defp effect(state, {:notify, level, message}), do: {state, [{:notify, level, message}]}
@@ -332,9 +397,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   defp effect(state, {:version_restored, false}),
     do: {state, [{:notify, :error, "Failed to restore version"}]}
 
-  # Anything else `PipelineEditorHost` answers (a new pipeline's
-  # `created_open`, which Parallel never draws, or one added since) is
-  # not handled here: a warning, so a new one is noticed.
+  # Anything else `PipelineEditorHost` answers (one added since) is not
+  # handled here: a warning, so a new one is noticed.
   defp effect(state, other) do
     Logger.warning(
       "Pipeline flow: the Parallel editor's #{inspect(other, limit: 10)} is not handled"

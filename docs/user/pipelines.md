@@ -38,7 +38,8 @@ assertions see the response the client receives.
 
 ## Walkthrough: add a header for one host
 
-1. Open [**New Pipeline**](app:/pipelines/new). Give it a **Name** and
+1. Open [**New Pipeline**](app:/pipelines/new/flow) and pick **Parallel**
+   in the layout switch, for the cards. Give it a **Name** and
    the **Host Pattern** `api.example.com`.
 2. A new pipeline's **Implementation** starts as **Upstream**, since
    `api.example.com` goes through the forward proxy. In **Before**, pick
@@ -3084,7 +3085,8 @@ twenty more. Compiled versions are versioned separately — see
 
 The [**Pipelines**](app:/pipelines?pipelines_tab=pipelines) tab of the
 [Pipelines page](app:/pipelines) lists the tenant's pipelines.
-[**New Pipeline**](app:/pipelines/new) opens the editor as a
+[**New Pipeline**](app:/pipelines/new/flow) opens a new pipeline in
+[the flow view](#the-flow-view) as a
 [Workbench](getting-started.md#the-workbench) tab, **Export**
 downloads `pipelines-export.zip` with one YAML file per pipeline and
 **Import** leads to the [import page](import-export.md#importing). The
@@ -3092,7 +3094,9 @@ filter panel, which collapses to a bar showing how many filters are
 active, narrows the list by **Name/Description** (a substring of either),
 **Pattern** (a substring of the host pattern), **Status** and
 **Continue**. **Clear** resets those four; label chips have their own
-**Clear all**.
+**Clear all**. **Refresh** reads the list again, with its page, sort and
+filters kept; the list also
+[updates on its own](#when-someone-else-changes-a-pipeline).
 
 **Run all tests** runs every pipeline's tests and stores the run; each
 pipeline then shows how its tests fared. See
@@ -3228,8 +3232,9 @@ tool `match_test_pipelines` and the API route `POST
 
 ## The pipeline editor
 
-[**New Pipeline**](app:/pipelines/new) opens the editor at
-`/pipelines/new`, and `/pipelines/<id>/edit` a pipeline's; the editor is
+The editor opens at `/pipelines/<id>/edit` for a pipeline, and at
+`/pipelines/new` for a new one, which is where **Create Pipeline** on a
+recorded exchange leads; it is
 also the flow's **Parallel** layout (see [the flow
 view](#the-flow-view)), where a pipeline's **Pipeline** links lead. On the left: **Linked
 Exchange** (see [below](#connecting-an-exchange)), **Name**
@@ -4213,15 +4218,18 @@ button closes the details.
 
 ### Editing in the flow
 
-**New as flow**, beside **New Pipeline** on the
-[**Pipelines**](app:/pipelines) list, starts a new pipeline in the flow
+[**New Pipeline**](app:/pipelines/new/flow) on the
+[**Pipelines**](app:/pipelines) list starts a new pipeline in the flow
 (as a Workbench tab, or the page `/pipelines/new/flow`): a blank one
-with the forward proxy's Upstream, in edit mode, its own draft. Give it
-a name in the Pipeline card's settings and a host in **Match**, add its
-steps, and **Create** saves it; until then a row under the toolbar names
-what is missing. Once created the flow is the new pipeline's. A new
-pipeline has no preview, **Tests**, wrappers or last match until it
-is created.
+with the forward proxy's Upstream, its own draft, in the layout you last
+picked or your default. All four layouts work on it and share the
+draft, so you can switch at any time and keep what you typed. Give it
+a name and a host and add its steps; on the canvas those are the
+Pipeline card's settings and **Match**, and a row under the toolbar names
+what is missing. **Create** saves it, in any layout, and the flow is
+then the new pipeline's, in the same layout. A new
+pipeline has no **Tests**, **Executions**, **History**, wrappers or last
+match until it is created.
 
 Above the flow a card shows the pipeline's own settings: its name,
 whether it is enabled, its priority and deadline, the exchange it
@@ -4518,7 +4526,9 @@ page, each with its time, method and path, status, duration and the
 revision it ran at. The time range is the same control as the monitor's,
 **Today** by default, with **‹ ›** and **Custom**; the range and the page
 are the app's shared time range, kept in the address, so a reload or a
-shared link shows the same window. One execution is always picked: the
+shared link shows the same window. **Refresh**, at the top right of the
+list, reads it again in the same window and on the same page, so an
+execution recorded since shows up. One execution is always picked: the
 exchange you came from, else the newest. An exchange you came from that
 the range does not hold is pinned on top, as is a connected exchange that
 is older or no longer stored. A
@@ -4868,8 +4878,7 @@ executions show them on the Call step the same way.
   the order you wrote the keys in are not kept: when someone else in the
   draft changes the pipeline, the text is written out again. In
   **History**, comparing two versions shows the line diff in the text's
-  place. Like Parallel, Text is not offered for a new pipeline or an
-  earlier revision.
+  place. Like Parallel, Text is not offered for an earlier revision.
 - The layout you pick is part of the address (`?pipeline_layout=horizontal`,
   `vertical`, `parallel` or `text`), on the flow page and under a
   Workbench tab, and goes along as you move around the app: a reload, a

@@ -16,12 +16,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   its wrappers redraws it (the tenant's `pipelines:<id>` topic).
 
   `/pipelines/new/flow` is a new pipeline's flow (`FlowState.new_pipeline/3`),
-  in edit mode on a draft of its own; Create saves it and the page moves to
-  the created pipeline's flow.
+  in edit mode on a draft of its own, in any layout; Create saves it and the
+  page moves to the created pipeline's flow, in the same layout.
 
   `?pipeline_layout=` is the layout drawn: `horizontal` or `vertical` (the
   canvas, the `FlowCanvas` hook's), `parallel` or `text` (the editor,
-  `FlowParallel`, not offered for a new pipeline or an earlier revision).
+  `FlowParallel`, not offered for an earlier revision).
   With none it is the user's `default_editor_layout` (`FlowParallel.wanted_layout/2`).
   It is one of the app's carried parameters, with `pipeline_tab` below: the page keeps every other
   page's parameters in its `current_uri`, the navbar carries them all, and
@@ -146,7 +146,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
 
   # `?pipeline_layout=`, else the user's default: Parallel or Text draws the
   # editor from the start (`FlowTestEditing.set_layout/3`, which refuses it
-  # for a new pipeline or an earlier revision); Horizontal and Vertical are
+  # for an earlier revision); Horizontal and Vertical are
   # the hook's (`url_orientation/2`).
   defp url_layout(flow, params, user) do
     case FlowParallel.wanted_layout(params, user) do
@@ -283,7 +283,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
 
   # A new pipeline, or the one whose draft `"new:<uuid>"` names (a
   # Workbench tab's Open as page).
-  defp load("new" <> rest = id, nil, _opts, socket)
+  # A `revision=` left in the address the list carried over means nothing here.
+  defp load("new" <> rest = id, _revision, _opts, socket)
        when rest == "" or binary_part(rest, 0, 1) == ":" do
     user = socket.assigns.current_user
     document_id = if id == "new", do: nil, else: id
@@ -456,14 +457,29 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
      |> run_background()}
   end
 
-  # A new pipeline just created: its own flow, at its own address.
+  # A new pipeline just created: its own flow, at its own address, in the
+  # layout it was created in.
   defp follow_created(%{assigns: %{flow: %{created: id}}} = socket) when is_binary(id) do
     socket
-    |> put_flash(:info, "Pipeline created.")
-    |> push_navigate(to: ~p"/pipelines/#{id}/flow")
+    |> put_flash(:info, FlowParallel.created_message(socket.assigns.flow))
+    |> push_navigate(to: created_path(socket, id))
   end
 
   defp follow_created(socket), do: socket
+
+  defp created_path(socket, id) do
+    %URI{query: query} = URI.parse(socket.assigns.current_uri)
+
+    layout =
+      case socket.assigns.flow.layout do
+        :canvas -> URI.decode_query(query || "")["pipeline_layout"]
+        layout -> Atom.to_string(layout)
+      end
+
+    if layout,
+      do: ~p"/pipelines/#{id}/flow?#{[pipeline_layout: layout]}",
+      else: ~p"/pipelines/#{id}/flow"
+  end
 
   # What runs off this process when it is due: the Preview's dry run
   # (`FlowState.take_dry_run/2`: the drawn pipeline changed) and the Tests
@@ -631,6 +647,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
 
       :refresh, socket ->
         update(socket, :flow, &FlowState.refresh(&1, user))
+
+      :created, socket ->
+        follow_created(socket)
+
+      {:gone, level, message}, socket ->
+        socket |> put_flash(level, message) |> push_navigate(to: ~p"/pipelines")
 
       {:preview, choice}, socket ->
         update(socket, :flow, &FlowState.set_preview_source(&1, choice, user))

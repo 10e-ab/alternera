@@ -192,9 +192,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallelTest do
 
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?revision=1")
       refute has_element?(view, "#pipeline-flow-layout-parallel")
-
-      {:ok, view, _html} = live(conn, ~p"/pipelines/new/flow")
-      refute has_element?(view, "#pipeline-flow-layout-parallel")
     end
   end
 

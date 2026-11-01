@@ -355,6 +355,7 @@ defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
   attr :warnings, :list, default: nil
   attr :can_save, :boolean, required: true
   attr :dirty, :boolean, default: true, doc: "false turns Save off: nothing to save"
+  attr :save_label, :string, default: "Save", doc: "Create for a new pipeline in the flow"
   attr :close_event, :string, default: nil
   attr :target, :any, default: nil
 
@@ -386,7 +387,7 @@ defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
       form={@form_id}
       class="alternera-btn alternera-btn-primary flex gap-2"
     >
-      Save
+      {@save_label}
     </button>
     <button
       :if={@close_event}

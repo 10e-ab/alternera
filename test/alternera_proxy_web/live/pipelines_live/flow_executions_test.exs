@@ -134,6 +134,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
 
   defp connect(view), do: view |> element("#pipeline-flow-execution-connect") |> render_click()
 
+  defp refresh(view) do
+    view |> element("#pipeline-flow-executions-refresh") |> render_click()
+    view
+  end
+
   defp stored(tenant, pipeline) do
     Pipeline
     |> Ash.Query.filter(id == ^pipeline.id)
@@ -296,6 +301,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
     assert from == linked.exchange_id
     assert to == other.exchange_id
     assert flow(view).preview_choice == :selected
+  end
+
+  test "Refresh picks the first execution of a list that was empty",
+       %{conn: conn, tenant: tenant, pipeline: pipeline} do
+    view = executions(conn, pipeline)
+    assert has_element?(view, "#pipeline-flow-executions-empty")
+
+    shared = exchange(tenant)
+    record(tenant, pipeline, shared)
+    refresh(view)
+
+    refute has_element?(view, "#pipeline-flow-executions-empty")
+    assert flow(view).executions.picked == shared.id
+    assert flow(view).preview.exchange_id == shared.id
   end
 
   test "with nothing to pick, nothing is picked", %{conn: conn, pipeline: pipeline} do
@@ -579,6 +598,80 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
       assert flow(view).executions.picked == first
     end
 
+    test "Refresh shows what was recorded since, and keeps the window and the pick",
+         %{conn: conn, tenant: tenant, pipeline: pipeline, today: today} do
+      view = executions(conn, pipeline)
+      window = flow(view).executions_window
+      assert flow(view).executions.picked == today.exchange_id
+
+      newer = record(tenant, pipeline, exchange(tenant, "/newer"))
+      refute has_element?(view, "#pipeline-flow-execution-#{newer.id}")
+
+      refresh(view)
+
+      assert has_element?(view, "#pipeline-flow-execution-#{newer.id}")
+      assert flow(view).executions_window == window
+      assert flow(view).executions.picked == today.exchange_id
+      assert flow(view).preview.exchange_id == today.exchange_id
+    end
+
+    test "Refresh moves a last-minutes range on to now",
+         %{conn: conn, tenant: tenant, pipeline: pipeline} do
+      view = executions(conn, pipeline)
+      pick_range(view, "60")
+      assert_patch(view)
+
+      newer = record(tenant, pipeline, exchange(tenant, "/newer"))
+      refresh(view)
+
+      assert has_element?(view, "#pipeline-flow-execution-#{newer.id}")
+      assert flow(view).executions_window.range == 60
+    end
+
+    test "Refresh leaves an earlier window where it is",
+         %{conn: conn, tenant: tenant, pipeline: pipeline, older: older} do
+      view = executions(conn, pipeline)
+      render_click(view, "flow_execution_step", %{"dir" => "-1"})
+      assert_patch(view)
+      anchor = flow(view).executions_window.anchor
+      assert anchor
+
+      newer = record(tenant, pipeline, exchange(tenant, "/newer"))
+      refresh(view)
+
+      assert flow(view).executions_window.anchor == anchor
+      assert has_element?(view, "#pipeline-flow-execution-#{listed_id(tenant, older)}")
+      refute has_element?(view, "#pipeline-flow-execution-#{newer.id}")
+    end
+
+    test "Refresh is off while the custom dates do not read",
+         %{conn: conn, pipeline: pipeline} do
+      {:ok, view, _html} =
+        live(
+          conn,
+          ~p"/pipelines/#{pipeline}/flow?pipeline_tab=executions&time_range=custom&date_from=nope"
+        )
+
+      assert has_element?(view, "#pipeline-flow-executions-refresh[disabled]")
+    end
+
+    test "Refresh works in a Workbench tab, on the tab's own component",
+         %{conn: conn, tenant: tenant, pipeline: pipeline} do
+      set_feature_flag(:workbench_enabled, true)
+      {:ok, view, _html} = live_isolated(conn, WorkbenchLive, session: %{})
+      render_hook(view, "init", %{"url" => "http://localhost/monitor", "stored" => nil})
+      render_hook(view, "open", %{"item" => "pipeline-flow:#{pipeline.id}"})
+      view |> element("[id$='-mode-executions']") |> render_click()
+
+      newer = record(tenant, pipeline, exchange(tenant, "/newer"))
+      refute has_element?(view, "[id$='-execution-#{newer.id}']")
+
+      view |> element("[id$='-executions-refresh']") |> render_click()
+
+      assert has_element?(view, "[id$='-execution-#{newer.id}']")
+      refute_patched(view)
+    end
+
     test "a Workbench tab opens on the page's range and offers its own back",
          %{conn: conn, pipeline: pipeline} do
       set_feature_flag(:workbench_enabled, true)
@@ -671,6 +764,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
       {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?pipelines_exec_page=-2")
       view |> element("#pipeline-flow-mode-executions") |> render_click()
       assert flow(view).executions_window.page == 1
+    end
+
+    test "Refresh keeps the page, and the rows move down it",
+         %{conn: conn, tenant: tenant, pipeline: pipeline, ids: ids, shared: shared} do
+      view = conn |> executions(pipeline) |> pager("Next")
+      assert_patch(view)
+
+      record(tenant, pipeline, shared)
+      refresh(view)
+
+      assert flow(view).executions_window.page == 2
+      assert has_element?(view, "#pipeline-flow-execution-#{Enum.at(ids, 19)}")
+      assert flow(view).executions.picked == shared.id
     end
 
     test "a changed range goes back to page 1", %{conn: conn, pipeline: pipeline} do

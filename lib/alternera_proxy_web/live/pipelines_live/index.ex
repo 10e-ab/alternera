@@ -204,6 +204,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       # a patch that mirrors expansion state carries nothing the list is
       # loaded from.
       |> assign(:skip_list_reload, false)
+      |> assign(:list_refreshing, false)
       |> assign(:show_compile_modal, false)
       |> assign(:compile_options, %{
         version_name: "",
@@ -1051,6 +1052,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     {:noreply, patch_list_params(socket, changes)}
   end
 
+  # Reads the list again where it stands: page, sort and filters stay. The
+  # read happens in `:refresh_list`, so this reply puts the spinner on screen
+  # before the queries run.
+  def handle_event("refresh_list", _params, socket) do
+    send(self(), :refresh_list)
+    {:noreply, assign(socket, :list_refreshing, true)}
+  end
+
   def handle_event("toggle_filters", _params, socket) do
     new_collapsed = !socket.assigns.filters_collapsed
 
@@ -1885,6 +1894,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     if socket.assigns.list_loading and socket.assigns.active_tab in [nil, "pipelines"],
       do: {:noreply, maybe_load_view(socket)},
       else: {:noreply, socket}
+  end
+
+  # The Refresh button's read. A tab switch can get in ahead of it; the other
+  # tabs do not show the list, and showing it again reads it anyway.
+  def handle_info(:refresh_list, socket) do
+    socket =
+      if socket.assigns.active_tab in [nil, "pipelines"],
+        do: maybe_load_view(socket),
+        else: socket
+
+    {:noreply, assign(socket, :list_refreshing, false)}
   end
 
   def handle_info(:check_compilation_progress, socket) do

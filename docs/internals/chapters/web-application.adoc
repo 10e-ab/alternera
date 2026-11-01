@@ -616,7 +616,15 @@ draft of its own (`Sessions.new_key/2`), with the draft's document id,
 saved one and a Workbench tab keyed by it reopens it after a reload.
 While it is new (`new?/1`) nothing is read by that id. Create commits
 the draft, which creates the pipeline (`created`); the page then moves to
-its flow, and the Workbench tab reads it and is re-keyed (`:rekey`).
+its flow, and the Workbench tab reads it and is re-keyed (`:rekey`), both
+in the layout it was created in. Parallel and Text work on the same draft:
+`FlowParallel.editor_assigns/4` gives the editor the blank pipeline, with
+no id, and the document id as `new_document_id`, so it joins that session
+and shows what the session holds. The editor's own Create answers
+`{:created_open, pipeline}`, which `FlowParallel.message/3` turns into
+`created` and a `:created` action; a discarded draft leaves nothing to
+draw, `{:gone, level, text}`, and the page goes to the list and the tab
+closes.
 A choice's branches move with `move_branch` (`Editing.Document`: the
 choice's id, the branch's `_eid`, its place once moved), which the flow
 added to the session's vocabulary: by the arrows on a branch's lane
@@ -890,7 +898,7 @@ link and a link to a flow at the click, the tab not onto a link naming an
 Workbench `FlowCanvas.syncTab` writes the flow root's `data-pipeline-tab`
 to the browser's address in every layout (Configuration deletes it, and
 then `workbench:address`), and `PipelineFlowItem.load/2` opens the tab
-from `ctx.page_url`, unless its key names an exchange or a revision. A flow without Parallel or Text (a new pipeline, an
+from `ctx.page_url`, unless its key names an exchange or a revision. A flow without Parallel or Text (an
 earlier revision) leaves the address alone. The session's echo of this
 client's own change does not rewrite the text
 (`TextMode.after_session_message/3` compares the document before and
@@ -929,7 +937,8 @@ lane labels), `:moved` when the list they sit in did; the text diff is
 tests left out. Restore is `Revisions.restore/5`, the version's fields
 the update accepts saved as a new revision. Its Executions mode
 (`PipelinesLive.FlowExecutions`, the state's `executions`) reads, every
-time it is shown, the pipeline's `PipelineExecution` rows in a time range
+time it is shown and on the sidebar's Refresh (`FlowExecutions.refresh/2`),
+the pipeline's `PipelineExecution` rows in a time range
 (`executions_window`: `range_select`, Today by default; `time_range`,
 `time_at`, `date_from`, `date_to`) a page of 20 at a time
 (`pipelines_exec_page`, offset paging with one row past the page as

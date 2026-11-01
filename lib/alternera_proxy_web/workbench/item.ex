@@ -47,7 +47,7 @@ defmodule AlterneraProxyWeb.Workbench.Item do
     * `deactivate/1`: the tab is no longer drawn (another tab was
       selected, it closed, the Workbench minimised or cleared); the item
       lets go of what its component held (an editing session).
-    * `key/1` and `open_key/2`: a tab whose key is known only once it has
+    * `key/1` and `open_key/2` (or `open_key/3`): a tab whose key is known only once it has
       loaded (a new test, `"test:new?type=mock"`, opens as
       `"test:new:<uuid>"`), and which open tab already answers a request.
     * `reopen/2`: a request that an open tab answers (`open_key/2`) may
@@ -79,6 +79,7 @@ defmodule AlterneraProxyWeb.Workbench.Item do
 
   @optional_callbacks key: 1,
                       open_key: 2,
+                      open_key: 3,
                       reopen: 2,
                       storage_key: 1,
                       handle_info: 3,
@@ -140,6 +141,14 @@ defmodule AlterneraProxyWeb.Workbench.Item do
 
   @doc "The key of an open tab (`tabs`) that already shows what `id` asks for, or nil."
   @callback open_key(id :: String.t(), tabs :: [map()]) :: String.t() | nil
+
+  @doc """
+  `open_key/2` for an item whose answer depends on the tenant asked in
+  (`tenant_id`): a tab of another tenant does not answer it. The Workbench
+  takes this one when an item has it.
+  """
+  @callback open_key(id :: String.t(), tabs :: [map()], tenant_id :: String.t() | nil) ::
+              String.t() | nil
 
   @doc "The open tab `tab`'s state for a request `id` it answers (`open_key/2`)."
   @callback reopen(id :: String.t(), tab :: map()) :: state :: term()

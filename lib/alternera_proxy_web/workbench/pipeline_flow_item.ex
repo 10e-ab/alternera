@@ -32,9 +32,12 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   on Executions, and the Replay tab stays.
 
   `"new"` opens a new pipeline's flow (`FlowState.new_pipeline/3`), keyed
-  `"pipeline-flow:new:<uuid>"` by its draft, which a reload opens again;
-  Create saves it and the tab becomes the created pipeline's
-  (`{:flow_created, state}`, a `:rekey`).
+  `"pipeline-flow:new:<uuid>"` by its draft, which a reload opens again, in
+  the layout the page's address or the user's default names; asked for again
+  it is the tab already open. Create saves it and the tab becomes the created
+  pipeline's, in the same layout: the canvas's through `{:flow_created,
+  state}`, the editor's in Parallel and Text through `FlowParallel.message/3`
+  (`:created`), a `:rekey` either way.
 
   `pipeline_tab=executions` beside an exchange, a link from that exchange,
   opens on Executions with its execution picked; a tab already open goes
@@ -134,13 +137,18 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   end
 
   @impl AlterneraProxyWeb.Workbench.Item
-  def load("new" <> _rest = id, %{current_user: user, tenant_id: tenant_id}) do
+  def load("new" <> _rest = id, %{current_user: user, tenant_id: tenant_id} = ctx) do
     document_id = if id == "new", do: nil, else: id
 
     case FlowState.new_pipeline(tenant_id, user, document_id) do
-      {:ok, %{can_write?: true} = state} -> {:ok, Map.put(state, :fresh?, true)}
-      {:ok, _read_only} -> {:error, "may not create pipelines in tenant #{tenant_id}"}
-      {:error, message} -> {:error, message}
+      {:ok, %{can_write?: true} = state} ->
+        {:ok, state |> Map.put(:fresh?, true) |> page_layout(page_query(ctx), user)}
+
+      {:ok, _read_only} ->
+        {:error, "may not create pipelines in tenant #{tenant_id}"}
+
+      {:error, message} ->
+        {:error, message}
     end
   end
 
@@ -221,8 +229,17 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
         revision: earlier_revision(state)
       )
 
+  # A new pipeline asked for again is the tab already open in that tenant:
+  # its Create writes to the tab's tenant, so another's would not do.
   @impl AlterneraProxyWeb.Workbench.Item
-  def open_key(id, tabs) do
+  def open_key("new", tabs, tenant_id) do
+    Enum.find_value(tabs, fn tab ->
+      if match?("pipeline-flow:new:" <> _uuid, tab.key) and tab.tenant_id == tenant_id,
+        do: tab.key
+    end)
+  end
+
+  def open_key(id, tabs, _tenant_id) do
     {uuid, _exchange, revision} = split_id(id)
     revision = if is_integer(revision), do: revision
     keys = ["pipeline-flow:" <> uuid <> revision_suffix(revision)]
@@ -338,6 +355,13 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
         :refresh, {state, effects} ->
           {FlowState.refresh(state, user), effects}
 
+        # The editor's Create: the tab is the created pipeline's from now on.
+        :created, {state, effects} ->
+          created_effects(state, effects, user)
+
+        {:gone, level, message}, {state, effects} ->
+          {state, effects ++ [:close, {:notify, notify_level(level), message}]}
+
         {:preview, choice}, {state, effects} ->
           {FlowState.set_preview_source(state, choice, user), effects}
 
@@ -346,6 +370,17 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
       end)
 
     {:ok, state, effects}
+  end
+
+  defp created_effects(%{created: id} = state, effects, user) do
+    case read_created(state, id, user) do
+      {:ok, created} ->
+        notify = {:notify, :success, FlowParallel.created_message(state)}
+        {created, effects ++ [{:rekey, key(created)}, notify]}
+
+      {:error, message} ->
+        {%{state | created: nil}, effects ++ [{:notify, :error, message}]}
+    end
   end
 
   defp notify_level(:info), do: :success
@@ -692,24 +727,35 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   # re-keyed to it, through the Workbench (`handle_info/3`).
   defp follow_created(%{assigns: %{state: %{created: id} = state, current_user: user}} = socket)
        when is_binary(id) do
-    case FlowState.read(id, user, state.tenant_id) do
+    case read_created(state, id, user) do
       {:ok, created} ->
-        created = %{created | edit_notice: {:info, "Pipeline created."}}
+        created = %{created | edit_notice: {:info, FlowParallel.created_message(state)}}
         send(self(), {:workbench_item, socket.assigns.key, {:flow_created, created}})
         socket
 
-      {:error, error} ->
-        Logger.error("[#{@log}] The created pipeline #{id} could not be read: #{inspect(error)}")
-
-        put_state(socket, %{
-          state
-          | created: nil,
-            edit_notice: {:error, "Created, but it could not be read."}
-        })
+      {:error, message} ->
+        put_state(socket, %{state | created: nil, edit_notice: {:error, message}})
     end
   end
 
   defp follow_created(socket), do: socket
+
+  # The created pipeline's flow, in the layout it was created in: on the
+  # canvas in edit mode, as the flow page opens it.
+  defp read_created(state, id, user) do
+    case FlowState.read(id, user, state.tenant_id) do
+      {:ok, created} ->
+        {:ok,
+         created
+         |> FlowParallel.carry_over(state, user)
+         |> FlowEditing.settle(user)
+         |> Map.merge(Map.take(state, [:url_orientation]))}
+
+      {:error, error} ->
+        Logger.error("[#{@log}] The created pipeline #{id} could not be read: #{inspect(error)}")
+        {:error, "Created, but it could not be read."}
+    end
+  end
 
   # The component's state is the tab's: the Workbench keeps it, so a tab
   # switched away and back shows what was picked.

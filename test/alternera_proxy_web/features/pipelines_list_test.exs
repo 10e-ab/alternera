@@ -164,8 +164,7 @@ defmodule AlterneraProxyWeb.Features.PipelinesListTest do
 
       session =
         conn
-        |> visit("/pipelines?" <> URI.encode_query(filtered))
-        |> click_link("New Pipeline")
+        |> visit("/pipelines/new?" <> URI.encode_query(filtered))
 
       assert_url(session, "/pipelines/new", query_params: filtered)
       assert rows(session) == ids(r, [:orders, :disabled, :continuing])

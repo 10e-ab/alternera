@@ -207,36 +207,32 @@
             ]}
           />
           <:action>
-            <%!-- A plain <a> with the attributes `.link patch` renders: its
-                 `{@rest}` spread cannot be diffed apart from the href, which
-                 follows the current URL, so the class was re-sent on every
-                 tree toggle and filter change. `data-workbench-open`: with the
-                 Workbench on, the editor opens there as a tab instead
-                 (`AlterneraProxyWeb.Workbench`). --%>
+            <%!-- In the slot, not the panel's `refresh_event`: that attribute
+                 drops this slot from the collapsed header, and New Pipeline
+                 with it. --%>
+            <.refresh_button
+              id="pipelines-refresh"
+              loading={@list_refreshing}
+              phx-click="refresh_list"
+            />
+            <%!-- A plain <a> with the attributes `.link navigate` renders:
+                 the new pipeline's flow is another LiveView (`PipelinesLive.Flow`),
+                 so a navigation and no patch; the layout is picked in it. Its
+                 address keeps the list's, whose `tenant_id` is where the
+                 pipeline is created and whose `pipeline_layout` it opens in.
+                 `data-workbench-open`: with the Workbench on, it opens there as
+                 a tab instead (`AlterneraProxyWeb.Workbench`). --%>
             <a
               :if={@can_write_pipelines}
               id="new-pipeline-link"
-              href={editor_path(@current_uri, ~p"/pipelines/new")}
-              data-workbench-open="pipeline:new"
-              data-phx-link="patch"
+              href={editor_path(@current_uri, ~p"/pipelines/new/flow")}
+              data-workbench-open="pipeline-flow:new"
+              data-phx-link="redirect"
               data-phx-link-state="push"
               class="alternera-btn alternera-btn-primary min-w-[90px] whitespace-nowrap"
             >
               <.icon name="hero-plus" class="w-4 h-4 sm:mr-1" />
               <span class="hidden sm:inline">New Pipeline</span>
-            </a>
-            <%!-- The same, drawn as a flow (`PipelinesLive.Flow` /
-                 `Workbench.PipelineFlowItem`'s "new"). --%>
-            <a
-              :if={@can_write_pipelines}
-              id="new-pipeline-flow-link"
-              href={~p"/pipelines/new/flow"}
-              data-workbench-open="pipeline-flow:new"
-              title="Create a pipeline in the flow view"
-              class="alternera-btn alternera-btn-secondary whitespace-nowrap"
-            >
-              <.icon name="hero-rectangle-group" class="w-4 h-4 sm:mr-1" />
-              <span class="hidden sm:inline">New as flow</span>
             </a>
           </:action>
         </.alternera_filter_panel>

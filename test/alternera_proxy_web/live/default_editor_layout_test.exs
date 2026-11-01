@@ -129,11 +129,23 @@ defmodule AlterneraProxyWeb.DefaultEditorLayoutTest do
              ~s(data-layout="parallel")
   end
 
-  test "a new pipeline, which has no Parallel or Text, opens on the canvas", ctx do
+  test "a new pipeline opens in it too, on the page and in a Workbench tab", ctx do
     user = set_default(ctx.user, "text")
     {:ok, view, _html} = live(log_in_user(ctx.conn, user), "/pipelines/new/flow")
 
-    assert has_element?(view, "#pipeline-flow[data-layout='canvas']")
+    assert has_element?(view, "#pipeline-flow[data-layout='text']")
+    assert has_element?(view, "#pipeline-text")
+
+    item = %{current_user: user, tenant_id: ctx.pipeline.tenant_id, page_url: "/pipelines"}
+    assert {:ok, %{layout: :text}} = PipelineFlowItem.load("new", item)
+
+    item = %{item | page_url: "/pipelines?pipeline_layout=parallel"}
+    assert {:ok, %{layout: :parallel}} = PipelineFlowItem.load("new", item)
+
+    item = %{item | page_url: "/pipelines?pipeline_layout=vertical"}
+
+    assert {:ok, %{layout: :canvas, url_orientation: "vertical"}} =
+             PipelineFlowItem.load("new", item)
   end
 
   test "a Workbench tab of a pipeline opens in it, unless the page's address names one", ctx do

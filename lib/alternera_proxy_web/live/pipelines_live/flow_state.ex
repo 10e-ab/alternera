@@ -1061,6 +1061,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       state
       |> FlowEditing.stand_down()
       |> FlowParallel.set_layout("canvas", user)
+      |> FlowParallel.select_step(user)
       |> FlowTests.reload(user)
       |> then(&if(layout == :canvas, do: &1, else: FlowTests.show_layout(&1, layout)))
       |> Map.merge(%{details_tab: :tests, selected: nil})
@@ -2248,7 +2249,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   # the sections a wrapper's flow is drawn from.
   defp tenant_pipelines(pipeline, user) do
     Pipeline
-    |> Ash.Query.filter(id != ^pipeline.id)
+    |> other_than(pipeline)
     |> Ash.Query.select(
       [
         :id,
@@ -2279,6 +2280,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
         []
     end
   end
+
+  # A new pipeline's id is its draft's: no row has it, and it is no UUID.
+  defp other_than(query, %{id: "new:" <> _uuid}), do: query
+  defp other_than(query, pipeline), do: Ash.Query.filter(query, id != ^pipeline.id)
 
   # The pipelines the Call steps run that the user can read, id => name: a
   # Call step links to the callee's flow only while it exists.

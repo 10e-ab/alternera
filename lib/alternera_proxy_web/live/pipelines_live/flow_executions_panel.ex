@@ -2,7 +2,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
   @moduledoc """
   The flow's **Executions** mode drawn (`FlowExecutions` holds its state):
 
-    * `sidebar/1`, left of the diagram: the time range control
+    * `sidebar/1`, left of the diagram: Refresh, and the time range control
       (`range_select`) over the pipeline's recorded executions in it, a page
       at a time, newest first, the connected exchange pinned over them when
       they do not hold it. A click previews one's exchange in the diagram.
@@ -52,10 +52,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsPanel do
     ~H"""
     <aside id={"#{@id}-executions-list"} class="alternera-flow-history-list" aria-label="Executions">
       <div class="border-b border-gray-200 px-3 py-2 dark:border-gray-700">
-        <h2 class="text-sm font-semibold text-gray-900 dark:text-white">Executions</h2>
-        <p class="text-xs text-gray-500 dark:text-gray-400">
-          Click one to preview its exchange.
-        </p>
+        <div class="flex items-start justify-between gap-2">
+          <div class="min-w-0">
+            <h2 class="text-sm font-semibold text-gray-900 dark:text-white">Executions</h2>
+            <p class="text-xs text-gray-500 dark:text-gray-400">
+              Click one to preview its exchange.
+            </p>
+          </div>
+          <.refresh_button
+            id={"#{@id}-executions-refresh"}
+            compact
+            disabled={@window.errors != %{}}
+            phx-click="flow_execution_refresh"
+            phx-target={@target}
+          />
+        </div>
         <%!-- Each field has its own change event; the form is what they
              post through. --%>
         <form

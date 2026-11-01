@@ -1072,7 +1072,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   # (`workbench:opened`): the swap is too fast to see otherwise. A tab
   # restored on a reload does not.
   defp open_item(socket, key, tenant_id) do
-    case open_key(socket.assigns.tabs, key) do
+    case open_key(socket.assigns.tabs, key, tenant_id) do
       nil ->
         load_and_open(socket, key, tenant_id)
 
@@ -1098,14 +1098,18 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   end
 
   # The open tab that shows `key` already: the tab of that key, or the one
-  # its item names (`Item.open_key/2`).
-  defp open_key(tabs, key) do
+  # its item names (`Item.open_key/2`, `/3` when the tenant matters).
+  defp open_key(tabs, key, tenant_id) do
     if Tabs.open?(tabs, key) do
       key
     else
       case Workbench.parse_key(key) do
         {:ok, {module, id}} ->
-          if implements?(module, :open_key, 2), do: module.open_key(id, tabs.tabs)
+          cond do
+            implements?(module, :open_key, 3) -> module.open_key(id, tabs.tabs, tenant_id)
+            implements?(module, :open_key, 2) -> module.open_key(id, tabs.tabs)
+            true -> nil
+          end
 
         :error ->
           nil

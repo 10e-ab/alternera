@@ -44,19 +44,61 @@ defmodule AlterneraProxyWeb.PipelinesLive.RowExpansionUrlTest do
     {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
 
     render_click(view, "toggle_expand", %{"id" => pipeline.id})
-    assert_patch(view)
+    list = assert_patch(view)
 
-    assert view
-           |> element("#new-pipeline-link")
-           |> render_click()
-
-    assert_patch(view)
+    render_patch(view, String.replace_prefix(list, "/pipelines", "/pipelines/new"))
 
     assert has_element?(view, "#pipelines-table"),
            "the table view should survive opening the New editor"
 
     assert has_element?(view, ~s([data-row-id="#{pipeline.id}"][data-expanded])),
            "the expanded row should survive opening the New editor"
+  end
+
+  test "New Pipeline is a navigation to the new pipeline's flow, another LiveView", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
+
+    assert {:error, {:live_redirect, %{to: "/pipelines/new/flow?pipelines_view=table"}}} =
+             view |> element("#new-pipeline-link") |> render_click()
+  end
+
+  test "a revision the list's address carried over does not stop New Pipeline", %{conn: conn} do
+    {:ok, view, _html} = live(conn, "/pipelines?revision=3")
+    href = view |> element("#new-pipeline-link") |> render() |> LazyHTML.from_fragment()
+    href = href |> LazyHTML.attribute("href") |> hd()
+
+    assert {:ok, flow, _html} = live(conn, href)
+    assert has_element?(flow, "#pipeline-flow-edit-save", "Create")
+  end
+
+  test "New Pipeline opened from another tenant's list creates in that tenant", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    other = create_tenant(%{name: "B#{System.unique_integer([:positive])}"})
+    admin = AlterneraProxy.MaskingFixtures.member(tenant, "tenant_admin")
+    create_membership(admin, other, "tenant_admin")
+    conn = log_in_user(conn, admin)
+
+    list = "/pipelines?pipelines_view=table&pipeline_layout=parallel&tenant_id=#{other.id}"
+    {:ok, view, _html} = live(conn, list)
+
+    href =
+      view
+      |> element("#new-pipeline-link")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.attribute("href")
+      |> hd()
+
+    # What a Cmd-click opens, or the page with the Workbench off.
+    assert "/pipelines/new/flow?" <> query = href
+    assert %{"tenant_id" => tenant_id, "pipeline_layout" => "parallel"} = URI.decode_query(query)
+    assert tenant_id == other.id
+
+    {:ok, flow, _html} = live(conn, href)
+    assert has_element?(flow, "#pipeline-flow[data-layout='parallel']")
+    assert :sys.get_state(flow.pid).socket.assigns.flow.tenant_id == other.id
   end
 
   test "the row stays expanded after its own URL patch comes back", %{

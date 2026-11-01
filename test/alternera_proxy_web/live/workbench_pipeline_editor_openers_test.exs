@@ -149,11 +149,13 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
       :ok
     end
 
-    test "the list's New names the editor's tab, its Pipeline the flow's", %{conn: conn} = ctx do
+    test "the list's New and its Pipeline both name a flow's tab", %{conn: conn} = ctx do
       {:ok, view, _html} = live(conn, "/pipelines?pipelines_view=table")
       await(fn -> render(view) =~ ~s(data-row-id="#{ctx.pipeline.id}") end)
 
-      assert has_element?(view, "#new-pipeline-link[data-workbench-open='pipeline:new']")
+      assert has_element?(view, "#new-pipeline-link[data-workbench-open='pipeline-flow:new']")
+      assert has_element?(view, "#new-pipeline-link[href^='/pipelines/new/flow']")
+      refute has_element?(view, "#new-pipeline-flow-link")
 
       # The row's Pipeline is in its expanded part.
       render_click(view, "toggle_expand", %{"id" => ctx.pipeline.id})

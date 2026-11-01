@@ -165,8 +165,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     where the `FlowCanvas` hook keeps the layout drawn as the address's
     `?pipeline_layout=`: `"page"` (the flow page patches it in, `flow_url_layout`)
     or `"browser"` (the Workbench: the browser's address, the page under it).
-    Not for a flow that offers no Parallel or Text (a new pipeline, an
-    earlier revision): what it draws is no choice of the user's, and would
+    Not for a flow that offers no Parallel or Text (an earlier revision):
+    what it draws is no choice of the user's, and would
     put theirs out of the address
     """
 
@@ -1298,6 +1298,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       warnings={@warnings}
       can_save={@can_save}
       dirty={@state.parallel.host.dirty}
+      save_label={if FlowState.new?(@state), do: "Create", else: "Save"}
     />
     """
   end

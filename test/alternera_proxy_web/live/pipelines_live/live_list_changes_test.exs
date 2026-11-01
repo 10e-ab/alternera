@@ -8,6 +8,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.LiveListChangesTest do
   """
 
   use AlterneraProxyWeb.ConnCase, async: true
+  import Ecto.Query, only: [from: 2]
   import Phoenix.LiveViewTest
   import AlterneraProxy.TestHelpers
 
@@ -241,5 +242,48 @@ defmodule AlterneraProxyWeb.PipelinesLive.LiveListChangesTest do
     assert_push_event(view, "list:pulse", %{items: [%{row: ^b_id}]}, @wait)
     refute has_element?(view, dot(a.id))
     assert has_element?(view, dot(b.id))
+  end
+
+  describe "Refresh" do
+    # Past the Ash change that broadcasts, so nothing tells the page.
+    defp rename_silently(pipeline, name) do
+      {1, _} =
+        AlterneraProxy.Repo.update_all(
+          from(p in Pipeline, where: p.id == ^pipeline.id),
+          set: [name: name]
+        )
+    end
+
+    test "reads the list again and keeps the filter", ctx do
+      create_pipeline(ctx, "alpha")
+      beta = create_pipeline(ctx, "beta")
+      gamma = create_pipeline(ctx, "gamma")
+      {:ok, view, _html} = live(ctx.conn, @table <> "&pipelines_list_name=alpha")
+      # The list is read on the socket after the first render.
+      render(view)
+
+      rename_silently(beta, "alpha two")
+      row = ~s([data-change-row="#{beta.id}"])
+
+      refute has_element?(view, row)
+
+      html = view |> element("#pipelines-refresh") |> render_click()
+
+      # The reply to the click spins; the read follows it.
+      document = LazyHTML.from_fragment(html)
+      assert Enum.count(LazyHTML.query(document, "#pipelines-refresh .animate-spin")) == 1
+
+      assert has_element?(view, row, "alpha two")
+      refute has_element?(view, ~s([data-change-row="#{gamma.id}"]))
+      refute has_element?(view, "#pipelines-refresh .animate-spin")
+    end
+
+    test "the collapsed panel keeps Refresh and New Pipeline", ctx do
+      {:ok, view, _html} = live(ctx.conn, @table <> "&pipelines_filters_collapsed=true")
+
+      assert has_element?(view, "#pipelines-refresh")
+      assert has_element?(view, "#new-pipeline-link")
+      refute has_element?(view, "#pipelines-filter-form")
+    end
   end
 end
