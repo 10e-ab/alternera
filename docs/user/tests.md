@@ -535,8 +535,9 @@ created and the editor stays on it, with a toast whose **Edit mock** /
 Unsaved changes are kept as a draft, and several people can edit one test at once
 ([Drafts and editing together](#drafts-and-editing-together)).
 
-The **Enabled** switch sits in the heading beside the title. Off, it
-reads **Disabled · matches no traffic** and the heading's bottom edge
+The heading stays in view while the editor scrolls under it, on every
+tab and in every layout. The **Enabled** switch sits in it beside the
+title. Off, it reads **Disabled · matches no traffic** and the heading's bottom edge
 turns amber: a disabled test never matches and never runs. It saves with
 the rest of the form.
 

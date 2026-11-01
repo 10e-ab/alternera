@@ -1086,6 +1086,14 @@ A read stops after 5 seconds. The tab does not subscribe to the
 the Workbench off. The form stays drawn under every tab, without its
 fields, because the modal's Save submits it by id.
 
+The heading is sticky in the modal body, so the body scrolls under it and
+not under the modal's floating controls. A sticky element stays inside
+its parent, and the form holds the heading while Text, Executions and
+History are drawn after the form, so with no fields
+(`Tabs.fields?/1` false) the form is `display: contents` and the heading's
+parent is the editor. The editor is `relative` for the cursors' overlay,
+which the form positions only while it has fields.
+
 History (`TestsLive.Editor.History`) shares `Components.VersionList` with
 the flow's History. A test's version records are `:changes_only`, so
 `Testing.TestVersions.read/2` lays every record over the one before to
