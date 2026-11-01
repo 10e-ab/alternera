@@ -2014,8 +2014,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   attr :node, :map, required: true
   attr :ctx, :map, required: true
 
-  # What a Call or For each step passed in the dry run (`FlowCallInputs`,
-  # masked for the viewer), drawn as the context chips are: spans, so a
+  # What a Call, For each or Script step passed in the dry run
+  # (`FlowCallInputs`, masked for the viewer; a Script's are its last
+  # call's), drawn as the context chips are: spans, so a
   # click falls through to the node, each value whole in its title. There
   # whether the step is selected or not, and whatever Inline diff says.
   defp node_inputs(assigns) do
@@ -2027,7 +2028,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
     ~H"""
     <span :if={@entry} id={@box} class="alternera-flow-context">
-      <span :if={@entry.inputs != []} class="alternera-flow-node-id">Inputs</span>
+      <span :if={@entry.inputs != [] and !@entry.calls} class="alternera-flow-node-id">Inputs</span>
+      <span
+        :if={@entry.calls}
+        id={"#{@box}-call-count"}
+        class="alternera-flow-node-id"
+        title="pipeline.call: the inputs shown are the last call's"
+      >
+        {calls_text(@entry.calls.count)}
+      </span>
+      <span
+        :if={@entry.calls && @entry.calls.pipeline}
+        id={"#{@box}-call-pipeline"}
+        class="alternera-flow-node-id"
+        title={"The last call went to #{@entry.calls.pipeline}"}
+      >
+        last: {@entry.calls.pipeline}
+      </span>
       <span :if={@entry.items} id={"#{@box}-items"} class="alternera-flow-node-id">
         {items_text(@entry.items)}
       </span>
@@ -2054,6 +2071,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   defp items_text(1), do: "1 item"
   defp items_text(items), do: "#{items} items"
+
+  defp calls_text(1), do: "1 call"
+  defp calls_text(calls), do: "#{calls} calls"
 
   defp context_uses(%{reads: reads, writes: writes, whole?: whole?}, entry) do
     written =

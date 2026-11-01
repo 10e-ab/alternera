@@ -4520,8 +4520,15 @@ count to read them. A long value is cut; hover it for all of it. A
 Call that passed nothing shows nothing extra, and a For each that
 shares nothing shows only its count. The steps of
 a called pipeline drawn in the flow show theirs too; a Call step run by
-a For each shows what the last recorded iteration passed. Tests and
-History draw none of this.
+a For each shows what the last recorded iteration passed. A Script that
+used `pipeline.call` says how many calls it made, as in `3 calls`, then
+each `name = value` of its last call; a call that passed nothing still
+counts. When its calls went to more than one pipeline, `last:` names the
+one those values went to. A Script run in a loop adds up the calls of
+its recorded iterations. A call refused before its pipeline ran (not
+found, or its inputs refused) is not counted, and a Script that failed
+shows none of this: open its details for the error. Tests and History
+draw none of this.
 
 **Response** first lists what the dry run wrote **out of the
 pipeline**: the variables it set. Its **What the pipeline changed**

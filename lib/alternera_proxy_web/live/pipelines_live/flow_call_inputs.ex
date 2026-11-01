@@ -1,8 +1,8 @@
 defmodule AlterneraProxyWeb.PipelinesLive.FlowCallInputs do
   @moduledoc """
-  The inputs a dry run's Call and For each steps passed, for their boxes
-  on the flow, each input's name and its value as text, with a For each's
-  item count.
+  The inputs a dry run's Call, For each and Script steps passed, for their
+  boxes on the flow, each input's name and its value as text, with a For
+  each's item count and a Script's call count.
 
   A step's outcome holds them (`inputs`; a For each's are the ones every
   iteration shares, the element being each iteration's own). A called
@@ -12,9 +12,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowCallInputs do
   in a loop has one box and several runs: the box says what the last
   recorded iteration passed.
 
+  A Script's `pipeline.call`s sit under it too, one outcome per call that
+  reached its pipeline, in the order they ran, each with that call's
+  `inputs`. No callee is drawn inside a Script, so its box says how many
+  calls it made and what the last passed, and when the calls went to more
+  than one pipeline, which pipeline that last was. A Script in a loop has
+  one box and several runs: the box adds up their calls. A Script that
+  failed has no `calls` in its outcome, and no box.
+
   Only a masked result goes in (`Preview.mask/3`): the values are text as
   the viewer may see them. A Call that passed nothing has no entry; a For
-  each has one for its item count.
+  each has one for its item count, a Script for its call count.
   """
 
   alias AlterneraProxy.Pipelines.PreviewInputs
@@ -29,14 +37,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowCallInputs do
 
   @typedoc """
   Flow path (scoped) => the first inputs by name, how many more there are
-  and those as text for a title, and a For each's items (nil for a Call).
+  and those as text for a title, a For each's items (nil otherwise) and
+  a Script's calls (nil otherwise), `pipeline` naming the one the inputs
+  went to when the calls went to more than one.
   """
   @type t :: %{
           String.t() => %{
             inputs: [input()],
             more: non_neg_integer(),
             more_title: String.t(),
-            items: non_neg_integer() | nil
+            items: non_neg_integer() | nil,
+            calls: %{count: pos_integer(), pipeline: String.t() | nil} | nil
           }
         }
 
@@ -55,7 +66,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowCallInputs do
     result
     |> PreviewSetup.outcomes()
     |> walk("", calls, %{})
-    |> Map.new(fn {path, {inputs, items}} -> {path, entry(inputs, items)} end)
+    |> Map.new(fn {path, {inputs, items, script}} -> {path, entry(inputs, items, script)} end)
   end
 
   defp walk(steps, prefix, calls, found) do
@@ -68,21 +79,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowCallInputs do
 
   # One step can have an outcome per phase, each with the same inputs.
   defp own(found, %{inputs: %{} = inputs} = step, path) when map_size(inputs) > 0 do
-    Map.update(found, path, {inputs, items(step)}, fn {seen, _items} ->
-      {Map.merge(seen, inputs), items(step)}
+    Map.update(found, path, {inputs, items(step), nil}, fn {seen, _items, script} ->
+      {Map.merge(seen, inputs), items(step), script}
     end)
   end
 
   # A For each that shares nothing still says how many items it went over.
   defp own(found, %{summary: %{items: items}}, path),
-    do: Map.put_new(found, path, {%{}, items})
+    do: Map.put_new(found, path, {%{}, items, nil})
 
   defp own(found, _step, _path), do: found
 
   defp called(found, %{calls: [_ | _] = steps} = step, prefix, calls) do
-    if to_string(Map.get(step, :plugin)) == "for_each",
-      do: iterated(found, step, steps, prefix, calls),
-      else: framed(found, step, steps, prefix, calls)
+    case to_string(Map.get(step, :plugin)) do
+      "for_each" -> iterated(found, step, steps, prefix, calls)
+      "script" -> scripted(found, steps, prefix <> to_string(Map.get(step, :path)))
+      _call -> framed(found, step, steps, prefix, calls)
+    end
   end
 
   defp called(found, _step, _prefix, _calls), do: found
@@ -108,10 +121,37 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowCallInputs do
     end
   end
 
+  # One outcome per call: a failed call's own, its callee's nested under it.
+  defp scripted(found, steps, path) do
+    last = List.last(steps)
+    pipelines = steps |> Enum.map(&pipeline/1) |> MapSet.new()
+
+    Map.update(
+      found,
+      path,
+      {inputs(last), nil, script(length(steps), pipelines, last)},
+      fn {_inputs, _items, earlier} ->
+        {inputs(last), nil,
+         script(earlier.count + length(steps), MapSet.union(earlier.pipelines, pipelines), last)}
+      end
+    )
+  end
+
+  defp script(count, pipelines, last) do
+    %{count: count, pipelines: pipelines, last: called_name(last)}
+  end
+
+  defp pipeline(%{summary: summary}), do: Map.get(summary, :pipeline_id)
+
+  defp called_name(%{summary: summary}),
+    do: Map.get(summary, :pipeline_name) || Map.get(summary, :pipeline_id)
+
+  defp inputs(step), do: Map.get(step, :inputs) || %{}
+
   defp items(%{summary: %{items: items}}), do: items
   defp items(_step), do: nil
 
-  defp entry(inputs, items) do
+  defp entry(inputs, items, script) do
     {shown, rest} =
       inputs
       |> Enum.sort_by(fn {name, _value} -> to_string(name) end)
@@ -122,9 +162,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowCallInputs do
       inputs: shown,
       more: length(rest),
       more_title: Enum.map_join(rest, "\n", &"#{&1.name} = #{&1.text}"),
-      items: items
+      items: items,
+      calls: calls(script)
     }
   end
+
+  defp calls(nil), do: nil
+
+  defp calls(%{count: count, pipelines: pipelines, last: last}),
+    do: %{count: count, pipeline: if(MapSet.size(pipelines) > 1, do: last)}
 
   defp input({name, value}) do
     text = PreviewInputs.text(value)

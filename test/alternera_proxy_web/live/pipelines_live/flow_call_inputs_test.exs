@@ -1,6 +1,6 @@
 defmodule AlterneraProxyWeb.PipelinesLive.FlowCallInputsTest do
   @moduledoc """
-  The inputs a dry run's Call and For each steps passed, on their boxes
+  The inputs a dry run's Call, For each and Script steps passed, on their boxes
   (`FlowCallInputs`): selected or not, whatever Inline diff says, masked for
   the viewer, a called pipeline's under the paths its frame is drawn at, and
   only in Configuration and Executions.
@@ -123,6 +123,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowCallInputsTest do
       }
     }
 
+  # A callee of a script returns: `pipeline.call` cannot answer the request.
+  defp script(source),
+    do: %{
+      "id" => "run",
+      "plugin" => "script",
+      "settings" => %{"language" => "lua", "source" => source}
+    }
+
   describe "on the canvas" do
     test "an unselected Call step shows what it passed", ctx do
       caller = caller(ctx.tenant, [call("get", callee(ctx.tenant), inputs())])
@@ -216,6 +224,161 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowCallInputsTest do
       refute has_element?(view, "[id='#{@box}']")
     end
 
+    test "a Script shows how many calls it made and what the last one passed", ctx do
+      target = returning(ctx.tenant)
+
+      caller =
+        caller(ctx.tenant, [
+          script("""
+          pipeline.call("#{target.id}", {plain = "first"})
+          pipeline.call("#{target.id}", {plain = "second"})
+          pipeline.call("#{target.id}", {plain = "third"})
+          return "done"
+          """)
+        ])
+
+      view = open(ctx.conn, ctx.tenant, caller, ctx.exchange)
+
+      assert has_element?(view, "[id='#{@box}-call-count']", "3 calls")
+      assert has_element?(view, "[id='#{@box}-plain']", "third")
+      refute has_element?(view, "[id='#{@box}-plain']", "first")
+      refute has_element?(view, "[id='#{@box}-call-pipeline']")
+    end
+
+    test "a Script that called two pipelines names the last one", ctx do
+      one = returning(ctx.tenant)
+      two = returning(ctx.tenant)
+
+      caller =
+        caller(ctx.tenant, [
+          script("""
+          pipeline.call("#{one.id}", {plain = "a"})
+          pipeline.call("#{two.id}", {plain = "b"})
+          return "done"
+          """)
+        ])
+
+      view = open(ctx.conn, ctx.tenant, caller, ctx.exchange)
+
+      assert has_element?(view, "[id='#{@box}-call-count']", "2 calls")
+      assert has_element?(view, "[id='#{@box}-call-pipeline']", two.name)
+      assert has_element?(view, "[id='#{@box}-plain']", "b")
+    end
+
+    test "a Script's call with no inputs still counts", ctx do
+      target = returning(ctx.tenant)
+
+      caller =
+        caller(ctx.tenant, [
+          script(~s|pipeline.call("#{target.id}")\nreturn "done"|)
+        ])
+
+      view = open(ctx.conn, ctx.tenant, caller, ctx.exchange)
+
+      assert has_element?(view, "[id='#{@box}-call-count']", "1 call")
+      refute has_element?(view, "[id='#{@box}'] .alternera-pill")
+    end
+
+    test "a failed call a Script caught counts once, however many steps it ran", ctx do
+      failing =
+        callee(ctx.tenant, [
+          %{
+            "id" => "note",
+            "plugin" => "script",
+            "settings" => %{"language" => "lua", "source" => "return 'x'"}
+          },
+          %{"id" => "stop", "plugin" => "fail", "settings" => %{"message" => "no"}}
+        ])
+
+      caller =
+        caller(ctx.tenant, [
+          script("""
+          pcall(function() pipeline.call("#{failing.id}", {plain = "tried"}) end)
+          return "done"
+          """)
+        ])
+
+      view = open(ctx.conn, ctx.tenant, caller, ctx.exchange)
+
+      assert has_element?(view, "[id='#{@box}-call-count']", "1 call")
+      assert has_element?(view, "[id='#{@box}-plain']", "tried")
+    end
+
+    test "a Script that called nothing draws nothing", ctx do
+      caller = caller(ctx.tenant, [script(~s|return "done"|)])
+      view = open(ctx.conn, ctx.tenant, caller, ctx.exchange)
+
+      assert has_element?(view, "[id='pipeline-flow-node-implementation/0']")
+      refute has_element?(view, "[id='#{@box}']")
+    end
+
+    test "a Script's secret stays out of the whole render, title included", ctx do
+      target = returning(ctx.tenant)
+
+      caller =
+        caller(ctx.tenant, [
+          script("""
+          pipeline.call("#{target.id}", {item_number = "#{@secret}", plain = "shown"})
+          return "done"
+          """)
+        ])
+
+      view = open(ctx.conn, ctx.tenant, caller, ctx.exchange, "log_viewer")
+
+      assert has_element?(view, "[id='#{@box}-item_number']", DataMasker.mask_value())
+      assert has_element?(view, "[id='#{@box}-call-count']", "1 call")
+      refute render(view) =~ @secret
+    end
+
+    test "a Script inside a drawn callee shows them at its scoped path", ctx do
+      inner = returning(ctx.tenant)
+
+      middle =
+        pipeline(ctx.tenant, "middle", %{
+          # Writing a variable keeps it in the head phase, where the Call runs.
+          implementation: [
+            ~s|pipeline.call("#{inner.id}", {plain = "nested"})\nreturn "done"|
+            |> script()
+            |> put_in(["settings", "targets"], [
+              %{"output" => "body", "to" => %{"in" => "vars", "name" => "done"}}
+            ])
+          ]
+        })
+
+      caller = caller(ctx.tenant, [call("get", middle, [])])
+      view = open(ctx.conn, ctx.tenant, caller, ctx.exchange)
+
+      view |> element("#pipeline-flow-calls") |> render_click()
+
+      nested = "[id^='pipeline-flow-node-c'][id$=':implementation/0-inputs"
+      assert has_element?(view, nested <> "-plain']", "nested")
+      assert has_element?(view, nested <> "-call-count']", "1 call")
+    end
+
+    test "a Script a For each runs adds its runs' calls at the callee's path", ctx do
+      inner = returning(ctx.tenant)
+
+      looped =
+        pipeline(ctx.tenant, "looped", %{
+          implementation: [
+            ~s|pipeline.call("#{inner.id}", {plain = "looped"})\nreturn "done"|
+            |> script()
+            |> put_in(["settings", "targets"], [
+              %{"output" => "body", "to" => %{"in" => "vars", "name" => "done"}}
+            ])
+          ]
+        })
+
+      caller = caller(ctx.tenant, [for_each(looped, [])], %{before: [list_step()]})
+      view = open(ctx.conn, ctx.tenant, caller, ctx.exchange)
+
+      view |> element("#pipeline-flow-calls") |> render_click()
+
+      nested = "[id^='pipeline-flow-node-c'][id$=':implementation/0-inputs"
+      assert has_element?(view, nested <> "-call-count']", "3 calls")
+      assert has_element?(view, nested <> "-plain']", "looped")
+    end
+
     test "the Tests tab shows none", ctx do
       caller = caller(ctx.tenant, [call("get", callee(ctx.tenant), inputs())])
       view = open(ctx.conn, ctx.tenant, caller, ctx.exchange)
@@ -288,6 +451,53 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowCallInputsTest do
       assert [%{name: "j"}] = built["held/each/0"].inputs
       refute Map.has_key?(built, "c0:framed")
       assert %{items: 1, inputs: []} = built["held"]
+    end
+
+    test "a Script's box is its own: the last call's inputs, the runs' calls added up" do
+      call = fn id, name, inputs ->
+        %{path: "s", summary: %{pipeline_id: id, pipeline_name: name}, inputs: inputs}
+      end
+
+      script = fn calls -> %{path: "s", plugin: "script", calls: calls} end
+
+      one_pipeline = %{
+        request_outcomes: [
+          script.([call.("1", "A", %{"n" => "old"}), call.("1", "A", %{"n" => "new"})])
+        ]
+      }
+
+      assert %{inputs: [%{text: "new"}], calls: %{count: 2, pipeline: nil}, items: nil} =
+               FlowCallInputs.build(one_pipeline, %{})["s"]
+
+      # In a loop a step has an outcome per recorded run.
+      two_runs = %{
+        request_outcomes: [
+          script.([call.("1", "A", %{"n" => "old"})]),
+          script.([call.("2", "B", %{})])
+        ]
+      }
+
+      assert %{inputs: [], calls: %{count: 2, pipeline: "B"}} =
+               FlowCallInputs.build(two_runs, %{})["s"]
+    end
+
+    test "what a Script's callee ran has no box, even with a frame at its path" do
+      result = %{
+        request_outcomes: [
+          %{
+            path: "s",
+            plugin: "script",
+            calls: [
+              %{path: "s", summary: %{}, calls: [%{path: "in", inputs: %{"y" => "2"}}]}
+            ]
+          }
+        ]
+      }
+
+      built = FlowCallInputs.build(result, %{"s" => %{scope: "c0"}})
+
+      assert Map.keys(built) == ["s"]
+      assert %{inputs: [], calls: %{count: 1}} = built["s"]
     end
 
     test "one entry for a step with an outcome per phase, text as the box shows it" do

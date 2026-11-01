@@ -1729,9 +1729,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   def context_values(_state), do: %{}
 
   @doc """
-  The inputs the dry run's Call and For each steps passed, in Configuration
-  and Executions (`FlowCallInputs`), `%{}` outside them or before the dry
-  run is in.
+  The inputs the dry run's Call, For each and Script steps passed, in
+  Configuration and Executions (`FlowCallInputs`), `%{}` outside them or
+  before the dry run is in.
   """
   @spec call_inputs(t()) :: FlowCallInputs.t()
   def call_inputs(%{details_tab: tab, preview: %{dry: {:ok, result}}, calls: calls})
