@@ -1292,10 +1292,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
         # The recorded request and what the viewer may see of it, for the
         # Request end's form (`FlowRequest`).
         request_base: FlowRequest.base(setup.exchange, tenant_id, user),
-        # What the Inputs and the sampling changed (`FlowInputs`), the
-        # sampling kept from the exchange before, and whether the result
-        # shown ran on the whole body.
-        edit: FlowInputs.new(FlowInputs.sampling(state)),
+        # What the Inputs and the sampling changed (`FlowInputs`), kept
+        # while the exchange stays, the sampling kept from the one before,
+        # and whether the result shown ran on the whole body.
+        edit: FlowInputs.for_exchange(state, id),
         full_ran?: false,
         # A dry run due again, the generation of the one running, and
         # whether one runs (`take_dry_run/2`, `dry_ran/2`).

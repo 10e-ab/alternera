@@ -375,6 +375,32 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
       assert has_element?(view, "#pipeline-flow-execution-connected")
     end
 
+    test "Connect keeps what was typed over the same exchange; another exchange drops it",
+         %{conn: conn, tenant: tenant, pipeline: pipeline, execution: execution} do
+      other = record(tenant, pipeline, exchange(tenant, "/other"))
+      view = conn |> executions(pipeline) |> pick(execution)
+
+      render_hook(view, "select_node", %{"path" => "request"})
+
+      view
+      |> form("#pipeline-flow-request-form", request: %{url: "https://elsewhere.example.com/a"})
+      |> render_change()
+
+      render_async(view)
+      assert has_element?(view, "#pipeline-flow-inputs-edited")
+
+      view |> show_execution_tab() |> connect()
+      render_async(view)
+
+      assert flow(view).preview_choice == :source
+      assert has_element?(view, "#pipeline-flow-inputs-edited")
+
+      pick(view, other)
+      render_async(view)
+
+      refute has_element?(view, "#pipeline-flow-inputs-edited")
+    end
+
     test "closing the selection drops the tabs",
          %{conn: conn, pipeline: pipeline, execution: execution} do
       view = conn |> executions(pipeline) |> pick(execution) |> select()

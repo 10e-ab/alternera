@@ -4499,7 +4499,8 @@ Change any of them as in the editor: type over a value, switch **Run as
 a call**, **Add** or remove a context row; the dry run runs again, and
 **Reset to the recorded values** takes them back. A masked value is
 shown masked and runs as recorded. The changes are for the preview
-only, and go when the Preview switches to another exchange.
+only, and go when the Preview switches to another exchange; connecting
+the exchange you are on keeps them.
 
 **Inputs**, in the bar beside the exchange, opens the **Request** end
 wherever you are in the flow. Above the inputs it has the request

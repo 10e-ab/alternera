@@ -23,8 +23,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowInputs do
       (`full?`, taken by the next dry run).
 
   The state is the preview's `edit` (`FlowState`); it is for the preview
-  only and is dropped with the exchange, the sampling kept. A change makes
-  the dry run due again (`FlowState.dry_run_again/1`).
+  only and is dropped with the exchange, the sampling kept. Reading the
+  same exchange again by another option keeps it (`for_exchange/2`), so
+  Connect loses nothing. A change makes the dry run due again
+  (`FlowState.dry_run_again/1`).
   """
 
   alias AlterneraProxy.MaskingAccess
@@ -61,6 +63,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowInputs do
       sampling: sampling || PreviewRuntime.default_sampling(),
       full?: false
     }
+
+  @doc """
+  What a preview read on exchange `id` starts from: the changes as they
+  are when it is the exchange already previewed, which only came by another
+  way (Connect, the bar's options); else nothing changed.
+  """
+  @spec for_exchange(map(), String.t()) :: t()
+  def for_exchange(%{preview: %{exchange_id: id, edit: edit}}, id), do: edit
+  def for_exchange(state, _id), do: new(sampling(state))
 
   @doc "The sampling the preview keeps across exchanges, nil without a preview."
   @spec sampling(map()) :: map() | nil

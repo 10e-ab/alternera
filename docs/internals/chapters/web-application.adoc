@@ -717,6 +717,8 @@ row builders the editor's `Editor.PreviewFields` shares
 (`input_group_rows/4`, `parameter_rows/4`, `posted_input_edits/2`,
 `posted_context/1`, `posted_sampling/2`), and a parameter the viewer is
 shown masked (`masked_parameters/4`) is listed, not typed over, in both.
+The `edit` goes with the exchange: `FlowInputs.for_exchange/2` keeps it when
+a preview is read again on the same exchange, as Connect does.
 The request typed over the recorded one is the flow's alone
 (`FlowRequest`, the edit's `request`, read off the exchange once as the
 preview's `request_base`). It reaches the run as `Preview`'s `:inputs`
