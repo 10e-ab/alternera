@@ -118,6 +118,46 @@ defmodule AlterneraProxy.Pipelines.ExchangeExecutions do
     end)
   end
 
+  @doc """
+  The innermost pipeline of exchange `exchange_id`'s cascade that still
+  exists, read as `actor` in `tenant_id`; nil when none does, when the
+  exchange is not stored, or when a read failed (logged).
+
+  `applied_pipeline_ids` is in the order the pipelines ran: the recorder maps
+  the list the engine numbers `pipeline_order` over, so its last is the one
+  `Runner.finish_cascade/2` takes for the innermost. Executions are kept for
+  a time of their own, so this reads the exchange rather than them.
+  """
+  @spec innermost_pipeline(String.t(), term(), String.t()) :: struct() | nil
+  def innermost_pipeline(exchange_id, actor, tenant_id) do
+    case read_exchange(exchange_id, actor, tenant_id) do
+      %HttpExchange{applied_pipeline_ids: [_ | _] = ids} ->
+        last_stored(ids, exchange_id, actor, tenant_id)
+
+      _no_pipelines_gone_or_logged ->
+        nil
+    end
+  end
+
+  defp last_stored(ids, exchange_id, actor, tenant_id) do
+    Pipeline
+    |> Ash.Query.filter(id in ^ids)
+    |> Ash.read(actor: actor, tenant: tenant_id)
+    |> case do
+      {:ok, pipelines} ->
+        stored = Map.new(pipelines, &{to_string(&1.id), &1})
+        ids |> Enum.reverse() |> Enum.find_value(&Map.get(stored, to_string(&1)))
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline executions: failed to read the pipelines of exchange #{exchange_id}: " <>
+            inspect(error)
+        )
+
+        nil
+    end
+  end
+
   defp list(exchange_id, actor, tenant_id) do
     # `pipeline_executions` is partitioned: `exchange_id` alone cannot prune and is
     # refused by `RequireTimeRange`. An execution is written at or after its

@@ -7,9 +7,10 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTabExchangeCallsTest do
   filters on it (`parent_exchange_id` in the URL, shown as a removable
   "Calls of" chip), an expanded call links back to its parent (the "Called
   by pipeline" group, naming the parent by its method and path),
-  and an expanded parent links to its calls ("N calls", the Calls line of
-  its Pipelines group, under the outcome), counted when the row is
-  expanded.
+  and an expanded parent links to its calls in a new browser tab ("N calls",
+  the Calls line of its Pipelines group, under the outcome), counted when
+  the row is expanded, the address alone holding the filter, the tenant and
+  a range wide enough.
   """
 
   use AlterneraProxyWeb.ConnCase, async: true
@@ -19,7 +20,10 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTabExchangeCallsTest do
   import AlterneraProxy.ListFixtures, only: [create_http_exchange: 2]
   import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
 
+  alias AlterneraProxy.Partition.UUIDv7
   alias AlterneraProxy.Proxy.ExchangeCalls
+  alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.DatetimeHelpers
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -60,6 +64,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTabExchangeCallsTest do
 
     {:ok,
      tenant: tenant,
+     user: user,
      conn: log_in_user(conn, user),
      parent: parent,
      plain: plain,
@@ -77,14 +82,47 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTabExchangeCallsTest do
 
   defp short(id), do: String.slice(id, 0, 8)
 
-  # Every patch the view has pushed so far: an expansion publishes one of
-  # its own, so the filter's is not necessarily the first.
-  defp patches(view, acc \\ []) do
-    path = assert_patch(view, 200)
-    patches(view, [path | acc])
-  rescue
-    # assert_patch raises an ArgumentError when no patch arrives in time.
-    ArgumentError -> Enum.reverse(acc)
+  defp calls_href(view, exchange_id) do
+    [href] =
+      view
+      |> element("#exchange-calls-#{exchange_id}")
+      |> render()
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.attribute("href")
+
+    href
+  end
+
+  # An exchange recorded at `at`: the id is what the time range reads. A
+  # `from_datetime/1` id is a floor, so each `at` here must differ.
+  defp old_exchange(tenant, at, attrs) do
+    HttpExchange
+    |> Ash.Changeset.for_create(
+      :create,
+      Map.merge(
+        %{
+          tenant_id: tenant.id,
+          method: "GET",
+          url: "https://calls.example.test/old",
+          status_code: 200,
+          response_time_us: 1_000,
+          client_ip: "127.0.0.1",
+          client_protocol: "HTTP/1.1",
+          upstream_protocol: "HTTP/1.1",
+          direction: :forward,
+          request_headers: %{},
+          response_headers: %{},
+          query_params: %{},
+          request_body_size: 0,
+          response_body_size: 0,
+          requested_at: at,
+          responded_at: at
+        },
+        attrs
+      )
+    )
+    |> Ash.Changeset.force_change_attribute(:id, UUIDv7.from_datetime(at))
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
   end
 
   describe "the Calls of filter" do
@@ -176,12 +214,93 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTabExchangeCallsTest do
       refute has_element?(view, "#exchange-called-by-#{ctx.parent.id}")
       refute has_element?(view, "#exchange-call-links-#{ctx.parent.id}")
 
-      view |> element("#exchange-calls-#{ctx.parent.id}") |> render_click()
+      link = "#exchange-calls-#{ctx.parent.id}"
+      assert has_element?(view, "#{link}[target='_blank'][rel='noopener'][data-no-expand]")
+      refute has_element?(view, "#{link}[data-workbench-open]")
 
-      assert has_element?(view, "#parent-exchange-filter-chip", short(ctx.parent.id))
-      assert has_element?(view, row(ctx.call_1.id))
-      refute has_element?(view, row(ctx.parent.id))
-      assert Enum.any?(patches(view), &(&1 =~ "parent_exchange_id=#{ctx.parent.id}"))
+      # The page stays as it was, the row open: the address does the rest.
+      assert has_element?(view, row(ctx.plain.id))
+      refute has_element?(view, "#parent-exchange-filter-chip")
+
+      {:ok, calls, _html} = live(ctx.conn, calls_href(view, ctx.parent.id))
+      render_async(calls, 5_000)
+
+      assert has_element?(calls, "#parent-exchange-filter-chip", short(ctx.parent.id))
+      assert has_element?(calls, row(ctx.call_1.id))
+      assert has_element?(calls, row(ctx.call_2.id))
+      refute has_element?(calls, row(ctx.parent.id))
+      refute has_element?(calls, row(ctx.plain.id))
+    end
+
+    test "the link's address holds the filter, the tenant and a range", ctx do
+      {:ok, view, _html} = live(ctx.conn, "/monitor")
+      render_async(view, 5_000)
+      toggle_row(view, ctx.parent.id)
+
+      uri = view |> calls_href(ctx.parent.id) |> URI.parse()
+      query = URI.decode_query(uri.query)
+      {:ok, started} = UUIDv7.to_datetime(ctx.parent.id)
+
+      assert uri.path == "/monitor"
+
+      assert %{
+               "monitor_tab" => "http",
+               "parent_exchange_id" => parent_id,
+               "tenant_id" => tenant_id,
+               "time_range" => "custom"
+             } = query
+
+      assert parent_id == ctx.parent.id
+      assert tenant_id == ctx.tenant.id
+
+      from = DatetimeHelpers.parse_datetime(query["date_from"], "UTC")
+      to = DatetimeHelpers.parse_datetime(query["date_to"], "UTC")
+      assert DateTime.compare(from, started) == :lt
+      assert DateTime.diff(to, started, :hour) in 23..24
+    end
+
+    test "the address opens another tenant's exchange on its calls", ctx do
+      other = create_tenant()
+      create_membership(ctx.user, other)
+      parent = create_http_exchange(other, %{url: "https://calls.example.test/other"})
+
+      call =
+        create_http_exchange(other, %{
+          url: "https://billing.example.test/other",
+          parent_exchange_id: parent.id
+        })
+
+      {:ok, view, _html} =
+        live(ctx.conn, "/monitor?parent_exchange_id=#{parent.id}&tenant_id=#{other.id}")
+
+      render_async(view, 5_000)
+
+      assert has_element?(view, row(call.id))
+    end
+
+    test "the address finds an exchange's calls outside the default hour", ctx do
+      started = DateTime.add(DateTime.utc_now(), -3, :hour)
+
+      parent =
+        old_exchange(ctx.tenant, started, %{
+          applied_pipeline_ids: ctx.parent.applied_pipeline_ids
+        })
+
+      call =
+        old_exchange(ctx.tenant, DateTime.add(started, 1, :second), %{
+          url: "https://billing.example.test/old",
+          parent_exchange_id: parent.id
+        })
+
+      {:ok, view, _html} = live(ctx.conn, "/monitor?time_range=1440")
+      render_async(view, 5_000)
+      toggle_row(view, parent.id)
+
+      {:ok, calls, _html} = live(ctx.conn, calls_href(view, parent.id))
+      render_async(calls, 5_000)
+
+      assert has_element?(calls, row(call.id))
+      refute has_element?(calls, row(ctx.call_1.id))
     end
 
     test "a call links to its parent, which opens on its own, expanded", ctx do

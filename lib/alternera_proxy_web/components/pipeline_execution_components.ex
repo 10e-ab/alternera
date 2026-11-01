@@ -3730,24 +3730,6 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   end
 
   @doc """
-  The pipelines list showing one pipeline: the table filtered by its name
-  with its row expanded (the list has no page of its own per pipeline).
-  `tenant_id` switches the list to that tenant when given.
-  """
-  def pipeline_show_path(pipeline_id, name, tenant_id) do
-    query =
-      [
-        {"pipelines_view", "table"},
-        {"pipelines_list_name", name},
-        {"pipelines_row_expanded", pipeline_id},
-        {"tenant_id", tenant_id}
-      ]
-      |> Enum.filter(fn {_key, value} -> is_binary(value) and value != "" end)
-
-    "/pipelines?" <> URI.encode_query(query)
-  end
-
-  @doc """
   What an Edit Pipeline link opens in the Workbench (`data-workbench-open`,
   `AlterneraProxyWeb.Workbench.PipelineEditorItem`): the pipeline's editor
   tab, previewing `exchange_id` when one is given (`"pipeline:<id>"` or

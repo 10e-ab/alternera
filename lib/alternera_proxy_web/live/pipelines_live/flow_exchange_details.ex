@@ -10,7 +10,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeDetails do
   The exchange is read once per exchange, as the viewer in the flow's
   tenant (`Live.Shared.ExchangeDetail.load/3`). The details' create items
   (a test, a pipeline from the exchange) are not offered here; the
-  Pipelines group's Show opens the executions as a Workbench tab.
+  Pipelines group's All steps opens the executions as a Workbench tab.
   """
 
   use AlterneraProxyWeb, :live_component
@@ -95,7 +95,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeDetails do
     """
   end
 
-  # The Pipelines group's Show the Workbench hook did not catch (no
+  # The Pipelines group's All steps the Workbench hook did not catch (no
   # Workbench, the flow page): nothing to open it in here.
   @impl true
   def handle_event("show_pipeline_executions", params, socket) do

@@ -304,18 +304,17 @@ defmodule AlterneraProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
       assert_pipelines_in_response_column(view, ex.id)
     end
 
-    test "the Pipelines badge opens the executions modal without expanding the row", ctx do
+    test "the Pipelines badge leaves for the pipeline's flow without expanding the row", ctx do
       ex = transformed_exchange(ctx)
 
       {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&time_range=60")
       render_async(view, 5_000)
       assert_row_rendered(view, ex.id)
-      refute has_element?(view, "#pipeline-executions-modal-content")
 
       view |> element("#http-tab #pipelines-badge-#{ex.id}") |> render_click()
 
-      assert has_element?(view, "#pipeline-executions-modal-content")
-      refute has_element?(view, "#exchange-applied-pipelines-#{ex.id}")
+      {path, _flash} = assert_redirect(view)
+      assert URI.parse(path).path == "/pipelines/#{ctx.pipeline.id}/flow"
     end
 
     test "an exchange no pipeline applied to shows neither", ctx do
@@ -524,7 +523,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
       assert_pipelines_in_response_column(view, ex.id)
     end
 
-    test "the Pipelines badge opens the executions modal", ctx do
+    test "the Pipelines badge leaves for the pipeline's flow", ctx do
       ex = transformed_exchange(ctx)
 
       {:ok, view, _html} = live(ctx.conn, "/search?url=rowchanges.example.test&time_range=1440")
@@ -533,20 +532,22 @@ defmodule AlterneraProxyWeb.ProxyMonitor.ExpandedRowPipelineChangesTest do
 
       view |> element("#pipelines-badge-#{ex.id}") |> render_click()
 
-      assert has_element?(view, "#pipeline-executions-modal-content")
+      {path, _flash} = assert_redirect(view)
+      assert URI.parse(path).path == "/pipelines/#{ctx.pipeline.id}/flow"
     end
   end
 
   # Spec 066: the open executions modal is kept in the URL as
   # `pipeline_executions`, the exchange whose executions it lists.
   describe "the pipeline executions modal in the URL" do
-    test "the badge adds the parameter, and closing goes back", ctx do
+    test "All steps adds the parameter, and closing goes back", ctx do
       ex = transformed_exchange(ctx)
       {:ok, view, _html} = live(ctx.conn, "/monitor?monitor_tab=http&time_range=60")
       render_async(view, 5_000)
       assert_row_rendered(view, ex.id)
+      toggle_monitor_row(view, ex.id)
 
-      view |> element("#http-tab #pipelines-badge-#{ex.id}") |> render_click()
+      view |> element("#http-tab #show-pipeline-executions-#{ex.id}") |> render_click()
 
       assert has_element?(view, "#pipeline-executions-modal-content")
       assert_patch(view) =~ "pipeline_executions=#{ex.id}"

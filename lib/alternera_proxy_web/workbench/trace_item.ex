@@ -24,11 +24,12 @@ defmodule AlterneraProxyWeb.Workbench.TraceItem do
   that may not be there (ignore a host, file storage, extract a
   certificate) is left out.
 
-  A member's Pipelines group keeps its Show (`pipeline_executions_show`),
-  which the monitor's modal hides: here it opens the member's pipeline
-  executions as a tab after this one, as a member's test execution Show
-  does (both are `data-workbench-open` links the hook catches; a click it
-  did not catch arrives here as `show_pipeline_executions`).
+  A member's Pipelines group keeps its Show and All steps
+  (`pipeline_executions_show`), which the monitor's modal hides: Show opens
+  the flow of the member's innermost pipeline, and All steps the member's
+  pipeline executions, as a tab after this one, as a member's test execution
+  Show does (all are `data-workbench-open` links the hook catches; an All
+  steps click it did not catch arrives here as `show_pipeline_executions`).
 
   Peeked values live in this component and go with it: switching tabs draws
   every value masked again.
@@ -197,7 +198,7 @@ defmodule AlterneraProxyWeb.Workbench.TraceItem do
     end
   end
 
-  # A member's Pipeline Executions Show that the hook did not catch: a tab
+  # A member's All steps that the hook did not catch: a tab
   # of their own, after this one, in this tab's tenant.
   def handle_event("show_pipeline_executions", %{"exchange-id" => id}, socket) do
     if TraceMembers.member?(socket.assigns.modal, id) do

@@ -3420,7 +3420,7 @@ the ones there are. Only the active one shows its time; the others have it
 as a tooltip:
 
 - **Linked exchange · <time>**: the exchange you opened the pipeline from
-  through **Pipeline** or **View pipeline** on an execution or an exchange, with the time
+  through **Pipeline**, **View pipeline** or **Show** on an execution or an exchange, with the time
   it was recorded in your timezone. It is for the preview only: choosing
   it never changes the link (**Connect it** in the
   [Connected Exchange box](#connecting-an-exchange) does). It is not offered
@@ -4131,7 +4131,7 @@ execution records the skipped entries under the step as
 `skipped_entries`, and the step lists of the Pipeline Executions window
 and of the **Executions** tab show them under the step with their
 reasons. An expanded exchange, which lists no steps, says how many step
-entries were not applied; **Show** opens the list.
+entries were not applied; **All steps** opens the list.
 
 ### Saving
 
@@ -4162,7 +4162,9 @@ list (the actions menu in the table, the row's icon in the tree, and
 **View pipeline** in an expanded row), on each pipeline of an exchange's
 executions and on a Call step's called pipeline there, previewing that
 exchange, and **View pipeline** at the foot of the Pipeline Executions
-window does the same; **Flow** in the editor's heading opens it too. It shows the saved pipeline, or your draft
+window does the same, as do an exchange's **Pipelines** badge and the
+**Show** beside its pipelines' time, which take the innermost pipeline
+that still exists; **Flow** in the editor's heading opens it too. It shows the saved pipeline, or your draft
 while you have one open, and every member of the tenant can open it; a
 member who may write pipelines can also change it there (see *Editing in
 the flow* below). The flow is also a page of its own at
@@ -4318,12 +4320,12 @@ every save that changes it (the editor's Update, the Enabled/Disabled
 toggle, an import, a version restore, a save through the MCP tools or
 the JSON:API). Every exchange records the revision of each pipeline that
 ran on it, the ones its Call steps ran included, and every execution the
-revision of its pipeline, so an old exchange's pipeline is shown as it
-ran, not as it has been saved since.
+revision of its pipeline, so a pipeline deleted since can still be shown
+as it ran on an old exchange.
 
-**Show** beside a pipeline of an [expanded exchange](recording.md)
-opens the flow at that revision (its **Pipeline** opens the pipeline as
-it is now). A note above
+**Show** beside a pipeline deleted since, in an
+[expanded exchange](recording.md), opens the flow at that revision. A
+note above
 the diagram says which revision it is and when it was saved, and links
 to the pipeline as it is now. The flow at an earlier revision is read
 only: the step details offer no changes, no draft is drawn, and a save
@@ -4334,8 +4336,8 @@ that revision on the exchange. At the pipeline's current revision the flow
 is the ordinary one. A pipeline deleted since is drawn from its
 versions, marked as deleted.
 
-Exchanges and executions recorded before revisions existed have none,
-and open the pipeline as it is now. A pipeline's versions are kept for
+A deleted pipeline on an exchange recorded before revisions existed has
+none, and no **Show**. A pipeline's versions are kept for
 as long as the tenant exists, deleted pipelines' too; a revision no
 version holds draws the pipeline as it is now, with a note saying so.
 

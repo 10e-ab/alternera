@@ -41,6 +41,9 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionsModal do
         open: exchange_id
       )
 
+  The table's Pipelines badge goes to the pipeline's flow and comes here only
+  when no pipeline of the exchange exists any more (`open_flow/5`).
+
   The modal's Close button, Escape and the backdrop close it here.
 
   With the Workbench on (`AlterneraProxyWeb.Workbench`), the modal does not
@@ -101,6 +104,45 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionsModal do
      |> assign_new(:stack_patch, fn -> [] end)
      |> assign(assigns)
      |> ViewerModalParam.sync(@param, param, &apply_param/2)}
+  end
+
+  @doc """
+  What the table's Pipelines badge opens, from the event handler of the page
+  that holds modal `modal_id`: the flow of the exchange's innermost pipeline
+  that still exists (`ExchangeExecutions.innermost_pipeline/3`), on Executions
+  with this exchange's execution picked, as a Workbench tab with the Workbench
+  on. A row does not know which pipeline that is without a read, so it is
+  read here, on the click. With none left, or when it cannot be read (logged),
+  the exchange's executions open instead, as the `open` update does.
+  """
+  @spec open_flow(Phoenix.LiveView.Socket.t(), String.t(), String.t(), term(), String.t()) ::
+          Phoenix.LiveView.Socket.t()
+  def open_flow(socket, modal_id, exchange_id, user, tenant_id) do
+    case ExchangeExecutions.innermost_pipeline(exchange_id, user, tenant_id) do
+      nil ->
+        send_update(__MODULE__, id: modal_id, open: exchange_id)
+        socket
+
+      pipeline ->
+        follow_flow(socket, pipeline, exchange_id)
+    end
+  end
+
+  defp follow_flow(socket, pipeline, exchange_id) do
+    id = to_string(pipeline.id)
+
+    if Workbench.enabled?() do
+      key = FlowComponents.workbench_key(id, exchange_id, tab: :executions)
+      Workbench.open_or_queue(socket, key)
+    else
+      path =
+        FlowComponents.flow_path(id, exchange_id,
+          tenant_id: pipeline.tenant_id,
+          tab: :executions
+        )
+
+      push_navigate(socket, to: path)
+    end
   end
 
   @doc "The Workbench item key of exchange `exchange_id`'s executions."

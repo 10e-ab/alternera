@@ -125,7 +125,7 @@ page instead.
 | **Protocol**  | Client protocol → upstream protocol, e.g. HTTP/2 → HTTP/1.1           |
 | **Time**      | Response time; a live counter while the exchange is pending; muted on a terminated exchange, where it measures the tear-down rather than the upstream |
 | **Size**      | Request and response body sizes; ✂️ when a body was truncated, 🗜️ when it was stored decompressed; on a terminated exchange "↓ delivered / advertised" |
-| **Pipelines** | Whether pipelines acted on the exchange, with the evaluation mode and the time its pipelines took (matching and the request and response phases together, a held body's decoding and encoding included), without the outbound part, the time Request steps spent waiting on calls outside the proxy; the tooltip names the outbound part, splits the rest into match and execution, and execution into request and response, and each step's own time is in the executions; the badge opens the exchange's pipeline executions and [what they changed](#what-the-pipelines-changed). Under it, [what happened to the upstream](#what-happened-to-the-upstream) when it was not simply called, and **On error** when a pipeline's On error ran |
+| **Pipelines** | Whether pipelines acted on the exchange, with the evaluation mode and the time its pipelines took (matching and the request and response phases together, a held body's decoding and encoding included), without the outbound part, the time Request steps spent waiting on calls outside the proxy; the tooltip names the outbound part, splits the rest into match and execution, and execution into request and response, and each step's own time is in the executions; the badge opens the [flow](pipelines.md#executions-in-the-flow) of the innermost pipeline that still exists, on **Executions** with this exchange's execution selected, or, when none of them exists any more, the exchange's [pipeline executions](#the-pipeline-executions). Under it, [what happened to the upstream](#what-happened-to-the-upstream) when it was not simply called, and **On error** when a pipeline's On error ran |
 | **Test**      | Whether a test matched, and whether its assertions passed; links to the execution |
 
 Columns drop out as the window narrows: **Dir** and **Protocol** first,
@@ -395,16 +395,22 @@ spins until the response arrives.
   (matching is not in it). Each step also records its
   own time and reductions in the execution. Exchanges recorded before the split show
   the request-head time alone: matching and the request-head steps.
-  **Show** beside the time opens every
-  pipeline execution for the exchange. Each pipeline is listed by name,
-  in the order it ran, with its id, **Show** (its
-  [flow as it ran on this exchange](pipelines.md#a-pipeline-as-it-ran),
-  at the revision the exchange recorded, even when it has been saved
-  since) and **Edit** (the pipeline editor, which
-  previews against this exchange: [**Linked exchange**](pipelines.md#previewing-against-the-recorded-exchange)).
-  On an exchange recorded before revisions were, **Show** opens the
-  pipelines list filtered to it, its row open. A pipeline deleted since
-  keeps the name it last had, marked **deleted**, with **Show** alone.
+  **Show** beside the time opens the flow of the innermost pipeline
+  that ran, the last that still exists, on its **Executions** tab with
+  this exchange's execution selected, whatever time range that tab was
+  on. **All steps** beside it opens the
+  [pipeline executions](#the-pipeline-executions), with each pipeline's
+  steps and the reason for any skipped one; when no pipeline of the
+  exchange exists any more, **Show** opens those and **All steps** is not
+  offered. Each pipeline is listed by name,
+  in the order it ran, with its id, **Show** (its flow on **Executions**
+  with this exchange's execution selected) and **Edit** (the pipeline
+  editor, which previews against this exchange: [**Linked exchange**](pipelines.md#previewing-against-the-recorded-exchange)).
+  A pipeline deleted since keeps the name it last had, marked **deleted**,
+  and its **Show** opens its
+  [flow as it ran on this exchange](pipelines.md#a-pipeline-as-it-ran), at
+  the revision the exchange recorded; one with no recorded revision has no
+  **Show**.
   See [executions](pipelines.md#executions). **Outcome** says what a pipeline
   did to the upstream and whether its On error ran, naming the pipeline
   and the step ([what happened to the upstream](#what-happened-to-the-upstream)).
@@ -473,7 +479,8 @@ offered to an Administrator only.
 
 ### The pipeline executions
 
-The **Pipelines** badge opens **Pipeline Executions**: every pipeline
+**All steps** in an expanded exchange's **Pipelines** group opens
+**Pipeline Executions**: every pipeline
 that ran on the exchange, drawn the way they ran. What they share is said
 once at the top: the method, when it ran, the engine time against the
 evaluation time, the **Reductions** of every pipeline's steps together,
@@ -511,8 +518,7 @@ or had no pipeline run on it opens the page without the window.
 **Changes on this exchange** shows what the pipelines did to an exchange,
 in the **Pipelines** group of its expanded row (labelled **Changes**,
 under **Applied Pipelines**), and beside the pipelines' cards in the
-[pipeline executions](#the-pipeline-executions) the **Pipelines** badge
-opens:
+[pipeline executions](#the-pipeline-executions) **All steps** opens:
 
 - the request method, URL and headers before and after, from
   `original_request`. The exchange's own URL and `Host` header are the
@@ -588,9 +594,13 @@ exchange whose pipeline made it. An expanded exchange links the two:
   are cleared.
 - on an exchange whose pipeline made calls, **N calls** on the **Calls**
   line of the **Pipelines** group, under **Outcome**, counted when the
-  row is expanded. It lists those calls under a **Calls of** chip above
-  the table; the other filters are cleared, and the chip's **×** removes
-  it again (**Clear Filters** does too).
+  row is expanded. It opens a new browser tab with the
+  [HTTP](app:/monitor?monitor_tab=http) tab listing those calls under a
+  **Calls of** chip above the table, with no other filter, in the
+  exchange's tenant, on a **Custom** range from the minute before the
+  exchange to a day after it, so an old exchange's calls are there too.
+  The chip's **×** removes the filter (**Clear Filters** does too); the
+  tab you came from stays as it was.
 
 The chip's filter is the `parent_exchange_id` parameter of the monitor's
 address, so `/monitor?monitor_tab=http&parent_exchange_id=` followed by

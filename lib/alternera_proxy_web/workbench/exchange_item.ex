@@ -232,7 +232,7 @@ defmodule AlterneraProxyWeb.Workbench.ExchangeItem do
     {:noreply, socket}
   end
 
-  # The Pipelines group's Show that the hook did not catch: a tab of their
+  # The Pipelines group's All steps that the hook did not catch: a tab of their
   # own, after this one, in this tab's tenant.
   def handle_event("show_pipeline_executions", %{"exchange-id" => id}, socket) do
     if id == socket.assigns.state.exchange.id do

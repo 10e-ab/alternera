@@ -946,6 +946,23 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTab do
     end
   end
 
+  # The Pipelines badge: the innermost pipeline's flow, read on the click,
+  # else the modal (`PipelineExecutionsModal.open_flow/5`).
+  def handle_event("show_exchange_pipeline", %{"exchange-id" => exchange_id}, socket) do
+    if socket.assigns[:current_user] && socket.assigns[:tenant_id] do
+      {:noreply,
+       PipelineExecutionsModal.open_flow(
+         socket,
+         "http-pipeline-executions-modal",
+         exchange_id,
+         socket.assigns.current_user,
+         socket.assigns.tenant_id
+       )}
+    else
+      {:noreply, notify_error(socket, "No tenant assigned")}
+    end
+  end
+
   # HTTP exchange table events - forward to parent for now since they involve
   # complex interactions (modals, downloads, etc.)
   def handle_event("toggle_expand", %{"id" => row_id}, socket) do
@@ -1323,33 +1340,6 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTab do
       :error ->
         Logger.warning(
           "[HTTP Tab] show_parent_exchange with a malformed id: #{inspect(parent_id)}"
-        )
-
-        {:noreply, socket}
-    end
-  end
-
-  # "N calls" in an expanded exchange: the table filtered to the calls its
-  # pipeline made, under the "Calls of" chip.
-  def handle_event("show_exchange_calls", %{"id" => exchange_id}, socket) do
-    case Ecto.UUID.cast(exchange_id) do
-      {:ok, exchange_id} ->
-        RowExpansion.notify(@expanded_param, MapSet.new())
-
-        socket =
-          socket
-          |> assign(:expanded_rows, MapSet.new())
-          |> assign(:last_expanded_exchange_id, nil)
-          |> assign(:filter_ref, nil)
-          |> apply_filters_immediately(
-            Map.put(default_filters(), "parent_exchange_id", exchange_id)
-          )
-
-        {:noreply, socket}
-
-      :error ->
-        Logger.warning(
-          "[HTTP Tab] show_exchange_calls with a malformed id: #{inspect(exchange_id)}"
         )
 
         {:noreply, socket}

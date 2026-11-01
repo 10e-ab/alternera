@@ -1350,7 +1350,7 @@ defmodule AlterneraProxyWeb.SearchLive do
   end
 
   # Opens the pipeline-executions modal for an exchange (Applied Pipelines
-  # "Show"). The modal reads the executions and puts the exchange in the URL
+  # "All steps"). The modal reads the executions and puts the exchange in the URL
   # (`PipelineExecutionsModal`).
   def handle_event("show_pipeline_executions", %{"exchange-id" => exchange_id}, socket) do
     if socket.assigns[:current_user] && socket.assigns[:current_tenant_id] do
@@ -1360,6 +1360,23 @@ defmodule AlterneraProxyWeb.SearchLive do
       )
 
       {:noreply, socket}
+    else
+      {:noreply, notify_error(socket, "No tenant associated with current user")}
+    end
+  end
+
+  # The Pipelines badge: the innermost pipeline's flow, read on the click,
+  # else the modal (`PipelineExecutionsModal.open_flow/5`).
+  def handle_event("show_exchange_pipeline", %{"exchange-id" => exchange_id}, socket) do
+    if socket.assigns[:current_user] && socket.assigns[:current_tenant_id] do
+      {:noreply,
+       PipelineExecutionsModal.open_flow(
+         socket,
+         "search-pipeline-executions-modal",
+         exchange_id,
+         socket.assigns.current_user,
+         socket.assigns.current_tenant_id
+       )}
     else
       {:noreply, notify_error(socket, "No tenant associated with current user")}
     end

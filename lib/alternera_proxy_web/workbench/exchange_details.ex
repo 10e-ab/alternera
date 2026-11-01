@@ -68,8 +68,8 @@ defmodule AlterneraProxyWeb.Workbench.ExchangeDetails do
   @doc """
   The attrs for `http_exchange_details/1` from the component's assigns
   (`assign_context/3`, plus `myself`, `tenant_id` and `return_to`), as the
-  monitor's table passes them; the Pipelines group's Show is on, since here
-  it opens a tab rather than a modal of the page's.
+  monitor's table passes them; the Pipelines group's Show and All steps are
+  on, since here they open a tab rather than a modal of the page's.
   """
   @spec detail_attrs(map()) :: map()
   def detail_attrs(assigns) do

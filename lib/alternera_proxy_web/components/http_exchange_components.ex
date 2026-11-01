@@ -11,6 +11,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
   require Logger
 
   alias AlterneraProxy.DataMasker
+  alias AlterneraProxy.Partition.UUIDv7
   alias AlterneraProxy.Pipelines.DeletedNames
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Revisions
@@ -32,7 +33,6 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
   alias AlterneraProxyWeb.Components.DiffComponents
   alias AlterneraProxyWeb.Components.ExchangeChanges
   alias AlterneraProxyWeb.Components.MaskedValue
-  alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.Components.TestExecutionComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
@@ -62,7 +62,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
   @pipeline_head_time_explanation "Request-head pipeline time: host check, pipeline lookup, " <>
                                     "matching and the request-head steps. Body steps and " <>
                                     "response steps are not included; their times are in " <>
-                                    "the pipeline executions (Show)."
+                                    "the pipeline executions (All steps)."
 
   # What each piece of an exchange's `pipeline_time` metadata covers
   # (`ExchangeMetadata`), for the expanded row's title.
@@ -443,7 +443,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
   attr :call_links, :boolean,
     default: false,
     doc:
-      "Show the linked-calls links and the trace panel in expanded rows (`called_by_pipeline/1`, `exchange_calls_line/1`, `exchange_trace_panel/1`); the target must handle `show_parent_exchange`, `show_exchange_calls` and `open_trace_modal`."
+      "Show the linked-calls links and the trace panel in expanded rows (`called_by_pipeline/1`, `exchange_calls_line/1`, `exchange_trace_panel/1`); the target must handle `show_parent_exchange` and `open_trace_modal`."
 
   attr :sort_field, :atom, default: :id
   attr :sort_direction, :atom, default: :desc
@@ -768,8 +768,10 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
     default: true,
     doc: """
     Render the controls that act on the page around the details: Replay and
-    the Pipelines group's Show, which open a modal of the page's own, and the
-    connection Show links, which switch the monitor to its Connections tab.
+    the Pipelines group's Show and All steps, All steps opening a modal of
+    the page's own, and the connection Show links, which switch the monitor
+    to its Connections tab. Each applied pipeline's own Show is a plain link
+    and stays.
     Off where the details are themselves shown in a modal.
     """
 
@@ -785,7 +787,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
   attr :pipeline_executions_show, :boolean,
     default: false,
     doc: """
-    Render the Pipelines group's Show even with `page_actions` off: in the
+    Render the Pipelines group's Show and All steps even with `page_actions` off: in the
     Workbench's trace (`AlterneraProxyWeb.Workbench.TraceItem`) it opens the
     executions as a tab of their own rather than a modal of the page's.
     """
@@ -1386,6 +1388,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
               toggle_target={@group_toggle_target}
               collapsed={"pipelines" in @collapsed_groups}
               call_links={@call_links}
+              timezone={@timezone}
             />
 
             <.called_by_pipeline
@@ -1497,6 +1500,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
             toggle_target={@group_toggle_target}
             collapsed={"pipelines" in @collapsed_groups}
             call_links={@call_links}
+            timezone={@timezone}
           />
 
           <.called_by_pipeline
@@ -1525,11 +1529,14 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
   attr :toggle_target, :any, default: nil
   attr :collapsed, :boolean, default: false
   attr :call_links, :boolean, default: false
+  attr :timezone, :string, default: "UTC"
 
   # The collapsible Pipelines group of an expanded exchange: the pipelines
-  # that applied (mode, request-head time, a Show link to the Pipeline Executions
-  # modal, the outcome, the calls their Request steps made when `call_links`
-  # is set, each pipeline with its id and an Edit link), then what they
+  # that applied (mode, request-head time, a Show link to the innermost
+  # pipeline's flow on this exchange's execution with an All steps link to
+  # the Pipeline Executions modal beside it, the outcome, the calls their
+  # Request steps made when `call_links` is set, each pipeline with its id
+  # and an Edit link), then what they
   # changed (`ExchangeChanges.changes/1`, with a plain sub-label: the group
   # header already names the section).
   # The changes are computed by the LiveView when it loads the expanded row
@@ -1538,8 +1545,8 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
   defp applied_pipelines(assigns) do
     exchange = assigns.exchange
 
-    # Each with the revision it ran at (`Pipelines.Revisions`): Show draws
-    # that one, the pipeline as this exchange ran it.
+    # Each with the revision it ran at (`Pipelines.Revisions`): the badge
+    # beside its name, and what a deleted pipeline's Show draws.
     info =
       exchange
       |> get_applied_pipelines_info(assigns.tenant_id)
@@ -1555,6 +1562,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
       assigns
       |> assign(:show?, Map.get(exchange, :pipelines_applied, false) == true and info != [])
       |> assign(:pipelines_info, info)
+      |> assign(:flow_pipeline, innermost_pipeline_info(info))
       |> assign(:outcome, pipeline_outcome(exchange, info))
       |> assign(
         :outcome_upstream,
@@ -1631,8 +1639,30 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
               v{@version}
             </span>
           </div>
-          <%!-- `data-workbench-open`: with the Workbench on, the executions
-                open there as a tab instead (`AlterneraProxyWeb.Workbench`). --%>
+          <%!-- Show: the innermost pipeline that still exists, on Executions
+                with this exchange's execution picked. `data-workbench-open`:
+                with the Workbench on, a tab instead of the page
+                (`AlterneraProxyWeb.Workbench`). --%>
+          <.link
+            :if={(@page_actions or @pipeline_executions_show) && @flow_pipeline}
+            id={"#{@dom_id_prefix}show-pipeline-flow-#{@exchange.id}"}
+            data-workbench-open={
+              FlowComponents.workbench_key(@flow_pipeline.id, @exchange.id, tab: :executions)
+            }
+            navigate={
+              FlowComponents.flow_path(@flow_pipeline.id, @exchange.id,
+                tenant_id: Map.get(@flow_pipeline, :tenant_id),
+                tab: :executions
+              )
+            }
+            data-no-expand
+            class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
+          >
+            <.icon name="hero-eye" class="w-3 h-3 mr-0.5" /> Show
+          </.link>
+          <%!-- The cascade with each pipeline's steps and the reasons for
+                the skipped ones: All steps beside Show, or Show itself when
+                no pipeline of the cascade exists any more. --%>
           <button
             :if={@page_actions or @pipeline_executions_show}
             type="button"
@@ -1644,11 +1674,12 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
             data-no-expand
             class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
           >
-            <.icon name="hero-eye" class="w-3 h-3 mr-0.5" /> Show
+            <.icon :if={!@flow_pipeline} name="hero-eye" class="w-3 h-3 mr-0.5" />
+            {steps_link_label(@flow_pipeline)}
           </button>
         </div>
-        <%!-- This view lists no steps; Show opens them, each skipped entry
-              with its reason. --%>
+        <%!-- This view lists no steps; All steps opens them, each skipped
+              entry with its reason. --%>
         <p
           :if={@skipped_entries > 0}
           id={"#{@dom_id_prefix}exchange-pipelines-skipped-#{@exchange.id}"}
@@ -1656,7 +1687,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
         >
           {@skipped_entries} {if @skipped_entries == 1,
             do: "step entry was not applied",
-            else: "step entries were not applied"}. Show lists each with its reason.
+            else: "step entries were not applied"}. {steps_link_label(@flow_pipeline)} lists each with its reason.
         </p>
         <%!-- What the pipelines did to the upstream and whether On error
               ran, with the pipeline and the step from the executions. --%>
@@ -1682,7 +1713,8 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
           :if={@call_links && @call_count > 0}
           exchange_id={@exchange.id}
           call_count={@call_count}
-          target={@target}
+          tenant_id={Map.get(@exchange, :tenant_id) || @tenant_id}
+          timezone={@timezone}
         />
         <ul class="mt-1 space-y-2">
           <li
@@ -1732,64 +1764,32 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
                   title="Copy pipeline ID to clipboard"
                   size={:sm}
                 />
-                <%!-- With the revision the exchange recorded, the pipeline
-                      as it ran here (a deleted one too, from its
-                      versions); without one (an exchange recorded before
-                      revisions), the pipeline as it is now. --%>
+                <%!-- A pipeline that still exists: its flow on Executions,
+                      previewing this exchange (a Workbench tab with the
+                      Workbench on). A deleted one has no such tab to land
+                      on: its flow at the revision the exchange recorded,
+                      drawn from its versions. Neither: nothing to open. --%>
                 <.link
-                  :if={pipeline_info.revision}
+                  :if={applied_pipeline_flow(pipeline_info, @exchange)}
                   id={"#{@dom_id_prefix}show-pipeline-#{applied_pipeline_id(pipeline_info)}-#{@exchange.id}"}
                   data-workbench-open={
                     FlowComponents.workbench_key(
                       applied_pipeline_id(pipeline_info),
                       @exchange.id,
-                      revision: pipeline_info.revision
+                      applied_pipeline_flow(pipeline_info, @exchange)
                     )
                   }
                   navigate={
-                    FlowComponents.flow_path(applied_pipeline_id(pipeline_info), @exchange.id,
-                      revision: pipeline_info.revision,
-                      tenant_id: Map.get(@exchange, :tenant_id)
+                    FlowComponents.flow_path(
+                      applied_pipeline_id(pipeline_info),
+                      @exchange.id,
+                      applied_pipeline_flow(pipeline_info, @exchange)
                     )
                   }
-                  title={"The pipeline as it ran on this exchange (revision #{pipeline_info.revision})"}
+                  title={applied_pipeline_show_title(pipeline_info)}
                   class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
                 >
                   <.icon name="hero-eye" class="w-3 h-3 mr-0.5" /> Show
-                </.link>
-                <.link
-                  :if={pipeline_info.id && !pipeline_info.revision}
-                  id={"#{@dom_id_prefix}show-pipeline-#{pipeline_info.id}-#{@exchange.id}"}
-                  navigate={
-                    PipelineExecutionComponents.pipeline_show_path(
-                      pipeline_info.id,
-                      pipeline_info.name,
-                      Map.get(pipeline_info, :tenant_id)
-                    )
-                  }
-                  class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
-                >
-                  <.icon name="hero-eye" class="w-3 h-3 mr-0.5" /> Show
-                </.link>
-                <%!-- The pipeline as it is now: its flow, where it is
-                      edited, previewing this exchange (a Workbench tab
-                      with the Workbench on). --%>
-                <.link
-                  :if={pipeline_info.id}
-                  id={"#{@dom_id_prefix}open-pipeline-#{pipeline_info.id}-#{@exchange.id}"}
-                  data-workbench-open={
-                    FlowComponents.workbench_key(pipeline_info.id, @exchange.id, tab: :executions)
-                  }
-                  navigate={
-                    FlowComponents.flow_path(pipeline_info.id, @exchange.id,
-                      tenant_id: Map.get(pipeline_info, :tenant_id),
-                      tab: :executions
-                    )
-                  }
-                  title="The pipeline, previewing this exchange"
-                  class="inline-flex items-center text-xs text-purple-600 hover:text-purple-800 dark:text-purple-400 dark:hover:text-purple-300"
-                >
-                  <.icon name="hero-rectangle-group" class="w-3 h-3 mr-0.5" /> Pipeline
                 </.link>
               </div>
             </div>
@@ -1819,7 +1819,12 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
       group="pipelines"
       collapsed={@collapsed}
     >
-      <.exchange_calls_line exchange_id={@exchange.id} call_count={@call_count} target={@target} />
+      <.exchange_calls_line
+        exchange_id={@exchange.id}
+        call_count={@call_count}
+        tenant_id={Map.get(@exchange, :tenant_id) || @tenant_id}
+        timezone={@timezone}
+      />
     </.details_subsection>
     """
   end
@@ -2843,6 +2848,34 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
     end
   end
 
+  # The innermost pipeline of the cascade that still exists, as
+  # `PipelineExecutionComponents.edit_target_execution/1` picks it:
+  # `applied_pipeline_ids` is in the order they ran (the engine numbers
+  # `pipeline_order` over the same list), so the last is the innermost.
+  defp innermost_pipeline_info(pipelines_info),
+    do: pipelines_info |> Enum.filter(& &1.id) |> List.last()
+
+  # What opens the Pipeline Executions modal is called.
+  defp steps_link_label(nil), do: "Show"
+  defp steps_link_label(_flow_pipeline), do: "All steps"
+
+  # The flow options of an applied pipeline's Show, nil when it has none: on
+  # Executions for a pipeline that still exists, else at the revision the
+  # exchange recorded, read from the versions in the exchange's tenant.
+  defp applied_pipeline_flow(%{id: id} = pipeline_info, _exchange) when not is_nil(id),
+    do: [tenant_id: Map.get(pipeline_info, :tenant_id), tab: :executions]
+
+  defp applied_pipeline_flow(%{revision: revision}, exchange) when not is_nil(revision),
+    do: [revision: revision, tenant_id: Map.get(exchange, :tenant_id)]
+
+  defp applied_pipeline_flow(_pipeline_info, _exchange), do: nil
+
+  defp applied_pipeline_show_title(%{id: id}) when not is_nil(id),
+    do: "The pipeline, on this exchange's execution"
+
+  defp applied_pipeline_show_title(%{revision: revision}),
+    do: "The pipeline as it ran on this exchange (revision #{revision})"
+
   # The id an applied pipeline row shows: the live pipeline's, else the
   # deleted one's.
   defp applied_pipeline_id(pipeline_info),
@@ -2929,15 +2962,18 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
     ~H"""
     <%= if @pipelines_applied do %>
       <div class="flex items-center gap-1 text-xs">
-        <%!-- Opens the same executions modal as the expanded row's Show
-             button. Being the closest phx-click binding, it does not bubble
-             into the row's toggle_expand (data-no-expand only guards
-             client-side mode). --%>
+        <%!-- Opens what the expanded row's Show does, the innermost pipeline's
+             flow on this exchange's execution. A row holds no pipeline: which
+             of them still exists takes a read, so the page resolves it on the
+             click (`PipelineExecutionsModal.open_flow/5`, which falls back to
+             the executions), and the row sends only the exchange's id, no key
+             for the Workbench's hook to catch. Being the closest phx-click
+             binding, it does not bubble into the row's toggle_expand
+             (data-no-expand only guards client-side mode). --%>
         <button
           type="button"
           id={"pipelines-badge-#{@exchange_id}"}
-          data-workbench-open={@exchange_id && "pipeline-executions:#{@exchange_id}"}
-          phx-click="show_pipeline_executions"
+          phx-click="show_exchange_pipeline"
           phx-value-exchange-id={@exchange_id}
           phx-target={@target}
           data-no-expand="true"
@@ -4003,35 +4039,82 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
 
   @doc """
   The Pipelines group's Calls line: "N calls" on an exchange whose pipeline
-  made calls, filtering the table to them. `call_count` is read when the
-  row is expanded (`AlterneraProxy.Proxy.ExchangeCalls`), never per table
-  row.
+  made calls, opening the Monitor's HTTP tab filtered to them in a new
+  browser tab (`exchange_calls_path/3`). `call_count` is read when the row is
+  expanded (`AlterneraProxy.Proxy.ExchangeCalls`), never per table row. A
+  plain link with no `data-workbench-open`: the page it leaves stays as it
+  was, and the Workbench's hook has nothing to catch.
   """
   attr :exchange_id, :string, required: true
   attr :call_count, :integer, required: true
-  attr :target, :any, default: nil
+  attr :tenant_id, :string, default: nil
+  attr :timezone, :string, default: "UTC"
 
   def exchange_calls_line(assigns) do
     ~H"""
     <div id={"exchange-calls-line-#{@exchange_id}"} class="mt-1 flex flex-wrap items-center gap-2">
       <span class="text-sm font-medium text-gray-700 dark:text-gray-300">Calls:</span>
-      <button
-        type="button"
+      <a
         id={"exchange-calls-#{@exchange_id}"}
+        href={exchange_calls_path(@exchange_id, @tenant_id, @timezone)}
+        target="_blank"
+        rel="noopener"
         data-no-expand
-        title="Show the calls this exchange's pipeline made"
-        phx-click="show_exchange_calls"
-        phx-value-id={@exchange_id}
-        phx-target={@target}
+        title="Open the calls this exchange's pipeline made in a new browser tab"
         class="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:underline"
       >
         <%!-- A literal span rather than <.icon>: this renders inside a
               stream row, where a static class is shared across the diff. --%>
         <span class="hero-arrow-top-right-on-square w-3 h-3" />
         {@call_count} {if @call_count == 1, do: "call", else: "calls"}
-      </button>
+      </a>
     </div>
     """
+  end
+
+  # The HTTP tab holding an exchange's calls, from the address alone: its
+  # filter, its tenant, and a custom range, as the tab's default last hour
+  # would miss an older exchange's. A call starts after its parent, so the
+  # range opens a minute before the parent's id (rounded down to the minute
+  # `datetime-local` holds; the margin is for the clocks of two nodes) and
+  # closes a day after it, written in the viewer's timezone, in which the
+  # monitor reads it back. The row is a snapshot, so the range does not use
+  # the time of the render.
+  defp exchange_calls_path(exchange_id, tenant_id, timezone) do
+    query =
+      [
+        {"monitor_tab", "http"},
+        {"parent_exchange_id", exchange_id},
+        {"tenant_id", tenant_id}
+      ] ++ exchange_calls_range(exchange_id, timezone)
+
+    "/monitor?" <> URI.encode_query(Enum.filter(query, fn {_key, value} -> value end))
+  end
+
+  defp exchange_calls_range(exchange_id, timezone) do
+    with {:ok, started} <- UUIDv7.to_datetime(exchange_id),
+         {:ok, local} <- DateTime.shift_zone(started, timezone) do
+      [
+        {"time_range", "custom"},
+        {"date_from", calls_range_bound(local, -60)},
+        {"date_to", calls_range_bound(local, 86_400)}
+      ]
+    else
+      {:error, reason} ->
+        Logger.warning(
+          "No time range for the calls of exchange #{exchange_id} in #{timezone}: " <>
+            inspect(reason)
+        )
+
+        []
+    end
+  end
+
+  defp calls_range_bound(local, seconds) do
+    local
+    |> DateTime.to_naive()
+    |> NaiveDateTime.add(seconds, :second)
+    |> Calendar.strftime("%Y-%m-%dT%H:%M")
   end
 
   # Whether the expanded exchange's trace panel is worth showing: the trace

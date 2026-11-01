@@ -138,16 +138,18 @@ defmodule AlterneraProxyWeb.WorkbenchViewerOpenersTest do
   end
 
   describe "an exchange's details" do
-    test "name the pipeline executions on the Pipelines Show and the badge",
+    test "name the pipeline's flow on Show and the executions on All steps",
          %{conn: conn} = ctx do
       {:ok, view, _html} = live(conn, ~p"/monitor")
       render_async(view, 5_000)
       item = "pipeline-executions:#{ctx.exchange.id}"
 
-      assert has_element?(
-               view,
-               "#pipelines-badge-#{ctx.exchange.id}[data-workbench-open='#{item}']"
-             )
+      flow =
+        "pipeline-flow:#{ctx.pipeline.id}?exchange=#{ctx.exchange.id}&pipeline_tab=executions"
+
+      # The row names nothing: its pipeline is read on the click.
+      assert has_element?(view, "#pipelines-badge-#{ctx.exchange.id}")
+      refute has_element?(view, "#pipelines-badge-#{ctx.exchange.id}[data-workbench-open]")
 
       view
       |> element("[data-row-id='#{ctx.exchange.id}'] .main-row-content")
@@ -155,7 +157,14 @@ defmodule AlterneraProxyWeb.WorkbenchViewerOpenersTest do
 
       assert has_element?(
                view,
-               "#show-pipeline-executions-#{ctx.exchange.id}[data-workbench-open='#{item}']"
+               "#show-pipeline-executions-#{ctx.exchange.id}[data-workbench-open='#{item}']",
+               "All steps"
+             )
+
+      assert has_element?(
+               view,
+               ~s(#show-pipeline-flow-#{ctx.exchange.id}[data-workbench-open="#{flow}"]),
+               "Show"
              )
     end
 

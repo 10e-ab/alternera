@@ -1,11 +1,11 @@
 defmodule AlterneraProxyWeb.Components.HttpExchangeAppliedPipelinesTest do
   @moduledoc """
   The expanded exchange's Applied Pipelines list: each pipeline that applied
-  is named, with Show and Pipeline links, however many applied; a pipeline
+  is named, with its Show link, however many applied; a pipeline
   deleted since keeps the name its versions last recorded, marked deleted
-  and with no links. An exchange that recorded the revisions its pipelines
-  ran at shows each one at that revision (the flow view), a deleted one
-  too.
+  and with no links. Show opens a pipeline that exists on its flow's
+  Executions, previewing the exchange; a deleted one, at the revision the
+  exchange recorded, from its versions.
   """
   use AlterneraProxy.DataCase, async: true
 
@@ -46,7 +46,7 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeAppliedPipelinesTest do
   defp destroy!(pipeline),
     do: Ash.destroy!(pipeline, authorize?: false, tenant: pipeline.tenant_id)
 
-  test "a single pipeline is named, with Show and Pipeline links", %{tenant: tenant} do
+  test "a single pipeline is named, with its Show link", %{tenant: tenant} do
     pipeline = insert_pipeline(%{tenant_id: tenant.id, name: "Orders auth"})
     {exchange, doc} = details(tenant, [pipeline.id])
 
@@ -55,20 +55,9 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeAppliedPipelinesTest do
     refute row(doc, exchange, 0) |> LazyHTML.text() =~
              "Pipeline #{String.slice(pipeline.id, 0, 8)}"
 
+    # Show: the flow on Executions, previewing this exchange.
     [show] = href(doc, "#show-pipeline-#{pipeline.id}-#{exchange.id}")
     uri = URI.parse(show)
-    assert uri.path == "/pipelines"
-
-    assert URI.decode_query(uri.query) == %{
-             "pipelines_view" => "table",
-             "pipelines_list_name" => "Orders auth",
-             "pipelines_row_expanded" => pipeline.id,
-             "tenant_id" => tenant.id
-           }
-
-    # Pipeline: the flow as it is now, previewing this exchange.
-    [open] = href(doc, "#open-pipeline-#{pipeline.id}-#{exchange.id}")
-    uri = URI.parse(open)
     assert uri.path == "/pipelines/#{pipeline.id}/flow"
 
     assert URI.decode_query(uri.query) == %{
@@ -78,9 +67,42 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeAppliedPipelinesTest do
            }
 
     assert doc
-           |> LazyHTML.query("#open-pipeline-#{pipeline.id}-#{exchange.id}")
+           |> LazyHTML.query("#show-pipeline-#{pipeline.id}-#{exchange.id}")
            |> LazyHTML.attribute("data-workbench-open") ==
              ["pipeline-flow:#{pipeline.id}?exchange=#{exchange.id}&pipeline_tab=executions"]
+
+    assert row(doc, exchange, 0) |> LazyHTML.query("a") |> Enum.count() == 1
+    assert row(doc, exchange, 0) |> LazyHTML.text() =~ "Show"
+  end
+
+  test "skipped entries are sent to All steps, or to Show with no pipeline left",
+       %{tenant: tenant} do
+    pipeline = insert_pipeline(%{tenant_id: tenant.id, name: "Skips"})
+
+    note = fn ids ->
+      exchange = %{
+        id: Ecto.UUID.generate(),
+        method: "GET",
+        url: "https://shop.example/orders",
+        status_code: 200,
+        response_time_us: 1_000,
+        response_text_body: "ok",
+        tenant_id: tenant.id,
+        pipelines_applied: true,
+        applied_pipeline_ids: ids,
+        pipeline_changes: %{state: :gone, pipeline_count: 1, skipped_entries: 2}
+      }
+
+      html = render_component(&HttpExchangeComponents.http_exchange_details/1, exchange: exchange)
+
+      html
+      |> LazyHTML.from_fragment()
+      |> LazyHTML.query("#exchange-pipelines-skipped-#{exchange.id}")
+      |> LazyHTML.text()
+    end
+
+    assert note.([pipeline.id]) =~ "All steps lists each with its reason"
+    assert note.([Ecto.UUID.generate()]) =~ "Show lists each with its reason"
   end
 
   test "every pipeline of a chain is named with its own links, in order", %{tenant: tenant} do
@@ -93,7 +115,6 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeAppliedPipelinesTest do
 
     for pipeline <- [first, second] do
       assert [_] = href(doc, "#show-pipeline-#{pipeline.id}-#{exchange.id}")
-      assert [_] = href(doc, "#open-pipeline-#{pipeline.id}-#{exchange.id}")
     end
   end
 
@@ -115,7 +136,6 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeAppliedPipelinesTest do
     assert text =~ "deleted"
     assert text =~ pipeline.id
     assert Enum.empty?(LazyHTML.query(doc, "#show-pipeline-#{pipeline.id}-#{exchange.id}"))
-    assert Enum.empty?(LazyHTML.query(doc, "#open-pipeline-#{pipeline.id}-#{exchange.id}"))
   end
 
   test "a chain with a deleted pipeline names both", %{tenant: tenant} do
@@ -127,30 +147,21 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeAppliedPipelinesTest do
 
     assert row(doc, exchange, 0) |> LazyHTML.text() =~ "Still here"
     assert row(doc, exchange, 1) |> LazyHTML.text() =~ "Gone now"
-    assert [_] = href(doc, "#open-pipeline-#{live.id}-#{exchange.id}")
+    assert [_] = href(doc, "#show-pipeline-#{live.id}-#{exchange.id}")
   end
 
-  test "with the revision it ran at, Show opens the flow at that revision", %{tenant: tenant} do
+  test "with a recorded revision, a pipeline that exists still opens on Executions",
+       %{tenant: tenant} do
     pipeline = insert_pipeline(%{tenant_id: tenant.id, name: "Orders auth"})
     {exchange, doc} = details(tenant, [pipeline.id], %{pipeline.id => 3})
 
-    [show] = href(doc, "#show-pipeline-#{pipeline.id}-#{exchange.id}")
-    uri = URI.parse(show)
-    assert uri.path == "/pipelines/#{pipeline.id}/flow"
+    assert [show] = href(doc, "#show-pipeline-#{pipeline.id}-#{exchange.id}")
 
-    assert URI.decode_query(uri.query) == %{
+    assert URI.decode_query(URI.parse(show).query) == %{
              "exchange" => exchange.id,
-             "revision" => "3",
+             "pipeline_tab" => "executions",
              "tenant_id" => tenant.id
            }
-
-    assert [workbench] =
-             doc
-             |> LazyHTML.query("#show-pipeline-#{pipeline.id}-#{exchange.id}")
-             |> LazyHTML.attribute("data-workbench-open")
-
-    assert workbench ==
-             "pipeline-flow:#{pipeline.id}?exchange=#{exchange.id}&revision=3"
   end
 
   test "a deleted pipeline with its revision is still shown, from its versions",
@@ -162,8 +173,19 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeAppliedPipelinesTest do
 
     assert row(doc, exchange, 0) |> LazyHTML.text() =~ "deleted"
     [show] = href(doc, "#show-pipeline-#{pipeline.id}-#{exchange.id}")
-    assert URI.parse(show).path == "/pipelines/#{pipeline.id}/flow"
-    assert Enum.empty?(LazyHTML.query(doc, "#open-pipeline-#{pipeline.id}-#{exchange.id}"))
+    uri = URI.parse(show)
+    assert uri.path == "/pipelines/#{pipeline.id}/flow"
+
+    assert URI.decode_query(uri.query) == %{
+             "exchange" => exchange.id,
+             "revision" => "1",
+             "tenant_id" => tenant.id
+           }
+
+    assert doc
+           |> LazyHTML.query("#show-pipeline-#{pipeline.id}-#{exchange.id}")
+           |> LazyHTML.attribute("data-workbench-open") ==
+             ["pipeline-flow:#{pipeline.id}?exchange=#{exchange.id}&revision=1"]
   end
 
   test "an id no version knows falls back to the short id", %{tenant: tenant} do

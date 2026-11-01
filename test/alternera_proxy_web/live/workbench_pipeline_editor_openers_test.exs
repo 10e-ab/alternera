@@ -4,8 +4,8 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
   `docs/WORKBENCH_DESIGN.md`): the Pipelines page's New,
   the `/pipelines/:id/edit` and `/pipelines/new` routes (which then show the
   list), and Create pipeline from an exchange (the monitor, Search, the trace
-  item). The list's, an exchange's and an execution's Pipeline links, and the
-  Pipeline Executions item's View pipeline, open the pipeline's flow
+  item). The list's and an execution's Pipeline links, an exchange's pipeline
+  Show, and the Pipeline Executions item's View pipeline, open the pipeline's flow
   (`pipeline-flow:`), where it is edited. Each opens a tab; the page behind
   stays. The Workbench is not connected in a page test, so a
   request from the server waits for it as the `workbench:open` event the
@@ -242,13 +242,13 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineEditorOpenersTest do
       assert_push_event(view, "workbench:open", %{item: ^item})
     end
 
-    test "an exchange's Pipeline link names the flow's tab, previewing the exchange",
+    test "an exchange's pipeline Show names the flow's tab, previewing the exchange",
          %{conn: conn} = ctx do
       view = open_monitor_row(conn, ctx.exchange)
 
       assert has_element?(
                view,
-               "#open-pipeline-#{ctx.pipeline.id}-#{ctx.exchange.id}" <>
+               "#show-pipeline-#{ctx.pipeline.id}-#{ctx.exchange.id}" <>
                  "[data-workbench-open='pipeline-flow:#{ctx.pipeline.id}?exchange=#{ctx.exchange.id}&pipeline_tab=executions']"
              )
     end
