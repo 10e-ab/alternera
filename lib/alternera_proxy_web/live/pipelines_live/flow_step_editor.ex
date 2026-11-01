@@ -42,8 +42,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.StepEditing
   alias AlterneraProxy.Plugins
-  alias AlterneraProxy.Plugins.Script.Starter
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepBodies
@@ -186,7 +186,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
     {:ok, socket |> load_editor_context() |> generate_due()}
   end
 
-  # The Script starter of `source` (the step's input in the dry run, or
+  # The plugin's starter of `source` (the step's input in the dry run, or
   # the exchange's request or response body as recorded) in its settings,
   # saved into the draft: `{:ok, socket, settings}` (the editor form), or
   # `{:error, socket, why}`.
@@ -194,7 +194,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
     %{flow: flow, node: node, current_user: user} = socket.assigns
 
     with {:ok, body, side} <- source_body(flow, node, source),
-         {:ok, starter} <- starter(body, side, mode) do
+         {:ok, starter} <- starter(node, body, side, mode) do
       settings = Editor.with_starter_settings(current_settings(socket), starter)
 
       case FlowState.save_step(flow, node, settings, user) do
@@ -210,14 +210,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
       end
     else
       {:error, why} ->
-        Logger.info("PipelinesLive.FlowStepEditor: no Script starter for #{node.path}: #{why}")
+        Logger.info("PipelinesLive.FlowStepEditor: no starter for #{node.path}: #{why}")
         {:error, socket, why}
     end
   end
 
   defp source_body(flow, node, :step_input), do: FlowState.step_input(flow, node)
 
-  # The script reads its own side whatever body it is built from.
+  # The step reads its own side whatever body it is built from.
   defp source_body(flow, node, source) when source in [:request, :response] do
     side = Draft.side_atom(node.side)
 
@@ -227,22 +227,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
     end
   end
 
-  defp starter(body, side, mode) do
-    case Starter.starter(body, side, mode) do
+  defp starter(node, body, side, mode) do
+    case StepEditing.starter(node.plugin, body, side, mode) do
       {:ok, starter} -> {:ok, starter}
       :error -> {:error, "the #{side} body is empty"}
     end
   end
 
-  # A Script step just added: its starter, once, as soon as the dry run
-  # reaches it, while its source is still the one it was added with.
-  defp generate_due(
-         %{assigns: %{editing?: true, node: %{plugin: "script"} = node, flow: flow}} = socket
-       ) do
-    settings = current_settings(socket)
-
+  # A step just added: its plugin's starter, once, as soon as the dry run
+  # reaches it, while its settings are still the ones it was added with.
+  defp generate_due(%{assigns: %{editing?: true, node: node, flow: flow}} = socket) do
     if flow.starter_due == node.path and socket.assigns.auto_generated != node.step_id and
-         settings["source"] == Starter.default_source(Draft.side_atom(node.side)) do
+         StepEditing.starter?(node.plugin) and as_added?(current_settings(socket), node) do
       case generate(socket, :full_body) do
         {:ok, socket, settings} ->
           send_update(editor(node), %{
@@ -262,6 +258,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   end
 
   defp generate_due(socket), do: socket
+
+  defp as_added?(settings, node) do
+    initial = StepEditing.initial_settings(node.plugin, Draft.side_atom(node.side))
+    Map.take(settings, Map.keys(initial)) == initial
+  end
 
   # The step's settings as the editor last reported them, else as drawn.
   defp current_settings(%{assigns: %{latest: %{} = latest}}), do: latest
@@ -363,7 +364,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
                 json_paths={FlowState.json_paths(@flow)}
                 name_hints={NameHints.none()}
                 played_header_names={[]}
-                step_input?={@editing? and @node.plugin == "script"}
+                step_input?={@editing? and StepEditing.starter?(@node.plugin)}
                 input_as_recorded?={false}
                 starter={nil}
                 pipelines={@call_targets || []}

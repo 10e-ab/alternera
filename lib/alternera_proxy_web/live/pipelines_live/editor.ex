@@ -54,6 +54,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   alias AlterneraProxy.Pipelines.PreviewUpstream
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.SiteUpstream
+  alias AlterneraProxy.Pipelines.StepEditing
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Pipelines.VarRefs
   alias AlterneraProxy.Settings
@@ -266,14 +267,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
     sections = socket.assigns.sections
 
     found =
-      if socket.assigns.read_only, do: :read_only, else: EditorTree.find(sections, key)
+      if socket.assigns.read_only, do: :read_only, else: starter_step(sections, key)
 
     case found do
       :read_only ->
         Logger.warning("PipelinesLive.Editor ignored a starter request: the editor is read-only")
         {:ok, socket}
 
-      {:ok, %{kind: :step, plugin: "script", settings: settings}, _list, _index} ->
+      {:ok, %{settings: settings}} ->
         case PreviewRuntime.step_input_starter(socket, sections, key, mode, source) do
           {:ok, starter} ->
             send_update(step_editor, %{generate_note: nil})
@@ -292,14 +293,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
              |> PreviewRuntime.draft_changed()}
 
           {:none, why} ->
-            Logger.info("PipelinesLive.Editor: no Script starter for step #{key}: #{why}")
+            Logger.info("PipelinesLive.Editor: no starter for step #{key}: #{why}")
             send_update(step_editor, %{generate_note: "No body before this step: #{why}."})
             {:ok, socket}
         end
 
       _other ->
         Logger.warning(
-          "PipelinesLive.Editor ignored a starter request for step #{key}: no Script step there"
+          "PipelinesLive.Editor ignored a starter request for step #{key}: it has none"
         )
 
         {:ok, socket}
@@ -967,10 +968,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   A Script starter goes into the step with the mode it is written for
   (a Stream starter names its array in its own `stream` line).
   """
-  def with_starter_settings(settings, starter) do
-    settings
-    |> Map.put("source", starter.source)
-    |> Map.put("mode", Atom.to_string(starter.mode))
+  def with_starter_settings(settings, starter), do: Map.merge(settings, starter.settings)
+
+  defp starter_step(sections, key) do
+    with {:ok, %{kind: :step, plugin: plugin} = step, _list, _index} <-
+           EditorTree.find(sections, key),
+         true <- StepEditing.starter?(plugin) do
+      {:ok, step}
+    end
   end
 
   # The path label offered to a new pipeline (`PathLabel.suggest/2`), its

@@ -38,13 +38,6 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
       {AlterneraProxy.Plugins.Script.Lua, :check, 1},
       {@settings, :max_source_bytes, 0}
     ],
-    # The starter callbacks of the web side.
-    AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime => [{@starter, :starter, 3}],
-    AlterneraProxyWeb.PipelinesLive.FlowStepEditor => [
-      {@starter, :default_source, 1},
-      {@starter, :starter, 3}
-    ],
-    AlterneraProxyWeb.PipelinesLive.NewStep => [{@starter, :default_source, 1}],
     # Script's own editor, which is still in the web application.
     AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor => [
       {AlterneraProxy.Plugins.Script, :init, 1},
@@ -64,8 +57,10 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
 
   # `"script"` as a literal, per file, outside Script itself. The export format's
   # three in `exporter.ex` and `importer.ex` name a test's response script, and
-  # `pipeline_guide.ex` and `pipeline_profiles.ex` hold content. The rest are
-  # sites a second scripting plugin does not get.
+  # `pipeline_guide.ex` and `pipeline_profiles.ex` hold content. `format.ex`
+  # binds a Script's stored source on import, `runner.ex` and `secret_parts.ex`
+  # read how a step runs: sites of the core, no web side, that a second scripting
+  # plugin does not get yet.
   @script_literals %{
     "lib/alternera_proxy/export_import/exporter.ex" => 1,
     "lib/alternera_proxy/export_import/format.ex" => 1,
@@ -73,15 +68,7 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
     "lib/alternera_proxy/mcp/pipeline_guide.ex" => 2,
     "lib/alternera_proxy/pipelines/runner.ex" => 1,
     "lib/alternera_proxy/pipelines/secret_parts.ex" => 3,
-    "lib/alternera_proxy/testing/pipeline_profiles.ex" => 1,
-    "lib/alternera_proxy_web/components/pipeline_execution_components.ex" => 1,
-    "lib/alternera_proxy_web/live/pipelines_live/editor.ex" => 1,
-    "lib/alternera_proxy_web/live/pipelines_live/editor/draft.ex" => 2,
-    "lib/alternera_proxy_web/live/pipelines_live/editor/events.ex" => 1,
-    "lib/alternera_proxy_web/live/pipelines_live/flow_call_inputs.ex" => 1,
-    "lib/alternera_proxy_web/live/pipelines_live/flow_editing.ex" => 1,
-    "lib/alternera_proxy_web/live/pipelines_live/flow_step_editor.ex" => 2,
-    "lib/alternera_proxy_web/live/pipelines_live/new_step.ex" => 1
+    "lib/alternera_proxy/testing/pipeline_profiles.ex" => 1
   }
 
   # Script and its editor, which may name themselves.

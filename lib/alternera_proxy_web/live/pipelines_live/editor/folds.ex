@@ -20,12 +20,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Folds do
   """
 
   alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.StepEditing
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
 
   # The built-in step editors (`plugin.editor/0`, `{:builtin, id}`) that draw
   # a Configuration toggle (`StepFields.section_toggle/1`). `FoldsTest`
   # checks the list against the editors' source. An editor a plugin brings
-  # draws none, so its steps have no "configuration" fold.
+  # says so itself (`StepEditing.configuration_toggle?/1`).
   @configuration_editors ~w(call configuration fail request respond return script store transform validate)a
 
   @doc "The built-in step editors that draw a Configuration toggle, by their `{:builtin, id}` id."
@@ -58,7 +59,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Folds do
     case PluginRegistry.fetch(id) do
       {:ok, plugin} ->
         PluginRegistry.licensed?(plugin) and
-          match?({:builtin, id} when id in @configuration_editors, plugin.editor())
+          (match?({:builtin, id} when id in @configuration_editors, plugin.editor()) or
+             StepEditing.configuration_toggle?(plugin))
 
       :error ->
         false

@@ -108,9 +108,11 @@ defmodule AlterneraProxy.Plugins.Script do
   alias AlterneraProxy.Plugins.Script.Reads
   alias AlterneraProxy.Plugins.Script.Sandbox
   alias AlterneraProxy.Plugins.Script.Settings
+  alias AlterneraProxy.Plugins.Script.Starter
   alias AlterneraProxy.Plugins.Script.XmlRecordStream
 
   @behaviour AlterneraProxy.Plugin.Provisional.Analysis
+  @behaviour AlterneraProxy.Plugin.Provisional.Editing
 
   @impl AlterneraProxy.Plugin.Provisional.Analysis
   def step_reads(settings) do
@@ -134,6 +136,29 @@ defmodule AlterneraProxy.Plugins.Script do
 
   @impl AlterneraProxy.Plugin.Provisional.Analysis
   def own_heap?, do: true
+
+  # A new step's script returns its side's body as it is; the pipeline editor
+  # puts the starter of its input in place of it when there is one.
+  @impl AlterneraProxy.Plugin.Provisional.Editing
+  def initial_settings(side) do
+    %{"language" => "lua", "mode" => "full_body", "source" => Starter.default_source(side)}
+  end
+
+  @impl AlterneraProxy.Plugin.Provisional.Editing
+  def starter(body, side, mode) do
+    with {:ok, %{source: source, mode: mode}} <- Starter.starter(body, side, mode) do
+      settings = %{"source" => source, "mode" => Atom.to_string(mode)}
+      {:ok, %{settings: settings, source: source}}
+    end
+  end
+
+  @impl AlterneraProxy.Plugin.Provisional.Editing
+  def configuration_toggle?, do: true
+
+  # Whether it streams is its mode, a choice the user makes; one that reads and
+  # writes no body runs on the head instead.
+  @impl AlterneraProxy.Plugin.Provisional.Editing
+  def chooses_streaming?, do: true
 
   defp source_of(settings) do
     case Map.get(settings, "source", Map.get(settings, :source)) do

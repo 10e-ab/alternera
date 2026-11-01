@@ -37,6 +37,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Pipelines.StepEditing
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
 
   # The direction a step on `side` (`EditorTree.side_of/2`) is prepared
@@ -272,9 +273,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
   side streams only when all its body steps do). A side without a
   streaming step gets no cues: holding is the norm, so it is only worth
   saying beside one that streams. Worked out once per render of the step
-  list. A Script step gets its cue whatever its section does, since
-  whether it streams is its mode, a choice the user makes; one that
-  reads and writes no body runs on the head instead (`Script.requirements/1`),
+  list. A plugin that chooses whether to stream
+  (`Plugin.Provisional.Editing`) gets its cue whatever its section does; a
+  step of one that reads and writes no body runs on the head instead,
   holding nothing, and its cue says that (`:head`).
   """
   def streaming_cues(sections) do
@@ -292,9 +293,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
             body_step?(node.plugin, node.settings, side) ->
               [{node.key, step_streams(node.plugin, node.settings, side)}]
 
-            # A Script step always gets its cue: its mode says which it
-            # does, or that it runs before the body.
-            node.plugin == "script" ->
+            # Its cue says which it does, or that it runs before the body.
+            StepEditing.chooses_streaming?(node.plugin) ->
               [{node.key, :head}]
 
             true ->
@@ -302,11 +302,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
           end
         end)
 
-      # A Script step always says which it does: its mode is the choice.
+      # A step that chooses always says which it does.
       cues =
         if Enum.any?(cues, fn {_key, streams} -> streams == true end),
           do: cues,
-          else: Enum.filter(cues, fn {key, _streams} -> script_key?(sections, key) end)
+          else: Enum.filter(cues, fn {key, _streams} -> chooses_key?(sections, key) end)
 
       Map.merge(acc, Map.new(cues))
     end)
@@ -345,8 +345,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
       ]
   end
 
-  defp script_key?(sections, key) do
-    match?({:ok, %{plugin: "script"}, _list, _index}, EditorTree.find(sections, key))
+  defp chooses_key?(sections, key) do
+    case EditorTree.find(sections, key) do
+      {:ok, %{plugin: plugin}, _list, _index} -> StepEditing.chooses_streaming?(plugin)
+      _none -> false
+    end
   end
 
   # A step's `streams?/1` answer for its settings as they stand, prepared

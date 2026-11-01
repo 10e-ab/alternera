@@ -85,7 +85,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime do
   alias AlterneraProxy.Pipelines.PreviewInputs
   alias AlterneraProxy.Pipelines.PreviewUpstream
   alias AlterneraProxy.Pipelines.SavedStepOutputs
-  alias AlterneraProxy.Plugins.Script.Starter
+  alias AlterneraProxy.Pipelines.StepEditing
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
@@ -410,17 +410,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime do
   end
 
   @doc """
-  The Script starter for the step `key`: the shape of its side's body as
+  The plugin's starter for the step `key`, built from its side's body as
   the enabled steps the walk visits before it leave it, run on the
   preview exchange with the preview's own body phase
-  (`Pipelines.Preview.step_input/4`), or `return req.body` / `return
-  res.body` when that body is not JSON. Key names only, never values: the
-  body itself goes nowhere else. `{:ok, %{source, mode}}`
-  (`Starter.starter/2`) or `{:none, why}`.
+  (`Pipelines.Preview.step_input/4`). `{:ok, starter}`
+  (`Plugin.Provisional.Editing.starter/3`) or `{:none, why}`.
   """
   def step_input_starter(socket, sections, key, mode \\ :full_body, source \\ :step_input)
 
-  # The exchange's body as recorded, for a script on the step's own side.
+  # The exchange's body as recorded, for a step on its own side.
   def step_input_starter(socket, sections, key, mode, source)
       when source in [:request, :response] do
     side = Draft.side_atom(EditorTree.side_of(sections, key))
@@ -428,7 +426,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime do
 
     with {:ok, exchange} <- recorded_exchange(socket),
          body when is_binary(body) and body != "" <- Map.get(exchange, field),
-         {:ok, starter} <- Starter.starter(body, side, mode) do
+         {:ok, starter} <- StepEditing.starter(plugin_at(sections, key), body, side, mode) do
       {:ok, starter}
     else
       {:none, why} -> {:none, why}
@@ -443,7 +441,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime do
       {:ok, pipeline, exchange} ->
         with {:ok, body, _content_type} <-
                Pipelines.Preview.step_input(pipeline, exchange, side, sample: sample_opts(socket)),
-             {:ok, starter} <- Starter.starter(body, side, mode) do
+             {:ok, starter} <- StepEditing.starter(plugin_at(sections, key), body, side, mode) do
           {:ok, starter}
         else
           {:error, reason} -> {:none, reason}
@@ -453,6 +451,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime do
       {:none, why} ->
         {:none, why}
     end
+  end
+
+  defp plugin_at(sections, key) do
+    {:ok, %{plugin: plugin}, _list, _index} = EditorTree.find(sections, key)
+    plugin
   end
 
   defp recorded_exchange(socket) do

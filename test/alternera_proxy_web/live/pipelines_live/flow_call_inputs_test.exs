@@ -395,11 +395,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowCallInputsTest do
         request_outcomes: [
           %{
             path: "a",
+            plugin: "call",
             inputs: %{"x" => "1"},
             calls: [%{path: "in", inputs: %{"y" => "2"}}]
           },
           %{
             path: "b",
+            plugin: "call",
             calls: [%{path: "in", inputs: %{"z" => "3"}}]
           }
         ]
