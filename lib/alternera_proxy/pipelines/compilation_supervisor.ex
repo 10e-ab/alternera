@@ -33,7 +33,6 @@ defmodule AlterneraProxy.Pipelines.CompilationSupervisor do
   require Logger
 
   alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Runtime
   alias AlterneraProxy.Pipelines.Storage
   alias PubSub
@@ -300,7 +299,14 @@ defmodule AlterneraProxy.Pipelines.CompilationSupervisor do
     with {:ok, _status} <- Storage.set_compiling(tenant_id),
          {:ok, pipelines} <- fetch_tenant_pipelines(tenant_id),
          {:ok, version} <- compile_and_store_with_retry(tenant_id, pipelines, compiler_options),
-         :ok <- maybe_load_module(tenant_id, version, load_after_compile) do
+         :ok <-
+           activate_unless_released(
+             tenant_id,
+             version,
+             pipelines,
+             load_after_compile,
+             compiler_options
+           ) do
       Logger.info("Successfully completed compilation for tenant #{tenant_id} version #{version}")
 
       # Broadcast compilation success
@@ -328,18 +334,15 @@ defmodule AlterneraProxy.Pipelines.CompilationSupervisor do
   end
 
   defp fetch_tenant_pipelines(tenant_id) do
-    case Pipeline.list_enabled_pipelines_by_tenant(tenant_id,
-           actor: AlterneraProxy.SystemActor.new(),
-           tenant: tenant_id
-         ) do
+    # What everyone gets: a compile never takes in an unreleased candidate.
+    case Pipelines.Releases.live_pipelines(tenant_id) do
       {:ok, pipelines} ->
         # Convert to maps for compilation
         pipeline_maps = Enum.map(pipelines, &pipeline_to_map/1)
         {:ok, pipeline_maps}
 
-      {:error, error} ->
-        Logger.error("Failed to fetch pipelines for tenant #{tenant_id}: #{inspect(error)}")
-        {:error, "Failed to fetch pipelines: #{inspect(error)}"}
+      :error ->
+        {:error, "Failed to fetch pipelines"}
     end
   end
 
@@ -475,6 +478,18 @@ defmodule AlterneraProxy.Pipelines.CompilationSupervisor do
       {:error, error} ->
         Logger.error("Failed to store compiled module for tenant #{tenant_id}: #{inspect(error)}")
         {:error, "Failed to store compiled module: #{inspect(error)}"}
+    end
+  end
+
+  # A release while this compile ran: what it built is no longer what
+  # everyone gets, and the release's own compile was refused as a second
+  # one for this tenant. So this one goes round again from the new set.
+  defp activate_unless_released(tenant_id, version, pipelines, load_after_compile, options) do
+    if Pipelines.Releases.compiled_current?(tenant_id, pipelines) do
+      maybe_load_module(tenant_id, version, load_after_compile)
+    else
+      Logger.info("Tenant #{tenant_id} released during compile; compiling again")
+      do_compile_tenant(tenant_id, load_after_compile, options)
     end
   end
 

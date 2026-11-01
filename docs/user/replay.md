@@ -49,6 +49,12 @@ executions** under them. A private pipeline offers none of these: no request
 reaches it. Nor does an exchange that is no longer stored, except the
 connected one while the pipeline keeps its copy.
 
+On a tenant with [release control](pipelines.md#releases), **Send as release
+preview** beside **Record this replay** sends the request as
+[preview traffic](pipelines.md#releases), with no token to make or paste. It
+starts on when you come from a pipeline and off from anywhere else, and a
+direct send cannot use it.
+
 It is the same screen, with the pipeline named above the request (in the title
 row of the dialog). A
 warning says what the send does: a method other than GET, HEAD or OPTIONS

@@ -19,7 +19,26 @@ defmodule AlterneraProxy.Pipelines.CallTargets do
   """
 
   alias AlterneraProxy.Pipelines.Engine
+  alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Runner
+
+  @doc "The ids of the pipelines `pipeline`'s Call and For each steps run, at any depth."
+  @spec called_ids(map()) :: [String.t()]
+  def called_ids(pipeline) do
+    Flow.keys()
+    |> Enum.flat_map(&Flow.get(pipeline, &1))
+    |> Node.steps_in()
+    |> Enum.flat_map(fn
+      %{"plugin" => plugin, "settings" => %{"pipeline_id" => id}}
+      when plugin in ["call", "for_each"] and is_binary(id) ->
+        [id]
+
+      _other ->
+        []
+    end)
+    |> Enum.uniq()
+  end
 
   @doc "`{:ok, prepared_pipeline}` or `:error` when no enabled pipeline of the tenant is `target`."
   @spec fetch(String.t() | nil, String.t() | nil) :: {:ok, map()} | :error
@@ -66,6 +85,29 @@ defmodule AlterneraProxy.Pipelines.CallTargets do
   end
 
   def draft(_drafts, _target), do: :error
+
+  @doc """
+  `pipelines` prepared as a run's own callees (`:pipeline_call_targets`),
+  each under its id and its name.
+  """
+  @spec by_id_and_name([map()], String.t()) :: %{String.t() => map()}
+  def by_id_and_name(pipelines, tenant_id) do
+    Enum.reduce(pipelines, %{}, fn pipeline, acc ->
+      id = Map.get(pipeline, :id) || Map.get(pipeline, "id")
+      name = Map.get(pipeline, :name)
+
+      prepared =
+        Runner.prepare_pipeline(Map.put_new(pipeline, :tenant_id, tenant_id), %{
+          tenant_id: tenant_id,
+          pipeline_id: id,
+          pipeline_name: name
+        })
+
+      acc
+      |> Map.put(to_string(id), prepared)
+      |> then(&if(name, do: Map.put(&1, name, prepared), else: &1))
+    end)
+  end
 
   @doc """
   The tenant's enabled pipelines as a call finds them (the engine's cache,

@@ -290,6 +290,14 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       :stores,
       "pipelines_live/stores_tab.html.heex"
     ),
+    tab.(
+      :pipeline_releases,
+      @pipelines_bar,
+      "releases",
+      "/pipelines?pipelines_tab=releases",
+      :pipeline_releases,
+      "pipelines_live/releases_tab.ex"
+    ),
 
     # ── tests tabs ─────────────────────────────────────────────────────
     tab.(

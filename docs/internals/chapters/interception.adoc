@@ -4416,6 +4416,125 @@ upstream answered (`answer_response/7`, `answer_in_place/4`) is not
 replaced.
 
 [[body-transformations]]
+==== Releases
+
+`Pipelines.Releases` decides which saved state of a tenant's pipelines a
+request gets. With `tenants.release_control` false the stored rows are what
+runs. With it true a row is the candidate and `pipelines.released_revision`
+names what everyone gets. `Releases.live_pipelines/1` builds that list from
+the enabled rows: a row without a released revision is left out, a row at
+its released revision is used as it is, and any other is read back from its
+version (`Revisions.fetch/3`). A snapshot whose `enabled` is false is left
+out too. A released revision that cannot be read fails the whole list,
+which the engine treats like any failed read: a list without that pipeline
+could skip an authorization step. `Engine.fetch_pipelines_inline/1` and the
+compile both read this list, so `CallTargets.fetch/2`, the host index and a
+compiled version all follow the release. Disabling a row is outside the
+release: the row is not read at all, so the off switch is immediate.
+
+A `PipelineRelease` row is one release: `number`, per tenant, and
+`selection`, the pipeline ids and revisions it holds, pinned when it is
+made. `Releases.create/3` makes a ready one (the `:prepare` action): nothing
+live moves. `Releases.activate/3` (`:activate`) writes `items`, which is
+what is live with the selection over it, and `activated_at`, and moves every
+`released_revision` with one `UPDATE`, in one transaction. A selection
+therefore does not undo a release activated after it was made, and `items`
+stays the whole set, so a rollback (`:release` with `from_release_id`) is a
+new release with an older set. `items` is nil on a ready release, and a
+rollback refuses one. `Changes.ApplyRelease` does all of this under a
+per-tenant advisory lock, and rereads `activated_at` under it, so a second
+Activate of the same row fails. A ready release can be deleted (`:discard`);
+an activated one is the log. The `UPDATE` goes past the Pipeline actions on
+purpose: a release is no save, so it takes no revision,
+writes no version and leaves `updated_at`, which an open editor reads as
+someone else's write. The caches are cleared after the commit
+(`ClearCacheAfterChange.announce/1`); cleared inside the transaction a
+concurrent request would refill them from the old rows.
+
+A compiled version holds the set it was built from, so after a release
+`Releases` sets the tenant's `active_version` to nil and asks
+`CompilationSupervisor.compile_tenant/2` for a new one, which activates
+itself. `{:pipelines_released, tenant_id, node}` on `pipelines:changes`
+refreshes the evaluation mode on the other nodes, which cache it. A compile
+already running refuses the second request, so before activating it calls
+`Releases.compiled_current?/2` and compiles again if the set moved. A
+`release_control` switch to on goes past all this: it releases the
+`pipeline_revisions` in the active version's metadata, which is what the
+tenant serves, and leaves that version active.
+
+`Engine.apply_pipelines/3` asks `Releases.preview/2` first. Only with
+release control on does it read anything of the request: it takes
+`alternera-release-preview` out of the headers and
+`alternera_release_preview` out of the query, valid or not, and compares the
+SHA-256 of the value with `release_preview_token_hash` and its expiry, both
+from `SettingsCache`. A proxy user in `release_preview_proxy_user_ids`
+qualifies without a token, and so does a value from
+`Releases.replay_pass/1`: `replay.` and a single-use `InternalAuth` token
+marked `:release_preview`, which `ReplayModal` makes and `ReplayExecutor` puts
+in the header through either door, leaving it off a direct send. Replay needs it because only the
+hash of the tenant's token is stored. With release control off `preview/2` reads nothing of the request, so the
+name goes upstream as ordinary traffic, and `Releases.turn_off/2` revokes the
+token so that what a client still sends is no credential. A request that lost
+a token carries
+`:release_token_stripped`, and `apply_with_decision/3` answers
+`:transformed` for it even with no pipeline applied, because the
+byte-preserving path would otherwise send the token upstream. It also keeps
+`:release_candidate`, so the pass after the body was read gets the same
+answer from a request without a token.
+
+A pinned revision has to read back after the pipeline's next save, and a
+version need not exist: a pipeline older than its versions has none for its
+revision, and one saved before snapshot tracking holds only what that save
+changed. `Changes.ApplyRelease` therefore calls `Revisions.pin/2` in the
+release's transaction: a pipeline still at the pinned revision without a
+version holding `name` and `implementation` gets one copied from its row, as
+an `update` by nobody, and a pipeline that has moved on from a revision no such
+version holds refuses the release. `Revisions.fetch/3` prefers that whole
+version and still shows a partial one in a history; `Revisions.fetch_whole/3`,
+which the live list and the export read, answers `{:error, :partial}`.
+
+A released revision that still cannot be read makes `live_pipelines/1` answer
+`:error`. The engine does not cache that. The request gets the list last stored
+for the tenant, named by the `{tenant_id, :pipelines_served}` row: a tenant
+clear leaves that row and `erase_pipelines/1` spares its list, the next stored
+list replaces it, and `Cache.clear(:all)` takes both. A node that has stored no
+list runs no pipelines, as for any failed read.
+
+`Exporter.export_release/2` writes one `pipeline_release` document with the
+selection at its pinned revisions, in reading order (`@release_key_rank`, the
+pipeline's rank behind the release's header). A Call to a pipeline outside the
+selection keeps its `pipeline_name`, and tests are exported as they are now.
+`Releases.calls_outside/2` names those Calls on the Releases tab, and the
+import preview warns about a Call or a proxy user that resolves to nothing.
+`Importer` lands it: it refuses a tenant
+without release control, forces `:overwrite_all` so a pipeline the tenant has
+takes the file's state, and creates a ready release from the revisions the
+pipelines landed at, with `imported_from` naming the source. A failed
+pipeline leaves the rest written and creates no release, since that release
+would hold something other than the file.
+
+The exchange records the client's URL and, on a head a pipeline changed,
+the client's head (`original_request`), both from before the token was
+taken out. `DataRedactor.Scope.build/2` therefore adds the header and the
+query parameter to the scope of a tenant with release control on, whatever
+its redaction lists and its `redaction_enabled` say, so every recorded copy
+holds the redaction marker. The names live in `Scope` because the kernel
+may not call up into `Pipelines`.
+
+A preview runs what is stored, unless `release_preview_release_id` aims it
+at a ready release: `Releases.preview_pipelines/1` then builds the live list
+with that release's `selection` over `released_revision`, read back from the
+versions as a released revision is, so it serves what activating the
+release would. Activating or deleting the release clears the field.
+
+A candidate request skips the host check, whose index is built from the
+live list, and reads the enabled rows for itself: no cache holds them, and
+it runs interpreted with `:candidate_pipelines` in the options. Its Call
+steps find the candidates through `:pipeline_call_targets`, the field a
+pipeline test run sets. `allowed_methods` still resolves against the live
+list for such a request. A forward CONNECT decides its tunnel before the
+request head is visible, so the token cannot affect that decision.
+
 === Body transformations
 
 A side whose body steps all stream is not held at all (<<streaming-steps>>);

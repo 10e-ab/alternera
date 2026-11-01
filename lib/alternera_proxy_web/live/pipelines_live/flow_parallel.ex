@@ -40,6 +40,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   require Logger
 
   alias AlterneraProxy.Editing.Sessions
+  alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxyWeb.Live.Shared.ModalEditorNav
   alias AlterneraProxyWeb.Live.Shared.PipelineEditorHost
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
@@ -210,10 +211,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
 
   def created_message(state), do: created_note(state)
 
-  defp created_note(%{created_by: by}) when is_binary(by),
-    do: "Pipeline created by #{by}."
+  defp created_note(%{created_by: by} = state) when is_binary(by),
+    do: "Pipeline created by #{by}." <> Releases.save_note(state.tenant_id)
 
-  defp created_note(_state), do: @created_message
+  defp created_note(state), do: @created_message <> Releases.save_note(state.tenant_id)
 
   @doc """
   A new pipeline's draft ended (`Editing.EndedDrafts`), as `message/3`
@@ -399,7 +400,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   defp effect(state, {:forward, _key, message}), do: {state, [{:forward, message}]}
 
   defp effect(state, {:kept_open, _pipeline}),
-    do: {state, [:refresh, {:notify, :info, PipelineEditorHost.saved_message(:updated)}]}
+    do:
+      {state,
+       [:refresh, {:notify, :info, PipelineEditorHost.saved_message(:updated, state.tenant_id)}]}
 
   # Already followed (`ended/2`): the editor's own word on the same Create.
   defp effect(%{created: id} = state, {:created_open, _pipeline}) when is_binary(id),
@@ -411,11 +414,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
 
   # A create whose pipeline could not be read back (logged): no flow to go to.
   defp effect(%{pipeline: %{id: "new:" <> _uuid}} = state, {:saved, action, _warnings}),
-    do: {state, [{:gone, :info, PipelineEditorHost.saved_message(action)}]}
+    do: {state, [{:gone, :info, PipelineEditorHost.saved_message(action, state.tenant_id)}]}
 
   # Save and close has nothing to close here: the flow stays, saved.
   defp effect(state, {:saved, action, _warnings}),
-    do: {state, [:refresh, {:notify, :info, PipelineEditorHost.saved_message(action)}]}
+    do:
+      {state,
+       [:refresh, {:notify, :info, PipelineEditorHost.saved_message(action, state.tenant_id)}]}
 
   # A new pipeline is only its draft: discarded, no flow is left to draw.
   defp effect(%{pipeline: %{id: "new:" <> _uuid}} = state, {:discarded, message}),

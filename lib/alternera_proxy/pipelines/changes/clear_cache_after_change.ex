@@ -41,6 +41,40 @@ defmodule AlterneraProxy.Pipelines.Changes.ClearCacheAfterChange do
     end)
   end
 
+  @doc """
+  Clears the tenant's pipelines on every node, and tells its open pages,
+  for a change that went past the actions: what a release or the tenant's
+  release control moved. Call it after the commit.
+  """
+  @spec announce(String.t()) :: :ok
+  def announce(tenant_id) when is_binary(tenant_id) do
+    Phoenix.PubSub.broadcast(
+      AlterneraProxy.PubSub,
+      "pipelines:changes",
+      {:pipeline_changed, tenant_id, node()}
+    )
+
+    Pipelines.Cache.clear(tenant_id, :pipeline_released)
+
+    case Phoenix.PubSub.broadcast(
+           AlterneraProxy.PubSub,
+           "pipelines:#{tenant_id}",
+           {:pipelines_released, tenant_id}
+         ) do
+      :ok ->
+        :ok
+
+      {:error, error} ->
+        Logger.error("Failed to broadcast a release of tenant #{tenant_id}: #{inspect(error)}")
+    end
+
+    :ok
+  rescue
+    ArgumentError ->
+      Logger.debug("ETS table not found, skipping ETS cache clear")
+      :ok
+  end
+
   defp clear_cache(changeset, record, context) do
     tenant_id = record.tenant_id
 

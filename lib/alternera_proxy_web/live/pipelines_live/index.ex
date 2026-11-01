@@ -20,6 +20,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   # re-streamed row always has its data.
   @pipeline_list_fields [
     :id,
+    :revision,
+    :released_revision,
     :name,
     :description,
     :host_pattern,
@@ -174,6 +176,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       # Tab navigation state - nil until handle_params resolves the pipelines_tab
       # param, so the first handle_params always syncs the active streams
       |> assign(:active_tab, nil)
+      |> assign(:release_control, release_control?(tenant_id))
       |> assign(:page_title, "Pipelines")
       |> assign(:current_scope, current_user)
       |> assign(:current_uri, current_uri)
@@ -584,7 +587,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   end
 
   # Only consume the pipeline_executions stream while the Executions tab is visible
-  defp parse_pipelines_tab(tab) when tab in ["executions", "stores"], do: tab
+  defp release_control?(tenant_id),
+    do: AlterneraProxy.SettingsCache.get_setting(tenant_id, :release_control, false) == true
+
+  # Whether what is saved is more than everyone gets.
+  defp not_released?(%{revision: same, released_revision: same}), do: false
+  defp not_released?(_pipeline), do: true
+
+  defp parse_pipelines_tab(tab) when tab in ["executions", "stores", "releases"], do: tab
   defp parse_pipelines_tab(_tab), do: "pipelines"
 
   # The default tab leaves the param out of the URL.
@@ -2227,7 +2237,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   # The list is not drawn on the Executions or Stores tab: the batch waits,
   # and handle_params applies it when the Pipelines tab is shown again.
   def handle_info(:apply_list_changes, %{assigns: %{active_tab: tab}} = socket)
-      when tab in ["executions", "stores"],
+      when tab in ["executions", "stores", "releases"],
       do: {:noreply, ListChanges.defer(socket)}
 
   def handle_info(:apply_list_changes, socket) do
@@ -2276,6 +2286,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   # history's): `PipelineEditorHost.message/2` says what each asks of the
   # page. Anything else is unexpected, logged to help diagnose wake-up
   # issues.
+  # A release moves the list's Not released pills.
+  def handle_info({:pipelines_released, tenant_id}, socket) do
+    socket = assign(socket, :release_control, release_control?(tenant_id))
+
+    if socket.assigns.active_tab == "pipelines",
+      do: {:noreply, maybe_load_view(socket)},
+      else: {:noreply, socket}
+  end
+
   def handle_info(message, socket) do
     case PipelineEditorHost.message(message, socket.assigns.editor_host) do
       :unhandled ->
@@ -4311,6 +4330,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
 
             socket
             |> assign(:tenant_id, tenant.id)
+            |> assign(:release_control, release_control?(tenant.id))
             |> assign(:current_tenant, tenant)
             |> assign(
               :current_user,

@@ -13,6 +13,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   alias AlterneraProxy.ExportImport.Format
   alias AlterneraProxy.OrderedMap
   alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Testing.PipelineTests
 
   @inline_threshold 64 * 1024
@@ -158,6 +159,69 @@ defmodule AlterneraProxy.ExportImport.Exporter do
       "context" => Map.get(rule, :context) || []
     }
 
+  @doc """
+  A release as one document: its name and note, and each pipeline at the
+  revision the release pinned, not as it is saved now. The importer lands it
+  as a ready release (`Pipelines.Releases`). `{:ok, map}`, or `{:error, reason}`
+  (logged) when a pinned revision cannot be read: a file short of a pipeline
+  would release something else than was tested.
+  """
+  @spec export_release(map(), DataMasker.scope()) :: {:ok, map()} | {:error, term()}
+  def export_release(%{tenant_id: tenant_id, selection: selection} = release, scope) do
+    with {:ok, pipelines} <- pinned_pipelines(tenant_id, selection) do
+      names = Map.merge(called_names(pipelines, tenant_id), pipeline_names(pipelines))
+      users = if pipelines == [], do: %{}, else: proxy_user_names(tenant_id)
+
+      {:ok,
+       %{
+         "format_version" => Format.current_version(),
+         "resource_type" => "pipeline_release",
+         "name" => release.name,
+         "note" => release.note,
+         "number" => release.number,
+         "exported_at" => DateTime.to_iso8601(DateTime.utc_now()),
+         "pipelines" => Enum.map(pipelines, &export_pipeline(&1, names, users, scope: scope))
+       }}
+    end
+  end
+
+  # A Call to a pipeline the file does not hold keeps its name, the only way
+  # the target tenant can find the pipeline it means.
+  defp called_names(pipelines, tenant_id) do
+    ids = pipelines |> Enum.flat_map(&CallTargets.called_ids/1) |> Enum.uniq()
+
+    Pipelines.Pipeline
+    |> Ash.Query.filter(tenant_id == ^tenant_id and id in ^ids)
+    |> Ash.Query.select([:id, :name])
+    |> Ash.read(authorize?: false, tenant: tenant_id)
+    |> case do
+      {:ok, called} ->
+        pipeline_names(called)
+
+      {:error, error} ->
+        Logger.error("Failed to read the pipelines a release calls: #{inspect(error)}")
+        %{}
+    end
+  end
+
+  defp pinned_pipelines(tenant_id, selection) do
+    selection
+    |> Enum.reduce_while({:ok, []}, fn {id, revision}, {:ok, acc} ->
+      case Pipelines.Revisions.fetch_whole(tenant_id, id, revision) do
+        {:ok, pipeline, _saved_at} ->
+          {:cont, {:ok, [pipeline | acc]}}
+
+        {:error, error} ->
+          Logger.error("Failed to read pipeline #{id} at revision #{revision}: #{inspect(error)}")
+          {:halt, {:error, error}}
+      end
+    end)
+    |> case do
+      {:ok, pipelines} -> {:ok, Enum.sort_by(pipelines, & &1.name)}
+      {:error, error} -> {:error, error}
+    end
+  end
+
   @doc "The names of pipelines by id, for `export_pipeline/2`."
   @spec pipeline_names([map()]) :: %{String.t() => String.t()}
   def pipeline_names(pipelines), do: Map.new(pipelines, &{to_string(&1.id), &1.name})
@@ -254,17 +318,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
 
   # The names of the pipelines a pipeline calls, read from its tenant.
   defp call_names(rule) do
-    ids =
-      rule
-      |> flow_steps()
-      |> Enum.flat_map(fn
-        %{"plugin" => plugin, "settings" => %{"pipeline_id" => id}}
-        when plugin in ["call", "for_each"] ->
-          [id]
-
-        _ ->
-          []
-      end)
+    ids = CallTargets.called_ids(rule)
 
     case ids do
       [] ->
@@ -425,25 +479,40 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   # The order a pipeline document's keys are written in (`OrderedMap`),
   # following the editor at every level: what it is (id, description,
   # type), when it runs (match conditions, a branch's or catch's `when`),
-  # its configuration, and then the steps it holds. A key not named here is
-  # configuration (a cache's `key`, `ttl`, …) and sits alphabetically
-  # between the two lists. What a step's `configuration` and the labels
-  # hold is data, written alphabetically throughout.
+  # its configuration, the steps it holds, and last a pipeline's tests. A
+  # key not named here is configuration (a cache's `key`, `ttl`, …) and sits
+  # alphabetically between the two lists. What a step's `configuration` and
+  # the labels hold is data, written alphabetically throughout.
   @pipeline_key_rank %{
     head: ~w(format_version resource_type id name description enabled private type plugin
              host_pattern conditions errors when
              priority deadline_ms body_max_bytes over_limit failure_log_level
              labels parameters context configuration timeout_ms then
              output path operator value),
-    tail: ~w(branches steps otherwise catches before implementation after on_error),
+    tail: ~w(branches steps otherwise catches before implementation after on_error tests),
     plain: ~w(configuration labels)
+  }
+
+  # A release file: its header, then its pipelines, each ranked as above.
+  @release_key_rank %{
+    @pipeline_key_rank
+    | head:
+        Enum.uniq(
+          ~w(format_version resource_type name note number exported_at) ++ @pipeline_key_rank.head
+        ),
+      tail: @pipeline_key_rank.tail ++ ~w(pipelines)
   }
 
   @doc """
   Convert a map to a YAML string. A pipeline (`export_pipeline/2`) is
-  written with its keys in reading order rather than alphabetically.
+  written with its keys in reading order rather than alphabetically, and so
+  is a release and each pipeline it holds.
   """
   def to_yaml(%{"resource_type" => "pipeline"} = map), do: pipeline_yaml(map)
+
+  def to_yaml(%{"resource_type" => "pipeline_release"} = map) do
+    map |> OrderedMap.order(@release_key_rank) |> encode_yaml()
+  end
 
   def to_yaml(map) when is_map(map), do: encode_yaml(map)
 

@@ -107,7 +107,8 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
       :updated_at,
       :linked_exchange_snapshot,
       :linked_exchange_snapshot_at,
-      :step_outputs
+      :step_outputs,
+      :released_revision
     ])
 
     # Saving or dropping a played step's output changes `step_outputs`
@@ -828,6 +829,16 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
       public? true
 
       description "Which saved state of the pipeline this is: 1 when it is created, one more with every save that changes it. An execution records the revision its pipeline ran at (pipeline_revision), an exchange the revisions of the pipelines that applied to it (applied_pipeline_revisions); the pipeline's version of that save holds the definition."
+    end
+
+    # The revision everyone gets where the tenant has release control on;
+    # null for a pipeline never released. Written by a release
+    # (`Changes.ApplyRelease`) and accepted by no action. Not versioned: a
+    # release is no save.
+    attribute :released_revision, :integer do
+      public? true
+
+      description "The revision everyone gets where the tenant has release control on; null for a pipeline never released. Ignored while release control is off."
     end
 
     # Key-value labels for organizing and filtering pipelines

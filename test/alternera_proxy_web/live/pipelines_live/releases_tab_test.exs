@@ -1,0 +1,194 @@
+defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
+  # async: false — release control is read from SettingsCache by the LiveView
+  # process, which only the shared cache reaches.
+  use AlterneraProxyWeb.ConnCase, async: false
+
+  import AlterneraProxy.TestHelpers
+  import Phoenix.LiveViewTest
+
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Releases
+
+  setup %{conn: conn} do
+    tenant = create_tenant()
+    user = create_user(%{current_tenant_id: tenant.id})
+
+    pipeline =
+      Pipeline
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          name: "Tab #{System.unique_integer([:positive])}",
+          host_pattern: "releases-tab.example.com",
+          priority: 100,
+          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+        },
+        tenant: tenant.id,
+        actor: user
+      )
+      |> Ash.create!(tenant: tenant.id)
+
+    %{conn: log_in_user(conn, user), tenant: tenant, user: user, pipeline: pipeline}
+  end
+
+  defp open(conn) do
+    {:ok, view, _html} = live(conn, ~p"/pipelines?pipelines_tab=releases")
+    view
+  end
+
+  defp newest(ctx) do
+    {:ok, [release | _older]} = Releases.list(ctx.tenant.id, ctx.user)
+    release
+  end
+
+  test "turning control on, saving, creating and activating", ctx do
+    view = open(ctx.conn)
+
+    view |> element("#pipelines-releases-control") |> render_click()
+    assert has_element?(view, "#pipelines-releases-new-token")
+    refute has_element?(view, "#pipelines-releases-row-#{ctx.pipeline.id}")
+
+    ctx.pipeline
+    |> Ash.Changeset.for_update(:update, %{priority: 5}, tenant: ctx.tenant.id, actor: ctx.user)
+    |> Ash.update!(tenant: ctx.tenant.id)
+
+    view = open(ctx.conn)
+    assert has_element?(view, "#pipelines-releases-row-#{ctx.pipeline.id}")
+
+    view
+    |> form("#pipelines-releases-form", %{name: "First"})
+    |> render_submit(%{"pipeline_ids" => [ctx.pipeline.id]})
+
+    # Ready: the pipeline is still not released.
+    assert has_element?(view, "#pipelines-releases-row-#{ctx.pipeline.id}")
+    ready = newest(ctx)
+    assert ready.activated_at == nil
+    assert has_element?(view, "#release-status-#{ready.id}", "Ready")
+
+    view |> element("#release-activate-#{ready.id}") |> render_click()
+
+    assert has_element?(view, "#release-status-#{ready.id}", "Active")
+    refute has_element?(view, "#release-delete-#{ready.id}")
+    refute has_element?(view, "#pipelines-releases-row-#{ctx.pipeline.id}")
+    assert {:ok, []} = Releases.unreleased(ctx.tenant.id, ctx.user)
+  end
+
+  test "a ready release is previewed, exported and deleted", ctx do
+    {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+    {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, name: "Later")
+    view = open(ctx.conn)
+
+    view
+    |> form("#pipelines-releases-preview-target", %{"release_id" => ready.id})
+    |> render_change()
+
+    assert has_element?(view, "#pipelines-releases-preview-choice option[selected]", "Later")
+
+    view |> element("#release-export-#{ready.id}") |> render_click()
+    assert_push_event(view, "download", %{filename: filename, content: content})
+    assert filename == "release-#{ready.number}.yaml"
+    assert Base.decode64!(content) =~ "pipeline_release"
+
+    view |> element("#release-delete-#{ready.id}") |> render_click()
+    refute has_element?(view, "#release-#{ready.id}")
+    refute has_element?(view, "#pipelines-releases-preview-choice option", "Later")
+  end
+
+  test "the list marks a pipeline saved since the release", ctx do
+    {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+
+    {:ok, view, _html} = live(ctx.conn, "/pipelines?pipelines_view=table")
+    refute has_element?(view, "#pipeline-not-released-#{ctx.pipeline.id}")
+
+    ctx.pipeline
+    |> Ash.Changeset.for_update(:update, %{priority: 5}, tenant: ctx.tenant.id, actor: ctx.user)
+    |> Ash.update!(tenant: ctx.tenant.id)
+
+    {:ok, view, _html} = live(ctx.conn, "/pipelines?pipelines_view=table")
+    assert has_element?(view, "#pipeline-not-released-#{ctx.pipeline.id}")
+  end
+
+  test "a new token is shown once", ctx do
+    {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+    view = open(ctx.conn)
+
+    view |> element("#pipelines-releases-new-token") |> render_click()
+    assert has_element?(view, "#pipelines-releases-token-code")
+
+    refute has_element?(open(ctx.conn), "#pipelines-releases-token-code")
+  end
+
+  test "a Call outside the chosen pipelines is named and can be added", ctx do
+    caller =
+      Pipeline
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: ctx.tenant.id,
+          name: "Caller #{System.unique_integer([:positive])}",
+          host_pattern: "releases-tab.example.com",
+          priority: 90,
+          before: [
+            %{
+              "id" => "call",
+              "plugin" => "call",
+              "settings" => %{"pipeline_id" => to_string(ctx.pipeline.id)}
+            }
+          ],
+          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+        },
+        tenant: ctx.tenant.id,
+        actor: ctx.user
+      )
+      |> Ash.create!(tenant: ctx.tenant.id)
+
+    {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+
+    # Saved after control went on, so only the caller is unreleased.
+    caller
+    |> Ash.Changeset.for_update(:update, %{priority: 91}, tenant: ctx.tenant.id, actor: ctx.user)
+    |> Ash.update!(tenant: ctx.tenant.id)
+
+    view = open(ctx.conn)
+    assert has_element?(view, "#pipelines-releases-calls-outside", ctx.pipeline.name)
+    refute has_element?(view, "#pipelines-releases-row-#{ctx.pipeline.id}")
+
+    view |> element("#pipelines-releases-add-calls") |> render_click()
+
+    refute has_element?(view, "#pipelines-releases-calls-outside")
+    assert has_element?(view, "#pipelines-releases-row-#{ctx.pipeline.id}")
+
+    view
+    |> form("#pipelines-releases-form")
+    |> render_submit(%{"pipeline_ids" => [to_string(caller.id), to_string(ctx.pipeline.id)]})
+
+    assert map_size(newest(ctx).selection) == 2
+  end
+
+  test "filtering the proxy users hides rows and keeps who is chosen", ctx do
+    AlterneraProxy.Licensing.put_test_override(:features, [:compiled_proxy_users])
+    {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+    wanted = create_proxy_user(tenant, %{display_name: "Wanted"})
+    other = create_proxy_user(tenant, %{display_name: "Other"})
+    {:ok, _tenant} = Releases.set_preview_proxy_users(tenant, [other.id], ctx.user)
+
+    view = open(ctx.conn)
+
+    view
+    |> element("#pipelines-releases-proxy-users")
+    |> render_change(%{"_target" => ["proxy_user_filter"], "proxy_user_filter" => "want"})
+
+    assert has_element?(view, "#pipelines-releases-proxy-user-#{wanted.id}.flex")
+    assert has_element?(view, "#pipelines-releases-proxy-user-#{other.id}.hidden")
+
+    {:ok, tenant} = Ash.get(AlterneraProxy.Accounts.Tenant, tenant.id, authorize?: false)
+    assert tenant.release_preview_proxy_user_ids == [other.id]
+
+    view
+    |> element("#pipelines-releases-proxy-users")
+    |> render_change(%{"_target" => ["proxy_user_filter"], "proxy_user_filter" => "nobody"})
+
+    assert has_element?(view, "#pipelines-releases-proxy-users-none")
+  end
+end

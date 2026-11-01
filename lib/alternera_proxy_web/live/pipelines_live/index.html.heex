@@ -132,6 +132,7 @@
           <:tab id="pipelines" label="Pipelines" />
           <:tab id="executions" label="Executions" />
           <:tab id="stores" label="Stores" />
+          <:tab id="releases" label="Releases" />
         </.alternera_tabs>
       </div>
 
@@ -421,6 +422,16 @@
                     class="alternera-pill alternera-pill-round alternera-pill-amber ml-2"
                   >
                     Draft
+                  </span>
+                  <%!-- Saved but not what everyone gets (`Pipelines.Releases`).
+                     A literal span: a stream row. --%>
+                  <span
+                    :if={@release_control and not_released?(pipeline)}
+                    id={"pipeline-not-released-#{pipeline.id}"}
+                    title="Saved, not live: release it on the Releases tab"
+                    class="alternera-pill alternera-pill-round alternera-pill-blue ml-2"
+                  >
+                    Not released
                   </span>
                   <%!-- Body transformations off (`BodySteps.affected/2`). A
                      literal span: a stream row. --%>
@@ -849,6 +860,16 @@
         tenant_id={@tenant_id}
         current_user={@current_user}
         return_to={@current_uri}
+        write_access={@pipeline_write_access}
+      />
+
+      <.live_component
+        :if={@active_tab == "releases"}
+        module={AlterneraProxyWeb.PipelinesLive.ReleasesTab}
+        id="pipelines-releases-tab-component"
+        tenant_id={@tenant_id}
+        current_user={@current_user}
+        timezone={@timezone}
         write_access={@pipeline_write_access}
       />
     </div>

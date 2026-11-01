@@ -1,0 +1,684 @@
+defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
+  @moduledoc """
+  The Releases tab of the Pipelines page
+  (`/pipelines?pipelines_tab=releases`): the tenant's release control
+  (`Pipelines.Releases`), what is saved but not released, from which a
+  release is made, who may preview, and the releases: a ready one is
+  previewed, activated, exported or deleted, the others exported or rolled
+  back to.
+
+  The parent passes `tenant_id`, `current_user`, `timezone` and
+  `write_access`. Writes are checked in every `handle_event`, and carry the
+  user as the actor for the resources' policies. A new preview token is
+  held in the assigns until the next one: only its hash is stored, so this
+  render is the only time it is seen.
+  """
+  use AlterneraProxyWeb, :live_component
+
+  import AlterneraProxyWeb.Components.EnabledSwitch, only: [switch_button: 1]
+
+  require Ash.Query
+  require Logger
+
+  alias AlterneraProxy.Accounts.ProxyUser
+  alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.ExportImport.Exporter
+  alias AlterneraProxy.Licensing
+  alias AlterneraProxy.MaskingAccess
+  alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxyWeb.PipelineWriteAccess
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
+
+  @impl true
+  def mount(socket) do
+    {:ok,
+     socket
+     |> assign(:tenant_id, nil)
+     |> assign(:new_token, nil)
+     |> assign(:chosen, MapSet.new())
+     |> assign(:added, [])
+     |> assign(:call_graph, %{})
+     |> assign(:proxy_user_filter, "")}
+  end
+
+  @impl true
+  def update(assigns, socket) do
+    tenant_changed? = assigns.tenant_id != socket.assigns.tenant_id
+
+    socket =
+      socket
+      |> assign(:current_user, assigns.current_user)
+      |> assign(:timezone, assigns.timezone)
+      |> assign(:write_access, assigns.write_access)
+      |> assign(:can_write, PipelineWriteAccess.granted?(assigns.write_access))
+      |> assign(:tenant_id, assigns.tenant_id)
+
+    {:ok, if(tenant_changed?, do: load(socket), else: socket)}
+  end
+
+  @impl true
+  def render(assigns) do
+    ~H"""
+    <div id="pipelines-releases-tab" class="w-full space-y-6">
+      <div class="flex justify-between items-start gap-4">
+        <p class="text-sm text-gray-600 dark:text-gray-300">
+          With release control on, a saved or imported pipeline stays a candidate until a release holding it is activated.
+        </p>
+        <.help_link topic={:pipeline_releases} />
+      </div>
+
+      <div :if={@tenant} class="alternera-card p-4 flex items-center justify-between gap-4">
+        <div>
+          <div class="text-sm font-medium text-gray-900 dark:text-gray-100">Release control</div>
+          <p class="text-xs text-gray-500 dark:text-gray-300">
+            {if @tenant.release_control,
+              do: "Saves wait for a release to be activated.",
+              else: "Saves go live at once."}
+          </p>
+        </div>
+        <.switch_button
+          id="pipelines-releases-control"
+          checked={@tenant.release_control}
+          disabled={!@can_write}
+          phx-click="toggle_control"
+          phx-target={@myself}
+          data-confirm={
+            if @tenant.release_control and @unreleased != [],
+              do: "Everything saved goes live now, unreleased changes included. Turn it off?"
+          }
+        />
+      </div>
+
+      <%= if @tenant && @tenant.release_control do %>
+        <.alternera_section title="Not released">
+          <p :if={@unreleased == []} class="text-sm text-gray-500 dark:text-gray-300">
+            Everything saved is released.
+          </p>
+          <.form
+            :if={@unreleased != []}
+            for={%{}}
+            id="pipelines-releases-form"
+            phx-submit="create_release"
+            phx-change="choose"
+            phx-target={@myself}
+            class="space-y-3"
+          >
+            <table class="alternera-table alternera-table-plain text-sm">
+              <thead>
+                <tr>
+                  <th class="w-8"></th>
+                  <th>Pipeline</th>
+                  <th>Released</th>
+                  <th>Saved</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  :for={pipeline <- @unreleased ++ @added}
+                  id={"pipelines-releases-row-#{pipeline.id}"}
+                >
+                  <td>
+                    <input
+                      type="checkbox"
+                      class="alternera-check"
+                      name="pipeline_ids[]"
+                      value={pipeline.id}
+                      checked={MapSet.member?(@chosen, pipeline.id)}
+                      aria-label={"Include #{pipeline.name}"}
+                    />
+                  </td>
+                  <td>
+                    <.link
+                      navigate={~p"/pipelines/#{pipeline.id}/flow"}
+                      class="text-blue-600 dark:text-blue-300 hover:underline"
+                    >
+                      {pipeline.name}
+                    </.link>
+                  </td>
+                  <td>
+                    <%= if pipeline.released_revision do %>
+                      {pipeline.released_revision}
+                    <% else %>
+                      <.alternera_badge color="blue">New</.alternera_badge>
+                    <% end %>
+                  </td>
+                  <td>{pipeline.revision}</td>
+                </tr>
+              </tbody>
+            </table>
+            <% outside = Releases.calls_outside(@call_graph, @chosen) %>
+            <.callout :if={outside != []} kind={:warning}>
+              <:title>Calls outside this release</:title>
+              <div id="pipelines-releases-calls-outside">
+                <p :for={call <- outside}>
+                  {Enum.join(call.by, ", ")} calls {call.called.name}.
+                </p>
+                <p class="mt-1">
+                  They run what is live when activated here, and are not in an exported file.
+                </p>
+                <button
+                  type="button"
+                  id="pipelines-releases-add-calls"
+                  phx-click="add_calls"
+                  phx-target={@myself}
+                  class="alternera-btn alternera-btn-secondary alternera-btn-xs mt-2"
+                >
+                  Add to this release
+                </button>
+              </div>
+            </.callout>
+            <div class="flex items-center gap-2">
+              <input
+                type="text"
+                name="name"
+                maxlength="200"
+                placeholder="Release name (optional)"
+                aria-label="Release name"
+                class="alternera-input-sm w-72"
+              />
+              <input
+                type="text"
+                name="note"
+                maxlength="5000"
+                placeholder="Note (optional)"
+                aria-label="Release note"
+                class="alternera-input-sm flex-1"
+              />
+              <button
+                type="submit"
+                id="pipelines-releases-create"
+                disabled={!@can_write or MapSet.size(@chosen) == 0}
+                class="alternera-btn alternera-btn-primary alternera-btn-sm"
+              >
+                Create release ({MapSet.size(@chosen)})
+              </button>
+            </div>
+            <p class="text-xs text-gray-500 dark:text-gray-300">
+              A release pins these pipelines as they are saved now. Nothing goes live until you activate it.
+            </p>
+          </.form>
+        </.alternera_section>
+
+        <.alternera_section title="Preview">
+          <.form
+            for={%{}}
+            id="pipelines-releases-preview-target"
+            phx-change="set_preview_target"
+            phx-target={@myself}
+            class="mb-3 flex items-center gap-3 text-sm"
+          >
+            <label for="pipelines-releases-preview-choice" class="text-gray-600 dark:text-gray-300">
+              Preview traffic gets
+            </label>
+            <.input
+              type="select"
+              id="pipelines-releases-preview-choice"
+              name="release_id"
+              value={@tenant.release_preview_release_id || ""}
+              options={preview_options(@releases, @current_id)}
+              control_size="sm"
+              class="w-72"
+              disabled={!@can_write}
+            />
+          </.form>
+          <p class="text-sm text-gray-600 dark:text-gray-300 mb-3">
+            Every other request gets what is live. The token is removed before the request goes on.
+          </p>
+          <div :if={@new_token} class="mb-3 space-y-2">
+            <.callout kind={:info}>Copy the token now: it is not shown again.</.callout>
+            <.code_block id="pipelines-releases-token" phx-no-format>{Releases.header()}: {@new_token}</.code_block>
+          </div>
+          <div class="flex items-center gap-3 text-sm">
+            <span id="pipelines-releases-token-state" class="text-gray-600 dark:text-gray-300">
+              {token_state(@tenant, @timezone)}
+            </span>
+            <button
+              :if={@can_write}
+              type="button"
+              id="pipelines-releases-new-token"
+              phx-click="new_token"
+              phx-target={@myself}
+              class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+            >
+              New token (30 days)
+            </button>
+            <button
+              :if={@can_write and @tenant.release_preview_expires_at}
+              type="button"
+              id="pipelines-releases-revoke-token"
+              phx-click="revoke_token"
+              phx-target={@myself}
+              class="alternera-btn alternera-btn-danger-outline alternera-btn-sm"
+            >
+              Revoke
+            </button>
+          </div>
+
+          <.form
+            :if={@proxy_users_licensed and @proxy_users != []}
+            for={%{}}
+            id="pipelines-releases-proxy-users"
+            phx-change="set_proxy_users"
+            phx-target={@myself}
+            class="mt-4"
+          >
+            <div class="text-sm font-medium text-gray-900 dark:text-gray-100 mb-1">
+              Proxy users who always get the preview
+            </div>
+            <input
+              type="text"
+              id="pipelines-releases-proxy-user-filter"
+              name="proxy_user_filter"
+              value={@proxy_user_filter}
+              phx-debounce="150"
+              autocomplete="off"
+              placeholder="Filter proxy users"
+              aria-label="Filter proxy users"
+              class="alternera-input-sm w-72 mb-2"
+            />
+            <%!-- Filtered rows are hidden, not left out: a checkbox that is
+                 not rendered would not post, and would lose its user. --%>
+            <div
+              id="pipelines-releases-proxy-user-list"
+              class="h-56 overflow-y-auto border border-gray-200 dark:border-gray-700 rounded-md divide-y divide-gray-100 dark:divide-gray-700"
+            >
+              <p
+                :if={not Enum.any?(@proxy_users, &matches_filter?(&1, @proxy_user_filter))}
+                id="pipelines-releases-proxy-users-none"
+                class="px-3 py-2 text-sm text-gray-500 dark:text-gray-300"
+              >
+                No proxy users match the filter.
+              </p>
+              <label
+                :for={user <- @proxy_users}
+                id={"pipelines-releases-proxy-user-#{user.id}"}
+                class={[
+                  "items-center gap-2 px-3 py-2 text-sm",
+                  if(matches_filter?(user, @proxy_user_filter), do: "flex", else: "hidden")
+                ]}
+              >
+                <input
+                  type="checkbox"
+                  class="alternera-check"
+                  name="proxy_user_ids[]"
+                  value={user.id}
+                  checked={user.id in @tenant.release_preview_proxy_user_ids}
+                  disabled={!@can_write}
+                />
+                {user.display_name}
+              </label>
+            </div>
+          </.form>
+        </.alternera_section>
+      <% end %>
+
+      <.alternera_section :if={@releases != []} title="Releases">
+        <table class="alternera-table alternera-table-plain text-sm">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Name</th>
+              <th>Status</th>
+              <th>When</th>
+              <th>Pipelines</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr :for={release <- @releases} id={"release-#{release.id}"}>
+              <td>{release.number}</td>
+              <td>
+                {release.name || "—"}
+                <span
+                  :if={release.imported_from}
+                  class="ml-1 text-xs text-gray-500 dark:text-gray-300"
+                >
+                  imported
+                </span>
+              </td>
+              <td id={"release-status-#{release.id}"}>
+                <.alternera_badge :if={status(release, @current_id) == :ready} color="blue">
+                  Ready
+                </.alternera_badge>
+                <.alternera_badge :if={status(release, @current_id) == :active} color="green">
+                  Active
+                </.alternera_badge>
+                <.alternera_badge :if={status(release, @current_id) == :earlier} color="gray">
+                  Earlier
+                </.alternera_badge>
+              </td>
+              <td>
+                {FormatHelpers.format_timestamp(
+                  release.activated_at || release.inserted_at,
+                  @timezone
+                )}
+              </td>
+              <td>{map_size(release.selection)}</td>
+              <td class="text-right space-x-1 whitespace-nowrap">
+                <%= if status(release, @current_id) == :ready and @can_write and @tenant.release_control do %>
+                  <button
+                    type="button"
+                    id={"release-activate-#{release.id}"}
+                    phx-click="activate"
+                    phx-value-id={release.id}
+                    phx-target={@myself}
+                    data-confirm={"Everyone gets release #{release.number}'s pipelines. Activate?"}
+                    class="alternera-btn alternera-btn-primary alternera-btn-xs"
+                  >
+                    Activate
+                  </button>
+                <% end %>
+                <button
+                  type="button"
+                  id={"release-export-#{release.id}"}
+                  phx-click="export"
+                  phx-value-id={release.id}
+                  phx-target={@myself}
+                  class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                >
+                  Export
+                </button>
+                <button
+                  :if={status(release, @current_id) == :ready and @can_write}
+                  type="button"
+                  id={"release-delete-#{release.id}"}
+                  phx-click="discard"
+                  phx-value-id={release.id}
+                  phx-target={@myself}
+                  data-confirm={"Delete release #{release.number}? The saved pipelines stay."}
+                  class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
+                >
+                  Delete
+                </button>
+                <button
+                  :if={
+                    status(release, @current_id) == :earlier and @can_write and
+                      @tenant.release_control
+                  }
+                  type="button"
+                  id={"release-roll-back-#{release.id}"}
+                  phx-click="roll_back"
+                  phx-value-id={release.id}
+                  phx-target={@myself}
+                  data-confirm={"Everyone goes back to release #{release.number}. Roll back?"}
+                  class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
+                >
+                  Roll back
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </.alternera_section>
+    </div>
+    """
+  end
+
+  @impl true
+  def handle_event("toggle_control", _params, socket) do
+    with_write(socket, "change release control", fn socket ->
+      %{tenant: tenant, current_user: user} = socket.assigns
+
+      result =
+        if tenant.release_control,
+          do: Releases.turn_off(tenant, user),
+          else: Releases.turn_on(tenant, user)
+
+      case result do
+        {:ok, _tenant} -> socket |> assign(:new_token, nil) |> load()
+        {:error, _logged} -> put_flash(socket, :error, "Release control could not be changed")
+      end
+    end)
+  end
+
+  def handle_event("choose", params, socket) do
+    {:noreply, assign(socket, :chosen, MapSet.new(params["pipeline_ids"] || []))}
+  end
+
+  def handle_event("add_calls", _params, socket) do
+    %{call_graph: graph, chosen: chosen, unreleased: unreleased, added: added} = socket.assigns
+    called = graph |> Releases.calls_outside(chosen) |> Enum.map(& &1.called)
+    listed = MapSet.new(unreleased ++ added, &to_string(&1.id))
+
+    {:noreply,
+     socket
+     |> assign(:added, added ++ Enum.reject(called, &MapSet.member?(listed, to_string(&1.id))))
+     |> assign(:chosen, Enum.into(called, chosen, & &1.id))}
+  end
+
+  def handle_event("create_release", params, socket) do
+    with_write(socket, "create a release", fn socket ->
+      %{tenant_id: tenant_id, current_user: user} = socket.assigns
+
+      case Releases.create(tenant_id, user,
+             pipeline_ids: params["pipeline_ids"] || [],
+             name: text(params["name"]),
+             note: text(params["note"])
+           ) do
+        {:ok, release} ->
+          socket |> put_flash(:info, "Release #{release.number} is ready") |> load()
+
+        {:error, _logged} ->
+          put_flash(socket, :error, "The release could not be created")
+      end
+    end)
+  end
+
+  def handle_event("activate", %{"id" => id}, socket) do
+    with_write(socket, "activate a release", fn socket ->
+      %{tenant: tenant, current_user: user} = socket.assigns
+
+      case Releases.activate(tenant, id, user) do
+        {:ok, release} ->
+          socket |> put_flash(:info, "Release #{release.number} is live") |> load()
+
+        {:error, _logged} ->
+          put_flash(socket, :error, "The release could not be activated")
+      end
+    end)
+  end
+
+  def handle_event("discard", %{"id" => id}, socket) do
+    with_write(socket, "delete a release", fn socket ->
+      %{tenant: tenant, current_user: user} = socket.assigns
+
+      case Releases.discard(tenant, id, user) do
+        :ok -> socket |> put_flash(:info, "Release deleted") |> load()
+        {:error, _logged} -> put_flash(socket, :error, "The release could not be deleted")
+      end
+    end)
+  end
+
+  def handle_event("set_preview_target", %{"release_id" => id}, socket) do
+    with_write(socket, "aim the preview", fn socket ->
+      %{tenant: tenant, current_user: user} = socket.assigns
+
+      case Releases.set_preview_release(tenant, text(id), user) do
+        {:ok, tenant} -> assign(socket, :tenant, tenant)
+        {:error, _logged} -> put_flash(socket, :error, "The preview could not be changed")
+      end
+    end)
+  end
+
+  def handle_event("export", %{"id" => id}, socket) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+    scope = MaskingAccess.scope(user, tenant_id)
+
+    with {:ok, release} <- Releases.get(tenant_id, id, user),
+         {:ok, exported} <- Exporter.export_release(release, scope) do
+      {:noreply,
+       push_event(socket, "download", %{
+         filename: "release-#{release.number}.yaml",
+         content: exported |> Exporter.to_yaml() |> Base.encode64(),
+         content_type: "application/x-yaml"
+       })}
+    else
+      {:error, _logged} ->
+        {:noreply, put_flash(socket, :error, "The release could not be exported")}
+    end
+  end
+
+  def handle_event("roll_back", %{"id" => id}, socket) do
+    with_write(socket, "roll back a release", fn socket ->
+      %{tenant_id: tenant_id, current_user: user} = socket.assigns
+
+      case Releases.roll_back(tenant_id, id, user) do
+        {:ok, release} ->
+          socket |> put_flash(:info, "Release #{release.number} is live") |> load()
+
+        {:error, _logged} ->
+          put_flash(socket, :error, "The release could not be rolled back")
+      end
+    end)
+  end
+
+  def handle_event("new_token", _params, socket) do
+    with_write(socket, "create a preview token", fn socket ->
+      %{tenant: tenant, current_user: user} = socket.assigns
+
+      case Releases.new_preview_token(tenant, user) do
+        {:ok, token, tenant} -> socket |> assign(:tenant, tenant) |> assign(:new_token, token)
+        {:error, _logged} -> put_flash(socket, :error, "The token could not be created")
+      end
+    end)
+  end
+
+  def handle_event("revoke_token", _params, socket) do
+    with_write(socket, "revoke the preview token", fn socket ->
+      %{tenant: tenant, current_user: user} = socket.assigns
+
+      case Releases.revoke_preview_token(tenant, user) do
+        {:ok, tenant} -> socket |> assign(:tenant, tenant) |> assign(:new_token, nil)
+        {:error, _logged} -> put_flash(socket, :error, "The token could not be revoked")
+      end
+    end)
+  end
+
+  def handle_event(
+        "set_proxy_users",
+        %{"_target" => ["proxy_user_filter"], "proxy_user_filter" => filter},
+        socket
+      ) do
+    {:noreply, assign(socket, :proxy_user_filter, filter)}
+  end
+
+  def handle_event("set_proxy_users", params, socket) do
+    with_write(socket, "choose preview proxy users", fn socket ->
+      %{tenant: tenant, current_user: user} = socket.assigns
+      ids = params["proxy_user_ids"] || []
+
+      if Licensing.feature_enabled?(:compiled_proxy_users) do
+        case Releases.set_preview_proxy_users(tenant, ids, user) do
+          {:ok, tenant} -> assign(socket, :tenant, tenant)
+          {:error, _logged} -> put_flash(socket, :error, "The proxy users could not be saved")
+        end
+      else
+        Logger.warning("[ReleasesTab] preview proxy users blocked: feature not licensed")
+        socket
+      end
+    end)
+  end
+
+  defp with_write(socket, action, fun) do
+    %{write_access: access, current_user: user, tenant_id: tenant_id} = socket.assigns
+
+    if PipelineWriteAccess.granted?(access) do
+      {:noreply, fun.(socket)}
+    else
+      PipelineWriteAccess.log_refusal("ReleasesTab #{action}", user, tenant_id, access)
+      {:noreply, put_flash(socket, :error, PipelineWriteAccess.refusal_message(access, action))}
+    end
+  end
+
+  defp load(socket) do
+    %{tenant_id: tenant_id, current_user: user} = socket.assigns
+
+    tenant = read_tenant(tenant_id, user)
+    unreleased = list_or_empty(Releases.unreleased(tenant_id, user))
+
+    socket
+    |> assign(:tenant, tenant)
+    |> assign(:unreleased, unreleased)
+    |> assign(:chosen, MapSet.new(unreleased, & &1.id))
+    |> assign(:added, [])
+    |> assign_call_graph(tenant_id, user)
+    |> assign_releases(list_or_empty(Releases.list(tenant_id, user)))
+    |> assign(:proxy_users_licensed, Licensing.feature_enabled?(:compiled_proxy_users))
+    |> assign(:proxy_users, proxy_users(tenant_id, user))
+  end
+
+  defp matches_filter?(user, filter) do
+    String.contains?(
+      String.downcase(user.display_name),
+      filter |> String.trim() |> String.downcase()
+    )
+  end
+
+  defp assign_call_graph(socket, tenant_id, user) do
+    case Releases.call_graph(tenant_id, user) do
+      {:ok, graph} -> assign(socket, :call_graph, graph)
+      {:error, _logged} -> assign(socket, :call_graph, %{})
+    end
+  end
+
+  defp assign_releases(socket, releases) do
+    current =
+      releases
+      |> Enum.filter(& &1.activated_at)
+      |> Enum.max_by(& &1.activated_at, DateTime, fn -> nil end)
+
+    socket |> assign(:releases, releases) |> assign(:current_id, current && current.id)
+  end
+
+  defp status(%{activated_at: nil}, _current_id), do: :ready
+  defp status(%{id: id}, id), do: :active
+  defp status(_release, _current_id), do: :earlier
+
+  defp preview_options(releases, current_id) do
+    ready = Enum.filter(releases, &(status(&1, current_id) == :ready))
+    [{"The saved pipelines", ""} | Enum.map(ready, &{Releases.label(&1), &1.id})]
+  end
+
+  defp text(value) do
+    case value |> to_string() |> String.trim() do
+      "" -> nil
+      trimmed -> trimmed
+    end
+  end
+
+  defp list_or_empty({:ok, list}), do: list
+  defp list_or_empty({:error, _logged}), do: []
+
+  defp read_tenant(tenant_id, user) do
+    case Ash.get(Tenant, tenant_id, actor: user) do
+      {:ok, tenant} ->
+        tenant
+
+      {:error, error} ->
+        Logger.error("Failed to read tenant #{tenant_id} for releases: #{inspect(error)}")
+        nil
+    end
+  end
+
+  defp proxy_users(tenant_id, user) do
+    query = ProxyUser |> Ash.Query.filter(tenant_id == ^tenant_id)
+
+    case Ash.read(query, actor: user, tenant: tenant_id) do
+      {:ok, users} ->
+        users
+
+      {:error, error} ->
+        Logger.error("Failed to read proxy users of #{tenant_id}: #{inspect(error)}")
+        []
+    end
+  end
+
+  defp token_state(%{release_preview_expires_at: nil}, _timezone), do: "No preview token."
+
+  defp token_state(%{release_preview_expires_at: expires_at}, timezone) do
+    verb =
+      if DateTime.compare(expires_at, DateTime.utc_now()) == :gt, do: "Expires", else: "Expired"
+
+    "#{verb} #{FormatHelpers.format_timestamp(expires_at, timezone)}."
+  end
+end

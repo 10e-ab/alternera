@@ -16,6 +16,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
 
   alias AlterneraProxy.MaskingFixtures
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.Workbench
@@ -103,6 +104,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
     assert created.name == "Made in the flow"
     assert created.host_pattern == "made.example.com"
     assert [%{"plugin" => "rewrite"}] = created.before
+  end
+
+  test "Create says a pipeline under release control is not live yet",
+       %{conn: conn, tenant: tenant, admin: admin} do
+    {:ok, _tenant} = Releases.turn_on(tenant, admin)
+
+    {:ok, view, _html} = live(conn, ~p"/pipelines/new/flow")
+    render_hook(view, "select_node", %{"path" => "pipeline"})
+    set_meta(view, "name", "Not live yet")
+    render_hook(view, "select_node", %{"path" => "match"})
+
+    view
+    |> element("#pipeline-flow-match-host")
+    |> render_change(%{"host_pattern" => "not-live.example.com"})
+
+    view |> element("#pipeline-flow-edit-save") |> render_click()
+
+    assert {_path, %{"info" => "Pipeline created. It is not live until it is released."}} =
+             assert_redirect(view)
   end
 
   test "a path condition offers its path as the path label, as in the editor",

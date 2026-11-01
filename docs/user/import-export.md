@@ -88,10 +88,46 @@ profiles, no proxy users or members, and no recorded traffic.
    instead of creating twins.
 5. **Apply Import** and read **Results**: each failed test, pipeline or
    settings group is listed there by name with its reason.
-6. Recreate what does not travel: variables, auth profiles,
+6. On a target with [release control](pipelines.md#releases) on, the
+   imported pipelines are not live yet: put them in a release, try it
+   with a preview token, then activate it. To carry a tested set rather
+   than what happens to be saved, [move a release](#moving-a-release-to-another-environment)
+   instead.
+7. Recreate what does not travel: variables, auth profiles,
    certificates, proxy users and members. On a target that uses
    compiled matching, compile and activate a new version, since an
    imported pipeline or mock is not in the active one.
+
+## Moving a release to another environment
+
+A [release](pipelines.md#releases) moves as one file, so what you tested
+in one environment is what goes live in the next.
+
+1. On the source, under [**Releases**](app:/pipelines?pipelines_tab=releases),
+   create a release from the pipelines you want and press **Export**. The
+   file holds them at the revisions the release pinned, and not whatever
+   was saved after. Their tests come along as they are now: tests have no
+   revisions. A pipeline they call stays out of the file unless it is in
+   the release; the release form warns you and can add it.
+2. On the target, turn on release control. An import of a release file
+   refuses without it, because the pipelines would go live as they are
+   written.
+3. Upload the file under **Import**. There is no mode to pick: the
+   pipelines are written as they are in the file, a pipeline the target
+   has by id or name is updated, and a new one is created. The preview
+   warns about a Call whose pipeline is neither in the file nor on the
+   target, and a Request step whose proxy user the target does not have.
+   Those steps fail when they run, so import what they need first.
+4. The release appears on the target as **Ready**, marked imported. Pick it
+   under **Preview traffic gets**, make a **New token**, and try it on real
+   traffic.
+5. Press **Activate** when you are ready. A pipeline of the target's own
+   that the file does not hold is left as it is.
+
+If a pipeline in the file fails to import, the results say so and no
+release is created; the pipelines that did import stay saved and not live.
+Variables, certificates and the rest of what does not travel are the
+target's own, as in any import.
 
 ## Exporting
 

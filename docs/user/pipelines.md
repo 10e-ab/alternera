@@ -5445,6 +5445,83 @@ licence lapsed keeps serving, and the
 version is active, reduced to switching back to interpreted. The rest of
 this section describes what compilation adds.
 
+## Releases
+
+By default a saved pipeline goes live at once. With **release control**
+on, for one tenant, a save or an [import](import-export.md) stays a
+*candidate*: everyone keeps the released revision until a release holding
+it is activated. Open the [**Releases**](app:/pipelines?pipelines_tab=releases)
+tab of the Pipelines page to switch it. Turning it on releases everything
+as it is stored, so traffic does not change at that moment; turning it off
+puts everything saved live, unreleased changes included, and revokes the
+preview token. While it is on, a
+save says it is not live yet and the pipelines list marks the pipeline
+**Not released**.
+
+**Not released** lists each pipeline whose saved revision differs from
+the released one, or **New** for one never released. Tick what the release
+should hold, name it if you like, and press **Create release**. That pins
+those pipelines as they are saved now, and nothing goes live: the release
+waits under **Releases** as **Ready**, and what you save afterwards is not
+in it. From there:
+
+- **Activate** puts its pipelines live together, over what is live. A
+  pipeline it does not hold keeps its released revision, so two releases
+  made side by side do not undo each other.
+- **Export** downloads it as one file with its pipelines at the pinned
+  revisions, to [import](import-export.md#moving-a-release-to-another-environment)
+  somewhere else. Any release can be exported.
+
+When a pipeline you chose calls one you did not, the form names it under
+**Calls outside this release**, and **Add to this release** takes it in at
+its saved revision. Left out, the call runs whatever is live when the release
+is activated here, and the pipeline is not in an exported file.
+- **Delete** removes a ready release. The saved pipelines stay.
+
+The release that went live last is **Active** and the ones before it are
+**Earlier**; those two stay as the log. **Roll back** on an earlier one
+makes a new active release with the whole set that was live then.
+
+Disabling a pipeline takes effect at once, without a release. Deleting
+one does too. A pipeline test, the editor's preview and a compile do not
+all read the same state: tests and the preview run what is saved, and a
+[compile](#compiling-a-version) takes what is released.
+
+To try changes on real traffic, press **New token** under **Preview**
+and copy the token, which is shown once and lasts 30 days unless you
+revoke it. Send it as the `ALTERNERA-RELEASE-PREVIEW` header, or as the
+`alternera_release_preview` query parameter where a browser cannot set a
+header. **Preview traffic gets** says what that request runs: the saved
+pipelines, or a ready release, which means what is live with that release's
+pipelines over it, as activating it would serve. Its Call steps call the same
+set, and any other request runs what is live. Activating or deleting the
+release sets the choice back to the saved pipelines. The token is removed
+before the request goes on, right or wrong, and is redacted in the
+recording whatever the tenant's redaction settings say. Only the request
+carrying it is previewed, so a page's images and scripts are not.
+[Replay](replay.md#replaying-from-a-pipeline) needs no token: its **Send as
+release preview** box does the same for the one request it sends. A new
+token replaces the old one and **Revoke** ends it. Where the
+`compiled_proxy_users` licensing feature is on, you can also tick proxy
+users who always get the preview.
+
+A preview request reads the pipelines from the database and runs them
+interpreted, so it is slower than live traffic. It shares the tenant's
+[stores](caching-and-store.md#the-stores-tab), variables and upstreams with
+live traffic: a preview that writes to a store writes to the real one.
+
+Only pipelines take part. Mocks and spies go live when saved.
+
+On a tenant with an active compiled version, turning release control on
+releases the revisions that version was built from, which is what the
+tenant serves; a pipeline saved since shows as not released. An activation
+or rollback takes the tenant to interpreted at once, so it reaches traffic
+straight away, and a [compile](#compiling-a-version) of the released
+pipelines starts in the background and activates when it is done. Without
+the compile licence the tenant stays interpreted. A proxy user pinned to a
+version keeps that version, and activating an older version by hand serves it
+whatever was released.
+
 With compiled pipelines the same pipelines become one Elixir module per
 version, named `AlterneraProxy.CompiledPipelines.Tenant<id>_v<N>` (the
 tenant id without hyphens). Each pipeline is a function clause whose head

@@ -495,6 +495,27 @@ defmodule AlterneraProxy.Accounts.Tenant do
       change {AlterneraProxy.Testing.Changes.SweepCoveredCandidates, scope: :tenant}
     end
 
+    # Through `Pipelines.Releases.turn_on/2` and `turn_off/2`, which release
+    # the pipelines first; an import or an API patch of settings cannot
+    # switch it.
+    update :set_release_control do
+      accept [:release_control]
+      require_atomic? false
+      description "Switch whether a saved pipeline waits for a release"
+    end
+
+    update :set_release_preview do
+      accept [
+        :release_preview_token_hash,
+        :release_preview_expires_at,
+        :release_preview_proxy_user_ids,
+        :release_preview_release_id
+      ]
+
+      require_atomic? false
+      description "Set who gets a tenant's pipeline candidates"
+    end
+
     update :update_tree_views do
       accept @tree_view_fields
       require_atomic? false
@@ -1145,6 +1166,36 @@ defmodule AlterneraProxy.Accounts.Tenant do
       default &Defaults.compiled_versions_to_keep/0
       public? true
       constraints min: 0
+    end
+
+    attribute :release_control, :boolean do
+      description "When true, a saved or imported pipeline is a candidate that only preview traffic sees until it is released; when false, a save goes live at once."
+      allow_nil? false
+      default false
+      public? true
+    end
+
+    # `Pipelines.Releases`: the token itself is shown once and never stored.
+    attribute :release_preview_token_hash, :string do
+      description "SHA-256 of the preview token"
+      sensitive? true
+    end
+
+    attribute :release_preview_expires_at, :utc_datetime_usec do
+      description "When the preview token stops working"
+      public? true
+    end
+
+    attribute :release_preview_release_id, :uuid do
+      public? true
+      description "The ready release preview traffic gets; nil for what is saved."
+    end
+
+    attribute :release_preview_proxy_user_ids, {:array, :string} do
+      description "Proxy users that always get the pipeline candidates"
+      allow_nil? false
+      default []
+      public? true
     end
 
     # Rate limiting attributes
