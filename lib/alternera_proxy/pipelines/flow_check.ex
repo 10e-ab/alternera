@@ -84,11 +84,11 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Step
+  alias AlterneraProxy.Pipelines.StepAnalysis
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.VarRefs
   alias AlterneraProxy.Plugin.StepOutputs
-  alias AlterneraProxy.Plugins.Script.Reads
 
   @match_types ~w(path method header headers query protocol port client_ip proxy_user url boolean)
   @var_operators ~w(equals not_equals exists not_empty contains regex)
@@ -579,15 +579,12 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
   defp ref_ids(term), do: term |> StepOutputs.settings_refs() |> Enum.map(&elem(&1, 0))
 
-  defp script_ref_ids(%{"plugin" => "script", "settings" => %{"source" => source}})
-       when is_binary(source) do
-    case source |> Reads.analyse() |> StepOutputs.script_refs() do
+  defp script_ref_ids(node) do
+    case node |> StepAnalysis.reads() |> StepOutputs.script_refs() do
       {:ok, pairs} -> Enum.map(pairs, &elem(&1, 0))
       :unknown -> []
     end
   end
-
-  defp script_ref_ids(_node), do: []
 
   defp stringify_keys(map) when is_map(map),
     do: Map.new(map, fn {key, value} -> {to_string(key), value} end)

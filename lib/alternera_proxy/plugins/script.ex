@@ -95,12 +95,12 @@ defmodule AlterneraProxy.Plugins.Script do
 
   require Logger
 
-  alias AlterneraProxy.Pipelines.AllowedMethods
-  alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Plugin.JsonArrayStream
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.MediaType
+  alias AlterneraProxy.Plugin.Provisional.Calls
+  alias AlterneraProxy.Plugin.Provisional.Reads, as: ProxyReads
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugin.Variables
   alias AlterneraProxy.Plugins.Script.JsonPathSeek
@@ -108,9 +108,64 @@ defmodule AlterneraProxy.Plugins.Script do
   alias AlterneraProxy.Plugins.Script.Reads
   alias AlterneraProxy.Plugins.Script.Sandbox
   alias AlterneraProxy.Plugins.Script.Settings
+  alias AlterneraProxy.Plugins.Script.Starter
   alias AlterneraProxy.Plugins.Script.XmlRecordStream
-  alias AlterneraProxy.Settings, as: TenantSettings
-  alias AlterneraProxy.Settings.Defaults
+
+  @behaviour AlterneraProxy.Plugin.Provisional.Analysis
+  @behaviour AlterneraProxy.Plugin.Provisional.Editing
+
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def step_reads(settings) do
+    case source_of(settings) do
+      nil -> nil
+      source -> Reads.analyse(source)
+    end
+  end
+
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def pipelines_called(settings), do: Reads.call_targets(source_of(settings) || "")
+
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def stores(settings), do: Reads.store_names(source_of(settings) || "")
+
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def secret_references?(settings) do
+    names = Reads.literal_names(source_of(settings) || "")
+    names.secret != [] or names.dynamic
+  end
+
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def own_heap?, do: true
+
+  # A new step's script returns its side's body as it is; the pipeline editor
+  # puts the starter of its input in place of it when there is one.
+  @impl AlterneraProxy.Plugin.Provisional.Editing
+  def initial_settings(side) do
+    %{"language" => "lua", "mode" => "full_body", "source" => Starter.default_source(side)}
+  end
+
+  @impl AlterneraProxy.Plugin.Provisional.Editing
+  def starter(body, side, mode) do
+    with {:ok, %{source: source, mode: mode}} <- Starter.starter(body, side, mode) do
+      settings = %{"source" => source, "mode" => Atom.to_string(mode)}
+      {:ok, %{settings: settings, source: source}}
+    end
+  end
+
+  @impl AlterneraProxy.Plugin.Provisional.Editing
+  def configuration_toggle?, do: true
+
+  # Whether it streams is its mode, a choice the user makes; one that reads and
+  # writes no body runs on the head instead.
+  @impl AlterneraProxy.Plugin.Provisional.Editing
+  def chooses_streaming?, do: true
+
+  defp source_of(settings) do
+    case Map.get(settings, "source", Map.get(settings, :source)) do
+      source when is_binary(source) -> source
+      _none -> nil
+    end
+  end
 
   @impl true
   def init(settings), do: Settings.init(settings)
@@ -673,11 +728,8 @@ defmodule AlterneraProxy.Plugins.Script do
 
   defp stream_total_ms(context) do
     case Map.get(context, :tenant_id) do
-      tenant_id when is_binary(tenant_id) ->
-        TenantSettings.get_pool_setting(tenant_id, :read_timeout_ms)
-
-      _none ->
-        Defaults.pool_defaults()[:read_timeout_ms]
+      tenant_id when is_binary(tenant_id) -> ProxyReads.read_timeout_ms(tenant_id)
+      _none -> ProxyReads.read_timeout_ms(nil)
     end
   end
 
@@ -753,7 +805,7 @@ defmodule AlterneraProxy.Plugins.Script do
   end
 
   @impl true
-  def editor, do: {:builtin, :script}
+  def editor, do: AlterneraProxy.Plugins.Script.Editor
 
   # The script reads the tenant's variables by name (`tenant.var`,
   # `tenant.secret`): the runner loads them for it. A name only known when
@@ -1069,15 +1121,22 @@ defmodule AlterneraProxy.Plugins.Script do
   end
 
   # `pipeline.call` (`Script.Sandbox.run_with_calls/5`): the runner's
-  # handler (`call_pipeline` in the context) runs the pipeline on the
+  # handler (`Plugin.Provisional.Calls`) runs the pipeline on the
   # exchange as the step started it plus what earlier calls wrote, never
   # on the script's own edits to its tables; the script then reads what
   # the call left. Nil when the runner offers none (a test, a preview).
-  defp calls(%{call_pipeline: %{run: run, state: state}} = context, opts, mode) do
+  defp calls(context, opts, mode) do
+    case Calls.start(context) do
+      nil -> nil
+      handle -> calls(handle, context, opts, mode)
+    end
+  end
+
+  defp calls(handle, context, opts, mode) do
     %{
-      state: %{inner: state, called?: false, current: nil, error: nil},
+      state: %{inner: handle, called?: false, current: nil, error: nil},
       run: fn name, acc, time_left_ms ->
-        case run.(name, acc.inner, time_left_ms) do
+        case Calls.call(acc.inner, name, time_left_ms) do
           {{:ok, %{current: current} = reply}, inner} ->
             body = if is_map(current), do: nil, else: current
             env = env(body, opts, called_context(context, reply), mode)
@@ -1096,8 +1155,6 @@ defmodule AlterneraProxy.Plugins.Script do
     }
   end
 
-  defp calls(_context, _opts, _mode), do: nil
-
   # The context after a call: its view and, in a body phase, the content
   # type the callee left the body with.
   defp called_context(context, %{view: view} = reply) do
@@ -1110,7 +1167,7 @@ defmodule AlterneraProxy.Plugins.Script do
   end
 
   # What the calls left joins the step's result: the runner goes on from
-  # the exchange after them (`:calls_state`), with the step's own write on
+  # the exchange after them (`Calls.finish/2`), with the step's own write on
   # top; a body or a message the step did not replace is the one the calls
   # left. A script that stopped on a call's failure fails with the called
   # pipeline's error.
@@ -1150,7 +1207,7 @@ defmodule AlterneraProxy.Plugins.Script do
 
   defp called_result(%{current: current} = calls, _own, body, summary, extras)
        when is_map(current) do
-    extras = extras |> Map.put(:calls_state, calls.inner) |> Map.put(:called_message, current)
+    extras = extras |> Calls.finish(calls.inner) |> Map.put(:called_message, current)
     {:ok, body, summary, extras}
   end
 
@@ -1164,7 +1221,7 @@ defmodule AlterneraProxy.Plugins.Script do
         true -> body
       end
 
-    {:ok, new_body, summary, Map.put(extras, :calls_state, calls.inner)}
+    {:ok, new_body, summary, Calls.finish(extras, calls.inner)}
   end
 
   # A body, a header or a query parameter takes a string; a variable any
@@ -1258,7 +1315,7 @@ defmodule AlterneraProxy.Plugins.Script do
 
     if unknown or "req.allowed_methods" in fields do
       request = view && Map.get(view, :request)
-      Map.put(message, :allowed_methods, AllowedMethods.for_request(request))
+      Map.put(message, :allowed_methods, ProxyReads.allowed_methods(request))
     else
       message
     end
@@ -1268,7 +1325,7 @@ defmodule AlterneraProxy.Plugins.Script do
   defp error_table(nil), do: nil
 
   defp error_table(error),
-    do: error |> Error.to_map() |> Map.delete("pipeline_id")
+    do: error |> ProxyReads.error_map() |> Map.delete("pipeline_id")
 
   defp own_head(view, :request), do: view.request
   defp own_head(view, :response), do: view.response

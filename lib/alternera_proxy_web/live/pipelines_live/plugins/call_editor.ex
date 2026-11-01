@@ -84,14 +84,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
 
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Plugin.Editor.LocationPicker
+  alias AlterneraProxy.Plugin.Editor.TargetList
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugins.Call
   alias AlterneraProxy.Plugins.ForEach
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
-  alias AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker
-  alias AlterneraProxyWeb.PipelinesLive.Plugins.TargetList
 
   @input_class "alternera-input-sm w-full"
   @select_class "alternera-input-sm"

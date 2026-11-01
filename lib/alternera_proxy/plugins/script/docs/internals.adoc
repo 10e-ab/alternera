@@ -21,7 +21,7 @@ and the step needs no body (`requirements/1`), and a record script with
 it returned and set in `outputs` as its step outputs, as a Request's or
 a Call's empty list does; only a step with neither `target` nor
 `targets` writes its own body by default (`default_target/2`, the
-response body in an Implementation of own steps). The `ScriptEditor`
+response body in an Implementation of own steps). `Script.Editor`
 stores an emptied To list that way and shows the default as one Result
 row stored as no key. `Reads.output_names/1` lists the
 `outputs.<name> =` names a source assigns, for the editor's suggestions.
@@ -173,15 +173,16 @@ A Script step's `mode` is `stream` or `full_body`
 `unknown` analysis included) or targets anything but its whole own
 body is refused (`streamable/5`), so a Stream script never falls back
 to holding on its own; the editor grays its To list out
-(`ScriptEditor`, which also refuses the To list's events and drops a
+(`Script.Editor`, which also refuses the To list's events and drops a
 target when switching to Stream). The
-editor's mode control (`ScriptEditor`'s `set_mode`) keeps a source that
+editor's mode control (`Script.Editor`'s `set_mode`) keeps a source that
 fits the new mode and otherwise asks the pipeline editor for the starter
-of that mode (`request_step_input/3`, `Starter.starter/3`; without a
+of that mode (`Plugin.Editor.request_step_input/3`, which reaches
+`Starter.starter/3` through `Plugin.Provisional.Editing`; without a
 step input, `Starter.template/2`), with `data-confirm` when the source
 is the user's own. A Full body script's `streams?/1` answer is `{:holds,
 "Full body mode: …"}`, and `Editor.Draft.streaming_cues/1` gives a Script step its
-cue whatever its section does.
+cue whatever its section does, as `chooses_streaming?/0` asks.
 
 A Script step is `{"direction", "language": "lua", "source", "mode",
 "target"}`; the source is at most 64 KiB and `target` a
@@ -568,7 +569,7 @@ pipeline map's `step_outputs` keeps one under `"__upstream__"` (read with
 recording, so a recording cut short still has an input once the upstream
 was called. `PipelinesLive.Editor`
 computes it on demand only: for a Script step added from the picker
-(after all current steps), when `PipelinesLive.Plugins.ScriptEditor`
+(after all current steps), when `Plugins.Script.Editor`
 asks with `request_step_input/3` ("Generate from"; a reason goes back to
 the step editor as a note), and on a direction change while the step's
 source is still the starter it generated (kept on the editor's step as

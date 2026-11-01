@@ -269,16 +269,17 @@ name. `Pipelines.PluginRegistry` is the list of installed plugins: it names thei
 modules, which Boundary does not check, and calls them only through the list,
 so the runner can read it from below them. What the runner and a plugin share is
 below the plugin too: `CallInputs.reserved_for_each/0` and `each_input/0` for
-For each, and `Pipelines.StepHeap` for the heap limit of a body step, which the
+For each, and `Plugin.Provisional.StepHeap` for the heap limit of a body step, which the
 runner applies to every plugin and `Plugins.Script.Sandbox` to every script.
 
 `Plugins.Script` is a boundary of its own above `Pipelines`, so that `Testing`
 can depend on it: a mock's script runs in Script's sandbox
 (`Testing.MockScript`), `Testing` validates a script with `Script.Lua`, and
 `Plugins` as a whole depends on `Testing`. Script calls no other plugin and
-nothing in `Testing`. `Plugins.Script.Reads`, the analysis of a script's text,
-calls nothing of the proxy, so it is a boundary below `Pipelines`, which reads it
-to learn what a script names. `ExportImport.PipelineText` is in `ExportImport`
+nothing in `Testing`. `Pipelines` names no plugin to learn what a step's settings hold: it asks
+through `Pipelines.StepAnalysis`, which finds the plugin in `PluginRegistry` and
+calls `Plugin.Provisional.Analysis` on it; the pipeline editor asks the same way
+through `Pipelines.StepEditing` and `Plugin.Provisional.Editing`. `ExportImport.PipelineText` is in `ExportImport`
 because it writes a pipeline through `ExportImport.Exporter` and only the web
 layer calls it.
 

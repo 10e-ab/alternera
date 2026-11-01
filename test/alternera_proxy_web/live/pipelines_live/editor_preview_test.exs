@@ -291,7 +291,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
 
       assert has_element?(
                view,
-               "#pipeline-step-before-0-request-0-field[phx-hook='SuggestInput'][data-suggestions*='$.qty']"
+               "#pipeline-step-before-0-request-0-field[phx-hook$='.SuggestInput'][data-suggestions*='$.qty']"
              )
 
       refute has_element?(
@@ -314,7 +314,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
 
       assert has_element?(
                view,
-               "#pipeline-step-after-0-response-0-field[phx-hook='SuggestInput'][data-suggestions*='$.ok']"
+               "#pipeline-step-after-0-response-0-field[phx-hook$='.SuggestInput'][data-suggestions*='$.ok']"
              )
 
       refute has_element?(
@@ -349,7 +349,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
 
       assert has_element?(
                view,
-               "#pipeline-step-after-0-response-0-field[phx-hook='SuggestInput'][data-suggestions*='$.timezone']"
+               "#pipeline-step-after-0-response-0-field[phx-hook$='.SuggestInput'][data-suggestions*='$.timezone']"
              )
     end
 
@@ -361,7 +361,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
 
       assert has_element?(
                view,
-               "#pipeline-step-before-0-request-0-modify-0-name[phx-hook='SuggestInput'][data-suggestions*='authorization']"
+               "#pipeline-step-before-0-request-0-modify-0-name[phx-hook$='.SuggestInput'][data-suggestions*='authorization']"
              )
 
       refute has_element?(
@@ -388,7 +388,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
 
       assert has_element?(
                view,
-               "#pipeline-step-after-0-response-0-remove-0-name[phx-hook='SuggestInput'][data-suggestions*='server']"
+               "#pipeline-step-after-0-response-0-remove-0-name[phx-hook$='.SuggestInput'][data-suggestions*='server']"
              )
 
       refute has_element?(

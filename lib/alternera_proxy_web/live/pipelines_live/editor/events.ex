@@ -91,6 +91,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   alias AlterneraProxy.Pipelines.PreviewUpstream
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.SiteUpstream
+  alias AlterneraProxy.Pipelines.StepEditing
   alias AlterneraProxy.Testing.PipelineTests
   alias AlterneraProxyWeb.Components.ConditionEditor
   alias AlterneraProxyWeb.Components.HostPatternField
@@ -2168,10 +2169,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
       EditorTree.pivot_place?(sections, list_key) and
         EditorTree.pivot_fits?(plugin.__plugin__().id, site, list_key)
 
-  # A Script step just added gets the Full body starter of its input in
-  # its source when there is one (Stream is the user's switch); the
-  # default script stays otherwise.
-  defp with_starter(socket, sections, %{plugin: "script", key: key} = step) do
+  # A step just added gets its plugin's starter of its input in its settings
+  # when there is one; the settings it was added with stay otherwise.
+  defp with_plugin_starter(socket, sections, %{key: key} = step) do
     case PreviewRuntime.step_input_starter(socket, sections, key) do
       {:ok, starter} ->
         EditorTree.update_node(sections, key, fn node ->
@@ -2181,7 +2181,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
         end)
 
       {:none, why} ->
-        Editor.log(:info, "PipelinesLive.Editor: no Script starter for step #{key}: #{why}")
+        Editor.log(:info, "PipelinesLive.Editor: no starter for step #{key}: #{why}")
         sections
     end
   end
@@ -2207,7 +2207,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     end
   end
 
-  defp with_starter(_socket, sections, _step), do: sections
+  defp with_starter(socket, sections, %{plugin: plugin} = step) do
+    if StepEditing.starter?(plugin),
+      do: with_plugin_starter(socket, sections, step),
+      else: sections
+  end
 
   # The side a branch or catch lies on (`EditorTree.side_of/2` of its
   # container).

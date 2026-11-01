@@ -44,15 +44,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
   use AlterneraProxyWeb, :live_component
   require Logger
 
-  import AlterneraProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.StoreConfig
+  alias AlterneraProxy.Plugin.Editor.LocationPicker
+  alias AlterneraProxy.Plugin.Editor.TargetList
   alias AlterneraProxy.Plugins.Store, as: StorePlugin
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
-  alias AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker
-  alias AlterneraProxyWeb.PipelinesLive.Plugins.TargetList
 
   @operations [
     {"Get", "get"},

@@ -239,6 +239,70 @@ jobs:
         if-no-files-found: ignore
         retention-days: 7
 
+  # No other job has a plugins file, and everything it drives (the optional
+  # import in config.exs, plugin_deps in mix.exs, plugins.lock, the override on
+  # the SDK) does nothing without one. My Script 2.0 is built in the way a
+  # developer's plugin is, and run on a real response. Restore only, so this
+  # build's _build never reaches the cache the other jobs use.
+  plugins-file:
+    name: Build with a plugins file
+    needs: pick-runner
+    runs-on: ${{ needs.pick-runner.outputs.runner }}
+    container:
+      image: ghcr.io/${{ github.repository }}/ci:latest
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          # Outside the image's VOLUME: see the build job.
+          PGDATA: /tmp/pgdata
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      MIX_ENV: test
+      DATABASE_HOST: postgres
+      CONFIRM_DATA_LOSS: "yes"
+      ELIXIR_ERL_OPTIONS: "+sbwt none +sbwtdcpu none +sbwtdio none"
+
+    steps:
+    - uses: actions/checkout@v7
+    - name: Fix workspace ownership
+      run: chown -R ci:ci "$GITHUB_WORKSPACE"
+    - name: Restore dependencies cache
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          deps
+          _build
+        key: mix-${{ hashFiles('**/mix.lock') }}-${{ github.sha }}
+        restore-keys: |
+          mix-${{ hashFiles('**/mix.lock') }}-
+          mix-
+    - name: Fix cache ownership
+      run: chown -R ci:ci deps _build 2>/dev/null || true
+    - name: Test the plugin on its own
+      run: runuser -u ci -- sh -c "cd examples/my_script && mix deps.get && mix test --warnings-as-errors"
+    - name: Name the plugin in the plugins file
+      run: runuser -u ci -- sh -c "cp examples/my_script/plugins.exs config/plugins.exs && cp examples/my_script/proxy_test/my_script_proxy_test.exs test/alternera_proxy/"
+    - name: Install dependencies
+      run: runuser -u ci -- mix deps.get
+    - name: The build changes no tracked file
+      run: test -z "$(git -c safe.directory='*' status --porcelain --untracked-files=no)"
+    - name: Set up database
+      run: runuser -u ci -- sh -c "mix ecto.create && mix ecto.migrate"
+    - name: Run it in the proxy
+      run: runuser -u ci -- mix test test/alternera_proxy/my_script_proxy_test.exs
+
   # Credo and Sobelow read the source, not a database, and took ~3.5 minutes
   # at the end of a hosted build. Here they run beside it. Always on a hosted
   # runner: on self-hosted they would queue behind the build they shadow. The

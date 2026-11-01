@@ -26,9 +26,10 @@ defmodule AlterneraProxy.Plugin do
   because the section it sits in is its phase, and the runner injects it
   from the section before `init/1` and `load/1` (`Pipelines.Runner`).
   `sdk` is the major version of this contract the plugin was written
-  against (`sdk_version/0`); it defaults to the SDK the plugin compiles
-  with, and a plugin in another Mix project pins it. The registry refuses
-  a configured plugin written against another major
+  against (`sdk_version/0`). It defaults to the SDK the plugin compiles
+  with, for a plugin of the proxy's own. A plugin in another Mix project
+  has to name it: the registry refuses a configured plugin that does not,
+  or that was written against another major
   (`AlterneraProxy.Pipelines.PluginRegistry.check_configured!/0`).
 
   ## Compatibility
@@ -455,7 +456,8 @@ defmodule AlterneraProxy.Plugin do
           required(:description) => String.t(),
           required(:feature) => atom() | nil,
           optional(:directional) => boolean(),
-          optional(:sdk) => pos_integer()
+          optional(:sdk) => pos_integer(),
+          optional(:sdk_pinned?) => boolean()
         }
 
   @typedoc """
@@ -642,7 +644,8 @@ defmodule AlterneraProxy.Plugin do
           description: unquote(description),
           feature: unquote(feature),
           directional: unquote(directional),
-          sdk: unquote(sdk)
+          sdk: unquote(sdk),
+          sdk_pinned?: unquote(Keyword.has_key?(opts, :sdk))
         }
       end
     end

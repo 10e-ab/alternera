@@ -1,8 +1,9 @@
 defmodule AlterneraProxy.Plugin.Editor do
   @moduledoc """
   What a plugin's step editor builds on: the props the pipeline editor gives
-  it, the way back to the pipeline editor (`notify_step_settings_changed/2`)
-  and `icon/1`.
+  it, the ways back to the pipeline editor (`notify_step_settings_changed/2`,
+  `request_step_input/3`), `icon/1` and the step editor's own chrome
+  (`disclosure/1`, `section_toggle/1`, `copy_button/1`).
 
   A step editor is a LiveComponent the pipeline editor mounts once per step,
   inside its own form. A plugin writes one like this, and its `editor/0`
@@ -57,8 +58,9 @@ defmodule AlterneraProxy.Plugin.Editor do
       Description, which the card shows, are left out.
     * `read_only`: a boolean. When true the pipeline editor ignores what an
       editor reports, so an editor refuses its events and logs them.
-    * `starter`: the source last generated for the step, or nil. The Script
-      editor asks before replacing a source unless it equals this one.
+    * `starter`: the source last generated for the step, or nil. An editor
+      with a starter asks before replacing a source unless it equals this one,
+      as Script's does.
     * `input_as_recorded?`: whether the step's body is the one the exchange
       recorded: no enabled body step comes before it on its side. Only then
       do `json_paths` describe the step's input.
@@ -68,15 +70,17 @@ defmodule AlterneraProxy.Plugin.Editor do
       outputs is left out.
     * `editing_in`: who else is in this step's settings, as `%{node, clients}`:
       the step's id in the editing session, nil before it has one, and the
-      other clients, `[]` without any. The proxy's Configuration toggle draws
-      them on its line.
+      other clients, `[]` without any. The proxy's own editors draw them on
+      their Configuration line; for any other editor the step card shows them
+      above it.
 
   The preview exchange, the exchange the pipeline editor previews against:
 
     * `exchange_id`: its id, or nil without one. The Call editor passes it on
       in its link to the called pipeline.
-    * `step_input?`: whether there is one, that is `exchange_id` is not nil.
-      The Script editor offers "Generate from step input" only then.
+    * `step_input?`: whether there is one, that is `exchange_id` is not nil;
+      in the flow, whether the step's plugin has a starter and the step is being
+      edited. Script's editor offers "Generate from step input" only then.
     * `json_paths`: the JSON paths of its bodies, as `%{request: [path],
       response: [path]}`, both empty without an exchange, for suggestions.
       Paths, never values.
@@ -129,7 +133,7 @@ defmodule AlterneraProxy.Plugin.Editor do
   `mix alternera.plugin_assets` imports every package application's hooks
   into its bundle and adds the package's `lib` to the Tailwind `@source`
   list, so a class used only in a package is generated. The proxy runs the
-  task before each asset build and keeps its two generated files committed;
+  task before each asset build, and its two generated files are git-ignored;
   a package adds nothing else. The proxy's own rule against `<script>` in
   HEEx does not reach into a package: colocated is how a package ships JS.
 
@@ -178,6 +182,29 @@ defmodule AlterneraProxy.Plugin.Editor do
   end
 
   @doc """
+  Asks the pipeline editor for the starter of a step, for a plugin that has
+  one (`AlterneraProxy.Plugin.Provisional.Editing`): `mode` is passed on to its
+  `starter/3`, and `source` names the body it is built from, `:step_input` for
+  the body the step gets, `:request` or `:response` for the exchange's body as
+  recorded.
+
+  The pipeline editor puts the starter in the step's settings, which come back
+  as a new `settings`. Without a body to build from it sends the step editor
+  (`myself`, which a LiveComponent's `assigns` hold) a `generate_note` saying
+  why, and it clears the note when one is built: an editor keeps
+  `generate_note` as an assign and shows it.
+  """
+  @spec request_step_input(map(), atom(), :step_input | :request | :response) :: :ok
+  def request_step_input(
+        %{notify: notify, node_key: key, myself: myself},
+        mode \\ :full_body,
+        source \\ :step_input
+      ) do
+    send_update(notify, %{step_input_requested: {key, myself, mode, source}})
+    :ok
+  end
+
+  @doc """
   Renders a [Heroicon](https://heroicons.com), the `hero-*` class on a span.
 
       <.icon name="hero-x-mark-solid" />
@@ -191,6 +218,40 @@ defmodule AlterneraProxy.Plugin.Editor do
   def icon(%{name: "hero-" <> _} = assigns) do
     ~H"""
     <span class={[@name, @class]} {@rest} />
+    """
+  end
+
+  @doc """
+  An icon button that copies to the clipboard: `text`, or, with `selector`, that
+  element's text or a form field's current value. It runs on the proxy's
+  `CopyContent` hook, which swaps the icon for a check mark once it is done.
+
+      <.copy_button id={@prefix <> "-copy"} selector={"#" <> @prefix <> "-source"} />
+  """
+  @doc type: :component
+  attr :id, :string, required: true
+  attr :text, :string, default: nil
+  attr :selector, :string, default: nil
+  attr :title, :string, default: "Copy to clipboard"
+  attr :class, :string, default: nil
+  attr :rest, :global
+
+  def copy_button(assigns) do
+    ~H"""
+    <button
+      type="button"
+      phx-hook="CopyContent"
+      id={@id}
+      data-copy-text={@text}
+      data-copy-selector={@selector}
+      data-no-expand="true"
+      class={["alternera-icon-btn", @class]}
+      title={@title}
+      aria-label={@title}
+      {@rest}
+    >
+      <.icon name="hero-clipboard-document" class="w-4 h-4" />
+    </button>
     """
   end
 
@@ -258,6 +319,69 @@ defmodule AlterneraProxy.Plugin.Editor do
       >
         {render_slot(@inner_block)}
       </div>
+    </div>
+    """
+  end
+
+  @doc """
+  The toggle of a step editor's Configuration section, open at first: a
+  chevron, and the inner block as its text. It flips `data-collapsed` on the
+  section (`<id>`, which carries `group/code`) and `aria-expanded` on itself
+  (`<id>-toggle`) on the client, so the state survives the re-render every edit
+  brings. Hide the section's content (`<id>-content`) with
+  `group-data-[collapsed]/code:hidden`:
+
+      <div id={@prefix <> "-code"} class="group/code">
+        <.section_toggle id={@prefix <> "-code"}>Configuration</.section_toggle>
+        <div id={@prefix <> "-code-content"} class="group-data-[collapsed]/code:hidden">
+          ...fields...
+        </div>
+      </div>
+
+  The toggle's `data-fold-kind="configuration"` is what a section's ⋮ menu folds
+  it by, for a plugin that says it draws one
+  (`c:AlterneraProxy.Plugin.Provisional.Editing.configuration_toggle?/0`). The
+  `heading` slot renders after the toggle on its line, for what a host puts
+  there (the proxy: who else is in the step's settings); with it, the line
+  carries `data-settings-heading`, which tells the step card not to show them
+  itself.
+  """
+  @doc type: :component
+  attr :id, :string, required: true
+  attr :aria_label, :string, default: nil
+  attr :class, :string, default: nil
+  slot :heading
+  slot :inner_block
+
+  def section_toggle(assigns) do
+    ~H"""
+    <div class="flex items-center gap-2" data-settings-heading={@heading != []}>
+      <button
+        type="button"
+        id={"#{@id}-toggle"}
+        aria-controls={"#{@id}-content"}
+        aria-expanded="true"
+        aria-label={@aria_label}
+        data-fold-kind="configuration"
+        phx-click={
+          JS.toggle_attribute({"data-collapsed", "true"}, to: "##{@id}")
+          |> JS.toggle_attribute({"aria-expanded", "false", "true"})
+        }
+        class={[
+          "flex flex-1 items-center gap-1 -mx-1 px-1 py-0.5 rounded text-left text-xs font-medium text-gray-700 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white",
+          @class
+        ]}
+      >
+        <%!-- The proxy's `<.disclosure_chevron open size={:sm} spin={false}>`,
+             written out, as in `disclosure/1`. --%>
+        <span
+          class="hero-chevron-right alternera-chevron w-3.5 h-3.5 group-data-[collapsed]/code:rotate-0"
+          data-open
+          aria-hidden="true"
+        />
+        {render_slot(@inner_block)}
+      </button>
+      {render_slot(@heading)}
     </div>
     """
   end

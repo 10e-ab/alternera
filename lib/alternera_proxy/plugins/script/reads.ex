@@ -99,6 +99,31 @@ defmodule AlterneraProxy.Plugins.Script.Reads do
     end)
   end
 
+  # `pipeline.call("x")`, or the function passed on with its name as the
+  # next argument: `pcall(pipeline.call, "x", inputs)`. In either quote.
+  @pipeline_call ~r/pipeline\.call\s*[(,]\s*(?:"([^"\\\n]*)"|'([^'\\\n]*)')/
+  @store_read ~r/store\.(?:get|list)\(\s*(?:"([A-Za-z0-9_.-]{1,64})"|'([A-Za-z0-9_.-]{1,64})')/
+  @store_write ~r/store\.(?:put|update)\(\s*(?:"([A-Za-z0-9_.-]{1,64})"|'([A-Za-z0-9_.-]{1,64})')/
+
+  @doc """
+  The literal names a script passes to `pipeline.call`, called directly or
+  through `pcall`, each once in the order of the source. A name the script
+  builds at run time cannot be seen.
+  """
+  @spec call_targets(String.t()) :: [String.t()]
+  def call_targets(source), do: source |> literals(@pipeline_call) |> Enum.uniq()
+
+  @doc "The store names a script reads and writes literally: `{reads, writes}`."
+  @spec store_names(String.t()) :: {[String.t()], [String.t()]}
+  def store_names(source), do: {literals(source, @store_read), literals(source, @store_write)}
+
+  defp literals(source, regex) do
+    regex
+    |> Regex.scan(source, capture: :all_but_first)
+    |> Enum.map(fn match -> Enum.find(match, &(&1 != "")) end)
+    |> Enum.reject(&is_nil/1)
+  end
+
   @doc "The script parsed once, for the other functions here."
   @spec parsed(String.t()) :: {:parsed, {:ok, term()} | :error}
   def parsed(source) when is_binary(source), do: {:parsed, parse(source)}

@@ -2689,7 +2689,7 @@ defmodule AlterneraProxyWeb.TestsListTabTest do
       {test_record, candidate} = suggestion_candidate(tenant)
       view = open_diff_modal(conn, test_record, candidate)
 
-      assert has_element?(view, ~s(#body-ignore-path-input[phx-hook="SuggestInput"]))
+      assert has_element?(view, ~s(#body-ignore-path-input[phx-hook$=".SuggestInput"]))
       assert has_element?(view, "#body-ignore-path-input-suggestions")
 
       # Changed paths, sorted, ahead of the unchanged ones.

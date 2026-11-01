@@ -15,7 +15,6 @@ defmodule AlterneraProxy.Pipelines do
     top_level?: true,
     deps: [
       AlterneraProxy,
-      AlterneraProxy.Plugins.Script.Reads,
       AlterneraProxy.Proxy,
       AlterneraProxy.Proxy.Streaming.H1Grammar,
       AlterneraProxy.Testing.Assertions

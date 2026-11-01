@@ -1,6 +1,6 @@
 defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptStepTest do
   @moduledoc """
-  The Script step editor (`PipelinesLive.Plugins.ScriptEditor`) in the
+  The Script step editor (`Plugins.Script.Editor`) in the
   pipeline editor: the source with its compile check, a refused save shown
   at the step with its line, a valid script saved, and the starter script
   built from the step's input (`Plugins.Script.Starter`): the linked

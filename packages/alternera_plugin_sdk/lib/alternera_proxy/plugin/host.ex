@@ -18,6 +18,22 @@ defmodule AlterneraProxy.Plugin.Host do
               String.t()
   @callback allowed_methods(map()) :: String.t()
   @callback in_memory_hold_max_bytes() :: pos_integer()
+  @callback allowed_method_list(map() | nil) :: [String.t()]
+  @callback tenant_var_value(:plain | :secret, String.t(), map() | nil, keyword()) ::
+              {:ok, String.t()} | {:error, String.t()}
+  @callback read_timeout_ms(String.t() | nil) :: pos_integer()
+  @callback script_cache_max_entries(String.t() | nil) :: pos_integer()
+  @callback error_map(term()) :: %{String.t() => term()}
+  @callback store_get(String.t(), String.t(), String.t()) ::
+              {:ok, map()} | :miss | {:error, atom()}
+  @callback store_put(String.t(), String.t(), String.t(), term(), keyword()) ::
+              :ok | {:error, atom()}
+  @callback store_update(String.t(), String.t(), String.t(), term(), keyword()) ::
+              {:ok, term()} | {:error, atom()}
+  @callback store_delete(String.t(), String.t(), String.t(), keyword()) ::
+              {:ok, boolean()} | {:error, atom()}
+  @callback store_entries(String.t(), String.t(), keyword()) ::
+              {:ok, [map()], %{truncated: boolean()}} | {:error, atom()}
 
   @doc "Whether `text` holds a tenant variable reference, `{{NAME}}` or `{{secret.NAME}}`."
   @spec tenant_var_references?(String.t()) :: boolean()
@@ -41,5 +57,6 @@ defmodule AlterneraProxy.Plugin.Host do
   @spec in_memory_hold_max_bytes() :: pos_integer()
   def in_memory_hold_max_bytes, do: impl().in_memory_hold_max_bytes()
 
-  defp impl, do: Application.fetch_env!(:alternera_plugin_sdk, :host)
+  @doc false
+  def impl, do: Application.fetch_env!(:alternera_plugin_sdk, :host)
 end

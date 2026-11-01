@@ -58,11 +58,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
   use AlterneraProxyWeb, :live_component
   require Logger
 
+  alias AlterneraProxy.Plugin.Editor.LocationPicker
+  alias AlterneraProxy.Plugin.Editor.TargetList
   alias AlterneraProxy.Plugins.Request
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
-  alias AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker
-  alias AlterneraProxyWeb.PipelinesLive.Plugins.TargetList
 
   @methods ~w(GET POST PUT PATCH DELETE HEAD OPTIONS)
   @backoffs [{"None", "none"}, {"Linear", "linear"}, {"Exponential", "exponential"}]

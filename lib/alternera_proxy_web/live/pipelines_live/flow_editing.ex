@@ -44,6 +44,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.StepEditing
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxyWeb.Components.ConditionEditor
   alias AlterneraProxyWeb.PipelinesLive.DeclarationRows
@@ -269,12 +270,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
       )
 
     case result do
-      # A Script gets the starter of its input once the dry run reaches
-      # it (`FlowStepEditor`).
+      # A plugin with a starter gets the one of its input once the dry run
+      # reaches it (`FlowStepEditor`).
       {:ok, state} ->
         path = "#{list}/#{index}"
         state = FlowState.select(state, path, user)
-        if picked == "script", do: %{state | starter_due: path}, else: state
+        if StepEditing.starter?(picked), do: %{state | starter_due: path}, else: state
 
       {:error, state} ->
         state

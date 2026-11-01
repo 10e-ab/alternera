@@ -145,7 +145,7 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
   @doc """
   Checks the `:plugins` application env key. Raises on a module that does
   not implement `AlterneraProxy.Plugin`, one written against another major
-  of the contract, one whose editor module is no LiveComponent, or on a
+  of the contract or naming none, one whose editor module is no LiveComponent, or on a
   plugin id that is taken.
   """
   @spec check_configured!() :: :ok
@@ -193,6 +193,27 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
             "#{inspect(module)} under :alternera_proxy, :plugins is not a plugin " <>
               "(use AlterneraProxy.Plugin)"
     end
+
+    case missing_callbacks(module) do
+      [] ->
+        :ok
+
+      missing ->
+        raise ArgumentError,
+              "#{inspect(module)} under :alternera_proxy, :plugins lacks " <>
+                "#{Enum.map_join(missing, ", ", fn {name, arity} -> "#{name}/#{arity}" end)}"
+    end
+  end
+
+  # `use AlterneraProxy.Plugin` supplies most of these. A module in another
+  # language writes them itself, and one it forgets crashes on first use.
+  defp missing_callbacks(module) do
+    behaviour = AlterneraProxy.Plugin
+
+    required =
+      behaviour.behaviour_info(:callbacks) -- behaviour.behaviour_info(:optional_callbacks)
+
+    Enum.reject(required, fn {name, arity} -> function_exported?(module, name, arity) end)
   end
 
   # A plugin written against another major of the contract would meet
@@ -200,11 +221,16 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
   defp check_sdk!(module) do
     current = AlterneraProxy.Plugin.sdk_version()
 
-    case Map.get(module.__plugin__(), :sdk) do
-      ^current ->
+    case module.__plugin__() do
+      %{sdk: ^current, sdk_pinned?: true} ->
         :ok
 
-      other ->
+      %{sdk: ^current} ->
+        raise ArgumentError,
+              "#{inspect(module)} under :alternera_proxy, :plugins names no SDK major: add " <>
+                "sdk: #{current} to its `use AlterneraProxy.Plugin`"
+
+      %{sdk: other} ->
         raise ArgumentError,
               "#{inspect(module)} under :alternera_proxy, :plugins was written against plugin " <>
                 "SDK #{inspect(other)}; this proxy implements #{current}"

@@ -93,8 +93,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowCallInputs do
   defp called(found, %{calls: [_ | _] = steps} = step, prefix, calls) do
     case to_string(Map.get(step, :plugin)) do
       "for_each" -> iterated(found, step, steps, prefix, calls)
-      "script" -> scripted(found, steps, prefix <> to_string(Map.get(step, :path)))
-      _call -> framed(found, step, steps, prefix, calls)
+      "call" -> framed(found, step, steps, prefix, calls)
+      _plugin -> scripted(found, steps, prefix <> to_string(Map.get(step, :path)))
     end
   end
 

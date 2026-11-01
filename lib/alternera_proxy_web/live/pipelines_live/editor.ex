@@ -54,6 +54,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   alias AlterneraProxy.Pipelines.PreviewUpstream
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.SiteUpstream
+  alias AlterneraProxy.Pipelines.StepEditing
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Pipelines.VarRefs
   alias AlterneraProxy.Settings
@@ -144,25 +145,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   @doc "A step editor's new settings: `AlterneraProxy.Plugin.Editor.notify_step_settings_changed/2`."
   @spec notify_step_settings_changed(map(), map()) :: :ok
   defdelegate notify_step_settings_changed(assigns, settings), to: AlterneraProxy.Plugin.Editor
-
-  @doc """
-  Called by a Script step editor for the starter of its step's input
-  ("Generate from step input", or a switch of its mode: `mode`, the mode to
-  write it for, `Script.Starter.starter/3`). This editor puts it in the step's source,
-  or, when there is no input body to build from, sends the step editor
-  (`myself`) a `generate_note` saying why. `source` is the body it is built
-  from: `:step_input`, the body the step gets, or `:request` / `:response`,
-  the exchange's body as recorded; the script reads its own side either way.
-  """
-  @spec request_step_input(map(), :stream | :full_body, :step_input | :request | :response) :: :ok
-  def request_step_input(
-        %{notify: notify, node_key: key, myself: myself},
-        mode \\ :full_body,
-        source \\ :step_input
-      ) do
-    send_update(notify, %{step_input_requested: {key, myself, mode, source}})
-    :ok
-  end
 
   @doc """
   Convert list to map for UI editing
@@ -280,19 +262,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   end
 
   # A Script step editor's "Generate from step input"
-  # (`request_step_input/1`).
+  # (`Plugin.Editor.request_step_input/3`).
   def update(%{step_input_requested: {key, step_editor, mode, source}}, socket) do
     sections = socket.assigns.sections
 
     found =
-      if socket.assigns.read_only, do: :read_only, else: EditorTree.find(sections, key)
+      if socket.assigns.read_only, do: :read_only, else: starter_step(sections, key)
 
     case found do
       :read_only ->
         Logger.warning("PipelinesLive.Editor ignored a starter request: the editor is read-only")
         {:ok, socket}
 
-      {:ok, %{kind: :step, plugin: "script", settings: settings}, _list, _index} ->
+      {:ok, %{settings: settings}} ->
         case PreviewRuntime.step_input_starter(socket, sections, key, mode, source) do
           {:ok, starter} ->
             send_update(step_editor, %{generate_note: nil})
@@ -311,14 +293,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
              |> PreviewRuntime.draft_changed()}
 
           {:none, why} ->
-            Logger.info("PipelinesLive.Editor: no Script starter for step #{key}: #{why}")
+            Logger.info("PipelinesLive.Editor: no starter for step #{key}: #{why}")
             send_update(step_editor, %{generate_note: "No body before this step: #{why}."})
             {:ok, socket}
         end
 
       _other ->
         Logger.warning(
-          "PipelinesLive.Editor ignored a starter request for step #{key}: no Script step there"
+          "PipelinesLive.Editor ignored a starter request for step #{key}: it has none"
         )
 
         {:ok, socket}
@@ -986,10 +968,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   A Script starter goes into the step with the mode it is written for
   (a Stream starter names its array in its own `stream` line).
   """
-  def with_starter_settings(settings, starter) do
-    settings
-    |> Map.put("source", starter.source)
-    |> Map.put("mode", Atom.to_string(starter.mode))
+  def with_starter_settings(settings, starter), do: Map.merge(settings, starter.settings)
+
+  defp starter_step(sections, key) do
+    with {:ok, %{kind: :step, plugin: plugin} = step, _list, _index} <-
+           EditorTree.find(sections, key),
+         true <- StepEditing.starter?(plugin) do
+      {:ok, step}
+    end
   end
 
   # The path label offered to a new pipeline (`PathLabel.suggest/2`), its

@@ -14,7 +14,7 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
   import ExUnit.CaptureLog
 
   alias AlterneraProxy.Pipelines.PluginRegistry
-  alias AlterneraProxy.Pipelines.StepHeap
+  alias AlterneraProxy.Plugin.Provisional.StepHeap
   alias AlterneraProxy.Plugins.Script
   alias AlterneraProxy.Plugins.Script.Cache
   alias AlterneraProxy.Plugins.Script.Lua

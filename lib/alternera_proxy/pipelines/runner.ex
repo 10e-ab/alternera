@@ -167,7 +167,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.SecretParts
   alias AlterneraProxy.Pipelines.Sections
   alias AlterneraProxy.Pipelines.Step
-  alias AlterneraProxy.Pipelines.StepHeap
+  alias AlterneraProxy.Pipelines.StepAnalysis
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.Store.Delta
@@ -179,10 +179,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Provisional.Reductions
+  alias AlterneraProxy.Plugin.Provisional.StepHeap
   alias AlterneraProxy.Plugin.StepOutputs
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugin.UnresolvedVariableError
-  alias AlterneraProxy.Plugins.Script.Reads
   alias AlterneraProxy.Proxy.ExchangeMetadata
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
@@ -594,15 +594,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
       |> stored_nodes()
       |> Node.steps_in()
       |> Enum.flat_map(fn step ->
-        with "script" <- to_string(node_get(step, "plugin")),
-             %{} = settings <- node_get(step, "settings"),
-             source when is_binary(source) <- Map.get(settings, "source") do
-          case source |> Reads.analyse() |> StepOutputs.script_refs() do
-            {:ok, pairs} -> pairs
-            :unknown -> [:all]
-          end
-        else
-          _other -> []
+        case step |> StepAnalysis.reads() |> StepOutputs.script_refs() do
+          {:ok, pairs} -> pairs
+          :unknown -> [:all]
         end
       end)
 
@@ -5760,15 +5754,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
     })
   end
 
-  defp heap_limit_words(%{plugin: "script"}, _phase, _args), do: nil
-
   # Sized from every body the step will hold: its own and, for a response
   # step that reads the exchange, the request body kept for the response.
-  defp heap_limit_words(_step, phase, [body | rest])
+  defp heap_limit_words(step, phase, [body | rest])
        when phase in [:request_body, :response_body] and Body.is_body(body) do
     size = Body.size(Body.wrap(body)) + kept_request_bytes(phase, rest)
 
-    if size > BodyStorage.inline_threshold(),
+    if size > BodyStorage.inline_threshold() and not StepAnalysis.own_heap?(step.module),
       do: StepHeap.max_words(size),
       else: nil
   end
@@ -7650,93 +7642,6 @@ defmodule AlterneraProxy.Pipelines.Runner do
        |> Map.put(:called_reductions, reductions)}
 
   defp put_calls(result, _calls), do: result
-
-  @doc """
-  Runs pipeline `target` (an id, or a name of the tenant) of the
-  exchange's tenant on `message` within `exchange`, as a call step does,
-  in `phase`: the callee's flow, in the direction of the phase's side.
-  For Lua's `pipeline.call` (`Plugins.Script`).
-  Returns a `Runner.Result` (`message` or `body` as the callee left it,
-  `exchange` with what it wrote).
-  """
-  @spec call(String.t(), String.t() | nil, phase(), term(), exchange()) :: Result.t()
-  def call(target, tenant_id, phase, current, exchange) do
-    exchange = normalize_exchange(exchange)
-    depth = Map.get(exchange, :call_depth, 0)
-
-    caller = %{id: Map.get(exchange, :caller_pipeline_id), tenant_id: tenant_id}
-
-    frame =
-      caller
-      |> new_frame(phase, :flow, exchange)
-      |> Map.merge(%{budget_key: Map.get(exchange, :budget_key, caller.id)})
-      |> put_current(phase, current)
-
-    step = %{
-      id: Map.get(exchange, :caller_step_id),
-      plugin: "script",
-      path: Map.get(exchange, :caller_path)
-    }
-
-    outcome =
-      if depth >= @max_call_depth do
-        {:failed,
-         step_error(
-           step,
-           frame,
-           "depth_exceeded",
-           "pipeline calls nest deeper than #{@max_call_depth}"
-         ), frame}
-      else
-        case CallTargets.fetch(tenant_id, target) do
-          {:ok, callee} ->
-            run_callee(step, callee, frame, depth, %{})
-
-          :error ->
-            {:failed,
-             step_error(
-               step,
-               frame,
-               "not_found",
-               "pipeline #{inspect(target)} is not enabled or does not exist"
-             ), frame}
-        end
-      end
-
-    result =
-      case outcome do
-        {:applied, frame, out} ->
-          %Result{
-            status: :cont,
-            message: frame.msg,
-            body: frame.body,
-            outcomes: [out],
-            exchange: frame.ex
-          }
-
-        {:respond, answer, frame, out} ->
-          %Result{
-            status: :respond,
-            answer: answer,
-            message: frame.msg,
-            body: frame.body,
-            outcomes: [out],
-            exchange: frame.ex
-          }
-
-        {:failed, error, frame} ->
-          %Result{
-            status: :error,
-            error: error,
-            message: frame.msg,
-            body: frame.body,
-            outcomes: Enum.reverse(frame.outcomes),
-            exchange: frame.ex
-          }
-      end
-
-    %{result | body: in_form(result.body, current)}
-  end
 
   # ── writes ─────────────────────────────────────────────────────────────
 

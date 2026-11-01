@@ -1,7 +1,7 @@
 # Plugins developers can write
 
-Design note, 2026-11-01. Status: decided direction, reviewed against the code at
-626d2d5b4, not built. It follows `docs/PLUGIN_SDK_DESIGN.md`.
+Design note, 2026-11-01. Status: built, apart from step 6 where this note says so;
+reviewed against the code at 626d2d5b4. It follows `docs/PLUGIN_SDK_DESIGN.md`.
 
 ## The goal
 
@@ -120,27 +120,11 @@ reconciled by hand against its source.
 
 | Script uses | Proposal | Promise |
 |---|---|---|
-| `StepHeap.max_words/floor_words` | Pure: move into the SDK | Provisional |
-| `Runner.Error.to_map/1` | Hand the step a map, or move `to_map` and the struct | Check |
-| `Pipelines.Targets` (3 calls) | Move onto `Plugin.Targets` | Stable once named |
-| `Settings.get_pool_setting`, `Defaults.pool_defaults` | Through `Plugin.Host` | Provisional |
-| `script_cache_max_entries` | A per-tenant Ash attribute, also read at compile time for the default. A provisional read for Script; a plugin from elsewhere has no tenant setting of its own, and this design does not give it one yet | Provisional |
-| `AllowedMethods.for_request` | `Plugin.Host.allowed_methods/1` returns the joined header string; Script needs the list. Add a list variant | Provisional |
-| `TenantVars.value/4` | A read function in the SDK, with the secret stamping | Provisional |
-| `Store.*` (8 functions), `CacheKey.reserved?` | A store capability through `Plugin.Host`, taking `:store_tenant` from the context, with dry-run inside. Five operations are enough: `lookup`, `preview_update` and `valid_name?` drop out | Provisional |
-| The pipeline call | See below | Provisional, last |
 | Supervisor children `Cache`, `ReaperTable`, `Reaper` | Stay in `application.ex` while Script is here. A plugin elsewhere has an OTP application of its own | None |
 
-The pipeline call is the hardest row. The `{:call_pipeline, …}` message is
-internal to Script, and the runner side is already a context function,
-`call_pipeline: %{state, run}`, undeclared in `t:context/0`. What a plugin would
-have to follow is the protocol around it: `state` carries the runner's whole frame
-and comes back as `:calls_state` and `:called_message` in the extras, `run` has to
-execute in the step's process so a sandboxed plugin needs a relay, and the reply
-shape and budget capping are part of it. That is one module,
-`Plugin.Provisional.Calls`, wrapping a context function, a state token and a
-run-in-the-step-process rule. `Runner.call/5` hard-codes `plugin: "script"` and
-appears to have no caller: confirm and remove.
+The pipeline call is `Plugin.Provisional.Calls`: a handle over the context's
+function and state, and a rule that a call runs in the step's process, so a
+sandboxed plugin relays it.
 
 ### The proxy on Script
 
@@ -155,10 +139,12 @@ is no cycle detection, input check, secret-part tracking or store reference.
 | `runner.ex` 598, 1119, 5759, 7671 | Body retention, heap exemption, the pipeline call |
 | `secret_parts` (2), `export_import/format` (1) | What a step's settings refer to |
 
-**One analysis callback** over stored settings replaces all of these and the
-`step_reads/1` of the earlier plan. `Script.Reads.analyse/1` already computes what
-it returns: outputs, context names, inputs, stores, pipelines called, literal
-names. It sits on a `Plugin.Provisional` behaviour.
+**The analysis callbacks**, `Plugin.Provisional.Analysis`, replace these sites and
+the `step_reads/1` of the earlier plan: `step_reads/1`, `pipelines_called/1`,
+`stores/1`, `secret_references?/1` and `own_heap?/0`. They are several because
+callers of `pipelines_called/1` go over every step of a tenant and must not parse
+a script. The `"script"` left in `runner.ex` is the default body of a step in an
+Implementation of own steps, and `secret_parts.ex` keeps its rule for it.
 
 `plugin_dispatch_sites_test.exs` cannot hold this today. Its pattern misses
 `with "script" <-`, `%{"plugin" => "script"`, `picked == "script"` and
@@ -190,11 +176,9 @@ proof's bar is that the logic is in Gleam, which meets the goal.
 
 **Erlang and LFE can go without the macro**, with work. `__before_compile__`
 supplies eight required callbacks: `user_doc`, `requirements`, `exchange?`,
-`side_effect?`, `outputs`, `settings_schema`, `sides` and `load`. A module without
-them boots today, because `check_plugin!` tests only `__plugin__/0`, and crashes on
-first use. A module with all twelve required functions and one phase passes
-`Plugin.Test.Contract`, tried against the SDK source. So the twelve get documented
-and `check_plugin!` refuses a module missing any.
+`side_effect?`, `outputs`, `settings_schema`, `sides` and `load`. A module with all twelve
+required functions and one phase passes `Plugin.Test.Contract`, tried against the
+SDK source, and `check_plugin!` refuses a module missing any of them at boot.
 
 **The Gleam build.** `gleam export hex-tarball` holds the compiled `.erl` files, so
 a plugin's Gleam package builds with `manager: :rebar3` and the proxy's build needs
@@ -220,14 +204,28 @@ logic was a few lines of Gleam, so this proves the route, not a scripting plugin
 2. A trivial Gleam plugin through a hand-written plugins file, on a branch, not to
    merge. Done: see "Other BEAM languages".
 3. Move what is Script's own into Script, and the one-line fixes. Done.
-4. The `Plugin.Host` stand-in, `Plugin.Test.Host`, and `Plugin.Provisional.Reductions`
-   are done. Then the other provisional capabilities, one PR each, smallest first,
-   the pipeline call last.
-5. The analysis callback.
-6. The web side, starting with moving the pickers into the editor package.
-7. The plugins file, the required `sdk:`, and the SDK reachable from outside.
+4. `Plugin.Test.Host`, and `Plugin.Provisional.Reductions`, `StepHeap`, `Reads`,
+   `Store` and `Calls`. Done: Script calls nothing past the SDK.
+5. The analysis callbacks, `Plugin.Provisional.Analysis`, read through
+   `Pipelines.StepAnalysis`. Done.
+6. The web side, starting with moving the pickers into the editor package. Done:
+   `Plugins.Script.Editor` is a LiveComponent on `Plugin.Editor` that names no web
+   module, and `Plugin.Provisional.Editing`, read through `Pipelines.StepEditing`,
+   carries a step's starting settings, its starter, the Configuration marker and
+   `chooses_streaming?/0`, which the table above did not foresee: the editor cued
+   any Script step whatever its section did. No `"script"` is left under
+   `lib/alternera_proxy_web`, and the proxy calls into Script only from `Testing`.
+   What stayed: the `LuaEditor` hook and its esbuild profile are the proxy's, so
+   My Script 2.0 uses a textarea; `copy_button/1`
+   and `disclosure/1` lean on the proxy's `CopyContent` and `RememberCollapse` hooks;
+   the presence chips left Script's Configuration line for the step card's overlay,
+   the place any plugin's editor gets them; and the `"script"` in `runner.ex`,
+   `secret_parts.ex` and `format.ex` stays, being core and not web.
+7. The plugins file, the required `sdk:`, and the SDK reachable from outside. Done:
+   `docs/WRITING_PLUGINS.md` is the guide.
 8. My Script 2.0: a real plugin in a project of its own, built through the plugins
-   file. That is the proof.
+   file. Done: `examples/my_script`, and the CI job "Build with a plugins file"
+   runs it on a real response. That is the proof.
 
 Steps 1 and 3 to 6 can stop at any point and leave the proxy better than they
 found it, which makes this a safe thing to try. The length of the two allow-lists
@@ -235,10 +233,10 @@ is the measure of how far it got.
 
 ## Not checked
 
-- A release or Docker build with a plugins file, and that editing the file
-  recompiles. Those claims above come from Mix's source and rules.
+- A Docker build with a plugins file. A `mix release` with one holds the plugin, its
+  Gleam package and `gleam_stdlib`; it was not started against a database. Editing the file recompiles: removing the
+  plugin from it and putting it back was tried, and the registry followed.
 - A Gleam package published to Hex: the trial used an unpacked tarball by path.
-- The pipeline call paths were read, not run.
 - That `Runner.call/5` has no caller outside what was searched.
 
 Resolved by the review: `MediaType` and the request facts are pure; a store call

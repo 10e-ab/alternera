@@ -577,7 +577,7 @@ in edit mode a `data-flow-draggable` node is picked up instead of
 panning, and letting go over a `data-flow-slot` pushes `flow_move`.
 Each node `FlowGraph` builds carries what it does with context itself
 (`ContextRefs.node_use/1`: names read and written, and `whole?` for a
-Script using the `context` table, `Script.Reads.reads_whole_context?/1`),
+Script using the `context` table, a `"context"` in its `step_reads/1`),
 so a build reads a Script's text once, a wrapper's or a callee's frame
 carries its own pipeline's, and a draft's change arrives with the
 redrawn flow. `FlowComponents` draws these as chips, three and a count,
@@ -892,7 +892,7 @@ preview again. A private pipeline (`Pipelines.Private`,
 `FlowState.private?/1`) is drawn as a call: `data-private` on the
 flow, a band, its callers under the card (`FlowState`'s `callers`,
 `Pipelines.Callers.callers_in/2` over the tenant's other pipelines,
-`Flow.script_call_targets/1` reading a Script's literal names), Call
+`Pipelines.StepAnalysis.pipelines_called/1` reading a Script's literal names), Call
 in and Return ends and a Parameters box in the Match box's place. Its
 Preview's last option is the last call into it
 (`LastMatch.fetch_call/4`: the callers' newest 50 executions in the day,
@@ -2182,7 +2182,7 @@ accepted.
 ==== The Script step's code editor
 
 The Lua source of a Script step
-(`PipelinesLive.Plugins.ScriptEditor`) is edited in CodeMirror 6, which
+(`Plugins.Script.Editor`) is edited in CodeMirror 6, which
 lives in a third esbuild entry, `assets/js/lua_editor.js` (the
 `:lua_editor` profile, one classic script at
 `priv/static/assets/js/lua_editor.js`, about 120 KB gzipped), so `app.js`
@@ -2204,7 +2204,7 @@ dispatched on it, so its `phx-change` and 500 ms `phx-debounce`, form
 recovery and the `CopyContent` button all read the textarea as before.
 The other way, a source the server replaces (the starter from "Generate
 from step input" or the swap on a direction change) arrives as the
-`"lua_editor:set"` event that `ScriptEditor.update/2` pushes whenever
+`"lua_editor:set"` event that `Script.Editor.update/2` pushes whenever
 the settings' source differs from the component's own, and always
 replaces the editor's text. Because the hook is on the patched textarea,
 its `updated/0` runs on every patch: it re-reads `data-read-only`

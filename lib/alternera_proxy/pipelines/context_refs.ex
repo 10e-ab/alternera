@@ -17,7 +17,7 @@ defmodule AlterneraProxy.Pipelines.ContextRefs do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Node
-  alias AlterneraProxy.Plugins.Script.Reads
+  alias AlterneraProxy.Pipelines.StepAnalysis
 
   @typedoc """
   What one node does with context itself: the names it reads and writes,
@@ -65,7 +65,7 @@ defmodule AlterneraProxy.Pipelines.ContextRefs do
     %{
       reads: node |> own_reads(analysis) |> List.delete(""),
       writes: node |> Nesting.own_writes("context") |> List.delete(""),
-      whole?: analysis != nil and Reads.reads_whole_context?(analysis)
+      whole?: analysis != nil and "context" in analysis.fields
     }
   end
 
@@ -132,13 +132,7 @@ defmodule AlterneraProxy.Pipelines.ContextRefs do
   # What a Script step's text reads (`Script.Reads`), nil for any other
   # node.
   defp script_analysis(node) when is_map(node) do
-    with :step <- Node.type(node),
-         "script" <- to_string(get(node, "plugin")),
-         %{"source" => source} when is_binary(source) <- get(node, "settings") do
-      Reads.analyse(source)
-    else
-      _other -> nil
-    end
+    if Node.type(node) == :step, do: StepAnalysis.reads(node)
   end
 
   defp script_reads(nil), do: []

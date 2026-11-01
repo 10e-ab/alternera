@@ -75,8 +75,8 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
   for after the deadline is refused.
   """
 
-  alias AlterneraProxy.Pipelines.StepHeap
   alias AlterneraProxy.Plugin.Provisional.Reductions
+  alias AlterneraProxy.Plugin.Provisional.StepHeap
   alias AlterneraProxy.Plugins.Script.Cache
   alias AlterneraProxy.Plugins.Script.Lua
   alias AlterneraProxy.Plugins.Script.Reaper

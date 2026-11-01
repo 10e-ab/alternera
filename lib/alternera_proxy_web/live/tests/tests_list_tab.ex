@@ -56,7 +56,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
     ]
 
   import AlterneraProxyWeb.AlterneraEmptyState, only: [alternera_empty_state: 1]
-  import AlterneraProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   @page_size 20
 

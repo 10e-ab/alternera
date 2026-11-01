@@ -14,7 +14,7 @@ defmodule AlterneraProxyWeb.Components.VariableInput do
   alias Phoenix.HTML.Form
   alias Phoenix.LiveView.JS
   import AlterneraProxyWeb.CoreComponents, only: [icon: 1]
-  import AlterneraProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   # Accepts either a Phoenix.HTML.FormField or a simple map with :id, :name, :value keys
   attr :field, :any, default: nil, doc: "Phoenix.HTML.FormField struct"

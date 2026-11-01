@@ -20,7 +20,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorStep do
 
   use AlterneraProxyWeb, :html
 
-  import AlterneraProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias AlterneraProxy.Testing.Assertions.StepOutcomeAssertion
   alias AlterneraProxy.Testing.Assertions.StepRuns

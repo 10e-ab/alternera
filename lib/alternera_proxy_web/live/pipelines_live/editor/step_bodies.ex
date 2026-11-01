@@ -46,7 +46,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   alias AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.RespondEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.ReturnEditor
-  alias AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.TransformEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.ValidateEditor
@@ -1061,7 +1060,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   defp editor_module({:builtin, :request}), do: RequestEditor
   defp editor_module({:builtin, :respond}), do: RespondEditor
   defp editor_module({:builtin, :return}), do: ReturnEditor
-  defp editor_module({:builtin, :script}), do: ScriptEditor
   defp editor_module({:builtin, :store}), do: StoreEditor
   defp editor_module({:builtin, :transform}), do: TransformEditor
   defp editor_module({:builtin, :validate}), do: ValidateEditor

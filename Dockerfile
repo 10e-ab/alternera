@@ -48,10 +48,12 @@ RUN mix local.hex --force \
 ENV MIX_ENV="prod"
 
 # install mix dependencies
-COPY mix.exs mix.lock ./
+# The plugins file and its lock exist only in an installation that has them:
+# the brackets let the copy match nothing.
+COPY mix.exs mix.lock plugins.loc[k] ./
 COPY packages packages
+COPY config/config.exs config/plugins.ex[s] config/
 RUN mix deps.get --only $MIX_ENV
-RUN mkdir config
 
 # copy compile-time config files before we compile dependencies
 # to ensure any relevant config change will trigger the dependencies

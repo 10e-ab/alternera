@@ -884,7 +884,8 @@ the licence feature that gates the plugin, or `nil`, and defines
   `{:builtin, id}` (`{:builtin, :transform}`; Rewrite and Transform share
   one, as Continue and Upstream do), which the pipeline editor maps to its
   LiveComponent, so no plugin names a web module; a plugin that brings its
-  editor returns the LiveComponent module itself.
+  editor returns the LiveComponent module itself, as `Plugins.Script` does
+  with `Plugins.Script.Editor`.
 * `settings_schema/0` describes the settings `init/1` takes as plain
   data, one map per key: `key`, `type` (`:enum`, `:integer`, `:string`,
   `:map` or `:list`), `required`, `description`, and by type `values` and
@@ -977,7 +978,21 @@ match. The core has no clause for such a plugin's editor, so its
 `Editor.StepBodies.step_editor/1` passes a module straight through; a
 `{:builtin, id}` it has no clause for would fail there, which is why the
 boot check refuses it first. `Plugins.Map` does the
-same, because its editor is in its package. Such an editor builds on
+same, because its editor is in its package, and so does `Plugins.Script`,
+whose editor sits beside it in `lib/alternera_proxy/plugins/script/` and
+names no web module (`assets/css/app.css` has a `@source` line for it, since
+Tailwind scans `lib/alternera_proxy_web` and the packages). What such an
+editor tells the pipeline editor beyond its settings goes through
+`Plugin.Provisional.Editing`, read by `Pipelines.StepEditing` as
+`Pipelines.StepAnalysis` reads `Plugin.Provisional.Analysis`: the settings a new
+step starts with, a starter built from a sample body
+(`Plugin.Editor.request_step_input/3` asks for it, and a step just added gets
+it), whether the editor draws a Configuration toggle for a section's ⋮ menu to
+fold, and whether a step chooses to stream, which earns it a body cue on any
+side. The presence chips on a Configuration line are the proxy's:
+`Plugin.Editor.section_toggle/1` draws none, `Editor.StepFields.section_toggle/1`
+adds them for the proxy's own editors, and for any other editor the step card's
+`EditingPresence.in_field` shows them at the top of the settings. Such an editor builds on
 `AlterneraProxy.Plugin.Editor` in `packages/alternera_plugin_editor`, apart
 from the SDK so that the runtime SDK does not depend on LiveView: its
 `props/0` names the 24 assigns `StepBodies` passes every step editor,
@@ -1031,7 +1046,12 @@ calls no `Pipelines` or `Proxy` module except
 `test/alternera_proxy/plugin/sdk_dependencies_test.exs` checks. Tenant
 variables and `${allowed_methods}` need the running pipelines, so
 `Plugin.Host` calls them through the implementation named under
-`:alternera_plugin_sdk, :host`, `Pipelines.PluginHost`.
+`:alternera_plugin_sdk, :host`, `Pipelines.PluginHost`. The SDK's own default
+there is `Plugin.Test.Host`, for a plugin's tests in a project with no proxy. A
+plugin from elsewhere comes in through the git-ignored `config/plugins.exs`,
+which `config.exs` imports and `mix.exs` reads for its dependencies, with
+`plugins.lock` as the lock; `PluginRegistry.check_configured!/0` refuses one that
+does not name `sdk:`.
 
 * *Rewrite* (`rewrite`) and *Transform* (`transform`), no feature, are
   split by what they change: Rewrite the message head, Transform the
@@ -1952,7 +1972,9 @@ none.
 Lua's `pipeline.call(name[, inputs])` goes through the same function. The runner
 gives every step's context a `call_pipeline` handler (`call_handler/2`):
 a state, the frame the step started with, and a function that runs a
-call on it within a time cap. `Script.Sandbox.run_with_calls/5` puts the
+call on it within a time cap. A plugin reaches it through
+`Plugin.Provisional.Calls`, whose `start/1`, `call/3` and `finish/2` keep the
+handler's shape out of the plugin. `Script.Sandbox.run_with_calls/5` puts the
 asking process and a reference in the Lua environment; the worker sends
 `{:call_pipeline, ref, worker, {name, inputs}}` (the inputs table read as
 JSON, `input_values` in the calling step's options) and waits; the
@@ -1961,8 +1983,8 @@ asking process, blocked in its receive for the result, runs the handler
 budget at the step's time left), replies `{ref, :call_reply, {:ok, env}}`
 with the `req`, `res` and `vars` the script reads from then on and the
 call's `result`, which `pipeline.call` returns (`true` when it is nil), or
-`{:error, message}`, which `Script.Lua` raises in the script. The script
-returns its handler state as `:calls_state` in the result's extras, and
+`{:error, message}`, which `Script.Lua` raises in the script. The step
+returns its handler state as `:calls_state` in the result's extras (`Calls.finish/2`), and
 the runner continues from that frame, the step's own write applied on
 top; the time the calls charged is not charged again for the step. A
 script that stops on an uncaught call failure fails with the callee's
@@ -5000,7 +5022,7 @@ Two guards bound what a raised hold costs. A body step whose body is
 over the inline threshold (`BodyStorage.inline_threshold/0`, 64 KiB) runs
 in a task of its own (`Runner.invoke/4`, the same
 `Task.Supervisor.async_nolink` path as `run_in_task?/1`) under
-`max_heap_size` of `Pipelines.StepHeap.max_words/1` (16 words
+`max_heap_size` of `Plugin.Provisional.StepHeap.max_words/1` (16 words
 per body byte, at least 16 Mi words) with `kill: true` and
 `include_shared_binaries: true`; a kill is the step error `memory_limit`,
 and the step's time left now stops it instead of being measured after it

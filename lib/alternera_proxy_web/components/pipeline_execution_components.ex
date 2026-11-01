@@ -3649,7 +3649,6 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   # step (they have no list; the step itself is the body work).
   defp body_definition?({node_side, definition}, side) when is_map(definition) do
     settings = detail(definition, :settings)
-    plugin = to_string(detail(definition, :plugin))
 
     on_side? =
       case node_side do
@@ -3659,7 +3658,6 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       end
 
     case is_map(settings) && detail(settings, :actions) do
-      _any when plugin in ["map", "script"] -> on_side?
       list when is_list(list) -> on_side? and list != []
       _ -> on_side?
     end

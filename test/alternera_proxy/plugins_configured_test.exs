@@ -17,8 +17,13 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
     def render(assigns), do: ~H"<div id={@id}></div>"
   end
 
+  defmodule LacksCallbacks do
+    def __plugin__, do: %{id: "lacks_callbacks", sdk: 1, sdk_pinned?: true}
+  end
+
   defmodule Outside do
     use AlterneraProxy.Plugin,
+      sdk: 1,
       id: "outside_plugin",
       name: "Outside",
       description: "Lives outside the built-in list."
@@ -30,6 +35,7 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
 
   defmodule Duplicate do
     use AlterneraProxy.Plugin,
+      sdk: 1,
       id: "script",
       name: "Duplicate",
       description: "Reuses a built-in id."
@@ -41,6 +47,7 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
 
   defmodule BorrowedEditor do
     use AlterneraProxy.Plugin,
+      sdk: 1,
       id: "borrowed_editor",
       name: "Borrowed editor",
       description: "Names a built-in editor the proxy has none of."
@@ -48,6 +55,17 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
     def init(settings), do: {:ok, settings}
     def editor, do: {:builtin, :no_such_editor}
     def describe(_settings), do: "borrowed editor"
+  end
+
+  defmodule Unpinned do
+    use AlterneraProxy.Plugin,
+      id: "unpinned",
+      name: "Unpinned",
+      description: "Names no SDK major."
+
+    def init(settings), do: {:ok, settings}
+    def editor, do: OutsideEditor
+    def describe(_settings), do: "unpinned"
   end
 
   defmodule OtherMajor do
@@ -64,6 +82,7 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
 
   defmodule NoEditor do
     use AlterneraProxy.Plugin,
+      sdk: 1,
       id: "no_editor",
       name: "No editor",
       description: "Names a module that is no LiveComponent."
@@ -101,6 +120,14 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
     assert :ok = PluginRegistry.check_configured!()
   end
 
+  test "the boot check names what a hand-written plugin lacks" do
+    configure([LacksCallbacks])
+
+    assert_raise ArgumentError,
+                 ~r/LacksCallbacks .* lacks .*init\/1/,
+                 &PluginRegistry.check_configured!/0
+  end
+
   test "the boot check refuses a module that is not a plugin" do
     configure([Enum])
     assert_raise ArgumentError, ~r/Enum .* is not a plugin/, &PluginRegistry.check_configured!/0
@@ -124,6 +151,14 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
 
     assert_raise ArgumentError,
                  ~r/plugin SDK 999; this proxy implements/,
+                 &PluginRegistry.check_configured!/0
+  end
+
+  test "the boot check refuses a plugin that names no SDK major" do
+    configure([Unpinned])
+
+    assert_raise ArgumentError,
+                 ~r/names no SDK major: add sdk: 1/,
                  &PluginRegistry.check_configured!/0
   end
 

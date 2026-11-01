@@ -152,3 +152,11 @@ deploy/caddy.d/*
 # Per-checkout dev signing secrets, generated on first boot by
 # config/runtime.exs. Never commit these; see docs/SECURITY_AUDIT.md.
 /.dev_secrets/
+
+# This installation's own plugins (docs/WRITING_PLUGINS.md).
+/config/plugins.exs
+/plugins.lock
+
+# Written by `mix alternera.plugin_assets`.
+/assets/js/plugin_hooks.js
+/assets/css/plugin_sources.css

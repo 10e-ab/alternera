@@ -7,8 +7,7 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
   so does a call that went away: remove the line.
 
   A beam's imports list its remote calls, whatever alias wrote them. They do not
-  list a compile-time call or a struct in a pattern. Two such reaches are known:
-  `Settings.Defaults.script_cache_max_entries/0` in `Plugins.Script.Cache`, and
+  list a compile-time call or a struct in a pattern. One such reach is known:
   the `"script"` literals, which `@script_literals` counts.
   """
   use ExUnit.Case, async: true
@@ -18,50 +17,14 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
   @script "Elixir.AlterneraProxy.Plugins.Script"
 
   # Script's calls past the SDK, with where each is meant to go.
-  @past_the_sdk %{
-    # Script needs the list; `Plugin.Host.allowed_methods/1` gives the header.
-    AlterneraProxy.Pipelines.AllowedMethods => [for_request: 1],
-    AlterneraProxy.Pipelines.Runner.Error => [to_map: 1],
-    # A store capability through `Plugin.Host`.
-    AlterneraProxy.Pipelines.Store => [
-      delete: 3,
-      entries: 3,
-      get: 3,
-      lookup: 3,
-      preview_update: 5,
-      put: 5,
-      update: 5,
-      valid_name?: 1
-    ],
-    AlterneraProxy.Pipelines.Store.CacheKey => [reserved?: 1],
-    # The body step's heap, which the runner sizes too: into the SDK.
-    AlterneraProxy.Pipelines.StepHeap => [floor_words: 0, max_words: 1],
-    # A read in the SDK, with the secret stamping.
-    AlterneraProxy.Pipelines.TenantVars => [value: 4],
-    # Through `Plugin.Host`, and a provisional read of the tenant's cache limit.
-    AlterneraProxy.Settings => [get_pool_setting: 2, get_script_cache_max_entries: 1],
-    AlterneraProxy.Settings.Defaults => [pool_defaults: 0]
-  }
+  @past_the_sdk %{}
 
   @reads AlterneraProxy.Plugins.Script.Reads
   @sandbox AlterneraProxy.Plugins.Script.Sandbox
   @settings AlterneraProxy.Plugins.Script.Settings
-  @starter AlterneraProxy.Plugins.Script.Starter
 
   # The proxy's calls into Script.
   @into_script %{
-    # Analysis of a script's source: one analysis callback replaces these.
-    AlterneraProxy.Pipelines.CallInputs => [{@reads, :analyse, 1}],
-    AlterneraProxy.Pipelines.ContextRefs => [
-      {@reads, :analyse, 1},
-      {@reads, :reads_whole_context?, 1}
-    ],
-    AlterneraProxy.Pipelines.FlowCheck => [{@reads, :analyse, 1}],
-    AlterneraProxy.Pipelines.SecretParts => [
-      {@reads, :literal_names, 1}
-    ],
-    AlterneraProxy.Pipelines.VarRefs => [{@reads, :analyse, 1}],
-    AlterneraProxy.Pipelines.Runner => [{@reads, :analyse, 1}],
     # The proxy's own Lua, using a plugin: these may stay.
     AlterneraProxy.Testing.MockScript => [
       {@reads, :analyse, 1},
@@ -73,66 +36,29 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
     AlterneraProxy.Testing.Validations.ResponseScript => [
       {AlterneraProxy.Plugins.Script.Lua, :check, 1},
       {@settings, :max_source_bytes, 0}
-    ],
-    # The starter callbacks of the web side.
-    AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime => [{@starter, :starter, 3}],
-    AlterneraProxyWeb.PipelinesLive.FlowStepEditor => [
-      {@starter, :default_source, 1},
-      {@starter, :starter, 3}
-    ],
-    AlterneraProxyWeb.PipelinesLive.NewStep => [{@starter, :default_source, 1}],
-    # Script's own editor, which is still in the web application.
-    AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor => [
-      {AlterneraProxy.Plugins.Script, :init, 1},
-      {AlterneraProxy.Plugins.Script, :outputs, 0},
-      {@reads, :analyse, 1},
-      {@reads, :defines, 2},
-      {@reads, :describe, 1},
-      {@reads, :each?, 1},
-      {@reads, :output_names, 1},
-      {@reads, :parsed, 1},
-      {@reads, :stream, 1},
-      {@settings, :max_source_bytes, 0},
-      {@settings, :records_path, 1},
-      {@starter, :template, 2}
     ]
   }
 
   # `"script"` as a literal, per file, outside Script itself. The export format's
   # three in `exporter.ex` and `importer.ex` name a test's response script, and
-  # `pipeline_guide.ex` and `pipeline_profiles.ex` hold content. The rest are
-  # sites a second scripting plugin does not get.
+  # `pipeline_guide.ex` and `pipeline_profiles.ex` hold content. `format.ex`
+  # binds a Script's stored source on import, `runner.ex` and `secret_parts.ex`
+  # read how a step runs: sites of the core, no web side, that a second scripting
+  # plugin does not get yet.
   @script_literals %{
     "lib/alternera_proxy/export_import/exporter.ex" => 1,
     "lib/alternera_proxy/export_import/format.ex" => 1,
     "lib/alternera_proxy/export_import/importer.ex" => 2,
     "lib/alternera_proxy/mcp/pipeline_guide.ex" => 2,
-    "lib/alternera_proxy/pipelines/call_inputs.ex" => 2,
-    "lib/alternera_proxy/pipelines/callers.ex" => 3,
-    "lib/alternera_proxy/pipelines/context_refs.ex" => 1,
-    "lib/alternera_proxy/pipelines/flow.ex" => 1,
-    "lib/alternera_proxy/pipelines/flow_check.ex" => 1,
-    "lib/alternera_proxy/pipelines/runner.ex" => 4,
-    "lib/alternera_proxy/pipelines/secret_parts.ex" => 2,
-    "lib/alternera_proxy/pipelines/store_refs.ex" => 1,
-    "lib/alternera_proxy/pipelines/var_refs.ex" => 1,
-    "lib/alternera_proxy/testing/pipeline_profiles.ex" => 1,
-    "lib/alternera_proxy_web/components/pipeline_execution_components.ex" => 1,
-    "lib/alternera_proxy_web/live/pipelines_live/editor.ex" => 1,
-    "lib/alternera_proxy_web/live/pipelines_live/editor/draft.ex" => 2,
-    "lib/alternera_proxy_web/live/pipelines_live/editor/events.ex" => 1,
-    "lib/alternera_proxy_web/live/pipelines_live/flow_call_inputs.ex" => 1,
-    "lib/alternera_proxy_web/live/pipelines_live/flow_editing.ex" => 1,
-    "lib/alternera_proxy_web/live/pipelines_live/flow_graph.ex" => 1,
-    "lib/alternera_proxy_web/live/pipelines_live/flow_step_editor.ex" => 2,
-    "lib/alternera_proxy_web/live/pipelines_live/new_step.ex" => 1
+    "lib/alternera_proxy/pipelines/runner.ex" => 1,
+    "lib/alternera_proxy/pipelines/secret_parts.ex" => 3,
+    "lib/alternera_proxy/testing/pipeline_profiles.ex" => 1
   }
 
-  # Script and its editor, which may name themselves.
+  # Script, which may name itself.
   @script_files [
     "lib/alternera_proxy/plugins/script.ex",
-    "lib/alternera_proxy/plugins/script/",
-    "lib/alternera_proxy_web/live/pipelines_live/plugins/script_editor.ex"
+    "lib/alternera_proxy/plugins/script/"
   ]
 
   defp application_modules do

@@ -1,19 +1,18 @@
 defmodule Mix.Tasks.Alternera.PluginAssetsTest do
   @moduledoc """
-  The two generated asset files (`mix alternera.plugin_assets`) are
-  committed and must match this build: a package whose colocated hooks or
-  classes the bundle would miss shows up here, not in a browser.
+  The two generated asset files (`mix alternera.plugin_assets`) are git-ignored
+  build output, so what is checked is what the task would write: a package whose
+  colocated hooks or classes the bundle would miss shows up here, not in a browser.
   """
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias Mix.Tasks.Alternera.PluginAssets
 
-  # `mix test` compiles the dependencies first, and the Map package's
-  # LiveView compiler writes its colocated output then; without it the
-  # render would leave the package out and the files would read as stale
-  # for the wrong reason, so the manifest is checked by name first.
-  test "the committed files are what the task would write" do
+  # `mix test` compiles the dependencies first, and the Map package's LiveView
+  # compiler writes its colocated output then; without it the render would leave
+  # the package out.
+  test "the Map package's colocated output exists" do
     manifest =
       Path.join([
         Mix.Project.build_path(),
@@ -24,16 +23,13 @@ defmodule Mix.Tasks.Alternera.PluginAssetsTest do
 
     assert File.exists?(manifest),
            "#{manifest} is missing: the Map package compiled without the phoenix_live_view compiler"
+  end
 
-    {js, css} = PluginAssets.render()
+  test "the JS lists the packages it is given" do
+    js = PluginAssets.render_js([:alternera_plugin_editor])
 
-    assert File.read!(PluginAssets.js_path()) == js,
-           "#{PluginAssets.js_path()} is out of date: run mix alternera.plugin_assets " <>
-             "(it compiles first; a partial _build leaves a package out)"
-
-    assert File.read!(PluginAssets.css_path()) == css,
-           "#{PluginAssets.css_path()} is out of date: run mix alternera.plugin_assets " <>
-             "(it compiles first; a partial _build leaves a package out)"
+    assert js =~ ~s|import { hooks as alternera_plugin_editor } from|
+    assert PluginAssets.render_js([]) =~ "export const pluginHooks = {"
   end
 
   test "the Map package's colocated hook is imported and its lib scanned" do
