@@ -133,6 +133,13 @@ defmodule AlterneraProxy.Plugin.Editor do
   a package adds nothing else. The proxy's own rule against `<script>` in
   HEEx does not reach into a package: colocated is how a package ships JS.
 
+  A patch writes an element as the server rendered it, so client-side
+  state the server never renders (a `<details>` the user opened) is gone
+  after the next re-render, and the pipeline editor re-renders often: a
+  focus alone reports the editing presence, a keystroke the change. A hook
+  that owns such state keeps it across patches (`beforeUpdate`/`updated`),
+  as Map's Paste rows panel does.
+
   ## Settings
 
   `settings` has string keys, as stored: a stored step goes through a
