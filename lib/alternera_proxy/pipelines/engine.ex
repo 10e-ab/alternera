@@ -629,7 +629,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
   def announce_tenant_deleted(tenant_id) do
     Phoenix.PubSub.broadcast(
       AlterneraProxy.PubSub,
-      "pipelines:changes",
+      "pipelines:releases",
       {:tenant_deleted, tenant_id, node()}
     )
   end
@@ -731,6 +731,12 @@ defmodule AlterneraProxy.Pipelines.Engine do
       # Subscribe to pipeline changes for cache invalidation
       Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, "pipelines:changes")
 
+      # Release control's messages have a topic of their own: during a rolling
+      # deploy a node on older code is not subscribed to it, so it never gets a
+      # message it has no clause for, and it picks the change up as it did
+      # before them (`SettingsCache`'s reload, the cache's TTL).
+      Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, "pipelines:releases")
+
       Logger.info("Pipelines.Engine started")
     end
 
@@ -822,6 +828,13 @@ defmodule AlterneraProxy.Pipelines.Engine do
   @impl true
   def handle_info({:variables_changed, tenant_id}, state) do
     Hooks.invalidate_variable_cache(tenant_id)
+    {:noreply, state}
+  end
+
+  # A message this code does not know, from a node running newer code during a
+  # rolling deploy. A crash here would lose whatever the sender broadcast next.
+  def handle_info(message, state) do
+    Logger.warning("Pipelines.Engine ignored an unknown message: #{inspect(message)}")
     {:noreply, state}
   end
 

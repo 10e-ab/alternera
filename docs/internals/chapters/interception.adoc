@@ -4462,7 +4462,7 @@ and a new token without release control, and it does not turn release control on
 A compiled version holds the set it was built from, so after a release
 `Releases` sets the tenant's `active_version` to nil and asks
 `CompilationSupervisor.compile_tenant/2` for a new one, which activates
-itself. `{:pipelines_released, tenant_id, node}` on `pipelines:changes`
+itself. `{:pipelines_released, tenant_id, node}` on `pipelines:releases`
 refreshes the evaluation mode on the other nodes, which cache it. A compile
 already running refuses the second request, so before activating it calls
 `Releases.compiled_current?/2` and compiles again if the set moved. A
@@ -4478,7 +4478,7 @@ never carries it: `H1Grammar.forbidden_trailer_fields/0` refuses the name on the
 H1 -> H1 path, whatever the tenant's settings, and the H2 paths drop it), and compares the
 SHA-256 of the value with `release_preview_token_hash` and its expiry, both
 from `SettingsCache`, which is per node: every write of these settings
-broadcasts `{:release_settings_changed, tenant_id, node}` on `pipelines:changes`
+broadcasts `{:release_settings_changed, tenant_id, node}` on `pipelines:releases`
 and each other node's `Pipelines.Engine` reads the tenant into its cache
 (`Releases.reload_settings/1`), so a revoked token does not wait for the
 periodic reload. A proxy user in `release_preview_proxy_user_ids`
@@ -4513,7 +4513,7 @@ for the tenant, named by the `{tenant_id, :pipelines_served}` row: a tenant
 clear leaves that row and `erase_pipelines/1` spares its list, the next stored
 list replaces it, and `Cache.clear(:all)` takes both, as `Cache.forget_tenant/1`
 does when a tenant is deleted (`{:tenant_deleted, tenant_id, node}` on
-`pipelines:changes` tells the other nodes). A node that has stored no
+`pipelines:releases` tells the other nodes). A node that has stored no
 list runs no pipelines, as for any failed read.
 
 `Exporter.export_release/2` writes one `pipeline_release` document with the
