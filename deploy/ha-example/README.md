@@ -40,6 +40,7 @@ them first — compose fails fast if they are missing:
 cd deploy/ha-example
 export SECRET_KEY_BASE=$(cat ../../.dev_secrets/secret_key_base)
 export TOKEN_SIGNING_SECRET=$(cat ../../.dev_secrets/token_signing_secret)
+export RELEASE_COOKIE=$(openssl rand -hex 32)
 docker compose build          # first build takes a while (full prod release)
 docker compose up -d
 docker compose logs -f rp1 rp2
@@ -85,6 +86,20 @@ docker exec alternera_ha_rp1 bin/alternera_proxy rpc \
 docker exec alternera_ha_rp1 bin/alternera_proxy rpc \
   'AlterneraProxy.Proxy.HttpProxyServer.stop_draining()'
 ```
+
+**Clustering** — both nodes hold the network alias `alternera-proxy-cluster`,
+and `DNS_CLUSTER_QUERY` makes `DNSCluster` look it up every five seconds and
+connect to `alternera_proxy@<ip>` for each address. `rel/env.sh.eex` names each
+node by the address that query returns, because a node on two networks has two
+addresses and only that one is reachable from its peers. Nothing else needs
+configuring: scaling up adds a node, and a restarted node rejoins by itself.
+
+```bash
+docker exec alternera_ha_rp1 bin/alternera_proxy rpc 'IO.inspect(Node.list())'
+```
+
+Clustered, the monitor shows live traffic from every node, whichever one your
+browser is on. Per-node figures (Metrics, Passthrough) stay per node.
 
 **Stickiness** — sign in at :4000, note the `SERVERID` cookie; your LiveView
 session stays on one node. Delete the cookie and reload a few times to hop.
@@ -139,7 +154,7 @@ Two things to know about that check:
 
 | Limitation | Production answer (plan doc) |
 |---|---|
-| Nodes are NOT clustered | Monitor live-tail only shows traffic proxied by the node your UI session landed on; production sets `DNS_CLUSTER_QUERY` + `RELEASE_DISTRIBUTION=name`, and `StreamBuffer.ClusterRelay` then carries row-event streams to nodes with a watcher. Between hosts, firewall the distribution ports and use `-proto_dist inet_tls`: these batches hold redacted customer traffic |
+| Nodes cluster on one Docker network | Same settings between VMs need a DNS name that returns every node, and open EPMD and distribution ports. Firewall them and use `-proto_dist inet_tls`: a cookie grants full control of a node, and relayed batches hold redacted customer traffic |
 | Dev-only public secrets, shared dev DB | Real secrets per environment; managed/dedicated Postgres |
 | Single machine, single HAProxy | 2–3 VMs, keepalived/VRRP HAProxy pair |
 | `X-Forwarded-Proto: https` is a lie | HAProxy terminates real TLS for the UI |

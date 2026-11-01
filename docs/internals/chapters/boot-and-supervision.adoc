@@ -208,7 +208,7 @@ flowchart TB
     end
     subgraph ISLAND["RecordingAndCleanupSupervisor · one_for_one"]
         direction LR
-        I1["StreamBuffer"] ~~~ I2["ExecutionBuffer<br/>ExchangeBuffer<br/>WebSocket buffers<br/>TestExecutionBuffer"] ~~~ I3["StreamBufferMetrics<br/>PerformanceMetrics<br/>RecordingBufferDepth"] ~~~ I4["SocketMonitor<br/>PassthroughStatsCollector"] ~~~ I5["WebSocketRecorder<br/>SessionStatsSweeper<br/>SessionCleanupWorker"] ~~~ I6["ConnectionCleanupWorker<br/>TempFileCleanup"]
+        I1["StreamBuffer<br/>StreamBuffer.ClusterRelay"] ~~~ I2["ExecutionBuffer<br/>ExchangeBuffer<br/>WebSocket buffers<br/>TestExecutionBuffer"] ~~~ I3["StreamBufferMetrics<br/>PerformanceMetrics<br/>RecordingBufferDepth"] ~~~ I4["SocketMonitor<br/>PassthroughStatsCollector"] ~~~ I5["WebSocketRecorder<br/>SessionStatsSweeper<br/>SessionCleanupWorker"] ~~~ I6["ConnectionCleanupWorker<br/>TempFileCleanup"]
     end
     PS -.->|"a crash in the island restarts one child; only an exhausted 30-in-10 s budget escalates into the row above"| ISLAND
 ....

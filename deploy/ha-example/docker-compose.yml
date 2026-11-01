@@ -38,8 +38,13 @@ x-proxy-common: &proxy-common
       soft: 65536
       hard: 524288
   networks:
-    - default
-    - alternera_db
+    default:
+      # What DNS_CLUSTER_QUERY resolves: Docker's DNS answers an alias with the
+      # address of every container holding it, which is how the nodes find
+      # each other.
+      aliases:
+        - alternera-proxy-cluster
+    alternera_db: {}
   depends_on: []
 
 x-proxy-env: &proxy-env
@@ -66,6 +71,13 @@ x-proxy-env: &proxy-env
   LIVE_VIEW_SIGNING_SALT: CRkBk+h4
   TOKEN_SIGNING_SECRET: ${TOKEN_SIGNING_SECRET:?export it from ../../.dev_secrets/token_signing_secret, see README}
   CLOAK_KEY: ZGV2LW9ubHktY2xvYWsta2V5LTMyLWJ5dGVzLWxvbmc=
+  # Clustering: the nodes find each other through the network alias above and
+  # rel/env.sh.eex names each one by its address on that network. Clustered,
+  # a monitor shows every node's live traffic. The cookie is a shared secret
+  # that grants full control of a node, so it is the operator's to supply.
+  DNS_CLUSTER_QUERY: alternera-proxy-cluster
+  RELEASE_DISTRIBUTION: name
+  RELEASE_COOKIE: ${RELEASE_COOKIE:?export a long random value, see README}
   # HAProxy sends PROXY protocol v1 (send-proxy) so instances see real client
   # IPs. NOTE: with this enabled, connecting directly to an instance's :8888
   # (bypassing HAProxy) will NOT work — the listener expects the PROXY header.
