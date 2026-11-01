@@ -7,7 +7,7 @@ defmodule AlterneraProxy.Plugins.Script.SandboxCallTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Pipelines.Reductions
+  alias AlterneraProxy.Plugin.Provisional.Reductions
   alias AlterneraProxy.Plugins.Script.Reaper
   alias AlterneraProxy.Plugins.Script.ReaperTable
   alias AlterneraProxy.Plugins.Script.Sandbox
@@ -41,7 +41,7 @@ defmodule AlterneraProxy.Plugins.Script.SandboxCallTest do
   end
 
   # The call process's work is the step's: it comes back with the result
-  # and counts toward this process's `Pipelines.Reductions.now/0`, though
+  # and counts toward this process's `Plugin.Provisional.Reductions.now/0`, though
   # this process only waited.
   test "the call process's reductions count toward the process that asked" do
     source = "local n = 0\nfor i = 1, 20000 do n = n + i end\nreturn tostring(n)"

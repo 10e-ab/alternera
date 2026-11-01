@@ -104,12 +104,12 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
 
   require Record
 
-  alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Plugin.Error, as: PluginError
   alias AlterneraProxy.Plugin.JsonArrayStream
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Variables
   alias AlterneraProxy.Plugins.Script.Helpers
   alias AlterneraProxy.Plugins.Script.JsonPathSeek
   alias AlterneraProxy.Plugins.Script.Limits
@@ -181,7 +181,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   A message a script reads: headers and query parameters by name (strings),
   the body and its content type, each nil when there is none. The request
   also carries the facts a template resolves (`path`, `method`,
-  `request_id`, `timestamp`, `client_ip`; `HttpUtils.request_fact/2`),
+  `request_id`, `timestamp`, `client_ip`; `Variables.request_fact/2`),
   the values of the pipeline's path template (`path_params`,
   `Pipelines.PathParams`) and, when the script reads it, `allowed_methods`
   (`Pipelines.AllowedMethods`). A mock's response script reads its
@@ -1043,7 +1043,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
 
   # A message as a Lua table: an object of `headers`, `query`, `body` and
   # `content_type`, and on the request its facts (`path`, `method`,
-  # `request_id`, `timestamp`, `client_ip`; `HttpUtils.request_facts/0`),
+  # `request_id`, `timestamp`, `client_ip`; `Variables.request_facts/0`),
   # `path_params` (an object, empty without a path template)
   # and, for a script that reads it, `allowed_methods` (a sequence), a key left out when its value
   # is nil (so a script's `if req.body then` reads as it should;
@@ -1058,7 +1058,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
               :content_type,
               :status,
               :allowed_methods,
-              :path_params | HttpUtils.request_facts()
+              :path_params | Variables.request_facts()
             ],
           value = Map.get(message, key),
           value != nil,

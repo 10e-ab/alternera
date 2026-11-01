@@ -7,7 +7,7 @@ defmodule AlterneraProxy.Plugins.Script.SandboxRecordsTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Pipelines.Reductions
+  alias AlterneraProxy.Plugin.Provisional.Reductions
   alias AlterneraProxy.Plugins.Script.Sandbox
   alias AlterneraProxy.Plugins.Script.Settings
 
@@ -49,7 +49,7 @@ defmodule AlterneraProxy.Plugins.Script.SandboxRecordsTest do
   end
 
   # Each answer carries the worker's reductions since its last one, counted
-  # toward the process that asked (`Pipelines.Reductions.now/0`).
+  # toward the process that asked (`Plugin.Provisional.Reductions.now/0`).
   test "each batch's work counts toward the process that asked" do
     source = """
     function each(record)

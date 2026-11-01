@@ -120,9 +120,7 @@ reconciled by hand against its source.
 
 | Script uses | Proposal | Promise |
 |---|---|---|
-| `HttpUtils.request_fact(s)` | Already delegates to `Plugin.Variables`: call that | None |
-| `MediaType.base_type/kind` | Pure: copy into `Plugin` | Provisional at most |
-| `Reductions.own/add_elsewhere`, `StepHeap.max_words/floor_words` | Pure: move into the SDK | Provisional |
+| `StepHeap.max_words/floor_words` | Pure: move into the SDK | Provisional |
 | `Runner.Error.to_map/1` | Hand the step a map, or move `to_map` and the struct | Check |
 | `Pipelines.Targets` (3 calls) | Move onto `Plugin.Targets` | Stable once named |
 | `Settings.get_pool_setting`, `Defaults.pool_defaults` | Through `Plugin.Host` | Provisional |
@@ -143,10 +141,6 @@ shape and budget capping are part of it. That is one module,
 `Plugin.Provisional.Calls`, wrapping a context function, a state token and a
 run-in-the-step-process rule. `Runner.call/5` hard-codes `plugin: "script"` and
 appears to have no caller: confirm and remove.
-
-Also found: `invoke_in_task` forwards no reduction count, so a Script step on a
-spooled body loses its own and `add_elsewhere`'s reductions. Fix it or document it
-when `Reductions` moves.
 
 ### The proxy on Script
 
@@ -225,10 +219,10 @@ logic was a few lines of Gleam, so this proves the route, not a scripting plugin
    `cache.ex:49` is listed by hand.
 2. A trivial Gleam plugin through a hand-written plugins file, on a branch, not to
    merge. Done: see "Other BEAM languages".
-3. Move what is Script's own into Script, and the one-line fixes.
-4. A `Plugin.Host` stand-in in `Plugin.Test`, since `Host.impl/0` raises in a
-   plugin's own project the moment a capability is called. Then the provisional
-   capabilities, one PR each, smallest first, the pipeline call last.
+3. Move what is Script's own into Script, and the one-line fixes. Done.
+4. The `Plugin.Host` stand-in, `Plugin.Test.Host`, and `Plugin.Provisional.Reductions`
+   are done. Then the other provisional capabilities, one PR each, smallest first,
+   the pipeline call last.
 5. The analysis callback.
 6. The web side, starting with moving the pickers into the editor package.
 7. The plugins file, the required `sdk:`, and the SDK reachable from outside.

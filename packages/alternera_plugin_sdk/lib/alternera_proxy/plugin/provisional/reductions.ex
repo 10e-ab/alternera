@@ -1,5 +1,9 @@
-defmodule AlterneraProxy.Pipelines.Reductions do
+defmodule AlterneraProxy.Plugin.Provisional.Reductions do
   @moduledoc """
+  Provisional: added for Script, and a change to it needs a changelog line but
+  no new major (`docs/USER_PLUGINS_DESIGN.md`). The namespace has nothing to do
+  with the context's `:provisional?` key.
+
   A pipeline step's reductions: the BEAM's work counter, the figure builds
   are compared on (no clock in it, so it does not move with the machine's
   load). `Pipelines.Runner` takes `now/0` before and after each step in the
@@ -11,7 +15,8 @@ defmodule AlterneraProxy.Pipelines.Reductions do
   with its result. The process that waited for it adds that count here
   (`add_elsewhere/1`), and `now/0` is this process's own count plus what it
   has been told of, so the step's difference covers both without every
-  plugin result carrying a number back. The running sum lives in the
+  plugin result carrying a number back. A step on a body held on disk runs
+  in a task of the runner's, which reports its count the same way. The running sum lives in the
   process dictionary under one key, read and written only by this module:
   it is measurement context of the kind `Logger` metadata is, and a
   process that never ran a sandbox call never has it. It only grows: a

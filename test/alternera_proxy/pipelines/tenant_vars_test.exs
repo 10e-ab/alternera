@@ -9,7 +9,7 @@ defmodule AlterneraProxy.Pipelines.TenantVarsTest do
   import AlterneraProxy.TestHelpers, only: [create_tenant: 0]
 
   alias AlterneraProxy.Pipelines.TenantVars
-  alias AlterneraProxy.Pipelines.UnresolvedVariableError
+  alias AlterneraProxy.Plugin.UnresolvedVariableError
 
   doctest TenantVars
 

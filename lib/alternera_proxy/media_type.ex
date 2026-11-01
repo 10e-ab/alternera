@@ -6,34 +6,14 @@ defmodule AlterneraProxy.MediaType do
   `+xml` type) or neither.
   """
 
-  @doc """
-  The media type without its parameters, trimmed and in lower case
-  (`"Application/JSON; charset=utf-8"` → `"application/json"`); nil for nil.
-  """
-  @spec essence(String.t() | nil) :: String.t() | nil
-  def essence(nil), do: nil
+  @doc "The media type without its parameters (`Plugin.MediaType.essence/1`)."
+  defdelegate essence(value), to: AlterneraProxy.Plugin.MediaType
 
-  def essence(value) when is_binary(value),
-    do: value |> String.split(";", parts: 2) |> hd() |> String.trim() |> String.downcase()
+  @doc "`:json`, `:xml` or nil for a media type (`Plugin.MediaType.kind/1`)."
+  defdelegate kind(value), to: AlterneraProxy.Plugin.MediaType
 
-  @doc "`:json`, `:xml` or nil for a media type (`essence/1` first)."
-  @spec kind(String.t() | nil) :: :json | :xml | nil
-  def kind(value) do
-    case essence(value) do
-      nil -> nil
-      type when type in ["application/json", "text/json"] -> :json
-      type when type in ["application/xml", "text/xml"] -> :xml
-      type -> suffix_kind(type)
-    end
-  end
-
-  @doc """
-  The plain media type of a kind, the one a body the proxy writes itself
-  carries: `application/json`, `application/xml`.
-  """
-  @spec base_type(:json | :xml) :: String.t()
-  def base_type(:json), do: "application/json"
-  def base_type(:xml), do: "application/xml"
+  @doc "The plain media type of a kind (`Plugin.MediaType.base_type/1`)."
+  defdelegate base_type(kind), to: AlterneraProxy.Plugin.MediaType
 
   @doc """
   Whether an `Accept` media range (an essence, `accepted/1`) takes the
@@ -47,14 +27,6 @@ defmodule AlterneraProxy.MediaType do
     case String.split(range, "/", parts: 2) do
       [type, "*"] -> String.starts_with?(essence, type <> "/")
       _exact -> range == essence
-    end
-  end
-
-  defp suffix_kind(type) do
-    cond do
-      String.ends_with?(type, "+json") -> :json
-      String.ends_with?(type, "+xml") -> :xml
-      true -> nil
     end
   end
 

@@ -19,11 +19,6 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
 
   # Script's calls past the SDK, with where each is meant to go.
   @past_the_sdk %{
-    # Into `Plugin.Variables`, which they already delegate to.
-    AlterneraProxy.HttpUtils => [request_fact: 2, request_facts: 0],
-    # Pure: into the SDK.
-    AlterneraProxy.MediaType => [base_type: 1, kind: 1],
-    AlterneraProxy.Pipelines.Reductions => [add_elsewhere: 1, own: 0],
     # Script needs the list; `Plugin.Host.allowed_methods/1` gives the header.
     AlterneraProxy.Pipelines.AllowedMethods => [for_request: 1],
     AlterneraProxy.Pipelines.Runner.Error => [to_map: 1],

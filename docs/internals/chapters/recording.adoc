@@ -535,7 +535,7 @@ and a streamed step records its filter's time over the whole body), and
 `StepOutcomes.summary/1` keeps it in the execution summary.
 
 Beside its time each outcome carries `reductions`, the BEAM's work count
-for the step (`Pipelines.Reductions`), counted the same way: the runner
+for the step (`Plugin.Provisional.Reductions`), counted the same way: the runner
 reads `Reductions.now/0` before and after the step in the process that
 runs it, a Call step records 0, a script's `pipeline.call` is taken off
 the calling step as its time is, and a streamed step records its
@@ -546,7 +546,8 @@ step runs its Lua in a sandbox process of its own
 process that waited adds it to a running sum in its process dictionary
 (`Reductions.add_elsewhere/1`), which `now/0` reads with the process's own
 count, so the step's difference holds both without a plugin result
-carrying it. A sandbox process that is killed (its deadline, its memory
+carrying it. A step on a spooled body runs in a task of the runner's, whose
+count comes back with its result and is added the same way. A sandbox process that is killed (its deadline, its memory
 limit) or crashes sends no count, so that failed step records only the
 waiting process's part. Unlike time, the count does not move with the machine's
 load, which makes it the figure to compare builds on

@@ -457,7 +457,7 @@ defmodule AlterneraProxy.Pipelines.RunnerTest do
     end
 
     # The work a step did goes on its outcome beside its time
-    # (`Pipelines.Reductions`), applied or failed.
+    # (`Plugin.Provisional.Reductions`), applied or failed.
     test "each outcome carries the reductions its step spent" do
       %{flow: %{request: [rewrite]}} = Runner.prepare(%{on_receive: [header_step("X-A", "1")]})
 

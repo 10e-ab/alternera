@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Pipelines.UnresolvedVariableError do
+defmodule AlterneraProxy.Plugin.UnresolvedVariableError do
   @moduledoc """
   Raised when a step's `{{NAME}}` or `{{secret.NAME}}` reference has no
   value (`Pipelines.TenantVars.resolve!/3`). The runner turns it into the

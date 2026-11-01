@@ -105,7 +105,7 @@ defmodule AlterneraProxy.Plugins.ScriptPipelineCallResultTest do
 
   # The callee's steps record their own reductions; the calling step's are
   # its own work, its sandbox process's included, and not the callee's
-  # (`Pipelines.Reductions`), as its time is.
+  # (`Plugin.Provisional.Reductions`), as its time is.
   test "the calling step's reductions leave out the pipeline it called", %{tenant: t} do
     spin = "local n = 0\nfor i = 1, 40000 do n = n + i end\nreturn tostring(n)"
     cache(t, [callee(t, [script("spin", spin, "unused")])])

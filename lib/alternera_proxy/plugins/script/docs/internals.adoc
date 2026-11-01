@@ -421,7 +421,7 @@ side's body is the one its phase hands over, with the context's
 `:content_type`; the other side comes from the view, a response step
 seeing the request as forwarded and the request body when it was kept.
 Without a view (a step that reads only its own body) only its own side is
-set. The request facts come from `HttpUtils.request_fact/2`, the function
+set. The request facts come from `Plugin.Variables.request_fact/2`, the function
 `${path}`, `${method}`, `${request_id}`, `${timestamp}` and
 `${client_ip}` resolve through, on the view's request, the map
 `Plugin.Template.resolve/3` reads: `req.path` is the path without the

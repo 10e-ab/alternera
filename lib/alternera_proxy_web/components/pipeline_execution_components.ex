@@ -408,7 +408,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           <span :if={!execution.execution_time_us} class="text-gray-400">-</span>
         </:col>
         <%!-- This pipeline's own steps, unlike the engine time: the work
-             counter (`Pipelines.Reductions`) builds are compared on. --%>
+             counter (`Plugin.Provisional.Reductions`) builds are compared on. --%>
         <:col :let={execution} label="Reductions" class="hidden lg:block w-28">
           <span
             :if={execution_reductions(execution)}
@@ -3171,7 +3171,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
 
   defp step_time_us(_entry), do: nil
 
-  # A step entry's reductions (`Pipelines.Reductions`), or nil for an entry
+  # A step entry's reductions (`Plugin.Provisional.Reductions`), or nil for an entry
   # recorded before steps counted them (or a container).
   defp step_reductions(%{} = entry) do
     case detail(entry, :reductions) do

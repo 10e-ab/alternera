@@ -166,7 +166,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers do
   end
 
   @doc """
-  A reduction count (`Pipelines.Reductions`, the BEAM's work counter) in
+  A reduction count (`Plugin.Provisional.Reductions`, the BEAM's work counter) in
   short: `842`, `12.3k`, `1.24M`. `format_reductions_exact/1` gives every
   digit, for a title.
   """
