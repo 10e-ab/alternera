@@ -395,6 +395,15 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
       assert request.url == "http://#{@host}/?a=1&b=2"
     end
 
+    test "a query value that is no token comes off the URL too", ctx do
+      for pair <- ["#{Releases.query_param()}=%zz", Releases.query_param()] do
+        query = "a=1&#{pair}"
+        assert {:live, request} = Releases.preview(request(%{}, query), ctx.tenant.id)
+        assert request.query_string == "a=1"
+        assert request.url == "http://#{@host}/?a=1"
+      end
+    end
+
     test "a request that lost its token is never forwarded as received", ctx do
       headers = %{Releases.header() => "wrong"}
       other_host = %{request(headers) | host: "nothing-here.example.com"}

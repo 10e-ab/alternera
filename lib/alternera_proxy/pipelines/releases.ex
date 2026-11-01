@@ -187,7 +187,7 @@ defmodule AlterneraProxy.Pipelines.Releases do
     {ours, others} =
       query
       |> String.split("&")
-      |> Enum.split_with(&String.starts_with?(&1, @query_param <> "="))
+      |> Enum.split_with(&(&1 == @query_param or String.starts_with?(&1, @query_param <> "=")))
 
     case ours do
       [] -> {nil, query}
@@ -197,10 +197,11 @@ defmodule AlterneraProxy.Pipelines.Releases do
 
   defp take_query(query), do: {nil, query}
 
+  # A value that does not decode is a wrong token: it still has to come off.
   defp decoded_value(pair) do
     pair |> String.split("=", parts: 2) |> List.last() |> URI.decode_www_form()
   rescue
-    ArgumentError -> nil
+    ArgumentError -> ""
   end
 
   defp put_headers(request, headers),
