@@ -13,7 +13,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
 
   "Generate from" (`generate`, shown while the pipeline editor has an
   exchange to preview against) asks the pipeline editor
-  (`PipelinesLive.Editor.request_step_input/3`) to put the starter script
+  (`Plugin.Editor.request_step_input/3`) to put the starter script
   of the body picked beside it (`generate_source`: the step's input, or
   the exchange's request or response body as recorded) in the source;
   for the step's input: a script that returns the body this
@@ -89,6 +89,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   use AlterneraProxyWeb, :live_component
   require Logger
 
+  alias AlterneraProxy.Plugin.Editor, as: PluginEditor
   alias AlterneraProxy.Plugins.Script
   alias AlterneraProxy.Plugins.Script.Reads
   alias AlterneraProxy.Plugins.Script.Starter
@@ -174,7 +175,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
 
   def handle_event("generate", _params, socket) do
     mode = socket.assigns.settings |> settings() |> mode_of() |> String.to_existing_atom()
-    Editor.request_step_input(socket.assigns, mode, socket.assigns.generate_source)
+    PluginEditor.request_step_input(socket.assigns, mode, socket.assigns.generate_source)
     {:noreply, socket}
   end
 
@@ -205,7 +206,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
       # does, the mismatch stays in view.
       socket.assigns.step_input? ->
         {:noreply, socket} = socket |> assign(check: check(settings)) |> put_settings(settings)
-        Editor.request_step_input(socket.assigns, String.to_existing_atom(mode))
+        PluginEditor.request_step_input(socket.assigns, String.to_existing_atom(mode))
         {:noreply, socket}
 
       true ->

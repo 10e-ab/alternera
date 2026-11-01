@@ -28,7 +28,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepFields do
   alias AlterneraProxyWeb.PipelinesLive.EditingInside
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
-  alias Phoenix.LiveView.JS
 
   # The fields of a card's Id & description subsection, as
   # `data-editing-field` marks them inside it: who is in one of them shows
@@ -214,21 +213,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepFields do
 
   @doc """
   The toggle of a step editor's Configuration section (a Transform or
-  Rewrite step's direction and list, a Script step's direction and code, a
-  Configuration step's overrides), open at first: a chevron, and the inner
-  block as its text. It flips `data-collapsed` on the section
-  (`<id>`, which carries `group/code`) and `aria-expanded` on itself
-  (`<id>-toggle`) with `JS`, on the client, so LiveView keeps both through
-  the re-render every edit brings. The section's content (`<id>-content`)
-  hides with `group-data-[collapsed]/code:hidden`. The toggle's
-  `data-fold-kind="configuration"` is what a section's ⋮ menu and the
-  `PipelineFolds` hook find it by (`Editor.Folds`).
-
-  `editing` (`%{node, clients}`, what the pipeline editor hands a plugin's
-  editor as `editing_in`) puts the others in the step's settings on the
-  toggle's line (`<id>-editing`), open or closed; the line carries
-  `data-settings-heading`, which hides the settings fieldset's own field
-  chips while it is there.
+  Rewrite step's direction and list, a Configuration step's overrides):
+  `Plugin.Editor.section_toggle/1`, with the presence the package does not
+  have. `editing` (`%{node, clients}`, what the pipeline editor hands a
+  plugin's editor as `editing_in`) puts the others in the step's settings on
+  the toggle's line (`<id>-editing`), open or closed.
   """
   attr :id, :string, required: true
   attr :aria_label, :string, default: nil
@@ -238,41 +227,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepFields do
 
   def section_toggle(assigns) do
     ~H"""
-    <div class="flex items-center gap-2" data-settings-heading>
-      <button
-        type="button"
-        id={"#{@id}-toggle"}
-        aria-controls={"#{@id}-content"}
-        aria-expanded="true"
-        aria-label={@aria_label}
-        data-fold-kind="configuration"
-        phx-click={
-          JS.toggle_attribute({"data-collapsed", "true"}, to: "##{@id}")
-          |> JS.toggle_attribute({"aria-expanded", "false", "true"})
-        }
-        class={[
-          "flex flex-1 items-center gap-1 -mx-1 px-1 py-0.5 rounded text-left text-xs font-medium text-gray-700 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white",
-          @class
-        ]}
-      >
-        <.disclosure_chevron
-          open
+    <AlterneraProxy.Plugin.Editor.section_toggle id={@id} aria_label={@aria_label} class={@class}>
+      <:heading :if={@editing}>
+        <EditingPresence.chips
+          id={"#{@id}-editing"}
+          clients={@editing.clients}
+          node={@editing.node}
+          fields={["settings"]}
+          where="in this step's configuration"
           size={:sm}
-          spin={false}
-          class="group-data-[collapsed]/code:rotate-0"
         />
-        {render_slot(@inner_block)}
-      </button>
-      <EditingPresence.chips
-        :if={@editing}
-        id={"#{@id}-editing"}
-        clients={@editing.clients}
-        node={@editing.node}
-        fields={["settings"]}
-        where="in this step's configuration"
-        size={:sm}
-      />
-    </div>
+      </:heading>
+      {render_slot(@inner_block)}
+    </AlterneraProxy.Plugin.Editor.section_toggle>
     """
   end
 

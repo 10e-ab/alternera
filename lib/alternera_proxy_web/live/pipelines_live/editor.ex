@@ -146,25 +146,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   defdelegate notify_step_settings_changed(assigns, settings), to: AlterneraProxy.Plugin.Editor
 
   @doc """
-  Called by a Script step editor for the starter of its step's input
-  ("Generate from step input", or a switch of its mode: `mode`, the mode to
-  write it for, `Script.Starter.starter/3`). This editor puts it in the step's source,
-  or, when there is no input body to build from, sends the step editor
-  (`myself`) a `generate_note` saying why. `source` is the body it is built
-  from: `:step_input`, the body the step gets, or `:request` / `:response`,
-  the exchange's body as recorded; the script reads its own side either way.
-  """
-  @spec request_step_input(map(), :stream | :full_body, :step_input | :request | :response) :: :ok
-  def request_step_input(
-        %{notify: notify, node_key: key, myself: myself},
-        mode \\ :full_body,
-        source \\ :step_input
-      ) do
-    send_update(notify, %{step_input_requested: {key, myself, mode, source}})
-    :ok
-  end
-
-  @doc """
   Convert list to map for UI editing
   """
   def list_to_map_for_ui(nil), do: %{}
@@ -280,7 +261,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   end
 
   # A Script step editor's "Generate from step input"
-  # (`request_step_input/1`).
+  # (`Plugin.Editor.request_step_input/3`).
   def update(%{step_input_requested: {key, step_editor, mode, source}}, socket) do
     sections = socket.assigns.sections
 

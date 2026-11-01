@@ -64,7 +64,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
   names only) is built from its input: its side's body of the preview
   exchange as the enabled steps the walk visits before it leave it
   (`Pipelines.Preview.step_input/4`); a Script step added from a picker
-  gets it at once, and one whose editor asks with `Editor.request_step_input/1`.
+  gets it at once, and one whose editor asks with `Plugin.Editor.request_step_input/3`.
 
   A node with an error, from the live check of its fields or from the last
   save, is marked as a whole (`data-error`, a red border), and the save's
