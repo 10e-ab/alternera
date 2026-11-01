@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.PluginDispatchSitesTest do
   @moduledoc """
   The runner and the pipeline editor speak to a plugin through
-  `AlterneraProxy.Plugin`; where they instead match on a plugin's id
+  `AlterneraProxy.Plugin`; where the proxy instead matches on a plugin's id
   (`plugin == "script"`, `%{plugin: "request"}`), a plugin from another Mix
   project cannot take that path. The sites that exist are listed here, per
   file; a new one fails this test, so it is added knowingly, with a note of
@@ -11,17 +11,33 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
   """
   use ExUnit.Case, async: true
 
-  @roots ["lib/alternera_proxy/pipelines", "lib/alternera_proxy_web/live/pipelines_live"]
+  # A plugin may name itself.
+  @plugins "lib/alternera_proxy/plugins/"
 
-  # A plugin id matched or compared in code: `plugin: "x"` in a pattern or
-  # map, `plugin == "x"` in a condition.
-  @site ~r/plugin(?::| ==) "[a-z_]+"/
+  # A plugin id matched or compared in code: `plugin: "x"` or `"plugin" => "x"`
+  # in a pattern or map, `plugin == "x"` in a condition. Script's other forms
+  # (`with "script" <-`, `picked == "script"`) are counted in
+  # `Plugin.ScriptBoundaryTest`.
+  @site ~r/plugin(?::| ==) "[a-z_]+"|"plugin" => "[a-z_]+"/
 
   @known %{
+    "lib/alternera_proxy/editing/document.ex" => 2,
+    "lib/alternera_proxy/export_import/exporter.ex" => 1,
+    "lib/alternera_proxy/export_import/format.ex" => 1,
+    "lib/alternera_proxy/export_import/importer.ex" => 4,
+    "lib/alternera_proxy/pipelines/callers.ex" => 4,
+    "lib/alternera_proxy/pipelines/flow.ex" => 1,
+    "lib/alternera_proxy/pipelines/flow_check.ex" => 3,
     "lib/alternera_proxy/pipelines/for_each_skips.ex" => 2,
-    "lib/alternera_proxy/pipelines/preview.ex" => 1,
+    "lib/alternera_proxy/pipelines/pipeline_text.ex" => 2,
+    "lib/alternera_proxy/pipelines/preview.ex" => 2,
     "lib/alternera_proxy/pipelines/preview_upstream.ex" => 1,
-    "lib/alternera_proxy/pipelines/runner.ex" => 6,
+    "lib/alternera_proxy/pipelines/runner.ex" => 7,
+    "lib/alternera_proxy/pipelines/saved_step_outputs.ex" => 1,
+    "lib/alternera_proxy/pipelines/step.ex" => 1,
+    "lib/alternera_proxy/pipelines/store_refs.ex" => 2,
+    "lib/alternera_proxy/testing/assertion_suggestions.ex" => 1,
+    "lib/alternera_proxy/testing/pipeline_profiles.ex" => 8,
     "lib/alternera_proxy_web/live/pipelines_live/editor.ex" => 1,
     "lib/alternera_proxy_web/live/pipelines_live/editor/draft.ex" => 2,
     "lib/alternera_proxy_web/live/pipelines_live/editor/events.ex" => 2,
@@ -34,13 +50,16 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
     "lib/alternera_proxy_web/live/pipelines_live/flow_test_editing.ex" => 1,
     "lib/alternera_proxy_web/live/pipelines_live/plugins/call_editor.ex" => 3,
     "lib/alternera_proxy_web/live/pipelines_live/plugins/pivot_editor.ex" => 1,
-    "lib/alternera_proxy_web/live/pipelines_live/plugins/transform_editor.ex" => 4
+    "lib/alternera_proxy_web/live/pipelines_live/plugins/transform_editor.ex" => 4,
+    "lib/alternera_proxy_web/workbench/pipeline_test_editor.ex" => 1,
+    "lib/alternera_proxy_web/workbench/pipeline_test_editor_step.ex" => 1
   }
 
   test "no new site dispatches on a plugin id" do
     found =
-      @roots
-      |> Enum.flat_map(&Path.wildcard(Path.join(&1, "**/*.ex")))
+      "lib/**/*.ex"
+      |> Path.wildcard()
+      |> Enum.reject(&String.starts_with?(&1, @plugins))
       |> Map.new(fn file -> {file, length(Regex.scan(@site, File.read!(file)))} end)
       |> Map.filter(fn {_file, count} -> count > 0 end)
 
