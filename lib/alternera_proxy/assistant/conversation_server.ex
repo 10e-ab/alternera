@@ -101,8 +101,8 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   alias AlterneraProxy.Assistant.Paths
   alias AlterneraProxy.Assistant.Permissions
   alias AlterneraProxy.Assistant.Turn
+  alias AlterneraProxy.Editing.ClientToken
   alias AlterneraProxy.Editing.Kind
-  alias AlterneraProxy.Mcp.EditingTools
   alias AlterneraProxy.Settings
   alias AlterneraProxy.SystemActor
 
@@ -1328,7 +1328,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   defp card_details(state, @proxy_tool_prefix <> "commit_editing_session", %{"input" => args})
        when is_map(args) do
     title =
-      with {:ok, {tenant_id, kind, document_id}} <- EditingTools.token_document(args["token"]),
+      with {:ok, {tenant_id, kind, document_id}} <- ClientToken.document(args["token"]),
            true <- tenant_id == state.conversation.tenant_id do
         "Save the draft of " <> draft_label(state, tenant_id, kind, document_id)
       else
@@ -1624,10 +1624,10 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     end
   end
 
-  # Leaves the drafts the agent joined (`EditingTools.release_token/1`).
+  # Leaves the drafts the agent joined (`ClientToken.release/1`).
   defp leave_joined(%{joined: joined} = state) do
     if MapSet.size(joined) > 0 do
-      Enum.each(joined, &EditingTools.release_token/1)
+      Enum.each(joined, &ClientToken.release/1)
 
       Logger.info(
         "Assistant conversation #{state.conversation.id}: left #{MapSet.size(joined)} joined draft(s)"

@@ -9,7 +9,7 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
   `GET /tenants/:tenant_id/pipelines/describe` return `describe/0`; the
   pipeline tools' descriptions and the generated plugin reference are
   built from it. Nothing here is a second copy of a rule: each value comes
-  from the module that applies it (`Plugins`, the plugin's own callbacks,
+  from the module that applies it (`PluginRegistry`, the plugin's own callbacks,
   `Plugin.Location`, `Pipelines.FlowCheck`, `Pipelines.Matcher`,
   `Runner.Error`, `Runner`, `Step`), so the description cannot say what a
   save would refuse.
@@ -27,11 +27,11 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
 
   alias AlterneraProxy.Pipelines.FlowCheck
   alias AlterneraProxy.Pipelines.Matcher
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugins
   alias AlterneraProxy.Settings.Defaults
 
   # The order a step's phases run in for one exchange.
@@ -103,7 +103,7 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
   def describe, do: %{plugins: plugins(), vocabulary: vocabulary()}
 
   @doc """
-  Every installed plugin (`Plugins.all/0`), in registry order: its id,
+  Every installed plugin (`PluginRegistry.all/0`), in registry order: its id,
   name, description, licence `feature` (nil when it has none), whether
   this installation may use it (`licensed`), the `sides` it may stand on
   (`request`, `response`, `on_error`; `pivot` for Continue and Upstream),
@@ -119,7 +119,7 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
   side).
   """
   @spec plugins() :: [map()]
-  def plugins, do: Enum.map(Plugins.all(), &plugin/1)
+  def plugins, do: Enum.map(PluginRegistry.all(), &plugin/1)
 
   defp plugin(plugin) do
     meta = plugin.__plugin__()
@@ -129,7 +129,7 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
       name: meta.name,
       description: meta.description,
       feature: if(meta.feature, do: Atom.to_string(meta.feature)),
-      licensed: Plugins.licensed?(plugin),
+      licensed: PluginRegistry.licensed?(plugin),
       sides: Enum.map(plugin.sides(), &Atom.to_string/1),
       stoppable: stoppable?(plugin),
       side_effect: side_effect?(plugin),

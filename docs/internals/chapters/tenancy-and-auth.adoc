@@ -455,7 +455,7 @@ Each surface refuses in the code that establishes its identity:
 
 | Reverse proxy
 | 421 on the plain listener, no certificate served for the SNI
-| The `ReverseProxy.SiteCache` loader, tenant gate (<<reverse-ingress>>)
+| The `Proxy.SiteCache` loader, tenant gate (<<reverse-ingress>>)
 
 | JSON:API, tenant-scoped routes
 | 403 "This tenant is disabled"
@@ -935,7 +935,7 @@ flips, propagates it into the data plane through
 `Accounts.Hooks.tenant_disabled_changed/1`: `Proxy.Authenticator` drops the
 tenant's IP-auth and basic-auth entries and reloads its IP rows from
 committed state, `SSL.ProxyClientCertStore` reloads so the tenant's client
-certificates stop matching at the handshake, and `ReverseProxy.SiteCache`
+certificates stop matching at the handshake, and `Proxy.SiteCache`
 refreshes so its reverse sites leave the vhost table. On a disable it then
 closes the tenant's established connections through
 `Proxy.ConnectionTracker.close_tenant/2` (see "Disabling a tenant" above).

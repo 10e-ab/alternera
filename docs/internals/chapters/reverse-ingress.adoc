@@ -35,7 +35,7 @@ resources under `lib/alternera_proxy/proxy/` and `lib/alternera_proxy/ssl/`:
 | Reads the request head, enforces the wire contract, records the
   connection, dispatches to `Streaming.Forwarder`.
 
-| `ReverseProxy.SiteCache`
+| `Proxy.SiteCache`
 | Per-node ETS tables mapping hostnames to sites and certificate ids to
   materialised key files, the hostname rows built through
   `HostPattern.Index`. Applies the four gate layers when loading.
@@ -630,7 +630,7 @@ JSON:API error with a stable `code`:
 === Self-loop protection
 
 A site whose upstream points back at this node would recurse into the
-proxy. `Streaming.SelfLoopGuard`, shared by the HTTP/1.1 and HTTP/2
+proxy. `SelfLoopGuard`, shared by the HTTP/1.1 and HTTP/2
 dialers, treats the forward port as a self-loop on port alone, since no
 legitimate upstream uses it, but treats 8080 and 8443 as a self-loop only
 when the host is loopback, because those are common upstream ports and a

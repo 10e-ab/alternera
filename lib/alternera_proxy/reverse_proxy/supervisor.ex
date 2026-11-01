@@ -14,7 +14,7 @@ defmodule AlterneraProxy.ReverseProxy.Supervisor do
   children list is built, so the check cannot happen at child-spec time.
 
   Tenant-level and site-level gating are runtime concerns handled by
-  `AlterneraProxy.ReverseProxy.SiteCache`, not by supervision.
+  `AlterneraProxy.Proxy.SiteCache`, not by supervision.
   """
 
   use Supervisor
@@ -61,7 +61,7 @@ defmodule AlterneraProxy.ReverseProxy.Supervisor do
     accept_workers = Keyword.get(config, :accept_workers, 4)
 
     children = [
-      AlterneraProxy.ReverseProxy.SiteCache,
+      AlterneraProxy.Proxy.SiteCache,
       {AlterneraProxy.ReverseProxy.Listener,
        mode: :plain, port: Keyword.get(config, :http_port, 8080), accept_workers: accept_workers},
       {AlterneraProxy.ReverseProxy.Listener,

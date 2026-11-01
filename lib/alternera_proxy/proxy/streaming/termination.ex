@@ -272,7 +272,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Termination do
   # allowing the host would not help: a policy refusal, not an address one.
   def classify({:ssrf_blocked, :invalid_port}), do: {:proxy_refused, :refused_policy}
   def classify({:ssrf_blocked, _}), do: {:proxy_refused, :refused_address}
-  # The reverse door's self-loop guard (`Streaming.SelfLoopGuard`): an
+  # The reverse door's self-loop guard (`SelfLoopGuard`): an
   # upstream that is this proxy's own listener. Not an address the
   # allowlist can open, so not `refused_address`.
   def classify({:self_loop, _host, _port}), do: {:proxy_refused, :refused_policy}

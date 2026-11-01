@@ -426,9 +426,9 @@ defmodule AlterneraProxy.Proxy.HttpExchange do
     use Ash.Resource.Preparation
     require Logger
 
+    alias AlterneraProxy.MaskedSearch
     alias AlterneraProxy.MaskingAccess
-    alias AlterneraProxy.Search.MaskedSearch
-    alias AlterneraProxy.Search.QueryBuilder
+    alias AlterneraProxy.Proxy.QueryFilters
 
     def prepare(query, _opts, context) do
       import Ash.Query
@@ -467,12 +467,12 @@ defmodule AlterneraProxy.Proxy.HttpExchange do
     defp apply_parent_exchange_filter(query, nil), do: query
 
     defp apply_parent_exchange_filter(query, parent_exchange_id),
-      do: QueryBuilder.apply_parent_exchange_filter(query, parent_exchange_id)
+      do: QueryFilters.apply_parent_exchange_filter(query, parent_exchange_id)
 
     defp apply_trace_filter(query, nil), do: query
 
     defp apply_trace_filter(query, trace_id),
-      do: QueryBuilder.apply_trace_filter(query, trace_id)
+      do: QueryFilters.apply_trace_filter(query, trace_id)
 
     defp apply_method_filter(query, nil), do: query
     defp apply_method_filter(query, []), do: query
@@ -508,9 +508,9 @@ defmodule AlterneraProxy.Proxy.HttpExchange do
 
     defp apply_url_filter(query, url_filter) do
       # Path only, and the same predicate the monitor and the search page use
-      # — see `QueryBuilder.apply_url_path_filter/3` for why the query string
+      # — see `QueryFilters.apply_url_path_filter/3` for why the query string
       # is out of scope.
-      QueryBuilder.apply_url_path_filter(query, [url_filter], Ash.Expr.ref(:url))
+      QueryFilters.apply_url_path_filter(query, [url_filter], Ash.Expr.ref(:url))
     end
 
     defp apply_query_params_filter(query, nil, _masked), do: query

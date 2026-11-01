@@ -14,6 +14,7 @@ defmodule AlterneraProxy.PluginsExperimentalTest do
   import ExUnit.CaptureLog
 
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Plugins
 
@@ -32,18 +33,18 @@ defmodule AlterneraProxy.PluginsExperimentalTest do
   end
 
   test "with the flag off Map is not installed" do
-    refute Plugins.Map in Plugins.all()
-    refute Plugins.Map in Plugins.available()
-    assert :error = Plugins.fetch("map")
-    assert Plugins.all() == Plugins.shipped()
-    assert {:ok, Plugins.Script} = Plugins.fetch("script")
+    refute Plugins.Map in PluginRegistry.all()
+    refute Plugins.Map in PluginRegistry.available()
+    assert :error = PluginRegistry.fetch("map")
+    assert PluginRegistry.all() == PluginRegistry.shipped()
+    assert {:ok, Plugins.Script} = PluginRegistry.fetch("script")
   end
 
   test "with the flag on Map is installed after the shipped plugins" do
     Application.put_env(:alternera_proxy, :experimental_plugins, true)
 
-    assert Plugins.all() == Plugins.shipped() ++ [Plugins.Map]
-    assert {:ok, Plugins.Map} = Plugins.fetch("map")
+    assert PluginRegistry.all() == PluginRegistry.shipped() ++ [Plugins.Map]
+    assert {:ok, Plugins.Map} = PluginRegistry.fetch("map")
   end
 
   test "a write with a Map step is refused as not installed", %{tenant_id: tenant_id} do

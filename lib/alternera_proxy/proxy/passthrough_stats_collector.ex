@@ -10,7 +10,7 @@ defmodule AlterneraProxy.Proxy.PassthroughStatsCollector do
   require Logger
 
   alias AlterneraProxy.Partition.UUIDv7
-  alias AlterneraProxy.Search.QueryBuilder
+  alias AlterneraProxy.Proxy.QueryFilters
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.TrafficRepo
 
@@ -1300,7 +1300,7 @@ defmodule AlterneraProxy.Proxy.PassthroughStatsCollector do
   defp apply_host_name_filter(hosts, nil), do: hosts
 
   defp apply_host_name_filter(hosts, host_filter) do
-    terms = QueryBuilder.parse_or_terms(host_filter)
+    terms = QueryFilters.parse_or_terms(host_filter)
     Logger.debug("Filtering by host name: #{inspect(terms)}")
 
     Enum.filter(hosts, fn host_data ->

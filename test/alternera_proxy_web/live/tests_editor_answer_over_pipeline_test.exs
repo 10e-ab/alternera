@@ -10,8 +10,8 @@ defmodule AlterneraProxyWeb.TestsEditorAnswerOverPipelineTest do
   import AlterneraProxy.TestHelpers
 
   require Ash.Query
-  alias AlterneraProxy.Editing.TestDocument
   alias AlterneraProxy.Testing.Test
+  alias AlterneraProxy.Testing.TestDocument
 
   @switch "input#test_answer_over_pipeline[type=checkbox][name='test[answer_over_pipeline]']"
 

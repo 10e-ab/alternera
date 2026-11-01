@@ -37,7 +37,7 @@ defmodule AlterneraProxy.Conformance.TestsslRunner do
   Every HTTP probe testssl sends is `GET / Host: localhost:8888` — a
   forward-proxy request naming the proxy itself. Unauthenticated it earns
   a 407 (and one `AuthRateLimiter` failure); authenticated it is refused
-  by `Streaming.SelfLoopGuard`. Grading those response headers would grade
+  by `SelfLoopGuard`. Grading those response headers would grade
   the proxy's own error page, so `-h` is off for `:ingress` and on for
   `:reverse`, where a site actually forwards to `OkUpstream`.
 

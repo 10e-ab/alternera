@@ -42,7 +42,8 @@ Each step is one mechanical commit that keeps the suite green.
 
 ## Left after this
 
-- `Script.Reads` and `Script.Sandbox` are used by core and the mock scripts.
+- `Script.Reads` is used by core and the mock scripts, `Script.Sandbox` by the
+  mock scripts.
   They are the next step towards extracting Script.
 
 Done since: `Plugin.Variables` holds the template language, `Plugin.Host` is
@@ -109,7 +110,7 @@ Measured over the 13 editors under `pipelines_live/plugins/`:
   *Resolved 2026-10-31:* a package's hook is a colocated hook in its HEEx,
   and `mix alternera.plugin_assets` generates `assets/js/plugin_hooks.js`
   and `assets/css/plugin_sources.css` (committed, checked by a test) from
-  `Plugins.package_apps/0`. Map's "Paste rows" panel carries the first one,
+  `PluginRegistry.package_apps/0`. Map's "Paste rows" panel carries the first one,
   `.PasteFocus`, and the bundle holds it.
 
 ### The choice
@@ -161,7 +162,7 @@ landed together:
 - `editor/0` is `{:builtin, id} | module()`: the catch-all that turned a
   misspelt id into a module is gone, and the boot check refuses an editor
   module that is no LiveComponent.
-- `Plugins.check_build!/0` makes true what the moduledoc promised: a runtime
+- `PluginRegistry.check_build!/0` makes true what the moduledoc promised: a runtime
   `:plugins` list that differs from the compiled one stops the boot.
 - A plugin's context carries the tenant variables without the secrets'
   values (`TenantVars.for_step/1`); stamping needs only the names and the

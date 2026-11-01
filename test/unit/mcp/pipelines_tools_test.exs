@@ -9,6 +9,7 @@ defmodule AlterneraProxy.Mcp.PipelinesToolsTest do
 
   alias AlterneraProxy.Mcp.PipelineGuide
   alias AlterneraProxy.Mcp.PipelinesTools
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.TestHelpers
 
@@ -52,7 +53,7 @@ defmodule AlterneraProxy.Mcp.PipelinesToolsTest do
   test "the pipeline guide names every shipped plugin" do
     guide = PipelineGuide.format()
 
-    for plugin <- AlterneraProxy.Plugins.shipped() do
+    for plugin <- PluginRegistry.shipped() do
       id = plugin.__plugin__().id
       assert guide =~ "- #{id}:", "get_pipeline_guide does not describe the #{id} plugin"
     end

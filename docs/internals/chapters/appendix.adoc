@@ -186,20 +186,20 @@ that parent could then call its siblings.
 | Layer | Boundaries | May use
 
 | Kernel
-| `AlterneraProxy` (`lib/alternera_proxy.ex`): every core module no other boundary claims, which includes `Accounts`, the repos, `Settings`, `Matching`, `BodyStorage`, `DataRedactor`, `Monitoring` except `HealthCheck`, `Compression`, `Partition`, `RateLimiting`, `SsrfProtection` and `SsrfAllowlist`
+| `AlterneraProxy` (`lib/alternera_proxy.ex`): every core module no other boundary claims, which includes `Accounts`, the repos, `Settings`, `Matching`, `BodyStorage`, `DataRedactor`, `Monitoring` except `HealthCheck`, `Compression`, `Partition`, `RateLimiting`, `SsrfProtection`, `SsrfAllowlist`, `SelfLoopGuard` and `MaskedSearch`
 | nothing
 
 | Proxy
-| `SSL`, `Proxy`, `ReverseProxy`, `Telemetry`
-| what is above it in this list: `SSL` the Kernel, `Proxy` also `SSL`, `ReverseProxy` also `Proxy`, `Telemetry` the Kernel and `Proxy`
+| `Proxy.Streaming.H1Grammar`, `SSL`, `Proxy`, `ReverseProxy`, `Telemetry`
+| what is above it in this list: `Proxy.Streaming.H1Grammar` nothing, `SSL` the Kernel and `H1Grammar`, `Proxy` also `SSL`, `ReverseProxy` also `Proxy`, `Telemetry` the Kernel and `Proxy`
 
 | Proxy test infrastructure
 | `Conformance`, `Download`, `Observatory`
 | Kernel, `Proxy`, `Telemetry`, and in that order each other
 
 | Pipelines and tests
-| `Testing.Assertions`, `Pipelines`, `Testing`, `Plugins`, `Editing`, `Review`
-| Kernel, `Proxy`, and in that order each other; `Testing.Assertions` the Kernel alone; `Testing` also `Telemetry` and `Conformance`
+| `Plugins.Script.Reads`, `Testing.Assertions`, `Pipelines`, `Plugins.Script`, `Testing`, `Plugins`, `Editing`, `Review`
+| Kernel, `Proxy`, and in that order each other; `Plugins.Script.Reads` nothing; `Testing.Assertions` the Kernel alone; `Plugins.Script` the Kernel, `Pipelines` and `Plugins.Script.Reads`; `Testing` also `Telemetry` and `Conformance`
 
 | Above them
 | `Search`, `ExportImport`, `CompiledVersionPruner`, `Monitoring.HealthCheck`, `Assistant`, `Workers`, `Mcp`, `Seeds`, `Release`
@@ -241,8 +241,10 @@ one-module boundary for the same reason.
 A helper that needs nothing above the Kernel lives in it, and `Proxy` calls
 down to it: `HeaderUtils`, `HttpUtils`, `OrderedMap`, `VariablePlaceholders`
 (the `{{NAME}}` text, while `Testing.VariableSubstitutor` keeps the loading and
-its cache), the tenant host-list matching in `HostPattern` and the held-body
-file names in `BodyStorage.held_file?/1`. `Proxy.HttpUtils` stays as a shim of
+its cache), the tenant host-list matching in `HostPattern`, the held-body
+file names in `BodyStorage.held_file?/1`, `SelfLoopGuard`, which `SSL` asks too,
+and `MaskedSearch`, the masking-aware search expressions, which
+`Proxy.HttpExchange` filters with as `Search` does. `Proxy.HttpUtils` stays as a shim of
 delegates, because a stored compiled module calls it by name and is used for as
 long as `Matching.semantics_version/0` holds; moving the generated calls would
 strand every stored module, and a version bump would send every tenant to the
@@ -262,11 +264,52 @@ pipeline previews and linked exchanges read it, and `Testing` calls down to it.
 Tenant variables are `Testing` resources, so a step's values come through
 `Pipelines.Hooks`.
 
-The boundary graph may not have a cycle, and the code has some: `Proxy` and
-`SSL`, `Proxy` and `ReverseProxy`, and `Pipelines`, `Plugins` and `Testing`.
-The reference against the direction of the layers is listed in the caller's
-`dirty_xrefs`, 23 modules in all, none of them on the Kernel. The compiler
-reports an entry nothing references any more, so the list only shrinks.
+`Plugins` depends on `Pipelines`, so nothing in `Pipelines` calls a plugin by
+name. `Pipelines.PluginRegistry` is the list of installed plugins: it names their
+modules, which Boundary does not check, and calls them only through the list,
+so the runner can read it from below them. What the runner and a plugin share is
+below the plugin too: `CallInputs.reserved_for_each/0` and `each_input/0` for
+For each, and `Pipelines.StepHeap` for the heap limit of a body step, which the
+runner applies to every plugin and `Plugins.Script.Sandbox` to every script.
+
+`Plugins.Script` is a boundary of its own above `Pipelines`, so that `Testing`
+can depend on it: a mock's script runs in Script's sandbox
+(`Testing.MockScript`), `Testing` validates a script with `Script.Lua`, and
+`Plugins` as a whole depends on `Testing`. Script calls no other plugin and
+nothing in `Testing`. `Plugins.Script.Reads`, the analysis of a script's text,
+calls nothing of the proxy, so it is a boundary below `Pipelines`, which reads it
+to learn what a script names. `ExportImport.PipelineText` is in `ExportImport`
+because it writes a pipeline through `ExportImport.Exporter` and only the web
+layer calls it.
+
+`SSL` sits below `Proxy`. `Proxy.Streaming.H1Grammar` is pure, and it stays
+beside the other shared HTTP/1.1 modules as a boundary of its own below both,
+because `SSL.CertificateManager` checks a hostname with it. Retiring pools is
+`Proxy`'s, so `Application.SSLNotifierEffects`, the implementation of
+`SSL.Notifiers.Effects`, sits in the composition root. The application reads an
+operator's certificate from `Proxy.SecureIngress` and passes the answer to
+`SSL.EndpointCertificateReconciler` as `:operator_certificate?`.
+
+`Proxy.SiteCache` is in `Proxy` rather than `ReverseProxy`: it reads
+`Proxy.ReverseSite` and `SSL`, and `H1PoolForwarder` and `H2HolderCodec` ask it
+whether a request on a pinned connection is for that site. `Proxy.QueryFilters`
+holds the filters `Proxy.HttpExchange` and `PassthroughStatsCollector` use;
+`Search.QueryBuilder` and `Search.FieldOps` delegate to it, because `Search`
+sits above `Proxy` and reaches `Observatory`.
+
+`Testing.TestDocument` is in `Testing` because the test text and test versions
+read it and it needs nothing else; `Editing` calls down to it. Two workers do
+`Testing`'s work from `Workers`, and `Testing` reaches them through
+`Testing.Hooks`: Oban stores a job's worker by module name, so moving them would
+strand queued jobs. `Editing.ClientToken` is below `Assistant` and `Mcp`, which
+both read an agent's token. `Conformance.runner_root/0` is below
+`Observatory`, which delegates to it, and `Observatory.download_refusal/0` above
+`Download`, because the rule reads `Observatory.TestRun`.
+
+The boundary graph may not have a cycle, and no boundary has `dirty_xrefs`: a
+reference against the direction of the layers fails the build. Where the code
+would close a cycle, the module moves to the layer that needs it or the call
+goes through a hook.
 
 The tenant lifecycle is not one of those cycles, although nearly every part
 keeps something per tenant. `Accounts` calls `Accounts.Hooks` and
@@ -293,8 +336,8 @@ hundreds of modules across these parts.
 `use Boundary` and `use Ash.Domain` both keep their options in `@opts`, so in
 one module one library would read the other's and the boundary would lose its
 `deps` and `exports`. Ash domains use `AlterneraProxy.DomainBoundary` instead,
-above `use Ash.Domain`. `ReverseProxy`, `Review`, `ExportImport` and `Workers`
-had no module of their own, so each has one that holds only the declaration.
+above `use Ash.Domain`. `ReverseProxy`, `Review`, `ExportImport`, `Plugins` and
+`Workers` have a module that holds only the declaration.
 
 The Mix tasks are classified into the boundary whose modules they use
 (`use Boundary, classify_to:`). Test support that reaches across the parts,

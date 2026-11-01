@@ -63,9 +63,6 @@ defmodule AlterneraProxy.Plugins.ForEach do
   @default_max_items 100
   @max_items 1000
   @on_item_error ~w(stop collect)
-  @reserved_inputs ~w(item index)
-  # The input the runner reads `each` through (`CallInputs.resolve/2`).
-  @each_input "_each"
 
   @doc "The most elements a step may take."
   @spec max_items() :: pos_integer()
@@ -74,14 +71,6 @@ defmodule AlterneraProxy.Plugins.ForEach do
   @doc "The most elements a step takes when its settings do not say."
   @spec default_max_items() :: pos_integer()
   def default_max_items, do: @default_max_items
-
-  @doc "The inputs every iteration gets: the element and its position."
-  @spec reserved_inputs() :: [String.t()]
-  def reserved_inputs, do: @reserved_inputs
-
-  @doc "The name `each` is resolved under, among a step's `inputs`."
-  @spec each_input() :: String.t()
-  def each_input, do: @each_input
 
   @impl true
   def outputs do
@@ -162,18 +151,21 @@ defmodule AlterneraProxy.Plugins.ForEach do
   defp each(nil, _access), do: {:error, "a for each names the array it runs over (each)"}
 
   defp each(each, access) do
-    case CallInputs.parse([%{"name" => @each_input, "from" => each}], access) do
+    case CallInputs.parse([%{"name" => CallInputs.each_input(), "from" => each}], access) do
       {:ok, [input]} -> {:ok, input}
       {:error, message} -> {:error, "each: " <> strip_row(message)}
     end
   end
 
   defp strip_row(message),
-    do: String.replace_prefix(message, "input 1: #{@each_input}: ", "")
+    do: String.replace_prefix(message, "input 1: #{CallInputs.each_input()}: ", "")
 
   defp inputs(inputs, access) do
     with {:ok, parsed} <- CallInputs.parse(inputs, access) do
-      case Enum.filter(parsed, &(&1.name in [@each_input | @reserved_inputs])) do
+      case Enum.filter(
+             parsed,
+             &(&1.name in [CallInputs.each_input() | CallInputs.reserved_for_each()])
+           ) do
         [] ->
           {:ok, parsed}
 

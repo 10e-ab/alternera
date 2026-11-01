@@ -5,12 +5,7 @@ defmodule AlterneraProxy.Proxy do
 
   use AlterneraProxy.DomainBoundary,
     top_level?: true,
-    deps: [AlterneraProxy, AlterneraProxy.SSL],
-    dirty_xrefs: [
-      AlterneraProxy.ReverseProxy.SiteCache,
-      AlterneraProxy.Search.MaskedSearch,
-      AlterneraProxy.Search.QueryBuilder
-    ],
+    deps: [AlterneraProxy, AlterneraProxy.Proxy.Streaming.H1Grammar, AlterneraProxy.SSL],
     exports: :all
 
   use Ash.Domain,

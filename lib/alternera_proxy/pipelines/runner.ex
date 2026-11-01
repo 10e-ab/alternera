@@ -160,6 +160,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PathParams
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Reductions
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Runner.Result
@@ -167,6 +168,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.SecretParts
   alias AlterneraProxy.Pipelines.Sections
   alias AlterneraProxy.Pipelines.Step
+  alias AlterneraProxy.Pipelines.StepHeap
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.Store.Delta
@@ -180,10 +182,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.StepOutputs
   alias AlterneraProxy.Plugin.Targets
-  alias AlterneraProxy.Plugins
-  alias AlterneraProxy.Plugins.ForEach
   alias AlterneraProxy.Plugins.Script.Reads
-  alias AlterneraProxy.Plugins.Script.Sandbox
   alias AlterneraProxy.Proxy.ExchangeMetadata
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
@@ -1427,7 +1426,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   defp prepare_enabled(plugin_id, settings, path, ctx, step_id, body_seen?) do
-    case Plugins.fetch(plugin_id) do
+    case PluginRegistry.fetch(plugin_id) do
       {:ok, module} ->
         prepare_in(module, settings, path, ctx, step_id, body_seen?)
 
@@ -5765,7 +5764,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     size = Body.size(Body.wrap(body)) + kept_request_bytes(phase, rest)
 
     if size > BodyStorage.inline_threshold(),
-      do: Sandbox.max_heap_words(size),
+      do: StepHeap.max_words(size),
       else: nil
   end
 
@@ -7120,7 +7119,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   defp for_each_start(step, context, frame) do
-    each_input = ForEach.each_input()
+    each_input = CallInputs.each_input()
     each = %{step | opts: %{inputs: [step.opts.each | step.opts.inputs]}}
 
     with {:callee, {:ok, callee}} <- {:callee, callee(step, frame, call_target(step))},
@@ -7857,7 +7856,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # run, so a licence change applies to the next request.
   defp licensed?(%{feature: nil}), do: true
   defp licensed?(%{feature: feature}), do: AlterneraProxy.Licensing.feature_enabled?(feature)
-  defp licensed?(%{module: module}), do: Plugins.licensed?(module)
+  defp licensed?(%{module: module}), do: PluginRegistry.licensed?(module)
 
   defp asks_for?(%{disabled: true}, _phase), do: false
   defp asks_for?(%{error: [_ | _]}, _phase), do: false

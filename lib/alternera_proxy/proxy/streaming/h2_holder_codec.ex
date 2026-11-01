@@ -67,11 +67,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   alias AlterneraProxy.Proxy.OriginalRequest
   alias AlterneraProxy.Proxy.OriginalResponse
   alias AlterneraProxy.Proxy.ReverseHeaders
+  alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.Proxy.StreamBudget
   alias AlterneraProxy.Proxy.Streaming.BodyRateFloor
   alias AlterneraProxy.Proxy.TraceContext
   alias AlterneraProxy.Proxy.UpstreamFailure
-  alias AlterneraProxy.ReverseProxy.SiteCache
   alias AlterneraProxy.Settings.Defaults
 
   @h2_refused_stream 0x7

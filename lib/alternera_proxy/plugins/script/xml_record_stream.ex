@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.XmlRecordStream do
+defmodule AlterneraProxy.Plugins.Script.XmlRecordStream do
   @moduledoc """
   Splits an XML document that arrives in pieces into the child elements of
   its root (the records) and the bytes around them, so a Script's

@@ -45,8 +45,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
   alias AlterneraProxy.Pipelines.ContextRefs
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Step
-  alias AlterneraProxy.Plugins
 
   @type lane :: %{
           label: String.t(),
@@ -284,9 +284,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
     plugin_id = to_string(field(node, :plugin))
     settings = settings(node)
 
-    case Plugins.fetch(plugin_id) do
+    case PluginRegistry.fetch(plugin_id) do
       {:ok, plugin} ->
-        licensed? = Plugins.licensed?(plugin)
+        licensed? = PluginRegistry.licensed?(plugin)
 
         %{
           name: plugin.__plugin__().name,

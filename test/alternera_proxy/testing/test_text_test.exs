@@ -8,7 +8,7 @@ defmodule AlterneraProxy.Testing.TestTextTest do
   use AlterneraProxy.DataCase, async: true
 
   alias AlterneraProxy.DataMasker
-  alias AlterneraProxy.Editing.TestDocument
+  alias AlterneraProxy.Testing.TestDocument
   alias AlterneraProxy.Testing.TestText
 
   defp mock(attrs \\ %{}) do

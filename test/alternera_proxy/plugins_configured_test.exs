@@ -8,7 +8,7 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
   """
   use ExUnit.Case, async: false
 
-  alias AlterneraProxy.Plugins
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepBodies
 
   defmodule OutsideEditor do
@@ -88,32 +88,35 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
   test "a configured plugin is installed after the built-in ones, not shipped" do
     configure([Outside])
 
-    assert List.last(Plugins.all()) == Outside
-    assert {:ok, Outside} = Plugins.fetch("outside_plugin")
-    assert Outside in Plugins.available()
-    refute Outside in Plugins.shipped()
+    assert List.last(PluginRegistry.all()) == Outside
+    assert {:ok, Outside} = PluginRegistry.fetch("outside_plugin")
+    assert Outside in PluginRegistry.available()
+    refute Outside in PluginRegistry.shipped()
   end
 
   test "the boot check passes with nothing or a real plugin configured" do
-    assert :ok = Plugins.check_configured!()
+    assert :ok = PluginRegistry.check_configured!()
 
     configure([Outside])
-    assert :ok = Plugins.check_configured!()
+    assert :ok = PluginRegistry.check_configured!()
   end
 
   test "the boot check refuses a module that is not a plugin" do
     configure([Enum])
-    assert_raise ArgumentError, ~r/Enum .* is not a plugin/, &Plugins.check_configured!/0
+    assert_raise ArgumentError, ~r/Enum .* is not a plugin/, &PluginRegistry.check_configured!/0
   end
 
   test "the boot check refuses a module that does not exist" do
     configure([AlterneraProxy.NoSuchPlugin])
-    assert_raise ArgumentError, ~r/is not a plugin/, &Plugins.check_configured!/0
+    assert_raise ArgumentError, ~r/is not a plugin/, &PluginRegistry.check_configured!/0
   end
 
   test "the boot check refuses an id that is taken" do
     configure([Duplicate])
-    assert_raise ArgumentError, ~r/reuse the ids \["script"\]/, &Plugins.check_configured!/0
+
+    assert_raise ArgumentError,
+                 ~r/reuse the ids \["script"\]/,
+                 &PluginRegistry.check_configured!/0
   end
 
   test "the boot check refuses a plugin written against another SDK major" do
@@ -121,7 +124,7 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
 
     assert_raise ArgumentError,
                  ~r/plugin SDK 999; this proxy implements/,
-                 &Plugins.check_configured!/0
+                 &PluginRegistry.check_configured!/0
   end
 
   test "the boot check refuses a built-in editor id the proxy has none of" do
@@ -129,12 +132,12 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
 
     assert_raise ArgumentError,
                  ~r/the built-in editor :no_such_editor, which the proxy has none of/,
-                 &Plugins.check_configured!/0
+                 &PluginRegistry.check_configured!/0
   end
 
   test "the boot check refuses an editor module that is no LiveComponent" do
     configure([NoEditor])
-    assert_raise ArgumentError, ~r/Enum as its editor/, &Plugins.check_configured!/0
+    assert_raise ArgumentError, ~r/Enum as its editor/, &PluginRegistry.check_configured!/0
   end
 
   test "the editor of a configured plugin is the LiveComponent it names" do
@@ -144,9 +147,12 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
   # The suite is built with no configured plugin, so any runtime list
   # differs from the build's.
   test "the build check refuses a runtime list that differs from the build's" do
-    assert :ok = Plugins.check_build!()
+    assert :ok = PluginRegistry.check_build!()
 
     configure([Outside])
-    assert_raise ArgumentError, ~r/differ from the ones this build/, &Plugins.check_build!/0
+
+    assert_raise ArgumentError,
+                 ~r/differ from the ones this build/,
+                 &PluginRegistry.check_build!/0
   end
 end

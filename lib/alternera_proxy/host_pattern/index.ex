@@ -6,7 +6,7 @@ defmodule AlterneraProxy.HostPattern.Index do
 
   `lookup/3` answers most specific first: the exact host, then `*.suffix`
   entries walking the host's suffixes longest first (dropping one leading
-  label at a time, never the apex — `ReverseProxy.SiteCache`'s walk), then
+  label at a time, never the apex — `Proxy.SiteCache`'s walk), then
   every pattern-tier entry that matches, in insertion order, then the
   any-host entries. Within one exact host or one suffix, values keep their
   insertion order.

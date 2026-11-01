@@ -17,7 +17,7 @@ defmodule AlterneraProxy.Editing.TestDraftDiff do
   """
 
   alias AlterneraProxy.Editing.DraftDiff
-  alias AlterneraProxy.Editing.TestDocument
+  alias AlterneraProxy.Testing.TestDocument
 
   @condition_ops ~w(add_condition remove_condition set_condition replace_condition)
   @header_ops ~w(add_header remove_header set_header)

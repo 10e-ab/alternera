@@ -731,7 +731,7 @@ config :alternera_proxy, :actor_roles, AlterneraProxy.Accounts.EffectiveRole
 
 # What the SSL notifiers do after their action commits (`AlterneraProxy.SSL.Notifiers.Effects`),
 # named here so the SSL resources do not depend on the proxy at compile time.
-config :alternera_proxy, :ssl_notifier_effects, AlterneraProxy.SSL.NotifierEffects
+config :alternera_proxy, :ssl_notifier_effects, AlterneraProxy.Application.SSLNotifierEffects
 
 # What `Accounts` and `SettingsCache` ask of the parts above them
 # (`AlterneraProxy.Accounts.Hooks`, `AlterneraProxy.SettingsCache.Hooks`), named here so
@@ -739,8 +739,10 @@ config :alternera_proxy, :ssl_notifier_effects, AlterneraProxy.SSL.NotifierEffec
 config :alternera_proxy, :accounts_hooks, AlterneraProxy.Application.AccountsHooks
 config :alternera_proxy, :settings_cache_hooks, AlterneraProxy.Application.SettingsCacheHooks
 
-# What `Pipelines` asks of `Testing`, which sits above it (`AlterneraProxy.Pipelines.Hooks`).
+# What `Pipelines` asks of `Testing`, and `Testing` of `Workers`, each of which sits above it
+# (`AlterneraProxy.Pipelines.Hooks`, `AlterneraProxy.Testing.Hooks`).
 config :alternera_proxy, :pipelines_hooks, AlterneraProxy.Application.PipelinesHooks
+config :alternera_proxy, :testing_hooks, AlterneraProxy.Application.TestingHooks
 
 # What intercepts the proxy's traffic (`AlterneraProxy.Proxy.Interceptors`): the proxy
 # owns the hooks and names neither implementation.

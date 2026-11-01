@@ -13,6 +13,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineExecution
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Step
   require Ash.Query
   require Logger
@@ -1724,7 +1725,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
         step_id -> "#{step_id} (#{id})"
       end
 
-    case AlterneraProxy.Plugins.fetch(id) do
+    case PluginRegistry.fetch(id) do
       {:ok, plugin} -> "#{prefix}: #{plugin.describe(step["settings"] || %{})}"
       :error -> "#{prefix}: not installed"
     end

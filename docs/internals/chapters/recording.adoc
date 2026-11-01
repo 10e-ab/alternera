@@ -831,7 +831,7 @@ columns, so an ungated search is an oracle — search for the hidden token,
 read it off the row count. The tenant setting
 `allow_filter_on_masked_data` (default `false`, and in force only with
 the `:masking_access` feature) gates that through
-`AlterneraProxy.Search.MaskedSearch`; `MaskedSearch.config/1` is `nil`
+`AlterneraProxy.MaskedSearch`; `MaskedSearch.config/1` is `nil`
 when the setting is on or ignored, when the tenant masks nothing or when
 the viewer may see the recorded values, and every predicate
 below then degrades to the plain one.

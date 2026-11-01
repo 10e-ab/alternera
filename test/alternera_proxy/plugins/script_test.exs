@@ -13,7 +13,8 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
 
   import ExUnit.CaptureLog
 
-  alias AlterneraProxy.Plugins
+  alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.StepHeap
   alias AlterneraProxy.Plugins.Script
   alias AlterneraProxy.Plugins.Script.Cache
   alias AlterneraProxy.Plugins.Script.Lua
@@ -56,7 +57,7 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
 
   describe "settings" do
     test "is registered under the id script, free" do
-      assert {:ok, Script} = Plugins.fetch("script")
+      assert {:ok, Script} = PluginRegistry.fetch("script")
       assert %{id: "script", name: "Script", feature: nil} = Script.__plugin__()
     end
 
@@ -941,13 +942,13 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
                context: %{"request_id" => "r1"}
              }) == 800_000 + :erlang.external_size(200) + 3 + 2
 
-      assert Sandbox.max_heap_words(
+      assert StepHeap.max_words(
                Sandbox.input_bytes(%{steps: %{"s" => %{"body" => big <> big <> big}}})
              ) ==
                2_400_000 * 16
 
-      assert Sandbox.max_heap_words(0) == 16 * 1024 * 1024
-      assert Sandbox.max_heap_words(2_000_000) == 32_000_000
+      assert StepHeap.max_words(0) == 16 * 1024 * 1024
+      assert StepHeap.max_words(2_000_000) == 32_000_000
       assert Sandbox.min_heap_words(10, 1_000_000) == 4_096
       assert Sandbox.min_heap_words(100_000, 1_000_000) == 200_000
       assert Sandbox.min_heap_words(10_000_000, 1_000_000) == 500_000

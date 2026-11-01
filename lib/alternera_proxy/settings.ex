@@ -150,7 +150,7 @@ defmodule AlterneraProxy.Settings do
   This is the single place that answers "does a search actually skip masked
   values", by reporting `true` (unrestricted — the free-tier behaviour, and
   also the traditional default of every OTHER setting group here) whenever
-  the feature is off, whatever is stored. `AlterneraProxy.Search.MaskedSearch`,
+  the feature is off, whatever is stored. `AlterneraProxy.MaskedSearch`,
   `AlterneraProxy.DataMasker.get_body_for_search/2` and the search LiveView's
   result-cache fingerprint all read through this instead of the raw
   accessor above.

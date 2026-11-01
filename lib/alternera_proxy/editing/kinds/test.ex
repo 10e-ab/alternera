@@ -1,6 +1,6 @@
 defmodule AlterneraProxy.Editing.Kinds.Test do
   @moduledoc """
-  Tests in an editing session (`Editing.Kind`): `Editing.TestDocument`,
+  Tests in an editing session (`Editing.Kind`): `Testing.TestDocument`,
   `Editing.TestDraftDiff`, and `{:test_changed, _, id, _}` /
   `{:tests_deleted, _, ids, _}` on `"tests:<tenant_id>"`
   (`Testing.Changes.BroadcastTestChange`), of which only the session's own
@@ -20,9 +20,9 @@ defmodule AlterneraProxy.Editing.Kinds.Test do
 
   @behaviour AlterneraProxy.Editing.Kind
 
-  alias AlterneraProxy.Editing.TestDocument
   alias AlterneraProxy.Editing.TestDraftDiff
   alias AlterneraProxy.HostPattern
+  alias AlterneraProxy.Testing.TestDocument
   alias AlterneraProxy.Testing.TestFromExchange
   alias Ash.Error.Changes.InvalidAttribute
   alias Ash.Error.Invalid

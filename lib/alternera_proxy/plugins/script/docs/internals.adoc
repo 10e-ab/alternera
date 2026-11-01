@@ -57,7 +57,7 @@ Lua error, a crash or the memory limit, as the held path types them,
 for a body that stops being a JSON array or an XML document; the step
 fails and the codec cuts the body off (xref:index.adoc#streaming-steps[streaming steps]).
 
-A body that is no JSON array may be XML. `Plugins.XmlRecordStream`
+A body that is no JSON array may be XML. `Plugins.Script.XmlRecordStream`
 splits a document, in pieces cut anywhere, into `{:record, text}` for
 each child element of the root and `{:text, bytes}` for everything else
 (the prolog, the root's tags, and the text, comments, processing
@@ -88,7 +88,7 @@ inside a JSON object. `Settings` turns `from` into `records_at`
 `["a", "b"]`; a segment with a bracket is refused, `$` is `[]`) and `as`
 into `records_as` (nil for none or the array's own name, `:root` for
 `"$"`).
-`stream_init/2` then starts in mode `:seek`: `Plugins.JsonPathSeek`
+`stream_init/2` then starts in mode `:seek`: `Plugins.Script.JsonPathSeek`
 reads object keys (decoded, the first of a repeated key, only the key
 being read held, at most 64 KiB) and skips every other value, tracking
 strings and depth, until the path's last key has an array value. Every

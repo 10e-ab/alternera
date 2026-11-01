@@ -8,7 +8,7 @@ defmodule AlterneraProxy.SSL.CertificateExtractor do
 
   require Logger
 
-  alias AlterneraProxy.Proxy.Streaming.SelfLoopGuard
+  alias AlterneraProxy.SelfLoopGuard
   alias AlterneraProxy.SsrfProtection
 
   @doc """

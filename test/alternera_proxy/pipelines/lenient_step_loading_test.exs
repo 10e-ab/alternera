@@ -15,6 +15,7 @@ defmodule AlterneraProxy.Pipelines.LenientStepLoadingTest do
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Plugins.Configuration
   alias AlterneraProxy.Plugins.Rewrite
@@ -290,7 +291,7 @@ defmodule AlterneraProxy.Pipelines.LenientStepLoadingTest do
 
     # The plugin's own refusal, given the direction the request side gives it.
     defp init_messages(%{"plugin" => id, "settings" => settings}) do
-      {:ok, plugin} = AlterneraProxy.Plugins.fetch(id)
+      {:ok, plugin} = PluginRegistry.fetch(id)
 
       if Map.get(plugin.__plugin__(), :directional, false),
         do: plugin.init(Map.put(settings, "direction", "request")),

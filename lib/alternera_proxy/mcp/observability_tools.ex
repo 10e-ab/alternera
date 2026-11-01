@@ -10,6 +10,7 @@ defmodule AlterneraProxy.Mcp.ObservabilityTools do
 
   alias AlterneraProxy.Accounts.Notification
   alias AlterneraProxy.DataMasker
+  alias AlterneraProxy.MaskedSearch
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Mcp.QueryGuards
   alias AlterneraProxy.Monitoring.SystemNotifications
@@ -20,7 +21,6 @@ defmodule AlterneraProxy.Mcp.ObservabilityTools do
   alias AlterneraProxy.Proxy.PassthroughStats
   alias AlterneraProxy.Proxy.WebSocketMessage
   alias AlterneraProxy.Proxy.WebSocketSession
-  alias AlterneraProxy.Search.MaskedSearch
   require Ash.Expr
   require Ash.Query
   require Logger

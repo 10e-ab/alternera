@@ -12,6 +12,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Grammar do
   Everything here is a pure function over binaries: no sockets, no state.
   """
 
+  use Boundary, top_level?: true, deps: [], exports: :all
+
   # 2^63 - 1, which takes 19 decimal digits. A longer value is refused before
   # it is parsed, so a 64 KiB run of digits never becomes a bignum; that also
   # refuses a value padded past 19 digits with leading zeros.

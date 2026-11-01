@@ -54,6 +54,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   alias AlterneraProxy.Pipelines.CompilationStatus
   alias AlterneraProxy.Pipelines.{CompilationSupervisor, Pipeline, Runtime, Storage}
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.Store.CacheKey
@@ -3628,7 +3629,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   defp step_settings(_step), do: %{}
 
   defp step_plugin_name(step) do
-    case Plugins.fetch(step_plugin_id(step)) do
+    case PluginRegistry.fetch(step_plugin_id(step)) do
       {:ok, plugin} -> plugin.__plugin__().name
       :error -> to_string(step_plugin_id(step) || "Unknown")
     end
@@ -3651,7 +3652,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   defp step_lines(step) do
     settings = step_settings(step)
 
-    case Plugins.fetch(step_plugin_id(step)) do
+    case PluginRegistry.fetch(step_plugin_id(step)) do
       {:ok, Plugins.Rewrite} ->
         rewrite_lines(settings)
 
@@ -3781,7 +3782,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   end
 
   defp licence_lines(plugin) do
-    if Plugins.licensed?(plugin),
+    if PluginRegistry.licensed?(plugin),
       do: [],
       else: [{"Licence", "not included; the step is not applied"}]
   end
@@ -5292,7 +5293,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       Enum.map(all_steps(assigns.pipeline), fn step ->
         settings = step_settings(step)
 
-        case {Step.enabled?(step), Plugins.fetch(step_plugin_id(step))} do
+        case {Step.enabled?(step), PluginRegistry.fetch(step_plugin_id(step))} do
           {false, plugin} ->
             %{
               name: step_label(step),
@@ -5307,7 +5308,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
             }
 
           {true, {:ok, plugin}} ->
-            licensed? = Plugins.licensed?(plugin)
+            licensed? = PluginRegistry.licensed?(plugin)
 
             %{
               name: step_label(step),
@@ -5362,7 +5363,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     direction = Flow.direction(side)
 
     directional? =
-      case Plugins.fetch(step_plugin_id(step)) do
+      case PluginRegistry.fetch(step_plugin_id(step)) do
         {:ok, plugin} -> Map.get(plugin.__plugin__(), :directional, false) == true
         :error -> false
       end

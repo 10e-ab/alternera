@@ -87,10 +87,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.PathLabel
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.PreviewUpstream
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.SiteUpstream
-  alias AlterneraProxy.Plugins
   alias AlterneraProxy.Testing.PipelineTests
   alias AlterneraProxyWeb.Components.ConditionEditor
   alias AlterneraProxyWeb.Components.HostPatternField
@@ -2085,8 +2085,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     known? = list_key in EditorTree.list_keys(sections)
 
     with {:list, true} <- {:list, known?},
-         {:plugin, {:ok, plugin}} <- {:plugin, Plugins.fetch(id)},
-         {:licensed, true} <- {:licensed, Plugins.licensed?(plugin)},
+         {:plugin, {:ok, plugin}} <- {:plugin, PluginRegistry.fetch(id)},
+         {:licensed, true} <- {:licensed, PluginRegistry.licensed?(plugin)},
          place_list = list_key,
          index = length(EditorTree.list_nodes(sections, list_key)),
          side = EditorTree.side_of_list(sections, list_key),
@@ -2160,7 +2160,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
       do: pivot_offered?(plugin, socket.assigns.site, sections, list_key),
       else:
         not EditorTree.pivot_list?(sections, list_key) and
-          Plugins.allowed_in?(plugin, Draft.plugin_side(side))
+          PluginRegistry.allowed_in?(plugin, Draft.plugin_side(side))
   end
 
   defp pivot_offered?(plugin, site, sections, list_key),

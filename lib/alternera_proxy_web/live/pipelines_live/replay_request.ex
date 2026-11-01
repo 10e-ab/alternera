@@ -22,7 +22,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReplayRequest do
   alias AlterneraProxy.Pipelines.PathLabel
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Proxy.ReplayExecutor
-  alias AlterneraProxy.ReverseProxy.SiteCache
+  alias AlterneraProxy.Proxy.SiteCache
 
   @host_placeholder "<host>"
 

@@ -16,7 +16,7 @@ defmodule AlterneraProxy.Plugin.JsonArrayStream do
   whitespace after the closing bracket, and a body that ends inside the
   array are errors.
 
-  An array inside a larger document (`Plugins.JsonPathSeek` found where
+  An array inside a larger document (`Plugins.Script.JsonPathSeek` found where
   it begins) is scanned with `opened: true`, from the byte after its `[`,
   and `trailing: :pass`: what follows its `]` is not judged but kept, for
   `take_tail/1`, as are the bytes of every later piece.

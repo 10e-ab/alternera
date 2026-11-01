@@ -17,16 +17,16 @@ defmodule AlterneraProxyWeb.ProxyMonitor.HttpTab do
 
   alias AlterneraProxy.Accounts.ProxyUser
   alias AlterneraProxy.DataMasker
+  alias AlterneraProxy.MaskedSearch
   alias AlterneraProxy.Partition.UUIDv7
   alias AlterneraProxy.Proxy.ExchangeCalls
   alias AlterneraProxy.Proxy.ExchangeTrace
   alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.Proxy.Streaming.Termination
   alias AlterneraProxy.Proxy.TraceContext
   alias AlterneraProxy.Proxy.WebSocketMessage
   alias AlterneraProxy.RecordCache
-  alias AlterneraProxy.ReverseProxy.SiteCache
-  alias AlterneraProxy.Search.MaskedSearch
   alias AlterneraProxy.Search.QueryBuilder
   alias AlterneraProxy.Settings
   alias AlterneraProxy.Settings.Defaults

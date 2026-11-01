@@ -527,7 +527,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
       require_atomic? false
       description "Update reverse-proxy enablement and per-tenant site limit"
 
-      change {AlterneraProxy.ReverseProxy.SiteCache.RefreshChange, []}
+      change {AlterneraProxy.Proxy.SiteCache.RefreshChange, []}
     end
 
     read :get_by_id do
@@ -2194,7 +2194,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
   # error instead of the operator discovering it via leaked data.
   #
   # Mask patterns are also run by Postgres: while `allow_filter_on_masked_data`
-  # is off, `AlterneraProxy.Search.MaskedSearch` removes their matches from the
+  # is off, `AlterneraProxy.MaskedSearch` removes their matches from the
   # bodies a search scans with `regexp_replace`, and Postgres's regex dialect
   # is not PCRE. A changed mask pattern must use the syntax on which Postgres
   # matches at least what the screen masks, and Postgres must accept it —

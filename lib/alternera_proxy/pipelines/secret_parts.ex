@@ -27,7 +27,7 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
   """
 
   alias AlterneraProxy.Pipelines.TenantVars
-  alias AlterneraProxy.Plugins.Script
+  alias AlterneraProxy.Plugins.Script.Reads
 
   @request_parts [:url, :request_headers, :request_body]
   @response_parts [:response_headers, :response_body]
@@ -143,7 +143,7 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
   defp secret("script", settings, _direction, _refs, writes) do
     case Map.get(settings, "source") do
       source when is_binary(source) ->
-        names = Script.literal_names(source)
+        names = Reads.literal_names(source)
         if names.secret != [] or names.dynamic, do: writes, else: []
 
       _none ->

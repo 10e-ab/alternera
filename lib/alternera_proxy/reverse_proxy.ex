@@ -6,6 +6,6 @@ defmodule AlterneraProxy.ReverseProxy do
 
   use Boundary,
     top_level?: true,
-    deps: [AlterneraProxy, AlterneraProxy.{Proxy, SSL}],
+    deps: [AlterneraProxy, AlterneraProxy.{Proxy, SSL}, AlterneraProxy.Proxy.Streaming.H1Grammar],
     exports: :all
 end

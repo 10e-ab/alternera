@@ -16,11 +16,11 @@ defmodule AlterneraProxyWeb.Components.HttpExchangeComponents do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Revisions
   alias AlterneraProxy.Proxy.ExchangeMetadata
+  alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.Proxy.Streaming.Termination
   alias AlterneraProxy.Proxy.TraceContext
   alias AlterneraProxy.Proxy.TrafficQuery
   alias AlterneraProxy.RecordCache
-  alias AlterneraProxy.ReverseProxy.SiteCache
   alias AlterneraProxy.Settings
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.SystemActor

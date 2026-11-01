@@ -266,7 +266,7 @@ matrix records what came back.
 `testssl-ingress` additionally omits `headerResponse` (`-h`). Every HTTP
 probe testssl sends is `GET / Host: localhost:8888` — a forward-proxy
 request naming the proxy itself. Unauthenticated it earns a 407;
-authenticated it is refused by `Streaming.SelfLoopGuard`. Grading those
+authenticated it is refused by `SelfLoopGuard`. Grading those
 headers would grade the proxy's own error page. On `testssl-reverse` the
 section is meaningful, because a site actually forwards to the run's
 upstream.
@@ -1637,7 +1637,7 @@ forward proxy", not as a defect.
 `TestContext.HostHeader` is the address the probe connected to, and a
 forward proxy **dials `Host`**. Point the probe at the relay and the
 proxy dials the relay — a loop by construction, which
-`Streaming.SelfLoopGuard` does not catch because the port is not ours. A
+`SelfLoopGuard` does not catch because the port is not ours. A
 pipeline cannot fix it either: a transforming pipeline makes the
 forwarder rebuild the header block from its parsed view, which erases the
 leniency the suite exists to measure.

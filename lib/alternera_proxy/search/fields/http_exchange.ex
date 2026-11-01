@@ -22,11 +22,11 @@ defmodule AlterneraProxy.Search.Fields.HttpExchange do
   import Ash.Expr
   require Logger
 
+  alias AlterneraProxy.MaskedSearch
   alias AlterneraProxy.Proxy.ExchangeMetadata
   alias AlterneraProxy.Proxy.Streaming.Termination
   alias AlterneraProxy.Proxy.TraceContext
   alias AlterneraProxy.Search.FieldOps
-  alias AlterneraProxy.Search.MaskedSearch
   alias AlterneraProxy.Search.QueryBuilder
   alias Ash.Resource.Info
 

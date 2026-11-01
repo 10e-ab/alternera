@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Search.MaskedSearchTest do
+defmodule AlterneraProxy.MaskedSearchTest do
   @moduledoc """
   A search cannot confirm a value the screen masks.
 
@@ -16,10 +16,10 @@ defmodule AlterneraProxy.Search.MaskedSearchTest do
   import Ecto.Query
 
   alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.MaskedSearch
   alias AlterneraProxy.Monitoring.SystemNotifications
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Repo
-  alias AlterneraProxy.Search.MaskedSearch
   alias AlterneraProxy.Search.QueryBuilder
   alias AlterneraProxy.SettingsCache
 

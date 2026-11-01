@@ -21,7 +21,8 @@ defmodule AlterneraProxy.Application do
         Search,
         SSL,
         Telemetry,
-        Testing
+        Testing,
+        Workers
       }
     ]
 
@@ -35,6 +36,7 @@ defmodule AlterneraProxy.Application do
   alias AlterneraProxy.Observatory.LiveOutput
   alias AlterneraProxy.Observatory.LocalTargetSeeder
   alias AlterneraProxy.Observatory.TestRun, as: ObservatoryTestRun
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Store.Flight, as: StoreFlight
   alias AlterneraProxy.Pipelines.Store.Limits, as: StoreLimits
   alias AlterneraProxy.Pipelines.Store.Table, as: StoreTable
@@ -45,9 +47,9 @@ defmodule AlterneraProxy.Application do
   alias AlterneraProxy.Proxy.ProxyHelpers
   alias AlterneraProxy.Proxy.RecordingTasks
   alias AlterneraProxy.Proxy.SecureIngress
+  alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.Proxy.Streaming.H1Connection
   alias AlterneraProxy.Proxy.WebSocketSessionCleanup
-  alias AlterneraProxy.ReverseProxy.SiteCache
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.SSL.CertificateManager
   alias AlterneraProxy.SSL.EndpointCertificateProvisioner
@@ -79,8 +81,8 @@ defmodule AlterneraProxy.Application do
 
     # A misconfigured plugin stops the boot instead of surfacing as an
     # uninstalled step in the first pipeline that names it.
-    AlterneraProxy.Plugins.check_configured!()
-    AlterneraProxy.Plugins.check_build!()
+    PluginRegistry.check_configured!()
+    PluginRegistry.check_build!()
 
     # Resolve and cache this instance's stable identity (INSTANCE_ID env var,
     # falling back to node()). Must run before anything that stamps rows with
@@ -161,7 +163,7 @@ defmodule AlterneraProxy.Application do
     AlterneraProxy.SettingsCache.init_cache()
 
     # Reverse-proxy vhost + cert-path ETS tables owned here so cached sites
-    # survive ReverseProxy.SiteCache restarts (feature 026, same pattern)
+    # survive Proxy.SiteCache restarts (feature 026, same pattern)
     SiteCache.init_tables()
 
     # Record this application start's boot time. ConnectionCleanupWorker uses
@@ -256,7 +258,8 @@ defmodule AlterneraProxy.Application do
       # Rewrites this node's generated endpoint certificate files when the
       # active row changes on another node. Ignored (not started) unless
       # this installation provisions its own endpoint certificate.
-      AlterneraProxy.SSL.EndpointCertificateReconciler,
+      {AlterneraProxy.SSL.EndpointCertificateReconciler,
+       operator_certificate?: SecureIngress.configured_cert_paths() != nil},
       # Compressed mock bodies, keyed by test version and coding, so a mock
       # with a remembered content-encoding is compressed once, not per serve.
       AlterneraProxy.Testing.MockCompressionCache,

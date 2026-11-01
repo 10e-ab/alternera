@@ -9,6 +9,7 @@ defmodule AlterneraProxy.Contract.PipelinesApi.MatchTestAndDescribeTest do
   use AlterneraProxyWeb.ConnCase, async: true
 
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.TestHelpers
 
   defp key(tenant, role) do
@@ -98,7 +99,7 @@ defmodule AlterneraProxy.Contract.PipelinesApi.MatchTestAndDescribeTest do
     assert %{"plugins" => plugins, "vocabulary" => vocabulary} = json_response(conn, 200)
 
     assert Enum.map(plugins, & &1["id"]) ==
-             Enum.map(AlterneraProxy.Plugins.all(), & &1.__plugin__().id)
+             Enum.map(PluginRegistry.all(), & &1.__plugin__().id)
 
     assert %{"locations" => _, "conditions" => _, "error_types" => _, "limits" => _} = vocabulary
   end

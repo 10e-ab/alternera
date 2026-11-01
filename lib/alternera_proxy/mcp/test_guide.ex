@@ -2,11 +2,11 @@ defmodule AlterneraProxy.Mcp.TestGuide do
   @moduledoc """
   The part of `join_editing_session`'s description about tests: the test
   document an agent reads and the operations it may send
-  (`AlterneraProxy.Editing.TestDocument`). The loop itself is the
+  (`AlterneraProxy.Testing.TestDocument`). The loop itself is the
   pipelines' (`PipelineGuide.editing/0`).
   """
 
-  alias AlterneraProxy.Editing.TestDocument
+  alias AlterneraProxy.Testing.TestDocument
 
   @doc "Working together on a test: the document and its operations."
   @spec editing() :: String.t()

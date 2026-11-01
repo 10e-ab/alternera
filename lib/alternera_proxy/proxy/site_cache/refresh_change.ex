@@ -1,6 +1,6 @@
-defmodule AlterneraProxy.ReverseProxy.SiteCache.RefreshChange do
+defmodule AlterneraProxy.Proxy.SiteCache.RefreshChange do
   @moduledoc """
-  Shared Ash change that refreshes `AlterneraProxy.ReverseProxy.SiteCache`
+  Shared Ash change that refreshes `AlterneraProxy.Proxy.SiteCache`
   after a successful write to any resource that feeds the vhost table
   (`ReverseSite` CRUD/enable/disable, `ServerCertificate` update/destroy,
   Tenant `:update_reverse_proxy`).
@@ -23,7 +23,7 @@ defmodule AlterneraProxy.ReverseProxy.SiteCache.RefreshChange do
   use Ash.Resource.Change
   require Logger
 
-  alias AlterneraProxy.ReverseProxy.SiteCache
+  alias AlterneraProxy.Proxy.SiteCache
 
   @impl true
   def change(changeset, _opts, _context) do
@@ -52,7 +52,7 @@ defmodule AlterneraProxy.ReverseProxy.SiteCache.RefreshChange do
 
         {:error, reason} ->
           Logger.error(
-            "[ReverseProxy.SiteCache] Refresh after #{inspect(record.__struct__)} #{changeset.action.name} failed: #{inspect(reason)}"
+            "[Proxy.SiteCache] Refresh after #{inspect(record.__struct__)} #{changeset.action.name} failed: #{inspect(reason)}"
           )
       end
     else

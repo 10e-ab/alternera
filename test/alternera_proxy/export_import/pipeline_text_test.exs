@@ -1,13 +1,13 @@
-defmodule AlterneraProxy.Pipelines.PipelineTextTest do
+defmodule AlterneraProxy.ExportImport.PipelineTextTest do
   @moduledoc """
-  A pipeline as text (`Pipelines.PipelineText`): written as the export
+  A pipeline as text (`ExportImport.PipelineText`): written as the export
   writes it, read back into the stored shape, and refused with the line
   of what does not read.
   """
 
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Pipelines.PipelineText
+  alias AlterneraProxy.ExportImport.PipelineText
 
   defp pipeline(overrides \\ %{}) do
     Map.merge(

@@ -1,6 +1,6 @@
-defmodule AlterneraProxy.ReverseProxy.SiteCacheTest do
+defmodule AlterneraProxy.Proxy.SiteCacheTest do
   @moduledoc """
-  Contract tests for the future `AlterneraProxy.ReverseProxy.SiteCache` (026 T006).
+  Contract tests for the future `AlterneraProxy.Proxy.SiteCache` (026 T006).
 
   These tests DEFINE the API the implementation must conform to:
 
@@ -18,7 +18,7 @@ defmodule AlterneraProxy.ReverseProxy.SiteCacheTest do
       (`notacme.example` does not match `*.acme.example`);
     * among matching wildcards the longest suffix (most specific) wins.
 
-  ## ETS-backed lookup — `AlterneraProxy.ReverseProxy.SiteCache`
+  ## ETS-backed lookup — `AlterneraProxy.Proxy.SiteCache`
 
       SiteCache.match(hostname) :: {:ok, entry} | :no_match
 
@@ -43,7 +43,7 @@ defmodule AlterneraProxy.ReverseProxy.SiteCacheTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.ReverseProxy.SiteCache
+  alias AlterneraProxy.Proxy.SiteCache
 
   @vhosts_table :reverse_proxy_vhosts
 

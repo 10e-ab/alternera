@@ -11,8 +11,8 @@ defmodule AlterneraProxy.Plugins.ReturnTest do
   """
   use ExUnit.Case, async: true
 
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Plugins
 
   @request %{method: "GET", host: "h", url: "http://h/", path: "/", headers: %{}}
 
@@ -23,7 +23,7 @@ defmodule AlterneraProxy.Plugins.ReturnTest do
   end
 
   defp return_plugin do
-    assert {:ok, plugin} = Plugins.fetch("return")
+    assert {:ok, plugin} = PluginRegistry.fetch("return")
     plugin
   end
 

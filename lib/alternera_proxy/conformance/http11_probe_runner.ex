@@ -32,7 +32,7 @@ defmodule AlterneraProxy.Conformance.Http11ProbeRunner do
 
   `TestContext.HostHeader` is the address the probe connected to, and a
   forward proxy **dials `Host`**. Point the probe at a relay and the proxy
-  dials the relay: a loop, by construction, that `Streaming.SelfLoopGuard`
+  dials the relay: a loop, by construction, that `SelfLoopGuard`
   does not catch because the port is not ours. A pipeline cannot fix
   it either — a transforming rule makes the forwarder rebuild the header
   block from its parsed view, which erases the very leniency the suite

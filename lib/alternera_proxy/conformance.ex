@@ -76,12 +76,7 @@ defmodule AlterneraProxy.Conformance do
   use Boundary,
     top_level?: true,
     deps: [AlterneraProxy, AlterneraProxy.Proxy],
-    dirty_xrefs: [
-      AlterneraProxy.Observatory
-    ],
     exports: :all
-
-  alias AlterneraProxy.Observatory
 
   @suites [
     %{
@@ -275,9 +270,20 @@ defmodule AlterneraProxy.Conformance do
   end
 
   @doc """
+  Root directory the runner scripts are spawned from.
+
+  Configured via `:observatory_runner_root` (set in `config/runtime.exs` for
+  releases, or `OBSERVATORY_RUNNER_ROOT`); falls back to the current working
+  directory, which is correct for a dev checkout.
+  """
+  def runner_root do
+    AlterneraProxy.ScopedEnv.get(:observatory_runner_root) || File.cwd!()
+  end
+
+  @doc """
   Directory the runner writes reports to (`<runner_root>/conformance/reports`).
   """
-  def reports_dir(root \\ Observatory.runner_root()) do
+  def reports_dir(root \\ runner_root()) do
     Path.join([root, "conformance", "reports"])
   end
 
@@ -290,7 +296,7 @@ defmodule AlterneraProxy.Conformance do
   True when the conformance runner tree is present next to the runner root
   (a dev checkout or a runner bundle built with it).
   """
-  def runner_available?(root \\ Observatory.runner_root()) do
+  def runner_available?(root \\ runner_root()) do
     File.regular?(Path.join([root, "conformance", "run_conformance.sh"]))
   end
 
@@ -302,7 +308,7 @@ defmodule AlterneraProxy.Conformance do
   cannot be baked into the runner bundle the way the h2spec binary is.
   """
   @spec suite_available?(String.t() | map(), Path.t()) :: boolean()
-  def suite_available?(suite_id, root \\ Observatory.runner_root())
+  def suite_available?(suite_id, root \\ runner_root())
 
   def suite_available?(suite_id, root) when is_binary(suite_id) do
     case suite(suite_id) do
@@ -320,7 +326,7 @@ defmodule AlterneraProxy.Conformance do
   it can.
   """
   @spec unavailable_reason(String.t() | map(), Path.t()) :: String.t() | nil
-  def unavailable_reason(suite_id, root \\ Observatory.runner_root())
+  def unavailable_reason(suite_id, root \\ runner_root())
 
   def unavailable_reason(suite_id, root) when is_binary(suite_id) do
     case suite(suite_id) do

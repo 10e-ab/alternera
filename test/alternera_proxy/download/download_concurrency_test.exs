@@ -1,6 +1,6 @@
 defmodule AlterneraProxy.DownloadConcurrencyTest do
   @moduledoc """
-  `AlterneraProxy.Download.start_refusal/0` (037) — the one rule both the UI
+  `AlterneraProxy.Observatory.download_refusal/0` (037) — the one rule both the UI
   and the MCP trigger consult before starting a download run.
 
   A download run and a load run drive the SAME tenant: both reset and
@@ -12,7 +12,7 @@ defmodule AlterneraProxy.DownloadConcurrencyTest do
   """
   use AlterneraProxy.DataCase, async: false
 
-  alias AlterneraProxy.Download
+  alias AlterneraProxy.Observatory
   alias AlterneraProxy.Observatory.TestRun
 
   @actor AlterneraProxy.SystemActor.new()
@@ -31,27 +31,27 @@ defmodule AlterneraProxy.DownloadConcurrencyTest do
     run
   end
 
-  describe "start_refusal/0" do
+  describe "download_refusal/0" do
     test "nothing running means nothing to refuse" do
-      assert Download.start_refusal() == nil
+      assert Observatory.download_refusal() == nil
     end
 
     test "a running download run refuses another" do
       create_run(:download, :running)
 
-      assert Download.start_refusal() =~ "already running"
+      assert Observatory.download_refusal() =~ "already running"
     end
 
     test "a pending download run refuses another — queued still counts" do
       create_run(:download, :pending)
 
-      assert Download.start_refusal() =~ "already running"
+      assert Observatory.download_refusal() =~ "already running"
     end
 
     test "a live load run refuses a download run, and says why" do
       create_run(:load, :running)
 
-      refusal = Download.start_refusal()
+      refusal = Observatory.download_refusal()
 
       assert refusal =~ "load"
       # The operator needs the reason, not just the refusal: both runs drive
@@ -63,7 +63,7 @@ defmodule AlterneraProxy.DownloadConcurrencyTest do
       create_run(:system, :running)
       create_run(:conformance, :running)
 
-      assert Download.start_refusal() == nil
+      assert Observatory.download_refusal() == nil
     end
 
     test "a finished download run is no obstacle" do
@@ -75,7 +75,7 @@ defmodule AlterneraProxy.DownloadConcurrencyTest do
         actor: @actor
       )
 
-      assert Download.start_refusal() == nil
+      assert Observatory.download_refusal() == nil
     end
   end
 end

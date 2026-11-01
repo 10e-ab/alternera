@@ -27,6 +27,8 @@ defmodule AlterneraProxy.Observatory do
     resource AlterneraProxy.Observatory.Schedule
   end
 
+  alias AlterneraProxy.Observatory.TestRun
+
   @manifest_file "RUNNER_MANIFEST"
 
   # Prefix for the per-instance run-execution queues. Kept distinct from the
@@ -275,8 +277,36 @@ defmodule AlterneraProxy.Observatory do
   releases, or `OBSERVATORY_RUNNER_ROOT`); falls back to the current working
   directory, which is correct for a dev checkout.
   """
-  def runner_root do
-    AlterneraProxy.ScopedEnv.get(:observatory_runner_root) || File.cwd!()
+  defdelegate runner_root(), to: AlterneraProxy.Conformance
+
+  @doc """
+  Why a download run must not start right now, or `nil` when it may.
+
+  Two runs are in the way, for different reasons:
+
+    * another download run — the suite owns ~600 MB of scratch per protocol
+      and one tenant's protocol settings;
+    * a live LOAD run — it drives the same tenant, and this run's credential
+      mint ROTATES that tenant's minted identities, pulling the credential out
+      from under a load run mid-flight.
+
+  There is deliberately no reciprocal guard on the load side: changing when a
+  load run may start would change load-run behaviour. The residual race — a
+  load run starting mid-download — costs one re-runnable download run.
+  """
+  @spec download_refusal() :: String.t() | nil
+  def download_refusal do
+    cond do
+      TestRun.has_active_run?(:download) ->
+        "A download run is already running"
+
+      TestRun.has_active_run?(:load) ->
+        "A load test is running: a download run resets the same tenant's settings " <>
+          "and rotates its minted credential"
+
+      true ->
+        nil
+    end
   end
 
   @doc """

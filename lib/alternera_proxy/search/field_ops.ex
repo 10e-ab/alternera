@@ -17,8 +17,8 @@ defmodule AlterneraProxy.Search.FieldOps do
   require Logger
 
   import Ash.Query
-  import Ash.Expr
 
+  alias AlterneraProxy.Proxy.QueryFilters
   alias AlterneraProxy.Search.QueryBuilder
 
   @doc """
@@ -288,21 +288,8 @@ defmodule AlterneraProxy.Search.FieldOps do
   defp apply_atom_mismatch(query, field, false, atoms),
     do: filter(query, is_nil(^Ash.Expr.ref(field)) or ^Ash.Expr.ref(field) not in ^atoms)
 
-  @doc """
-  The Ash expression that matches `term` against the path portion of a URL
-  attribute — everything before the first `?`.
-
-  `field_ref` is an `Ash.Expr.ref/1,2`: `ref(:url)` for an exchange,
-  `ref([:session], :upstream_url)` across a relationship. `split_part(url,
-  '?', 1)` is the SQL half of `QueryBuilder.url_path/1`; the delimiter
-  rides as a bound parameter because a literal `?` in a fragment string is
-  read as a placeholder. `QueryBuilder.apply_url_path_filter/3` ORs these
-  together for the simple filter box.
-  """
-  def url_path_condition(field_ref, term) do
-    pattern = "%#{QueryBuilder.escape_like_pattern(term)}%"
-    expr(fragment("split_part(?, ?, 1) ILIKE ?", ^field_ref, ^"?", ^pattern))
-  end
+  @doc "See `Proxy.QueryFilters.url_path_condition/2`."
+  defdelegate url_path_condition(field_ref, term), to: QueryFilters
 
   @doc """
   A boolean from the shapes a query structure can carry. Anything not

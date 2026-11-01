@@ -10,6 +10,7 @@ defmodule AlterneraProxy.Pipelines.SecretPartsTest do
   import AlterneraProxy.TenantVarFixtures
   import AlterneraProxy.TestHelpers, only: [create_tenant: 0]
 
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.SecretParts
   alias AlterneraProxy.Pipelines.WireSecrets
@@ -99,7 +100,7 @@ defmodule AlterneraProxy.Pipelines.SecretPartsTest do
     # against a plugin that writes a secret without saying where.
 
     test "has a rule of its own" do
-      for module <- AlterneraProxy.Plugins.all() do
+      for module <- PluginRegistry.all() do
         id = module.__plugin__().id
 
         assert id in SecretParts.known_plugins(),
@@ -149,7 +150,7 @@ defmodule AlterneraProxy.Pipelines.SecretPartsTest do
 
     test "that takes a secret in a template names a part it lands in" do
       checked =
-        for module <- AlterneraProxy.Plugins.all(), direction <- ["request", "response"] do
+        for module <- PluginRegistry.all(), direction <- ["request", "response"] do
           id = module.__plugin__().id
           settings = Map.fetch!(@secret_settings, id) |> Map.put("direction", direction)
 

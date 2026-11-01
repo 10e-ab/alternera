@@ -15,14 +15,9 @@ defmodule AlterneraProxyWeb.SearchLive do
   require Ash.Query
   alias AlterneraProxy.Partition.UUIDv7
 
-  alias AlterneraProxy.Search.{
-    MaskedSearch,
-    QueryBuilder,
-    QueryEncoder,
-    QueryHelper,
-    SavedSearch,
-    Timeline
-  }
+  alias AlterneraProxy.Search.{QueryBuilder, QueryEncoder, QueryHelper, SavedSearch, Timeline}
+
+  alias AlterneraProxy.MaskedSearch
 
   alias AlterneraProxy.SearchRepo
   alias AlterneraProxy.Settings

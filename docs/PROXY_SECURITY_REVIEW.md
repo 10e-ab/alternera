@@ -235,7 +235,7 @@ Not re-reported: the fixed items in `docs/SECURITY_AUDIT.md`, the triage in
   - `lib/alternera_proxy/proxy/reverse_site.ex:269-286` — `upstream_host` is a free string with a length limit only.
   - `lib/alternera_proxy/proxy/streaming/h1_connection.ex:735-736`, `lib/alternera_proxy/proxy/streaming/h2_connector.ex:135-140`, `lib/alternera_proxy/proxy/streaming/websocket_upgrade.ex:973-977` — the guard is skipped for reverse dials.
   - `lib/alternera_proxy/proxy/streaming/h1_pool_forwarder.ex:7018-7045` and `:3035-3064` — `reverse_trusted?` depends on the connection, not the target, and a `rewrite_host` / `rewrite_url` rule wins over the fixed upstream.
-  - `lib/alternera_proxy/proxy/streaming/self_loop_guard.ex:50-62` — the one remaining guard is a literal string match.
+  - `lib/alternera_proxy/self_loop_guard.ex:50-62` — the one remaining guard is a literal string match.
 - **Facts:** a tenant admin can store `127.0.0.1:4000`, `169.254.169.254:80` or any private address as a site upstream; any internet client then reaches it through the site's hostname and the responses are recorded for the admin to read. A rule that rewrites the host on reverse traffic is dialled unchecked as well. `SelfLoopGuard` does not catch the node's own non-loopback address, `localhost.`, non-dotted IPv4 forms, a name resolving to loopback, or port 4000.
 - **Fix:** validate the upstream host at save; add an operator-level deny/allow policy for reverse upstreams, resolved and checked at dial, with loopback, link-local, metadata and the node's own addresses denied by default; compute `reverse_trusted?` as "reverse and target not rewritten" (`reverse_rule_rewrote_target?/1` exists).
 
@@ -290,7 +290,7 @@ Not re-reported: the fixed items in `docs/SECURITY_AUDIT.md`, the triage in
 - **Status:** fixed: the connections of a site that is no longer served are closed. See Remediation status. The description below is the behaviour at the reviewed commit.
 - **Severity:** low-medium.
 - **Verified:** traced once.
-- **Where:** `lib/alternera_proxy/reverse_proxy/site_cache/refresh_change.ex:47-61`, `lib/alternera_proxy/proxy/connection_tracker.ex:307-322`, `h2_holder_codec.ex:1193-1195`.
+- **Where:** `lib/alternera_proxy/proxy/site_cache/refresh_change.ex:47-61`, `lib/alternera_proxy/proxy/connection_tracker.ex:307-322`, `h2_holder_codec.ex:1193-1195`.
 - **Effect:** HTTP/1.1 keep-alive and WebSocket connections keep serving; an H2 client that omits `:authority` keeps being served. Tenant `disabled` does close them.
 - **Fix:** tag connections with the site id and close on disable or delete; REV-3's per-request check covers HTTP/1.1.
 

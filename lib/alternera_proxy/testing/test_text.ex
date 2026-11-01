@@ -2,8 +2,8 @@ defmodule AlterneraProxy.Testing.TestText do
   @moduledoc """
   A mock or a spy as text, for the test editor's Text layout
   (`AlterneraProxyWeb.TestsLive.Editor.TextMode`): the test's fields as
-  YAML, read back into its editing document (`Editing.TestDocument`). The
-  counterpart of `Pipelines.PipelineText`, on the same core
+  YAML, read back into its editing document (`Testing.TestDocument`). The
+  counterpart of `ExportImport.PipelineText`, on the same core
   (`AlterneraProxy.YamlText`).
 
     * `render/1` writes a document with its keys in reading order: what
@@ -36,8 +36,8 @@ defmodule AlterneraProxy.Testing.TestText do
 
   require Logger
 
-  alias AlterneraProxy.Editing.TestDocument
   alias AlterneraProxy.Testing.Test
+  alias AlterneraProxy.Testing.TestDocument
   alias AlterneraProxy.YamlText
 
   # What the text shows, in reading order (`@rank`).
@@ -86,7 +86,7 @@ defmodule AlterneraProxy.Testing.TestText do
   @spec text_fields() :: [String.t()]
   def text_fields, do: @text_fields
 
-  @doc "The document (`Editing.TestDocument`, as the editor shows it) as text."
+  @doc "The document (`Testing.TestDocument`, as the editor shows it) as text."
   @spec render(TestDocument.t()) :: String.t()
   def render(doc) when is_map(doc) do
     @text_fields

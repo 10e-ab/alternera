@@ -38,6 +38,9 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
   @template ~r/\$\{input\.([A-Za-z_][A-Za-z0-9_]{0,63})(?:\.([^}]*))?\}/
   @max_inputs 32
   @row_keys ["name", "value", "from", "omit_empty"]
+  @reserved_for_each ~w(item index)
+  # The input the runner reads a For each step's `each` through (`resolve/2`).
+  @each_input "_each"
 
   @typedoc "A parsed input: its name and a template, or a location to read."
   @type input ::
@@ -218,6 +221,14 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
   """
   @spec fetch(map() | nil, String.t(), JsonPath.segments()) :: {:ok, term()} | :error
   defdelegate fetch(inputs, name, segments), to: Input
+
+  @doc "The inputs every iteration of a For each step gets: the element and its position."
+  @spec reserved_for_each() :: [String.t()]
+  def reserved_for_each, do: @reserved_for_each
+
+  @doc "The name a For each step's `each` is resolved under, among its `inputs`."
+  @spec each_input() :: String.t()
+  def each_input, do: @each_input
 
   @doc """
   The input names a pipeline's stored lists read, sorted: `input`

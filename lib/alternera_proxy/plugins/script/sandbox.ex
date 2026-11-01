@@ -76,14 +76,13 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
   """
 
   alias AlterneraProxy.Pipelines.Reductions
+  alias AlterneraProxy.Pipelines.StepHeap
   alias AlterneraProxy.Plugins.Script.Cache
   alias AlterneraProxy.Plugins.Script.Lua
   alias AlterneraProxy.Plugins.Script.Reaper
   alias AlterneraProxy.Plugins.Script.ReaperTable
 
   @timeout_ms 10_000
-  @max_heap_floor_words 16 * 1024 * 1024
-  @max_heap_words_per_byte 16
   @min_heap_floor_words 4_096
   @min_heap_words_per_byte 2
   @poll_ms 10
@@ -98,11 +97,6 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
   @doc "The wall-clock limit of one call, in milliseconds."
   @spec timeout_ms() :: pos_integer()
   def timeout_ms, do: @timeout_ms
-
-  @doc "The memory limit of a call on a body of `body_bytes`, in words."
-  @spec max_heap_words(non_neg_integer()) :: pos_integer()
-  def max_heap_words(body_bytes),
-    do: max(@max_heap_floor_words, body_bytes * @max_heap_words_per_byte)
 
   @doc """
   Runs the script `source` (hashed `hash`) within `env` (`Script.Lua.env/0`:
@@ -139,7 +133,7 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
     body_bytes = input_bytes(env)
 
     max_heap =
-      Keyword.get_lazy(limits, :max_heap_words, fn -> max_heap_words(body_bytes) end)
+      Keyword.get_lazy(limits, :max_heap_words, fn -> StepHeap.max_words(body_bytes) end)
 
     cache = {Keyword.get(limits, :cache, Cache), Keyword.get(limits, :tenant_id)}
     max_bytes = max_heap * :erlang.system_info(:wordsize)
@@ -359,8 +353,8 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
   `records/2`; the handle's `head_out` is what the script's `head`
   made of the keys before an array inside the body in that setup
   (`env.head_object`), `:drop` without one. Limits (`limits`): `:timeout_ms` per batch (and for the
-  setup; default #{@timeout_ms}), `:max_heap_words` (default the floor,
-  #{@max_heap_floor_words} words: a record's size is not known up front),
+  setup; default #{@timeout_ms}), `:max_heap_words` (default
+  `StepHeap.floor_words/0`: a record's size is not known up front),
   `:idle_ms` (default #{@records_idle_ms}) after which a worker that got
   no batch exits, `:cache`, `:tenant_id`.
 
@@ -376,7 +370,7 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
           {:ok, records_worker()} | {:error, {atom(), String.t()}} | :timeout | :memory_limit
   def start_records(source, hash, env, limits \\ []) do
     timeout = Keyword.get(limits, :timeout_ms, @timeout_ms)
-    max_heap = Keyword.get(limits, :max_heap_words, @max_heap_floor_words)
+    max_heap = Keyword.get(limits, :max_heap_words, StepHeap.floor_words())
     idle_ms = Keyword.get(limits, :idle_ms, @records_idle_ms)
     cache = {Keyword.get(limits, :cache, Cache), Keyword.get(limits, :tenant_id)}
     max_bytes = max_heap * :erlang.system_info(:wordsize)

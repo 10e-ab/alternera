@@ -3,8 +3,8 @@ defmodule AlterneraProxy.Editing.TestDiffTest do
   use ExUnitProperties
 
   alias AlterneraProxy.Editing.TestDiff
-  alias AlterneraProxy.Editing.TestDocument
   alias AlterneraProxy.Editing.TestDraftDiff
+  alias AlterneraProxy.Testing.TestDocument
 
   defp doc do
     TestDocument.from_stored(%{

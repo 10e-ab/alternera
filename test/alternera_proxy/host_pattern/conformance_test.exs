@@ -61,7 +61,7 @@ defmodule AlterneraProxy.HostPattern.ConformanceTest do
   # Reverse sites are not listed: `SiteCache.match/1` reads the named
   # `:reverse_proxy_vhosts` table, which an async test must not seed. Their
   # rows go through `SiteCache.vhost_rows/1`, built on `HostPattern.Index`,
-  # and test/alternera_proxy/reverse_proxy/site_cache_test.exs covers them.
+  # and test/alternera_proxy/proxy/site_cache_test.exs covers them.
   @adopters [
     {"HostPattern", &HostPattern.match?/3},
     {"HostPattern, host-list tiers", &HostPattern.match?/3, tiers: [:exact, :suffix]},

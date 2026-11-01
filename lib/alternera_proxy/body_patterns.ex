@@ -53,7 +53,7 @@ defmodule AlterneraProxy.BodyPatterns do
 
   @doc """
   Remove every match of every pattern from `body`, key and all — the form
-  `AlterneraProxy.Search.MaskedSearch` searches, which Postgres produces with
+  `AlterneraProxy.MaskedSearch` searches, which Postgres produces with
   `regexp_replace(body, pattern, '', 'g')`. Unlike `substitute/4` it keeps
   nothing of the match, because the SQL side cannot.
   """

@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.Editing.TestDiff do
   @moduledoc """
   The operations that turn one test document into another
-  (`Editing.TestDocument`): what the tests editor sends its session after
+  (`Testing.TestDocument`): what the tests editor sends its session after
   a change, by comparing what it shows with what the session holds. Pure;
   the test counterpart of `Editing.Diff`.
 
@@ -17,7 +17,7 @@ defmodule AlterneraProxy.Editing.TestDiff do
   changed too): the editor renames one at a time.
   """
 
-  alias AlterneraProxy.Editing.TestDocument
+  alias AlterneraProxy.Testing.TestDocument
 
   @doc "The operations that make `current` into `wanted`, in order."
   @spec diff(TestDocument.t(), TestDocument.t()) :: [TestDocument.op()]

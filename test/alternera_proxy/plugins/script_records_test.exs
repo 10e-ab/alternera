@@ -9,8 +9,8 @@ defmodule AlterneraProxy.Plugins.ScriptRecordsTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Plugins.JsonPathSeek
   alias AlterneraProxy.Plugins.Script
+  alias AlterneraProxy.Plugins.Script.JsonPathSeek
 
   @context %{
     tenant_id: "00000000-0000-0000-0000-000000000000",

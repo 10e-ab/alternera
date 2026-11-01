@@ -33,6 +33,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxy.Pipelines.DeletedNames
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.StepVars
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
@@ -2549,7 +2550,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   defp outside_plugin?(nil), do: false
 
   defp outside_plugin?(id) do
-    case AlterneraProxy.Plugins.fetch(to_string(id)) do
+    case PluginRegistry.fetch(to_string(id)) do
       {:ok, plugin} -> Catalogue.side_effect?(plugin)
       :error -> false
     end
@@ -3370,7 +3371,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   defp step_plugin_name(nil), do: "Unknown plugin"
 
   defp step_plugin_name(id) do
-    case AlterneraProxy.Plugins.fetch(to_string(id)) do
+    case PluginRegistry.fetch(to_string(id)) do
       {:ok, plugin} -> plugin.__plugin__().name
       :error -> to_string(id)
     end

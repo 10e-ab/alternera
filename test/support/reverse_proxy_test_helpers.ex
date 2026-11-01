@@ -8,7 +8,7 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
   implementation must satisfy. It deliberately references modules/actions that
   do not exist yet (`AlterneraProxy.Proxy.ReverseSite`,
   `AlterneraProxy.SSL.ServerCertificate`, the Tenant `:update_reverse_proxy`
-  action, `AlterneraProxy.ReverseProxy.SiteCache.refresh/0`) — calls fail at
+  action, `AlterneraProxy.Proxy.SiteCache.refresh/0`) — calls fail at
   RUNTIME until the corresponding tasks land, which is the intended TDD state.
   Module atoms are only ever passed as values (to `Ash.Changeset`/`Ash` or via
   `apply/3`), so this file always compiles.
@@ -199,7 +199,7 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
     # reverse-proxy modules (see moduledoc); the arity is fixed, so Credo's
     # Apply check is suppressed here rather than obeyed.
     # credo:disable-for-next-line Credo.Check.Refactor.Apply
-    apply(AlterneraProxy.ReverseProxy.SiteCache, :refresh, [])
+    apply(AlterneraProxy.Proxy.SiteCache, :refresh, [])
   end
 
   # ────────────────────────────────────────────────────────────────────

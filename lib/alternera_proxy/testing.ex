@@ -8,16 +8,10 @@ defmodule AlterneraProxy.Testing do
     deps: [
       AlterneraProxy,
       AlterneraProxy.{Conformance, Pipelines, Proxy, Telemetry},
-      AlterneraProxy.Testing.Assertions
-    ],
-    dirty_xrefs: [
-      AlterneraProxy.Editing.TestDocument,
-      AlterneraProxy.Plugins.Script.Lua,
+      AlterneraProxy.Plugins.Script,
       AlterneraProxy.Plugins.Script.Reads,
-      AlterneraProxy.Plugins.Script.Sandbox,
-      AlterneraProxy.Plugins.Script.Settings,
-      AlterneraProxy.Workers.CandidateSweepWorker,
-      AlterneraProxy.Workers.TestStalenessChecker
+      AlterneraProxy.Proxy.Streaming.H1Grammar,
+      AlterneraProxy.Testing.Assertions
     ],
     exports: :all
 

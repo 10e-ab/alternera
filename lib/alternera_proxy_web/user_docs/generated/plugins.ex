@@ -6,7 +6,7 @@ defmodule AlterneraProxyWeb.UserDocs.Generated.Plugins do
   `settings_schema/0`) — emitted as Markdown at compile time
   and built by `AlterneraProxyWeb.UserDocs` like a written page.
 
-  It lists `AlterneraProxy.Plugins.shipped/0`, not `all/0` or `available/0`:
+  It lists `AlterneraProxy.Pipelines.PluginRegistry.shipped/0`, not `all/0` or `available/0`:
   the page is compiled once for every installation, so an experimental
   plugin (installed only with `:experimental_plugins` set) is never
   documented, and a gated plugin gets a ` [pro]`
@@ -16,6 +16,7 @@ defmodule AlterneraProxyWeb.UserDocs.Generated.Plugins do
   """
 
   alias AlterneraProxy.Pipelines.Catalogue
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxyWeb.UserDocs.Generated.Markdown
   alias AlterneraProxyWeb.UserDocs.PluginPages
 
@@ -77,7 +78,7 @@ defmodule AlterneraProxyWeb.UserDocs.Generated.Plugins do
       stored with a `type` instead of a `plugin`, and the steps it holds are
       the plugins below.
 
-      """ <> Enum.map_join(AlterneraProxy.Plugins.shipped(), "\n", &section/1)
+      """ <> Enum.map_join(PluginRegistry.shipped(), "\n", &section/1)
   end
 
   @doc "The phases `plugin` implements, in the order they run (`Pipelines.Catalogue.phases/1`)."

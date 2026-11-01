@@ -497,7 +497,7 @@ no inbound traffic is recorded.
   turning `reverse_proxy_enabled` on (turning off stays allowed)
 - `lib/alternera_proxy/reverse_proxy/supervisor.ex` —
   `feature_enabled_at_boot?`; supervisor + both listeners not started when unlicensed
-- `lib/alternera_proxy/reverse_proxy/site_cache.ex` — loader skips the DB
+- `lib/alternera_proxy/proxy/site_cache.ex` — loader skips the DB
   and `effective?/1` ANDs the license into every materialized vhost row
 - MCP: `lib/alternera_proxy/mcp/reverse_proxy_tools.ex`
   (`require_reverse_proxy_license/0` for cert writes; site writes gated via the
@@ -665,7 +665,7 @@ idempotent | all_methods), `timeout_ms` (1000–600000) and
 requests the pipeline matches. Pipelines themselves (matching and the
 Rewrite and Transform plugins) stay free.
 
-**Free tier:** `Plugins.available/0` leaves Configuration out, so the editor's
+**Free tier:** `PluginRegistry.available/0` leaves Configuration out, so the editor's
 Add step picker does not offer it. A stored Configuration step is shown
 read-only with a note and can be removed but not edited. On the request path
 `Pipelines.Runner` skips it as `:unlicensed`, so the forwarders get no
@@ -683,7 +683,7 @@ across the matched pipelines, and the forwarders apply the result per request.
   remove one but not add or change one.
 - Import: `lib/alternera_proxy/export_import/importer.ex` drops unlicensed
   steps and the preview warns about each (`unlicensed_step_warnings/1`).
-- Runtime: `lib/alternera_proxy/pipelines/runner.ex` — `Plugins.licensed?/1`
+- Runtime: `lib/alternera_proxy/pipelines/runner.ex` — `PluginRegistry.licensed?/1`
   is checked per step in every phase; an unlicensed step is recorded as
   `:unlicensed` in the execution's `summary.steps`. The forwarders
   (`H1PoolForwarder`, `H2HolderCodec`) read only the merged directives.

@@ -1,7 +1,8 @@
-defmodule AlterneraProxy.SSL.NotifierEffects do
+defmodule AlterneraProxy.Application.SSLNotifierEffects do
   @moduledoc """
   The implementation of `AlterneraProxy.SSL.Notifiers.Effects`: each call goes
-  to the module that does the work.
+  to the module that does the work. It sits in the composition root because
+  retiring pools is `Proxy`'s, which `SSL` may not name.
   """
 
   @behaviour AlterneraProxy.SSL.Notifiers.Effects

@@ -404,7 +404,7 @@ defmodule AlterneraProxy.Proxy.ConnectionTracker do
   HTTP/2, Close(1001) for a WebSocket, the socket shut down at once for
   HTTP/1.1, and a kill for whatever is still alive after `grace_ms`.
 
-  `ReverseProxy.SiteCache` calls it with the sites of the vhost table each
+  `Proxy.SiteCache` calls it with the sites of the vhost table each
   time it has reloaded that table, on the node where a site was written and,
   through the periodic reload, on every other. A site leaves the table when
   it is disabled or deleted, when its tenant's reverse switch or the tenant

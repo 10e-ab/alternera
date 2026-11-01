@@ -50,8 +50,8 @@ defmodule AlterneraProxy.ReverseProxy.Listener do
   alias AlterneraProxy.Proxy.ConnectionAdmission
   alias AlterneraProxy.Proxy.ConnectionTracker
   alias AlterneraProxy.Proxy.ProxyHelpers
+  alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.ReverseProxy.Ingress
-  alias AlterneraProxy.ReverseProxy.SiteCache
   alias AlterneraProxy.SSL.TLSConfig
 
   @handshake_timeout_ms 10_000

@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Proxy.Streaming.SelfLoopGuard do
+defmodule AlterneraProxy.SelfLoopGuard do
   @moduledoc """
   Detects an upstream target that points back at one of THIS proxy's own
   listeners — a misconfigured/hostile `fixed_upstream` (reverse) or client

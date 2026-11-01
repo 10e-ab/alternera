@@ -20,13 +20,13 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxy.Pipelines.FlowCheck
   alias AlterneraProxy.Pipelines.Matcher
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepVars
   alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugins
   alias AlterneraProxy.Settings.Defaults
 
   @side_labels %{
@@ -911,7 +911,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     end)
   end
 
-  defp plugins, do: Enum.map_join(Plugins.shipped(), "\n", &plugin/1)
+  defp plugins, do: Enum.map_join(PluginRegistry.shipped(), "\n", &plugin/1)
 
   defp plugin(plugin) do
     meta = plugin.__plugin__()

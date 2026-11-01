@@ -11,7 +11,7 @@ defmodule AlterneraProxy.SSL.Notifiers.Effects do
   reach most of the proxy, back to the SSL resources themselves. This
   module references none of them: each call goes to the implementation
   `config/config.exs` names under `:ssl_notifier_effects`
-  (`AlterneraProxy.SSL.NotifierEffects`), looked up when the notifier runs.
+  (`AlterneraProxy.Application.SSLNotifierEffects`), looked up when the notifier runs.
   """
 
   @doc "`CertificateManager.deactivate_tenant_certificate/1`."

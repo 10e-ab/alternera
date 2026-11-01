@@ -18,7 +18,9 @@ defmodule AlterneraProxy.Search.Fields.WebSocketMessage do
   import Ash.Query
   import Ash.Expr
 
-  alias AlterneraProxy.Search.{FieldOps, MaskedSearch, QueryBuilder}
+  alias AlterneraProxy.Search.{FieldOps, QueryBuilder}
+
+  alias AlterneraProxy.MaskedSearch
 
   @supported_fields %{
     "id" => %{

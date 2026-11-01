@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Search.MaskedSearchWebSocketTest do
+defmodule AlterneraProxy.MaskedSearchWebSocketTest do
   @moduledoc """
   The WebSocket search conditions cannot confirm a value the screen masks.
 

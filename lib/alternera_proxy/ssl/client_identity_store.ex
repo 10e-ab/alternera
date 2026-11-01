@@ -11,7 +11,7 @@ defmodule AlterneraProxy.SSL.ClientIdentityStore do
       entry directly. The resource write-hook
       (`Changes.RefreshClientIdentityStore`) calls it after commit, which
       makes cache coherence synchronous on the writing node (FR-009) and
-      — deliberately unlike `ReverseProxy.SiteCache.refresh/0`, which
+      — deliberately unlike `Proxy.SiteCache.refresh/0`, which
       reads from its GenServer — visible under the test sandbox, because
       the DB read happens on the test's own connection.
     * The GenServer only OWNS the table and runs the periodic reload

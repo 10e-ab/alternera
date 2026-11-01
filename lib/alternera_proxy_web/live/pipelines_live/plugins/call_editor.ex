@@ -595,7 +595,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
 
     fields =
       for name <- input_names(settings, assigns.pipelines),
-          assigns.plugin != "for_each" or name not in ForEach.reserved_inputs() do
+          assigns.plugin != "for_each" or name not in CallInputs.reserved_for_each() do
         input_field(name, Map.get(stored, name), Map.get(declared, name), name in reads)
       end
 
@@ -620,7 +620,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
         source_kinds: [
           {"value", "Text or a template"} | LocationPicker.kinds("source", side(settings))
         ],
-        reserved: ForEach.reserved_inputs(),
+        reserved: CallInputs.reserved_for_each(),
         picker_settings: %{"source" => each(settings)},
         on_item_error: Map.get(settings, "on_item_error", "stop"),
         max_items: Map.get(settings, "max_items"),

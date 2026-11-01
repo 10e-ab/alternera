@@ -45,6 +45,8 @@ defmodule AlterneraProxy.Plugins.Script.Reads do
   compiler embeds it, and no request parses anything.
   """
 
+  use Boundary, top_level?: true, deps: [], exports: :all
+
   @typedoc """
   The fields of `req` and `res` the script names (`"req.body"`,
   `"res.headers"`), `"vars"` when it uses the variables and the step
@@ -71,6 +73,31 @@ defmodule AlterneraProxy.Plugins.Script.Reads do
   a caller that asks several questions parses it once.
   """
   @type source :: String.t() | {:parsed, {:ok, term()} | :error}
+
+  @tenant_call ~r/tenant\s*\.\s*(var|secret)\s*\(?\s*(?:"([A-Z0-9_]+)"|'([A-Z0-9_]+)')?/
+
+  @doc """
+  The tenant variables `source` reads, by kind: the names its
+  `tenant.var(...)` and `tenant.secret(...)` calls pass as a string
+  literal, and `dynamic: true` when a call passes anything else (a name
+  built while the script runs).
+  """
+  @spec literal_names(String.t()) :: %{
+          plain: [String.t()],
+          secret: [String.t()],
+          dynamic: boolean()
+        }
+  def literal_names(source) when is_binary(source) do
+    Regex.scan(@tenant_call, source)
+    |> Enum.reduce(%{plain: [], secret: [], dynamic: false}, fn match, acc ->
+      kind = if Enum.at(match, 1) == "secret", do: :secret, else: :plain
+
+      case Enum.find(Enum.drop(match, 2), &(&1 not in [nil, ""])) do
+        nil -> %{acc | dynamic: true}
+        name -> Map.update!(acc, kind, &Enum.uniq(&1 ++ [name]))
+      end
+    end)
+  end
 
   @doc "The script parsed once, for the other functions here."
   @spec parsed(String.t()) :: {:parsed, {:ok, term()} | :error}

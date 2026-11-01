@@ -39,6 +39,7 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Testing.Errors.Settled
   alias AlterneraProxy.Testing.Errors.StaleTest
+  alias AlterneraProxy.Testing.Hooks
   alias AlterneraProxy.Testing.PipelineTest
   alias AlterneraProxy.Testing.PipelineTestFromExchange
   alias AlterneraProxy.Testing.PipelineTestResult
@@ -47,7 +48,6 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
   alias AlterneraProxy.Testing.PipelineTestSchedule
   alias AlterneraProxy.Testing.Review
   alias AlterneraProxy.Testing.TestUpdateCandidate
-  alias AlterneraProxy.Workers.TestStalenessChecker
   alias Ash.Error.Changes.InvalidArgument
   alias Ash.Error.Forbidden
   alias Ash.Error.Query.NotFound
@@ -621,7 +621,7 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
          :ok <- writer(context, tenant_id, "check a pipeline test for staleness"),
          :ok <- licensed(:test_staleness, "Staleness checks need the test_staleness licence"),
          {:ok, test} <- fetch(id, context, tenant_id) do
-      result = TestStalenessChecker.check_pipeline_test(test.id, tenant_id)
+      result = Hooks.check_pipeline_test(test.id, tenant_id)
       updates = PipelineTests.update_counts([test.id], tenant_id)
 
       {:ok,

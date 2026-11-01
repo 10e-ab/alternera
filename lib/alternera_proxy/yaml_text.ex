@@ -1,6 +1,6 @@
 defmodule AlterneraProxy.YamlText do
   @moduledoc """
-  What the Text layouts share (a pipeline's, `Pipelines.PipelineText`, and a
+  What the Text layouts share (a pipeline's, `ExportImport.PipelineText`, and a
   test's, `Testing.TestText`): reading a YAML text that someone is typing,
   with each reason it cannot be read on its line, and finding the lines a
   later check's errors are about.

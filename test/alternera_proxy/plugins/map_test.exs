@@ -8,7 +8,7 @@ defmodule AlterneraProxy.Plugins.MapTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Plugins
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Plugins.Map, as: MapPlugin
 
   @context %{
@@ -38,7 +38,7 @@ defmodule AlterneraProxy.Plugins.MapTest do
 
   describe "init/1" do
     test "is registered under the id map, free" do
-      assert {:ok, MapPlugin} = Plugins.fetch("map")
+      assert {:ok, MapPlugin} = PluginRegistry.fetch("map")
       assert %{id: "map", name: "Map", feature: nil} = MapPlugin.__plugin__()
     end
 

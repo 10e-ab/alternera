@@ -41,10 +41,10 @@ defmodule AlterneraProxy.Accounts.Hooks do
   @doc "Drops what is cached about a user whose membership changed."
   @callback membership_changed(user_id :: String.t()) :: term()
 
-  @doc "`Search.MaskedSearch.check_mask_pattern/1`."
+  @doc "`MaskedSearch.check_mask_pattern/1`."
   @callback check_mask_pattern(pattern :: String.t()) :: :ok | {:error, String.t()}
 
-  @doc "`Search.MaskedSearch.pattern_notification_reference/1`."
+  @doc "`MaskedSearch.pattern_notification_reference/1`."
   @callback mask_pattern_notification_reference(tenant_id :: String.t()) :: String.t()
 
   @doc "See `c:tenant_deleted_steps/2`."

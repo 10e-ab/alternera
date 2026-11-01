@@ -276,7 +276,7 @@ defmodule AlterneraProxy.Mcp.ObservatoryTools do
                "Unknown download protocol #{inspect(protocol)}; " <>
                  "expected one of #{Enum.join(AlterneraProxy.Download.protocols(), ", ")} or both"}
 
-            refusal = AlterneraProxy.Download.start_refusal() ->
+            refusal = AlterneraProxy.Observatory.download_refusal() ->
               {:error, refusal}
 
             true ->

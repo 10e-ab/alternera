@@ -100,7 +100,7 @@ app-link test below refuses a link to it.
 `reference-licensing` and `reference-plugins` have no file:
 `lib/alternera_proxy_web/user_docs/generated/` emits their Markdown from the
 tenant resource, the MCP domain, the JSON:API routes, the licensing feature
-list and the plugin registry (`AlterneraProxy.Plugins`). To change what they
+list and the plugin registry (`Pipelines.PluginRegistry`). To change what they
 say, change the attribute, tool, feature or plugin description, or a
 plugin's `settings_schema/0`, at the source. An MCP tool, a
 JSON:API resource or a licensing feature the guide must not mention is

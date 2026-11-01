@@ -48,10 +48,10 @@ config :alternera_proxy, :plugin_deps, [
 
 It has to be a Config file. `config.exs` brings it in with `import_config` when it
 exists, and that is what makes Mix notice an edit: a file read with
-`Code.eval_file` is not tracked, so `@configured` in `AlterneraProxy.Plugins`
+`Code.eval_file` is not tracked, so `@configured` in `AlterneraProxy.Pipelines.PluginRegistry`
 would go stale and the compile_env check would refuse the boot. `mix.exs` reads
 the same file with `Config.Reader.read!/1` for its dependencies. From there
-`Plugins.check_build!/0`, `check_configured!` and `package_apps/0` already work.
+`PluginRegistry.check_build!/0`, `check_configured!` and `package_apps/0` already work.
 
 Building without changing a tracked file takes three more changes:
 
@@ -120,10 +120,9 @@ reconciled by hand against its source.
 
 | Script uses | Proposal | Promise |
 |---|---|---|
-| `JsonPathSeek`, `XmlRecordStream` | Move into Script: only Script and their tests use them | None |
 | `HttpUtils.request_fact(s)` | Already delegates to `Plugin.Variables`: call that | None |
 | `MediaType.base_type/kind` | Pure: copy into `Plugin` | Provisional at most |
-| `Reductions.own/add_elsewhere` | Pure: move into the SDK | Provisional |
+| `Reductions.own/add_elsewhere`, `StepHeap.max_words/floor_words` | Pure: move into the SDK | Provisional |
 | `Runner.Error.to_map/1` | Hand the step a map, or move `to_map` and the struct | Check |
 | `Pipelines.Targets` (3 calls) | Move onto `Plugin.Targets` | Stable once named |
 | `Settings.get_pool_setting`, `Defaults.pool_defaults` | Through `Plugin.Host` | Provisional |
@@ -160,7 +159,6 @@ is no cycle detection, input check, secret-part tracking or store reference.
 |---|---|
 | `callers`, `flow`, `context_refs`, `store_refs`, `var_refs`, `call_inputs`, `flow_check` | Analysis of a script's source, 10 sites plus `Script.Reads` aliased in 5 modules |
 | `runner.ex` 598, 1119, 5759, 7671 | Body retention, heap exemption, the pipeline call |
-| `runner.ex:5768` | Calls `Sandbox.max_heap_words/1` for every plugin's body step: the sizing belongs to the runner, not to Script |
 | `secret_parts` (2), `export_import/format` (1) | What a step's settings refer to |
 
 **One analysis callback** over stored settings replaces all of these and the
@@ -231,7 +229,7 @@ logic was a few lines of Gleam, so this proves the route, not a scripting plugin
 4. A `Plugin.Host` stand-in in `Plugin.Test`, since `Host.impl/0` raises in a
    plugin's own project the moment a capability is called. Then the provisional
    capabilities, one PR each, smallest first, the pipeline call last.
-5. The analysis callback, and the runner's heap sizing out of Script.
+5. The analysis callback.
 6. The web side, starting with moving the pickers into the editor package.
 7. The plugins file, the required `sdk:`, and the SDK reachable from outside.
 8. My Script 2.0: a real plugin in a project of its own, built through the plugins
