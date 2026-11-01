@@ -311,9 +311,9 @@ The editor opens pre-filled:
   path and its query string under **Equals without query params** (pick
   **Equals with query params** to match the query string too), a
   `ALTERNERA-PROXY-TEST-ID` header and every other
-  `alternera-proxy-*` header the request carried, except the creation
-  instructions listed under [Creating tests with
-  headers](#creating-tests-with-headers). If the recorded request
+  `alternera-proxy-*` header the request carried, except
+  `alternera-proxy-depth` and the creation instructions listed under
+  [Creating tests with headers](#creating-tests-with-headers). If the recorded request
   already had a test-id header its value is adopted, so the test
   matches the traffic it came from; otherwise a UUID is generated.
 - **Name** and **Description** — `METHOD url-without-query` and
@@ -414,7 +414,7 @@ These narrow what a session records:
 | `ALTERNERA-PROXY-TEST-MOCK-URL` / `-SPY-URL` | Regexes deciding, per URL, which of the two a `mock,spy` request creates. A mock match wins; a spy needs every spy filter present to hold |
 | `ALTERNERA-PROXY-TEST-SPY-SEQ` | Comma-separated `ALTERNERA-PROXY-TEST-SEQ` values whose calls become spies, compared exactly; `null` or an empty entry matches the entry request |
 | `ALTERNERA-PROXY-TEST-DELAY` | `real` (or `auto`) to mirror the upstream's response time, or milliseconds with no upper bound. Absent on an UPDATE it resets the delay to 0 |
-| `ALTERNERA-PROXY-TEST-LABELS` | Comma-separated `key:value` labels (a bare word is `word:true`; keys are lowercased). Any other `ALTERNERA-PROXY-*` header becomes a label too, its prefix stripped; at most twenty labels are kept |
+| `ALTERNERA-PROXY-TEST-LABELS` | Comma-separated `key:value` labels (a bare word is `word:true`; keys are lowercased). Any other `ALTERNERA-PROXY-*` header becomes a label too, its prefix stripped, except `ALTERNERA-PROXY-DEPTH`, the proxy's own; at most twenty labels are kept |
 | `ALTERNERA-PROXY-TEST-ASSERT-REQUEST-BODY` | `off`, `presence` or `auto` (alias `equals`), the default: how much of the request body the generated assertion pins — nothing, presence only, or the exact bytes with JSON normalization when the body is JSON |
 | `ALTERNERA-PROXY-TEST-ASSERT-REQUEST-BODY-SKIP` | `mock`, `spy` or `mock,spy`: leave the request-body assertion off for those types |
 

@@ -217,6 +217,18 @@ defmodule AlterneraProxy.Testing.TestMatcherDelayHeaderTest do
       refute Map.has_key?(labels, "delay")
       refute Map.has_key?(labels, "test-delay")
     end
+
+    test "the call depth header is the proxy's own, never a label" do
+      headers = %{
+        "ALTERNERA-PROXY-TEST-ID" => "test-1",
+        "ALTERNERA-PROXY-TEST-CREATE" => "mock",
+        "alternera-proxy-depth" => "3",
+        "ALTERNERA-PROXY-ENV" => "staging"
+      }
+
+      assert {:auto_create, "test-1", opts} = TestMatcher.check_test_header(headers)
+      assert opts[:labels] == %{"env" => "staging"}
+    end
   end
 
   describe "control_headers/1" do
@@ -226,7 +238,8 @@ defmodule AlterneraProxy.Testing.TestMatcherDelayHeaderTest do
         {"referer", "https://example.com/"},
         {"Alternera-Proxy-Test-Id", "t-1"},
         {"alternera-proxy-env", "staging"},
-        {"x-alternera-proxy-test-id", "not-a-control"},
+        {"my-alternera-proxy-test-id", "not-a-control"},
+        {"Alternera-Proxy-Depth", "3"},
         {"r", "short"}
       ]
 

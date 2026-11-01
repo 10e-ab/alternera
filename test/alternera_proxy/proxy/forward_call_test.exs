@@ -1369,7 +1369,7 @@ defmodule AlterneraProxy.Proxy.ForwardCallTest do
   end
 
   test "a line break in a resolved header or path is refused, never sent", ctx do
-    injected = [{"X-Lang", "sv\r\nx-alternera-proxy-depth: 0"}]
+    injected = [{"X-Lang", "sv\r\nalternera-proxy-depth: 0"}]
 
     assert {{:error, "invalid_request", _}, _} =
              via_call(ctx, "/inject", %{headers: injected, depth: 7})

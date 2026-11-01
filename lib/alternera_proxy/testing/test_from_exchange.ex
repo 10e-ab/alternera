@@ -58,6 +58,7 @@ defmodule AlterneraProxy.Testing.TestFromExchange do
   alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.HostPattern
   alias AlterneraProxy.HostPattern.Upgrade
+  alias AlterneraProxy.Proxy.ForwardCall
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Proxy.OriginalResponse
   alias AlterneraProxy.Proxy.RewrittenBodies
@@ -111,10 +112,18 @@ defmodule AlterneraProxy.Testing.TestFromExchange do
   @doc """
   Whether `name` is one of the headers that instruct the proxy to create,
   update or delete a test (any case): what a test's own request leaves out.
+
+  The call depth header counts too: the door reads it and hides it from
+  matching, so a condition on it could never hold, and a recorded H2 request
+  still shows it.
   """
   @spec creation_instruction_header?(String.t() | atom()) :: boolean()
-  def creation_instruction_header?(name),
-    do: MapSet.member?(@creation_instruction_headers, String.downcase(to_string(name)))
+  def creation_instruction_header?(name) do
+    downcased = String.downcase(to_string(name))
+
+    MapSet.member?(@creation_instruction_headers, downcased) or
+      downcased == ForwardCall.depth_header()
+  end
 
   @default_priority 100
 
@@ -547,7 +556,7 @@ defmodule AlterneraProxy.Testing.TestFromExchange do
 
     String.starts_with?(downcased, "alternera-proxy-") and
       not TestIdHeader.test_id_header?(key) and
-      not MapSet.member?(@creation_instruction_headers, downcased)
+      not creation_instruction_header?(downcased)
   end
 
   # Rebuilt through URI rather than deleting the "?<query>" substring: that

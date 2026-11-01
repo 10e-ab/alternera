@@ -9,6 +9,7 @@ defmodule AlterneraProxy.Proxy.Interceptors.TestHook do
   `control_header_key?/1`.
   """
 
+  alias AlterneraProxy.Proxy.ForwardCall
   alias AlterneraProxy.Settings
 
   @control_prefix "alternera-proxy-"
@@ -86,11 +87,15 @@ defmodule AlterneraProxy.Proxy.Interceptors.TestHook do
   def cap_bytes(tenant_id), do: Settings.get_body_match_max_bytes(tenant_id)
 
   @doc false
-  # `key` starts with `alternera-proxy-`, in any case.
+  # `key` starts with `alternera-proxy-`, in any case, and is not the depth
+  # header: that one shares the prefix but is the proxy's own
+  # (`ForwardCall.depth_header/0`), and the H2 door's recorded list still
+  # holds it, where it would otherwise turn into a label.
   @spec control_header_key?(term()) :: boolean()
   def control_header_key?(<<first, _::binary>> = key)
       when first in @control_first_bytes and byte_size(key) >= @control_prefix_size do
-    String.downcase(binary_part(key, 0, @control_prefix_size), :ascii) == @control_prefix
+    String.downcase(binary_part(key, 0, @control_prefix_size), :ascii) == @control_prefix and
+      String.downcase(key, :ascii) != ForwardCall.depth_header()
   end
 
   def control_header_key?(_key), do: false
