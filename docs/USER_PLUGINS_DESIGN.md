@@ -191,11 +191,10 @@ or `mcp/`. Both have to widen.
 
 **Gleam goes through a thin Elixir module.** The contract's required names include
 `__plugin__/0`, `exchange?/1` and `side_effect?/0`, and a Gleam identifier can have
-neither a `?` nor a leading underscore. Gleam also has no behaviour declaration. So
-a Gleam plugin is an Elixir module with `use AlterneraProxy.Plugin` that calls
-Gleam, beside the thin LiveComponent. The proof's bar is that the logic is in
-Gleam, which meets the goal. These rules come from two third-party validators, not
-from a compiler: the early Gleam step below settles them.
+neither a `?` nor a leading underscore: Gleam 1.19 refuses both. Gleam also has no
+behaviour declaration. So a Gleam plugin is an Elixir module with
+`use AlterneraProxy.Plugin` that calls Gleam, beside the thin LiveComponent. The
+proof's bar is that the logic is in Gleam, which meets the goal.
 
 **Erlang and LFE can go without the macro**, with work. `__before_compile__`
 supplies eight required callbacks: `user_doc`, `requirements`, `exchange?`,
@@ -205,20 +204,29 @@ first use. A module with all twelve required functions and one phase passes
 `Plugin.Test.Contract`, tried against the SDK source. So the twelve get documented
 and `check_plugin!` refuses a module missing any.
 
-**The Gleam build.** `mix_gleam` needs the Gleam compiler on every build host,
-Docker included. A published package carrying compiled Erlang (`gleam export
-erlang-shipment`) needs no toolchain at the proxy's build, so that is the
-preference, unproven.
+**The Gleam build.** `gleam export hex-tarball` holds the compiled `.erl` files, so
+a plugin's Gleam package builds with `manager: :rebar3` and the proxy's build needs
+no Gleam compiler. `gleam_stdlib` comes from Hex the same way. `mix_gleam` is not
+needed.
+
+**Tried on 2026-11-01**, on an unmerged branch, with a separate project built
+through `config/plugins.exs` and no `gleam` on the path. It passed
+`Plugin.Test.Contract`, `Plugins.check_build!/0` held, a real response through
+`H1PoolForwarder` came back rewritten by Gleam, and the step was recorded with its
+summary. Its LiveComponent mounted in the pipeline editor and took input.
+`plugins.lock` left `mix.lock` untouched, and `mix alternera.plugin_assets`
+rewrote both tracked asset files, as "The plugins file" expects. The plugin's
+logic was a few lines of Gleam, so this proves the route, not a scripting plugin.
 
 ## Order of work
 
-1. The guards. Two allow-lists that may only shrink: Script's calls past the SDK,
+1. The guards (#561). Two allow-lists that may only shrink: Script's calls past the SDK,
    built on `forbidden_calls/2`, and the proxy's references into Script, by module.
    Plus the widened dispatch-sites test. Nothing else changes. The first list has
    to run against a fresh build, and neither sees a compile-time call, so
    `cache.ex:49` is listed by hand.
 2. A trivial Gleam plugin through a hand-written plugins file, on a branch, not to
-   merge. It tests the riskiest assumption before anything is shaped by it.
+   merge. Done: see "Other BEAM languages".
 3. Move what is Script's own into Script, and the one-line fixes.
 4. A `Plugin.Host` stand-in in `Plugin.Test`, since `Host.impl/0` raises in a
    plugin's own project the moment a capability is called. Then the provisional
@@ -235,10 +243,9 @@ is the measure of how far it got.
 
 ## Not checked
 
-- Gleam's identifier rules and either Gleam build route, by running them: no
-  compiler was available.
-- A build with a plugins file. The lock, recompile and Docker behaviour above come
-  from Mix's source and rules.
+- A release or Docker build with a plugins file, and that editing the file
+  recompiles. Those claims above come from Mix's source and rules.
+- A Gleam package published to Hex: the trial used an unpacked tarball by path.
 - The pipeline call paths were read, not run.
 - That `Runner.call/5` has no caller outside what was searched.
 
