@@ -22,8 +22,8 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
   """
 
   alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.ExportImport.Exporter
   alias AlterneraProxy.MaskingAccess
+  alias AlterneraProxy.Pipelines.Hooks
   alias AlterneraProxy.Pipelines.Releases
   alias Ash.Error.Changes.InvalidArgument
 
@@ -87,8 +87,8 @@ defmodule AlterneraProxy.Pipelines.ReleaseApi do
     scope = MaskingAccess.scope(context.actor, context.tenant)
 
     with {:ok, release} <- Releases.get(context.tenant, id, context.actor),
-         {:ok, exported} <- Exporter.export_release(release, scope) do
-      {:ok, %{id: id, masked: scope != :unmasked, yaml: Exporter.to_yaml(exported)}}
+         {:ok, yaml} <- Hooks.export_release_yaml(release, scope) do
+      {:ok, %{id: id, masked: scope != :unmasked, yaml: yaml}}
     end
   end
 

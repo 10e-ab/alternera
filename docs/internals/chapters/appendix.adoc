@@ -160,8 +160,8 @@ the same through `SSL.Notifiers.Effects` (`:ssl_notifier_effects`), and
 (`:accounts_hooks`, implemented by `Application.AccountsHooks`), and
 `SettingsCache` through `SettingsCache.Hooks` (`:settings_cache_hooks`,
 implemented by `Application.SettingsCacheHooks`). `Pipelines` reaches
-`Testing` the same way, through `Pipelines.Hooks` (`:pipelines_hooks`,
-implemented by `Application.PipelinesHooks`). The
+`Testing` and `ExportImport` the same way, through `Pipelines.Hooks`
+(`:pipelines_hooks`, implemented by `Application.PipelinesHooks`). The
 router names `LiveUserAuth` in `sign_in_route`'s `on_mount` through
 `AlterneraProxyWeb.runtime_aliases/1`, so it is a runtime dependency there
 as it is in Phoenix's own `live_session`. The Pipelines domain's code
