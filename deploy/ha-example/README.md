@@ -139,7 +139,7 @@ Two things to know about that check:
 
 | Limitation | Production answer (plan doc) |
 |---|---|
-| Nodes are NOT clustered | Monitor live-tail only shows traffic proxied by the node your UI session landed on; production sets `DNS_CLUSTER_QUERY` + `RELEASE_DISTRIBUTION=name` |
+| Nodes are NOT clustered | Monitor live-tail only shows traffic proxied by the node your UI session landed on; production sets `DNS_CLUSTER_QUERY` + `RELEASE_DISTRIBUTION=name`, and `StreamBuffer.ClusterRelay` then carries row-event streams to nodes with a watcher. Between hosts, firewall the distribution ports and use `-proto_dist inet_tls`: these batches hold redacted customer traffic |
 | Dev-only public secrets, shared dev DB | Real secrets per environment; managed/dedicated Postgres |
 | Single machine, single HAProxy | 2–3 VMs, keepalived/VRRP HAProxy pair |
 | `X-Forwarded-Proto: https` is a lie | HAProxy terminates real TLS for the UI |

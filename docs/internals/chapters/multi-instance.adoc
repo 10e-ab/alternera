@@ -121,13 +121,14 @@ established connections, but `ConnectionTracker` is node-local, so the
 write's hook reaches only its own node's connections. Every other node
 closes its own from the forward listener's 30-second sweep once its settings
 refresh brings in the `disabled` flag: up to five and a half minutes
-(<<tenancy-and-auth>>). `StreamBuffer` is node-local end to
-end: producers cast to the locally registered process and it sends
-batches straight to the subscriber pids it holds in its own state, with no
-PubSub and no cross-node forwarding. A monitor open on one node therefore
-shows only that node's live tail, clustered or not; the database-backed
-history and the node-stamped metric snapshots are what make the other
-nodes visible (<<observability>>). Two editors of one pipeline on two
+(<<tenancy-and-auth>>). `StreamBuffer` itself is node-local: producers cast
+to the locally registered process and it sends batches straight to the
+subscriber pids it holds in its own state. On a clustered installation
+`StreamBuffer.ClusterRelay` carries row-event streams to nodes with a
+watcher, so a monitor shows the whole cluster's traffic for those streams
+(<<observability>>). Unclustered, a monitor shows only its own node's live
+tail, and the database-backed history and the node-stamped metric snapshots
+are what make the other nodes visible. Two editors of one pipeline on two
 nodes have a session each; they share the draft row, whose
 compare-and-set on `rev` keeps them from overwriting each other, and each
 reads the row every five seconds while the other node has clients, so an

@@ -222,6 +222,14 @@ defmodule AlterneraProxy.StreamBuffer do
   # only by the server, whenever its subscriber map changes.
   @watch_table :stream_buffer_watched_streams
 
+  # Batches another node's `ClusterRelay` sends this node's singleton.
+  @remote_topic "stream_buffer:remote_batches"
+
+  # Batches the relay may have queued before it is given no more. It is
+  # suspended while the link to a peer is congested, and everything it would
+  # send by then is stale: this bounds its mailbox without bounding this process.
+  @max_relay_queue 200
+
   # Client API
 
   @doc """
@@ -281,8 +289,11 @@ defmodule AlterneraProxy.StreamBuffer do
   Starts the StreamBuffer GenServer.
   """
   def start_link(opts \\ []) do
-    GenServer.start_link(__MODULE__, opts, name: __MODULE__)
+    GenServer.start_link(__MODULE__, Keyword.put(opts, :cluster_inbound, true), name: __MODULE__)
   end
+
+  @doc "The PubSub topic a node's singleton takes other nodes' batches from."
+  def remote_topic, do: @remote_topic
 
   @doc """
   Adds a message to the specified stream buffer.
@@ -395,9 +406,9 @@ defmodule AlterneraProxy.StreamBuffer do
 
   def fresh?(_captured_at, _max_age_seconds), do: true
 
-  defp mailbox_below_limit?(pid) do
+  defp mailbox_below_limit?(pid, limit \\ @max_mailbox_size) do
     case Process.info(pid, :message_queue_len) do
-      {:message_queue_len, len} -> len < @max_mailbox_size
+      {:message_queue_len, len} -> len < limit
       nil -> false
     end
   end
@@ -422,6 +433,9 @@ defmodule AlterneraProxy.StreamBuffer do
   - `opts` - Options:
     - `:active_tab` - String indicating which tab is active (for tab-aware filtering)
     - `:paused` - Boolean, if true subscriber starts in paused state
+    - `:relay` - Boolean, marks the `ClusterRelay`: it does not count as a local
+      watcher, it hears `{:local_watched, streams}` whenever those change, and
+      it gets no remote batches back
 
   ## Examples
 
@@ -588,10 +602,18 @@ defmodule AlterneraProxy.StreamBuffer do
       # pid => %{active_streams: MapSet, paused_streams: MapSet, monitor_ref: ref}
       config: config,
       # What this server has published to @watch_table (see publish_watched/1).
-      watched: MapSet.new()
+      watched: MapSet.new(),
+      # The ClusterRelay, and the local watchers it was last told about.
+      relay_pid: nil,
+      local_watched: nil,
+      relay_skipped: 0
     }
 
     purge_dead_servers_watch_rows()
+
+    if Keyword.get(opts, :cluster_inbound, false) do
+      Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, @remote_topic)
+    end
 
     # Schedule periodic cleanup of idle buffers
     Process.send_after(self(), :cleanup_idle_buffers, @idle_cleanup_interval_ms)
@@ -885,6 +907,14 @@ defmodule AlterneraProxy.StreamBuffer do
 
     new_subscribers = Map.put(state.subscribers, pid, subscriber_config)
 
+    # A new relay knows nothing yet, so forget what the last one was told.
+    state =
+      if Keyword.get(opts, :relay, false) do
+        state |> Map.put(:relay_pid, pid) |> Map.put(:local_watched, nil)
+      else
+        state
+      end
+
     # Published before the reply, so the subscriber's first message after
     # `subscribe/3` returns is never gated out.
     new_state = publish_watched(%{state | subscribers: new_subscribers})
@@ -972,6 +1002,7 @@ defmodule AlterneraProxy.StreamBuffer do
   end
 
   defp process_batch_for_stream(state, stream_type, buffer) do
+    state = count_relay_skip(state, stream_type, buffer)
     active_subscribers = get_active_subscribers_for_stream(state, stream_type)
 
     log_batch_debug_info(buffer, stream_type, active_subscribers, state.subscribers)
@@ -1235,6 +1266,26 @@ defmodule AlterneraProxy.StreamBuffer do
     {:noreply, %{state | buffers: new_buffers}}
   end
 
+  # Never re-enters a buffer and never reaches the relay, so a batch makes one
+  # hop. The check is on the way in because these arrive whether or not this
+  # node keeps up, which `add_message/3` cannot say of them.
+  @impl true
+  def handle_info({:remote_batch, stream_type, batch}, state) do
+    if mailbox_below_limit?(self()) do
+      state
+      |> get_active_subscribers_for_stream(stream_type)
+      |> List.delete(Map.get(state, :relay_pid))
+      |> deliver_batch_to_subscribers(stream_type, batch)
+    else
+      emit_telemetry(:message_dropped, %{count: batch.count}, %{
+        stream_type: stream_type,
+        reason: :mailbox_full
+      })
+    end
+
+    {:noreply, state}
+  end
+
   @impl true
   def handle_info({:DOWN, _ref, :process, pid, reason}, state) do
     # Subscriber process died - clean up automatically
@@ -1264,10 +1315,7 @@ defmodule AlterneraProxy.StreamBuffer do
   # process. The predicate is `has_active_subscribers?/2`'s, so the gate and
   # the server's own no-subscriber drop cannot disagree.
   defp publish_watched(state) do
-    watched =
-      Enum.reduce(state.subscribers, MapSet.new(), fn {_pid, config}, acc ->
-        MapSet.union(acc, MapSet.difference(config.active_streams, config.paused_streams))
-      end)
+    watched = watched_streams(state.subscribers)
 
     # `Map.get/3`, not `state.watched`: a process that was running before this
     # field existed (a hot code load) has no such key yet.
@@ -1279,13 +1327,34 @@ defmodule AlterneraProxy.StreamBuffer do
     for stream_type <- MapSet.difference(watched, published),
         do: :ets.insert(@watch_table, {{self(), stream_type}})
 
-    Map.put(state, :watched, watched)
+    state |> Map.put(:watched, watched) |> tell_relay_local_watched()
   rescue
     # No table (a bare GenServer start outside the application): producers
     # fail open, so there is nothing to publish to and nothing is lost.
     ArgumentError ->
       warn_missing_watch_table("publish_watched/1")
       state
+  end
+
+  defp watched_streams(subscribers) do
+    Enum.reduce(subscribers, MapSet.new(), fn {_pid, config}, acc ->
+      MapSet.union(acc, MapSet.difference(config.active_streams, config.paused_streams))
+    end)
+  end
+
+  # The relay's own subscription is left out: it exists because another node
+  # watches, and counting it as a watcher here would have the two nodes keep
+  # each other subscribed after the last browser left.
+  defp tell_relay_local_watched(state) do
+    relay = Map.get(state, :relay_pid)
+    local_watched = state.subscribers |> Map.delete(relay) |> watched_streams()
+
+    if relay && local_watched != Map.get(state, :local_watched) do
+      send(relay, {:local_watched, local_watched})
+      Map.put(state, :local_watched, local_watched)
+    else
+      state
+    end
   end
 
   # A restarted singleton, or a test instance that is gone, leaves its rows
@@ -1309,12 +1378,56 @@ defmodule AlterneraProxy.StreamBuffer do
   end
 
   defp get_active_subscribers_for_stream(state, stream_type) do
+    state |> active_subscriber_pids(stream_type) |> skip_busy_relay(state)
+  end
+
+  defp active_subscriber_pids(state, stream_type) do
     state.subscribers
     |> Enum.filter(fn {_pid, config} ->
       MapSet.member?(config.active_streams, stream_type) &&
         !MapSet.member?(config.paused_streams, stream_type)
     end)
     |> Enum.map(fn {pid, _config} -> pid end)
+  end
+
+  defp skip_busy_relay(subscribers, state) do
+    if relay_busy?(subscribers, state) do
+      List.delete(subscribers, Map.get(state, :relay_pid))
+    else
+      subscribers
+    end
+  end
+
+  defp relay_busy?(subscribers, state) do
+    relay = Map.get(state, :relay_pid)
+    relay in subscribers and not mailbox_below_limit?(relay, @max_relay_queue)
+  end
+
+  # Counted on the batch tick, the one place a skipped relay costs a batch that
+  # was actually there and the state can be updated. A stalled link skips every
+  # stream on every tick, hence one log line in a hundred.
+  defp count_relay_skip(state, _stream_type, %{count: 0}), do: state
+
+  defp count_relay_skip(state, stream_type, %{count: count}) do
+    if state |> active_subscriber_pids(stream_type) |> relay_busy?(state) do
+      skipped = Map.get(state, :relay_skipped, 0) + 1
+
+      emit_telemetry(:message_dropped, %{count: count}, %{
+        stream_type: stream_type,
+        reason: :relay_busy
+      })
+
+      if rem(skipped, 100) == 1 do
+        Logger.warning(
+          "[StreamBuffer] ClusterRelay is behind, other nodes are missing batches " <>
+            "(latest #{stream_type}, #{skipped} skipped so far)"
+        )
+      end
+
+      Map.put(state, :relay_skipped, skipped)
+    else
+      state
+    end
   end
 
   defp calculate_stream_stats(state, stream_type) do

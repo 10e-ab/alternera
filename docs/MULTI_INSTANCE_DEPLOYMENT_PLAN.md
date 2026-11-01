@@ -295,8 +295,8 @@ LiveView-at-scale research:
   longpoll, and **solves H8 for free** (node-local MCP sessions keep
   hitting the node that created them).
 - **Clustering is effectively REQUIRED once the UI is balanced across
-  nodes** (upgraded from "optional"): the monitor's live tail fans out via
-  node-local StreamBuffer→PubSub (D5), so a monitor session on node B is
+  nodes** (upgraded from "optional"): the monitor's live tail reaches other
+  nodes only through `StreamBuffer.ClusterRelay` over distribution (D5), so a monitor session on node B is
   blind to traffic proxied through node A until nodes are clustered
   (`DNS_CLUSTER_QUERY` + `RELEASE_DISTRIBUTION=name`). Interim alternative
   if clustering is deferred: run the UI backend active/backup in HAProxy
@@ -461,7 +461,7 @@ rows" from "your live rows".
 | D3 | Pipelines eval-mode ETS TTL | Other nodes pick up pipeline changes after ≤5min TTL (bytecode + active_version are DB-backed, so they do converge). PubSub invalidation already exists but is local-only until clustered. |
 | D4 | `CachedApiKeyAuth`, `Authenticator` caches | Revocations stale up to TTL per node. Same as today, just per-node. |
 | D6 | Test matcher caches (`:test_list_cache`, `:test_no_match_cache`, `:tests_enabled_state`) | Per-node ETS with **no TTL, no periodic reload and no cluster listener**: a mock enabled/disabled/deleted on node A is served in its OLD state by node B indefinitely — B converges only when a Test write runs on B, a NEW compiled version is activated (≤60s poll), or B restarts. The `"tests:changes"` broadcast in `system_controller.ex` has no subscribers. Surfaced (not introduced) by the 2026-08-26 local-invalidation fix, which added a per-tenant generation fence for the in-node loader race. Owed: broadcast `{:tests_changed, tenant_id}` / `{:test_enabled, tenant_id, test_id, bool}` from `TestMatcher.invalidate_for_tenant/1` and `TestsRuntime.set_test_enabled/3`, applied locally on every node (ignore self), plus a bounded TTL on the list cache as belt-and-braces. |
-| D5 | LiveView monitor live tail / notifications | StreamBuffer fans out via PubSub — local-only until nodes are clustered. With clustering, a monitor session on B sees traffic recorded on A. DB-backed history is unaffected either way. |
+| D5 | LiveView monitor live tail / notifications | StreamBuffer is node-local; once nodes are clustered `StreamBuffer.ClusterRelay` forwards row-event streams to nodes with a watcher, so a monitor session on B sees traffic recorded on A. Per-node aggregates (metrics, pool, passthrough and rate-limit stats) are not relayed. DB-backed history is unaffected either way. |
 | D6 | `Licensing` persistent_term snapshot | License changes need each node restarted/re-snapshotted. |
 
 ### Already safe (verified)

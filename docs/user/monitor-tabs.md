@@ -10,7 +10,11 @@ The [**HTTP**](app:/monitor?monitor_tab=http) tab is covered in
 [recording and the monitor](recording.md). The other tabs of the
 [**Live Monitor**](app:/monitor) page show the rest of what the proxy
 records. They share its mechanics: rows stream in live, 20 to a
-page, and new rows land on page 1 only (a banner on a later page counts
+page (on clustered instances the live rows come from all of them, while
+the Passthrough and Metrics tabs' live updates come from the instance your
+browser is on; instances that are not clustered stream only their own
+rows, and the others' appear on a reload), and new rows land on page 1
+only (a banner on a later page counts
 them and offers **Go to Page 1**); **Pause** stops every tab at once;
 the **Time Range** selector (last 5 minutes to 7 days, default the last
 hour, or a **Custom Range** pre-filled with the last ten hours) bounds

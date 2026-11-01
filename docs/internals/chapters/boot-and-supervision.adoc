@@ -316,6 +316,11 @@ Its children:
 | Batches high-frequency events for LiveView subscribers. UI-only and
   drop-tolerant by design.
 
+| `StreamBuffer.ClusterRelay`
+| Carries those batches to nodes with a watcher (<<observability>>). Stops
+  with `StreamBuffer` or with its `:pg` scope, which the application
+  supervisor starts just before PubSub, and rebuilds its joins on restart.
+
 | `Pipelines.ExecutionBuffer`, `ExchangeBuffer`, `WebSocketSessionBuffer`,
   `WebSocketMessageBuffer`, `Testing.TestExecutionBuffer`
 | The recording buffers (<<recording>>): ETS tables with a flusher each,
