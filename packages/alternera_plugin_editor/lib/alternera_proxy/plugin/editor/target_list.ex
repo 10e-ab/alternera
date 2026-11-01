@@ -3,7 +3,7 @@ defmodule AlterneraProxy.Plugin.Editor.TargetList do
   The **To** of a step whose plugin registers several outputs
   (`AlterneraProxy.Plugin`'s `outputs/0`, read by `Plugin.Targets`): a
   list of rows, each one output written to one place. Mounted by the
-  `RequestEditor`, the `ValidateEditor` and the `ScriptEditor`.
+  `RequestEditor`, the `ValidateEditor` and the `Script.Editor`.
 
   Each row has:
 

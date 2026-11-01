@@ -67,10 +67,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TransformEditor do
 
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
+  alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugins.Rewrite
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
-  alias AlterneraProxy.Plugin.Editor.LocationPicker
 
   # The body actions in the order the action select offers them, with the
   # fields each one reads (`Plugins.Transform.Body`).

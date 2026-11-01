@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
+defmodule AlterneraProxy.Plugins.Script.Editor do
   @moduledoc """
   Editor for a Script step's settings (`AlterneraProxy.Plugins.Script`),
   mounted by the pipeline editor once per step: the language
@@ -27,7 +27,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   the button until the source changes.
 
   The help above the controls (collapsed under a **Help** toggle,
-  `Editor.StepFields.disclosure/1`, its state remembered per browser)
+  `Plugin.Editor.disclosure/1`, its state remembered per browser)
   names what the script reads (`req`, `res`, `vars`), what it must return
   for its target (and the second value that sets the content type), and
   the JSON and XML helpers.
@@ -80,23 +80,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   `tenant_id`, `read_only`, `step_input?`, `json_paths`, `starter` (the
   source last generated for the step, or nil) and `notify` (it ignores the others the
   pipeline editor passes every step editor). The new settings go to the pipeline
-  editor with `PipelinesLive.Editor.notify_step_settings_changed/2` as
+  editor with `Plugin.Editor.notify_step_settings_changed/2` as
   `%{"direction" => …, "language" => "lua", "source" => …}`, with
   `"target"` or `"targets"` as the To list says and `"mode"`. A read-only
   editor refuses every event, Generate included, as the other step editors
   do (the pipeline editor's fieldset disables its buttons).
   """
-  use AlterneraProxyWeb, :live_component
+  use Phoenix.LiveComponent
   require Logger
 
-  alias AlterneraProxy.Plugin.Editor, as: PluginEditor
+  import AlterneraProxy.Plugin.Editor
+
+  alias AlterneraProxy.Plugin.Editor.LocationPicker
+  alias AlterneraProxy.Plugin.Editor.TargetList
   alias AlterneraProxy.Plugins.Script
   alias AlterneraProxy.Plugins.Script.Reads
   alias AlterneraProxy.Plugins.Script.Starter
-  alias AlterneraProxyWeb.PipelinesLive.Editor
-  alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
-  alias AlterneraProxy.Plugin.Editor.LocationPicker
-  alias AlterneraProxy.Plugin.Editor.TargetList
 
   @impl true
   def update(assigns, socket) do
@@ -111,7 +110,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
       |> assign(assigns)
       |> assign_new(:errors, fn -> [] end)
       |> assign_new(:read_only, fn -> false end)
-      |> assign_new(:editing_in, fn -> nil end)
       |> assign_new(:step_input?, fn -> false end)
       |> assign_new(:starter, fn -> nil end)
       |> assign_new(:generate_note, fn -> nil end)
@@ -121,6 +119,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
       |> assign_new(:name_hints, fn -> %{} end)
       |> then(&if(replaced?, do: assign(&1, check: nil, generate_note: nil), else: &1))
       |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])
+      |> assign_new(:editor_src, fn ->
+        Phoenix.VerifiedRoutes.static_path(socket, "/assets/js/lua_editor.js")
+      end)
 
     # The code editor over the textarea takes a replaced source from this
     # event, whatever it holds (see assets/js/hooks/lua_editor.js).
@@ -175,7 +176,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
 
   def handle_event("generate", _params, socket) do
     mode = socket.assigns.settings |> settings() |> mode_of() |> String.to_existing_atom()
-    PluginEditor.request_step_input(socket.assigns, mode, socket.assigns.generate_source)
+    request_step_input(socket.assigns, mode, socket.assigns.generate_source)
     {:noreply, socket}
   end
 
@@ -206,7 +207,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
       # does, the mismatch stays in view.
       socket.assigns.step_input? ->
         {:noreply, socket} = socket |> assign(check: check(settings)) |> put_settings(settings)
-        PluginEditor.request_step_input(socket.assigns, String.to_existing_atom(mode))
+        request_step_input(socket.assigns, String.to_existing_atom(mode))
         {:noreply, socket}
 
       true ->
@@ -414,7 +415,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
     if settings == socket.assigns.settings do
       {:noreply, socket}
     else
-      Editor.notify_step_settings_changed(socket.assigns, settings)
+      notify_step_settings_changed(socket.assigns, settings)
       {:noreply, assign(socket, :settings, settings)}
     end
   end
@@ -561,7 +562,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
 
     ~H"""
     <div id={@id} data-step-editor="script" class="space-y-2">
-      <StepFields.disclosure
+      <.disclosure
         id={"#{@prefix}-help-section"}
         label="Help"
         remember="pipelineEditor.help.script"
@@ -601,12 +602,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
             (for JSON) work on it.
           </p>
         </div>
-      </StepFields.disclosure>
+      </.disclosure>
 
       <div id={"#{@prefix}-code"} class="group/code">
-        <StepFields.section_toggle id={"#{@prefix}-code"} editing={@editing_in}>
-          Configuration
-        </StepFields.section_toggle>
+        <.section_toggle id={"#{@prefix}-code"}>Configuration</.section_toggle>
         <div id={"#{@prefix}-code-content"} class="mt-2 space-y-4 group-data-[collapsed]/code:hidden">
           <div id={"#{@prefix}-mode"} role="radiogroup" aria-label="Mode" class="space-y-1">
             <div class="alternera-segmented">
@@ -750,7 +749,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
               phx-target={@myself}
               phx-hook="LuaEditor"
               data-editor-parent={"#{@prefix}-source-cm"}
-              data-editor-src={~p"/assets/js/lua_editor.js"}
+              data-editor-src={@editor_src}
               data-labelled-by={"#{@prefix}-source-label"}
               data-read-only={to_string(@read_only)}
               data-fields={@fields_json}

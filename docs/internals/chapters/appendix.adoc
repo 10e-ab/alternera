@@ -278,7 +278,8 @@ can depend on it: a mock's script runs in Script's sandbox
 `Plugins` as a whole depends on `Testing`. Script calls no other plugin and
 nothing in `Testing`. `Pipelines` names no plugin to learn what a step's settings hold: it asks
 through `Pipelines.StepAnalysis`, which finds the plugin in `PluginRegistry` and
-calls `Plugin.Provisional.Analysis` on it. `ExportImport.PipelineText` is in `ExportImport`
+calls `Plugin.Provisional.Analysis` on it; the pipeline editor asks the same way
+through `Pipelines.StepEditing` and `Plugin.Provisional.Editing`. `ExportImport.PipelineText` is in `ExportImport`
 because it writes a pipeline through `ExportImport.Exporter` and only the web
 layer calls it.
 

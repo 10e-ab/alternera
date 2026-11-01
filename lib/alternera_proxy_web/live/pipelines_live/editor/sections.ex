@@ -1026,7 +1026,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
   # The steps that see their side's body as the exchange recorded it:
   # no enabled body step comes before them on that side. Only for those
   # do the exchange's JSON paths describe the step's input (a Script
-  # step's check of its `stream` line, `ScriptEditor`).
+  # step's check of its `stream` line, `Script.Editor`).
   defp as_recorded_keys(sections) do
     Enum.reduce(Draft.side_groups(sections), MapSet.new(), fn {section, group}, acc ->
       group

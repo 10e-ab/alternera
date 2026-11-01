@@ -884,7 +884,8 @@ the licence feature that gates the plugin, or `nil`, and defines
   `{:builtin, id}` (`{:builtin, :transform}`; Rewrite and Transform share
   one, as Continue and Upstream do), which the pipeline editor maps to its
   LiveComponent, so no plugin names a web module; a plugin that brings its
-  editor returns the LiveComponent module itself.
+  editor returns the LiveComponent module itself, as `Plugins.Script` does
+  with `Plugins.Script.Editor`.
 * `settings_schema/0` describes the settings `init/1` takes as plain
   data, one map per key: `key`, `type` (`:enum`, `:integer`, `:string`,
   `:map` or `:list`), `required`, `description`, and by type `values` and
@@ -977,7 +978,21 @@ match. The core has no clause for such a plugin's editor, so its
 `Editor.StepBodies.step_editor/1` passes a module straight through; a
 `{:builtin, id}` it has no clause for would fail there, which is why the
 boot check refuses it first. `Plugins.Map` does the
-same, because its editor is in its package. Such an editor builds on
+same, because its editor is in its package, and so does `Plugins.Script`,
+whose editor sits beside it in `lib/alternera_proxy/plugins/script/` and
+names no web module (`assets/css/app.css` has a `@source` line for it, since
+Tailwind scans `lib/alternera_proxy_web` and the packages). What such an
+editor tells the pipeline editor beyond its settings goes through
+`Plugin.Provisional.Editing`, read by `Pipelines.StepEditing` as
+`Pipelines.StepAnalysis` reads `Plugin.Provisional.Analysis`: the settings a new
+step starts with, a starter built from a sample body
+(`Plugin.Editor.request_step_input/3` asks for it, and a step just added gets
+it), whether the editor draws a Configuration toggle for a section's ⋮ menu to
+fold, and whether a step chooses to stream, which earns it a body cue on any
+side. The presence chips on a Configuration line are the proxy's:
+`Plugin.Editor.section_toggle/1` draws none, `Editor.StepFields.section_toggle/1`
+adds them for the proxy's own editors, and for any other editor the step card's
+`EditingPresence.in_field` shows them at the top of the settings. Such an editor builds on
 `AlterneraProxy.Plugin.Editor` in `packages/alternera_plugin_editor`, apart
 from the SDK so that the runtime SDK does not depend on LiveView: its
 `props/0` names the 24 assigns `StepBodies` passes every step editor,

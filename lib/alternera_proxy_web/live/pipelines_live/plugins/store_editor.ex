@@ -48,11 +48,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor do
 
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.StoreConfig
+  alias AlterneraProxy.Plugin.Editor.LocationPicker
+  alias AlterneraProxy.Plugin.Editor.TargetList
   alias AlterneraProxy.Plugins.Store, as: StorePlugin
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
-  alias AlterneraProxy.Plugin.Editor.LocationPicker
-  alias AlterneraProxy.Plugin.Editor.TargetList
 
   @operations [
     {"Get", "get"},

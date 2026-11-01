@@ -8,8 +8,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugin.LocationPickerStepsTest do
   use ExUnit.Case, async: true
   import Phoenix.LiveViewTest
 
-  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Editor.LocationPicker
+  alias AlterneraProxy.Plugin.Location
 
   @steps [
     %{

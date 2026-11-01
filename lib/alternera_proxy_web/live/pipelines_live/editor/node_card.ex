@@ -85,6 +85,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
   alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.PreviewUpstream
+  alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
@@ -92,7 +93,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepBodies
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
-  alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxyWeb.PipelinesLive.PreviewPanel
 
   # Whether a node is the pivot or the Try or cache around it.

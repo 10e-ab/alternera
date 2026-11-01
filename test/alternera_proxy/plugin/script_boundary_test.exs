@@ -22,7 +22,6 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
   @reads AlterneraProxy.Plugins.Script.Reads
   @sandbox AlterneraProxy.Plugins.Script.Sandbox
   @settings AlterneraProxy.Plugins.Script.Settings
-  @starter AlterneraProxy.Plugins.Script.Starter
 
   # The proxy's calls into Script.
   @into_script %{
@@ -37,21 +36,6 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
     AlterneraProxy.Testing.Validations.ResponseScript => [
       {AlterneraProxy.Plugins.Script.Lua, :check, 1},
       {@settings, :max_source_bytes, 0}
-    ],
-    # Script's own editor, which is still in the web application.
-    AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor => [
-      {AlterneraProxy.Plugins.Script, :init, 1},
-      {AlterneraProxy.Plugins.Script, :outputs, 0},
-      {@reads, :analyse, 1},
-      {@reads, :defines, 2},
-      {@reads, :describe, 1},
-      {@reads, :each?, 1},
-      {@reads, :output_names, 1},
-      {@reads, :parsed, 1},
-      {@reads, :stream, 1},
-      {@settings, :max_source_bytes, 0},
-      {@settings, :records_path, 1},
-      {@starter, :template, 2}
     ]
   }
 
@@ -71,11 +55,10 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
     "lib/alternera_proxy/testing/pipeline_profiles.ex" => 1
   }
 
-  # Script and its editor, which may name themselves.
+  # Script, which may name itself.
   @script_files [
     "lib/alternera_proxy/plugins/script.ex",
-    "lib/alternera_proxy/plugins/script/",
-    "lib/alternera_proxy_web/live/pipelines_live/plugins/script_editor.ex"
+    "lib/alternera_proxy/plugins/script/"
   ]
 
   defp application_modules do

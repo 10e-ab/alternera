@@ -3,7 +3,7 @@ defmodule AlterneraProxy.Plugin.Editor do
   What a plugin's step editor builds on: the props the pipeline editor gives
   it, the ways back to the pipeline editor (`notify_step_settings_changed/2`,
   `request_step_input/3`), `icon/1` and the step editor's own chrome
-  (`disclosure/1`, `section_toggle/1`).
+  (`disclosure/1`, `section_toggle/1`, `copy_button/1`).
 
   A step editor is a LiveComponent the pipeline editor mounts once per step,
   inside its own form. A plugin writes one like this, and its `editor/0`
@@ -58,8 +58,9 @@ defmodule AlterneraProxy.Plugin.Editor do
       Description, which the card shows, are left out.
     * `read_only`: a boolean. When true the pipeline editor ignores what an
       editor reports, so an editor refuses its events and logs them.
-    * `starter`: the source last generated for the step, or nil. The Script
-      editor asks before replacing a source unless it equals this one.
+    * `starter`: the source last generated for the step, or nil. An editor
+      with a starter asks before replacing a source unless it equals this one,
+      as Script's does.
     * `input_as_recorded?`: whether the step's body is the one the exchange
       recorded: no enabled body step comes before it on its side. Only then
       do `json_paths` describe the step's input.
@@ -77,8 +78,9 @@ defmodule AlterneraProxy.Plugin.Editor do
 
     * `exchange_id`: its id, or nil without one. The Call editor passes it on
       in its link to the called pipeline.
-    * `step_input?`: whether there is one, that is `exchange_id` is not nil.
-      The Script editor offers "Generate from step input" only then.
+    * `step_input?`: whether there is one, that is `exchange_id` is not nil;
+      in the flow, whether the step's plugin has a starter and the step is being
+      edited. Script's editor offers "Generate from step input" only then.
     * `json_paths`: the JSON paths of its bodies, as `%{request: [path],
       response: [path]}`, both empty without an exchange, for suggestions.
       Paths, never values.
@@ -216,6 +218,40 @@ defmodule AlterneraProxy.Plugin.Editor do
   def icon(%{name: "hero-" <> _} = assigns) do
     ~H"""
     <span class={[@name, @class]} {@rest} />
+    """
+  end
+
+  @doc """
+  An icon button that copies to the clipboard: `text`, or, with `selector`, that
+  element's text or a form field's current value. It runs on the proxy's
+  `CopyContent` hook, which swaps the icon for a check mark once it is done.
+
+      <.copy_button id={@prefix <> "-copy"} selector={"#" <> @prefix <> "-source"} />
+  """
+  @doc type: :component
+  attr :id, :string, required: true
+  attr :text, :string, default: nil
+  attr :selector, :string, default: nil
+  attr :title, :string, default: "Copy to clipboard"
+  attr :class, :string, default: nil
+  attr :rest, :global
+
+  def copy_button(assigns) do
+    ~H"""
+    <button
+      type="button"
+      phx-hook="CopyContent"
+      id={@id}
+      data-copy-text={@text}
+      data-copy-selector={@selector}
+      data-no-expand="true"
+      class={["alternera-icon-btn", @class]}
+      title={@title}
+      aria-label={@title}
+      {@rest}
+    >
+      <.icon name="hero-clipboard-document" class="w-4 h-4" />
+    </button>
     """
   end
 

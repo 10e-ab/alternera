@@ -6,8 +6,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.PluginEditorTest do
   """
   use ExUnit.Case, async: true
 
+  import Phoenix.Component
+  import Phoenix.LiveViewTest
+
   alias AlterneraProxy.Plugin.Editor
   alias AlterneraProxy.Plugins.Map, as: MapPlugin
+  alias AlterneraProxy.Plugins.Script
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepBodies
 
   @step_bodies "lib/alternera_proxy_web/live/pipelines_live/editor/step_bodies.ex"
@@ -38,5 +42,43 @@ defmodule AlterneraProxyWeb.PipelinesLive.PluginEditorTest do
     assert StepBodies.step_editor(MapPlugin) == module
     assert Code.ensure_loaded?(module)
     assert function_exported?(module, :render, 1)
+  end
+
+  test "Script's editor is a LiveComponent of its own that names no web module" do
+    module = Script.editor()
+
+    assert StepBodies.step_editor(Script) == module
+    refute File.read!("lib/alternera_proxy/plugins/script/editor.ex") =~ "AlterneraProxyWeb"
+  end
+
+  test "section_toggle/1 is free of presence until a heading asks for it" do
+    assigns = %{}
+
+    plain =
+      rendered_to_string(~H|<Editor.section_toggle id="s">Configuration</Editor.section_toggle>|)
+
+    assert plain =~ ~s(id="s-toggle")
+    assert plain =~ ~s(data-fold-kind="configuration")
+    refute plain =~ "data-settings-heading"
+
+    headed =
+      rendered_to_string(~H"""
+      <Editor.section_toggle id="s">
+        Configuration<:heading><span id="who" /></:heading>
+      </Editor.section_toggle>
+      """)
+
+    assert headed =~ "data-settings-heading"
+    assert headed =~ ~s(id="who")
+  end
+
+  test "copy_button/1 copies what a selector finds, on the proxy's hook" do
+    assigns = %{}
+
+    html = rendered_to_string(~H|<Editor.copy_button id="c" selector="#field" title="Copy it" />|)
+
+    assert html =~ ~s(phx-hook="CopyContent")
+    assert html =~ ~s(data-copy-selector="#field")
+    assert html =~ ~s(aria-label="Copy it")
   end
 end

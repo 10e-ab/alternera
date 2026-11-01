@@ -1,6 +1,6 @@
 defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptTargetTest do
   @moduledoc """
-  A Script step's To list (`TargetList` in `ScriptEditor`) and its Reads
+  A Script step's To list (`TargetList` in `Script.Editor`) and its Reads
   line: a step without a target shows one Result row to the side's whole
   body and is saved without one; a legacy `target` loads as one Result
   row; an Output row's key is suggested from the names the source assigns

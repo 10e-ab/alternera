@@ -20,9 +20,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ReturnEditor do
   use AlterneraProxyWeb, :live_component
   require Logger
 
+  alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
-  alias AlterneraProxy.Plugin.Editor.LocationPicker
 
   @modes [{"Value", "value"}, {"From", "from"}]
 

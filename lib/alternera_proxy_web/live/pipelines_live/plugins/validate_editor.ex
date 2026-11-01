@@ -27,11 +27,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ValidateEditor do
   use AlterneraProxyWeb, :live_component
   require Logger
 
+  alias AlterneraProxy.Plugin.Editor.LocationPicker
+  alias AlterneraProxy.Plugin.Editor.TargetList
   alias AlterneraProxy.Plugins.Validate
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
-  alias AlterneraProxy.Plugin.Editor.LocationPicker
-  alias AlterneraProxy.Plugin.Editor.TargetList
 
   @input_class "alternera-input-sm w-full font-mono"
   @row_input_class "w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"

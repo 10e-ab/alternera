@@ -1,6 +1,6 @@
 defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
   @moduledoc """
-  The From and To of a step editor (`TransformEditor`, `ScriptEditor`,
+  The From and To of a step editor (`TransformEditor`, `Script.Editor`,
   `RequestEditor`): a
   place of the exchange (`AlterneraProxy.Plugin.Location`) picked as a
   kind (a select) and, for it, a name or a JSON path (a text field, with

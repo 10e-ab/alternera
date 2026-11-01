@@ -153,7 +153,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepFields do
   @doc """
   A part of a step card behind a small chevron toggle, collapsed at first:
   the step's Id & description (`step_meta/1`) and a step editor's help
-  (`Plugins.ScriptEditor`). The toggle flips `data-open` on the section
+  (`Plugins.Script.Editor`). The toggle flips `data-open` on the section
   (`<id>`) and `aria-expanded` on the button (`<id>-toggle`) with `JS`, on
   the client; LiveView keeps both through the re-render every edit brings.
   `error?` (the server's) shows the content whatever the toggle says, and a

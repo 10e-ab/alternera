@@ -2182,7 +2182,7 @@ accepted.
 ==== The Script step's code editor
 
 The Lua source of a Script step
-(`PipelinesLive.Plugins.ScriptEditor`) is edited in CodeMirror 6, which
+(`Plugins.Script.Editor`) is edited in CodeMirror 6, which
 lives in a third esbuild entry, `assets/js/lua_editor.js` (the
 `:lua_editor` profile, one classic script at
 `priv/static/assets/js/lua_editor.js`, about 120 KB gzipped), so `app.js`
@@ -2204,7 +2204,7 @@ dispatched on it, so its `phx-change` and 500 ms `phx-debounce`, form
 recovery and the `CopyContent` button all read the textarea as before.
 The other way, a source the server replaces (the starter from "Generate
 from step input" or the swap on a direction change) arrives as the
-`"lua_editor:set"` event that `ScriptEditor.update/2` pushes whenever
+`"lua_editor:set"` event that `Script.Editor.update/2` pushes whenever
 the settings' source differs from the component's own, and always
 replaces the editor's text. Because the hook is on the patched textarea,
 its `updated/0` runs on every patch: it re-reads `data-read-only`

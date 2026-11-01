@@ -805,7 +805,7 @@ defmodule AlterneraProxy.Plugins.Script do
   end
 
   @impl true
-  def editor, do: {:builtin, :script}
+  def editor, do: AlterneraProxy.Plugins.Script.Editor
 
   # The script reads the tenant's variables by name (`tenant.var`,
   # `tenant.secret`): the runner loads them for it. A name only known when

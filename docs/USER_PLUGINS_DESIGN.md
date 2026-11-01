@@ -208,7 +208,19 @@ logic was a few lines of Gleam, so this proves the route, not a scripting plugin
    `Store` and `Calls`. Done: Script calls nothing past the SDK.
 5. The analysis callbacks, `Plugin.Provisional.Analysis`, read through
    `Pipelines.StepAnalysis`. Done.
-6. The web side, starting with moving the pickers into the editor package.
+6. The web side, starting with moving the pickers into the editor package. Done:
+   `Plugins.Script.Editor` is a LiveComponent on `Plugin.Editor` that names no web
+   module, and `Plugin.Provisional.Editing`, read through `Pipelines.StepEditing`,
+   carries a step's starting settings, its starter, the Configuration marker and
+   `chooses_streaming?/0`, which the table above did not foresee: the editor cued
+   any Script step whatever its section did. No `"script"` is left under
+   `lib/alternera_proxy_web`, and the proxy calls into Script only from `Testing`.
+   What stayed: the `LuaEditor` hook and its esbuild profile are the proxy's, so
+   My Script 2.0 uses a textarea; `copy_button/1`
+   and `disclosure/1` lean on the proxy's `CopyContent` and `RememberCollapse` hooks;
+   the presence chips left Script's Configuration line for the step card's overlay,
+   the place any plugin's editor gets them; and the `"script"` in `runner.ex`,
+   `secret_parts.ex` and `format.ex` stays, being core and not web.
 7. The plugins file, the required `sdk:`, and the SDK reachable from outside. Done:
    `docs/WRITING_PLUGINS.md` is the guide.
 8. My Script 2.0: a real plugin in a project of its own, built through the plugins
