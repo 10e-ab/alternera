@@ -153,15 +153,6 @@ Ideas and features that might be worth exploring but aren't committed yet:
 
 ## Recording & Storage
 
-- [ ] Body redaction gaps (found while documenting recording, 2026-09-05)
-  - A spilled HTTP body larger than `max_decompressed_body_bytes` (32 MiB) is
-    stored verbatim, unredacted: `Streaming.Recording.realize_body_if_needed/4`
-    skips the recorder pipeline past the ceiling because nothing may read a
-    whole large body back into memory, and there is no streaming redactor.
-    Fix shape: a chunked redactor over the staged file with an overlap window
-    at least as long as the longest pattern, run in the async commit task.
-  - Documented in `docs/internals/chapters/recording.adoc` ("Redaction and
-    masking").
 - [ ] Rename "the recording pipeline" (`docs/internals/chapters/recording.adoc`
   title, `images/recording-pipeline.svg`) so it is not confused with the
   user's pipelines (Pipelines, pipeline executions). Candidates: "the

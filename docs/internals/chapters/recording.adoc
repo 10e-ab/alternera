@@ -678,15 +678,15 @@ stripping.
 
 Body redaction has a boundary that follows from the byte-sink design.
 `BodyTee` writes a spilled body to disk *as the bytes pass*, before any
-redaction can run, and the redactor works on bytes in memory. The codec's
-`Streaming.Recording` step therefore decides per body whether the tee's
-pre-baked result can be stored as-is or has to go back through the
-recorder's decompression-and-redaction pipeline. Two conditions send it
-back: the exchange's scope has body patterns for that side
-(`DataRedactor.Scope.active?/2`), or the body carries a `content-encoding` the
-recorder must inflate, since a compressed body stored verbatim would land
-in the database still compressed and unsearchable. The second applies even
-to tenants with redaction switched off entirely.
+redaction can run. The codec's `Streaming.Recording` step therefore decides
+per body whether the tee's pre-baked result can be stored as-is or has to
+go back through the recorder's decompression-and-redaction pipeline. Two
+conditions send it back: the exchange's scope has body patterns for that
+side (`DataRedactor.Scope.active?/2`), or the body carries a
+`content-encoding` the recorder must inflate, since a compressed body
+stored verbatim would land in the database still compressed and
+unsearchable. The second applies even to tenants with redaction switched
+off entirely.
 When it goes back, what happens depends on the tee's result:
 
 * an inline body, including a truncated prefix, is handed to the
@@ -698,11 +698,40 @@ When it goes back, what happens depends on the tee's result:
   file and deletes the staged one. The read happens there rather than in
   the codec because a blocking read inside an HTTP/2 codec process stalls
   every multiplexed stream;
-* a spilled file *larger* than that ceiling is stored verbatim,
-  unredacted. The recording path never materialises a whole large body in
-  memory and there is no streaming redactor, so the file holds exactly the
-  bytes the upstream sent. A truncated *compressed* prefix is kept as-is
-  for a related reason: it cannot be inflated, so it cannot be searched.
+* a spilled file *larger* than that ceiling is never read whole. With no
+  body patterns for its side it is stored verbatim, so the file holds
+  exactly the bytes that passed. With patterns it is tagged
+  `realize_before_store` too, and the commit task redacts it in place,
+  below. A compressed one cannot be redacted, since its bytes are not the
+  body's and inflating it has no bound, so the staged file is deleted and
+  the body recorded as `capture_failed`;
+* a truncated *compressed* prefix is kept as-is at any size, patterns or
+  not, unredacted: it cannot be inflated, so it can neither be searched
+  nor redacted.
+
+`DataRedactor.StagedFile.redact/2` redacts a file in passes of 1 MiB,
+writing to `<file>.redacting` beside it with the same mode and renaming
+that over the staged file, so at most about 9 MiB are in memory whatever
+the file's size. Each pass finds the matches in the raw bytes left from the
+last pass plus the next chunk (`BodyPatterns.spans/2`), writes up to a cut
+1 MiB before their end with the matches before it replaced
+(`BodyPatterns.replace_spans/3`), and keeps the rest raw. Carrying redacted
+bytes instead would break a value a chunk's end cut short: `secret=ab|c`
+would become `secret=[REDACTED]c`, which `secret=\w+` no longer matches. A
+match over the cut moves the cut back to its start, and the last 4 KiB
+written lead the next pass as context only, for a lookbehind. The patterns
+are compiled once per file, so a bad one logs once and is skipped, as
+everywhere.
+
+A failure removes both files and records the body as `capture_failed`: a
+body that could not be redacted is not kept. That covers an I/O error, a
+pattern past the match limit (`:match_limit`, the whole body, as
+`BodyPatterns.substitute/4` gives up a body) and a match that reaches the
+end of what was read with more than 8 MiB left over (`:match_too_long`).
+One limit remains, because a pattern has no fixed length: a match that
+needs a closing character and is longer than a pass (`"token":"[^"]*"` over
+a value of 1 MiB or more, depending on where it falls) is held whole by no
+pass and is not matched.
 
 A rewritten body (the body after the pipelines, <<body-transformations>>)
 is stored by the rules an original is, in `RewrittenBodies.store/5`:

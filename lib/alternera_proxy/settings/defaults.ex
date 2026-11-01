@@ -584,8 +584,9 @@ defmodule AlterneraProxy.Settings.Defaults do
 
   @doc """
   Output ceiling for storage-side body decompression AND the size past which
-  a staged (spilled-to-disk) body is stored verbatim instead of being read
-  back into memory for the decompress/redact pipeline. Bounds the gzip-bomb /
+  a staged (spilled-to-disk) body is not read back into memory for the
+  decompress/redact pipeline: it is stored verbatim, or redacted in its file
+  under body patterns (`DataRedactor.StagedFile`). Bounds the gzip-bomb /
   whole-body-in-RAM exposure on the recording path
   (docs/WS_RECORDER_DROP_RETHINK.md audit). Default 32 MiB.
   """

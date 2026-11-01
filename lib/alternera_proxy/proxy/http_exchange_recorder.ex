@@ -21,6 +21,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
   require Logger
   alias AlterneraProxy.BinarySlice
   alias AlterneraProxy.BodyStorage
+  alias AlterneraProxy.Compression
   alias AlterneraProxy.ContentTypeDetector
   alias AlterneraProxy.DataRedactor
   alias AlterneraProxy.HeaderUtils
@@ -950,10 +951,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
             |> store_request_body(record_id, tenant_id, tenant)
 
           :too_large ->
-            # Past the realization ceiling: store the staged file verbatim
-            # (full bytes on disk, compressed as captured) instead of
-            # materializing it in RAM for decompression/redaction.
-            Map.delete(storage_info, :realize_before_store)
+            store_large_staged_body(storage_info, redaction(prepared_request), :request)
 
           :capture_failed ->
             capture_failed_storage_result(storage_info[:size])
@@ -1174,10 +1172,8 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
             |> put_truncated(storage_info, :response_body_truncated)
             |> then(&store_regular_response_body(body, &1))
 
-          # Past the realization ceiling: store the staged file verbatim —
-          # see the request-side twin above.
           :too_large ->
-            Map.delete(storage_info, :realize_before_store)
+            store_large_staged_body(storage_info, redaction, :response)
 
           :capture_failed ->
             capture_failed_storage_result(storage_info[:size])
@@ -1197,17 +1193,64 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
   defp put_truncated(map, %{is_truncated: true}, key), do: Map.put(map, key, true)
   defp put_truncated(map, _storage_info, _key), do: map
 
+  # A staged file past the realization ceiling stays where it is, never read
+  # whole: stored verbatim without body patterns for its side, otherwise
+  # redacted in place. A compressed one cannot be: its bytes are not the
+  # body's, and inflating it has no bound, so it is not kept. A body the
+  # redactor could not finish is not kept either.
+  defp store_large_staged_body(%{file_path: path} = storage_info, redaction, side) do
+    storage = Map.delete(storage_info, :realize_before_store)
+
+    case DataRedactor.Scope.body_patterns(DataRedactor.scope(redaction), side) do
+      [] ->
+        storage
+
+      patterns ->
+        if Compression.normalize_encoding(storage[:content_encoding]) == "identity" do
+          redact_large_staged_body(storage, path, patterns)
+        else
+          Logger.error(
+            "[HttpExchangeRecorder] a #{storage[:content_encoding]} body at #{path} is too " <>
+              "large to inflate for redaction — not keeping it, marking body capture_failed"
+          )
+
+          delete_staged_body(path)
+          capture_failed_storage_result(storage[:size])
+        end
+    end
+  end
+
+  defp redact_large_staged_body(storage, path, patterns) do
+    case DataRedactor.StagedFile.redact(path, patterns) do
+      # A truncated file's `size` is the whole body's, which redacting the
+      # kept start does not change.
+      {:ok, _size} when storage.is_truncated == true ->
+        storage
+
+      {:ok, size} ->
+        %{storage | size: size}
+
+      {:error, reason} ->
+        Logger.error(
+          "[HttpExchangeRecorder] failed to redact staged body #{path}: " <>
+            "#{inspect(reason)} — marking body capture_failed"
+        )
+
+        capture_failed_storage_result(storage[:size])
+    end
+  end
+
   # 7.3: load the bytes of a body the streaming path staged to file and
   # deferred (`realize_before_store: true`), deleting the staging file —
   # the pipeline below writes its own file at the canonical path when the
   # body is large enough to spill again.
   defp realize_staged_body(%{storage_type: :file, file_path: path} = storage_info)
        when is_binary(path) do
-    # Defense-in-depth twin of Streaming.Recording's staged_too_large?/2:
-    # never read a staged file past the realization ceiling back into
-    # memory — callers store the file verbatim instead
-    # (docs/WS_RECORDER_DROP_RETHINK.md audit). Prefer the recorded size,
-    # fall back to stat.
+    # Twin of Streaming.Recording's staged_too_large?/2: never read a staged
+    # file past the realization ceiling back into memory — callers keep it
+    # on disk instead (store_large_staged_body/3,
+    # docs/WS_RECORDER_DROP_RETHINK.md audit). Prefer the recorded size, fall
+    # back to stat.
     cap = Defaults.max_decompressed_body_bytes()
 
     # A truncated file holds less than `size` (the body's whole size), so
@@ -1236,22 +1279,25 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
             :capture_failed
         end
 
-      case File.rm(path) do
-        :ok ->
-          :ok
-
-        {:error, reason} ->
-          Logger.warning(
-            "[HttpExchangeRecorder] failed to delete staged body #{path}: #{inspect(reason)}"
-          )
-      end
-
+      delete_staged_body(path)
       result
     end
   end
 
   defp realize_staged_body(%{content: content}) when is_binary(content), do: {:ok, content}
   defp realize_staged_body(_), do: :capture_failed
+
+  defp delete_staged_body(path) do
+    case File.rm(path) do
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning(
+          "[HttpExchangeRecorder] failed to delete staged body #{path}: #{inspect(reason)}"
+        )
+    end
+  end
 
   defp file_size(path) do
     case File.stat(path) do

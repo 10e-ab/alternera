@@ -259,6 +259,20 @@ defmodule AlterneraProxy.RegexCache do
     end
   end
 
+  @doc """
+  Where `regex` matches `subject`: `{:ok, [{start, length}]}` of each whole
+  match, in order, in bytes, or `{:error, reason}` past the match limit.
+  """
+  @spec spans(Regex.t(), binary()) ::
+          {:ok, [{non_neg_integer(), non_neg_integer()}]} | {:error, term()}
+  def spans(%Regex{} = regex, subject) when is_binary(subject) do
+    case :re.run(subject, regex.re_pattern, limit_opts([:global, capture: :first])) do
+      :nomatch -> {:ok, []}
+      {:match, matches} -> {:ok, Enum.map(matches, fn [span] -> span end)}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
   # `matches` are `[{start, length}]` of the whole match, in order, in bytes.
   defp splice(subject, matches, fun) do
     {pieces, last} =

@@ -1984,14 +1984,17 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
       not needs_recorder_pipeline?(storage, redact?, decompressed?) ->
         {body, original_size, bs, ct, false}
 
-      # A spilled body past the realization ceiling is stored VERBATIM (the
-      # file already holds the full bytes) instead of being read back into
-      # memory for decompression/redaction — the recording path must never
-      # materialize whole large bodies in RAM
-      # (docs/WS_RECORDER_DROP_RETHINK.md audit). Same trade as truncated
-      # compressed captures: we can't redact what we won't inflate.
+      # A spilled body past the realization ceiling is never read back into
+      # memory (docs/WS_RECORDER_DROP_RETHINK.md audit). Without body patterns
+      # it is stored VERBATIM (the file already holds the full bytes). With
+      # them the recorder's async commit task redacts the file chunk by
+      # chunk, also for a view that feeds auto-mock: that view never got a
+      # body this large.
       Map.get(storage, :storage_type) == :file and staged_too_large?(storage, tenant_id) ->
-        {body, original_size, bs, ct, false}
+        if redact?,
+          do:
+            {body, original_size, {:ok, Map.put(storage, :realize_before_store, true)}, ct, false},
+          else: {body, original_size, bs, ct, false}
 
       Map.get(storage, :storage_type) == :file and not sync_view? ->
         {body, original_size, {:ok, Map.put(storage, :realize_before_store, true)}, ct, false}
