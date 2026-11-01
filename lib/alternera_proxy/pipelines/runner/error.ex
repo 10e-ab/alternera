@@ -25,7 +25,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
     * `outputs` — what the failed step's To rows selected from the result
       that failed (a Request step's status and headers on `http_status`),
       by the variable a row writes, else its output
-      (`Pipelines.Targets.selected/2`), or nil. The step wrote none of it.
+      (`Plugin.Targets.selected/2`), or nil. The step wrote none of it.
     * `header_vars` — which of `outputs` came from a response header, as
       a step summary marks them (`Pipelines.StepVars.header_marks/1`), so
       a recorded error redacts them as those headers; or nil.
@@ -93,11 +93,6 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
           cause: t() | nil,
           outbound_us: non_neg_integer() | nil
         }
-
-  # The most of a failed call's response body an error keeps.
-  @max_body_bytes 1_048_576
-
-  @type_pattern ~r/^[a-z0-9][a-z0-9_-]{0,63}$/
 
   @types [
     %{
@@ -296,24 +291,13 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
     }
   end
 
-  @doc """
-  The most of a failed call's response body an error keeps (`response`'s
-  `"body"`): the tenant's `body_inspect_max_bytes`, at most 1 MiB.
-  """
+  @doc "The most of a failed call's response body an error keeps (`Plugin.Error.max_body_bytes/1`)."
   @spec max_body_bytes(pos_integer() | nil) :: pos_integer()
-  def max_body_bytes(inspect_max) when is_integer(inspect_max) and inspect_max > 0,
-    do: min(inspect_max, @max_body_bytes)
+  defdelegate max_body_bytes(inspect_max), to: AlterneraProxy.Plugin.Error
 
-  def max_body_bytes(_none), do: @max_body_bytes
-
-  @doc """
-  Whether `type` is a valid error type: a slug of lowercase letters,
-  digits, `-` and `_`, starting with a letter or digit, at most 64
-  characters.
-  """
+  @doc "Whether `type` is a valid error type (`Plugin.Error.valid_type?/1`)."
   @spec valid_type?(term()) :: boolean()
-  def valid_type?(type) when is_binary(type), do: Regex.match?(@type_pattern, type)
-  def valid_type?(_type), do: false
+  defdelegate valid_type?(type), to: AlterneraProxy.Plugin.Error
 
   @doc """
   The error as the `error` location and Lua see it: string keys, the

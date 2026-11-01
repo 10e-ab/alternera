@@ -44,7 +44,7 @@ defmodule AlterneraProxy.Plugins.Continue do
   def outputs, do: Pivot.outputs()
 
   @impl true
-  def editor, do: :pivot
+  def editor, do: {:builtin, :pivot}
 
   @impl true
   def describe(_settings), do: "Continue: the next pipeline, then the upstream"

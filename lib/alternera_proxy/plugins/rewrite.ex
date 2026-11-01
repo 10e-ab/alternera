@@ -170,7 +170,7 @@ defmodule AlterneraProxy.Plugins.Rewrite do
   defp prepared(%{rewrites: rewrites}), do: Head.prepare(rewrites)
 
   @impl true
-  def editor, do: :transform
+  def editor, do: {:builtin, :transform}
 
   @impl true
   def describe(settings), do: Settings.describe(settings, @shape)

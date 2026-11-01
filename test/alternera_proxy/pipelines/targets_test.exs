@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.Pipelines.TargetsTest do
+defmodule AlterneraProxy.Plugin.TargetsTest do
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Pipelines.Targets
+  alias AlterneraProxy.Plugin.Targets
 
   @outputs [
     %{name: "body", label: "Body", description: "", kind: :body, keyed?: false, default?: true},

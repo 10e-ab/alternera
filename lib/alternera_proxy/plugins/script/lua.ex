@@ -79,7 +79,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
       `list`; an element for which `fn` returns nil is left out.
     * `fail(type, message, status)`: ends the script and fails its step
       with that error, as a Fail step does (`Plugins.Fail`): `type` a
-      slug (`Runner.Error.valid_type?/1`, `failed` when nil), `message`
+      slug (`Plugin.Error.valid_type?/1`, `failed` when nil), `message`
       text of at most 2000 bytes (`failed on purpose` when nil), `status`
       a number in 100..599 or nil. It raises `{:script_fail, type,
       message, status}`, which `run/3` and the record calls return as
@@ -105,8 +105,8 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   require Record
 
   alias AlterneraProxy.HttpUtils
-  alias AlterneraProxy.Pipelines.Runner.Error, as: RunnerError
   alias AlterneraProxy.Pipelines.TenantVars
+  alias AlterneraProxy.Plugin.Error, as: PluginError
   alias AlterneraProxy.Plugin.JsonArrayStream
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
@@ -2093,7 +2093,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   defp fail_type(nil), do: {:ok, "failed"}
 
   defp fail_type(type) when is_binary(type) do
-    if RunnerError.valid_type?(type),
+    if PluginError.valid_type?(type),
       do: {:ok, type},
       else:
         {:error,

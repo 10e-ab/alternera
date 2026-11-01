@@ -207,6 +207,10 @@ jobs:
     # explicitly so the upload below finds the dump whichever step wrote it.
     - name: Run tests
       run: ERL_CRASH_DUMP="$GITHUB_WORKSPACE/erl_crash.dump" runuser -u ci -- mix test --warnings-as-errors
+    # The plugin packages test themselves with the SDK's kit and no proxy
+    # around; `mix test.changed` does not map a package change to them.
+    - name: Run the plugin packages' own tests
+      run: runuser -u ci -- sh -c "cd packages/alternera_plugin_map && mix deps.get && mix test --warnings-as-errors"
     - name: Run integration tests
       run: ERL_CRASH_DUMP="$GITHUB_WORKSPACE/erl_crash.dump" runuser -u ci -- mix test --only integration
     # erl_child_setup prints its own reason before it aborts; dying silently

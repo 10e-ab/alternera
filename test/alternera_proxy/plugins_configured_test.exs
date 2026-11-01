@@ -11,6 +11,12 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
   alias AlterneraProxy.Plugins
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepBodies
 
+  defmodule OutsideEditor do
+    use Phoenix.LiveComponent
+
+    def render(assigns), do: ~H"<div id={@id}></div>"
+  end
+
   defmodule Outside do
     use AlterneraProxy.Plugin,
       id: "outside_plugin",
@@ -18,7 +24,7 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
       description: "Lives outside the built-in list."
 
     def init(settings), do: {:ok, settings}
-    def editor, do: __MODULE__
+    def editor, do: OutsideEditor
     def describe(_settings), do: "outside"
   end
 
@@ -29,8 +35,42 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
       description: "Reuses a built-in id."
 
     def init(settings), do: {:ok, settings}
-    def editor, do: __MODULE__
+    def editor, do: OutsideEditor
     def describe(_settings), do: "duplicate"
+  end
+
+  defmodule BorrowedEditor do
+    use AlterneraProxy.Plugin,
+      id: "borrowed_editor",
+      name: "Borrowed editor",
+      description: "Names a built-in editor the proxy has none of."
+
+    def init(settings), do: {:ok, settings}
+    def editor, do: {:builtin, :no_such_editor}
+    def describe(_settings), do: "borrowed editor"
+  end
+
+  defmodule OtherMajor do
+    use AlterneraProxy.Plugin,
+      id: "other_major",
+      name: "Other major",
+      description: "Written against another SDK major.",
+      sdk: 999
+
+    def init(settings), do: {:ok, settings}
+    def editor, do: OutsideEditor
+    def describe(_settings), do: "other major"
+  end
+
+  defmodule NoEditor do
+    use AlterneraProxy.Plugin,
+      id: "no_editor",
+      name: "No editor",
+      description: "Names a module that is no LiveComponent."
+
+    def init(settings), do: {:ok, settings}
+    def editor, do: Enum
+    def describe(_settings), do: "no editor"
   end
 
   setup do
@@ -76,7 +116,37 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
     assert_raise ArgumentError, ~r/reuse the ids \["script"\]/, &Plugins.check_configured!/0
   end
 
+  test "the boot check refuses a plugin written against another SDK major" do
+    configure([OtherMajor])
+
+    assert_raise ArgumentError,
+                 ~r/plugin SDK 999; this proxy implements/,
+                 &Plugins.check_configured!/0
+  end
+
+  test "the boot check refuses a built-in editor id the proxy has none of" do
+    configure([BorrowedEditor])
+
+    assert_raise ArgumentError,
+                 ~r/the built-in editor :no_such_editor, which the proxy has none of/,
+                 &Plugins.check_configured!/0
+  end
+
+  test "the boot check refuses an editor module that is no LiveComponent" do
+    configure([NoEditor])
+    assert_raise ArgumentError, ~r/Enum as its editor/, &Plugins.check_configured!/0
+  end
+
   test "the editor of a configured plugin is the LiveComponent it names" do
-    assert StepBodies.step_editor(Outside) == Outside
+    assert StepBodies.step_editor(Outside) == OutsideEditor
+  end
+
+  # The suite is built with no configured plugin, so any runtime list
+  # differs from the build's.
+  test "the build check refuses a runtime list that differs from the build's" do
+    assert :ok = Plugins.check_build!()
+
+    configure([Outside])
+    assert_raise ArgumentError, ~r/differ from the ones this build/, &Plugins.check_build!/0
   end
 end

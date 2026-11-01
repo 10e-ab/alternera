@@ -168,6 +168,20 @@ defmodule AlterneraProxy.Pipelines.TenantVars do
   end
 
   @doc """
+  `scope` as a step sees it: the same scope without the secrets' values.
+  A step resolves a secret reference to the reference stamped with the
+  scope's token (`value/4`), which needs the secret's name and the token
+  only; the value goes in where the request leaves the proxy
+  (`Pipelines.WireSecrets`, which builds its own scope). So no plugin's
+  context holds a decrypted secret.
+  """
+  @spec for_step(scope() | nil) :: scope() | nil
+  def for_step(nil), do: nil
+
+  def for_step(%{values: values, secret_keys: secret_keys} = scope),
+    do: %{scope | values: Map.drop(values, MapSet.to_list(secret_keys))}
+
+  @doc """
   The text one reference resolves to in `scope` at step time, or why it
   does not: a plain variable's value; for a secret, the reference stamped
   with the scope's token (`with_token/2`), once the name is checked to be

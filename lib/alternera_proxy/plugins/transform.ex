@@ -66,10 +66,10 @@ defmodule AlterneraProxy.Plugins.Transform do
       "Changes the body of the request before it is forwarded, or of the response before it is returned.",
     feature: nil
 
-  alias AlterneraProxy.Pipelines.Targets
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugins.Transform.Body
   alias AlterneraProxy.Plugins.Transform.Settings
 
@@ -450,7 +450,7 @@ defmodule AlterneraProxy.Plugins.Transform do
   end
 
   @impl true
-  def editor, do: :transform
+  def editor, do: {:builtin, :transform}
 
   @impl true
   def describe(settings) do

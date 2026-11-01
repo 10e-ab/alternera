@@ -1,0 +1,173 @@
+defmodule AlterneraProxy.Plugin.Test.Contract do
+  @moduledoc """
+  The contract of `AlterneraProxy.Plugin` as ExUnit tests, for a plugin's own
+  suite. `plugin_contract/2` writes a `describe` block of tests over the
+  predicates of `AlterneraProxy.Plugin.Test`, so a plugin in another Mix
+  project is checked the way the proxy checks its built-in ones:
+
+      defmodule MyPlugin.ContractTest do
+        use ExUnit.Case, async: true
+        use AlterneraProxy.Plugin.Test.Contract
+
+        plugin_contract MyPlugin,
+          settings: [%{"direction" => "response", "fields" => []}]
+      end
+
+  `settings` lists settings the plugin needs to mean anything, besides the
+  bare ones every plugin is tried with (`%{}`, and each direction for a
+  directional plugin); every one `init/1` accepts is run through each
+  exported phase.
+  """
+
+  defmacro __using__(_opts) do
+    quote do
+      import AlterneraProxy.Plugin.Test.Contract, only: [plugin_contract: 1, plugin_contract: 2]
+    end
+  end
+
+  @doc "The contract tests for `plugin`; `settings:` adds settings to try."
+  # The branches credo counts are the bodies of the tests the macro writes,
+  # one `describe` of nine; splitting the quote would scatter them.
+  # credo:disable-for-next-line Credo.Check.Refactor.CyclomaticComplexity
+  defmacro plugin_contract(plugin, opts \\ []) do
+    settings = Keyword.get(opts, :settings, [])
+
+    quote bind_quoted: [plugin: plugin, extra_settings: settings] do
+      alias AlterneraProxy.Plugin.Test, as: PluginTest
+
+      @contract_plugin plugin
+      @contract_settings [%{}, %{"direction" => "request"}, %{"direction" => "response"}] ++
+                           extra_settings
+
+      describe "#{inspect(plugin)} keeps the plugin contract:" do
+        test "declares an id, a name, a description and the SDK major" do
+          meta = PluginTest.call(@contract_plugin, :__plugin__, [])
+          assert is_binary(meta.id) and meta.id != ""
+          assert is_binary(meta.name) and meta.name != ""
+          assert is_binary(meta.description) and meta.description != ""
+          assert Map.has_key?(meta, :feature)
+          assert meta.sdk == AlterneraProxy.Plugin.sdk_version()
+        end
+
+        test "accepts at least one of the settings, each into plain data" do
+          accepted =
+            for settings <- @contract_settings,
+                {:ok, opts, skipped} <- [PluginTest.call(@contract_plugin, :load, [settings])] do
+              assert PluginTest.plain_data?(opts), inspect(opts)
+              assert is_list(skipped)
+              opts
+            end
+
+          assert accepted != [], "#{inspect(@contract_plugin)} accepts none of the settings"
+        end
+
+        test "refuses garbage settings with messages, never a raise" do
+          for garbage <- [%{"no-such-setting" => 1}, %{"request" => "x", "timeout_ms" => "x"}] do
+            assert {:error, [message | _]} = PluginTest.call(@contract_plugin, :init, [garbage])
+            assert is_binary(message)
+          end
+        end
+
+        test "requirements name only phases the plugin exports" do
+          for settings <- @contract_settings,
+              {:ok, opts, _skipped} <- [PluginTest.call(@contract_plugin, :load, [settings])],
+              phase <- PluginTest.call(@contract_plugin, :requirements, [opts]) do
+            assert phase in PluginTest.phases()
+            assert function_exported?(@contract_plugin, phase, 3)
+          end
+        end
+
+        test "each exported phase returns a shape of the contract" do
+          request = %{
+            method: "GET",
+            host: "example.com",
+            url: "http://example.com/",
+            headers: %{}
+          }
+
+          response = %{status: 200, headers: %{}, body: ""}
+
+          for settings <- @contract_settings,
+              {:ok, opts, _skipped} <- [PluginTest.call(@contract_plugin, :load, [settings])] do
+            if function_exported?(@contract_plugin, :request, 3) do
+              result = PluginTest.run(@contract_plugin, :request, request, opts)
+              assert PluginTest.head_result?(result), inspect(result)
+            end
+
+            if function_exported?(@contract_plugin, :response, 3) do
+              result = PluginTest.run(@contract_plugin, :response, response, opts)
+              assert PluginTest.head_result?(result), inspect(result)
+            end
+
+            for phase <- [:request_body, :response_body],
+                function_exported?(@contract_plugin, phase, 3) do
+              result = PluginTest.run(@contract_plugin, phase, "body", opts)
+              assert PluginTest.body_result?(result), inspect(result)
+            end
+          end
+        end
+
+        test "describes its settings as well-formed plain data, one entry per key" do
+          fields = PluginTest.call(@contract_plugin, :settings_schema, [])
+          assert is_list(fields)
+          keys = Enum.map(fields, & &1.key)
+          assert keys == Enum.uniq(keys)
+
+          for field <- fields do
+            assert PluginTest.schema_field_problems(field) == []
+          end
+        end
+
+        test "names an editor and describes a step" do
+          case PluginTest.call(@contract_plugin, :editor, []) do
+            {:builtin, id} ->
+              assert is_atom(id)
+
+            module ->
+              assert is_atom(module) and Code.ensure_loaded?(module)
+
+              assert function_exported?(module, :__live__, 0),
+                     "#{inspect(module)} is no LiveComponent"
+
+              assert function_exported?(module, :render, 1)
+          end
+
+          assert is_binary(PluginTest.call(@contract_plugin, :describe, [%{}]))
+        end
+
+        test "stoppable?/1, when exported, answers for empty options too" do
+          if function_exported?(@contract_plugin, :stoppable?, 1) do
+            bare = PluginTest.call(@contract_plugin, :stoppable?, [%{}])
+            assert is_boolean(bare)
+
+            for settings <- @contract_settings,
+                {:ok, opts, _skipped} <- [PluginTest.call(@contract_plugin, :load, [settings])],
+                do: assert(PluginTest.call(@contract_plugin, :stoppable?, [opts]) == bare)
+          end
+        end
+
+        test "says whether a step streams, and a streaming one exports its filter" do
+          for settings <- @contract_settings,
+              {:ok, opts, _skipped} <- [PluginTest.call(@contract_plugin, :load, [settings])] do
+            case AlterneraProxy.Plugin.streams(@contract_plugin, opts) do
+              true ->
+                assert function_exported?(@contract_plugin, :stream_init, 2)
+                assert function_exported?(@contract_plugin, :stream_chunk, 2)
+                assert function_exported?(@contract_plugin, :stream_finish, 1)
+
+              {:holds, reason} ->
+                assert is_binary(reason) and reason != ""
+            end
+          end
+        end
+
+        test "names the sides it may stand on, a non-empty subset of the four" do
+          sides = PluginTest.call(@contract_plugin, :sides, [])
+          assert is_list(sides) and sides != []
+          assert sides -- [:request, :response, :on_error, :pivot] == []
+          assert sides == Enum.uniq(sides)
+        end
+      end
+    end
+  end
+end

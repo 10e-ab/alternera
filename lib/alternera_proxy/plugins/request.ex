@@ -26,7 +26,7 @@ defmodule AlterneraProxy.Plugins.Request do
   exchange (FR-041). Header values may hold templates too (FR-040). The
   `source`, when set, is the body sent; a value that is not text is sent
   as JSON. What the call returned goes where the To list says
-  (`"targets"`, `Pipelines.Targets`): the step registers `body`, `status`
+  (`"targets"`, `Plugin.Targets`): the step registers `body`, `status`
   and `headers` (`outputs/0`). The body is written as a Transform step
   writes its result: a whole body as it came, a JSON path or a variable
   as JSON when the body is JSON (FR-042), to one place at most. The
@@ -119,14 +119,14 @@ defmodule AlterneraProxy.Plugins.Request do
   require Logger
 
   alias AlterneraProxy.Licensing
-  alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.SavedStepOutputs
   alias AlterneraProxy.Pipelines.SecretParts
-  alias AlterneraProxy.Pipelines.Targets
   alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Plugin.Body
+  alias AlterneraProxy.Plugin.Error
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugin.Template
   alias AlterneraProxy.Plugins.Request.ContentCoding
   alias AlterneraProxy.Proxy.ForwardCall
@@ -312,7 +312,7 @@ defmodule AlterneraProxy.Plugins.Request do
     ]
   end
 
-  # The To list (`Pipelines.Targets`), or the single target every step had
+  # The To list (`Plugin.Targets`), or the single target every step had
   # before it, which keeps its own messages. The response body to one place
   # at most, since a spooled body is consumed by the write. No row at all:
   # the call's response is only kept (the step's outputs), in every
@@ -1712,7 +1712,7 @@ defmodule AlterneraProxy.Plugins.Request do
   ## The editor and the reference
 
   @impl true
-  def editor, do: :request
+  def editor, do: {:builtin, :request}
 
   # The URL's path and query and the header values take the tenant's
   # variables, secrets included: the call goes to the service. The URL as a

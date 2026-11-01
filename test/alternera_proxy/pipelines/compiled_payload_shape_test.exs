@@ -228,10 +228,12 @@ defmodule AlterneraProxy.Pipelines.CompiledPayloadShapeTest do
     Module.create(
       module,
       quote do
-        # contracts/matching.md §5: a module without the current stamp is
-        # refused, a version pin included. This test is about the payload
-        # rebuild, so the old module carries the stamp.
+        # contracts/matching.md §5: a module without the current stamps
+        # (matching semantics and plugin SDK major) is refused, a version
+        # pin included. This test is about the payload rebuild, so the old
+        # module carries both.
         def semantics_version, do: unquote(Matching.semantics_version())
+        def plugin_sdk_version, do: unquote(AlterneraProxy.Plugin.sdk_version())
 
         def record_execution?, do: true
 

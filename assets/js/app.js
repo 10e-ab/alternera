@@ -21,6 +21,8 @@ import "phoenix_html";
 import { Socket } from "phoenix";
 import { LiveSocket } from "phoenix_live_view";
 import { hooks as colocatedHooks } from "phoenix-colocated/alternera_proxy";
+// The plugin packages' colocated hooks (generated: `mix alternera.plugin_assets`).
+import { pluginHooks } from "./plugin_hooks";
 import TimelineChart from "./hooks/timeline_chart";
 import UnsavedGuard from "./hooks/unsaved_guard";
 import FitPeriodLabel from "./hooks/fit_period_label";
@@ -2157,6 +2159,7 @@ const liveSocket = new LiveSocket("/live", Socket, {
   },
   hooks: {
     ...colocatedHooks,
+    ...pluginHooks,
     ...MishkaComponents,
     ScrollToTop,
     Download: DownloadHook,

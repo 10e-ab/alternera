@@ -879,11 +879,12 @@ the licence feature that gates the plugin, or `nil`, and defines
   holds a body only when some step asks it to, and a plugin that exports
   phases on both sides (Rewrite, Transform) runs on the one its settings
   pick.
-* `editor/0` and `describe/1` serve the pipelines page: the id of the
-  step's editor (an atom such as `:transform`; Rewrite and Transform share
-  one, as Continue and Upstream do) and a one-line summary of its
-  settings. The pipeline editor maps the id to its LiveComponent, so no
-  plugin names a web module.
+* `editor/0` and `describe/1` serve the pipelines page: the step's editor
+  and a one-line summary of its settings. A built-in plugin's editor is
+  `{:builtin, id}` (`{:builtin, :transform}`; Rewrite and Transform share
+  one, as Continue and Upstream do), which the pipeline editor maps to its
+  LiveComponent, so no plugin names a web module; a plugin that brings its
+  editor returns the LiveComponent module itself.
 * `settings_schema/0` describes the settings `init/1` takes as plain
   data, one map per key: `key`, `type` (`:enum`, `:integer`, `:string`,
   `:map` or `:list`), `required`, `description`, and by type `values` and
@@ -964,21 +965,42 @@ outside those two lists, for a plugin in another Mix project. `all/0`
 appends them last, `shipped/0` leaves them out, so the
 `reference-plugins` page and the MCP pipeline guide do not describe them.
 `Plugins.check_configured!/0` runs at the top of `Application.start/2` and
-raises on a module without `__plugin__/0` or on an id another installed
-plugin holds, because `fetch/1` takes the first match. The core has no
-clause for such a plugin's editor, so its `editor/0` returns its
-LiveComponent module, and `Editor.StepBodies.step_editor/1` passes any
-atom it has no clause for straight through. `Plugins.Map` does the same,
-because its editor is in its package. Such an editor builds on
+raises on a module without `__plugin__/0`, on one whose `__plugin__/0`
+names another major of the contract than `AlterneraProxy.Plugin.sdk_version/0`
+(the `sdk:` option of `use AlterneraProxy.Plugin`, which defaults to the
+SDK the plugin compiles with), on one whose `editor/0` names a module
+that is no LiveComponent (no `__live__/0` and `render/1`), on one whose
+`editor/0` names a `{:builtin, id}` no built-in plugin returns, or on an
+id another installed plugin holds, because `fetch/1` takes the first
+match. The core has no clause for such a plugin's editor, so its
+`editor/0` returns its LiveComponent module, and
+`Editor.StepBodies.step_editor/1` passes a module straight through; a
+`{:builtin, id}` it has no clause for would fail there, which is why the
+boot check refuses it first. `Plugins.Map` does the
+same, because its editor is in its package. Such an editor builds on
 `AlterneraProxy.Plugin.Editor` in `packages/alternera_plugin_editor`, apart
 from the SDK so that the runtime SDK does not depend on LiveView: its
-`props/0` names the 24 assigns `StepBodies` passes every step editor, and
-`notify_step_settings_changed/2` reports new settings to the pipeline editor.
-`assets/css/app.css` scans `packages/*/lib`, so a class named in a package is
-generated. The key is also read with
+`props/0` names the 24 assigns `StepBodies` passes every step editor,
+`notify_step_settings_changed/2` reports new settings to the pipeline editor,
+and `disclosure/1` is the collapsible field group the proxy's own editors
+draw their Advanced and Id & description groups with (`StepFields.disclosure/1`
+wraps it and fills its `heading` slot with the presence chips).
+A package editor's JavaScript is a colocated hook in its HEEx, which the
+LiveView compiler (the package's `compilers: [:phoenix_live_view]`) writes
+under `_build/<env>/phoenix-colocated/<app>/`; `mix alternera.plugin_assets`
+(`Mix.Tasks.Alternera.PluginAssets`, run first by `mix assets.build` and
+`mix assets.deploy`) writes `assets/js/plugin_hooks.js`, one
+`phoenix-colocated/<app>` import per package application of
+`Plugins.package_apps/0` and the editor package whose colocated directory
+exists, merged as `pluginHooks` for `app.js`, and
+`assets/css/plugin_sources.css`, an `@source` for each package's `lib` and
+colocated output, imported by `app.css`, so a class named in a package is
+generated. Both files are committed and
+`test/mix/tasks/plugin_assets_test.exs` fails when they are stale. The key is also read with
 `Application.compile_env/3`, because `Plugins.documented/0` decides which
-pages the compiled user guide holds; a release refuses to boot when the
-value differs from the build's.
+pages the compiled user guide holds; `Plugins.check_build!/0`, run right
+after `check_configured!/0`, refuses to boot when the runtime value
+differs from the build's.
 
 A plugin documents itself. `use AlterneraProxy.Plugin, docs: "…"` embeds a
 Markdown file in `user_doc/0`, and
@@ -989,9 +1011,22 @@ still in `pipelines.md`. How a plugin works internally is in the second book,
 xref:plugins.adoc[the plugins guide].
 
 `AlterneraProxy.Plugin.*` is the SDK a plugin builds on: `Location`,
-`Body`, `StepOutputs`, `Input`, `ValueType`, `JsonPath`, `Template` and
+`Body`, `StepOutputs`, `Targets` (the To list), `Error` (the error-type
+rule and the failed-call body cap, which `Runner.Error` delegates to),
+`Input`, `ValueType`, `JsonPath`, `Template` and
 `Variables`, the template language `HttpUtils.resolve_variables/2`
-delegates to. It calls no `Pipelines` or `Proxy` module except
+delegates to, and `Test` with `Test.Contract`, the kit a plugin's own
+suite checks the contract with (a context, `run/5` the way the runner
+calls a phase, the result shapes as predicates, and `plugin_contract/2`,
+the `describe` block of tests the proxy's
+`test/alternera_proxy/plugin_contract_test.exs` runs over its registry
+and `packages/alternera_plugin_map/test` over Map alone). The contract's
+major is `AlterneraProxy.Plugin.sdk_version/0`;
+its moduledoc's "Compatibility" section says what a minor may change (keys
+and callbacks are only added, a new trait defaults to false), and a
+compiled pipelines module stamps the major it embeds its prepared settings
+under (`plugin_sdk_version/0`, <<compiling-pipelines-and-tests>>). The SDK
+calls no `Pipelines` or `Proxy` module except
 `Proxy.Streaming.H1Grammar`, which
 `test/alternera_proxy/plugin/sdk_dependencies_test.exs` checks. Tenant
 variables and `${allowed_methods}` need the running pipelines, so
@@ -2803,7 +2838,7 @@ kind (`:body`, `:status`, `:headers`, `:value`), whether it takes a key
 `Pipelines.Catalogue` publishes the registration. A step's settings
 carry `"targets"`, rows of `output`, an optional `key` and a `to`
 location, or a single `"target"`, which is one row of the default
-output; a step carries one or the other. `Pipelines.Targets.parse/3`
+output; a step carries one or the other. `Plugin.Targets.parse/3`
 checks the rows in `init/1`, so a refusal reaches the save with the
 step's label (`To row 2 (headers · etag): …`): a registered output, a
 key only on a keyed one, a location that fits the kind (a status to a
@@ -3003,7 +3038,11 @@ TenantVars.environment(pipeline))` in the context of a `tenant_vars?`
 step (an ETS read; `environment/1` answers nil, the global variables,
 and is the one place that would give a pipeline an environment), with
 the exchange's secret token from the request's `:secret_token`
-(`TenantVars.with_token/2`), and `with_view/3` copies it onto the view.
+(`TenantVars.with_token/2`) and without the secrets' values
+(`TenantVars.for_step/1`: the step's scope holds the secret names and the
+token, which stamping needs, never a decrypted value; `WireSecrets` builds
+its own scope where the request is written), and `with_view/3` copies it
+onto the view.
 `TenantVars.value/4` resolves a secret reference to the reference
 stamped with that token, `{{secret.NAME.TOKEN}}`
 (`WireSecrets.stamp/2`), or to `{{secret.NAME}}` without one. `HttpUtils.resolve_variables/2`
@@ -6033,7 +6072,14 @@ before a matching rule changed would keep serving the old answers. Every
 generated module therefore exports `semantics_version/0`, the
 `AlterneraProxy.Matching.semantics_version/0` it was compiled under, and both
 status rows record that number in `semantics_version` on each successful
-compile. The number is 13 since the product rename
+compile. A pipelines module also exports `plugin_sdk_version/0`, the
+`AlterneraProxy.Plugin.sdk_version/0` whose shapes its embedded prepared
+settings have, kept in the stored metadata as `plugin_sdk_version`;
+`Pipelines.Evaluator` refuses a module whose pair of stamps differs from
+the running code's as `:stale_semantics`, the same way, and the
+`stale_module` event carries the SDK pair as `stored_sdk`/`current_sdk`
+(the status rows do not record it, so `needs_recompile?` follows the
+matching stamp alone). The number is 13 since the product rename
 (`docs/RENAME_TO_ALTERNERA.md`): a module built under 12 or earlier
 carries the old module prefix in its own name and in every call it makes,
 so `:code.load_binary/3` refuses it as `:badfile` before the stamp is

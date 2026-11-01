@@ -206,12 +206,14 @@ defmodule AlterneraProxy.MixProject do
       "test.parallel": ["cmd ./scripts/run_parallel_tests.sh"],
       "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],
       "assets.build": [
+        "alternera.plugin_assets",
         "tailwind alternera_proxy",
         "esbuild alternera_proxy",
         "esbuild docs",
         "esbuild lua_editor"
       ],
       "assets.deploy": [
+        "alternera.plugin_assets",
         "tailwind alternera_proxy --minify",
         "esbuild alternera_proxy --minify",
         "esbuild docs --minify",

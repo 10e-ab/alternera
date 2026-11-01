@@ -277,7 +277,7 @@ defmodule AlterneraProxy.Plugins.Respond do
   def templates(_settings), do: []
 
   @impl true
-  def editor, do: :respond
+  def editor, do: {:builtin, :respond}
 
   @impl true
   def settings_schema do

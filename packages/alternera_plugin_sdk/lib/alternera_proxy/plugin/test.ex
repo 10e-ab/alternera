@@ -1,0 +1,258 @@
+defmodule AlterneraProxy.Plugin.Test do
+  @moduledoc """
+  What a plugin's own tests build on, with no proxy around: a well-formed
+  context, a way to run one phase the way the runner does, and the checks
+  of the contract as plain predicates, so they work under any test
+  framework. `AlterneraProxy.Plugin.Test.Contract` turns the predicates
+  into ExUnit tests.
+
+      opts = Plugin.Test.prepare!(MyPlugin, %{"direction" => "response"})
+      {:ok, body, summary} = Plugin.Test.run(MyPlugin, :response_body, "{}", opts)
+  """
+
+  alias AlterneraProxy.Plugin
+  alias AlterneraProxy.Plugin.Location
+
+  @phases [:request, :response, :request_body, :response_body]
+
+  @doc "The phases a plugin may export, in the order they run."
+  @spec phases() :: [Plugin.phase()]
+  def phases, do: @phases
+
+  @doc """
+  `apply/3` on the plugin: a test that names the module directly would be
+  told by the type checker that a check always or never holds for that one
+  plugin, which is the point of a contract test.
+  """
+  @spec call(module(), atom(), list()) :: term()
+  def call(plugin, function, args), do: apply(plugin, function, args)
+
+  @doc """
+  A context like the one the runner hands a phase (`t:AlterneraProxy.Plugin.context/0`):
+  nil tenant and pipeline ids, a step path, the phase `:request`, an empty
+  view under `:view`; `overrides` are merged on top.
+  """
+  @spec context(map() | keyword()) :: Plugin.context()
+  def context(overrides \\ %{}) do
+    Map.merge(
+      %{
+        tenant_id: nil,
+        pipeline_id: nil,
+        pipeline_name: "test",
+        step: "flow/0",
+        path: "flow/0",
+        section: :flow,
+        side: :request,
+        phase: :request,
+        time_left_ms: 10_000,
+        call_depth: 0,
+        body_max_bytes: nil,
+        view: Location.empty_view()
+      },
+      Map.new(overrides)
+    )
+  end
+
+  @doc """
+  The prepared settings, as the runner loads them (`load/1`, lenient), or
+  raises with the plugin's messages.
+  """
+  @spec prepare!(module(), Plugin.settings()) :: Plugin.opts()
+  def prepare!(plugin, settings) do
+    case plugin.load(settings) do
+      {:ok, opts, _skipped} ->
+        opts
+
+      {:error, messages} ->
+        raise ArgumentError, "#{inspect(plugin)} refused the settings: #{inspect(messages)}"
+    end
+  end
+
+  @doc """
+  Calls one phase on `message` (a head map or a body binary) with the
+  prepared settings and a context (`context/1` with `phase` set, unless
+  one is given), the way the runner does: an
+  `AlterneraProxy.Pipelines.UnresolvedVariableError` the plugin raises is the
+  step's `unresolved_variable` failure, not a crash. Returns what the
+  phase returned.
+  """
+  @spec run(module(), Plugin.phase(), map() | binary(), Plugin.opts(), map() | nil) :: term()
+  def run(plugin, phase, message, opts, context \\ nil) when phase in @phases do
+    context = context || context(%{phase: phase, side: side_of(phase)})
+    apply(plugin, phase, [message, opts, context])
+  rescue
+    error ->
+      if unresolved_variable?(error),
+        do: {:error, "unresolved_variable", Exception.message(error)},
+        else: reraise(error, __STACKTRACE__)
+  end
+
+  # The exception is the host's (`Plugin.Host.resolve_tenant_vars!/4` raises
+  # it), so the SDK knows it by name only.
+  @unresolved :"Elixir.AlterneraProxy.Pipelines.UnresolvedVariableError"
+  defp unresolved_variable?(%{__struct__: @unresolved}), do: true
+  defp unresolved_variable?(_error), do: false
+
+  defp side_of(phase) when phase in [:request, :request_body], do: :request
+  defp side_of(_phase), do: :response
+
+  # ── the contract, as predicates ────────────────────────────────────────
+
+  @doc "Whether `result` is one a head phase may return (`t:AlterneraProxy.Plugin.head_result/0`)."
+  @spec head_result?(term()) :: boolean()
+  def head_result?({:cont, %{}}), do: true
+
+  def head_result?({:cont, %{}, %{} = extras}),
+    do: Map.keys(extras) -- [:directives, :summary, :writes, :values] == []
+
+  def head_result?({:skip, reason}) when is_binary(reason) or is_atom(reason), do: true
+  def head_result?(other), do: stop?(other)
+
+  @doc "Whether `result` is one a body phase may return (`t:AlterneraProxy.Plugin.body_result/0`)."
+  @spec body_result?(term()) :: boolean()
+  def body_result?({:ok, body, %{}}) when is_binary(body), do: true
+  def body_result?({:ok, body, %{}, %{}}) when is_binary(body), do: true
+  def body_result?({:skip, reason}) when is_binary(reason) or is_atom(reason), do: true
+  def body_result?(other), do: stop?(other)
+
+  @doc """
+  Whether `result` ends the walk the way the contract allows: an answer, a
+  return, or a failure with the keys the contract names.
+  """
+  @spec stop?(term()) :: boolean()
+  def stop?({:respond, %{status: status}, %{}}) when status in 100..599, do: true
+  def stop?({:return, _value}), do: true
+
+  def stop?({:error, type, message})
+      when (is_atom(type) or is_binary(type)) and is_binary(message),
+      do: true
+
+  def stop?({:error, type, message, status})
+      when (is_atom(type) or is_binary(type)) and is_binary(message) and status in 100..599,
+      do: true
+
+  def stop?({:error, type, message, %{} = extra})
+      when (is_atom(type) or is_binary(type)) and is_binary(message) do
+    status = Map.get(extra, :status)
+
+    keys = [
+      :status,
+      :target,
+      :on_purpose,
+      :outputs,
+      :header_vars,
+      :request,
+      :response,
+      :outbound_us
+    ]
+
+    Map.keys(extra) -- keys == [] and (is_nil(status) or status in 100..599)
+  end
+
+  def stop?(_other), do: false
+
+  @doc """
+  Whether `term` is plain data the compiler can embed as a literal: no
+  pid, port, reference, function or compiled regex anywhere in it.
+  """
+  @spec plain_data?(term()) :: boolean()
+  def plain_data?(term)
+      when is_pid(term) or is_port(term) or is_reference(term) or is_function(term),
+      do: false
+
+  def plain_data?(%Regex{}), do: false
+  # A struct (a Range, a MapSet) is plain when its fields are.
+  def plain_data?(%_{} = struct), do: struct |> Map.from_struct() |> plain_data?()
+
+  def plain_data?(%{} = map),
+    do: Enum.all?(map, fn {k, v} -> plain_data?(k) and plain_data?(v) end)
+
+  def plain_data?(list) when is_list(list), do: Enum.all?(list, &plain_data?/1)
+  def plain_data?(tuple) when is_tuple(tuple), do: tuple |> Tuple.to_list() |> plain_data?()
+  def plain_data?(_other), do: true
+
+  @field_keys [:key, :type, :required, :description, :values, :aliases, :range, :item]
+
+  @doc """
+  What is wrong with a `settings_schema/0` field (`t:AlterneraProxy.Plugin.schema_field/0`),
+  as a list of messages; `[]` for a well-formed one.
+  """
+  @spec schema_field_problems(term()) :: [String.t()]
+  def schema_field_problems(%{} = field) do
+    List.flatten([
+      if(Map.keys(field) -- @field_keys != [],
+        do: ["unknown keys in #{inspect(field)}"],
+        else: []
+      ),
+      if(is_binary(field[:key]) and field[:key] != "", do: [], else: ["a field needs a key"]),
+      if(is_boolean(field[:required]),
+        do: [],
+        else: ["#{field[:key]}: required must be a boolean"]
+      ),
+      if(is_binary(field[:description]) and field[:description] != "",
+        do: [],
+        else: ["#{field[:key]}: a description is required"]
+      ),
+      type_problems(field)
+    ])
+  end
+
+  def schema_field_problems(other), do: ["a schema field is a map, not #{inspect(other)}"]
+
+  defp type_problems(%{type: :enum} = field) do
+    values = Map.get(field, :values)
+
+    cond do
+      not (is_list(values) and values != [] and Enum.all?(values, &is_binary/1)) ->
+        ["#{field[:key]}: an enum lists its values"]
+
+      not Enum.all?(Map.get(field, :aliases, %{}), fn {_alias, v} -> v in values end) ->
+        ["#{field[:key]}: an alias must map to one of the values"]
+
+      true ->
+        []
+    end
+  end
+
+  defp type_problems(%{type: :integer, range: {min, max}})
+       when is_integer(min) and is_integer(max) and min <= max,
+       do: []
+
+  defp type_problems(%{type: :integer} = field),
+    do: ["#{field[:key]}: an integer has a {min, max} range"]
+
+  defp type_problems(%{type: :list, item: :string}), do: []
+
+  defp type_problems(%{type: :list, item: %{fields: [_ | _] = fields}} = field) do
+    keys = Enum.map(fields, & &1[:key])
+
+    if keys == Enum.uniq(keys),
+      do: Enum.flat_map(fields, &schema_field_problems/1),
+      else: ["#{field[:key]}: the item's fields repeat a key"]
+  end
+
+  defp type_problems(%{type: :list, item: %{tag: tag, variants: [_ | _] = variants}} = field) do
+    values = Enum.map(variants, & &1[:value])
+
+    List.flatten([
+      if(is_binary(tag), do: [], else: ["#{field[:key]}: the tag is a string"]),
+      if(values == Enum.uniq(values),
+        do: [],
+        else: ["#{field[:key]}: the variants repeat a value"]
+      ),
+      for variant <- variants do
+        [
+          if(is_binary(variant[:description]) and variant[:description] != "",
+            do: [],
+            else: ["#{field[:key]}: variant #{inspect(variant[:value])} needs a description"]
+          ),
+          Enum.flat_map(variant[:fields] || [], &schema_field_problems/1)
+        ]
+      end
+    ])
+  end
+
+  defp type_problems(%{type: :list} = field), do: ["#{field[:key]}: a list says what its item is"]
+  defp type_problems(%{type: type}) when type in [:string, :boolean, :map], do: []
+  defp type_problems(field), do: ["#{field[:key]}: unknown type #{inspect(field[:type])}"]
+end

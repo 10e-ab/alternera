@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Pipelines.Targets do
+defmodule AlterneraProxy.Plugin.Targets do
   @moduledoc """
   A step's To list: which of the values its plugin registers
   (`AlterneraProxy.Plugin`'s `outputs/0`) go where.

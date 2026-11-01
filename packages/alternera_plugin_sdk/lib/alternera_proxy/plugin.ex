@@ -25,6 +25,52 @@ defmodule AlterneraProxy.Plugin do
   `"direction"` (`"request"` or `"response"`): a stored step carries none,
   because the section it sits in is its phase, and the runner injects it
   from the section before `init/1` and `load/1` (`Pipelines.Runner`).
+  `sdk` is the major version of this contract the plugin was written
+  against (`sdk_version/0`); it defaults to the SDK the plugin compiles
+  with, and a plugin in another Mix project pins it. The registry refuses
+  a configured plugin written against another major
+  (`AlterneraProxy.Plugins.check_configured!/0`).
+
+  ## Compatibility
+
+  The contract changes only in ways a plugin written against an earlier
+  minor keeps working through:
+
+    * a key is only ever added to `t:context/0`, `t:extras/0`,
+      `t:body_extras/0`, `t:directives/0`, `t:metadata/0` and the view
+      (`t:AlterneraProxy.Plugin.Location.view/0`); none is renamed,
+      removed or changes its type;
+    * a new callback is optional and its absence means what every plugin
+      did before it existed (a new trait defaults to false); a callback
+      that the runner stops reading keeps being accepted;
+    * a phase result shape is never removed; a new one is added beside
+      the old ones;
+    * a plugin's module name is part of its identity: compiled pipelines
+      are stored as bytecode that names the module and embeds its prepared
+      settings, so renaming the module, or changing the shape `init/1`
+      returns, needs a recompile of every tenant's pipelines (a compiled
+      module stamps the SDK major it was built under, and the evaluator
+      refuses one built under another).
+
+  Anything that cannot be done within those rules is a new major.
+
+  ## Trust
+
+  A plugin is trusted like a dependency. Its phases run in the exchange's
+  own process (or a task of it), with the exchange's view, the tenant's
+  variables (names of the secrets, never their values:
+  `Pipelines.TenantVars.for_step/1`) and everything the BEAM lets a module
+  do. The runner contains a *fault* — a raise, throw or exit is a
+  `crashed` failure, a wrong shape an `invalid_result`, a `load/1` that
+  raises an unavailable step, a body step over its heap limit a
+  `memory_limit` — but not a hostile plugin: an inline head step has no
+  timeout of its own (`time_left_ms` is advice), and a streaming filter
+  that returns outside its contract ends the forwarder's process. Whoever
+  lists a module under `:alternera_proxy, :plugins` vouches for it the way
+  they vouch for a dependency in `mix.exs`. A plugin's licensing is the
+  proxy's: `feature:` names one of the proxy's own licence features, so a
+  plugin from another project is either free (`feature: nil`) or gated by
+  a feature the proxy already sells.
 
   ## Callbacks
 
@@ -76,13 +122,13 @@ defmodule AlterneraProxy.Plugin do
   upstream (a request phase) or in place of the upstream's response (a
   response phase). A phase may fail on purpose with `{:error, type,
   message}` or `{:error, type, message, status}`: `type` is a slug
-  (`Pipelines.Runner.Error`), `status` the status the error asks an
+  (`Plugin.Error.valid_type?/1`), `status` the status the error asks an
   answer to have. In place of the status, a map `%{status:, target:,
   outputs:, header_vars:}` also names what in the request the error is
   about (`error.target`, a Fail step's `error_target`) and hands the
   error what the step's To rows selected
   from the result that failed (`error.outputs`,
-  `Pipelines.Targets.selected/2`) and the marks of those a header row
+  `Plugin.Targets.selected/2`) and the marks of those a header row
   selected; a failed step still writes nothing. `on_purpose: true` marks
   an error the pipeline's author raised (a Fail step, a script's
   `fail(...)`): the error answer passes its message and status on to the
@@ -127,7 +173,8 @@ defmodule AlterneraProxy.Plugin do
   the Call step first runs in; Script, Transform and Request with such
   settings), `stoppable?/1` (a timeout interrupts the step rather
   than discarding a late result; the editor shows the timeout field only
-  then), `calls/1` (the pipelines the step calls, for the editor's
+  then, and asks with `%{}` for the options, since it has no prepared
+  settings: the answer must not depend on them), `calls/1` (the pipelines the step calls, for the editor's
   cycle note) and `run_in_task?/1` (the step waits on I/O: the runner runs
   it in a task of its own and kills the task at the step's time left, so
   the step is stopped, not waited for; the Request step).
@@ -148,7 +195,7 @@ defmodule AlterneraProxy.Plugin do
   description for the editor and the APIs, a kind, whether it takes a
   key (a set of named values, headers, from which a row picks one) and
   which output is the default. A step's settings say which of them go
-  where in `"targets"`, its To list (`Pipelines.Targets`); a single
+  where in `"targets"`, its To list (`Plugin.Targets`); a single
   `"target"`, the shape every step had before, is one row of the
   default output. `Pipelines.Catalogue` publishes the registration, so
   the editor offers only outputs the plugin registered.
@@ -407,8 +454,19 @@ defmodule AlterneraProxy.Plugin do
           required(:name) => String.t(),
           required(:description) => String.t(),
           required(:feature) => atom() | nil,
-          optional(:directional) => boolean()
+          optional(:directional) => boolean(),
+          optional(:sdk) => pos_integer()
         }
+
+  @typedoc """
+  What `editor/0` names: `{:builtin, id}` for one of the step editors the
+  proxy's web layer holds (`:transform`, `:script`, …), which it maps to
+  the LiveComponent so that no plugin names a web module; or the plugin's
+  own LiveComponent module, for a plugin that brings its editor
+  (`AlterneraProxy.Plugin.Editor`). A constant: the registry reads it at
+  boot to check it, the editor each time a step is drawn.
+  """
+  @type editor :: {:builtin, atom()} | module()
 
   @typedoc """
   One settings key a plugin takes, for the generated reference.
@@ -440,7 +498,7 @@ defmodule AlterneraProxy.Plugin do
   @typedoc """
   A value the plugin's steps can produce (`outputs/0`). `kind` says what
   the value is, which bounds where a row may write it
-  (`Pipelines.Targets`): `:body` a body, `:status` a status code,
+  (`Plugin.Targets`): `:body` a body, `:status` a status code,
   `:headers` a head's headers (lower-cased names to values), `:value`
   anything else. `keyed?` says a row may pick one named value of it
   (`"key"`); `default?` marks the output a single `"target"` writes.
@@ -485,10 +543,8 @@ defmodule AlterneraProxy.Plugin do
   @callback response(map(), opts(), context()) :: head_result()
   @callback request_body(binary(), opts(), context()) :: body_result()
   @callback response_body(binary(), opts(), context()) :: body_result()
-  # The step editor for the plugin's settings: the id of an editor the proxy
-  # holds, which the web layer maps to its LiveComponent, so those plugins do
-  # not reference web modules; otherwise the plugin's own LiveComponent module.
-  @callback editor() :: atom()
+  # The step editor for the plugin's settings (`t:editor/0`).
+  @callback editor() :: editor()
   @callback describe(settings()) :: String.t()
   @callback settings_schema() :: [schema_field()]
   @callback exchange?(opts()) :: boolean()
@@ -539,13 +595,27 @@ defmodule AlterneraProxy.Plugin do
                       templates: 1,
                       tenant_vars?: 1
 
+  # The major version of this contract. Bumped only for a change the
+  # "Compatibility" rules above do not allow; every other change is a minor
+  # and needs no bump.
+  @sdk_version 1
+
+  @doc "The major version of the plugin contract this SDK implements."
+  @spec sdk_version() :: pos_integer()
+  def sdk_version, do: @sdk_version
+
   defmacro __using__(opts) do
     id = Keyword.fetch!(opts, :id)
     name = Keyword.fetch!(opts, :name)
     description = Keyword.fetch!(opts, :description)
     feature = Keyword.get(opts, :feature)
     directional = Keyword.get(opts, :directional, false)
+    sdk = Keyword.get(opts, :sdk, @sdk_version)
     docs = Keyword.get(opts, :docs)
+
+    unless is_integer(sdk) and sdk > 0 do
+      raise ArgumentError, "use AlterneraProxy.Plugin: sdk: must be a positive integer major"
+    end
 
     user_doc =
       if docs do
@@ -571,7 +641,8 @@ defmodule AlterneraProxy.Plugin do
           name: unquote(name),
           description: unquote(description),
           feature: unquote(feature),
-          directional: unquote(directional)
+          directional: unquote(directional),
+          sdk: unquote(sdk)
         }
       end
     end
@@ -639,7 +710,16 @@ defmodule AlterneraProxy.Plugin do
   defmacro __before_compile__(env) do
     phases = if Module.defines?(env.module, {:request, 3}), do: [:request], else: []
 
-    defaults = [
+    definitions =
+      for {function, definition} <- defaults(phases),
+          not Module.defines?(env.module, function),
+          do: definition
+
+    {:__block__, [], definitions}
+  end
+
+  defp defaults(phases) do
+    [
       {{:user_doc, 0},
        quote do
          @impl AlterneraProxy.Plugin
@@ -684,12 +764,5 @@ defmodule AlterneraProxy.Plugin do
            do: AlterneraProxy.Plugin.load_via_init(apply(__MODULE__, :init, [settings]))
        end}
     ]
-
-    definitions =
-      for {function, definition} <- defaults,
-          not Module.defines?(env.module, function),
-          do: definition
-
-    {:__block__, [], definitions}
   end
 end

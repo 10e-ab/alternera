@@ -192,7 +192,7 @@ defmodule AlterneraProxy.Pipelines.VarRefs do
   # The `{"in": "vars"}` locations steps read (not a To row's `to` or a
   # step's `target`, which write) and the `var` conditions. `to` and
   # `target` are the only keys a stored step writes a location under
-  # (`Pipelines.Targets`, and `written_names/2` here): a plugin that adds
+  # (`Plugin.Targets`, and `written_names/2` here): a plugin that adds
   # another must be added to both, or its writes count as reads and the
   # save refuses them.
   defp location_reads(%{"in" => "vars", "name" => name} = location) when is_binary(name),

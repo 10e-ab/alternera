@@ -74,8 +74,8 @@ defmodule AlterneraProxy.Plugins.Store do
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.Store.Limits
-  alias AlterneraProxy.Pipelines.Targets
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugin.Template
 
   @operations ~w(get put update delete list invalidate)
@@ -843,7 +843,7 @@ defmodule AlterneraProxy.Plugins.Store do
   end
 
   @impl true
-  def editor, do: :store
+  def editor, do: {:builtin, :store}
 
   @impl true
   def describe(%{"operation" => "invalidate", "cache" => cache}) when is_binary(cache),

@@ -556,7 +556,36 @@ defmodule AlterneraProxy.Plugins.Map.Editor do
         </div>
       </div>
 
-      <details id={"#{@prefix}-paste-panel"} class="text-xs">
+      <details id={"#{@prefix}-paste-panel"} class="text-xs" phx-hook=".PasteFocus">
+        <%!-- A colocated hook (`AlterneraProxy.Plugin.Editor`, "JS hooks and
+        CSS"): the package's JS lives with its editor and reaches the bundle
+        through `mix alternera.plugin_assets`. Opening the panel puts the
+        cursor in the textarea, and the panel stays open across a patch:
+        the server never renders `open`, so a re-render (the editing
+        presence the focus itself reports, the first keystroke's change)
+        would otherwise close it and drop the cursor. --%>
+        <script :type={Phoenix.LiveView.ColocatedHook} name=".PasteFocus">
+          export default {
+            mounted() {
+              this.open = this.el.open;
+              this.el.addEventListener("toggle", () => {
+                this.open = this.el.open;
+                if (this.el.open && !this.restoring) this.el.querySelector("textarea")?.focus();
+                this.restoring = false;
+              });
+            },
+            beforeUpdate() {
+              this.hadFocus = this.el.contains(document.activeElement);
+            },
+            updated() {
+              if (this.open && !this.el.open) {
+                this.restoring = true;
+                this.el.open = true;
+                if (this.hadFocus) this.el.querySelector("textarea")?.focus();
+              }
+            }
+          };
+        </script>
         <summary class="cursor-pointer text-gray-700 dark:text-gray-300">Paste rows</summary>
         <div class="mt-2 space-y-2">
           <textarea

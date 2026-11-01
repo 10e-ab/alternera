@@ -28,12 +28,14 @@ defmodule AlterneraProxy.Plugins do
   that live outside this list, a path dependency's for one. They are
   installed after the built-in ones, so `all/0` holds them and `shipped/0`
   does not. `check_configured!/0` stops the boot on a module that is not a
-  plugin or an id that is already taken, because `fetch/1` takes the first
-  match and a second plugin with that id would never run. The key is read
-  at compile time too: the user guide is compiled once and holds each
-  plugin's page, so a release refuses to boot on a list that differs from
-  the one it was built with. Set it in `config/config.exs`, not
-  `config/runtime.exs`.
+  plugin, one written against another major of the contract
+  (`AlterneraProxy.Plugin.sdk_version/0`), one whose `editor/0` names a
+  module that is no LiveComponent, or an id that is already taken, because
+  `fetch/1` takes the first match and a second plugin with that id would
+  never run. The key is read at compile time too: the user guide is
+  compiled once and holds each plugin's page, so `check_build!/0` refuses
+  to boot on a list that differs from the one the build saw. Set it in
+  `config/config.exs`, not `config/runtime.exs`.
   """
 
   use Boundary,
@@ -86,6 +88,29 @@ defmodule AlterneraProxy.Plugins do
   @spec documented() :: [module()]
   def documented, do: @shipped ++ @configured
 
+  @doc """
+  The OTP applications, other than the proxy's, that the plugins this build
+  knows come from: the experimental and configured packages. `mix
+  alternera.plugin_assets` brings their colocated hooks and their Tailwind
+  classes into the bundle.
+  """
+  @spec package_apps() :: [atom()]
+  def package_apps do
+    (@shipped ++ @experimental ++ @configured)
+    |> Enum.map(fn module ->
+      # `get_application/1` answers `:undefined` for a module not yet
+      # loaded, which would drop the package from the bundle in silence.
+      Code.ensure_loaded!(module)
+
+      case :application.get_application(module) do
+        {:ok, app} -> app
+        :undefined -> raise ArgumentError, "#{inspect(module)} belongs to no application"
+      end
+    end)
+    |> Enum.reject(&(&1 == :alternera_proxy))
+    |> Enum.uniq()
+  end
+
   @doc "The plugin with this id, or `:error` when none is installed."
   @spec fetch(String.t()) :: {:ok, module()} | :error
   def fetch(id) when is_binary(id) do
@@ -122,11 +147,17 @@ defmodule AlterneraProxy.Plugins do
 
   @doc """
   Checks the `:plugins` application env key. Raises on a module that does
-  not implement `AlterneraProxy.Plugin`, or on a plugin id that is taken.
+  not implement `AlterneraProxy.Plugin`, one written against another major
+  of the contract, one whose editor module is no LiveComponent, or on a
+  plugin id that is taken.
   """
   @spec check_configured!() :: :ok
   def check_configured! do
-    Enum.each(configured(), &check_plugin!/1)
+    Enum.each(configured(), fn module ->
+      check_plugin!(module)
+      check_sdk!(module)
+      check_editor!(module)
+    end)
 
     case all() |> Enum.map(& &1.__plugin__().id) |> then(&(&1 -- Enum.uniq(&1))) do
       [] ->
@@ -139,12 +170,90 @@ defmodule AlterneraProxy.Plugins do
     end
   end
 
+  @doc """
+  Checks that the `:plugins` key is the one the build saw: the user guide
+  holds a page per configured plugin and is compiled once, so a release
+  whose runtime list differs from `Plugins.documented/0`'s would serve a
+  guide for other plugins. Raises on a difference.
+  """
+  @spec check_build!() :: :ok
+  def check_build! do
+    case {configured(), @configured} do
+      {same, same} ->
+        :ok
+
+      {runtime, built} ->
+        raise ArgumentError,
+              "plugins configured under :alternera_proxy, :plugins differ from the ones this " <>
+                "build was compiled with (#{inspect(runtime)} against #{inspect(built)}); " <>
+                "set the key in config/config.exs and rebuild"
+    end
+  end
+
   defp check_plugin!(module) do
     unless Code.ensure_loaded?(module) and function_exported?(module, :__plugin__, 0) do
       raise ArgumentError,
             "#{inspect(module)} under :alternera_proxy, :plugins is not a plugin " <>
               "(use AlterneraProxy.Plugin)"
     end
+  end
+
+  # A plugin written against another major of the contract would meet
+  # callbacks and shapes it does not know; it is refused rather than run.
+  defp check_sdk!(module) do
+    current = AlterneraProxy.Plugin.sdk_version()
+
+    case Map.get(module.__plugin__(), :sdk) do
+      ^current ->
+        :ok
+
+      other ->
+        raise ArgumentError,
+              "#{inspect(module)} under :alternera_proxy, :plugins was written against plugin " <>
+                "SDK #{inspect(other)}; this proxy implements #{current}"
+    end
+  end
+
+  # A configured plugin's `editor/0` names its own LiveComponent (the
+  # proxy holds no editor for it); anything else would fail when the step
+  # is first drawn.
+  defp check_editor!(module) do
+    case module.editor() do
+      {:builtin, id} when is_atom(id) ->
+        # The proxy's editors are the ones its own plugins return; another
+        # id would only fail in `Editor.StepBodies.step_editor/1`, when the
+        # step is first drawn.
+        unless id in builtin_editor_ids() do
+          raise ArgumentError,
+                "#{inspect(module)} under :alternera_proxy, :plugins names the built-in editor " <>
+                  "#{inspect(id)}, which the proxy has none of (it has " <>
+                  "#{inspect(builtin_editor_ids())})"
+        end
+
+        :ok
+
+      editor when is_atom(editor) ->
+        # `use Phoenix.LiveComponent` defines `__live__/0`; `render/1` alone
+        # is also a function component, which `<.live_component>` cannot
+        # mount.
+        unless Code.ensure_loaded?(editor) and function_exported?(editor, :__live__, 0) and
+                 function_exported?(editor, :render, 1) do
+          raise ArgumentError,
+                "#{inspect(module)} under :alternera_proxy, :plugins names #{inspect(editor)} " <>
+                  "as its editor, which is not a LiveComponent"
+        end
+
+        :ok
+
+      other ->
+        raise ArgumentError,
+              "#{inspect(module)} under :alternera_proxy, :plugins has an editor/0 that is " <>
+                "neither {:builtin, id} nor a module: #{inspect(other)}"
+    end
+  end
+
+  defp builtin_editor_ids do
+    for module <- @shipped ++ @experimental, {:builtin, id} <- [module.editor()], do: id
   end
 
   defp built_in do

@@ -7,7 +7,7 @@ defmodule AlterneraProxy.Plugins.Fail do
 
       %{"type" => "not_found", "message" => "no route for ${path}", "status" => 404}
 
-  `type` is a slug (`Pipelines.Runner.Error.valid_type?/1`), `failed` when
+  `type` is a slug (`Plugin.Error.valid_type?/1`), `failed` when
   left out; a pipeline may use its own vocabulary, and a catch matches any
   type. `message` is a template (`${var.<name>}`, `${error.<name>}`,
   `${path}`, …). `status` (100..599), when given, is the error's
@@ -29,7 +29,7 @@ defmodule AlterneraProxy.Plugins.Fail do
       "Raises an error of a chosen type, with a message and optionally a status, for a try's catch or On error to handle.",
     feature: nil
 
-  alias AlterneraProxy.Pipelines.Runner.Error
+  alias AlterneraProxy.Plugin.Error
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Template
 
@@ -160,7 +160,7 @@ defmodule AlterneraProxy.Plugins.Fail do
   def templates(_settings), do: []
 
   @impl true
-  def editor, do: :fail
+  def editor, do: {:builtin, :fail}
 
   @impl true
   def settings_schema do

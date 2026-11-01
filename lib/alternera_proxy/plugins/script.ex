@@ -94,10 +94,10 @@ defmodule AlterneraProxy.Plugins.Script do
   alias AlterneraProxy.MediaType
   alias AlterneraProxy.Pipelines.AllowedMethods
   alias AlterneraProxy.Pipelines.Runner.Error
-  alias AlterneraProxy.Pipelines.Targets
   alias AlterneraProxy.Plugin.JsonArrayStream
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugins.JsonPathSeek
   alias AlterneraProxy.Plugins.Script.Lua
   alias AlterneraProxy.Plugins.Script.Reads
@@ -748,7 +748,7 @@ defmodule AlterneraProxy.Plugins.Script do
   end
 
   @impl true
-  def editor, do: :script
+  def editor, do: {:builtin, :script}
 
   # The script reads the tenant's variables by name (`tenant.var`,
   # `tenant.secret`): the runner loads them for it. A name only known when

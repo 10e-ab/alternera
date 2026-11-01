@@ -27,7 +27,7 @@ defmodule AlterneraProxy.Plugins.Validate do
   The step registers `valid` (`true` or `false`) and `errors` (a list of
   `%{"path" => …, "message" => …}`, empty when valid, at most
   50 entries of at most 500 bytes each and one more saying how many
-  were left out), which its To list (`"targets"`, `Pipelines.Targets`) may
+  were left out), which its To list (`"targets"`, `Plugin.Targets`) may
   write. `on_invalid` says what a mismatch is: `"fail"` (the default, as
   above) fails the step, its rows' values on the error (`error.outputs`);
   `"continue"` makes it a result: the step writes `valid: false` and the
@@ -45,7 +45,7 @@ defmodule AlterneraProxy.Plugins.Validate do
     directional: true
 
   alias AlterneraProxy.JsonSchema
-  alias AlterneraProxy.Pipelines.Targets
+  alias AlterneraProxy.Plugin.Targets
 
   @keys ~w(direction schema on_invalid targets)
   @on_invalid ~w(fail continue)
@@ -274,7 +274,7 @@ defmodule AlterneraProxy.Plugins.Validate do
   end
 
   @impl true
-  def editor, do: :validate
+  def editor, do: {:builtin, :validate}
 
   @impl true
   def settings_schema do

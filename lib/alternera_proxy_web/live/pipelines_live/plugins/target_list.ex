@@ -1,7 +1,7 @@
 defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TargetList do
   @moduledoc """
   The **To** of a step whose plugin registers several outputs
-  (`AlterneraProxy.Plugin`'s `outputs/0`, read by `Pipelines.Targets`): a
+  (`AlterneraProxy.Plugin`'s `outputs/0`, read by `Plugin.Targets`): a
   list of rows, each one output written to one place. Mounted by the
   `RequestEditor`, the `ValidateEditor` and the `ScriptEditor`.
 
@@ -257,7 +257,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TargetList do
     target_kinds = LocationPicker.kinds("target", side)
     only = fn names -> Enum.filter(target_kinds, &(elem(&1, 0) in names)) end
 
-    # `Pipelines.Targets` lets every output but headers write the response
+    # `Plugin.Targets` lets every output but headers write the response
     # status where the response is written: a script's named value
     # (outputs.status) sets it as a Request step's status does.
     status =

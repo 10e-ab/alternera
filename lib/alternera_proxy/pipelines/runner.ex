@@ -173,13 +173,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.Store.Flight
   alias AlterneraProxy.Pipelines.Store.Limits, as: StoreLimits
   alias AlterneraProxy.Pipelines.Store.ResponseFill
-  alias AlterneraProxy.Pipelines.Targets
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Pipelines.UnresolvedVariableError
   alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.StepOutputs
+  alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugins
   alias AlterneraProxy.Plugins.ForEach
   alias AlterneraProxy.Plugins.Script.Reads
@@ -6174,7 +6174,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # An ETS read of `Testing.VariableSubstitutor`'s cache; the database only
   # after a variable changed. A secret reference resolves to one stamped
   # with the exchange's token (`secret_token/1`), the only kind the socket
-  # write resolves (`Pipelines.WireSecrets`).
+  # write resolves (`Pipelines.WireSecrets`); the step's scope holds the
+  # secrets' names, never their values (`TenantVars.for_step/1`).
   defp with_tenant_vars(context, %{tenant_vars?: true}, frame) do
     case Map.get(context, :tenant_id) || tenant_of(frame) do
       nil ->
@@ -6187,6 +6188,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
           tenant_id
           |> TenantVars.scope(TenantVars.environment(frame.pipeline))
           |> TenantVars.with_token(secret_token(frame))
+          |> TenantVars.for_step()
         )
     end
   end
