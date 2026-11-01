@@ -10,7 +10,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderWindowPacingTest do
   the holder may send few enough updates per window for that count to stay far
   below the limit: `H2FlowControl.pace_stream_credit/1`.
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias AlterneraProxy.Proxy.Streaming.{
     H2ConnectionHolder,
