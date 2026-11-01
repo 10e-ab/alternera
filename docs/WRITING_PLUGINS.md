@@ -96,8 +96,9 @@ mix assets.build
 
 With the file present the lock is `plugins.lock`, git-ignored and seeded from
 `mix.lock`, so your build changes no tracked file. In a Docker build the file and
-the lock are copied in. A `path:` dependency outside the build context cannot
-work there, and a private git dependency needs build secrets.
+the lock are copied in, before `mix deps.get`, and only `packages/` comes with
+them: a `path:` dependency has to live under `packages/` there, and a private git
+dependency needs build secrets. The dev image builds without plugins.
 
 ## An example
 
