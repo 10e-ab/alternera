@@ -120,6 +120,14 @@ defmodule AlterneraProxy.Proxy.ReplayExecutorDirectTest do
       refute request =~ "direct-site.test"
     end
 
+    test "a URL with a scheme of no use is refused, not raised on", ctx do
+      put_site("direct-site.test", %{upstream: upstream(ctx.port)})
+
+      for url <- ["//direct-site.test/a", "ftp://direct-site.test/a"] do
+        assert {:error, _message} = ReplayExecutor.replay(site_attrs(url, []), timeout: 5_000)
+      end
+    end
+
     test "an answer-only site has no upstream to send to" do
       put_site("direct-site.test", %{upstream: nil})
       attrs = site_attrs("https://direct-site.test/a", [])

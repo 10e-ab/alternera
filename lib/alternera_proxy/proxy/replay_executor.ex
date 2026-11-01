@@ -179,7 +179,10 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
         {:error, "This reverse site answers by itself: it has no upstream to send to"}
 
       {:ok, %{tenant_id: ^tenant_id} = site} ->
-        {:ok, Map.put(site, :public, uri)}
+        # The dial takes the upstream's scheme: the URL's is checked here.
+        with {:ok, scheme} <- scheme_atom(uri.scheme) do
+          {:ok, Map.put(site, :public, %{scheme: scheme, host: uri.host, port: uri.port})}
+        end
 
       _no_site_of_this_tenant ->
         {:ok, nil}
@@ -213,9 +216,7 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
     if Enum.any?(headers, &host_header?/1) do
       headers
     else
-      scheme = String.to_existing_atom(public.scheme)
-      value = %{scheme: scheme, host: public.host, port: public.port}
-      [{"Host", H1PoolForwarder.reverse_host_value(value)} | headers]
+      [{"Host", H1PoolForwarder.reverse_host_value(public)} | headers]
     end
   end
 
