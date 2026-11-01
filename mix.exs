@@ -19,7 +19,13 @@ defmodule AlterneraProxy.MixProject do
       # (config/runtime.exs) uses Cloak.Ciphers.AES.GCM for both its tags
       # and nothing in the tree names the CTR cipher. No fixed release yet;
       # drop this entry when Cloak ships one.
-      hex: [ignore_advisories: ["CVE-2026-95105"]],
+      # CVE-2026-117656: Assent's Apple strategy trusts the unsigned `user`
+      # callback parameter. It comes in through ash_authentication, whose
+      # stable releases cap assent below 0.3; the fix is 0.3.2. Only the
+      # password and api_key strategies are configured and nothing calls
+      # Assent. Drop this entry when a stable ash_authentication allows
+      # assent 0.3.2, and before adding any Apple sign-in.
+      hex: [ignore_advisories: ["CVE-2026-95105", "CVE-2026-117656"]],
       test_coverage: [tool: ExCoveralls],
       preferred_cli_env: [
         coveralls: :test,
