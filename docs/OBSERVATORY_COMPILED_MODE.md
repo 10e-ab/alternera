@@ -135,6 +135,8 @@ it, is not the machine running the suites.
   against a target that shares the Observatory host's loopback: the same
   machine, or a container on the host network.
 - Download runs have no such constraint.
+- `docker-compose.prod.yml` binds the web port to `127.0.0.1`, so a target
+  deployed with it answers on Caddy's `https` port 443, not on `:4000`.
 
 The pre-run check tells *unreachable*, *authentication failed* and *test
 mode not enabled* apart.

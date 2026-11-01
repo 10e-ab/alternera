@@ -55,8 +55,9 @@ services:
       postgres:
         condition: service_healthy
     # Host networking so the proxy sees real client IPs (required for
-    # IP-based tenant identification). Web UI listens on :4000 (loopback use
-    # only — Caddy fronts it on :443), proxy on :8888.
+    # IP-based tenant identification). Web UI listens on 127.0.0.1:4000
+    # (WEB_BIND_ADDRESS in deploy/app.env; Caddy fronts it on :443), proxy on
+    # :8888 on every interface.
     network_mode: host
     # The app runs as nobody; joining the deploy user's group lets it read
     # group-readable (0640) key files in the /certs mount without per-file
@@ -67,7 +68,10 @@ services:
       nofile:
         soft: 65536
         hard: 524288
-    env_file: .env.prod
+    # In order: a value in .env.prod overrides the default in deploy/app.env.
+    env_file:
+      - deploy/app.env
+      - .env.prod
     # Deliberately NOT /app/bin/server: that script cd's into /app/bin,
     # which would resolve the relative storage paths (priv/ssl, logs) to
     # /app/bin/... off the mounted volumes. Start from /app instead.
