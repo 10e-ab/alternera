@@ -644,6 +644,12 @@
   #workbench-modal-body .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) {
     --alternera-flow-head-top: -1rem;
   }
+  /* The Workbench's Close and Create float over the body's bottom-right
+   * corner, which is the side panel's: its last line scrolls clear of them.
+   * Important over the panel's own `py-3`, a utility, which beats this layer. */
+  #workbench-modal-body .alternera-flow-details > .overflow-y-auto {
+    padding-bottom: 4.5rem !important;
+  }
   [data-workbench-scroll] .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) {
     --alternera-flow-head-top: -0.75rem;
   }

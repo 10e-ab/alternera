@@ -287,6 +287,21 @@ defmodule AlterneraProxy.Proxy.Streaming.H2MapScriptBodyTest do
     assert content_type_of(original) == "text/plain"
   end
 
+  test "a rewritten body keeps the head the client sent", ctx do
+    create_pipeline(ctx.tenant, [script_step("request", ~s|return body .. " and more"|)])
+
+    post(ctx, "hello", ~s({"ok":true}),
+      headers: [{"content-type", "text/plain"}],
+      auth_info: %{}
+    )
+
+    assert upstream_body() == "hello and more"
+
+    recorded = await_recorded_exchange(ctx.tenant.id)
+    assert %{"headers" => original} = recorded.original_request
+    assert content_type_of(original) == "text/plain"
+  end
+
   test "a Script's second value replaces the response's content-type", ctx do
     create_pipeline(ctx.tenant, [
       script_step("response", ~s|return string.upper(body), "text/x-shout"|)

@@ -5240,7 +5240,10 @@ forwarder in `handle_pipeline_decision/3`, the holder codec in
 redacts the forwarded ones (`DataRedactor.redact_headers/2`, credential
 redaction) and `HttpExchangeRecorder` stores it in
 `http_exchanges.original_request` as `"method"`, `"url"`, `"headers"`;
-every row carries the key, nil when no pipeline changed the head.
+every row carries the key, nil when no pipeline changed the head. A rewritten
+request body counts as a change to the head, whose `content-length` it moved:
+`keep_original_request` stores the original for it too, so the client's length
+is not lost to the forwarded head, while `request_body` stays the client's.
 `MaskApiResults` masks its headers and URL query on API reads.
 
 The response headers are recorded as returned, after the response steps.
@@ -5581,6 +5584,15 @@ the newest: a token fetch has no parent and shares the trace, before the replay
 (an auth profile's) or after it (a pipeline step's), so order does not tell them
 apart. A pipeline that did not run is reported on the exchange others ran on,
 else the newest.
+
+In `:direct` mode a `:reverse` exchange goes to the origin of its site:
+`site_origin/3` looks the URL's host up in `SiteCache.match/1`, and a site of
+the replay's tenant replaces the URL's scheme, host and port with its upstream.
+The public name would lead back to the proxy. The request goes as HTTP/1.1,
+since the recorded protocol is the client's and `Host` does not survive HTTP/2
+here; `:rewrite` names the upstream in `Host`, `:preserve` keeps the row sent or
+fills in the public name. An answer-only site is refused. A host that is no site
+of this tenant's, a disabled site's included, is dialled as typed.
 
 The dialog can open with no stored exchange. `open_copy` reads the pipeline's
 copy (`PreviewSetup.linked_copy/4`, `ExchangeSnapshot.as_exchange/2`), which

@@ -367,6 +367,37 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowNewTest do
       assert has_element?(view, ~s|[data-flow-node="before/0"]|, "Callee")
     end
 
+    test "a Call step in the draft offers the tenant's pipelines", %{conn: conn, tenant: tenant} do
+      callee =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            name: "Callee",
+            host_pattern: "callee.example.com",
+            priority: 100,
+            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          },
+          authorize?: false,
+          tenant: tenant.id
+        )
+        |> Ash.create!(tenant: tenant.id)
+
+      {:ok, view, _html} = live(conn, ~p"/pipelines/new/flow?pipeline_layout=text")
+
+      edit_text(view, %{
+        "name" => "Calls",
+        "host_pattern" => "c.example.com",
+        "before" => "[{id: call-it, plugin: call, settings: {}}]"
+      })
+
+      view |> element("#pipeline-flow") |> render_hook("flow_layout", %{"layout" => "canvas"})
+      render_hook(view, "select_node", %{"path" => "before/0"})
+
+      assert has_element?(view, ~s|select[name$="-pipeline"] option[value="#{callee.id}"]|)
+    end
+
     test "an earlier revision is still refused", %{conn: conn, tenant: tenant} do
       pipeline =
         Pipeline

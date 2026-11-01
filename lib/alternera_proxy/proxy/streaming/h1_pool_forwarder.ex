@@ -1771,7 +1771,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       )
 
     parsed
-    |> keep_original_request(state, plan.content_type)
+    |> keep_original_request(state, :head)
     |> put_request_head(headers, case_map)
     |> Map.put(:streamed_request, plan)
   end
@@ -1846,7 +1846,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
         parsed
         |> hold_body(rewritten)
-        |> keep_original_request(state, if(changes == [], do: new_type, else: :head))
+        |> keep_original_request(state, :head)
         |> put_rewritten_request_body(entity, new_entity, new_type)
         |> put_request_head_changes(changes)
         |> record_request_body_outcome({:applied, skipped})
@@ -2033,13 +2033,13 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp put_request_head_changes(parsed, changes),
     do: put_request_head(parsed, ExchangeHeads.apply(parsed.headers, changes))
 
-  # A body step that set the content type changed the head: the head as
-  # the client sent it goes to the recording (`Proxy.OriginalRequest`)
+  # A rewritten body changed the head, its length if nothing else: the head
+  # as the client sent it goes to the recording (`Proxy.OriginalRequest`)
   # unless a request step already put it there. The request head is not
   # on the wire yet: the body is read and rewritten before `forward/2`.
   defp keep_original_request(parsed, _state, nil), do: parsed
 
-  defp keep_original_request(parsed, state, _type) do
+  defp keep_original_request(parsed, state, :head) do
     case meta_of(parsed) do
       %{original_request: %{}} ->
         parsed
@@ -5547,7 +5547,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp reverse_apply_host_policy(lines, _reverse, _fixed), do: lines
 
-  defp reverse_host_value(%{scheme: scheme, host: host, port: port}) do
+  @doc false
+  def reverse_host_value(%{scheme: scheme, host: host, port: port}) do
     host = bracket_ipv6(host)
     if port == reverse_default_port(scheme), do: host, else: "#{host}:#{port}"
   end

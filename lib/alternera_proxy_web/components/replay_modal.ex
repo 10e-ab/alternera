@@ -2383,7 +2383,9 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
           phx-target={@myself}
         >
           <%!-- Method + URL + Send --%>
-          <div class="flex items-stretch gap-2">
+          <%!-- Send takes the next line before the URL gets too short to
+               read, as in a split Workbench pane. --%>
+          <div class="flex flex-wrap items-stretch gap-2">
             <select
               name="method"
               aria-label="HTTP method"
@@ -2405,7 +2407,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
               autocomplete="off"
               spellcheck="false"
               placeholder="https://example.com/path?key=value"
-              class={[input_class(), "flex-1 min-w-0 font-mono"]}
+              class={[input_class(), "flex-[1_1_12rem] min-w-0 font-mono"]}
             />
 
             <button
