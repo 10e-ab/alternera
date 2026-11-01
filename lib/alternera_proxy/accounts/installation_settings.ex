@@ -26,7 +26,7 @@ defmodule AlterneraProxy.Accounts.InstallationSettings do
   `:ssrf_connect_allowlist` list. It only counts while the `:multi_user`
   licensing gate is on, and it is read and written only through
   `AlterneraProxy.SystemSettings`, which normalises the entries
-  (`AlterneraProxy.Proxy.SsrfAllowlist.normalize/1`) before
+  (`AlterneraProxy.SsrfAllowlist.normalize/1`) before
   `:set_ssrf_allowlist` validates and stores them.
 
   `smtp_password_encrypted` and `oauth_client_secret_encrypted` are
@@ -56,7 +56,7 @@ defmodule AlterneraProxy.Accounts.InstallationSettings do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
-  alias AlterneraProxy.Proxy.SsrfAllowlist
+  alias AlterneraProxy.SsrfAllowlist
 
   postgres do
     table "installation_settings"
@@ -232,7 +232,7 @@ defmodule AlterneraProxy.Accounts.InstallationSettings do
       Upsert the operator's SSRF allowlist. Called only from
       `AlterneraProxy.SystemSettings.put_ssrf_allowlist/1`, which validates
       and normalises the entries first
-      (`AlterneraProxy.Proxy.SsrfAllowlist.normalize/1`); the validation
+      (`AlterneraProxy.SsrfAllowlist.normalize/1`); the validation
       below re-checks each normalised entry. The `upsert_fields` list only
       `ssrf_allowlist`, so an upsert never clobbers the licence key, the
       email columns or the assistant columns.

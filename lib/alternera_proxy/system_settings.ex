@@ -3,7 +3,7 @@ defmodule AlterneraProxy.SystemSettings do
   Persistence facade for installation-wide settings that are NOT the licence
   key — outbound email (SMTP), the assistant's switch and retention, and the
   SSRF allowlist saved on Admin → System (`put_ssrf_allowlist/1`; the dial
-  path reads its snapshot, `AlterneraProxy.Proxy.SsrfAllowlist`). Mirrors
+  path reads its snapshot, `AlterneraProxy.SsrfAllowlist`). Mirrors
   `AlterneraProxy.Licensing.Store`: wraps the singleton
   `AlterneraProxy.Accounts.InstallationSettings` row so callers never touch
   that resource, its actor, or its policy bypass directly. Every read and
@@ -75,7 +75,7 @@ defmodule AlterneraProxy.SystemSettings do
   require Logger
 
   alias AlterneraProxy.Accounts.InstallationSettings
-  alias AlterneraProxy.Proxy.SsrfAllowlist
+  alias AlterneraProxy.SsrfAllowlist
   alias AlterneraProxy.SystemActor
   alias AlterneraProxy.Vault
 
@@ -369,7 +369,7 @@ defmodule AlterneraProxy.SystemSettings do
   @doc """
   The SSRF allowlist saved on Admin → System, as stored, whether or not the
   `:multi_user` gate counts it. Reads the database: the dial path reads the
-  snapshot instead (`AlterneraProxy.Proxy.SsrfAllowlist`), which
+  snapshot instead (`AlterneraProxy.SsrfAllowlist`), which
   `SsrfAllowlist.Loader` fills from here. `:error` (logged) when the row
   cannot be read; a missing row is an empty list.
   """
@@ -392,7 +392,7 @@ defmodule AlterneraProxy.SystemSettings do
   Saves the SSRF allowlist entered on Admin → System, replacing the saved
   one. `hosts` is a list or a string separated by commas, whitespace or
   newlines; it is normalised and checked by
-  `AlterneraProxy.Proxy.SsrfAllowlist.normalize/1`. Gated on `:multi_user`
+  `AlterneraProxy.SsrfAllowlist.normalize/1`. Gated on `:multi_user`
   like `put_email/1`. On success this node's snapshot is replaced before
   the save is announced to the others, so the next dial here sees it.
 

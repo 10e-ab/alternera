@@ -7,7 +7,7 @@ defmodule AlterneraProxyWeb.Admin.SystemTab do
       with the `:multi_user` gate (`multi_user?` from `AdminLive`), which is
       also what `SystemSettings.put_email/1` checks before writing.
     * **Allowed upstream addresses** — the hosts the SSRF guard lets
-      through (`AlterneraProxy.Proxy.SsrfAllowlist`). **From the environment**
+      through (`AlterneraProxy.SsrfAllowlist`). **From the environment**
       shows the configured list read-only, with where it came from; **Added
       here** is a textarea of the saved list, read from the database on
       mount (`SystemSettings.read_ssrf_allowlist/0`), checked entry by entry
@@ -94,7 +94,7 @@ defmodule AlterneraProxyWeb.Admin.SystemTab do
 
   alias AlterneraProxy.Email
   alias AlterneraProxy.ErrorMessage
-  alias AlterneraProxy.Proxy.SsrfAllowlist
+  alias AlterneraProxy.SsrfAllowlist
   alias AlterneraProxy.SystemSettings
   alias AlterneraProxyWeb.UserDocs.Help
 

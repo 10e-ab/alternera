@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Proxy.SsrfProtection do
+defmodule AlterneraProxy.SsrfProtection do
   import Bitwise
 
   @moduledoc """
@@ -37,13 +37,13 @@ defmodule AlterneraProxy.Proxy.SsrfProtection do
 
   require Logger
 
-  alias AlterneraProxy.Proxy.SsrfAllowlist
+  alias AlterneraProxy.SsrfAllowlist
 
   @doc """
   The hosts exempt from the address check: the configured list
   (`:ssrf_connect_allowlist`, `SSRF_CONNECT_ALLOWLIST`) and, while the
   `:multi_user` licensing gate is on, the list saved on Admin → System
-  (`AlterneraProxy.Proxy.SsrfAllowlist.effective/0`). No database read: the
+  (`AlterneraProxy.SsrfAllowlist.effective/0`). No database read: the
   saved list is a `:persistent_term` snapshot. Every caller that dials or
   checks a target passes this as `:allowlist`.
   """

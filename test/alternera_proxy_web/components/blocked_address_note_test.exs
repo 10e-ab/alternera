@@ -20,7 +20,7 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNoteTest do
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Proxy.InboundConnection
-  alias AlterneraProxy.Proxy.SsrfAllowlist
+  alias AlterneraProxy.SsrfAllowlist
   alias AlterneraProxyWeb.Components.BlockedAddressNote
   alias AlterneraProxyWeb.Components.ConnectionComponents
   alias AlterneraProxyWeb.Components.HttpExchangeComponents

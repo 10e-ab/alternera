@@ -157,7 +157,9 @@ core: they ask `Checks.ActorRoles`, which `:actor_roles` points at
 check depend at compile time on nothing beyond it. The SSL notifiers do
 the same through `SSL.Notifiers.Effects` (`:ssl_notifier_effects`), and
 `Accounts` reaches the parts above the Kernel through `Accounts.Hooks`
-(`:accounts_hooks`, implemented by `Application.AccountsHooks`). The
+(`:accounts_hooks`, implemented by `Application.AccountsHooks`), and
+`SettingsCache` through `SettingsCache.Hooks` (`:settings_cache_hooks`,
+implemented by `Application.SettingsCacheHooks`). The
 router names `LiveUserAuth` in `sign_in_route`'s `on_mount` through
 `AlterneraProxyWeb.runtime_aliases/1`, so it is a runtime dependency there
 as it is in Phoenix's own `live_session`. The Pipelines domain's code
@@ -244,10 +246,16 @@ long as `Matching.semantics_version/0` holds; moving the generated calls would
 strand every stored module, and a version bump would send every tenant to the
 interpreted matcher until it recompiles.
 
+`SsrfProtection` and `SsrfAllowlist` sit in the Kernel for the same reason, and
+so does `SsrfAllowlist.Loader`, which fills the saved list's snapshot: `Proxy`,
+`SSL`, `Assistant` and Web all ask the guard, the guard needs nothing above the
+Kernel, and `SystemSettings` and `InstallationSettings` validate and save the
+list.
+
 The boundary graph may not have a cycle, and the code has some: `Proxy` and
 `SSL`, `Proxy` and `ReverseProxy`, and `Pipelines`, `Plugins` and `Testing`.
 The reference against the direction of the layers is listed in the caller's
-`dirty_xrefs`, 33 modules in all, 3 of them on the Kernel. The compiler
+`dirty_xrefs`, 29 modules in all, none of them on the Kernel. The compiler
 reports an entry nothing references any more, so the list only shrinks.
 
 The tenant lifecycle is not one of those cycles, although nearly every part
@@ -257,6 +265,9 @@ root because it calls all those parts. One module holds the steps rather than
 a list per part because the order of a tenant's cleanup crosses the parts:
 Kernel, `Proxy`, Kernel, `Pipelines`, `Testing`, `SSL`, `ReverseProxy`, `SSL`.
 The steps are in code rather than in config so that the compiler checks them.
+`SettingsCache` keeps a tenant's active certificate id and tells the pools when
+what they verify against changes, so it asks `SettingsCache.Hooks` for both, the
+same way.
 
 Boundary sees calls and struct uses, not a module merely named. A `resource`
 line in an Ash domain, a relationship's destination and a child in a

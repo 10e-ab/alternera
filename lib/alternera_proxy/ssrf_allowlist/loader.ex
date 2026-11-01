@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.Proxy.SsrfAllowlist.Loader do
+defmodule AlterneraProxy.SsrfAllowlist.Loader do
   @moduledoc """
   Supervisor child that fills the saved SSRF allowlist's snapshot
-  (`AlterneraProxy.Proxy.SsrfAllowlist`) from the database, keeps re-reading
+  (`AlterneraProxy.SsrfAllowlist`) from the database, keeps re-reading
   it, and re-reads it at once when another node announces a save.
 
   Placed right after `AlterneraProxy.Licensing.Loader`, which has already
@@ -19,7 +19,7 @@ defmodule AlterneraProxy.Proxy.SsrfAllowlist.Loader do
 
   require Logger
 
-  alias AlterneraProxy.Proxy.SsrfAllowlist
+  alias AlterneraProxy.SsrfAllowlist
   alias AlterneraProxy.SystemSettings
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)

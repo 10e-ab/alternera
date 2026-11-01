@@ -1,7 +1,7 @@
 defmodule AlterneraProxyWeb.Components.BlockedAddressNote do
   @moduledoc """
   The fix-it note under an exchange or a connection the SSRF guard
-  (`AlterneraProxy.Proxy.SsrfProtection`) refused: an exchange recorded with
+  (`AlterneraProxy.SsrfProtection`) refused: an exchange recorded with
   `termination_reason: :refused_address`, and an inbound connection closed
   with `close_reason: "ssrf_blocked"`. The wording lives here only, and has
   to agree with `docs/user/blocked-upstream-addresses.md`.
@@ -43,8 +43,8 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNote do
   require Logger
 
   alias AlterneraProxy.Proxy.ReverseSite
-  alias AlterneraProxy.Proxy.SsrfAllowlist
-  alias AlterneraProxy.Proxy.SsrfProtection
+  alias AlterneraProxy.SsrfAllowlist
+  alias AlterneraProxy.SsrfProtection
   alias AlterneraProxyWeb.UserDocs.Help
 
   @env_var "SSRF_CONNECT_ALLOWLIST"

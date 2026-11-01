@@ -31,13 +31,13 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
   require Logger
 
   alias AlterneraProxy.Proxy.ConnectionRecorder
-  alias AlterneraProxy.Proxy.SsrfProtection
   alias AlterneraProxy.Proxy.Streaming.H1ChunkedDecoder
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
   alias AlterneraProxy.Proxy.Streaming.Http1Head
   alias AlterneraProxy.Proxy.Streaming.SelfLoopGuard
   alias AlterneraProxy.Proxy.TlsInfoExtractor
   alias AlterneraProxy.SSL.CertificateVerifier
+  alias AlterneraProxy.SsrfProtection
 
   @recv_timeout_default 60_000
   @max_headers_size 64 * 1024

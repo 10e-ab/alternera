@@ -17,7 +17,7 @@ defmodule AlterneraProxyWeb.Admin.SystemTabSsrfAllowlistTest do
   import AlterneraProxy.TestHelpers
 
   alias AlterneraProxy.Licensing
-  alias AlterneraProxy.Proxy.SsrfAllowlist
+  alias AlterneraProxy.SsrfAllowlist
   alias AlterneraProxy.SystemSettings
 
   @path "/admin?admin_tab=system"

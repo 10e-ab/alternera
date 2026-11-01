@@ -51,9 +51,9 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
   alias AlterneraProxy.Proxy.HttpProxyServer
   alias AlterneraProxy.Proxy.InternalAuth
   alias AlterneraProxy.Proxy.ResponseBodyLimit
-  alias AlterneraProxy.Proxy.SsrfProtection
   alias AlterneraProxy.Proxy.TraceContext
   alias AlterneraProxy.SSL.CertificateVerifier
+  alias AlterneraProxy.SsrfProtection
 
   @proxy_host "127.0.0.1"
   # Generous default — replays can hit slow upstreams, and the user can abort

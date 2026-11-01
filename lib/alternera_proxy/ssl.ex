@@ -9,7 +9,6 @@ defmodule AlterneraProxy.SSL do
     dirty_xrefs: [
       AlterneraProxy.Proxy.PoolManager,
       AlterneraProxy.Proxy.SecureIngress,
-      AlterneraProxy.Proxy.SsrfProtection,
       AlterneraProxy.Proxy.Streaming.H1Grammar,
       AlterneraProxy.Proxy.Streaming.SelfLoopGuard
     ],

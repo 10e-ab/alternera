@@ -1,11 +1,11 @@
-defmodule AlterneraProxy.Proxy.SsrfAllowlistTest do
+defmodule AlterneraProxy.SsrfAllowlistTest do
   # async: false — the saved snapshot is a VM-global persistent term and the
   # configured list is application env.
   use ExUnit.Case, async: false
 
   alias AlterneraProxy.Licensing
-  alias AlterneraProxy.Proxy.SsrfAllowlist
-  alias AlterneraProxy.Proxy.SsrfProtection
+  alias AlterneraProxy.SsrfAllowlist
+  alias AlterneraProxy.SsrfProtection
 
   setup do
     previous = Application.get_env(:alternera_proxy, :ssrf_connect_allowlist, [])

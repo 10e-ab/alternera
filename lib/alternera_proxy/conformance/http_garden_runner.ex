@@ -95,7 +95,7 @@ defmodule AlterneraProxy.Conformance.HttpGardenRunner do
   alias AlterneraProxy.Conformance.HttpGardenReport
   alias AlterneraProxy.Conformance.LoopbackRelay
   alias AlterneraProxy.Conformance.Waivers
-  alias AlterneraProxy.Proxy.SsrfAllowlist
+  alias AlterneraProxy.SsrfAllowlist
 
   require Logger
 

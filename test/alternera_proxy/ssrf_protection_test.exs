@@ -1,6 +1,6 @@
-defmodule AlterneraProxy.Proxy.SsrfProtectionTest do
+defmodule AlterneraProxy.SsrfProtectionTest do
   use ExUnit.Case, async: true
-  alias AlterneraProxy.Proxy.SsrfProtection
+  alias AlterneraProxy.SsrfProtection
 
   describe "resolve_connection/3 - Public IPs" do
     test "allows connection to public IPv4 addresses" do

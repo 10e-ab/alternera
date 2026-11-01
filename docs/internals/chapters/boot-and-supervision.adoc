@@ -42,7 +42,7 @@ Tables and state created here, in order:
 * `ConnectionCleanupWorker.record_boot_time/0` stores the cutoff the
   connection sweeper uses.
 * The SSRF allowlist saved on Admin → System is not read here either:
-  `Proxy.SsrfAllowlist.Loader`, the child right after `Licensing.Loader`
+  `SsrfAllowlist.Loader`, the child right after `Licensing.Loader`
   (which has already waited for the database), reads it once into a
   `persistent_term` snapshot before the proxy listeners start. A failed
   read is logged and the node starts with the configured list alone until

@@ -72,7 +72,7 @@ defmodule AlterneraProxy.Conformance.H2specRunner do
   alias AlterneraProxy.Conformance.OkUpstream
   alias AlterneraProxy.Conformance.ProbeUpstream
   alias AlterneraProxy.Conformance.Waivers
-  alias AlterneraProxy.Proxy.SsrfAllowlist
+  alias AlterneraProxy.SsrfAllowlist
 
   require Logger
 

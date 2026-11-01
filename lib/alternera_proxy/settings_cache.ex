@@ -22,10 +22,9 @@ defmodule AlterneraProxy.SettingsCache do
   require Logger
 
   alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.Proxy.PoolManager
   alias AlterneraProxy.SandboxError
   alias AlterneraProxy.Settings.Defaults
-  alias AlterneraProxy.SSL.TenantCertificate
+  alias AlterneraProxy.SettingsCache.Hooks
 
   defp refresh_interval, do: Defaults.settings_refresh_ms()
 
@@ -514,7 +513,7 @@ defmodule AlterneraProxy.SettingsCache do
 
   # What an upstream connection is verified against when it is dialled. A
   # pooled connection outlives a change of these, so a change retires the
-  # tenant's pools (`PoolManager.retire_pools/2`). Every write of a tenant's
+  # tenant's pools (`Hooks.retire_upstream_pools/1`). Every write of a tenant's
   # settings comes through `put_settings/4`: the save on this node, and the
   # periodic reload that brings in a save made on another node.
   @upstream_trust_keys [:ssl_verification_mode, :ssl_skip_verification_hostnames]
@@ -575,7 +574,7 @@ defmodule AlterneraProxy.SettingsCache do
   # Best-effort: the settings are cached whatever happens here. A pool
   # manager that does not answer within the call's timeout is logged.
   defp retire_upstream_pools(tenant_id, op) do
-    {:ok, _status} = PoolManager.retire_pools(tenant_id, :upstream_verification_changed)
+    {:ok, _status} = Hooks.retire_upstream_pools(tenant_id)
 
     Logger.info(
       "SettingsCache #{op}: tenant #{tenant_id} upstream verification changed, pools retired"
@@ -925,19 +924,7 @@ defmodule AlterneraProxy.SettingsCache do
 
   # Helper function to get active certificate ID from database for a specific tenant
   defp get_active_certificate_id_for_tenant(tenant_id) do
-    # `tenant:` is REQUIRED: TenantCertificate uses attribute multitenancy, so a
-    # read without it fails with Ash.Error.Invalid.TenantRequired. Omitting it
-    # made this return :no_active_cert for EVERY tenant — silently falling every
-    # tenant's MITM leaves back to the system CA instead of their own active CA.
-    # `not_found_error?: false` turns "tenant has no active cert" (a normal,
-    # expected state for most tenants) into `{:ok, nil}` instead of an
-    # Ash.Error.Query.NotFound — so only GENUINE failures reach the error
-    # branch and get logged.
-    case TenantCertificate.get_active_for_tenant(%{tenant_id: tenant_id},
-           actor: AlterneraProxy.SystemActor.new(),
-           tenant: tenant_id,
-           not_found_error?: false
-         ) do
+    case Hooks.active_certificate(tenant_id) do
       {:ok, tenant_cert} when not is_nil(tenant_cert) ->
         tenant_cert.id
 
