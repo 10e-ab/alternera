@@ -54,6 +54,12 @@ phx.server`) to create it.
   (authenticate with a proxy user from the dev DB: `curl -x http://USER:PASS@localhost:8888 ...`)
 - HAProxy stats: http://localhost:8404/stats — watch which node takes traffic
 
+Unlike `docker-compose.prod.yml`, which binds the web port to `127.0.0.1`,
+these instances leave `WEB_BIND_ADDRESS` unset: inside a bridge network all
+interfaces are the container's own, and HAProxy needs them. On separate hosts,
+set `WEB_BIND_ADDRESS` to each host's private address and `WEB_TRUSTED_PROXIES`
+to the balancer's, so that only the balancer can reach `:4000`.
+
 ⚠️ HAProxy publishes the **standard ports** (`8888`/`4000`) — stop the native
 dev server first; the two cannot run at the same time.
 

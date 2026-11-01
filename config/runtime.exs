@@ -939,6 +939,27 @@ if config_env() == :prod do
   host = System.get_env("PHX_HOST") || "example.com"
   port = env_int_or.("PORT", 4000)
 
+  # The address the web port binds. Unset is all interfaces, IPv4 and IPv6:
+  # the HA example's instances sit on a Docker bridge, where the balancer and
+  # the published ports reach them on the container's own address.
+  # docker-compose.prod.yml runs on the host's network behind Caddy and sets
+  # 127.0.0.1 (deploy/app.env). A literal IP only; a value that does not parse
+  # stops the boot rather than falling back to every interface.
+  web_bind_address =
+    case System.get_env("WEB_BIND_ADDRESS") do
+      nil ->
+        {0, 0, 0, 0, 0, 0, 0, 0}
+
+      address ->
+        case :inet.parse_address(String.to_charlist(address)) do
+          {:ok, ip} ->
+            ip
+
+          {:error, _} ->
+            raise "WEB_BIND_ADDRESS must be an IPv4 or IPv6 address, got: #{inspect(address)}"
+        end
+    end
+
   # DNS clustering for distributed Elixir nodes
   # Only configure if DNS_CLUSTER_QUERY is explicitly set and not empty
   dns_query = System.get_env("DNS_CLUSTER_QUERY")
@@ -961,11 +982,9 @@ if config_env() == :prod do
   config :alternera_proxy, AlterneraProxyWeb.Endpoint,
     url: [host: host, port: 443, scheme: "https"],
     http: [
-      # Enable IPv6 and bind on all interfaces.
-      # Set it to  {0, 0, 0, 0, 0, 0, 0, 1} for local network only access.
       # See the documentation on https://hexdocs.pm/bandit/Bandit.html#t:options/0
       # for details about using IPv6 vs IPv4 and loopback vs public addresses.
-      ip: {0, 0, 0, 0, 0, 0, 0, 0},
+      ip: web_bind_address,
       port: port
     ],
     # force_ssl lives in config/prod.exs — it is compile-time endpoint config;

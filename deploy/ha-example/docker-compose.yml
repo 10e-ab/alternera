@@ -50,6 +50,8 @@ x-proxy-common: &proxy-common
 x-proxy-env: &proxy-env
   PHX_HOST: localhost
   PORT: "4000"
+  # WEB_BIND_ADDRESS stays unset (all interfaces): that is the container's
+  # own, and HAProxy and the published ports below reach it on the bridge.
   ALTERNERA_PROXY_PORT: "8888"
   # Dev Postgres container, reachable via its `postgres-18` network alias on
   # the dev compose project's default network.

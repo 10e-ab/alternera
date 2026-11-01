@@ -207,6 +207,18 @@ the proxy port with least-connections balancing, and cookie-based
 stickiness for the web port so LiveView's WebSocket and an MCP session
 stay on one node.
 
+The web port binds the address in `WEB_BIND_ADDRESS`, a literal IPv4 or
+IPv6 address that `config/runtime.exs` parses, refusing to boot on anything
+else. Unset is all interfaces, which the example needs: its instances sit
+on a Docker bridge, so all interfaces means the container's own, and
+HAProxy reaches them there. The single-host `docker-compose.prod.yml` runs
+on the host's network, where all interfaces would be the host's and the
+plain-HTTP port would be open beside Caddy, so `deploy/app.env` sets
+`127.0.0.1`, the address `deploy/Caddyfile` dials. That compose file loads
+`.env.prod` after it, so instances on separate hosts name their private
+address there and keep the port closed elsewhere. The value applies to
+production only: the development endpoint always binds `0.0.0.0`.
+
 Both of those balancers hide the caller's address, and each port has its
 own way of getting it back. The proxy port reads the PROXY protocol header
 when `PROXY_PROTOCOL_ENABLED` is set. The web port terminates HTTP at the
