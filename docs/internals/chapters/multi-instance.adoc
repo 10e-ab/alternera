@@ -189,7 +189,9 @@ way, over a Docker network alias. The license snapshot needs each node restarted
   write broadcasts `{:variables_changed, tenant_id}` on
   `"pipelines:changes"`, and every node's `Pipelines.Engine` drops the
   tenant's entries, so a rotated secret takes effect everywhere with the
-  next read.
+  next read. A tenant's release settings are the other exception
+  (`{:release_settings_changed, tenant_id, node}` on the same topic):
+  release control and the preview token reach the other nodes at once.
 * Health notifications flip-flop. Several of the dependencies
   `Workers.HealthCheckWorker` checks are facts about one node — the listener
   process, this BEAM's memory, this node's ETS buffers — but each is filed

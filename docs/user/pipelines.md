@@ -5461,9 +5461,10 @@ save says it is not live yet and the pipelines list marks the pipeline
 **Not released** lists each pipeline whose saved revision differs from
 the released one, or **New** for one never released. Tick what the release
 should hold, name it if you like, and press **Create release**. That pins
-those pipelines as they are saved now, and nothing goes live: the release
-waits under **Releases** as **Ready**, and what you save afterwards is not
-in it. From there:
+those pipelines and their tests as they are saved now, and nothing goes
+live: the release waits under **Releases** as **Ready**, and what you save
+afterwards is not in it. Mocks and spies are not part of a release: a saved
+mock or spy goes live at once. From there:
 
 - **Activate** puts its pipelines live together, over what is live. A
   pipeline it does not hold keeps its released revision, so two releases
@@ -5487,6 +5488,12 @@ one does too. A pipeline test, the editor's preview and a compile do not
 all read the same state: tests and the preview run what is saved, and a
 [compile](#compiling-a-version) takes what is released.
 
+A program does the same through the
+[API](api.md) (`/tenants/:tenant_id/pipeline-releases`) or the
+[MCP tools](mcp.md#tools): list, create, activate, export, delete and the
+preview token, with the same roles as this tab. Turning release control on
+or off stays on this tab.
+
 To try changes on real traffic, press **New token** under **Preview**
 and copy the token, which is shown once and lasts 30 days unless you
 revoke it. Send it as the `ALTERNERA-RELEASE-PREVIEW` header, or as the
@@ -5497,7 +5504,10 @@ pipelines over it, as activating it would serve. Its Call steps call the same
 set, and any other request runs what is live. Activating or deleting the
 release sets the choice back to the saved pipelines. The token is removed
 before the request goes on, right or wrong, and is redacted in the
-recording whatever the tenant's redaction settings say. Only the request
+recording whatever the tenant's redaction settings say. It is read from the
+header section and the query only: sent as an HTTP/1.1 trailer, on any
+tenant, the request is refused with `400`, and an upstream response with
+that trailer becomes a `502`. Over HTTP/2 the trailer is dropped. Only the request
 carrying it is previewed, so a page's images and scripts are not.
 [Replay](replay.md#replaying-from-a-pipeline) needs no token: its **Send as
 release preview** box does the same for the one request it sends. A new

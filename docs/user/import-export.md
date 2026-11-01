@@ -106,8 +106,8 @@ in one environment is what goes live in the next.
 1. On the source, under [**Releases**](app:/pipelines?pipelines_tab=releases),
    create a release from the pipelines you want and press **Export**. The
    file holds them at the revisions the release pinned, and not whatever
-   was saved after. Their tests come along as they are now: tests have no
-   revisions. A pipeline they call stays out of the file unless it is in
+   was saved after, with their tests as they were when the release was
+   made. A pipeline they call stays out of the file unless it is in
    the release; the release form warns you and can add it.
 2. On the target, turn on release control. An import of a release file
    refuses without it, because the pipelines would go live as they are

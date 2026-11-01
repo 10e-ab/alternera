@@ -62,6 +62,7 @@ defmodule AlterneraProxy.Accounts.HooksTest do
              "rate limits",
              "rule evaluator",
              "pipelines cache",
+             "other nodes' pipelines",
              "pipeline store",
              "rules runtime",
              "tests runtime",

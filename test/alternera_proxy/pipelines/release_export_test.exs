@@ -13,6 +13,7 @@ defmodule AlterneraProxy.Pipelines.ReleaseExportTest do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.SettingsCache
+  alias AlterneraProxy.Testing.PipelineTest
 
   setup do
     {:ok, _pid} = SettingsCache.start_test_instance(self())
@@ -67,6 +68,127 @@ defmodule AlterneraProxy.Pipelines.ReleaseExportTest do
     [row] = Ash.read!(Pipeline, tenant: prod.id, authorize?: false)
     assert row.priority == 10
     assert number == 2
+  end
+
+  describe "a pipeline's tests" do
+    defp test!(pipeline, ctx, secret) do
+      PipelineTest
+      |> Ash.Changeset.for_create(:create, %{
+        pipeline_id: pipeline.id,
+        name: "Answers",
+        input: %{
+          "method" => "GET",
+          "url" => "http://moved.example.com/a",
+          "headers" => %{"authorization" => secret},
+          "body" => secret
+        },
+        expectations: %{"combinator" => "and", "assertions" => []}
+      })
+      |> Ash.Changeset.force_change_attribute(:tenant_id, ctx.dev.id)
+      |> Ash.create!(tenant: ctx.dev.id, authorize?: false)
+    end
+
+    defp edit!(test, ctx, body) do
+      test
+      |> Ash.Changeset.for_update(:update, %{input: Map.put(test.input, "body", body)},
+        tenant: ctx.dev.id,
+        authorize?: false
+      )
+      |> Ash.update!()
+    end
+
+    defp tests_in(yaml) do
+      {:ok, %{"pipelines" => [%{"tests" => tests}]}} = YamlElixir.read_from_string(yaml)
+      tests
+    end
+
+    test "the file holds them as they were when the release was made", ctx do
+      pipeline = pipeline!(ctx.dev, ctx.dev_user, "Moved", 10)
+      test = test!(pipeline, ctx, "first")
+      {release, yaml} = exported!(ctx)
+
+      edit!(test, ctx, "second")
+
+      assert [%{"name" => "Answers", "input" => %{"body" => "first"}}] = tests_in(yaml)
+      {:ok, map} = Exporter.export_release(release, :unmasked)
+      assert [%{"pipelines" => pinned}] = [map]
+      assert [%{"tests" => [%{"input" => %{"body" => "first"}}]}] = pinned
+    end
+
+    test "activating keeps them, and a rollback brings back its release's", ctx do
+      pipeline = pipeline!(ctx.dev, ctx.dev_user, "Moved", 10)
+      test = test!(pipeline, ctx, "first")
+      {:ok, ready} = Releases.create(ctx.dev.id, ctx.dev_user)
+      test = edit!(test, ctx, "second")
+
+      {:ok, active} = Releases.activate(ctx.dev, ready.id, ctx.dev_user)
+      {:ok, map} = Exporter.export_release(active, :unmasked)
+      assert [%{"tests" => [%{"input" => %{"body" => "first"}}]}] = map["pipelines"]
+
+      edit!(test, ctx, "third")
+      {:ok, newer} = Releases.create(ctx.dev.id, ctx.dev_user)
+      {:ok, _active} = Releases.activate(ctx.dev, newer.id, ctx.dev_user)
+
+      {:ok, back} = Releases.roll_back(ctx.dev.id, active.id, ctx.dev_user)
+      assert back.pinned_tests == active.pinned_tests
+    end
+
+    test "a release made before tests were frozen freezes them when it is activated", ctx do
+      pipeline = pipeline!(ctx.dev, ctx.dev_user, "Moved", 10)
+      test = test!(pipeline, ctx, "first")
+      {:ok, ready} = Releases.create(ctx.dev.id, ctx.dev_user)
+
+      AlterneraProxy.Repo.query!(
+        "UPDATE pipeline_releases SET pinned_tests = NULL WHERE id = $1",
+        [Ecto.UUID.dump!(ready.id)]
+      )
+
+      edit!(test, ctx, "second")
+      {:ok, active} = Releases.activate(ctx.dev, ready.id, ctx.dev_user)
+
+      assert [%{"input" => %{"body" => "second"}}] = active.pinned_tests[to_string(pipeline.id)]
+    end
+
+    test "they cross an import, and the release there holds them too", ctx do
+      pipeline = pipeline!(ctx.dev, ctx.dev_user, "Moved", 10)
+      test = test!(pipeline, ctx, "first")
+      {_release, yaml} = exported!(ctx)
+      edit!(test, ctx, "second")
+
+      {:ok, prod} = Releases.turn_on(ctx.prod, ctx.prod_user)
+      assert {:ok, %{release: _number}} = import!(yaml, prod, ctx.prod_user)
+
+      assert [%{input: %{"body" => "first"}}] =
+               Ash.read!(PipelineTest, tenant: prod.id, authorize?: false)
+
+      {:ok, [landed | _older]} = Releases.list(prod.id, ctx.prod_user)
+      assert {:ok, map} = Exporter.export_release(landed, :unmasked)
+      assert [%{"tests" => [%{"input" => %{"body" => "first"}}]}] = map["pipelines"]
+    end
+
+    test "a masked export masks the frozen values and leaves the file saying so", ctx do
+      {:ok, _tenant} =
+        ctx.dev
+        |> Ash.Changeset.for_update(:update, %{mask_headers: ["authorization"]},
+          authorize?: false
+        )
+        |> Ash.update()
+
+      SettingsCache.update_tenant_settings_sync(
+        ctx.dev.id,
+        Ash.get!(AlterneraProxy.Accounts.Tenant, ctx.dev.id, authorize?: false)
+      )
+
+      pipeline = pipeline!(ctx.dev, ctx.dev_user, "Moved", 10)
+      test!(pipeline, ctx, "Bearer s3cret")
+      {:ok, release} = Releases.create(ctx.dev.id, ctx.dev_user)
+
+      {:ok, map} = Exporter.export_release(release, ctx.dev.id)
+
+      assert [%{"tests" => [frozen]}] = map["pipelines"]
+      assert frozen["masked"] == true
+      refute frozen["input"]["headers"]["authorization"] =~ "s3cret"
+    end
   end
 
   test "it lands ready, is previewable, and is live once activated", ctx do

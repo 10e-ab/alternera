@@ -24,6 +24,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
   alias AlterneraProxy.Pipelines.ApiActions
   alias AlterneraProxy.Pipelines.Callers
   alias AlterneraProxy.Pipelines.Catalogue
+  alias AlterneraProxy.Pipelines.ReleaseApi
   alias AlterneraProxy.Proxy.TrafficQuery
   alias AlterneraProxy.Testing.PipelineTestApi
 
@@ -1207,6 +1208,75 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
 
     # -- pipeline tests (spec 067 S11): one tool per JSON:API route ----------
 
+    action :list_pipeline_releases, :map do
+      description """
+      The tenant's pipeline releases, newest first: number, name, state (ready, active or earlier) and the pipeline revisions each holds. The same as GET /tenants/:tenant_id/pipeline-releases.
+      """
+
+      run fn input, context -> ReleaseApi.list(input.arguments, context) end
+    end
+
+    action :create_pipeline_release, :map do
+      description """
+      A ready release: the chosen pipelines pinned at their current revisions, with their tests frozen. Nothing live changes until it is activated. The same as POST /tenants/:tenant_id/pipeline-releases.
+      """
+
+      argument :pipeline_ids, {:array, :uuid},
+        description: "The pipelines it holds; every pipeline when omitted"
+
+      argument :name, :string, description: "The release's name"
+      argument :note, :string, description: "What it is for"
+      run fn input, context -> ReleaseApi.create(input.arguments, context) end
+    end
+
+    action :activate_pipeline_release, :map do
+      description """
+      Make a ready release live, over what is live now: traffic gets its revisions at once. Needs release control on the tenant. The same as POST /tenants/:tenant_id/pipeline-releases/:id/activate.
+      """
+
+      argument :id, :uuid, allow_nil?: false, description: "The release"
+      run fn input, context -> ReleaseApi.activate(input.arguments, context) end
+    end
+
+    action :discard_pipeline_release, :map do
+      description """
+      Delete a ready release. An activated release is the log and is refused. The same as DELETE /tenants/:tenant_id/pipeline-releases/:id.
+      """
+
+      argument :id, :uuid, allow_nil?: false, description: "The release"
+      run fn input, context -> ReleaseApi.discard(input.arguments, context) end
+    end
+
+    action :export_pipeline_release, :map do
+      description """
+      A release's file as YAML: its pipelines at the pinned revisions and the tests it froze, recorded values masked for you. An import lands it as a ready release. The same as GET /tenants/:tenant_id/pipeline-releases/:id/export.
+      """
+
+      argument :id, :uuid, allow_nil?: false, description: "The release"
+      run fn input, context -> ReleaseApi.export(input.arguments, context) end
+    end
+
+    action :new_release_preview_token, :map do
+      description """
+      A new preview token, replacing the one before, with the header and query parameter that carry it. It is shown here and never again. Needs release control on the tenant. The same as POST /tenants/:tenant_id/pipeline-releases/preview-token.
+      """
+
+      argument :hours, :integer do
+        description "Hours until it expires (default 720, 30 days)"
+        constraints min: 1, max: 720
+      end
+
+      run fn input, context -> ReleaseApi.new_preview_token(input.arguments, context) end
+    end
+
+    action :revoke_release_preview_token, :map do
+      description """
+      Revoke the preview token. The same as DELETE /tenants/:tenant_id/pipeline-releases/preview-token.
+      """
+
+      run fn input, context -> ReleaseApi.revoke_preview_token(input.arguments, context) end
+    end
+
     action :list_pipeline_tests, :map do
       description """
       List the tenant's pipeline tests: name, labels, enabled, owning pipeline, latest stored outcome and when, and pending staleness updates. No recorded value. The same as GET /tenants/:tenant_id/pipeline-tests.
@@ -1472,7 +1542,9 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
              :preview_pipeline,
              :match_test_pipelines,
              :describe_pipelines,
-             :get_pipeline_guide
+             :get_pipeline_guide,
+             :list_pipeline_releases,
+             :export_pipeline_release
            ]) do
       authorize_if {AlterneraProxy.Checks.ApiKeyRole,
                     roles: [:tenant_admin, :test_admin, :log_viewer]}
@@ -1480,6 +1552,11 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
 
     # Write operations: tenant_admin only
     policy action([
+             :create_pipeline_release,
+             :activate_pipeline_release,
+             :discard_pipeline_release,
+             :new_release_preview_token,
+             :revoke_release_preview_token,
              :create_pipeline,
              :create_pipeline_from_exchange,
              :update_pipeline,

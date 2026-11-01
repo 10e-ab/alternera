@@ -757,11 +757,37 @@ defmodule AlterneraProxy.Pipelines.Releases do
     case Ash.get(Tenant, updated.id, authorize?: false) do
       {:ok, fresh} ->
         SettingsCache.update_tenant_settings_sync(fresh.id, fresh)
+
+        # The settings first: the other nodes' engines take these in order,
+        # and a request after the clear must find them.
+        Phoenix.PubSub.broadcast(
+          AlterneraProxy.PubSub,
+          "pipelines:changes",
+          {:release_settings_changed, fresh.id, node()}
+        )
+
         ClearCacheAfterChange.announce(fresh.id)
         {:ok, fresh}
 
       {:error, error} ->
         Logger.error("Failed to read tenant #{updated.id} back: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Reads the tenant's settings into this node's `SettingsCache`, for a change
+  of them made on another node. `preview/2` and `DataRedactor.Scope` read that
+  cache per request, so a switch or a token must not wait for its reload.
+  """
+  @spec reload_settings(String.t()) :: :ok | {:error, term()}
+  def reload_settings(tenant_id) do
+    case Ash.get(Tenant, tenant_id, authorize?: false) do
+      {:ok, tenant} ->
+        SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+      {:error, error} ->
+        Logger.error("Failed to reload settings of tenant #{tenant_id}: #{inspect(error)}")
         {:error, error}
     end
   end

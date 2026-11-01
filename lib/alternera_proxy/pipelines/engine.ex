@@ -548,7 +548,8 @@ defmodule AlterneraProxy.Pipelines.Engine do
 
   # The row `{tenant_id, :pipelines_served}` names the newest list stored and
   # outlives a clear, which is why `erase_pipelines/1` spares that list; the
-  # next list stored replaces it. A node that has stored none has nothing to
+  # next list stored replaces it, and deleting the tenant drops it
+  # (`Cache.forget_tenant/1`). A node that has stored none has nothing to
   # keep to, and runs no pipelines.
   defp last_served(tenant_id) do
     with [{_key, list_key}] <- :ets.lookup(:pipelines_cache, {tenant_id, :pipelines_served}),
@@ -616,6 +617,21 @@ defmodule AlterneraProxy.Pipelines.Engine do
         :ets.delete_object(:pipelines_cache, row)
         :persistent_term.erase(key)
     end
+  end
+
+  @doc """
+  Tells the other nodes a tenant is gone, so that each drops what its engine
+  keeps for it (`Cache.forget_tenant/1`). The rest of a deleted tenant's
+  per-node state converges through TTLs and reloads; the list a node last
+  served is only ever replaced by a newer one, which never comes.
+  """
+  @spec announce_tenant_deleted(String.t()) :: :ok
+  def announce_tenant_deleted(tenant_id) do
+    Phoenix.PubSub.broadcast(
+      AlterneraProxy.PubSub,
+      "pipelines:changes",
+      {:tenant_deleted, tenant_id, node()}
+    )
   end
 
   @doc """
@@ -779,6 +795,22 @@ defmodule AlterneraProxy.Pipelines.Engine do
     # so they never go stale and are not cleared here.
     Pipelines.Cache.clear(tenant_id, event)
 
+    {:noreply, state}
+  end
+
+  # A release moved what a request of the tenant reads from `SettingsCache`,
+  # which is per node (`Pipelines.Releases`): without this a token revoked on
+  # one node would open previews on the others until their periodic reload.
+  @impl true
+  def handle_info({:release_settings_changed, tenant_id, origin}, state) do
+    if origin != node(), do: Pipelines.Releases.reload_settings(tenant_id)
+    {:noreply, state}
+  end
+
+  # A tenant deleted on another node (`announce_tenant_deleted/1`).
+  @impl true
+  def handle_info({:tenant_deleted, tenant_id, origin}, state) do
+    if origin != node(), do: Cache.forget_tenant(tenant_id)
     {:noreply, state}
   end
 

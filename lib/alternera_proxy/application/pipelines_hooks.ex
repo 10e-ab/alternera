@@ -14,4 +14,9 @@ defmodule AlterneraProxy.Application.PipelinesHooks do
 
   @impl true
   def invalidate_variable_cache(tenant_id), do: VariableSubstitutor.invalidate_cache(tenant_id)
+
+  @impl true
+  defdelegate freeze_pipeline_tests(pipeline_ids, tenant_id),
+    to: AlterneraProxy.Testing.PipelineTests,
+    as: :freeze
 end
