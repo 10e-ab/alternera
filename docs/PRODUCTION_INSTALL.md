@@ -28,6 +28,11 @@ the app service, so `.env.prod` does not need it. Any other way of running the
 release, such as `bin/alternera_proxy start`, does: without it the node boots
 and the web port never opens. `bin/server` sets it for you.
 
+The app runs on the host's network, so `deploy/app.env` sets
+`WEB_BIND_ADDRESS=127.0.0.1` and the web UI is reachable only through Caddy on
+443. A value in `.env.prod` overrides it; it must be a literal IP address, and a
+blank value stops the boot.
+
 ## First install
 
 ```bash
