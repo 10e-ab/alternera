@@ -118,6 +118,7 @@ export default {
       fields: [],
       isDark: isDark(),
       labelledBy: null,
+      label: this.textarea.getAttribute("aria-label"),
       language: this.el.dataset.language || "pipeline_yaml",
       schema: this.schema,
       onChange: (doc) => this.changed(doc),

@@ -143,10 +143,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
         assert has_element?(view, "#pipeline-list-#{list}-empty")
       end
 
-      assert has_element?(view, "#pipeline-section-before h4", "Before")
-      assert has_element?(view, "#pipeline-section-implementation h4", "Implementation")
-      assert has_element?(view, "#pipeline-section-after h4", "After")
-      assert has_element?(view, "#pipeline-section-on_error h4", "On error")
+      assert has_element?(view, "#pipeline-section-before h3", "Before")
+      assert has_element?(view, "#pipeline-section-implementation h3", "Implementation")
+      assert has_element?(view, "#pipeline-section-after h3", "After")
+      assert has_element?(view, "#pipeline-section-on_error h3", "On error")
     end
 
     test "a step added to a section is saved in it", %{conn: conn, tenant: tenant} do

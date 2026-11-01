@@ -194,11 +194,15 @@
    * The classes carry no width and no margin: those belong to the layout the
    * control sits in. `alternera-input` is the form size and keeps the inherited font
    * size; `alternera-input-sm` and `alternera-input-xs` are the compact sizes of editor rows
-   * and filter bars. `alternera-input-error` goes beside any of them. */
+   * and filter bars. `alternera-input-error` goes beside any of them.
+   *
+   * The border is gray-500 in both themes: an empty field is known only by
+   * its edge, and WCAG 1.4.11 wants 3:1 against what is around it, which
+   * gray-300 on white (1.5:1) and gray-600 on gray-800 (1.9:1) were not. */
   .alternera-input,
   .alternera-input-sm,
   .alternera-input-xs {
-    @apply border border-gray-300 bg-white text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:opacity-60 disabled:cursor-not-allowed dark:bg-gray-700 dark:border-gray-600 dark:text-white dark:placeholder-gray-400;
+    @apply border border-gray-500 bg-white text-gray-900 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:opacity-60 disabled:cursor-not-allowed dark:bg-gray-700 dark:text-white dark:placeholder-gray-400;
   }
 
   .alternera-input {
@@ -285,8 +289,9 @@
    * the state reaches a screen reader; it is a solid fill with white text,
    * a lightness contrast that does not depend on telling hues apart.
    * Padding is the default compact size; a utility beside it wins. */
+  /* The frame's edge as an input's, 3:1 against the page. */
   .alternera-segmented {
-    @apply inline-flex overflow-hidden rounded-md border border-gray-300 text-xs dark:border-gray-600;
+    @apply inline-flex overflow-hidden rounded-md border border-gray-500 text-xs;
   }
 
   .alternera-segment {
@@ -432,7 +437,7 @@
   .alternera-pill-gray { @apply bg-gray-100 text-gray-800 dark:bg-gray-700/50 dark:text-gray-300; }
   .alternera-pill-blue { @apply bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400; }
   .alternera-pill-sky { @apply bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-400; }
-  .alternera-pill-indigo { @apply bg-indigo-100 text-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-400; }
+  .alternera-pill-indigo { @apply bg-indigo-100 text-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-300; }
   .alternera-pill-purple { @apply bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400; }
   .alternera-pill-fuchsia { @apply bg-fuchsia-100 text-fuchsia-800 dark:bg-fuchsia-900/30 dark:text-fuchsia-400; }
   .alternera-pill-pink { @apply bg-pink-100 text-pink-800 dark:bg-pink-900/30 dark:text-pink-400; }
@@ -968,7 +973,7 @@
     @apply flex flex-col gap-0.5 border-b border-gray-200 bg-gray-100 px-3 py-2 dark:border-gray-600 dark:bg-gray-700/70;
   }
   .alternera-flow-sheet-kind {
-    @apply inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400;
+    @apply inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-gray-600 dark:text-gray-300;
   }
   .alternera-flow-sheet-name {
     @apply truncate text-sm font-semibold text-gray-900 dark:text-white;

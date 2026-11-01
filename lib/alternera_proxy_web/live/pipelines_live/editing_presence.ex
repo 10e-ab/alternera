@@ -146,6 +146,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingPresence do
       id={"#{@id_prefix}-presence"}
       data-editing-presence
       class="flex h-6 min-w-0 flex-nowrap items-center gap-1.5 overflow-hidden"
+      role="group"
       aria-label={"In this #{@noun} now"}
     >
       <.dynamic_tag

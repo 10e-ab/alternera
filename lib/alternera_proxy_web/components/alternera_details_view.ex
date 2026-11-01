@@ -696,10 +696,15 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
           is_nil(@shown) && @masked_class
         ]}
       >{@shown || @value}</dd>
-      <div :if={@filter_field && @show_filter_buttons} class="flex items-center gap-1 flex-shrink-0">
+      <%!-- A row of a <dl> may hold only <dt> and <dd>, so the controls
+           are in a <dd> of their own, which carries no data-kv-value: the
+           copied text is the key and value alone. --%>
+      <dd :if={@filter_field && @show_filter_buttons} class="flex items-center gap-1 flex-shrink-0">
         <.filter_buttons field={@filter_field} key={@key} value={@value} event={@filter_event} />
-      </div>
-      <MaskedValue.peek_button ref={@ref} shown={not is_nil(@shown)} target={@peek.target} />
+      </dd>
+      <dd class="flex-shrink-0">
+        <MaskedValue.peek_button ref={@ref} shown={not is_nil(@shown)} target={@peek.target} />
+      </dd>
     </div>
     """
   end
@@ -724,14 +729,14 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
             @value_class_fn && @value_class_fn.(single_value)
           ]}
         >{single_value}</dd>
-        <div :if={@filter_field && @show_filter_buttons} class="flex items-center gap-1 flex-shrink-0">
+        <dd :if={@filter_field && @show_filter_buttons} class="flex items-center gap-1 flex-shrink-0">
           <.filter_buttons
             field={@filter_field}
             key={@key}
             value={single_value}
             event={@filter_event}
           />
-        </div>
+        </dd>
       </div>
     <% else %>
       <%!-- Handle single value --%>
@@ -745,9 +750,9 @@ defmodule AlterneraProxyWeb.Components.AlterneraDetailsView do
             @value_class_fn && @value_class_fn.(@value)
           ]}
         >{@value}</dd>
-        <div :if={@filter_field && @show_filter_buttons} class="flex items-center gap-1 flex-shrink-0">
+        <dd :if={@filter_field && @show_filter_buttons} class="flex items-center gap-1 flex-shrink-0">
           <.filter_buttons field={@filter_field} key={@key} value={@value} event={@filter_event} />
-        </div>
+        </dd>
       </div>
     <% end %>
     """

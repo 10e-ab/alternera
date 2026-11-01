@@ -161,13 +161,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
 
   def field_hint(assigns) do
     ~H"""
+    <%!-- The icon is named by sr-only text, as a span with no role may
+         carry no aria-label, and described by the help it reveals. --%>
     <span class="group inline-flex flex-shrink-0">
       <span
         tabindex="0"
-        aria-label="More about this field"
+        aria-describedby={@id}
         class="inline-flex text-gray-400 hover:text-gray-600 focus:text-gray-600 focus:outline-none dark:text-gray-500 dark:hover:text-gray-300 dark:focus:text-gray-300 cursor-help"
       >
         <.icon name="hero-information-circle" class="w-3.5 h-3.5" />
+        <span class="sr-only">More about this field</span>
       </span>
       <span
         id={@id}
@@ -223,7 +226,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
       class="relative border-t border-gray-200 dark:border-gray-700 pt-4"
     >
       <div class="flex items-center justify-between gap-2 mb-1">
-        <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Parameters</h4>
+        <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">Parameters</h3>
         <div :if={not @read_only} class="flex items-center gap-2">
           <button
             type="button"
@@ -429,9 +432,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
       class="relative border-t border-gray-200 dark:border-gray-700 pt-4"
     >
       <div class="flex items-center justify-between gap-2 mb-1">
-        <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+        <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">
           Context <.help_link topic={:pipeline_context} />
-        </h4>
+        </h3>
         <button
           :if={not @read_only}
           type="button"
@@ -620,9 +623,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
       class="mt-3 space-y-3"
     >
       <div :if={@inner != []} id={@dom_prefix <> "pipeline-nesting-inner"}>
-        <h5 class="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+        <h4 class="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
           Endpoints inside this pipeline
-        </h5>
+        </h4>
         <ul class="space-y-1">
           <li
             :for={entry <- @inner}
@@ -688,9 +691,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
         </ul>
       </div>
       <div :if={@wrappers != []} id={@dom_prefix <> "pipeline-nesting-wrappers"}>
-        <h5 class="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
+        <h4 class="text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
           Wrappers around this pipeline
-        </h5>
+        </h4>
         <ul class="space-y-1">
           <li
             :for={entry <- @wrappers}

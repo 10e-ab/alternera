@@ -260,6 +260,7 @@ export default {
     this.layout = this.el.dataset.layout;
     this.applyOrientation();
     this.applyResultSize();
+    this.syncResizeValues();
     if (!this.restoreView()) this.fit();
 
     // The flow keeps fitting its viewport as either changes size (see the
@@ -287,6 +288,7 @@ export default {
     }
     this.markSelected();
     this.applyResultSize();
+    this.syncResizeValues();
     // Back from Parallel: the canvas was hidden, so it is fitted now, unless
     // the user had moved it.
     const layout = this.el.dataset.layout;
@@ -313,6 +315,22 @@ export default {
     this.widthsEl.style.setProperty(`--flow-${panel}-width`, `${width}px`);
   },
 
+  // A focusable separator is a slider to a screen reader: each handle says
+  // its panel's width in pixels, from the narrowest the panel may be to the
+  // widest the canvas leaves it. The server draws placeholders; a patch puts
+  // them back, so updated() calls this again.
+  syncResizeValues() {
+    this.el.querySelectorAll("[data-flow-resize]").forEach((handle) => {
+      const panel = this.resizedPanel(handle);
+      if (!panel.el) return;
+      const width = panel.el.offsetWidth;
+      handle.setAttribute("aria-valuemin", MIN_PANEL_WIDTH);
+      handle.setAttribute("aria-valuemax", Math.max(width, this.panelWidthFor(panel, Infinity)));
+      handle.setAttribute("aria-valuenow", width);
+      handle.setAttribute("aria-valuetext", `${width} pixels wide`);
+    });
+  },
+
   // The panel a handle sizes, and its name in the widths: the list before
   // it, the details after it, or the test editor's form after the canvas.
   resizedPanel(handle) {
@@ -323,12 +341,12 @@ export default {
       const after = handle.nextElementSibling;
       return {
         name: "details",
-        el: after.matches(".contents") ? after.querySelector(".alternera-flow-details") : after,
+        el: after && after.matches(".contents") ? after.querySelector(".alternera-flow-details") : after,
         grows: -1,
       };
     }
     const el = handle.previousElementSibling;
-    return { name: el.matches(".alternera-flow-tests-list") ? "tests" : "history", el, grows: 1 };
+    return { name: el && el.matches(".alternera-flow-tests-list") ? "tests" : "history", el, grows: 1 };
   },
 
   // The widest the panel can be with the canvas keeping its room, or as
@@ -365,6 +383,7 @@ export default {
     const { panel, x, from } = this.resize;
     this.resize.width = this.panelWidthFor(panel, from + (e.clientX - x) * panel.grows);
     this.setPanelWidth(panel.name, this.resize.width);
+    this.syncResizeValues();
   },
 
   resizeUp() {
@@ -388,6 +407,7 @@ export default {
     const width = this.panelWidthFor(panel, panel.el.offsetWidth + step);
     this.setPanelWidth(panel.name, width);
     this.keepPanelWidth(panel, width);
+    this.syncResizeValues();
   },
 
   resizeReset(e) {
@@ -397,6 +417,7 @@ export default {
     delete this.panelWidths[name];
     writePanelWidths(this.panelWidths);
     this.widthsEl.style.removeProperty(`--flow-${name}-width`);
+    this.syncResizeValues();
     window.dispatchEvent(new Event("resize"));
   },
 
@@ -552,6 +573,8 @@ export default {
   sizeChanged() {
     if (this.selected) this.reveal();
     else if (!this.moved) this.fit();
+    // The widest a panel may be follows the canvas's size.
+    this.syncResizeValues();
   },
 
   // Pans just far enough to show the selected node, which does not count as
@@ -800,16 +823,9 @@ export default {
 
   key(e) {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    // A node drawn as a box (`role="button"`, a Call step with its callee's
-    // link) is picked as a button would be.
-    const box = e.target.closest('[data-flow-node][role="button"]');
-    if (box && e.target === box && (e.key === "Enter" || e.key === " ")) {
-      e.preventDefault();
-      this.selected = box.dataset.flowNode;
-      this.markSelected();
-      this.pushEventTo(this.el, "select_node", { path: this.selected });
-      return;
-    }
+    // The step's live result scrolls with the arrow keys once focused, as
+    // it is skipped by click() and pointerDown(): the canvas does not pan.
+    if (e.target.closest("[data-flow-result]")) return;
     const pan = 60;
     switch (e.key) {
       case "+":
