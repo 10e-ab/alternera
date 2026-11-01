@@ -360,9 +360,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   defp effect(state, {:forward, _key, message}), do: {state, [{:forward, message}]}
 
   defp effect(state, {:kept_open, _pipeline}),
-    do:
-      {state,
-       [:refresh, {:notify, :info, PipelineEditorHost.saved_message(:updated)}]}
+    do: {state, [:refresh, {:notify, :info, PipelineEditorHost.saved_message(:updated)}]}
 
   # The editor's Create: the host moves to the created pipeline's flow.
   defp effect(state, {:created_open, pipeline}),
@@ -374,9 +372,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
 
   # Save and close has nothing to close here: the flow stays, saved.
   defp effect(state, {:saved, action, _warnings}),
-    do:
-      {state,
-       [:refresh, {:notify, :info, PipelineEditorHost.saved_message(action)}]}
+    do: {state, [:refresh, {:notify, :info, PipelineEditorHost.saved_message(action)}]}
 
   # A new pipeline is only its draft: discarded, no flow is left to draw.
   defp effect(%{pipeline: %{id: "new:" <> _uuid}} = state, {:discarded, message}),

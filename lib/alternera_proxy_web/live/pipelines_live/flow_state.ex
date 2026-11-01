@@ -37,6 +37,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   alias AlterneraProxyWeb.EditingFeedback
   alias AlterneraProxyWeb.Live.Shared.PipelineEditorHost
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
+  alias AlterneraProxyWeb.PipelinesLive.FlowCallInputs
   alias AlterneraProxyWeb.PipelinesLive.FlowContextValues
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
@@ -1701,6 +1702,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       do: FlowContextValues.build(result, calls)
 
   def context_values(_state), do: %{}
+
+  @doc """
+  The inputs the dry run's Call and For each steps passed, in Configuration
+  and Executions (`FlowCallInputs`), `%{}` outside them or before the dry
+  run is in.
+  """
+  @spec call_inputs(t()) :: FlowCallInputs.t()
+  def call_inputs(%{details_tab: tab, preview: %{dry: {:ok, result}}, calls: calls})
+      when tab in @preview_tabs,
+      do: FlowCallInputs.build(result, calls)
+
+  def call_inputs(_state), do: %{}
 
   @doc """
   `steps` with what each inline For each among them recorded of the steps

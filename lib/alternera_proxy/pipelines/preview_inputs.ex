@@ -262,11 +262,14 @@ defmodule AlterneraProxy.Pipelines.PreviewInputs do
     end
   end
 
-  # The inputs of the last Call step entry that called `pipeline_id`.
+  # The inputs of the last Call step entry that called `pipeline_id`. A For
+  # each's entry names it too, but holds only what its iterations share
+  # (its summary counts `items`): each iteration's own entry, whose summary
+  # says which `item`, has what the callee was really given.
   defp recorded_call_inputs(executions, pipeline_id) do
     executions
     |> Enum.flat_map(fn execution -> execution |> summary_steps() |> call_entries() end)
-    |> Enum.filter(&(called(&1) == pipeline_id))
+    |> Enum.filter(&(called(&1) == pipeline_id and not loop?(&1)))
     |> Enum.map(&field(&1, "inputs"))
     |> Enum.filter(&is_map/1)
     |> List.last()
@@ -299,6 +302,13 @@ defmodule AlterneraProxy.Pipelines.PreviewInputs do
     end)
   end
 
+  defp loop?(entry) do
+    case field(entry, "summary") do
+      %{} = summary -> field(summary, "items") != nil
+      _none -> false
+    end
+  end
+
   defp called(entry) do
     case field(entry, "summary") do
       %{} = summary -> summary |> field("pipeline_id") |> then(&(&1 && to_string(&1)))
@@ -313,6 +323,7 @@ defmodule AlterneraProxy.Pipelines.PreviewInputs do
     "calls" => :calls,
     "inputs" => :inputs,
     "pipeline_id" => :pipeline_id,
+    "items" => :items,
     "request_body" => :request_body,
     "response" => :response,
     "response_body" => :response_body

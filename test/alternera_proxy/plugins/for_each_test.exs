@@ -155,6 +155,22 @@ defmodule AlterneraProxy.Plugins.ForEachTest do
       assert Enum.map(entry.calls, & &1.summary.item) == [0, 1, 2]
     end
 
+    test "its outcome holds the shared inputs, without an element's", %{tenant: t} do
+      cache(t, [stored(t, "each", %{implementation: [returns("${input.item}")]})])
+
+      step = for_each(%{"inputs" => [%{"name" => "shared", "value" => "s"}]})
+      entry = loop_entry(run(t, ~s(["a","b"]), step))
+
+      assert entry.inputs == %{"shared" => "s"}
+      assert [%{inputs: %{"shared" => "s", "item" => "a", "index" => 0}} | _] = entry.calls
+    end
+
+    test "its outcome has no inputs when none are shared", %{tenant: t} do
+      cache(t, [stored(t, "each", %{implementation: [returns("x")]})])
+
+      refute Map.has_key?(loop_entry(run(t, ~s(["a"]), for_each(%{}))), :inputs)
+    end
+
     test "an empty array runs nothing", %{tenant: t} do
       cache(t, [stored(t, "each", %{implementation: [returns("x")]})])
 

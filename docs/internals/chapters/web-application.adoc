@@ -591,6 +591,22 @@ starts from what its caller saw and its writes go no further, as
 or recorded as skipped has no entry, so its chips show only the name. A
 wrapper's run stays out: it comes from the recorded execution, which is
 not masked for the viewer.
+
+`FlowCallInputs.build/2` gives the Call and For each boxes what they
+passed the same way, on each render of the flow and only in
+Configuration and Executions (`FlowState.call_inputs/1`). A step's
+outcome holds its `inputs`, masked by `Preview.mask/3` at any depth of
+`calls`, so a callee's Call comes under the scoped path of its frame and
+one no frame draws is left out. A For each that shares no inputs still
+has an entry, for its item count. Under a For each the module steps past
+the iterations' own outcomes, which stand at the loop's path: the steps
+at `<path>/each/` keep the caller's prefix, the rest take the frame's
+scope, and a Call in a loop shows its last recorded iteration. A box
+shows `@box_inputs`, 6, with the rest counted and listed in that count's
+title, each value cut by `FlowStepChanges.cut/1` with all of it in the
+`title`. `FlowStepChanges.compact/1`, the selected step's result card,
+has no inputs row.
+
 The side panels' widths are the hook's too: dragging a
 `data-flow-resize` handle sets `--flow-details-width`,
 `--flow-tests-width` or `--flow-history-width` on the flow's root, or on
