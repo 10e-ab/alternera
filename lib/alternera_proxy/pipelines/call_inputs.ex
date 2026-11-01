@@ -29,11 +29,11 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
 
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
+  alias AlterneraProxy.Pipelines.StepAnalysis
   alias AlterneraProxy.Plugin.Input
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Template
-  alias AlterneraProxy.Plugins.Script.Reads
 
   @template ~r/\$\{input\.([A-Za-z_][A-Za-z0-9_]{0,63})(?:\.([^}]*))?\}/
   @max_inputs 32
@@ -244,13 +244,7 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
       nodes
       |> Node.steps_in()
       |> Enum.flat_map(fn step ->
-        with "script" <- to_string(node_get(step, "plugin")),
-             %{} = settings <- node_get(step, "settings"),
-             source when is_binary(source) <- Map.get(settings, "source") do
-          source |> Reads.analyse() |> script_refs()
-        else
-          _other -> []
-        end
+        analysed_refs(step)
       end)
 
     (settings_refs(nodes) ++ scripts) |> Enum.uniq() |> Enum.sort()
@@ -324,16 +318,7 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
     names =
       case Node.type(node) do
         :step ->
-          script =
-            with "script" <- to_string(node_get(node, "plugin")),
-                 %{} = settings <- node_get(node, "settings"),
-                 source when is_binary(source) <- Map.get(settings, "source") do
-              source |> Reads.analyse() |> script_refs()
-            else
-              _other -> []
-            end
-
-          settings_refs(node_get(node, "settings")) ++ script
+          settings_refs(node_get(node, "settings")) ++ analysed_refs(node)
 
         :choice ->
           settings_refs(without_steps(Map.get(node, "branches") || Map.get(node, :branches)))
@@ -353,8 +338,15 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
 
   defp without_steps(_other), do: []
 
+  defp analysed_refs(step) do
+    case StepAnalysis.reads(step) do
+      nil -> []
+      reads -> script_refs(reads)
+    end
+  end
+
   @doc "The input names a Script's `Script.Reads` analysis reads."
-  @spec script_refs(Reads.t()) :: [String.t()]
+  @spec script_refs(map()) :: [String.t()]
   def script_refs(%{fields: fields}) do
     for "input." <> name <- fields, do: name
   end

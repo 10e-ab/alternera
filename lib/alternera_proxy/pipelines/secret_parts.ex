@@ -26,8 +26,8 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
   part of its direction and the variables.
   """
 
+  alias AlterneraProxy.Pipelines.StepAnalysis
   alias AlterneraProxy.Pipelines.TenantVars
-  alias AlterneraProxy.Plugins.Script.Reads
 
   @request_parts [:url, :request_headers, :request_body]
   @response_parts [:response_headers, :response_body]
@@ -140,16 +140,8 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
         do: rewrite_part(Map.get(rewrite, "type"))
   end
 
-  defp secret("script", settings, _direction, _refs, writes) do
-    case Map.get(settings, "source") do
-      source when is_binary(source) ->
-        names = Reads.literal_names(source)
-        if names.secret != [] or names.dynamic, do: writes, else: []
-
-      _none ->
-        []
-    end
-  end
+  defp secret("script", settings, _direction, _refs, writes),
+    do: if(StepAnalysis.secret_references?("script", settings), do: writes, else: [])
 
   # A plugin this module has no rule for may reach a secret without a
   # template (a plugin that says `tenant_vars?/1` gets the exchange's token

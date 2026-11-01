@@ -577,7 +577,7 @@ in edit mode a `data-flow-draggable` node is picked up instead of
 panning, and letting go over a `data-flow-slot` pushes `flow_move`.
 Each node `FlowGraph` builds carries what it does with context itself
 (`ContextRefs.node_use/1`: names read and written, and `whole?` for a
-Script using the `context` table, `Script.Reads.reads_whole_context?/1`),
+Script using the `context` table, a `"context"` in its `step_reads/1`),
 so a build reads a Script's text once, a wrapper's or a callee's frame
 carries its own pipeline's, and a draft's change arrives with the
 redrawn flow. `FlowComponents` draws these as chips, three and a count,
@@ -892,7 +892,7 @@ preview again. A private pipeline (`Pipelines.Private`,
 `FlowState.private?/1`) is drawn as a call: `data-private` on the
 flow, a band, its callers under the card (`FlowState`'s `callers`,
 `Pipelines.Callers.callers_in/2` over the tenant's other pipelines,
-`Flow.script_call_targets/1` reading a Script's literal names), Call
+`Pipelines.StepAnalysis.pipelines_called/1` reading a Script's literal names), Call
 in and Return ends and a Parameters box in the Match box's place. Its
 Preview's last option is the last call into it
 (`LastMatch.fetch_call/4`: the callers' newest 50 executions in the day,

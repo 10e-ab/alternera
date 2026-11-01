@@ -110,6 +110,38 @@ defmodule AlterneraProxy.Plugins.Script do
   alias AlterneraProxy.Plugins.Script.Settings
   alias AlterneraProxy.Plugins.Script.XmlRecordStream
 
+  @behaviour AlterneraProxy.Plugin.Provisional.Analysis
+
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def step_reads(settings) do
+    case source_of(settings) do
+      nil -> nil
+      source -> Reads.analyse(source)
+    end
+  end
+
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def pipelines_called(settings), do: Reads.call_targets(source_of(settings) || "")
+
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def stores(settings), do: Reads.store_names(source_of(settings) || "")
+
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def secret_references?(settings) do
+    names = Reads.literal_names(source_of(settings) || "")
+    names.secret != [] or names.dynamic
+  end
+
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def own_heap?, do: true
+
+  defp source_of(settings) do
+    case Map.get(settings, "source", Map.get(settings, :source)) do
+      source when is_binary(source) -> source
+      _none -> nil
+    end
+  end
+
   @impl true
   def init(settings), do: Settings.init(settings)
 

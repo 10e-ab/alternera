@@ -47,6 +47,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Step
+  alias AlterneraProxy.Pipelines.StepAnalysis
 
   @type lane :: %{
           label: String.t(),
@@ -320,10 +321,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
 
   defp called_pipeline(_plugin, _settings), do: nil
 
-  defp script_calls("script", %{"source" => source}) when is_binary(source),
-    do: Flow.script_call_targets(source)
-
-  defp script_calls(_plugin, _settings), do: []
+  defp script_calls(plugin, settings) do
+    StepAnalysis.pipelines_called(%{"plugin" => plugin, "settings" => settings}) || []
+  end
 
   defp choice_lanes(node, path) do
     branches =

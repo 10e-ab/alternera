@@ -26,18 +26,6 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
 
   # The proxy's calls into Script.
   @into_script %{
-    # Analysis of a script's source: one analysis callback replaces these.
-    AlterneraProxy.Pipelines.CallInputs => [{@reads, :analyse, 1}],
-    AlterneraProxy.Pipelines.ContextRefs => [
-      {@reads, :analyse, 1},
-      {@reads, :reads_whole_context?, 1}
-    ],
-    AlterneraProxy.Pipelines.FlowCheck => [{@reads, :analyse, 1}],
-    AlterneraProxy.Pipelines.SecretParts => [
-      {@reads, :literal_names, 1}
-    ],
-    AlterneraProxy.Pipelines.VarRefs => [{@reads, :analyse, 1}],
-    AlterneraProxy.Pipelines.Runner => [{@reads, :analyse, 1}],
     # The proxy's own Lua, using a plugin: these may stay.
     AlterneraProxy.Testing.MockScript => [
       {@reads, :analyse, 1},
@@ -83,15 +71,8 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
     "lib/alternera_proxy/export_import/format.ex" => 1,
     "lib/alternera_proxy/export_import/importer.ex" => 2,
     "lib/alternera_proxy/mcp/pipeline_guide.ex" => 2,
-    "lib/alternera_proxy/pipelines/call_inputs.ex" => 2,
-    "lib/alternera_proxy/pipelines/callers.ex" => 3,
-    "lib/alternera_proxy/pipelines/context_refs.ex" => 1,
-    "lib/alternera_proxy/pipelines/flow.ex" => 1,
-    "lib/alternera_proxy/pipelines/flow_check.ex" => 1,
-    "lib/alternera_proxy/pipelines/runner.ex" => 4,
-    "lib/alternera_proxy/pipelines/secret_parts.ex" => 2,
-    "lib/alternera_proxy/pipelines/store_refs.ex" => 1,
-    "lib/alternera_proxy/pipelines/var_refs.ex" => 1,
+    "lib/alternera_proxy/pipelines/runner.ex" => 1,
+    "lib/alternera_proxy/pipelines/secret_parts.ex" => 3,
     "lib/alternera_proxy/testing/pipeline_profiles.ex" => 1,
     "lib/alternera_proxy_web/components/pipeline_execution_components.ex" => 1,
     "lib/alternera_proxy_web/live/pipelines_live/editor.ex" => 1,
@@ -99,7 +80,6 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
     "lib/alternera_proxy_web/live/pipelines_live/editor/events.ex" => 1,
     "lib/alternera_proxy_web/live/pipelines_live/flow_call_inputs.ex" => 1,
     "lib/alternera_proxy_web/live/pipelines_live/flow_editing.ex" => 1,
-    "lib/alternera_proxy_web/live/pipelines_live/flow_graph.ex" => 1,
     "lib/alternera_proxy_web/live/pipelines_live/flow_step_editor.ex" => 2,
     "lib/alternera_proxy_web/live/pipelines_live/new_step.ex" => 1
   }

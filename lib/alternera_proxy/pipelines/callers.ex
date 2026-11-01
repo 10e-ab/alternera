@@ -5,7 +5,7 @@ defmodule AlterneraProxy.Pipelines.Callers do
   error, at any depth), or a Script step whose source calls `pipeline.call`, directly
   or through `pcall`, with a literal string that is its id or its name: the two
   `CallTargets.fetch/2` resolves. A name a script builds at run time cannot be
-  seen (`Flow.script_call_targets/1`).
+  seen (`Pipelines.StepAnalysis`).
 
   The delete guard (`Changes.RefuseDeleteWhileCalled`), the MCP tool
   `get_pipeline` and the resource's `callers` calculation (a JSON:API
@@ -20,6 +20,7 @@ defmodule AlterneraProxy.Pipelines.Callers do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.StepAnalysis
 
   @type caller :: %{id: String.t(), name: String.t()}
 
@@ -89,7 +90,7 @@ defmodule AlterneraProxy.Pipelines.Callers do
              do: Enum.into(CallInputs.reserved_for_each(), passed),
              else: passed
            ),
-         unknown?: Enum.any?(steps, &(&1["plugin"] == "script"))
+         unknown?: Enum.any?(steps, &(StepAnalysis.pipelines_called(&1) != nil))
        }}
     end
   end
@@ -171,11 +172,7 @@ defmodule AlterneraProxy.Pipelines.Callers do
     end
   end
 
-  defp step_targets(%{"plugin" => "script", "settings" => %{"source" => source}})
-       when is_binary(source),
-       do: Flow.script_call_targets(source)
-
-  defp step_targets(_step), do: []
+  defp step_targets(step), do: StepAnalysis.pipelines_called(step) || []
 
   defp targets(%{id: id} = pipeline), do: [to_string(id) | List.wrap(Map.get(pipeline, :name))]
 
@@ -215,9 +212,6 @@ defmodule AlterneraProxy.Pipelines.Callers do
     end
   end
 
-  defp calls_step?(%{"plugin" => "script", "settings" => %{"source" => source}}, targets)
-       when is_binary(source),
-       do: Enum.any?(Flow.script_call_targets(source), &(&1 in targets))
-
-  defp calls_step?(_step, _targets), do: false
+  defp calls_step?(step, targets),
+    do: Enum.any?(StepAnalysis.pipelines_called(step) || [], &(&1 in targets))
 end

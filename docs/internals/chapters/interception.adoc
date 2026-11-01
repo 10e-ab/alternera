@@ -1952,7 +1952,9 @@ none.
 Lua's `pipeline.call(name[, inputs])` goes through the same function. The runner
 gives every step's context a `call_pipeline` handler (`call_handler/2`):
 a state, the frame the step started with, and a function that runs a
-call on it within a time cap. `Script.Sandbox.run_with_calls/5` puts the
+call on it within a time cap. A plugin reaches it through
+`Plugin.Provisional.Calls`, whose `start/1`, `call/3` and `finish/2` keep the
+handler's shape out of the plugin. `Script.Sandbox.run_with_calls/5` puts the
 asking process and a reference in the Lua environment; the worker sends
 `{:call_pipeline, ref, worker, {name, inputs}}` (the inputs table read as
 JSON, `input_values` in the calling step's options) and waits; the
@@ -1961,8 +1963,8 @@ asking process, blocked in its receive for the result, runs the handler
 budget at the step's time left), replies `{ref, :call_reply, {:ok, env}}`
 with the `req`, `res` and `vars` the script reads from then on and the
 call's `result`, which `pipeline.call` returns (`true` when it is nil), or
-`{:error, message}`, which `Script.Lua` raises in the script. The script
-returns its handler state as `:calls_state` in the result's extras, and
+`{:error, message}`, which `Script.Lua` raises in the script. The step
+returns its handler state as `:calls_state` in the result's extras (`Calls.finish/2`), and
 the runner continues from that frame, the step's own write applied on
 top; the time the calls charged is not charged again for the step. A
 script that stops on an uncaught call failure fails with the callee's

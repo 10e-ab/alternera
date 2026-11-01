@@ -26,9 +26,9 @@ defmodule AlterneraProxy.Pipelines.VarRefs do
   (`Script.Reads`, `StepOutputs.script_refs/1`).
   """
 
+  alias AlterneraProxy.Pipelines.StepAnalysis
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.StepOutputs
-  alias AlterneraProxy.Plugins.Script.Reads
 
   @lua_dot ~r/\bvars\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)/
   @lua_index ~r/\bvars\s*\[\s*(["'])(.+?)\1\s*\]/
@@ -75,16 +75,10 @@ defmodule AlterneraProxy.Pipelines.VarRefs do
     %{reads: reads, any?: any?}
   end
 
-  defp step_read_pairs(%{} = map, {pairs, any?} = acc) do
-    with "script" <- to_string(get(map, :plugin)),
-         %{} = settings <- get(map, :settings),
-         source when is_binary(source) <- get(settings, :source) do
-      case source |> Reads.analyse() |> StepOutputs.script_refs() do
-        {:ok, found} -> {Enum.reduce(found, pairs, &MapSet.put(&2, &1)), any?}
-        :unknown -> {pairs, true}
-      end
-    else
-      _not_a_script -> acc
+  defp step_read_pairs(%{} = map, {pairs, any?}) do
+    case map |> StepAnalysis.reads() |> StepOutputs.script_refs() do
+      {:ok, found} -> {Enum.reduce(found, pairs, &MapSet.put(&2, &1)), any?}
+      :unknown -> {pairs, true}
     end
   end
 

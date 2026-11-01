@@ -11,6 +11,7 @@ defmodule AlterneraProxy.Pipelines.FlowTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Plugins.Script.Reads
 
   defp step(id, plugin \\ "rewrite"), do: %{"id" => id, "plugin" => plugin, "settings" => %{}}
   defp continue(id \\ "next"), do: %{"id" => id, "plugin" => "continue"}
@@ -180,7 +181,7 @@ defmodule AlterneraProxy.Pipelines.FlowTest do
       assert %{"implementation" => []} = Flow.from_legacy(%{}, false)
     end
 
-    test "script_call_targets/1 reads direct and pcall calls, each once" do
+    test "Script.Reads.call_targets/1 reads direct and pcall calls, each once" do
       source = ~s"""
       pipeline.call("a", {x = 1})
       local ok, r = pcall(pipeline.call, "b", {x = 1})
@@ -190,7 +191,7 @@ defmodule AlterneraProxy.Pipelines.FlowTest do
       pcall(pipeline.call, name)
       """
 
-      assert Flow.script_call_targets(source) == ["a", "b", "c"]
+      assert Reads.call_targets(source) == ["a", "b", "c"]
     end
 
     test "call_targets/1 names a Call step's pipeline and a literal pipeline.call" do

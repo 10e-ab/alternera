@@ -120,21 +120,11 @@ reconciled by hand against its source.
 
 | Script uses | Proposal | Promise |
 |---|---|---|
-| `Pipelines.Targets` (3 calls) | Move onto `Plugin.Targets` | Stable once named |
-| `Store.*` (8 functions), `CacheKey.reserved?` | A store capability through `Plugin.Host`, taking `:store_tenant` from the context, with dry-run inside. Five operations are enough: `lookup`, `preview_update` and `valid_name?` drop out | Provisional |
-| The pipeline call | See below | Provisional, last |
 | Supervisor children `Cache`, `ReaperTable`, `Reaper` | Stay in `application.ex` while Script is here. A plugin elsewhere has an OTP application of its own | None |
 
-The pipeline call is the hardest row. The `{:call_pipeline, …}` message is
-internal to Script, and the runner side is already a context function,
-`call_pipeline: %{state, run}`, undeclared in `t:context/0`. What a plugin would
-have to follow is the protocol around it: `state` carries the runner's whole frame
-and comes back as `:calls_state` and `:called_message` in the extras, `run` has to
-execute in the step's process so a sandboxed plugin needs a relay, and the reply
-shape and budget capping are part of it. That is one module,
-`Plugin.Provisional.Calls`, wrapping a context function, a state token and a
-run-in-the-step-process rule. `Runner.call/5` hard-codes `plugin: "script"` and
-appears to have no caller: confirm and remove.
+The pipeline call is `Plugin.Provisional.Calls`: a handle over the context's
+function and state, and a rule that a call runs in the step's process, so a
+sandboxed plugin relays it.
 
 ### The proxy on Script
 
@@ -149,10 +139,12 @@ is no cycle detection, input check, secret-part tracking or store reference.
 | `runner.ex` 598, 1119, 5759, 7671 | Body retention, heap exemption, the pipeline call |
 | `secret_parts` (2), `export_import/format` (1) | What a step's settings refer to |
 
-**One analysis callback** over stored settings replaces all of these and the
-`step_reads/1` of the earlier plan. `Script.Reads.analyse/1` already computes what
-it returns: outputs, context names, inputs, stores, pipelines called, literal
-names. It sits on a `Plugin.Provisional` behaviour.
+**The analysis callbacks**, `Plugin.Provisional.Analysis`, replace these sites and
+the `step_reads/1` of the earlier plan: `step_reads/1`, `pipelines_called/1`,
+`stores/1`, `secret_references?/1` and `own_heap?/0`. They are several because
+callers of `pipelines_called/1` go over every step of a tenant and must not parse
+a script. The `"script"` left in `runner.ex` is the default body of a step in an
+Implementation of own steps, and `secret_parts.ex` keeps its rule for it.
 
 `plugin_dispatch_sites_test.exs` cannot hold this today. Its pattern misses
 `with "script" <-`, `%{"plugin" => "script"`, `picked == "script"` and
@@ -214,10 +206,10 @@ logic was a few lines of Gleam, so this proves the route, not a scripting plugin
 2. A trivial Gleam plugin through a hand-written plugins file, on a branch, not to
    merge. Done: see "Other BEAM languages".
 3. Move what is Script's own into Script, and the one-line fixes. Done.
-4. The `Plugin.Host` stand-in, `Plugin.Test.Host`, and `Plugin.Provisional.Reductions`,
-   `StepHeap` and `Reads` are done. Then the store capability and the pipeline call,
-   in that order.
-5. The analysis callback.
+4. `Plugin.Test.Host`, and `Plugin.Provisional.Reductions`, `StepHeap`, `Reads`,
+   `Store` and `Calls`. Done: Script calls nothing past the SDK.
+5. The analysis callbacks, `Plugin.Provisional.Analysis`, read through
+   `Pipelines.StepAnalysis`. Done.
 6. The web side, starting with moving the pickers into the editor package.
 7. The plugins file, the required `sdk:`, and the SDK reachable from outside.
 8. My Script 2.0: a real plugin in a project of its own, built through the plugins

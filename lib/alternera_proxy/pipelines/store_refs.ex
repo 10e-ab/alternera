@@ -22,10 +22,8 @@ defmodule AlterneraProxy.Pipelines.StoreRefs do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.StepAnalysis
   alias AlterneraProxy.Pipelines.StoreConfig
-
-  @lua_read ~r/store\.(?:get|list)\(\s*(?:"([A-Za-z0-9_.-]{1,64})"|'([A-Za-z0-9_.-]{1,64})')/
-  @lua_write ~r/store\.(?:put|update)\(\s*(?:"([A-Za-z0-9_.-]{1,64})"|'([A-Za-z0-9_.-]{1,64})')/
 
   @doc "`{reads, writes}`: the store names the steps of `lists` read and write, as sets."
   @spec refs(map() | [map()]) :: {MapSet.t(String.t()), MapSet.t(String.t())}
@@ -50,18 +48,7 @@ defmodule AlterneraProxy.Pipelines.StoreRefs do
     end
   end
 
-  defp step_refs(%{"plugin" => "script", "settings" => %{"source" => source}})
-       when is_binary(source),
-       do: {names(@lua_read, source), names(@lua_write, source)}
-
-  defp step_refs(_step), do: {MapSet.new(), MapSet.new()}
-
-  defp names(regex, source) do
-    regex
-    |> Regex.scan(source, capture: :all_but_first)
-    |> Enum.map(fn groups -> Enum.find(groups, &(&1 != "")) end)
-    |> MapSet.new()
-  end
+  defp step_refs(step), do: StepAnalysis.stores(step)
 
   @doc """
   The names `lists` (the pipeline's sections as they will be saved) read

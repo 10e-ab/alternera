@@ -167,6 +167,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.SecretParts
   alias AlterneraProxy.Pipelines.Sections
   alias AlterneraProxy.Pipelines.Step
+  alias AlterneraProxy.Pipelines.StepAnalysis
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.Store.Delta
@@ -182,7 +183,6 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Plugin.StepOutputs
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugin.UnresolvedVariableError
-  alias AlterneraProxy.Plugins.Script.Reads
   alias AlterneraProxy.Proxy.ExchangeMetadata
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
@@ -594,15 +594,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
       |> stored_nodes()
       |> Node.steps_in()
       |> Enum.flat_map(fn step ->
-        with "script" <- to_string(node_get(step, "plugin")),
-             %{} = settings <- node_get(step, "settings"),
-             source when is_binary(source) <- Map.get(settings, "source") do
-          case source |> Reads.analyse() |> StepOutputs.script_refs() do
-            {:ok, pairs} -> pairs
-            :unknown -> [:all]
-          end
-        else
-          _other -> []
+        case step |> StepAnalysis.reads() |> StepOutputs.script_refs() do
+          {:ok, pairs} -> pairs
+          :unknown -> [:all]
         end
       end)
 
@@ -5760,15 +5754,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
     })
   end
 
-  defp heap_limit_words(%{plugin: "script"}, _phase, _args), do: nil
-
   # Sized from every body the step will hold: its own and, for a response
   # step that reads the exchange, the request body kept for the response.
-  defp heap_limit_words(_step, phase, [body | rest])
+  defp heap_limit_words(step, phase, [body | rest])
        when phase in [:request_body, :response_body] and Body.is_body(body) do
     size = Body.size(Body.wrap(body)) + kept_request_bytes(phase, rest)
 
-    if size > BodyStorage.inline_threshold(),
+    if size > BodyStorage.inline_threshold() and not StepAnalysis.own_heap?(step.module),
       do: StepHeap.max_words(size),
       else: nil
   end

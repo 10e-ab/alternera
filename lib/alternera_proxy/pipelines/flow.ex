@@ -39,6 +39,7 @@ defmodule AlterneraProxy.Pipelines.Flow do
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Pipelines.Step
+  alias AlterneraProxy.Pipelines.StepAnalysis
 
   @step_keys [:before, :implementation, :after]
   @keys @step_keys ++ [:on_error]
@@ -433,7 +434,7 @@ defmodule AlterneraProxy.Pipelines.Flow do
   @doc """
   The pipelines `nodes` (stored nodes, any depth) call: the trimmed
   `pipeline_id` of each Call step and each literal name a Script passes
-  to `pipeline.call` (`script_call_targets/1`; `Pipelines.Callers` reads
+  to `pipeline.call` (`Pipelines.StepAnalysis`; `Pipelines.Callers` reads
   them the same way). An id or a name.
   """
   @spec call_targets([map()]) :: [String.t()]
@@ -445,29 +446,9 @@ defmodule AlterneraProxy.Pipelines.Flow do
       when plugin in ["call", "for_each"] and is_binary(id) ->
         [String.trim(id)]
 
-      %{"plugin" => "script", "settings" => %{"source" => source}} when is_binary(source) ->
-        script_call_targets(source)
-
-      _other ->
-        []
+      step ->
+        StepAnalysis.pipelines_called(step) || []
     end)
-  end
-
-  # `pipeline.call("x")`, or the function passed on with its name as the
-  # next argument: `pcall(pipeline.call, "x", inputs)`. In either quote.
-  @lua_pipeline_call ~r/pipeline\.call\s*[(,]\s*(?:"([^"\\\n]*)"|'([^'\\\n]*)')/
-
-  @doc """
-  The literal names a Lua source passes to `pipeline.call`, called directly
-  or through `pcall`, each once in the order of the source. A name the
-  script builds at run time cannot be seen.
-  """
-  @spec script_call_targets(String.t()) :: [String.t()]
-  def script_call_targets(source) do
-    Regex.scan(@lua_pipeline_call, source, capture: :all_but_first)
-    |> Enum.map(fn match -> Enum.find(match, &(&1 != "")) end)
-    |> Enum.reject(&is_nil/1)
-    |> Enum.uniq()
   end
 
   @doc """
