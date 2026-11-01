@@ -826,6 +826,25 @@ once the consumer has written or bounded-queued them toward the inbound
 side. A stream that dies mid-flight folds its unacknowledged bytes back
 into the connection accounting so the shared window cannot leak.
 
+`H2FlowControl.window_update_to_send/2` decides when drained bytes go back.
+A connection `WINDOW_UPDATE` goes out past half the RFC default, 32,767
+bytes, on both sides, and so does a stream one towards a client. Towards an
+upstream, `pace_stream_credit/1` raises the stream threshold to a
+thirty-second of the window `H2Connector` advertised, never below the same
+32,767 bytes: past 131,072 bytes at the 4 MiB window, past 32,767 at the
+65,535-byte floor of `MemoryPressure`'s lowest tier. A window therefore earns
+an upstream at most 32 stream updates, whatever its size. That count matters
+because a stream update is a message to the peer's stream, and a stream that
+is busy sending may not read one until its send window runs out. Bandit 1.14
+reads one per `send_data` call and resets a stream with 100 unread messages
+with `ENHANCE_YOUR_CALM`; at a threshold of 32 KiB, an upstream writing
+64 KiB chunks more slowly than the proxy drains them falls one update behind
+per chunk and reaches that after 90 chunks. The threshold stays well short
+of the usual half window for the slow consumer: an update is also what a
+blocked sender waits for, and Bandit fails a send 15 seconds after it blocks,
+so such an upstream gives up on a response whose client drains less than one
+threshold in that time, about 9 KiB/s.
+
 A message whose `DATA` does not add up to its `content-length` is
 malformed (RFC 9113 §8.1.1), and the codec holds both directions to it.
 A client request is counted by `H2ToH1Translator` when it is bridged to

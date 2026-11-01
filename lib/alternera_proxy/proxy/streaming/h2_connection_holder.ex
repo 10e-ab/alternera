@@ -1092,10 +1092,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ConnectionHolder do
           # recv window — RFC default unless the production acquire path
           # threads the connector's advertised value through.
           flow:
-            H2FlowControl.new(
-              @rfc_default_window,
+            @rfc_default_window
+            |> H2FlowControl.new(
               Keyword.get(opts, :local_initial_window_size, @rfc_default_window)
-            ),
+            )
+            |> H2FlowControl.pace_stream_credit(),
           router: seed_router(Keyword.get(opts, :init_router_bytes, <<>>)),
           # upstream id allocator: odd ids per RFC 7540 §5.1.1
           next_upstream_id: 1,

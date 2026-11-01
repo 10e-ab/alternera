@@ -160,6 +160,51 @@ defmodule AlterneraProxy.Proxy.Streaming.H2FlowControlTest do
     end
   end
 
+  describe "pace_stream_credit/1" do
+    test "moves the stream threshold to a thirty-second of the window we advertised" do
+      fc = 65_535 |> H2FlowControl.new(4_194_304) |> H2FlowControl.pace_stream_credit()
+      at_threshold = H2FlowControl.record_recv(fc, 1, 131_072)
+
+      assert H2FlowControl.window_update_to_send(at_threshold, 1) == :no_update_needed
+
+      past_threshold = H2FlowControl.record_recv(at_threshold, 1, 1)
+      assert {:ok, 131_073} = H2FlowControl.window_update_to_send(past_threshold, 1)
+    end
+
+    test "leaves the connection threshold where it was" do
+      fc = 65_535 |> H2FlowControl.new(4_194_304) |> H2FlowControl.pace_stream_credit()
+
+      assert {:ok, 32_768} =
+               fc
+               |> H2FlowControl.record_recv(1, 32_768)
+               |> H2FlowControl.window_update_to_send(0)
+    end
+
+    test "follows OUR window, not the peer's" do
+      fc =
+        65_535
+        |> H2FlowControl.new(65_535)
+        |> H2FlowControl.pace_stream_credit()
+        |> H2FlowControl.apply_settings(%{initial_window_size: 1_048_576})
+        |> H2FlowControl.record_recv(1, 32_768)
+
+      assert {:ok, 32_768} = H2FlowControl.window_update_to_send(fc, 1)
+    end
+
+    test "stays at half the RFC default for a small window" do
+      fc = 65_535 |> H2FlowControl.new(131_070) |> H2FlowControl.pace_stream_credit()
+
+      assert fc
+             |> H2FlowControl.record_recv(1, 32_767)
+             |> H2FlowControl.window_update_to_send(1) == :no_update_needed
+
+      assert {:ok, 32_768} =
+               fc
+               |> H2FlowControl.record_recv(1, 32_768)
+               |> H2FlowControl.window_update_to_send(1)
+    end
+  end
+
   describe "credit-on-ack (record_recv_unacked/3 + ack_recv/3 + credit_unacked_on_release/2)" do
     test "unacked bytes shrink the recv windows but do NOT advance WINDOW_UPDATE accounting" do
       fc = H2FlowControl.new(@default_init)
