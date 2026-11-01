@@ -24,8 +24,8 @@ defmodule AlterneraProxy.Proxy.Streaming.RequestStepDoorTest do
 
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Proxy.ForwardCall
-  alias AlterneraProxy.Proxy.Streaming.Bridge.HeaderTranslator
-  alias AlterneraProxy.Proxy.Streaming.{H1PoolForwarder, H2HolderCodec}
+  alias AlterneraProxy.Proxy.Streaming.Bridge.{HeaderTranslator, TrailerTranslator}
+  alias AlterneraProxy.Proxy.Streaming.{H1Grammar, H1PoolForwarder, H2HolderCodec}
   alias AlterneraProxy.SettingsCache
 
   defmodule StubCall do
@@ -222,6 +222,33 @@ defmodule AlterneraProxy.Proxy.Streaming.RequestStepDoorTest do
       assert_received {:called, %{depth: 3}}
       assert_received {:upstream_request, upstream}
       refute String.downcase(upstream) =~ "alternera-proxy-depth"
+    end
+
+    test "the H1 door never sends the header on as a trailer", ctx do
+      raw =
+        "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nTransfer-Encoding: chunked\r\n" <>
+          "Trailer: alternera-proxy-depth\r\nConnection: close\r\n\r\n" <>
+          "7\r\n{\"a\":1}\r\n0\r\nalternera-proxy-depth: 3\r\n\r\n"
+
+      assert h1(ctx.tenant, raw) =~ "400"
+
+      receive do
+        {:upstream_request, upstream} -> refute upstream =~ "alternera-proxy-depth: 3"
+      after
+        0 -> :ok
+      end
+    end
+
+    test "the H2 paths drop the header from a trailer section" do
+      trailers = [{"alternera-proxy-depth", "3"}, {"grpc-status", "0"}]
+
+      assert ForwardCall.depth_header() in HeaderTranslator.compute_hop_set(trailers)
+      assert TrailerTranslator.h2_trailers_to_chunked(trailers) == [{"grpc-status", "0"}]
+      assert TrailerTranslator.chunked_trailers_to_h2(trailers) == [{"grpc-status", "0"}]
+    end
+
+    test "the forbidden trailer list names the depth header" do
+      assert ForwardCall.depth_header() in H1Grammar.forbidden_trailer_fields()
     end
 
     test "an exchange that arrives at the cap is failed before any step", ctx do

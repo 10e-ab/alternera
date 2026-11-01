@@ -2241,7 +2241,9 @@ integer, else 0): the H1 head parser before the scrub that drops it with
 `parsed.call_depth` and the pipeline request's `call_depth`;
 `H2HolderCodec.build_pipeline_request/2` from the decoded headers,
 leaving it out of the headers the pipelines see; `HeaderTranslator`
-scrubs it from H2 requests and as hop-by-hop on the bridges.
+scrubs it from H2 requests and as hop-by-hop on the bridges. In a trailer
+section it is dropped as hop-by-hop on the H2 paths and refused on the
+H1 -> H1 path, which replays raw bytes (`H1Grammar.forbidden_trailer_fields/0`).
 `run_request/2` fails a pipeline whose exchange starts at the cap with
 `depth_exceeded` before any step (`walk_request/2`), so a call that comes
 back to the proxy, through a reverse site, runs one level deeper and
