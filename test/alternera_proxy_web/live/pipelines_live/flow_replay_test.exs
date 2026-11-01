@@ -146,12 +146,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowReplayTest do
       view = executions(conn, pipeline)
 
       view |> element("#pipeline-flow-execution-replay") |> render_click()
-      render(view)
-      send(view.pid, {ReplayModal, :closed, "pipeline-flow-replay-modal"})
-      render(view)
+      assert has_element?(view, "#pipeline-flow-replay-modal")
 
+      send(view.pid, {ReplayModal, :closed, "pipeline-flow-replay-modal"})
+
+      # The page, not `modal/2`: a component left out of the render stays in the
+      # channel's state until the client answers the diff with `cids_destroyed`,
+      # which the test client sends after `render/1` has returned.
+      refute has_element?(view, "#pipeline-flow-replay-modal")
       assert replay(view) == nil
-      assert modal(view, "pipeline-flow-replay-modal") == nil
     end
 
     test "an exchange no longer stored offers no replay", %{conn: conn, tenant: tenant} do
