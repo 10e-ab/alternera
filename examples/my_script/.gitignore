@@ -1,0 +1,5 @@
+/_build/
+/deps/
+/core/build/
+/core/manifest.toml
+/vendor/my_script_core/_build/

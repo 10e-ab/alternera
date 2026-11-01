@@ -17,6 +17,10 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
     def render(assigns), do: ~H"<div id={@id}></div>"
   end
 
+  defmodule LacksCallbacks do
+    def __plugin__, do: %{id: "lacks_callbacks", sdk: 1, sdk_pinned?: true}
+  end
+
   defmodule Outside do
     use AlterneraProxy.Plugin,
       sdk: 1,
@@ -114,6 +118,14 @@ defmodule AlterneraProxy.PluginsConfiguredTest do
 
     configure([Outside])
     assert :ok = PluginRegistry.check_configured!()
+  end
+
+  test "the boot check names what a hand-written plugin lacks" do
+    configure([LacksCallbacks])
+
+    assert_raise ArgumentError,
+                 ~r/LacksCallbacks .* lacks .*init\/1/,
+                 &PluginRegistry.check_configured!/0
   end
 
   test "the boot check refuses a module that is not a plugin" do

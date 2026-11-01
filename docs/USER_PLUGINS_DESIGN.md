@@ -1,7 +1,7 @@
 # Plugins developers can write
 
-Design note, 2026-11-01. Status: decided direction, reviewed against the code at
-626d2d5b4, not built. It follows `docs/PLUGIN_SDK_DESIGN.md`.
+Design note, 2026-11-01. Status: built, apart from step 6 where this note says so;
+reviewed against the code at 626d2d5b4. It follows `docs/PLUGIN_SDK_DESIGN.md`.
 
 ## The goal
 
@@ -176,11 +176,9 @@ proof's bar is that the logic is in Gleam, which meets the goal.
 
 **Erlang and LFE can go without the macro**, with work. `__before_compile__`
 supplies eight required callbacks: `user_doc`, `requirements`, `exchange?`,
-`side_effect?`, `outputs`, `settings_schema`, `sides` and `load`. A module without
-them boots today, because `check_plugin!` tests only `__plugin__/0`, and crashes on
-first use. A module with all twelve required functions and one phase passes
-`Plugin.Test.Contract`, tried against the SDK source. So the twelve get documented
-and `check_plugin!` refuses a module missing any.
+`side_effect?`, `outputs`, `settings_schema`, `sides` and `load`. A module with all twelve
+required functions and one phase passes `Plugin.Test.Contract`, tried against the
+SDK source, and `check_plugin!` refuses a module missing any of them at boot.
 
 **The Gleam build.** `gleam export hex-tarball` holds the compiled `.erl` files, so
 a plugin's Gleam package builds with `manager: :rebar3` and the proxy's build needs
@@ -214,7 +212,8 @@ logic was a few lines of Gleam, so this proves the route, not a scripting plugin
 7. The plugins file, the required `sdk:`, and the SDK reachable from outside. Done:
    `docs/WRITING_PLUGINS.md` is the guide.
 8. My Script 2.0: a real plugin in a project of its own, built through the plugins
-   file. That is the proof.
+   file. Done: `examples/my_script`, and the CI job "Build with a plugins file"
+   runs it on a real response. That is the proof.
 
 Steps 1 and 3 to 6 can stop at any point and leave the proxy better than they
 found it, which makes this a safe thing to try. The length of the two allow-lists
@@ -222,10 +221,10 @@ is the measure of how far it got.
 
 ## Not checked
 
-- A release or Docker build with a plugins file, and that editing the file
-  recompiles. Those claims above come from Mix's source and rules.
+- A Docker build with a plugins file. A `mix release` with one holds the plugin, its
+  Gleam package and `gleam_stdlib`; it was not started against a database. Editing the file recompiles: removing the
+  plugin from it and putting it back was tried, and the registry followed.
 - A Gleam package published to Hex: the trial used an unpacked tarball by path.
-- The pipeline call paths were read, not run.
 - That `Runner.call/5` has no caller outside what was searched.
 
 Resolved by the review: `MediaType` and the request facts are pure; a store call

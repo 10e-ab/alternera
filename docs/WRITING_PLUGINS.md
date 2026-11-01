@@ -99,6 +99,14 @@ With the file present the lock is `plugins.lock`, git-ignored and seeded from
 the lock are copied in. A `path:` dependency outside the build context cannot
 work there, and a private git dependency needs build secrets.
 
+## An example
+
+`examples/my_script` is a complete plugin: a small language in Gleam, a thin
+Elixir module for the contract, a store write and a pipeline call through
+`AlterneraProxy.Plugin.Provisional`, and an editor. Another BEAM language goes
+the same way. A Gleam package exports its compiled Erlang with `gleam export
+hex-tarball`, so building the proxy needs no Gleam compiler.
+
 ## What is promised
 
 - **Stable:** the `AlterneraProxy.Plugin` behaviour and `t:AlterneraProxy.Plugin.context/0`.

@@ -1,0 +1,7 @@
+{application, my_script_core, [
+    {vsn, "2.0.0"},
+    {applications, [gleam_stdlib]},
+    {description, "The language of My Script: a script of one instruction per line."},
+    {modules, [my_script_core]},
+    {registered, []}
+]}.

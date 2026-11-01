@@ -193,6 +193,27 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
             "#{inspect(module)} under :alternera_proxy, :plugins is not a plugin " <>
               "(use AlterneraProxy.Plugin)"
     end
+
+    case missing_callbacks(module) do
+      [] ->
+        :ok
+
+      missing ->
+        raise ArgumentError,
+              "#{inspect(module)} under :alternera_proxy, :plugins lacks " <>
+                "#{Enum.map_join(missing, ", ", fn {name, arity} -> "#{name}/#{arity}" end)}"
+    end
+  end
+
+  # `use AlterneraProxy.Plugin` supplies most of these. A module in another
+  # language writes them itself, and one it forgets crashes on first use.
+  defp missing_callbacks(module) do
+    behaviour = AlterneraProxy.Plugin
+
+    required =
+      behaviour.behaviour_info(:callbacks) -- behaviour.behaviour_info(:optional_callbacks)
+
+    Enum.reject(required, fn {name, arity} -> function_exported?(module, name, arity) end)
   end
 
   # A plugin written against another major of the contract would meet
