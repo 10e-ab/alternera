@@ -9,7 +9,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheckSectionsTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Pipelines.FlowCheck
-  alias AlterneraProxy.Plugins
+  alias AlterneraProxy.Pipelines.PluginRegistry
 
   @header %{
     "plugin" => "rewrite",
@@ -124,7 +124,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheckSectionsTest do
   test "the side rule is each plugin's sides/0" do
     lists = %{request: &request/1, response: &response/1, on_error: &%{"on_error" => &1}}
 
-    for plugin <- Plugins.all(),
+    for plugin <- PluginRegistry.all(),
         plugin.sides() != [:pivot],
         side <- [:request, :response, :on_error] -- plugin.sides() do
       step = %{"plugin" => plugin.__plugin__().id, "settings" => %{}}

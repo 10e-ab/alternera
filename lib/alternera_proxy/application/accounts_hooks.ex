@@ -33,15 +33,15 @@ defmodule AlterneraProxy.Application.AccountsHooks do
 
   alias AlterneraProxy.Accounts.TenantCache
   alias AlterneraProxy.Assistant.Access
+  alias AlterneraProxy.MaskedSearch
   alias AlterneraProxy.Pipelines.Cache, as: PipelinesCache
   alias AlterneraProxy.Pipelines.Evaluator
   alias AlterneraProxy.Pipelines.Runtime, as: PipelinesRuntime
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Proxy.Authenticator
   alias AlterneraProxy.Proxy.ConnectionTracker
+  alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.RateLimiting.RateLimitManager
-  alias AlterneraProxy.ReverseProxy.SiteCache
-  alias AlterneraProxy.Search.MaskedSearch
   alias AlterneraProxy.SettingsCache
   alias AlterneraProxy.SSL.CertificateManager
   alias AlterneraProxy.SSL.ClientIdentityStore

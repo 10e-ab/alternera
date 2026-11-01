@@ -16,10 +16,10 @@ defmodule AlterneraProxy.Pipelines.Callers do
   require Logger
   require Ash.Query
 
+  alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
-  alias AlterneraProxy.Plugins.ForEach
 
   @type caller :: %{id: String.t(), name: String.t()}
 
@@ -86,7 +86,7 @@ defmodule AlterneraProxy.Pipelines.Callers do
          callers: Enum.count(pipelines, &calls?(&1, targets)),
          passed:
            if(Enum.any?(steps, &(&1["plugin"] == "for_each")),
-             do: Enum.into(ForEach.reserved_inputs(), passed),
+             do: Enum.into(CallInputs.reserved_for_each(), passed),
              else: passed
            ),
          unknown?: Enum.any?(steps, &(&1["plugin"] == "script"))
@@ -133,7 +133,7 @@ defmodule AlterneraProxy.Pipelines.Callers do
   end
 
   defp call_site(%{"plugin" => "for_each"} = step) do
-    %{step_id: step["id"], passes: passes(step) ++ ForEach.reserved_inputs()}
+    %{step_id: step["id"], passes: passes(step) ++ CallInputs.reserved_for_each()}
   end
 
   defp call_site(%{"plugin" => "call"} = step) do

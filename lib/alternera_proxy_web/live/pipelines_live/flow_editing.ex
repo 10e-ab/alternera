@@ -42,8 +42,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.Sessions
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Releases
-  alias AlterneraProxy.Plugins
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxyWeb.Components.ConditionEditor
   alias AlterneraProxyWeb.PipelinesLive.DeclarationRows
@@ -1026,8 +1026,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
     do: {:ok, NewStep.container(type)}
 
   defp new_node(plugin_id, side) when is_binary(plugin_id) do
-    with {:ok, plugin} <- Plugins.fetch(plugin_id),
-         true <- Plugins.licensed?(plugin),
+    with {:ok, plugin} <- PluginRegistry.fetch(plugin_id),
+         true <- PluginRegistry.licensed?(plugin),
          true <- plugin_offered?(plugin, side) do
       {:ok, %{"plugin" => plugin_id, "settings" => NewStep.initial_settings(plugin_id, side, [])}}
     else
@@ -1049,15 +1049,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   """
   @spec offered_plugins(String.t()) :: [module()]
   def offered_plugins(side) do
-    Plugins.available()
-    |> Enum.filter(&(Plugins.licensed?(&1) and plugin_offered?(&1, side)))
+    PluginRegistry.available()
+    |> Enum.filter(&(PluginRegistry.licensed?(&1) and plugin_offered?(&1, side)))
     |> Enum.sort_by(& &1.__plugin__().name)
   end
 
   defp plugin_offered?(plugin, side),
     do:
       :pivot not in plugin.sides() and
-        Plugins.allowed_in?(plugin, if(side == "answer", do: "request", else: side))
+        PluginRegistry.allowed_in?(plugin, if(side == "answer", do: "request", else: side))
 
   # The draft's list path (`Editing.Document`'s) for a list the flow draws:
   # a section's name, else the innermost container's id and the list in

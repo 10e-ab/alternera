@@ -122,7 +122,7 @@ defmodule AlterneraProxy.SSL.ServerCertificate do
       # The SiteCache refresh hook (after_transaction) can't run atomically.
       require_atomic? false
 
-      change {AlterneraProxy.ReverseProxy.SiteCache.RefreshChange, []}
+      change {AlterneraProxy.Proxy.SiteCache.RefreshChange, []}
     end
 
     destroy :destroy do
@@ -133,7 +133,7 @@ defmodule AlterneraProxy.SSL.ServerCertificate do
       require_atomic? false
       validate AlterneraProxy.SSL.Validations.CertificateNotInUse
 
-      change {AlterneraProxy.ReverseProxy.SiteCache.RefreshChange, []}
+      change {AlterneraProxy.Proxy.SiteCache.RefreshChange, []}
     end
   end
 

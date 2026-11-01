@@ -2,7 +2,7 @@ defmodule AlterneraProxyWeb.TestsLive.EditorSync do
   @moduledoc """
   The tests editor (`TestsLive.Editor`) and its editing session
   (`AlterneraProxy.Editing.Session`, kind `:test`): the test document
-  (`Editing.TestDocument`) as this viewer may see it, the editor's
+  (`Testing.TestDocument`) as this viewer may see it, the editor's
   working copy built from it, and the document the working copy stands
   for. Pure.
 
@@ -30,7 +30,7 @@ defmodule AlterneraProxyWeb.TestsLive.EditorSync do
   """
 
   alias AlterneraProxy.DataMasker
-  alias AlterneraProxy.Editing.TestDocument
+  alias AlterneraProxy.Testing.TestDocument
   alias AlterneraProxy.Testing.TestMasking
   alias AlterneraProxyWeb.Components.ConditionEditor
   alias AlterneraProxyWeb.EditingPostedFields

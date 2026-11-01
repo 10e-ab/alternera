@@ -80,6 +80,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   alias AlterneraProxy.Pipelines.Matcher
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PathParams
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Step
@@ -87,8 +88,6 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.VarRefs
   alias AlterneraProxy.Plugin.StepOutputs
-  alias AlterneraProxy.Plugins
-  alias AlterneraProxy.Plugins.ForEach
   alias AlterneraProxy.Plugins.Script.Reads
 
   @match_types ~w(path method header headers query protocol port client_ip proxy_user url boolean)
@@ -283,7 +282,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   end
 
   defp plugin_name(step) do
-    case Plugins.fetch(to_string(Map.get(step, "plugin", Map.get(step, :plugin)))) do
+    case PluginRegistry.fetch(to_string(Map.get(step, "plugin", Map.get(step, :plugin)))) do
       {:ok, plugin} -> plugin.__plugin__().name
       :error -> "the pivot"
     end
@@ -464,7 +463,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   # Inside a loop an input is one it passes, or `item` and `index`.
   defp inline_input_errors(lists) do
     for {list, loop, steps} <- inline_bodies(sections_of(lists)),
-        passed = ForEach.reserved_inputs() ++ input_names(loop),
+        passed = CallInputs.reserved_for_each() ++ input_names(loop),
         {id, names} <- CallInputs.node_refs(steps, list),
         name <- names,
         name not in passed do
@@ -1618,7 +1617,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     # Own Implementation steps run in the request phase.
     side = if side == :implementation, do: :request, else: side
 
-    with {:ok, plugin} <- Plugins.fetch(id),
+    with {:ok, plugin} <- PluginRegistry.fetch(id),
          sides = plugin.sides(),
          false <- side in sides do
       name = plugin.__plugin__().name
@@ -1640,7 +1639,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   defp side_names(sides), do: Enum.map_join(sides, " and ", &Map.fetch!(@side_labels, &1))
 
   defp plugin_errors(%{"plugin" => id} = step, path, ctx) do
-    case Plugins.fetch(id) do
+    case PluginRegistry.fetch(id) do
       {:ok, plugin} ->
         with :ok <- init(plugin, step, ctx),
              :ok <- licensed(plugin, step, ctx) do
@@ -1707,7 +1706,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     meta = plugin.__plugin__()
 
     cond do
-      Plugins.licensed?(plugin) -> :ok
+      PluginRegistry.licensed?(plugin) -> :ok
       stored?(step, ctx) -> :ok
       true -> {:error, "the #{meta.name} plugin needs the #{meta.feature} licence feature"}
     end

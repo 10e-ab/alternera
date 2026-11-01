@@ -149,7 +149,7 @@ Deactivation and deletion are one path too, but hung off a notifier rather
 than a change: `Notifiers.ReleaseTenantCertificate` reacts to `:deactivate`
 and `:destroy` (calling `CertificateManager` and `CaNotifications` through
 `SSL.Notifiers.Effects`, which `:ssl_notifier_effects` points at
-`SSL.NotifierEffects`, so the resource does not depend on them at compile
+`Application.SSLNotifierEffects`, so the resource does not depend on them at compile
 time), reloading the settings cache, dropping the tenant's cached
 leaves and — on a delete — removing the CA directory from disk, then
 reconciling the warning. Both actions `require_atomic?`, and the

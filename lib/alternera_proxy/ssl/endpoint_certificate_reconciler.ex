@@ -22,8 +22,10 @@ defmodule AlterneraProxy.SSL.EndpointCertificateReconciler do
   generated certificate — the same three gates, read once at start:
   `:provision_endpoint_cert` is not false (it is in the test config), no
   `SECURE_INGRESS_CERTFILE`/`KEYFILE` pair is configured (an operator's
-  certificate is never touched from here), and `:secure_ingress` is licensed
-  at boot. Otherwise `init/1` returns `:ignore`.
+  certificate is never touched from here; the application reads that in
+  `Proxy.SecureIngress` and passes it as `:operator_certificate?`, since `SSL`
+  may not name `Proxy`), and `:secure_ingress` is licensed at boot. Otherwise
+  `init/1` returns `:ignore`.
 
   ## Failure handling
 
@@ -44,7 +46,6 @@ defmodule AlterneraProxy.SSL.EndpointCertificateReconciler do
   require Logger
 
   alias AlterneraProxy.Licensing
-  alias AlterneraProxy.Proxy.SecureIngress
   alias AlterneraProxy.SSL.EndpointCertificateProvisioner
 
   # Same cadence as the other per-node certificate reloads
@@ -70,7 +71,7 @@ defmodule AlterneraProxy.SSL.EndpointCertificateReconciler do
 
   @impl true
   def init(opts) do
-    if Keyword.get_lazy(opts, :enabled, &enabled?/0) do
+    if Keyword.get_lazy(opts, :enabled, fn -> enabled?(opts) end) do
       case Keyword.get(opts, :storage_dir) do
         nil -> :ok
         dir -> EndpointCertificateProvisioner.put_test_storage_dir(dir)
@@ -113,11 +114,11 @@ defmodule AlterneraProxy.SSL.EndpointCertificateReconciler do
 
   defp schedule(interval), do: Process.send_after(self(), :reconcile, interval)
 
-  defp enabled? do
+  defp enabled?(opts) do
     cfg = Application.get_env(:alternera_proxy, :secure_ingress, [])
 
     Keyword.get(cfg, :provision_endpoint_cert, true) and
-      SecureIngress.configured_cert_paths() == nil and
+      not Keyword.get(opts, :operator_certificate?, false) and
       Licensing.feature_enabled_at_boot?(:secure_ingress)
   end
 end

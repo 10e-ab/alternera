@@ -5,13 +5,7 @@ defmodule AlterneraProxy.SSL do
 
   use AlterneraProxy.DomainBoundary,
     top_level?: true,
-    deps: [AlterneraProxy],
-    dirty_xrefs: [
-      AlterneraProxy.Proxy.PoolManager,
-      AlterneraProxy.Proxy.SecureIngress,
-      AlterneraProxy.Proxy.Streaming.H1Grammar,
-      AlterneraProxy.Proxy.Streaming.SelfLoopGuard
-    ],
+    deps: [AlterneraProxy, AlterneraProxy.Proxy.Streaming.H1Grammar],
     exports: :all
 
   use Ash.Domain, otp_app: :alternera_proxy, extensions: [AshJsonApi.Domain]

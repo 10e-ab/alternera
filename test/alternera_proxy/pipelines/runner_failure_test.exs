@@ -619,7 +619,7 @@ defmodule AlterneraProxy.Pipelines.RunnerFailureTest do
 
   describe "a body step's memory" do
     # Over the inline threshold (64 KiB) a body step runs in a process of
-    # its own under a heap limit (`Plugins.Script.Sandbox.max_heap_words/1`).
+    # its own under a heap limit (`Pipelines.StepHeap.max_words/1`).
     @large String.duplicate("x", 70_000)
 
     test "a step that allocates past its limit is stopped and fails with memory_limit" do

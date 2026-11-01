@@ -19,7 +19,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Folds do
   is not remembered. Pure: no socket.
   """
 
-  alias AlterneraProxy.Plugins
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
 
   # The built-in step editors (`plugin.editor/0`, `{:builtin, id}`) that draw
@@ -55,9 +55,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Folds do
   defp configuration?(%{kind: :choice}), do: true
 
   defp configuration?(%{kind: :step, plugin: id}) do
-    case Plugins.fetch(id) do
+    case PluginRegistry.fetch(id) do
       {:ok, plugin} ->
-        Plugins.licensed?(plugin) and
+        PluginRegistry.licensed?(plugin) and
           match?({:builtin, id} when id in @configuration_editors, plugin.editor())
 
       :error ->

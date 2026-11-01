@@ -8,7 +8,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTreeForEachTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Editing.Document
-  alias AlterneraProxy.Pipelines.PipelineText
+  alias AlterneraProxy.ExportImport.PipelineText
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
 
   @keep &__MODULE__.keep/2

@@ -64,13 +64,13 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
   alias AlterneraProxy.Proxy.Streaming.H1ChunkedDecoder
   alias AlterneraProxy.Proxy.Streaming.H1PoolForwarder
   alias AlterneraProxy.Proxy.Streaming.Recording
-  alias AlterneraProxy.Proxy.Streaming.SelfLoopGuard
   alias AlterneraProxy.Proxy.Streaming.SpyInjection
   alias AlterneraProxy.Proxy.Streaming.Termination
   alias AlterneraProxy.Proxy.Streaming.WebSocketRelay
   alias AlterneraProxy.Proxy.UpstreamFailure
   alias AlterneraProxy.Proxy.WebSocketFrameRecorder
   alias AlterneraProxy.Proxy.WebSocketRecorder
+  alias AlterneraProxy.SelfLoopGuard
   alias AlterneraProxy.SSL.CertificateVerifier
   alias AlterneraProxy.SsrfProtection
 

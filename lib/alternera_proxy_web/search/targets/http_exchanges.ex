@@ -15,9 +15,10 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
   import AlterneraProxyWeb.Components.HttpExchangeComponents
   import AlterneraProxyWeb.Filters.AlterneraFilterCheckboxGroup
 
+  alias AlterneraProxy.MaskedSearch
   alias AlterneraProxy.Proxy.HttpExchange
-  alias AlterneraProxy.ReverseProxy.SiteCache
-  alias AlterneraProxy.Search.{MaskedSearch, QueryBuilder, Timeline}
+  alias AlterneraProxy.Proxy.SiteCache
+  alias AlterneraProxy.Search.{QueryBuilder, Timeline}
   alias AlterneraProxy.Search.{TimelineBodySize, TimelineResponseTime, TimelineStatusCodes}
   alias AlterneraProxy.Search.Types
   alias AlterneraProxyWeb.Components.BlockedAddressNote

@@ -59,13 +59,13 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   alias AlterneraProxy.Proxy.PassthroughStatsCollector
   alias AlterneraProxy.Proxy.ProxyHelpers
   alias AlterneraProxy.Proxy.ReverseHeaders
+  alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.Proxy.StreamBudget
   alias AlterneraProxy.Proxy.Streaming.BodyRateFloor
   alias AlterneraProxy.Proxy.Streaming.RetryPolicy
   alias AlterneraProxy.Proxy.Streaming.Termination
   alias AlterneraProxy.Proxy.TraceContext
   alias AlterneraProxy.Proxy.UpstreamFailure
-  alias AlterneraProxy.ReverseProxy.SiteCache
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.SSL.ClientIdentityStore
 

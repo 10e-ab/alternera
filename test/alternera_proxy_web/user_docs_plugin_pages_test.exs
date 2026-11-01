@@ -6,7 +6,7 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Plugins
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxyWeb.UserDocs
   alias AlterneraProxyWeb.UserDocs.{Coverage, PluginPages}
 
@@ -192,7 +192,7 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
 
   test "every documented plugin has a page or is listed as waiting for one" do
     missing =
-      for plugin <- Plugins.documented(),
+      for plugin <- PluginRegistry.documented(),
           not PluginPages.page?(plugin),
           do: plugin.__plugin__().id
 

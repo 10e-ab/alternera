@@ -43,9 +43,9 @@ defmodule AlterneraProxy.Pipelines.TenantVars do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Hooks
   alias AlterneraProxy.Pipelines.Node
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.UnresolvedVariableError
   alias AlterneraProxy.Pipelines.WireSecrets
-  alias AlterneraProxy.Plugins
 
   @ref ~r/\{\{(secret\.)?([A-Z0-9_]+)\}\}/
 
@@ -468,7 +468,7 @@ defmodule AlterneraProxy.Pipelines.TenantVars do
           [{String.t(), :plain | :secret} | {:unreadable, String.t()}]
   def step_templates(step, direction) do
     with id when is_binary(id) <- get(step, :plugin),
-         {:ok, plugin} <- Plugins.fetch(id),
+         {:ok, plugin} <- PluginRegistry.fetch(id),
          true <- function_exported?(plugin, :templates, 1),
          %{} = settings <- get(step, :settings) do
       settings =

@@ -15,9 +15,9 @@ defmodule AlterneraProxyWeb.ProxyMonitor.WebSocketMessagesTab do
   require Ash.Query
   import Ash.Expr
 
+  alias AlterneraProxy.MaskedSearch
   alias AlterneraProxy.Partition.UUIDv7
   alias AlterneraProxy.Proxy.WebSocketMessage
-  alias AlterneraProxy.Search.MaskedSearch
   alias AlterneraProxy.Search.QueryBuilder
   alias AlterneraProxyWeb.JsonFormatter
   alias AlterneraProxyWeb.Live.Shared.FrozenWindow

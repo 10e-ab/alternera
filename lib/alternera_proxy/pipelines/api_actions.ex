@@ -24,6 +24,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   alias AlterneraProxy.Pipelines.MatchTest
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineExecution
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Preview
   alias AlterneraProxy.Pipelines.PreviewInputs
   alias AlterneraProxy.Pipelines.PreviewUpstream
@@ -32,7 +33,6 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepVars
   alias AlterneraProxy.Pipelines.Validation
-  alias AlterneraProxy.Plugins
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Proxy.TrafficQuery
   alias AlterneraProxy.Settings.Defaults
@@ -892,7 +892,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   end
 
   defp plugin_module(plugin_id) do
-    case Plugins.fetch(plugin_id) do
+    case PluginRegistry.fetch(plugin_id) do
       {:ok, module} -> {:ok, module}
       _error -> :error
     end

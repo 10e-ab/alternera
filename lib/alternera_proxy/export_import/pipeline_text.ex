@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Pipelines.PipelineText do
+defmodule AlterneraProxy.ExportImport.PipelineText do
   @moduledoc """
   A pipeline as text, for the flow's Text layout: the YAML the export
   writes (`ExportImport.Exporter`), without its header (`format_version`,
@@ -27,7 +27,7 @@ defmodule AlterneraProxy.Pipelines.PipelineText do
 
   alias AlterneraProxy.ExportImport.Exporter
   alias AlterneraProxy.Pipelines.Flow
-  alias AlterneraProxy.Plugins
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.YamlText
 
   @fields ~w(name description enabled private host_pattern conditions priority deadline_ms
@@ -150,7 +150,7 @@ defmodule AlterneraProxy.Pipelines.PipelineText do
   end
 
   defp read_node(%{"plugin" => plugin} = node, path, text, names) when is_binary(plugin) do
-    case {Plugins.fetch(plugin), settings(node)} do
+    case {PluginRegistry.fetch(plugin), settings(node)} do
       {:error, _settings} ->
         {node,
          [

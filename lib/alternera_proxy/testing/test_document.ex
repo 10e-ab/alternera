@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Editing.TestDocument do
+defmodule AlterneraProxy.Testing.TestDocument do
   @moduledoc """
   A test (`AlterneraProxy.Testing.Test`) as an editing session holds it:
   a string-keyed map, and the operations that change it. Pure; the test

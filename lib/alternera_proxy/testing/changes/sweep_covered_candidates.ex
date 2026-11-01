@@ -26,7 +26,7 @@ defmodule AlterneraProxy.Testing.Changes.SweepCoveredCandidates do
 
   use Ash.Resource.Change
 
-  alias AlterneraProxy.Workers.CandidateSweepWorker
+  alias AlterneraProxy.Testing.Hooks
 
   # Contributes no attribute changes, only a hook, so the actions carrying it
   # stay atomic rather than each needing `require_atomic? false`.
@@ -51,8 +51,8 @@ defmodule AlterneraProxy.Testing.Changes.SweepCoveredCandidates do
     end
   end
 
-  defp enqueue(:tenant, record), do: CandidateSweepWorker.enqueue_tenant(record.id)
+  defp enqueue(:tenant, record), do: Hooks.enqueue_tenant_sweep(record.id)
 
   defp enqueue(:test, record),
-    do: CandidateSweepWorker.enqueue_test(record.tenant_id, record.id)
+    do: Hooks.enqueue_test_sweep(record.tenant_id, record.id)
 end

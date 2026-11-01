@@ -12,7 +12,7 @@ defmodule AlterneraProxy.SSL.ProxyClientCertStore do
       (`Changes.RefreshProxyClientCertStore`) calls it after commit, which
       makes cache coherence synchronous on the writing node (FR-011) and —
       like `ClientIdentityStore.refresh_tenant/1`, deliberately unlike
-      `ReverseProxy.SiteCache.refresh/0` — visible under the test sandbox,
+      `Proxy.SiteCache.refresh/0` — visible under the test sandbox,
       because the DB read happens on the writer's own connection.
       Full-table (not per-tenant) because the lookup key is a fingerprint
       with GLOBAL uniqueness and registration cardinality is small.

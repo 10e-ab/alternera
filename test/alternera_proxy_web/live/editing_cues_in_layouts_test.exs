@@ -12,8 +12,8 @@ defmodule AlterneraProxyWeb.EditingCuesInLayoutsTest do
 
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.Sessions
+  alias AlterneraProxy.ExportImport.PipelineText
   alias AlterneraProxy.Pipelines.Pipeline
-  alias AlterneraProxy.Pipelines.PipelineText
   alias AlterneraProxy.Testing.TestText
   alias AlterneraProxyWeb.EditingTextMarks
   alias AlterneraProxyWeb.TestsLive.Editor.FlowMode

@@ -10,7 +10,7 @@ defmodule AlterneraProxy.Accounts.Changes.RefreshAuthCachesOnDisabledChange do
       committed state (empty when disabling, restored when re-enabling).
     * `SSL.ProxyClientCertStore.refresh/0` — full reload; a disabled
       tenant's client certificates stop matching at the TLS handshake.
-    * `ReverseProxy.SiteCache.refresh/0` — the tenant's reverse sites drop
+    * `Proxy.SiteCache.refresh/0` — the tenant's reverse sites drop
       out of the vhost table (guarded like `SiteCache.RefreshChange`: a
       forward-only deployment has no SiteCache process).
     * `Proxy.ConnectionTracker.close_tenant/1`, on disable only — the caches

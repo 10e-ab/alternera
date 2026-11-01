@@ -1,11 +1,11 @@
-defmodule AlterneraProxy.Plugins.JsonPathSeekTest do
+defmodule AlterneraProxy.Plugins.Script.JsonPathSeekTest do
   @moduledoc """
   `JsonPathSeek`: where the array a path of object keys names begins, in a
   body fed in pieces cut anywhere; `:absent` when the path is not there.
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Plugins.JsonPathSeek
+  alias AlterneraProxy.Plugins.Script.JsonPathSeek
 
   # The offset of the array's `[` in the whole body, fed in two pieces cut
   # at `cut`.

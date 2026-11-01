@@ -45,12 +45,12 @@ defmodule AlterneraProxy.ReverseProxy.Ingress do
   alias AlterneraProxy.Proxy.ConnectionRecorder
   alias AlterneraProxy.Proxy.ConnectionTracker
   alias AlterneraProxy.Proxy.ProxyHelpers
+  alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.Proxy.Streaming.Forwarder
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
   alias AlterneraProxy.Proxy.Streaming.Http1Head
   alias AlterneraProxy.Proxy.Streaming.Http1RequestParser
   alias AlterneraProxy.Proxy.Streaming.PathSelector
-  alias AlterneraProxy.ReverseProxy.SiteCache
 
   # One source for the cap, shared with the forward door — see
   # `Http1Head.max_head_bytes/0`.

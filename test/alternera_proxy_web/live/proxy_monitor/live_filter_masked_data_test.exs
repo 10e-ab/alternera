@@ -2,7 +2,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.LiveFilterMaskedDataTest do
   @moduledoc """
   The monitor tabs match LIVE rows in memory, not in SQL, so they must mask
   a row before matching it — the same rule the database query applies while
-  `allow_filter_on_masked_data` is off (`AlterneraProxy.Search.MaskedSearch`).
+  `allow_filter_on_masked_data` is off (`AlterneraProxy.MaskedSearch`).
   Before, a header, query-param, body or payload filter admitted a live row
   on the strength of a value the screen hides, and the monitor was an
   oracle for exactly the traffic an attacker would watch.

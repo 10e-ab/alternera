@@ -10,10 +10,10 @@ defmodule AlterneraProxy.Mcp.PipelineGuideTest do
 
   alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.Mcp.PipelineGuide
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugins
 
   defp sent(name) do
     tool = AlterneraProxy.Mcp |> AshAi.Info.tools() |> Enum.find(&(&1.name == name))
@@ -49,7 +49,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuideTest do
   test "names every shipped plugin, with its sections" do
     text = PipelineGuide.format()
 
-    for plugin <- Plugins.shipped() do
+    for plugin <- PluginRegistry.shipped() do
       id = plugin.__plugin__().id
       assert text =~ "- #{id}:", "the guide does not describe the #{id} plugin"
     end
@@ -60,7 +60,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuideTest do
 
   test "every shipped plugin has notes of its own" do
     assert Enum.sort(PipelineGuide.noted_plugins()) ==
-             Enum.sort(Enum.map(Plugins.shipped(), & &1.__plugin__().id))
+             Enum.sort(Enum.map(PluginRegistry.shipped(), & &1.__plugin__().id))
   end
 
   test "names every location kind and error type, and the limits" do

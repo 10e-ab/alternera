@@ -6,7 +6,7 @@ defmodule AlterneraProxy.Plugin do
   Two ideas shape it. From Plug: settings are prepared once by `init/1` and
   the prepared form is what every request sees. From Livebook Smart Cells: a
   plugin owns its settings, brings the editor for them and registers itself
-  under a display name (`AlterneraProxy.Plugins`).
+  under a display name (`AlterneraProxy.Pipelines.PluginRegistry`).
 
   ## Declaring a plugin
 
@@ -29,7 +29,7 @@ defmodule AlterneraProxy.Plugin do
   against (`sdk_version/0`); it defaults to the SDK the plugin compiles
   with, and a plugin in another Mix project pins it. The registry refuses
   a configured plugin written against another major
-  (`AlterneraProxy.Plugins.check_configured!/0`).
+  (`AlterneraProxy.Pipelines.PluginRegistry.check_configured!/0`).
 
   ## Compatibility
 

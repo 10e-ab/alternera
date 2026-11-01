@@ -1,7 +1,7 @@
 defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
   @moduledoc """
   The pipeline editor's text mode (`text_mode: true`, the flow's Text
-  layout, `FlowParallel`): the pipeline as YAML (`Pipelines.PipelineText`)
+  layout, `FlowParallel`): the pipeline as YAML (`ExportImport.PipelineText`)
   in a CodeMirror editor in place of the form's fields and cards, the
   preview beside it as ever.
 
@@ -46,9 +46,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
   require Logger
 
   alias AlterneraProxy.Editing.Document
+  alias AlterneraProxy.ExportImport.PipelineText
   alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxy.Pipelines.Pipeline
-  alias AlterneraProxy.Pipelines.PipelineText
   alias AlterneraProxy.Pipelines.Validation
   alias AlterneraProxyWeb.EditingTextMarks
   alias AlterneraProxyWeb.PipelinesLive.Editor

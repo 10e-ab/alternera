@@ -50,7 +50,7 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
     UpstreamHostAllowed
   }
 
-  alias AlterneraProxy.ReverseProxy.SiteCache.RefreshChange
+  alias AlterneraProxy.Proxy.SiteCache.RefreshChange
 
   postgres do
     table "reverse_sites"

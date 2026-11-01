@@ -17,6 +17,7 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
   alias AlterneraProxy.Pipelines.Evaluator
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Storage
   alias AlterneraProxy.ScopedEnv
   alias AlterneraProxy.SystemActor
@@ -233,7 +234,7 @@ defmodule AlterneraProxy.Testing.PipelineProfilesTest do
   # bytes. Returns the output and whether the step streams.
   defp run_step(step, direction, body) do
     step = Map.new(step, fn {key, value} -> {to_string(key), value} end)
-    {:ok, module} = AlterneraProxy.Plugins.fetch(step["plugin"])
+    {:ok, module} = PluginRegistry.fetch(step["plugin"])
     {:ok, opts} = module.init(Map.put(step["settings"], "direction", direction))
     context = Map.put(@step_context, :phase, :"#{direction}_body")
 

@@ -79,6 +79,11 @@ defmodule AlterneraProxy.Plugins.Script do
   it.
   """
 
+  use Boundary,
+    top_level?: true,
+    deps: [AlterneraProxy, AlterneraProxy.Pipelines, AlterneraProxy.Plugins.Script.Reads],
+    exports: :all
+
   use AlterneraProxy.Plugin,
     id: "script",
     docs: "script/docs/user.md",
@@ -98,12 +103,12 @@ defmodule AlterneraProxy.Plugins.Script do
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Targets
-  alias AlterneraProxy.Plugins.JsonPathSeek
+  alias AlterneraProxy.Plugins.Script.JsonPathSeek
   alias AlterneraProxy.Plugins.Script.Lua
   alias AlterneraProxy.Plugins.Script.Reads
   alias AlterneraProxy.Plugins.Script.Sandbox
   alias AlterneraProxy.Plugins.Script.Settings
-  alias AlterneraProxy.Plugins.XmlRecordStream
+  alias AlterneraProxy.Plugins.Script.XmlRecordStream
   alias AlterneraProxy.Settings, as: TenantSettings
   alias AlterneraProxy.Settings.Defaults
 
@@ -766,36 +771,11 @@ defmodule AlterneraProxy.Plugins.Script do
   # the exchange's token (`Pipelines.WireSecrets`).
   @impl true
   def templates(%{"source" => source}) when is_binary(source) do
-    %{plain: plain, secret: secret} = literal_names(source)
+    %{plain: plain, secret: secret} = Reads.literal_names(source)
     Enum.map(plain, &{"{{#{&1}}}", :secret}) ++ Enum.map(secret, &{"{{secret.#{&1}}}", :secret})
   end
 
   def templates(_settings), do: []
-
-  @tenant_call ~r/tenant\s*\.\s*(var|secret)\s*\(?\s*(?:"([A-Z0-9_]+)"|'([A-Z0-9_]+)')?/
-
-  @doc """
-  The tenant variables `source` reads, by kind: the names its
-  `tenant.var(...)` and `tenant.secret(...)` calls pass as a string
-  literal, and `dynamic: true` when a call passes anything else (a name
-  built while the script runs).
-  """
-  @spec literal_names(String.t()) :: %{
-          plain: [String.t()],
-          secret: [String.t()],
-          dynamic: boolean()
-        }
-  def literal_names(source) when is_binary(source) do
-    Regex.scan(@tenant_call, source)
-    |> Enum.reduce(%{plain: [], secret: [], dynamic: false}, fn match, acc ->
-      kind = if Enum.at(match, 1) == "secret", do: :secret, else: :plain
-
-      case Enum.find(Enum.drop(match, 2), &(&1 not in [nil, ""])) do
-        nil -> %{acc | dynamic: true}
-        name -> Map.update!(acc, kind, &Enum.uniq(&1 ++ [name]))
-      end
-    end)
-  end
 
   @impl true
   def describe(settings), do: Settings.describe(settings)

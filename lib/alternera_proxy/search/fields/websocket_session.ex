@@ -17,7 +17,9 @@ defmodule AlterneraProxy.Search.Fields.WebSocketSession do
   import Ash.Query
   import Ash.Expr
 
-  alias AlterneraProxy.Search.{FieldOps, MaskedSearch, QueryBuilder}
+  alias AlterneraProxy.Search.{FieldOps, QueryBuilder}
+
+  alias AlterneraProxy.MaskedSearch
 
   @count_operators [:eq, :not_eq, :gt, :gte, :lt, :lte]
 

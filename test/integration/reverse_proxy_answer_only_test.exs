@@ -22,7 +22,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyAnswerOnlyTest do
   import AlterneraProxy.TestHelpers, only: [assert_eventually: 1]
 
   alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.ReverseProxy.SiteCache
+  alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.TrafficRepo
 
   setup do

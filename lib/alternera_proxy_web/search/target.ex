@@ -105,7 +105,7 @@ defmodule AlterneraProxyWeb.Search.Target do
   @doc """
   Simple-mode timeline query. `{:ok, ecto}` applies the filters by hand on
   the schemaless base query, matching sensitive columns through `masked`
-  (`AlterneraProxy.Search.MaskedSearch.config/1`, nil to match them as
+  (`AlterneraProxy.MaskedSearch.config/1`, nil to match them as
   stored); `:from_ash` converts `build_simple_query/3` through
   `Ash.Query.data_layer_query/1` instead.
   """

@@ -34,8 +34,7 @@ defmodule AlterneraProxy.Mcp.EditingTools do
 
   use Ash.Resource, domain: AlterneraProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
-  require Logger
-
+  alias AlterneraProxy.Editing.ClientToken
   alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.Editing.Kind
   alias AlterneraProxy.Editing.Session
@@ -319,7 +318,7 @@ defmodule AlterneraProxy.Mcp.EditingTools do
         |> Map.drop([:key, :kind])
         |> cut_bodies(kind)
         |> Map.merge(%{
-          token: encode_token(tenant_id, kind, document_id, client_id),
+          token: ClientToken.encode(tenant_id, kind, document_id, client_id),
           mode: mode,
           kind: kind
         })
@@ -397,62 +396,6 @@ defmodule AlterneraProxy.Mcp.EditingTools do
 
   # ── token and session ───────────────────────────────────────────────────
 
-  defp encode_token(tenant_id, kind, document_id, client_id) do
-    Base.url_encode64("#{tenant_id}|#{kind}|#{document_id}|#{client_id}", padding: false)
-  end
-
-  @doc """
-  The draft a `join_editing_session` token names, `{tenant_id, kind,
-  document_id}`, read without checking that its session or client still
-  exists. The assistant's sidebar uses it to say which draft its agent
-  changed.
-  """
-  @spec token_document(term()) :: {:ok, {String.t(), :pipeline | :test, String.t()}} | :error
-  def token_document(token) when is_binary(token) do
-    case decode_token(token) do
-      {:ok, key, _client_id} -> {:ok, key}
-      :error -> :error
-    end
-  end
-
-  def token_document(_token), do: :error
-
-  @doc """
-  Leaves the session client a `join_editing_session` token names, without
-  the agent: the assistant's conversation server releases the drafts its
-  agent joined when the conversation's context is cleared, a new one is
-  started or the tenant switched, so the editor does not keep showing an
-  agent that will never call again (until its lease runs out). A session
-  that no longer runs, or a client already gone, is nothing to leave.
-  """
-  @spec release_token(String.t()) :: :ok
-  def release_token(token) do
-    with {:ok, key, client_id} <- decode_token(token),
-         pid when is_pid(pid) <- Sessions.lookup(key) do
-      Session.leave(pid, client_id)
-    else
-      :error -> Logger.warning("[Editing] release of an unreadable token refused")
-      nil -> :ok
-    end
-
-    :ok
-  catch
-    :exit, reason ->
-      Logger.warning("[Editing] release of an agent's draft client failed: #{inspect(reason)}")
-      :ok
-  end
-
-  defp decode_token(token) do
-    with {:ok, raw} <- Base.url_decode64(token, padding: false),
-         [tenant_id, kind, document_id, "mcp:" <> _ = client_id] <-
-           String.split(raw, "|", parts: 4),
-         {:ok, kind} <- check_kind(kind) do
-      {:ok, {tenant_id, kind, document_id}, client_id}
-    else
-      _ -> :error
-    end
-  end
-
   defp with_session(context, token, operation, fun) do
     with {:ok, tenant_id} <- tenant(context),
          {:ok, pid, client_id} <- resolve(token, tenant_id, context.actor, operation) do
@@ -475,7 +418,7 @@ defmodule AlterneraProxy.Mcp.EditingTools do
   # The session behind the token, when it runs and still has the client,
   # and the caller is who joined as it.
   defp resolve(token, tenant_id, actor, operation) do
-    with {:ok, {^tenant_id, _kind, _id} = key, client_id} <- decode_token(token),
+    with {:ok, {^tenant_id, _kind, _id} = key, client_id} <- ClientToken.decode(token),
          pid when is_pid(pid) <- Sessions.lookup(key),
          true <- held_by?(pid, client_id, actor) do
       {:ok, pid, client_id}

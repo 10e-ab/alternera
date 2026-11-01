@@ -1,8 +1,8 @@
-defmodule AlterneraProxy.Editing.TestDocumentTest do
+defmodule AlterneraProxy.Testing.TestDocumentTest do
   use ExUnit.Case, async: true
   use ExUnitProperties
 
-  alias AlterneraProxy.Editing.TestDocument
+  alias AlterneraProxy.Testing.TestDocument
 
   defp stored do
     %{

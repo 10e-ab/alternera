@@ -110,13 +110,13 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   alias AlterneraProxy.Plugin.JsonArrayStream
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Plugins.JsonPathSeek
   alias AlterneraProxy.Plugins.Script.Helpers
+  alias AlterneraProxy.Plugins.Script.JsonPathSeek
   alias AlterneraProxy.Plugins.Script.Limits
   alias AlterneraProxy.Plugins.Script.Omit
   alias AlterneraProxy.Plugins.Script.StoreApi
   alias AlterneraProxy.Plugins.Script.Xml
-  alias AlterneraProxy.Plugins.XmlRecordStream
+  alias AlterneraProxy.Plugins.Script.XmlRecordStream
   alias Jason.OrderedObject
 
   Record.defrecordp(:table, Record.extract(:table, from_lib: "luerl/include/luerl.hrl"))

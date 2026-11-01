@@ -11,7 +11,7 @@ defmodule AlterneraProxy.PluginContractTest do
   use ExUnit.Case, async: true
   use AlterneraProxy.Plugin.Test.Contract
 
-  alias AlterneraProxy.Plugins
+  alias AlterneraProxy.Pipelines.PluginRegistry
 
   # A plugin that needs one setting to mean anything gets it here, by
   # plugin id: a Call names the pipeline it runs, a Return its value, a
@@ -49,12 +49,12 @@ defmodule AlterneraProxy.PluginContractTest do
     ]
   }
 
-  for plugin <- Plugins.all() do
+  for plugin <- PluginRegistry.all() do
     plugin_contract(plugin, settings: Map.get(@fixtures, plugin.__plugin__().id, []))
   end
 
   test "the registry lists the built-in plugins" do
-    ids = Enum.map(Plugins.all(), & &1.__plugin__().id)
+    ids = Enum.map(PluginRegistry.all(), & &1.__plugin__().id)
     assert "rewrite" in ids
     assert "transform" in ids
     assert "map" in ids
@@ -66,7 +66,7 @@ defmodule AlterneraProxy.PluginContractTest do
   end
 
   test "Configuration and Authorize stand on the request side only, the pivots at the pivot; every other plugin anywhere" do
-    for plugin <- Plugins.all() do
+    for plugin <- PluginRegistry.all() do
       expected =
         case plugin.__plugin__().id do
           id when id in ["configuration", "authorize"] -> [:request]
@@ -79,14 +79,14 @@ defmodule AlterneraProxy.PluginContractTest do
   end
 
   test "plugin ids are unique" do
-    ids = Enum.map(Plugins.all(), & &1.__plugin__().id)
+    ids = Enum.map(PluginRegistry.all(), & &1.__plugin__().id)
     assert ids == Enum.uniq(ids)
   end
 
   # Bare settings prepare into something `inspect/2` writes and
   # `Code.eval_string/1` reads back unchanged: what the compiler embeds.
   test "bare settings survive a round trip through source" do
-    for plugin <- Plugins.all(),
+    for plugin <- PluginRegistry.all(),
         settings <- [%{}, %{"direction" => "request"}, %{"direction" => "response"}],
         {:ok, opts, _skipped} <- [plugin.load(settings)] do
       source = inspect(opts, limit: :infinity, printable_limit: :infinity)
@@ -108,11 +108,11 @@ defmodule AlterneraProxy.PluginContractTest do
   end
 
   test "fetch/1 finds each plugin by id and refuses an unknown one" do
-    for plugin <- Plugins.all() do
-      assert {:ok, ^plugin} = Plugins.fetch(plugin.__plugin__().id)
+    for plugin <- PluginRegistry.all() do
+      assert {:ok, ^plugin} = PluginRegistry.fetch(plugin.__plugin__().id)
     end
 
-    assert :error = Plugins.fetch("no_such_plugin")
-    assert :error = Plugins.fetch(nil)
+    assert :error = PluginRegistry.fetch("no_such_plugin")
+    assert :error = PluginRegistry.fetch(nil)
   end
 end

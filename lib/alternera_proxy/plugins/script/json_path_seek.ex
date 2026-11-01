@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Plugins.JsonPathSeek do
+defmodule AlterneraProxy.Plugins.Script.JsonPathSeek do
   @moduledoc """
   Finds, in a JSON body that arrives in pieces, where the array a path of
   object keys names begins, so a step can stream that array
@@ -46,7 +46,7 @@ defmodule AlterneraProxy.Plugins.JsonPathSeek do
   before the array's `[`. The array's own key is left out. `{:ok,
   object}`, or `:error` for text that does not decode.
 
-      iex> AlterneraProxy.Plugins.JsonPathSeek.head_object(~s({"n":1,"d":{"m":2,"items":), ["d", "items"]) |> elem(1) |> Jason.encode!()
+      iex> AlterneraProxy.Plugins.Script.JsonPathSeek.head_object(~s({"n":1,"d":{"m":2,"items":), ["d", "items"]) |> elem(1) |> Jason.encode!()
       ~s({"n":1,"d":{"m":2}})
   """
   @spec head_object(binary(), [String.t(), ...]) :: {:ok, OrderedObject.t()} | :error
@@ -63,7 +63,7 @@ defmodule AlterneraProxy.Plugins.JsonPathSeek do
   the array's `]`. The array's own key is left out. `{:ok, object}`, or
   `:error` for text that does not decode.
 
-      iex> AlterneraProxy.Plugins.JsonPathSeek.tail_object(~s(,"x":3},"t":4}), ["d", "items"]) |> elem(1) |> Jason.encode!()
+      iex> AlterneraProxy.Plugins.Script.JsonPathSeek.tail_object(~s(,"x":3},"t":4}), ["d", "items"]) |> elem(1) |> Jason.encode!()
       ~s({"d":{"x":3},"t":4})
   """
   @spec tail_object(binary(), [String.t(), ...]) :: {:ok, OrderedObject.t()} | :error
@@ -105,7 +105,7 @@ defmodule AlterneraProxy.Plugins.JsonPathSeek do
   at `path` (the array's own key left out): what goes around the array
   when the script keeps none of its keys.
 
-      iex> AlterneraProxy.Plugins.JsonPathSeek.skeleton(["d", "items"]) |> Jason.encode!()
+      iex> AlterneraProxy.Plugins.Script.JsonPathSeek.skeleton(["d", "items"]) |> Jason.encode!()
       ~s({"d":{}})
   """
   @spec skeleton([String.t(), ...]) :: OrderedObject.t()

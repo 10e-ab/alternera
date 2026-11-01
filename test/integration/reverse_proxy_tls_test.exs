@@ -18,8 +18,8 @@ defmodule AlterneraProxy.Integration.ReverseProxyTlsTest do
   import AlterneraProxy.ReverseProxyTestHelpers
 
   alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.RawTlsHello
-  alias AlterneraProxy.ReverseProxy.SiteCache
 
   @moduletag :integration
   @moduletag :reverse_proxy

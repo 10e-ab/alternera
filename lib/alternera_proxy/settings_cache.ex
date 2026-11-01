@@ -753,7 +753,7 @@ defmodule AlterneraProxy.SettingsCache do
   end
 
   # Feature 026: reverse-proxy gating layer 3 (tenant enable switch) +
-  # per-tenant site cap. Read by ReverseProxy.SiteCache off
+  # per-tenant site cap. Read by Proxy.SiteCache off
   # ctx.tenant_settings (or a direct SettingsCache.get_settings/1 lookup) —
   # operator-set only.
   defp reverse_proxy_settings(tenant) do

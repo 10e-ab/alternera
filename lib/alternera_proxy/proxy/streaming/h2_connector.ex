@@ -16,7 +16,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2Connector do
   alias AlterneraProxy.Proxy.Streaming.H1Connection
   alias AlterneraProxy.Proxy.Streaming.H2FrameRouter
   alias AlterneraProxy.Proxy.Streaming.H2HpackCodecPair
-  alias AlterneraProxy.Proxy.Streaming.SelfLoopGuard
+  alias AlterneraProxy.SelfLoopGuard
   alias AlterneraProxy.SSL.CertificateVerifier
   alias AlterneraProxy.SsrfProtection
 

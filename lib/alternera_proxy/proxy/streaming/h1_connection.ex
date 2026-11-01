@@ -34,8 +34,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
   alias AlterneraProxy.Proxy.Streaming.H1ChunkedDecoder
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
   alias AlterneraProxy.Proxy.Streaming.Http1Head
-  alias AlterneraProxy.Proxy.Streaming.SelfLoopGuard
   alias AlterneraProxy.Proxy.TlsInfoExtractor
+  alias AlterneraProxy.SelfLoopGuard
   alias AlterneraProxy.SSL.CertificateVerifier
   alias AlterneraProxy.SsrfProtection
 

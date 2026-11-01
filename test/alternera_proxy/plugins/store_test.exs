@@ -12,11 +12,11 @@ defmodule AlterneraProxy.Plugins.StoreTest do
 
   import ExUnit.CaptureLog
 
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.StepVars
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.StoreConfig
-  alias AlterneraProxy.Plugins
   alias AlterneraProxy.TestHelpers
 
   @request %{method: "GET", host: "h", url: "http://h/", path: "/orders", headers: %{}}
@@ -56,13 +56,13 @@ defmodule AlterneraProxy.Plugins.StoreTest do
       )
 
   defp init(settings) do
-    {:ok, plugin} = Plugins.fetch("store")
+    {:ok, plugin} = PluginRegistry.fetch("store")
     plugin.init(settings)
   end
 
   describe "settings" do
     test "the plugin is shipped, free, with id store" do
-      {:ok, plugin} = Plugins.fetch("store")
+      {:ok, plugin} = PluginRegistry.fetch("store")
       assert plugin.__plugin__().id == "store"
       assert plugin.__plugin__().feature == nil
     end

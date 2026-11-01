@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.ReverseProxy.SiteCache do
+defmodule AlterneraProxy.Proxy.SiteCache do
   @moduledoc """
   Vhost + certificate-path cache for the reverse-proxy ingress
   (026-reverse-proxy-support T019; research.md R4, data-model.md §7).
@@ -38,7 +38,7 @@ defmodule AlterneraProxy.ReverseProxy.SiteCache do
   Refresh: periodic (`cache_refresh_ms` in
   `config :alternera_proxy, :reverse_proxy`, default #{30_000}ms) plus
   synchronous `refresh/0` invoked from Ash write hooks
-  (`AlterneraProxy.ReverseProxy.SiteCache.RefreshChange`) so the local node
+  (`AlterneraProxy.Proxy.SiteCache.RefreshChange`) so the local node
   is coherent before a write returns (contracts/reverse_sites_api.md
   "Cache-coherence contract"). A reload inserts the new rows and then
   deletes the keys that are no longer among them, so a lookup never meets
@@ -59,7 +59,7 @@ defmodule AlterneraProxy.ReverseProxy.SiteCache do
   alias AlterneraProxy.Proxy.ConnectionTracker
   alias AlterneraProxy.Proxy.ReverseSite
   alias AlterneraProxy.Proxy.ReverseSiteHostname
-  alias AlterneraProxy.ReverseProxy.SiteCache.Matcher
+  alias AlterneraProxy.Proxy.SiteCache.Matcher
   alias AlterneraProxy.SSL.ServerCertificate
   alias AlterneraProxy.SSL.X509
 
@@ -228,7 +228,7 @@ defmodule AlterneraProxy.ReverseProxy.SiteCache do
 
       {:error, reason} ->
         Logger.error(
-          "[ReverseProxy.SiteCache] Initial site load failed (serving stale/empty table): #{inspect(reason)}"
+          "[Proxy.SiteCache] Initial site load failed (serving stale/empty table): #{inspect(reason)}"
         )
     end
 
@@ -249,7 +249,7 @@ defmodule AlterneraProxy.ReverseProxy.SiteCache do
 
       {:error, reason} ->
         Logger.error(
-          "[ReverseProxy.SiteCache] Periodic refresh failed (keeping previous entries): #{inspect(reason)}"
+          "[Proxy.SiteCache] Periodic refresh failed (keeping previous entries): #{inspect(reason)}"
         )
     end
 
@@ -286,7 +286,7 @@ defmodule AlterneraProxy.ReverseProxy.SiteCache do
       :ok
     else
       Logger.error(
-        "[ReverseProxy.SiteCache] Vhost table #{inspect(@vhosts_table)} missing; init_tables/0 was never run"
+        "[Proxy.SiteCache] Vhost table #{inspect(@vhosts_table)} missing; init_tables/0 was never run"
       )
 
       {:error, :vhosts_table_missing}
@@ -317,7 +317,7 @@ defmodule AlterneraProxy.ReverseProxy.SiteCache do
     end
   rescue
     error ->
-      Logger.error("[ReverseProxy.SiteCache] Site load failed: #{Exception.message(error)}")
+      Logger.error("[Proxy.SiteCache] Site load failed: #{Exception.message(error)}")
 
       {:error, error}
   end
@@ -377,7 +377,7 @@ defmodule AlterneraProxy.ReverseProxy.SiteCache do
 
     for {tier, values} <- [patterns: index.patterns, any: index.any], value <- values do
       Logger.warning(
-        "[ReverseProxy.SiteCache] Hostname #{inspect(entry_hostname(value))} is a " <>
+        "[Proxy.SiteCache] Hostname #{inspect(entry_hostname(value))} is a " <>
           "#{tier} pattern, not a hostname or *.suffix; site #{inspect(entry_site(value))} " <>
           "is not served under it"
       )
@@ -509,7 +509,7 @@ defmodule AlterneraProxy.ReverseProxy.SiteCache do
     else
       _ ->
         Logger.error(
-          "[ReverseProxy.SiteCache] Cannot load certificate #{cert_id}: no tenant given and no vhost entry references it"
+          "[Proxy.SiteCache] Cannot load certificate #{cert_id}: no tenant given and no vhost entry references it"
         )
 
         {:error, :unknown_certificate_tenant}
@@ -523,7 +523,7 @@ defmodule AlterneraProxy.ReverseProxy.SiteCache do
 
       {:error, error} ->
         Logger.error(
-          "[ReverseProxy.SiteCache] Failed to load server certificate #{cert_id} (tenant #{tenant_id}): #{inspect(error)}"
+          "[Proxy.SiteCache] Failed to load server certificate #{cert_id} (tenant #{tenant_id}): #{inspect(error)}"
         )
 
         {:error, :certificate_not_found}
@@ -538,7 +538,7 @@ defmodule AlterneraProxy.ReverseProxy.SiteCache do
       {:error, reason} ->
         # NEVER log key material — reason is an atom/struct from Vault.
         Logger.error(
-          "[ReverseProxy.SiteCache] Failed to decrypt private key for server certificate #{certificate.id}: #{inspect(reason)}"
+          "[Proxy.SiteCache] Failed to decrypt private key for server certificate #{certificate.id}: #{inspect(reason)}"
         )
 
         {:error, :key_decrypt_failed}
@@ -559,7 +559,7 @@ defmodule AlterneraProxy.ReverseProxy.SiteCache do
 
       {[], _key} ->
         Logger.error(
-          "[ReverseProxy.SiteCache] Server certificate #{certificate.id} has no certificate in its cert_pem"
+          "[Proxy.SiteCache] Server certificate #{certificate.id} has no certificate in its cert_pem"
         )
 
         {:error, :certificate_unreadable}
@@ -567,7 +567,7 @@ defmodule AlterneraProxy.ReverseProxy.SiteCache do
       {_certs, _key} ->
         # NEVER log key material — only the failure class.
         Logger.error(
-          "[ReverseProxy.SiteCache] Server certificate #{certificate.id} has no usable unencrypted private key"
+          "[Proxy.SiteCache] Server certificate #{certificate.id} has no usable unencrypted private key"
         )
 
         {:error, :key_unreadable}
@@ -588,7 +588,7 @@ defmodule AlterneraProxy.ReverseProxy.SiteCache do
 
       {:error, reason, path} ->
         Logger.warning(
-          "[ReverseProxy.SiteCache] Failed to remove legacy certificate file #{path}: #{inspect(reason)}"
+          "[Proxy.SiteCache] Failed to remove legacy certificate file #{path}: #{inspect(reason)}"
         )
     end
   end

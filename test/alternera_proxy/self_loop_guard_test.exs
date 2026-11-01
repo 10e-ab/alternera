@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.Proxy.Streaming.SelfLoopGuardTest do
+defmodule AlterneraProxy.SelfLoopGuardTest do
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Proxy.Streaming.SelfLoopGuard
+  alias AlterneraProxy.SelfLoopGuard
 
   setup do
     reverse = Application.get_env(:alternera_proxy, :reverse_proxy, [])

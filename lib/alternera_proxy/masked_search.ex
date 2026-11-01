@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Search.MaskedSearch do
+defmodule AlterneraProxy.MaskedSearch do
   @moduledoc """
   What a search may match when the tenant hides values on screen.
 

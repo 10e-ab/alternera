@@ -59,7 +59,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingPanels do
     "over_limit" => "Over the limit",
     "failure_log_level" => "Log failures",
     "source_exchange_id" => "Connected exchange",
-    # A test's (`Editing.TestDocument`).
+    # A test's (`Testing.TestDocument`).
     "type" => "Type",
     "use_host_auth" => "Use host auth",
     "response_delay_ms" => "Response delay (ms)",

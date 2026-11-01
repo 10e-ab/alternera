@@ -9,6 +9,7 @@ defmodule AlterneraProxyWeb.UserDocsGeneratedTest do
 
   alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.Licensing
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxyWeb.UserDocs
   alias AlterneraProxyWeb.UserDocs.Generated
   alias AlterneraProxyWeb.UserDocs.Omitted
@@ -176,7 +177,7 @@ defmodule AlterneraProxyWeb.UserDocsGeneratedTest do
   describe "reference-plugins" do
     test "has one section per shipped plugin, read from the registry" do
       page = page!("reference-plugins")
-      plugins = AlterneraProxy.Plugins.shipped()
+      plugins = PluginRegistry.shipped()
 
       assert h2_texts(page) == Enum.map(plugins, & &1.__plugin__().name)
 
@@ -208,7 +209,7 @@ defmodule AlterneraProxyWeb.UserDocsGeneratedTest do
     test "marks a licence-gated plugin's section as gated" do
       page = page!("reference-plugins")
 
-      for plugin <- AlterneraProxy.Plugins.shipped() do
+      for plugin <- PluginRegistry.shipped() do
         meta = plugin.__plugin__()
 
         assert {2, _id, _text, gated?} =
@@ -221,7 +222,7 @@ defmodule AlterneraProxyWeb.UserDocsGeneratedTest do
     test "lists each plugin's settings, read from its settings_schema/0" do
       page = page!("reference-plugins")
 
-      for plugin <- AlterneraProxy.Plugins.shipped(),
+      for plugin <- PluginRegistry.shipped(),
           meta = plugin.__plugin__(),
           fields = AlterneraProxyWeb.UserDocs.Generated.Plugins.documented_fields(plugin, meta),
           fields != [] do

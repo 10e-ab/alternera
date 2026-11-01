@@ -26,14 +26,11 @@ defmodule AlterneraProxy do
   piece it asks a module of its own that config names the web implementation
   of (`EndpointConfig`, `UserGuide`), and `Accounts` and `SettingsCache` reach
   the parts that keep something per tenant the same way (`Accounts.Hooks`,
-  `SettingsCache.Hooks`); so does `Pipelines` for `Testing`
-  (`Pipelines.Hooks`).
+  `SettingsCache.Hooks`); so does `Pipelines` for `Testing` and `Testing` for
+  `Workers` (`Pipelines.Hooks`, `Testing.Hooks`).
 
-  `dirty_xrefs` on the other boundaries lists the references that point the
-  wrong way. Each is a call this layering would rather not have and that
-  cannot become a dep without closing a cycle. The compiler reports an entry
-  nothing uses any more, so the lists only shrink. The Kernel has none. See
-  "Boundaries" in `docs/internals/chapters/appendix.adoc`.
+  No boundary has `dirty_xrefs`: a reference against the layers fails the build.
+  See "Boundaries" in `docs/internals/chapters/appendix.adoc`.
   """
 
   use Boundary,

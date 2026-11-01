@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.ReverseProxy.SiteCache.Matcher do
+defmodule AlterneraProxy.Proxy.SiteCache.Matcher do
   @moduledoc """
   Hostname normalization for the reverse proxy's site lookup: the step
-  `AlterneraProxy.ReverseProxy.SiteCache.match/1` runs before it reads the
+  `AlterneraProxy.Proxy.SiteCache.match/1` runs before it reads the
   `:reverse_proxy_vhosts` table, and the form the listener logs an SNI in.
   The matching rules themselves live in `SiteCache.match/1`.
   """

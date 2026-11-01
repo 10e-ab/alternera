@@ -997,7 +997,7 @@ defmodule AlterneraProxyWeb.ObservatoryLive do
       # A download run and a load run drive the same tenant, and this run's
       # credential mint rotates that tenant's identities out from under a
       # live load run.
-      refusal = AlterneraProxy.Download.start_refusal() ->
+      refusal = AlterneraProxy.Observatory.download_refusal() ->
         {:noreply, put_flash(socket, :error, refusal)}
 
       true ->

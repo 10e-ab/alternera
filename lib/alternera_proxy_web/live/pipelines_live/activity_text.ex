@@ -42,7 +42,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityText do
     "resynced" => "Re-synced with another instance",
     "followed the stored pipeline" => "Followed the stored pipeline",
     "followed the stored test" => "Followed the stored test",
-    # A test's (`Editing.TestDocument`).
+    # A test's (`Testing.TestDocument`).
     "set_field" => "{by} set {raw_field}",
     "add_header" => "{by} added a response header",
     "remove_header" => "{by} removed a response header",

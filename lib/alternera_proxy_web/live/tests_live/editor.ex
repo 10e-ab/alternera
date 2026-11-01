@@ -10,7 +10,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
 
   The editor is a client of the test's editing session
   (`AlterneraProxy.Editing.Session`, kind `:test`): the session holds the
-  working copy as an `Editing.TestDocument` in a draft row, so it
+  working copy as an `Testing.TestDocument` in a draft row, so it
   survives a reload and is shared by everyone with the test open. The
   editor keeps its state for the page and changes it as it always has;
   after each event (`handle_event/3`, but for `@unsynced_events`) it sends
@@ -72,7 +72,6 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.Sessions
   alias AlterneraProxy.Editing.TestDiff
-  alias AlterneraProxy.Editing.TestDocument
   alias AlterneraProxy.ErrorMessage
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Matching
@@ -87,6 +86,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   alias AlterneraProxy.Testing.IgnoreRuleMatcher
   alias AlterneraProxy.Testing.MockScriptStarter
   alias AlterneraProxy.Testing.TestDisplayMasking
+  alias AlterneraProxy.Testing.TestDocument
   alias AlterneraProxy.Testing.TestExecutor
   alias AlterneraProxy.Testing.TestFromExchange
   alias AlterneraProxy.Testing.TestMasking

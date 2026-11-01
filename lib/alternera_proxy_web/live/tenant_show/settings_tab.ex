@@ -27,11 +27,11 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
   alias AlterneraProxy.Accounts.EffectiveRole
   alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.Assistant.Availability
+  alias AlterneraProxy.MaskedSearch
   alias AlterneraProxy.Pipelines.BodySteps
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Proxy.PoolManager
   alias AlterneraProxy.Proxy.Streaming.{H1ConnectionPool, H2ConnectionHolder}
-  alias AlterneraProxy.Search.MaskedSearch
   alias AlterneraProxy.Settings
   alias AlterneraProxy.Settings.Defaults
   alias Ash.Resource.Info, as: ResourceInfo

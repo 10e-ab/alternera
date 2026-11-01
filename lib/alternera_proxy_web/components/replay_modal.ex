@@ -2371,7 +2371,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
         <h3 class="flex items-center gap-2 font-semibold text-gray-900 dark:text-white border-b pb-2 mb-4">
           Request <%!-- Recorded traffic direction of the source exchange (feature 026) --%>
           <.direction_badge
-            :if={@source && AlterneraProxy.ReverseProxy.SiteCache.installation_enabled?()}
+            :if={@source && AlterneraProxy.Proxy.SiteCache.installation_enabled?()}
             direction={exchange_direction(assigns) || :forward}
           />
         </h3>

@@ -27,7 +27,9 @@ defmodule AlterneraProxyWeb.Search.Targets.WebSocketMessages do
       short_session_id: 1
     ]
 
-  alias AlterneraProxy.Search.{MaskedSearch, QueryBuilder, Timeline, TimelineBytes}
+  alias AlterneraProxy.Search.{QueryBuilder, Timeline, TimelineBytes}
+
+  alias AlterneraProxy.MaskedSearch
   alias AlterneraProxy.Search.Types
   alias AlterneraProxyWeb.Live.Shared.MaskingReveal
   alias AlterneraProxyWeb.Live.Shared.WebSocketMessageLoader, as: Loader

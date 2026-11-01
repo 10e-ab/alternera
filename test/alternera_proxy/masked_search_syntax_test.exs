@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Search.MaskedSearchSyntaxTest do
+defmodule AlterneraProxy.MaskedSearchSyntaxTest do
   @moduledoc """
   Mask body patterns are written for Elixir's `Regex` and run in Postgres for
   search. `MaskedSearch.check_pattern_syntax/1` admits only syntax on which
@@ -14,8 +14,8 @@ defmodule AlterneraProxy.Search.MaskedSearchSyntaxTest do
   use AlterneraProxy.DataCase, async: true
   use ExUnitProperties
 
+  alias AlterneraProxy.MaskedSearch
   alias AlterneraProxy.Repo
-  alias AlterneraProxy.Search.MaskedSearch
   alias AlterneraProxy.Settings.Defaults
 
   describe "check_pattern_syntax/1" do

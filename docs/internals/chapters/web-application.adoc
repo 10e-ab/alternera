@@ -899,7 +899,7 @@ Preview's last option is the last call into it
 the first whose recorded steps hold a Call step that ran it). The fourth choice, Text (`layout: :text`), is the
 same editor with `text_mode` on (`Editor.TextMode`): in place of the
 form's fields and cards it draws the pipeline as YAML
-(`Pipelines.PipelineText.render/2`, the export's map without its header
+(`ExportImport.PipelineText.render/2`, the export's map without its header
 and tests) in a CodeMirror editor (the `YamlTextEditor` component on the
 `YamlText` hook, `data-events="pipeline_text"`, the `lua_editor.js`
 bundle's `pipeline_yaml` mode: YAML with a `source: |` block coloured as
@@ -1088,7 +1088,7 @@ module, `Editing.Kind.module/1`: `Editing.Kinds.Pipeline` and
 `Editing.Kinds.Test` say how to read, check and save the stored document,
 which document and diff modules to use, which version resource names the
 last saver, and which topic says the document changed. The test's
-document is an `Editing.TestDocument`: the test's own fields (binary
+document is an `Testing.TestDocument`: the test's own fields (binary
 bodies as base64, `assertions` as one value; the fields the system writes,
 such as `last_executed_at` and `update_available`, are left out, so a
 save never writes them), the conditions as a list with `"_eid"`, the
@@ -2627,7 +2627,7 @@ the tab parameter against the target template's `<:tab id="…">` literals
 are not files: the generators under
 `UserDocs.Generated` emit Markdown from `Tenant.settings_field_groups/0`,
 `AshAi.Info.tools/1` on the MCP domain, the JSON:API routes of the mounted
-domains, `Licensing.features/0` and `Plugins.shipped/0`, and it goes
+domains, `Licensing.features/0` and `PluginRegistry.shipped/0`, and it goes
 through the same builder,
 so the reference cannot drift from the code. `UserDocs.Omitted` names the
 tools, tools modules, JSON:API resources and domains, and features the

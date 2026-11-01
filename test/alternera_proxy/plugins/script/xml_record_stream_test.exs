@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.Plugins.XmlRecordStreamTest do
+defmodule AlterneraProxy.Plugins.Script.XmlRecordStreamTest do
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Plugins.XmlRecordStream
+  alias AlterneraProxy.Plugins.Script.XmlRecordStream
 
   # Feeds `pieces` and finishes: `{:ok, records, text}` with the records in
   # order and every byte, records included, in order (the body back).

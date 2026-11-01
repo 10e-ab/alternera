@@ -75,7 +75,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
 
   Each list (a section, On error, a branch's steps, a choice's
   **Otherwise**, a try's **Try**, a catch's steps) has an **Add step...**
-  picker (`AlterneraProxy.Plugins.available/0`, each plugin only on the
+  picker (`AlterneraProxy.Pipelines.PluginRegistry.available/0`, each plugin only on the
   sides its `sides/0` names: Configuration on the request only)
   whose last entries, **Choice**, **Try** and **Cache**, add a container: a
   section's in its header, which stays in view while the section scrolls,
@@ -147,8 +147,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
 
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.Catalogue
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Plugins
   alias AlterneraProxy.Settings
   alias AlterneraProxyWeb.PipelinesLive.EditingInside
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
@@ -305,7 +305,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
       as_recorded: as_recorded_keys(sections),
       body_transformations?: Settings.body_transformations_enabled?(assigns.tenant_id),
       over_limit: assigns.over_limit,
-      available: Plugins.available(),
+      available: PluginRegistry.available(),
       proxy_user_options: assigns.proxy_user_options,
       call_targets:
         Enum.map(
@@ -997,7 +997,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
     do:
       Enum.filter(
         ctx.available,
-        &(not EditorTree.pivot_plugin?(&1) and Plugins.allowed_in?(&1, Draft.plugin_side(side)))
+        &(not EditorTree.pivot_plugin?(&1) and
+            PluginRegistry.allowed_in?(&1, Draft.plugin_side(side)))
       )
 
   # The one step that carries the note that body transformations are off
@@ -1078,7 +1079,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
 
   defp readable_step(node, info) do
     with %{id: id} when is_binary(id) and id != "" <- Map.get(info, node.key),
-         {:ok, plugin} <- Plugins.fetch(node.plugin),
+         {:ok, plugin} <- PluginRegistry.fetch(node.plugin),
          [_ | _] = outputs <- plugin.outputs() do
       %{id: id, outputs: Enum.map(outputs, &Map.take(&1, [:name, :label, :keyed?, :kind]))}
     else

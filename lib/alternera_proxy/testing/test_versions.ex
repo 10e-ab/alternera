@@ -12,8 +12,8 @@ defmodule AlterneraProxy.Testing.TestVersions do
 
   require Ash.Query
 
-  alias AlterneraProxy.Editing.TestDocument
   alias AlterneraProxy.Testing.Test
+  alias AlterneraProxy.Testing.TestDocument
   alias Ash.Resource.Info
 
   @binary_fields ~w(request_binary_body response_binary_body)

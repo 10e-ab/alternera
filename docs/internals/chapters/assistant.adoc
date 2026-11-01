@@ -796,7 +796,7 @@ The server also keeps the tokens of the drafts its agent is in: the
 when the agent's own `leave_editing_session` succeeds. Clearing the
 context, a tenant switch, the idle stop and the sidebar's **New
 conversation** (`ConversationServer.leave_drafts/1`) leave them all
-through `Mcp.EditingTools.release_token/1`, which decodes a token to its
+through `Editing.ClientToken.release/1`, which decodes a token to its
 session and lease client and calls `Editing.Session.leave/2`; a session
 that is gone has nothing to leave. Without it the old agent stayed in
 the editor's list until its five-minute lease ran out, and a new

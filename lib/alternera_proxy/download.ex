@@ -40,12 +40,7 @@ defmodule AlterneraProxy.Download do
   use Boundary,
     top_level?: true,
     deps: [AlterneraProxy, AlterneraProxy.Conformance],
-    dirty_xrefs: [
-      AlterneraProxy.Observatory.TestRun
-    ],
     exports: :all
-
-  alias AlterneraProxy.Observatory.TestRun
 
   @protocols ["http1", "http2"]
 
@@ -135,36 +130,6 @@ defmodule AlterneraProxy.Download do
 
       not docker_available?() ->
         "Download runs need docker: Maven runs in the #{@default_image} sidecar"
-
-      true ->
-        nil
-    end
-  end
-
-  @doc """
-  Why a download run must not start right now, or `nil` when it may.
-
-  Two runs are in the way, for different reasons:
-
-    * another download run — the suite owns ~600 MB of scratch per protocol
-      and one tenant's protocol settings;
-    * a live LOAD run — it drives the same tenant, and this run's credential
-      mint ROTATES that tenant's minted identities, pulling the credential out
-      from under a load run mid-flight.
-
-  There is deliberately no reciprocal guard on the load side: changing when a
-  load run may start would change load-run behaviour. The residual race — a
-  load run starting mid-download — costs one re-runnable download run.
-  """
-  @spec start_refusal() :: String.t() | nil
-  def start_refusal do
-    cond do
-      TestRun.has_active_run?(:download) ->
-        "A download run is already running"
-
-      TestRun.has_active_run?(:load) ->
-        "A load test is running: a download run resets the same tenant's settings " <>
-          "and rotates its minted credential"
 
       true ->
         nil

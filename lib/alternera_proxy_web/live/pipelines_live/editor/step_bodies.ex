@@ -28,6 +28,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
 
   import AlterneraProxyWeb.Components.Disclosure, only: [disclosure_chevron: 1]
 
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Plugins
   alias AlterneraProxyWeb.Components.ConditionEditor
@@ -993,7 +994,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   # Whether a timeout interrupts a step of this plugin (`stoppable?/1`):
   # only then does the step show its Timeout field.
   defp stoppable?(plugin_id, settings, section) do
-    with {:ok, plugin} <- Plugins.fetch(plugin_id),
+    with {:ok, plugin} <- PluginRegistry.fetch(plugin_id),
          true <- Code.ensure_loaded?(plugin),
          true <- function_exported?(plugin, :stoppable?, 1) do
       opts =
@@ -1033,9 +1034,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   defp step_skipped(_step), do: []
 
   defp step_state(id) do
-    case Plugins.fetch(id) do
+    case PluginRegistry.fetch(id) do
       {:ok, plugin} ->
-        if Plugins.licensed?(plugin), do: {:ok, plugin}, else: {:unlicensed, plugin}
+        if PluginRegistry.licensed?(plugin), do: {:ok, plugin}, else: {:unlicensed, plugin}
 
       :error ->
         :unavailable

@@ -11,7 +11,7 @@ defmodule Mix.Tasks.Alternera.PluginAssets do
   `assets/css/app.css` scans the paths its `@source` lines name.
 
   This task writes the two files that name the packages, from
-  `AlterneraProxy.Plugins.package_apps/0` and the editor contract package:
+  `AlterneraProxy.Pipelines.PluginRegistry.package_apps/0` and the editor contract package:
 
     * `assets/js/plugin_hooks.js` imports the hooks of every package
       application whose colocated directory exists and exports them merged
@@ -32,6 +32,8 @@ defmodule Mix.Tasks.Alternera.PluginAssets do
   # Classified with the registry it reads.
   use Boundary, classify_to: AlterneraProxy.Plugins
 
+  alias AlterneraProxy.Pipelines.PluginRegistry
+
   @js_path "assets/js/plugin_hooks.js"
   @css_path "assets/css/plugin_sources.css"
 
@@ -51,7 +53,7 @@ defmodule Mix.Tasks.Alternera.PluginAssets do
   @doc "The generated JS and CSS for this build, as `{js, css}`."
   @spec render() :: {String.t(), String.t()}
   def render do
-    apps = Enum.uniq([@editor_app | AlterneraProxy.Plugins.package_apps()])
+    apps = Enum.uniq([@editor_app | PluginRegistry.package_apps()])
     {render_js(with_hooks(apps)), render_css(apps)}
   end
 

@@ -10,7 +10,7 @@ defmodule AlterneraProxy.SSL.CertificateExtractorSsrfTest do
   # application env (see `H1ConnectionSsrfTest`).
   use ExUnit.Case, async: false
 
-  alias AlterneraProxy.Proxy.Streaming.SelfLoopGuard
+  alias AlterneraProxy.SelfLoopGuard
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.SSL.CertificateExtractor
   alias AlterneraProxy.Test.MtlsFixtures

@@ -39,20 +39,10 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
       valid_name?: 1
     ],
     AlterneraProxy.Pipelines.Store.CacheKey => [reserved?: 1],
+    # The body step's heap, which the runner sizes too: into the SDK.
+    AlterneraProxy.Pipelines.StepHeap => [floor_words: 0, max_words: 1],
     # A read in the SDK, with the secret stamping.
     AlterneraProxy.Pipelines.TenantVars => [value: 4],
-    # Only Script uses these two: into Script.
-    AlterneraProxy.Plugins.JsonPathSeek => [
-      encode_head: 3,
-      encode_tail: 2,
-      feed: 2,
-      head_object: 2,
-      max_head_bytes: 0,
-      new: 1,
-      skeleton: 1,
-      tail_object: 2
-    ],
-    AlterneraProxy.Plugins.XmlRecordStream => [feed: 2, finish: 1, new: 0],
     # Through `Plugin.Host`, and a provisional read of the tenant's cache limit.
     AlterneraProxy.Settings => [get_pool_setting: 2, get_script_cache_max_entries: 1],
     AlterneraProxy.Settings.Defaults => [pool_defaults: 0]
@@ -73,14 +63,10 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
     ],
     AlterneraProxy.Pipelines.FlowCheck => [{@reads, :analyse, 1}],
     AlterneraProxy.Pipelines.SecretParts => [
-      {AlterneraProxy.Plugins.Script, :literal_names, 1}
+      {@reads, :literal_names, 1}
     ],
     AlterneraProxy.Pipelines.VarRefs => [{@reads, :analyse, 1}],
-    # `max_heap_words/1` sizes every plugin's body step: it belongs to the runner.
-    AlterneraProxy.Pipelines.Runner => [
-      {@reads, :analyse, 1},
-      {@sandbox, :max_heap_words, 1}
-    ],
+    AlterneraProxy.Pipelines.Runner => [{@reads, :analyse, 1}],
     # The proxy's own Lua, using a plugin: these may stay.
     AlterneraProxy.Testing.MockScript => [
       {@reads, :analyse, 1},

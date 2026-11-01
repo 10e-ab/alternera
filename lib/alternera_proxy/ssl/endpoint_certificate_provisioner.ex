@@ -298,7 +298,7 @@ defmodule AlterneraProxy.SSL.EndpointCertificateProvisioner do
         # tenant's clients pin — is readable by any local account. Narrowing
         # the directory first closes that window; the per-file 0600 below is
         # then defence in depth. Same reasoning (and same fix) as
-        # `AlterneraProxy.ReverseProxy.SiteCache` and
+        # `AlterneraProxy.Proxy.SiteCache` and
         # `AlterneraProxy.SSL.LeafCertificateMinter`.
         File.chmod!(dir, 0o700)
         write_atomic!(certfile_path(), cert.cert_pem, 0o644)
