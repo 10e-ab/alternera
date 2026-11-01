@@ -21,9 +21,18 @@ defmodule AlterneraProxy.Assistant.PageContextDraftsTest do
   test "the prompt keeps drafts to the one pipeline the user has open" do
     prompt = PageContext.api_system_prompt()
 
-    assert prompt =~ "Join a draft only to change one pipeline, the one the user has open"
+    assert prompt =~ "Join a draft only to change one pipeline: the one the user's page names"
     assert prompt =~ "use create_pipeline or update_pipeline"
     assert prompt =~ "never a draft per pipeline"
+  end
+
+  test "the prompt asks before joining the draft of a pipeline the user is not on" do
+    prompt = PageContext.api_system_prompt()
+
+    assert prompt =~ "or one whose draft the user agreed to join after being asked"
+    assert prompt =~ "Before update_pipeline, check list_editing_sessions"
+    assert prompt =~ "do not retry the save"
+    assert prompt =~ "Pass force only if the user asks for it in a message"
   end
 
   test "a new pipeline in the editor is named by its draft id" do

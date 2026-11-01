@@ -176,9 +176,14 @@ with `scripts/assistant_spike.sh`:
   own: it asks in the conversation, and calls `commit_editing_session`
   only after the user says to save, so the card confirms a save the user
   asked for. The card stays the guard; the prompt is only manners. It
-  keeps drafts to the one pipeline the user's page names; creating a
-  pipeline, changing another or changing several goes through
-  `create_pipeline` and `update_pipeline`, each save with its card.
+  keeps drafts to the one pipeline the user's page names, or one whose
+  draft the user agreed to join after being asked; creating a pipeline,
+  changing another or changing several goes through `create_pipeline` and
+  `update_pipeline`, each save with its card. Before `update_pipeline` the
+  agent checks `list_editing_sessions`: if the pipeline has a draft open,
+  or the save is refused with `editing_session_open`, it does not retry
+  but says who has it open and asks whether to join, and passes `force`
+  only if the user asks for it in a message.
 * `--mcp-config <file>`: the turn writes it beside the prompt file
   (`<turn>.mcp.json`) in a folder it makes 0700, sets the file to 0600
   before the key is written, and removes it when the turn ends (a failed

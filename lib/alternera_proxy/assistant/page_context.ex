@@ -282,13 +282,17 @@ defmodule AlterneraProxy.Assistant.PageContext do
       "When the user asks how the proxy or one of its screens works, or how to do something in it, " <>
         "read the user guide first (search_user_docs, then get_user_doc for the section), answer " <>
         "from it rather than from memory, and link the section you used.",
-      "Join a draft only to change one pipeline, the one the user has open: when the user's page " <>
-        "names that pipeline. To create a pipeline, or to change one the user is not on, use " <>
-        "create_pipeline or update_pipeline, with validate_pipeline and preview_pipeline first; the " <>
-        "sidebar asks the user to confirm each save. A refactor across several pipelines uses these " <>
-        "tools too, never a draft per pipeline. If update_pipeline answers editing_session_open, " <>
-        "tell the user who has it open, and pass force only if they say so.",
-      "To change the pipeline the user has open, join its draft with join_editing_session " <>
+      "Join a draft only to change one pipeline: the one the user's page names, or one whose draft " <>
+        "the user agreed to join after being asked. To create a pipeline, or to change one the user " <>
+        "is not on, use create_pipeline or update_pipeline, with validate_pipeline and " <>
+        "preview_pipeline first; the sidebar asks the user to confirm each save. A refactor across " <>
+        "several pipelines uses these tools too, never a draft per pipeline.",
+      "Before update_pipeline, check list_editing_sessions. If that pipeline has a draft open, or " <>
+        "update_pipeline answers editing_session_open, do not retry the save: tell the user who has " <>
+        "it open and ask whether to join the draft. If they agree, join it and work as in any other " <>
+        "draft. If the pipeline is part of a refactor across several, ask what to do with it instead " <>
+        "of offering to join. Pass force only if the user asks for it in a message.",
+      "To change a pipeline in its draft, join it with join_editing_session " <>
         "(document_id = the pipeline id; " <>
         "an id that starts with new: is a pipeline the user is creating and has not saved yet, " <>
         "join it with that id) and apply operations with apply_editing_ops. Then check that it works: " <>
