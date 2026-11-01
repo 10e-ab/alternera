@@ -515,8 +515,13 @@ defmodule AlterneraProxy.Pipelines.Releases do
         Map.new(live, &{to_string(&1.id), &1.revision}) ==
           Map.new(pipelines, &{to_string(&1["id"]), &1["revision"]})
 
-      _off_or_unread ->
+      {{:ok, false}, _live} ->
         true
+
+      # Unread (logged) is not current: going round again reads the set
+      # afresh, and stops there if it still cannot be read.
+      _unread ->
+        false
     end
   end
 
