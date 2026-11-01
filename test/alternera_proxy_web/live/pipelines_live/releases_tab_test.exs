@@ -165,4 +165,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
 
     assert map_size(newest(ctx).selection) == 2
   end
+
+  test "filtering the proxy users hides rows and keeps who is chosen", ctx do
+    AlterneraProxy.Licensing.put_test_override(:features, [:compiled_proxy_users])
+    {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+    wanted = create_proxy_user(tenant, %{display_name: "Wanted"})
+    other = create_proxy_user(tenant, %{display_name: "Other"})
+    {:ok, _tenant} = Releases.set_preview_proxy_users(tenant, [other.id], ctx.user)
+
+    view = open(ctx.conn)
+
+    view
+    |> element("#pipelines-releases-proxy-users")
+    |> render_change(%{"_target" => ["proxy_user_filter"], "proxy_user_filter" => "want"})
+
+    assert has_element?(view, "#pipelines-releases-proxy-user-#{wanted.id}.flex")
+    assert has_element?(view, "#pipelines-releases-proxy-user-#{other.id}.hidden")
+
+    {:ok, tenant} = Ash.get(AlterneraProxy.Accounts.Tenant, tenant.id, authorize?: false)
+    assert tenant.release_preview_proxy_user_ids == [other.id]
+
+    view
+    |> element("#pipelines-releases-proxy-users")
+    |> render_change(%{"_target" => ["proxy_user_filter"], "proxy_user_filter" => "nobody"})
+
+    assert has_element?(view, "#pipelines-releases-proxy-users-none")
+  end
 end

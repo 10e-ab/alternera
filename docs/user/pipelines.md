@@ -5488,8 +5488,8 @@ all read the same state: tests and the preview run what is saved, and a
 [compile](#compiling-a-version) takes what is released.
 
 To try changes on real traffic, press **New token** under **Preview**
-and copy the token, which is shown once and lasts 24 hours. Send it as
-the `ALTERNERA-RELEASE-PREVIEW` header, or as the
+and copy the token, which is shown once and lasts 30 days unless you
+revoke it. Send it as the `ALTERNERA-RELEASE-PREVIEW` header, or as the
 `alternera_release_preview` query parameter where a browser cannot set a
 header. **Preview traffic gets** says what that request runs: the saved
 pipelines, or a ready release, which means what is live with that release's

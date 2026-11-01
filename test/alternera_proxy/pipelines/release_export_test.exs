@@ -194,6 +194,21 @@ defmodule AlterneraProxy.Pipelines.ReleaseExportTest do
     assert position.("priority") < position.("implementation")
   end
 
+  test "a pipeline's tests come last in its YAML" do
+    yaml =
+      Exporter.to_yaml(%{
+        "resource_type" => "pipeline",
+        "after" => [],
+        "tests" => [%{"name" => "t"}],
+        "on_error" => [],
+        "over_limit" => "refuse"
+      })
+
+    assert [_before, after_tests] = String.split(yaml, "tests:")
+    refute after_tests =~ "on_error"
+    refute after_tests =~ "over_limit"
+  end
+
   test "a Call outside the release keeps its name and lands on the same name", ctx do
     called = pipeline!(ctx.dev, ctx.dev_user, "Called", 10)
     caller = calling!(ctx.dev, ctx.dev_user, "Caller", called)

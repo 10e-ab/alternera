@@ -479,17 +479,17 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   # The order a pipeline document's keys are written in (`OrderedMap`),
   # following the editor at every level: what it is (id, description,
   # type), when it runs (match conditions, a branch's or catch's `when`),
-  # its configuration, and then the steps it holds. A key not named here is
-  # configuration (a cache's `key`, `ttl`, …) and sits alphabetically
-  # between the two lists. What a step's `configuration` and the labels
-  # hold is data, written alphabetically throughout.
+  # its configuration, the steps it holds, and last a pipeline's tests. A
+  # key not named here is configuration (a cache's `key`, `ttl`, …) and sits
+  # alphabetically between the two lists. What a step's `configuration` and
+  # the labels hold is data, written alphabetically throughout.
   @pipeline_key_rank %{
     head: ~w(format_version resource_type id name description enabled private type plugin
              host_pattern conditions errors when
              priority deadline_ms body_max_bytes over_limit failure_log_level
              labels parameters context configuration timeout_ms then
              output path operator value),
-    tail: ~w(branches steps otherwise catches before implementation after on_error),
+    tail: ~w(branches steps otherwise catches before implementation after on_error tests),
     plain: ~w(configuration labels)
   }
 

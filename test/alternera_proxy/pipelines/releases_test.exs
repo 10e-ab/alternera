@@ -438,6 +438,13 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
       assert {:candidate, _again} = Releases.preview(stripped, ctx.tenant.id)
     end
 
+    test "a token lasts 30 days unless it is revoked", ctx do
+      {:ok, _token, tenant} = Releases.new_preview_token(ctx.tenant, ctx.user)
+
+      days = DateTime.diff(tenant.release_preview_expires_at, DateTime.utc_now(), :day)
+      assert days in 29..30
+    end
+
     test "an expired token gets the release", ctx do
       {:ok, _token, tenant} = Releases.new_preview_token(ctx.tenant, ctx.user, hours: -1)
       SettingsCache.update_tenant_settings_sync(tenant.id, tenant)

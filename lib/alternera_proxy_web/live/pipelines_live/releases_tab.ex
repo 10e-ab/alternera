@@ -37,7 +37,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
      |> assign(:new_token, nil)
      |> assign(:chosen, MapSet.new())
      |> assign(:added, [])
-     |> assign(:call_graph, %{})}
+     |> assign(:call_graph, %{})
+     |> assign(:proxy_user_filter, "")}
   end
 
   @impl true
@@ -239,7 +240,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
               phx-target={@myself}
               class="alternera-btn alternera-btn-secondary alternera-btn-sm"
             >
-              New token (24 hours)
+              New token (30 days)
             </button>
             <button
               :if={@can_write and @tenant.release_preview_expires_at}
@@ -264,17 +265,49 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
             <div class="text-sm font-medium text-gray-900 dark:text-gray-100 mb-1">
               Proxy users who always get the preview
             </div>
-            <label :for={user <- @proxy_users} class="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                class="alternera-check"
-                name="proxy_user_ids[]"
-                value={user.id}
-                checked={user.id in @tenant.release_preview_proxy_user_ids}
-                disabled={!@can_write}
-              />
-              {user.display_name}
-            </label>
+            <input
+              type="text"
+              id="pipelines-releases-proxy-user-filter"
+              name="proxy_user_filter"
+              value={@proxy_user_filter}
+              phx-debounce="150"
+              autocomplete="off"
+              placeholder="Filter proxy users"
+              aria-label="Filter proxy users"
+              class="alternera-input-sm w-72 mb-2"
+            />
+            <%!-- Filtered rows are hidden, not left out: a checkbox that is
+                 not rendered would not post, and would lose its user. --%>
+            <div
+              id="pipelines-releases-proxy-user-list"
+              class="h-56 overflow-y-auto border border-gray-200 dark:border-gray-700 rounded-md divide-y divide-gray-100 dark:divide-gray-700"
+            >
+              <p
+                :if={not Enum.any?(@proxy_users, &matches_filter?(&1, @proxy_user_filter))}
+                id="pipelines-releases-proxy-users-none"
+                class="px-3 py-2 text-sm text-gray-500 dark:text-gray-300"
+              >
+                No proxy users match the filter.
+              </p>
+              <label
+                :for={user <- @proxy_users}
+                id={"pipelines-releases-proxy-user-#{user.id}"}
+                class={[
+                  "items-center gap-2 px-3 py-2 text-sm",
+                  if(matches_filter?(user, @proxy_user_filter), do: "flex", else: "hidden")
+                ]}
+              >
+                <input
+                  type="checkbox"
+                  class="alternera-check"
+                  name="proxy_user_ids[]"
+                  value={user.id}
+                  checked={user.id in @tenant.release_preview_proxy_user_ids}
+                  disabled={!@can_write}
+                />
+                {user.display_name}
+              </label>
+            </div>
           </.form>
         </.alternera_section>
       <% end %>
@@ -521,6 +554,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
     end)
   end
 
+  def handle_event(
+        "set_proxy_users",
+        %{"_target" => ["proxy_user_filter"], "proxy_user_filter" => filter},
+        socket
+      ) do
+    {:noreply, assign(socket, :proxy_user_filter, filter)}
+  end
+
   def handle_event("set_proxy_users", params, socket) do
     with_write(socket, "choose preview proxy users", fn socket ->
       %{tenant: tenant, current_user: user} = socket.assigns
@@ -564,6 +605,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
     |> assign_releases(list_or_empty(Releases.list(tenant_id, user)))
     |> assign(:proxy_users_licensed, Licensing.feature_enabled?(:compiled_proxy_users))
     |> assign(:proxy_users, proxy_users(tenant_id, user))
+  end
+
+  defp matches_filter?(user, filter) do
+    String.contains?(
+      String.downcase(user.display_name),
+      filter |> String.trim() |> String.downcase()
+    )
   end
 
   defp assign_call_graph(socket, tenant_id, user) do

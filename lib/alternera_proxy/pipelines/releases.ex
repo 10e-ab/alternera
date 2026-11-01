@@ -53,7 +53,7 @@ defmodule AlterneraProxy.Pipelines.Releases do
   @replay_pass_prefix "replay."
   @query_param Scope.release_token_query_param()
   @token_bytes 32
-  @default_token_hours 24
+  @default_token_hours 30 * 24
 
   @doc "The request header that carries the preview token."
   def header, do: @header
