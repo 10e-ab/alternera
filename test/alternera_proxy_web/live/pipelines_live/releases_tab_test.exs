@@ -1,4 +1,6 @@
 defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
+  # async: false — release control is read from SettingsCache by the LiveView
+  # process, which only the shared cache reaches.
   use AlterneraProxyWeb.ConnCase, async: false
 
   import AlterneraProxy.TestHelpers

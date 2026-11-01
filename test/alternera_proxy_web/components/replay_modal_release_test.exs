@@ -1,10 +1,10 @@
 defmodule AlterneraProxyWeb.Components.ReplayModalReleaseTest do
   @moduledoc """
-  The Replay dialog's release preview box. Not async: the dialog reads
-  release control from `SettingsCache`, and only the shared cache reaches
-  its LiveView process.
+  The Replay dialog's release preview box.
   """
 
+  # async: false — release control is read from SettingsCache by the LiveView
+  # process, which only the shared cache reaches.
   use AlterneraProxyWeb.ConnCase, async: false
 
   import Phoenix.LiveViewTest

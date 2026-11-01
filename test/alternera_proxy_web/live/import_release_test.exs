@@ -3,6 +3,8 @@ defmodule AlterneraProxyWeb.ImportReleaseTest do
   A release file on the Import page: no mode to choose, and it lands ready.
   """
 
+  # async: false — release control is read from SettingsCache by the LiveView
+  # process, which only the shared cache reaches.
   use AlterneraProxyWeb.ConnCase, async: false
 
   import AlterneraProxy.TestHelpers
