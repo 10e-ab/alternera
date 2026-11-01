@@ -823,6 +823,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestEditTest do
 
       assert_push_event(view, "pipeline_test_text:diagnostics", %{diagnostics: [_ | _]})
       assert view |> element("#pipeline-flow-test-bar-name") |> render() == name
+      assert has_element?(view, "[id$=pipeline-test-text-unreadable][phx-hook=UnsavedGuard]")
+
+      view
+      |> element("[id$=pipeline-test-text]")
+      |> render_hook("pipeline_test_text_change", %{"text" => "name: Readable\n"})
+
+      refute has_element?(view, "[id$=pipeline-test-text-unreadable]")
     end
 
     test "Parallel edits the test, in columns", %{view: view} do

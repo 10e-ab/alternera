@@ -850,6 +850,11 @@ field's key); they do not stop the change. The banner over the text
 one in its own words and several as a count of the lines marked, because
 the session's save check never sees text that does not read; until a
 change, and after the text is replaced, it shows the session's check.
+Text that does not read is in the browser alone, so `text_unreadable`
+draws the `UnsavedGuard` hook in `YamlTextEditor` until a change reads or
+the text is replaced; the test editor and the flow's test text do the same.
+The hook asks once for a click when two are drawn. Closing a Workbench tab
+does not leave the page, so this guard does not cover it.
 Another client's operations
 (`{:ops, …}`, `{:resync, …}`) replace the text with
 `pipeline_text:set`. Completion and hover read the text's indentation

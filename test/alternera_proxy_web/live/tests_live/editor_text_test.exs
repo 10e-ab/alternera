@@ -110,6 +110,19 @@ defmodule AlterneraProxyWeb.TestsLive.EditorTextTest do
     assert has_element?(view, "#test-editor-fields")
   end
 
+  test "text that does not read asks before the page is left, until it reads", ctx do
+    view = open(ctx)
+    view |> element("#test-layout-text") |> render_click()
+    text = opened_text(view)
+    refute has_element?(view, "#test-text-unreadable")
+
+    change_text(view, text <> "bogus: 1\n")
+    assert has_element?(view, "#test-text-unreadable[phx-hook=UnsavedGuard]")
+
+    change_text(view, text)
+    refute has_element?(view, "#test-text-unreadable")
+  end
+
   test "the switch keeps the layout in the address, and a tab opens in the address's", ctx do
     view = open(ctx)
 

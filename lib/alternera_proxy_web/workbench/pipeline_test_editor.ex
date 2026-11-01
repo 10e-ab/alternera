@@ -81,6 +81,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
         |> assign(Map.take(state, [:test, :owner, :new_id, :draft, :loaded, :read_only]))
         |> assign(Map.take(state, [:masked, :active_tab, :last_run, :owner_draft, :error, :rev]))
         |> assign_new(:running, fn -> false end)
+        |> assign_new(:text_unreadable, fn -> false end)
         |> assign(:new_label, nil)
       end
 
@@ -111,6 +112,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
         text={@text}
         label="Test as YAML"
         read_only={@read_only}
+        unreadable={@text_unreadable}
         target={@myself}
       >
         <:note>
@@ -589,6 +591,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
     {:noreply,
      socket
      |> assign(:shown_text, text)
+     |> assign(:text_unreadable, false)
      |> push_event("pipeline_test_text:schema", %{id: id, schema: text_schema()})
      |> push_event("pipeline_test_text:set", %{id: id, text: text})}
   end
@@ -611,10 +614,11 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
         {:noreply,
          socket
          |> assign(:shown_text, PipelineTestText.render(socket.assigns.draft))
+         |> assign(:text_unreadable, false)
          |> push_diagnostics([])}
 
       {:error, diagnostics} ->
-        {:noreply, push_diagnostics(socket, diagnostics)}
+        {:noreply, socket |> assign(:text_unreadable, true) |> push_diagnostics(diagnostics)}
     end
   end
 
@@ -1033,6 +1037,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
     else
       socket
       |> assign(:shown_text, text)
+      |> assign(:text_unreadable, false)
       |> push_event("pipeline_test_text:set", %{id: text_id(socket), text: text})
     end
   end

@@ -224,6 +224,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.TextMode do
   attr :text, :string, required: true
   attr :read_only, :boolean, required: true
   attr :ai, :boolean, default: false
+  attr :unreadable, :boolean, default: false, doc: "the last change's text did not read"
   attr :myself, :any, required: true
   attr :dom_prefix, :string, required: true
 
@@ -238,6 +239,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.TextMode do
         label="Test as YAML"
         read_only={@read_only}
         ai={@ai}
+        unreadable={@unreadable}
         target={@myself}
       >
         <:note>

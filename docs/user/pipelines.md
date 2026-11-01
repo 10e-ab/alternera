@@ -4858,7 +4858,9 @@ executions show them on the Call step the same way.
   one. Text that cannot be read (broken YAML, a field a pipeline does not
   have, a step whose plugin does not exist) changes nothing: a red dot in
   the margin marks its line, and the reason is written at the line's end.
-  A bracket or a quote left open is marked where it opened. A banner over
+  A bracket or a quote left open is marked where it opened. Such text is
+  not in the draft yet, so the browser asks before you reload or leave the
+  page while it stands. A banner over
   the text repeats the problem, or says how many lines to fix when there
   are several, and follows the text as you change it. The checks
   Save makes (a step's settings, a script that does not compile) mark
