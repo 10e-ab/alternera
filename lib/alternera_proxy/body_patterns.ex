@@ -52,6 +52,73 @@ defmodule AlterneraProxy.BodyPatterns do
   def substitute(body, _patterns, _token, _warning), do: body
 
   @doc """
+  The patterns of `patterns` that compile, compiled, for a caller that
+  applies them many times over one body and should log a bad one once.
+  `invalid_pattern_warning` is as in `substitute/4`.
+  """
+  @spec compile_all([binary()], String.t()) :: [Regex.t()]
+  def compile_all(patterns, invalid_pattern_warning) when is_list(patterns) do
+    Enum.flat_map(patterns, fn pattern ->
+      case compile(pattern) do
+        {:ok, regex} ->
+          [regex]
+
+        {:error, reason} ->
+          warn(invalid_pattern_warning, pattern, reason)
+          []
+      end
+    end)
+  end
+
+  @doc """
+  Where the regexes match in `body`: `{start, length}` in bytes, empty
+  matches left out, or `{:error, :match_limit}` when one ran past the match
+  limit, which leaves nothing known about the body.
+  """
+  @spec spans(binary(), [Regex.t()]) ::
+          {:ok, [{non_neg_integer(), pos_integer()}]} | {:error, :match_limit}
+  def spans(body, regexes) when is_binary(body) and is_list(regexes) do
+    Enum.reduce_while(regexes, {:ok, []}, fn regex, {:ok, spans} ->
+      case RegexCache.spans(regex, body) do
+        {:ok, found} ->
+          {:cont, {:ok, Enum.filter(found, fn {_start, length} -> length > 0 end) ++ spans}}
+
+        {:error, reason} ->
+          warn_withheld(regex.source, reason, byte_size(body))
+          {:halt, {:error, :match_limit}}
+      end
+    end)
+  end
+
+  @doc """
+  `body` with each of `spans` (`spans/2`) replaced as `substitute/4` replaces
+  a match. Spans that overlap are one match.
+  """
+  @spec replace_spans(binary(), [{non_neg_integer(), pos_integer()}], binary()) :: binary()
+  def replace_spans(body, spans, token) when is_binary(body) and is_binary(token) do
+    {pieces, from} =
+      spans
+      |> Enum.sort()
+      |> merge_spans([])
+      |> Enum.reduce({[], 0}, fn {start, length}, {pieces, from} ->
+        between = binary_part(body, from, start - from)
+        matched = binary_part(body, start, length)
+        {[replace_match(matched, token), between | pieces], start + length}
+      end)
+
+    IO.iodata_to_binary(Enum.reverse([binary_part(body, from, byte_size(body) - from) | pieces]))
+  end
+
+  defp merge_spans([], merged), do: Enum.reverse(merged)
+
+  defp merge_spans([{start, length} | rest], [{last, last_length} | merged])
+       when start <= last + last_length do
+    merge_spans(rest, [{last, max(last_length, start + length - last)} | merged])
+  end
+
+  defp merge_spans([span | rest], merged), do: merge_spans(rest, [span | merged])
+
+  @doc """
   Remove every match of every pattern from `body`, key and all — the form
   `AlterneraProxy.MaskedSearch` searches, which Postgres produces with
   `regexp_replace(body, pattern, '', 'g')`. Unlike `substitute/4` it keeps

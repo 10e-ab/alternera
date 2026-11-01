@@ -809,12 +809,18 @@ still apply to everything else. The exchange's **Metadata** says which
 parts a step wrote a secret into, and
 [**Secret Written To**](search.md#advanced-search) finds them.
 
-Body redaction has one limit: a body spilled to a file and larger than
-32 MiB is stored exactly as the upstream sent it, because it is never
-held in memory as a whole. A body after the pipelines that large is not
-kept at all on a tenant with body redaction patterns. A secret that must never reach disk should be
-kept out of recording by scope — ignore the host, or switch the tenant to
-**Record Selected**. A text WebSocket message is redacted in full before
+A body spilled to a file and larger than 32 MiB is redacted a chunk at a
+time, so it is never held in memory as a whole, and the file keeps the
+redacted bytes. Three things follow on a tenant with body redaction
+patterns. Such a body that is compressed is not kept: it cannot be
+redacted without inflating it, and the exchange says its body could not
+be captured. The same goes for one the redaction could not finish, such as
+one with a single matched value of more than 8 MiB. And a match of about
+1 MiB or more that needs a closing character, such as a very long quoted
+JSON value, can be missed. A body after the
+pipelines that large is not kept at all. A secret that must never reach
+disk should be kept out of recording by scope — ignore the host, or switch
+the tenant to **Record Selected**. A text WebSocket message is redacted in full before
 it is stored, whatever its size; a binary message is stored as sent.
 
 Continue with [the other monitor tabs](monitor-tabs.md) or
