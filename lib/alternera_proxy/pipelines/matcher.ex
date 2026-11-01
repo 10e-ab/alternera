@@ -14,6 +14,7 @@ defmodule AlterneraProxy.Pipelines.Matcher do
 
   require Logger
   alias AlterneraProxy.HostPattern
+  alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.Matching
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.Private
@@ -22,7 +23,6 @@ defmodule AlterneraProxy.Pipelines.Matcher do
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.StepOutputs
-  alias AlterneraProxy.Proxy.HttpUtils
   alias AlterneraProxy.RegexCache
 
   @body_condition_types ~w(request_body request_body_json request_body_xml)
@@ -339,7 +339,7 @@ defmodule AlterneraProxy.Pipelines.Matcher do
       Matching.substitute_variables(condition, condition_variables([condition], request))
 
     result = evaluate_node_condition(condition, subject)
-    if negated?(condition), do: not result, else: result
+    if Matching.negated?(condition), do: not result, else: result
   end
 
   defp node_condition_holds?(condition, request, _subject),
@@ -555,19 +555,6 @@ defmodule AlterneraProxy.Pipelines.Matcher do
   defp status_holds?(_operator, _status, _value), do: false
 
   @doc """
-  Whether a condition object carries `negate: true`.
-
-  Conditions come out of JSONB with string keys and, through the API, the
-  flag may arrive as the string `"true"`. The compiler asks the same
-  question to keep a negated condition out of a clause head.
-  """
-  def negated?(condition) when is_map(condition) do
-    Map.get(condition, "negate") in [true, "true"]
-  end
-
-  def negated?(_condition), do: false
-
-  @doc """
   Whether a condition reads the request body (`request_body`,
   `request_body_json`, `request_body_xml`, the types tests use).
   """
@@ -605,16 +592,5 @@ defmodule AlterneraProxy.Pipelines.Matcher do
 
   defp get_request_host(request) do
     HttpUtils.get_host_from_request(request)
-  end
-
-  @doc """
-  The id of the proxy user a request authenticated as, or nil when it
-  authenticated as none. Pipelines and tests both read it from `auth_info`.
-  """
-  def request_proxy_user_id(request) do
-    case request[:auth_info] do
-      %{proxy_user_id: id} when is_binary(id) -> id
-      _ -> nil
-    end
   end
 end

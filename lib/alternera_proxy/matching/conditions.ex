@@ -22,7 +22,7 @@ defmodule AlterneraProxy.Matching.Conditions do
       `"field"` and `"value"`) do not match. (Pipelines used to answer
       `true` for all of these through one catch-all clause; decided row
       "unknown type".)
-    * `"negate"` (`true` or `"true"`, `Pipelines.Matcher.negated?/1`)
+    * `"negate"` (`true` or `"true"`, `negated?/1`)
       inverts the answer. A negated condition that holds has the details
       `%{}`.
     * A body type on a request carrying `body_match: :assumed` holds, and
@@ -73,7 +73,7 @@ defmodule AlterneraProxy.Matching.Conditions do
   | | | `in_list` | one of the comma-separated entries (trimmed) |
   | | | `wildcard` | glob, or equal — DIVERGENCE |
   | | | any other (`matches` too) | equal |
-  | `proxy_user` | `value` | operator ignored | `Pipelines.Matcher.request_proxy_user_id/1` equals a non-empty value |
+  | `proxy_user` | `value` | operator ignored | `request_proxy_user_id/1` equals a non-empty value |
   | `boolean` | `field`, `value` | operator ignored | `ssl`, `has_request_body`, `has_query_params` (unknown field ⇒ false) equals the parsed value |
   | `request_body` | `value` | `contains`, `equals`, `regex` | `AlterneraProxy.Matching.Body` |
   | `request_body_json` | `json_path`, `expected_value` | `json_path` | `AlterneraProxy.Matching.Body` |
@@ -86,9 +86,8 @@ defmodule AlterneraProxy.Matching.Conditions do
   require Logger
 
   alias AlterneraProxy.HostPattern
+  alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.Matching.{Body, Operators, URL}
-  alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Proxy.HttpUtils
 
   @body_types ~w(request_body request_body_json request_body_xml)
 
@@ -192,6 +191,32 @@ defmodule AlterneraProxy.Matching.Conditions do
   def blank_to_nil(value), do: value
 
   @doc """
+  Whether a condition object carries `negate: true`.
+
+  Conditions come out of JSONB with string keys and, through the API, the
+  flag may arrive as the string `"true"`. The compiler asks the same
+  question to keep a negated condition out of a clause head.
+  """
+  @spec negated?(term()) :: boolean()
+  def negated?(condition) when is_map(condition) do
+    Map.get(condition, "negate") in [true, "true"]
+  end
+
+  def negated?(_condition), do: false
+
+  @doc """
+  The id of the proxy user a request authenticated as, or nil when it
+  authenticated as none. Pipelines and tests both read it from `auth_info`.
+  """
+  @spec request_proxy_user_id(map()) :: String.t() | nil
+  def request_proxy_user_id(request) do
+    case request[:auth_info] do
+      %{proxy_user_id: id} when is_binary(id) -> id
+      _ -> nil
+    end
+  end
+
+  @doc """
   Evaluates one condition against a request: `{:match, details}` or
   `:no_match`, with `negate` applied.
   """
@@ -205,7 +230,7 @@ defmodule AlterneraProxy.Matching.Conditions do
   def evaluate(condition, request) when is_map(condition) do
     result = evaluate_type(condition, request)
 
-    if Pipelines.Matcher.negated?(condition) do
+    if negated?(condition) do
       case result do
         {:match, _details} -> :no_match
         :no_match -> {:match, %{}}
@@ -474,7 +499,7 @@ defmodule AlterneraProxy.Matching.Conditions do
   # negated one matches it.
   defp evaluate_type(%{"type" => "proxy_user"} = condition, request) do
     expected = Map.get(condition, "value")
-    actual = Pipelines.Matcher.request_proxy_user_id(request)
+    actual = request_proxy_user_id(request)
 
     if is_binary(expected) and expected != "" and actual == expected do
       {:match, %{proxy_user: %{expected: expected, actual: actual}}}

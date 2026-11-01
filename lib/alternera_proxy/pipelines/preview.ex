@@ -103,9 +103,9 @@ defmodule AlterneraProxy.Pipelines.Preview do
     Runner
   }
 
+  alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.Pipelines.{SavedStepOutputs, StepVars, WireSecrets}
   alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxy.Proxy.HttpUtils
   alias AlterneraProxy.Proxy.OriginalRequest
   alias AlterneraProxy.Proxy.OriginalResponse
   alias AlterneraProxy.Proxy.RecordedBody

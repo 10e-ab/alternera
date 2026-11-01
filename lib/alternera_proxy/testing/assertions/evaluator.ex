@@ -41,7 +41,7 @@ defmodule AlterneraProxy.Testing.Assertions.Evaluator do
 
   alias AlterneraProxy.Testing.Assertions
   alias AlterneraProxy.Testing.Assertions.IgnoreFields
-  alias AlterneraProxy.Testing.VariableSubstitutor
+  alias AlterneraProxy.VariablePlaceholders
 
   # Map assertion types to their evaluator modules
   @evaluators %{
@@ -376,7 +376,7 @@ defmodule AlterneraProxy.Testing.Assertions.Evaluator do
         assertion
 
       value when is_binary(value) ->
-        Map.put(assertion, field, VariableSubstitutor.substitute(value, variables))
+        Map.put(assertion, field, VariablePlaceholders.substitute(value, variables))
 
       _ ->
         assertion

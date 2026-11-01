@@ -75,8 +75,8 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   alias AlterneraProxy.Editing.TestDocument
   alias AlterneraProxy.ErrorMessage
   alias AlterneraProxy.MaskingAccess
+  alias AlterneraProxy.Matching
   alias AlterneraProxy.Matching.PathTemplate
-  alias AlterneraProxy.Pipelines.Matcher
   alias AlterneraProxy.Pipelines.PathParams
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Proxy.RewrittenBodies
@@ -7262,7 +7262,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
     Enum.filter(
       list,
       &(is_map(&1) and Map.get(&1, "enabled", true) not in [false, "false"] and
-          not Matcher.negated?(&1))
+          not Matching.negated?(&1))
     )
   end
 

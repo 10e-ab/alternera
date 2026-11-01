@@ -90,6 +90,7 @@ defmodule AlterneraProxy.Plugins.Script do
 
   require Logger
 
+  alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.MediaType
   alias AlterneraProxy.Pipelines.AllowedMethods
   alias AlterneraProxy.Pipelines.Runner.Error
@@ -103,7 +104,6 @@ defmodule AlterneraProxy.Plugins.Script do
   alias AlterneraProxy.Plugins.Script.Sandbox
   alias AlterneraProxy.Plugins.Script.Settings
   alias AlterneraProxy.Plugins.XmlRecordStream
-  alias AlterneraProxy.Proxy.HttpUtils
   alias AlterneraProxy.Settings, as: TenantSettings
   alias AlterneraProxy.Settings.Defaults
 

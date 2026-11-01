@@ -8,6 +8,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
   use GenServer
   require Logger
 
+  alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.Cache
   alias AlterneraProxy.Pipelines.Flow
@@ -17,7 +18,6 @@ defmodule AlterneraProxy.Pipelines.Engine do
   alias AlterneraProxy.Pipelines.StepOutcomes
   alias AlterneraProxy.Pipelines.StepVars
   alias AlterneraProxy.Pipelines.WireSecrets
-  alias AlterneraProxy.Proxy.HttpUtils
   alias AlterneraProxy.Proxy.RecordingRetry
   alias AlterneraProxy.Proxy.RecordingTasks
   alias AlterneraProxy.Testing.VariableSubstitutor

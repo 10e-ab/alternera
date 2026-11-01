@@ -104,6 +104,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
 
   require Record
 
+  alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.Pipelines.Runner.Error, as: RunnerError
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Plugin.JsonArrayStream
@@ -116,7 +117,6 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   alias AlterneraProxy.Plugins.Script.StoreApi
   alias AlterneraProxy.Plugins.Script.Xml
   alias AlterneraProxy.Plugins.XmlRecordStream
-  alias AlterneraProxy.Proxy.HttpUtils
   alias Jason.OrderedObject
 
   Record.defrecordp(:table, Record.extract(:table, from_lib: "luerl/include/luerl.hrl"))
@@ -181,7 +181,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
   A message a script reads: headers and query parameters by name (strings),
   the body and its content type, each nil when there is none. The request
   also carries the facts a template resolves (`path`, `method`,
-  `request_id`, `timestamp`, `client_ip`; `Proxy.HttpUtils.request_fact/2`),
+  `request_id`, `timestamp`, `client_ip`; `HttpUtils.request_fact/2`),
   the values of the pipeline's path template (`path_params`,
   `Pipelines.PathParams`) and, when the script reads it, `allowed_methods`
   (`Pipelines.AllowedMethods`). A mock's response script reads its

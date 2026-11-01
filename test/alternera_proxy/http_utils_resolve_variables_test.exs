@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Proxy.HttpUtilsResolveVariablesTest do
+defmodule AlterneraProxy.HttpUtilsResolveVariablesTest do
   @moduledoc """
   `HttpUtils.resolve_variables/2` substitutes the `${…}` placeholders a
   rewritten header value may carry. A value without `${` is returned as it
@@ -6,9 +6,9 @@ defmodule AlterneraProxy.Proxy.HttpUtilsResolveVariablesTest do
   """
   use ExUnit.Case, async: true
 
+  alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Plugin.JsonPath
-  alias AlterneraProxy.Proxy.HttpUtils
 
   @data %{client_ip: "10.1.2.3", request_id: "req-1", method: "POST", path: "/api"}
 

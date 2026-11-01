@@ -15,7 +15,7 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
   location that reads nothing is always left out.
 
   The callee reads them as the `input` location (`Plugin.Location`), as
-  `${input.<name>}` in a template (`Proxy.HttpUtils`), as the `input`
+  `${input.<name>}` in a template (`HttpUtils`), as the `input`
   condition (`Pipelines.Matcher`) and as Lua's `input` table
   (`Plugins.Script`). An input not passed reads as missing. A callee does
   not see its caller's inputs, and the caller's are there again after the
@@ -48,7 +48,7 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
   @spec name?(term()) :: boolean()
   defdelegate name?(name), to: Input
 
-  @doc "The template that reads an input, for `Proxy.HttpUtils`."
+  @doc "The template that reads an input, for `HttpUtils`."
   @spec template() :: Regex.t()
   def template, do: @template
 

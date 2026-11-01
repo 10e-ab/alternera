@@ -21,7 +21,7 @@ defmodule AlterneraProxy.Pipelines.TestRun.Spy do
 
   require Logger
 
-  alias AlterneraProxy.Proxy.HttpUtils
+  alias AlterneraProxy.HttpUtils
 
   @most_body_bytes 65_536
 

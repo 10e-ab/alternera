@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Proxy.HttpUtilsHostPortTest do
+defmodule AlterneraProxy.HttpUtilsHostPortTest do
   @moduledoc """
   `HttpUtils.parse_host_port/1` and IPv6 literals (finding REV-9 of
   `docs/PROXY_SECURITY_REVIEW.md`).
@@ -10,7 +10,7 @@ defmodule AlterneraProxy.Proxy.HttpUtilsHostPortTest do
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Proxy.HttpUtils
+  alias AlterneraProxy.HttpUtils
 
   test "a name or an IPv4 address, with and without a port" do
     assert HttpUtils.parse_host_port("example.com") == {"example.com", nil}

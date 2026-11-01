@@ -43,6 +43,7 @@ defmodule AlterneraProxy.Testing.AuthTokenFetcher do
   alias AlterneraProxy.Proxy.InternalHttpClient
   alias AlterneraProxy.Testing.AuthProfile
   alias AlterneraProxy.Testing.VariableSubstitutor
+  alias AlterneraProxy.VariablePlaceholders
 
   @default_lifetime_s 300
   @error_type :auth_token_fetch_failed
@@ -133,7 +134,7 @@ defmodule AlterneraProxy.Testing.AuthTokenFetcher do
 
   defp resolve(template, variables, field) do
     case unresolved(template, variables) do
-      [] -> {:ok, VariableSubstitutor.substitute(template, variables)}
+      [] -> {:ok, VariablePlaceholders.substitute(template, variables)}
       [var | _] -> {:error, "unresolved variable {{#{var}}} in #{field}"}
     end
   end
@@ -143,7 +144,7 @@ defmodule AlterneraProxy.Testing.AuthTokenFetcher do
 
   defp unresolved(template, variables) do
     template
-    |> VariableSubstitutor.extract_variables()
+    |> VariablePlaceholders.extract_variables()
     |> Enum.reject(&Map.has_key?(variables, &1))
   end
 

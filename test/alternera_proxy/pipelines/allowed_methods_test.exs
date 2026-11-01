@@ -11,10 +11,10 @@ defmodule AlterneraProxy.Pipelines.AllowedMethodsTest do
   import AlterneraProxy.TenantVarFixtures
   import AlterneraProxy.TestHelpers, only: [create_tenant: 0]
 
+  alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.Pipelines.AllowedMethods
   alias AlterneraProxy.Pipelines.Compiler
   alias AlterneraProxy.Pipelines.Runner
-  alias AlterneraProxy.Proxy.HttpUtils
 
   @host "api.example.test"
 

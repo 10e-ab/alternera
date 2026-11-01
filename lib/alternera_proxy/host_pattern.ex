@@ -54,7 +54,7 @@ defmodule AlterneraProxy.HostPattern do
 
   require Logger
 
-  alias AlterneraProxy.Proxy.HttpUtils
+  alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.RegexCache
 
   @type port_number :: pos_integer() | nil

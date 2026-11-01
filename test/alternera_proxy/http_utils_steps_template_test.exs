@@ -1,4 +1,4 @@
-defmodule AlterneraProxy.Proxy.HttpUtilsStepsTemplateTest do
+defmodule AlterneraProxy.HttpUtilsStepsTemplateTest do
   @moduledoc """
   `${steps.<id>.<output>}` and `${steps.<id>.<output>.<key-or-json-path>}`
   (spec 056 S2, `contracts/step-outputs.md`, research R3): resolved against

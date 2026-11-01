@@ -235,13 +235,19 @@ proxy with a plain dep, so it needs no hook. `CompiledVersionPruner` is a
 one-module boundary for the same reason.
 
 A helper that needs nothing above the Kernel lives in it, and `Proxy` calls
-down to it: `HeaderUtils`, `OrderedMap`, the tenant host-list matching in
-`HostPattern` and the held-body file names in `BodyStorage.held_file?/1`.
+down to it: `HeaderUtils`, `HttpUtils`, `OrderedMap`, `VariablePlaceholders`
+(the `{{NAME}}` text, while `Testing.VariableSubstitutor` keeps the loading and
+its cache), the tenant host-list matching in `HostPattern` and the held-body
+file names in `BodyStorage.held_file?/1`. `Proxy.HttpUtils` stays as a shim of
+delegates, because a stored compiled module calls it by name and is used for as
+long as `Matching.semantics_version/0` holds; moving the generated calls would
+strand every stored module, and a version bump would send every tenant to the
+interpreted matcher until it recompiles.
 
 The boundary graph may not have a cycle, and the code has some: `Proxy` and
 `SSL`, `Proxy` and `ReverseProxy`, and `Pipelines`, `Plugins` and `Testing`.
 The reference against the direction of the layers is listed in the caller's
-`dirty_xrefs`, 36 modules in all, 6 of them on the Kernel. The compiler
+`dirty_xrefs`, 33 modules in all, 3 of them on the Kernel. The compiler
 reports an entry nothing references any more, so the list only shrinks.
 
 The tenant lifecycle is not one of those cycles, although nearly every part

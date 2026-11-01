@@ -55,13 +55,13 @@ defmodule AlterneraProxy.Testing.MockScript do
   require Logger
 
   alias AlterneraProxy.BodyStorage
+  alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.MediaType
   alias AlterneraProxy.Pipelines.PathParams
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Plugins.Script.Reads
   alias AlterneraProxy.Plugins.Script.Sandbox
   alias AlterneraProxy.Plugins.Script.Settings
-  alias AlterneraProxy.Proxy.HttpUtils
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
   alias AlterneraProxy.Settings.Defaults
   alias Jason.OrderedObject

@@ -1,14 +1,14 @@
 defmodule AlterneraProxy.Pipelines.ConditionNegateFormTest do
   @moduledoc """
   `Condition.changeset/2` validates but never writes: what reaches the two
-  matchers is the raw stored map, and `Pipelines.Matcher.negated?/1` reads
+  matchers is the raw stored map, and `Matching.negated?/1` reads
   only `true` and `"true"`. Ecto's boolean cast is wider, so `"negate": "1"`
   validated and then matched the OPPOSITE of what its author asked for, with
   nothing to show for it.
   """
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Matching
   alias AlterneraProxy.Pipelines.Condition
 
   defp valid?(attrs), do: Condition.changeset(%Condition{}, attrs).valid?
@@ -29,7 +29,7 @@ defmodule AlterneraProxy.Pipelines.ConditionNegateFormTest do
     assert Keyword.has_key?(changeset.errors, :negate)
 
     # The reason it must be refused: both engines share this predicate.
-    refute Pipelines.Matcher.negated?(%{"negate" => "1"})
+    refute Matching.negated?(%{"negate" => "1"})
   end
 
   test "a non-object condition is an error, not a raise" do

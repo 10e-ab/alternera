@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.Pipelines.MatcherPortTest do
   use ExUnit.Case, async: true
+  alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Proxy.HttpUtils
 
   # The port is matched by a Port condition; the Host field names the host
   # alone, and a stored `host:port` matches nothing.

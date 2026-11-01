@@ -34,7 +34,6 @@ defmodule AlterneraProxy.Testing.TestHost do
   alias AlterneraProxy.HostPattern
   alias AlterneraProxy.Matching
   alias AlterneraProxy.Matching.Conditions
-  alias AlterneraProxy.Pipelines
 
   @url_operators ["equals", "equals_without_query", "starts_with"]
   @variable_fields ["value", "pattern"]
@@ -62,7 +61,7 @@ defmodule AlterneraProxy.Testing.TestHost do
       conditions
       |> ordered()
       |> Matching.conditions()
-      |> Enum.reject(&(Pipelines.Matcher.negated?(&1) or carries_variable?(&1)))
+      |> Enum.reject(&(Matching.negated?(&1) or carries_variable?(&1)))
 
     Enum.find_value(readable, &host_condition_pattern/1) ||
       Enum.find_value(readable, &url_condition_host/1)

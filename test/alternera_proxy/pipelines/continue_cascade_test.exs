@@ -7,10 +7,10 @@ defmodule AlterneraProxy.Pipelines.ContinueCascadeTest do
   use AlterneraProxy.DataCase, async: true
 
   alias AlterneraProxy.Accounts
+  alias AlterneraProxy.HttpUtils
   alias AlterneraProxy.PipelineFactory
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.Pipeline
-  alias AlterneraProxy.Proxy.HttpUtils
 
   setup do
     # Test instance is started by DataCase for async tests

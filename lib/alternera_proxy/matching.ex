@@ -27,8 +27,7 @@ defmodule AlterneraProxy.Matching do
   """
 
   alias AlterneraProxy.Matching.{Conditions, Heads}
-  alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Testing.VariableSubstitutor
+  alias AlterneraProxy.VariablePlaceholders
 
   @variable_fields ["value", "pattern", "expected_value"]
 
@@ -90,13 +89,13 @@ defmodule AlterneraProxy.Matching do
   @spec body_types() :: [String.t()]
   defdelegate body_types, to: Conditions
 
-  @doc """
-  The condition types only a pipeline's `choice` branch or `try` catch may
-  use (`var`, `response_status`, `error`); `Pipelines.Matcher` evaluates
-  them.
-  """
-  @spec node_types() :: [String.t()]
-  def node_types, do: Pipelines.Matcher.node_condition_types()
+  @doc "Whether a condition carries `negate: true`."
+  @spec negated?(term()) :: boolean()
+  defdelegate negated?(condition), to: Conditions
+
+  @doc "The id of the proxy user a request authenticated as, or nil."
+  @spec request_proxy_user_id(map()) :: String.t() | nil
+  defdelegate request_proxy_user_id(request), to: Conditions
 
   @doc "The operator a stored operator means (`\"matches\"` resolved)."
   @spec canonical_operator(String.t() | nil, term()) :: term()
@@ -197,7 +196,7 @@ defmodule AlterneraProxy.Matching do
     Enum.reduce(@variable_fields, condition, fn field, acc ->
       case Map.get(acc, field) do
         value when is_binary(value) ->
-          Map.put(acc, field, VariableSubstitutor.substitute(value, variables))
+          Map.put(acc, field, VariablePlaceholders.substitute(value, variables))
 
         _ ->
           acc
