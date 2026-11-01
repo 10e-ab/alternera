@@ -30,8 +30,7 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
   before it is turned into Lua.
   """
 
-  alias AlterneraProxy.Pipelines.Store
-  alias AlterneraProxy.Pipelines.Store.CacheKey
+  alias AlterneraProxy.Plugin.Provisional.Store
   alias AlterneraProxy.Plugins.Script.Limits
   alias AlterneraProxy.Plugins.Script.Lua
 
@@ -72,7 +71,7 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
     access = access!(st, "get")
     default = List.first(rest)
 
-    case Store.lookup(access.tenant_id, ref!(store, st), key!(key, st)) do
+    case Store.get(access.tenant_id, store, key!(key, st)) do
       {:ok, %{value: value, bytes: bytes}} ->
         if bytes > (Limits.cap(st) || bytes),
           do:
@@ -88,7 +87,7 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
         {[default], st}
 
       {:error, reason} ->
-        raise_error(reason, "store.get: #{describe(reason)}", st)
+        store_error(reason, "store.get", store, st)
     end
   end
 
@@ -97,25 +96,21 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
   @doc false
   def lua_put([store, key, value | rest], st) do
     access = access!(st, "put")
-    ref = ref!(store, st)
-    key = key |> key!(st) |> writable_key!("store.put", st)
+    key = key!(key, st)
     opts = opts!(List.first(rest), st)
     value = from_lua(value, st)
-    if_absent = Map.get(opts, "if_absent") == true
 
     result =
-      if access.dry_run? do
-        if if_absent and match?({:ok, _v, _m}, Store.get(access.tenant_id, ref, key)),
-          do: {:error, :store_key_exists},
-          else: :ok
-      else
-        Store.put(access.tenant_id, ref, key, value, ttl: ttl!(opts, st), if_absent: if_absent)
-      end
+      Store.put(access.tenant_id, store, key, value,
+        ttl: ttl!(opts, st),
+        if_absent: Map.get(opts, "if_absent") == true,
+        dry_run?: access.dry_run?
+      )
 
     case result do
       :ok -> {[true], st}
       {:error, :store_key_exists} -> {[false, "store_key_exists"], st}
-      {:error, reason} -> raise_error(reason, "store.put: #{describe(reason)}", st)
+      {:error, reason} -> store_error(reason, "store.put", store, st)
     end
   end
 
@@ -124,26 +119,21 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
   @doc false
   def lua_update([store, key, opts | _rest], st) do
     access = access!(st, "update")
-    ref = ref!(store, st)
-    key = key |> key!(st) |> writable_key!("store.update", st)
+    key = key!(key, st)
     opts = opts!(opts, st)
     mode = mode!(opts, st)
 
     args = [
       ttl: ttl!(opts, st),
       create_if_missing: Map.get(opts, "create_if_missing") == true,
-      initial: Map.get(opts, "initial")
+      initial: Map.get(opts, "initial"),
+      dry_run?: access.dry_run?
     ]
 
-    result =
-      if access.dry_run?,
-        do: Store.preview_update(access.tenant_id, ref, key, mode, args),
-        else: Store.update(access.tenant_id, ref, key, mode, args)
-
-    case result do
-      {:ok, value, _meta} -> to_lua(value, st)
+    case Store.update(access.tenant_id, store, key, mode, args) do
+      {:ok, value} -> to_lua(value, st)
       {:error, :store_key_not_found} -> {[false, "store_key_not_found"], st}
-      {:error, reason} -> raise_error(reason, "store.update: #{describe(reason)}", st)
+      {:error, reason} -> store_error(reason, "store.update", store, st)
     end
   end
 
@@ -152,17 +142,11 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
   @doc false
   def lua_delete([store, key | _rest], st) do
     access = access!(st, "delete")
-    ref = ref!(store, st)
     key = key!(key, st)
 
-    result =
-      if access.dry_run?,
-        do: {:ok, match?({:ok, _v, _m}, Store.get(access.tenant_id, ref, key))},
-        else: Store.delete(access.tenant_id, ref, key)
-
-    case result do
+    case Store.delete(access.tenant_id, store, key, dry_run?: access.dry_run?) do
       {:ok, deleted} -> {[deleted], st}
-      {:error, reason} -> raise_error(reason, "store.delete: #{describe(reason)}", st)
+      {:error, reason} -> store_error(reason, "store.delete", store, st)
     end
   end
 
@@ -171,13 +155,12 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
   @doc false
   def lua_list([store | rest], st) do
     access = access!(st, "list")
-    ref = ref!(store, st)
     opts = opts!(List.first(rest), st)
 
     prefix = list_prefix!(Map.get(opts, "prefix"), st)
     limit = list_limit!(Map.get(opts, "limit", 100), st)
 
-    case Store.entries(access.tenant_id, ref, prefix: prefix, limit: limit) do
+    case Store.entries(access.tenant_id, store, prefix: prefix, limit: limit) do
       {:ok, entries, %{truncated: truncated}} ->
         bytes = Enum.sum(Enum.map(entries, &:erlang.external_size(&1.value)))
 
@@ -194,7 +177,7 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
         {[lua, truncated], st}
 
       {:error, reason} ->
-        raise_error(reason, "store.list: #{describe(reason)}", st)
+        store_error(reason, "store.list", store, st)
     end
   end
 
@@ -228,36 +211,32 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
     end
   end
 
-  defp ref!(name, st) do
-    if Store.valid_name?(name),
-      do: {:named, name},
-      else:
-        raise_error(
-          :store_invalid_value,
-          "the store name must be 1 to 64 of A-Z a-z 0-9 _ . -, got #{inspect(name)}",
-          st
-        )
-  end
-
   defp key!(key, _st) when is_binary(key) and key != "", do: key
   defp key!(key, _st) when is_integer(key), do: Integer.to_string(key)
 
   defp key!(_key, st),
     do: raise_error(:store_invalid_value, "a store key must be non-empty text", st)
 
-  # Keys under `$cache/` hold cache containers' entries
-  # (`CacheKey.entry_key/3`): a script reads or deletes them, never writes
-  # one.
-  defp writable_key!(key, call, st) do
-    if CacheKey.reserved?(key),
-      do:
-        raise_error(
-          :store_invalid_value,
-          "#{call}: keys that start with $cache/ hold cache entries and are not written by a script",
-          st
-        ),
-      else: key
+  # Keys under `$cache/` hold cache containers' entries: a script reads or
+  # deletes them, never writes one.
+  defp store_error(:store_reserved_key, call, _store, st) do
+    raise_error(
+      :store_invalid_value,
+      "#{call}: keys that start with $cache/ hold cache entries and are not written by a script",
+      st
+    )
   end
+
+  defp store_error(:store_invalid_name, _call, store, st) do
+    raise_error(
+      :store_invalid_value,
+      "the store name must be 1 to 64 of A-Z a-z 0-9 _ . -, got #{inspect(store)}",
+      st
+    )
+  end
+
+  defp store_error(reason, call, _store, st),
+    do: raise_error(reason, "#{call}: #{describe(reason)}", st)
 
   defp opts!(nil, _st), do: %{}
 

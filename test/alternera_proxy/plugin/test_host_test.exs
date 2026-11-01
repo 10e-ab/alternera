@@ -77,6 +77,19 @@ defmodule AlterneraProxy.Plugin.TestHostTest do
     assert {:error, _message} = Host.tenant_var_value(:secret, "KEY", nil, allow_secret?: false)
   end
 
+  test "a store lives in the calling process" do
+    assert :miss = Host.store_get("t", "s", "k")
+    assert :ok = Host.store_put("t", "s", "k", 1, [])
+    assert {:error, :store_key_exists} = Host.store_put("t", "s", "k", 2, if_absent: true)
+    assert {:ok, %{value: 1}} = Host.store_get("t", "s", "k")
+    assert {:ok, 3} = Host.store_update("t", "s", "k", {:increment, 2}, [])
+    assert {:ok, 4} = Host.store_update("t", "s", "k", {:increment, 1}, dry_run?: true)
+    assert {:ok, [%{key: "k", value: 3}], %{truncated: false}} = Host.store_entries("t", "s", [])
+    assert {:ok, true} = Host.store_delete("t", "s", "k", dry_run?: true)
+    assert {:ok, true} = Host.store_delete("t", "s", "k", [])
+    assert {:error, :store_key_not_found} = Host.store_update("t", "s", "k", {:replace, 1}, [])
+  end
+
   test "an error's map has string keys" do
     assert Host.error_map(%{type: "boom"}) == %{"type" => "boom"}
   end

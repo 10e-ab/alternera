@@ -9,6 +9,7 @@ defmodule AlterneraProxy.Pipelines.PluginHost do
   @behaviour AlterneraProxy.Plugin.Host
 
   alias AlterneraProxy.Pipelines.AllowedMethods
+  alias AlterneraProxy.Pipelines.PluginStore
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Settings
@@ -43,4 +44,19 @@ defmodule AlterneraProxy.Pipelines.PluginHost do
 
   @impl true
   defdelegate error_map(error), to: Error, as: :to_map
+
+  @impl true
+  defdelegate store_get(tenant, name, key), to: PluginStore, as: :get
+
+  @impl true
+  defdelegate store_put(tenant, name, key, value, opts), to: PluginStore, as: :put
+
+  @impl true
+  defdelegate store_update(tenant, name, key, mode, opts), to: PluginStore, as: :update
+
+  @impl true
+  defdelegate store_delete(tenant, name, key, opts), to: PluginStore, as: :delete
+
+  @impl true
+  defdelegate store_entries(tenant, name, opts), to: PluginStore, as: :entries
 end

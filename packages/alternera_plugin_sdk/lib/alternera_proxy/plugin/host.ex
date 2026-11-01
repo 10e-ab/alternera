@@ -24,6 +24,16 @@ defmodule AlterneraProxy.Plugin.Host do
   @callback read_timeout_ms(String.t() | nil) :: pos_integer()
   @callback script_cache_max_entries(String.t() | nil) :: pos_integer()
   @callback error_map(term()) :: %{String.t() => term()}
+  @callback store_get(String.t(), String.t(), String.t()) ::
+              {:ok, map()} | :miss | {:error, atom()}
+  @callback store_put(String.t(), String.t(), String.t(), term(), keyword()) ::
+              :ok | {:error, atom()}
+  @callback store_update(String.t(), String.t(), String.t(), term(), keyword()) ::
+              {:ok, term()} | {:error, atom()}
+  @callback store_delete(String.t(), String.t(), String.t(), keyword()) ::
+              {:ok, boolean()} | {:error, atom()}
+  @callback store_entries(String.t(), String.t(), keyword()) ::
+              {:ok, [map()], %{truncated: boolean()}} | {:error, atom()}
 
   @doc "Whether `text` holds a tenant variable reference, `{{NAME}}` or `{{secret.NAME}}`."
   @spec tenant_var_references?(String.t()) :: boolean()

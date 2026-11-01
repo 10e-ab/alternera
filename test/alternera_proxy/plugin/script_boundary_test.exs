@@ -17,20 +17,7 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
   @script "Elixir.AlterneraProxy.Plugins.Script"
 
   # Script's calls past the SDK, with where each is meant to go.
-  @past_the_sdk %{
-    # A store capability through `Plugin.Host`.
-    AlterneraProxy.Pipelines.Store => [
-      delete: 3,
-      entries: 3,
-      get: 3,
-      lookup: 3,
-      preview_update: 5,
-      put: 5,
-      update: 5,
-      valid_name?: 1
-    ],
-    AlterneraProxy.Pipelines.Store.CacheKey => [reserved?: 1]
-  }
+  @past_the_sdk %{}
 
   @reads AlterneraProxy.Plugins.Script.Reads
   @sandbox AlterneraProxy.Plugins.Script.Sandbox

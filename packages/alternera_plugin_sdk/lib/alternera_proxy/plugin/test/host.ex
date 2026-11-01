@@ -9,7 +9,8 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   `AlterneraProxy.Plugin.UnresolvedVariableError` when the map does not hold it.
   A secret reference stays as it was written, which is what a step sees in the
   proxy too, and raises under `allow_secret?: false`. No method is allowed, the
-  limits are the proxy's defaults, and an error's map is its own fields.
+  limits are the proxy's defaults, an error's map is its own fields, and the
+  stores live in the calling process: a test starts empty and sees its own writes.
   """
 
   @behaviour AlterneraProxy.Plugin.Host
@@ -66,6 +67,78 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   @impl true
   def error_map(%_{} = error), do: error |> Map.from_struct() |> error_map()
   def error_map(%{} = error), do: Map.new(error, fn {key, value} -> {to_string(key), value} end)
+
+  @impl true
+  def store_get(tenant, name, key) do
+    case stored(tenant, name) do
+      %{^key => value} -> {:ok, %{value: value, bytes: :erlang.external_size(value), age_s: 0}}
+      _none -> :miss
+    end
+  end
+
+  @impl true
+  def store_put(tenant, name, key, value, opts) do
+    held = stored(tenant, name)
+
+    cond do
+      opts[:if_absent] && is_map_key(held, key) -> {:error, :store_key_exists}
+      opts[:dry_run?] -> :ok
+      true -> store(tenant, name, Map.put(held, key, value))
+    end
+  end
+
+  @impl true
+  def store_update(tenant, name, key, mode, opts) do
+    held = stored(tenant, name)
+
+    case {held, opts[:create_if_missing]} do
+      {%{^key => value}, _create} -> updated(tenant, name, key, apply_mode(mode, value), opts)
+      {_none, true} -> updated(tenant, name, key, apply_mode(mode, opts[:initial]), opts)
+      _none -> {:error, :store_key_not_found}
+    end
+  end
+
+  @impl true
+  def store_delete(tenant, name, key, opts) do
+    held = stored(tenant, name)
+    unless opts[:dry_run?], do: store(tenant, name, Map.delete(held, key))
+    {:ok, is_map_key(held, key)}
+  end
+
+  @impl true
+  def store_entries(tenant, name, opts) do
+    prefix = Keyword.get(opts, :prefix, "")
+    limit = Keyword.get(opts, :limit, 100)
+
+    matching =
+      tenant
+      |> stored(name)
+      |> Enum.filter(fn {key, _value} -> String.starts_with?(key, prefix) end)
+      |> Enum.sort()
+
+    entries =
+      matching
+      |> Enum.take(limit)
+      |> Enum.map(fn {key, value} -> %{key: key, value: value, age_s: 0} end)
+
+    {:ok, entries, %{truncated: length(matching) > limit}}
+  end
+
+  defp stored(tenant, name), do: Process.get({__MODULE__, tenant, name}, %{})
+
+  defp store(tenant, name, held) do
+    Process.put({__MODULE__, tenant, name}, held)
+    :ok
+  end
+
+  defp updated(tenant, name, key, value, opts) do
+    unless opts[:dry_run?], do: store(tenant, name, Map.put(stored(tenant, name), key, value))
+    {:ok, value}
+  end
+
+  defp apply_mode({:replace, value}, _held), do: value
+  defp apply_mode({:increment, by}, held), do: (held || 0) + by
+  defp apply_mode({:merge, map}, held), do: Map.merge(held || %{}, map)
 
   defp value!(kind, name, scope, opts) do
     case tenant_var_value(kind, name, scope, opts) do

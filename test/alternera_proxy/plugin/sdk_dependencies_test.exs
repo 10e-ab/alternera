@@ -58,6 +58,7 @@ defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
           AlterneraProxy.Plugin.Provisional.Reads,
           AlterneraProxy.Plugin.Provisional.Reductions,
           AlterneraProxy.Plugin.Provisional.StepHeap,
+          AlterneraProxy.Plugin.Provisional.Store,
           AlterneraProxy.Plugin.StepOutputs,
           AlterneraProxy.Plugin.Targets,
           AlterneraProxy.Plugin.UnresolvedVariableError,
