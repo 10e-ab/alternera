@@ -140,9 +140,15 @@ claims the same way; its decisions are the rows themselves, guarded so
 that two nodes deciding one candidate settle it once. Phoenix PubSub,
 used for notifications and for test, scenario and pipeline events, is
 local until the nodes are clustered; with `DNS_CLUSTER_QUERY` set,
-`DNSCluster` joins them, which also needs distribution configured
-(`RELEASE_DISTRIBUTION=name` and a shared cookie), something the
-release's `rel/env.sh.eex` sets only under Fly. The license snapshot needs each node restarted.
+`DNSCluster` joins them, which also needs `RELEASE_DISTRIBUTION=name` and a
+shared cookie. `DNSCluster` connects to `<basename>@<ip>` for each address the
+query returns, so `rel/env.sh.eex` names a node by whichever of its own
+addresses is in that answer, which matters on a host with several networks. The
+lookup is IPv4 only. If none is in the answer, `start` and `daemon` refuse to
+boot rather than run unclustered unnoticed, while other release commands such as
+`eval` carry on, because a one-off container need not hold a cluster address.
+Under Fly the file sets all of this itself. `deploy/ha-example/` clusters this
+way, over a Docker network alias. The license snapshot needs each node restarted.
 
 === What is still per node
 
