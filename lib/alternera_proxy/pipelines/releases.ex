@@ -478,7 +478,7 @@ defmodule AlterneraProxy.Pipelines.Releases do
           {:ok, _status} ->
             Phoenix.PubSub.broadcast(
               AlterneraProxy.PubSub,
-              "pipelines:changes",
+              "pipelines:releases",
               {:pipelines_released, tenant_id, node()}
             )
 
@@ -762,7 +762,7 @@ defmodule AlterneraProxy.Pipelines.Releases do
         # and a request after the clear must find them.
         Phoenix.PubSub.broadcast(
           AlterneraProxy.PubSub,
-          "pipelines:changes",
+          "pipelines:releases",
           {:release_settings_changed, fresh.id, node()}
         )
 

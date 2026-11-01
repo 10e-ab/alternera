@@ -150,6 +150,21 @@ boot rather than run unclustered unnoticed, while other release commands such as
 Under Fly the file sets all of this itself. `deploy/ha-example/` clusters this
 way, over a Docker network alias. The license snapshot needs each node restarted.
 
+=== Rolling deploys
+
+During a rolling deploy nodes on old and new code share one PubSub, so a
+GenServer can receive a message its code has no clause for. A process with no
+catch-all `handle_info/2` crashes on it, and loses what the sender broadcast
+straight after, which reached a dead process.
+
+A new message between nodes therefore goes on a topic of its own, or ships one
+release after the handler that takes it. A catch-all on the receiver protects
+the deploy after the one that adds it, not that deploy: the old nodes do not
+have it yet. `Pipelines.Engine` does both. Release control's messages travel on
+`"pipelines:releases"`, which a node older than that topic is not subscribed
+to, and any message it does not know is logged and ignored. Such a node keeps
+what it had before: `SettingsCache`'s periodic reload.
+
 === What is still per node
 
 * Quotas: connection admission, the tenant connection quota, rate limits,
@@ -190,7 +205,7 @@ way, over a Docker network alias. The license snapshot needs each node restarted
   `"pipelines:changes"`, and every node's `Pipelines.Engine` drops the
   tenant's entries, so a rotated secret takes effect everywhere with the
   next read. A tenant's release settings are the other exception
-  (`{:release_settings_changed, tenant_id, node}` on the same topic):
+  (`{:release_settings_changed, tenant_id, node}` on `"pipelines:releases"`):
   release control and the preview token reach the other nodes at once.
 * Health notifications flip-flop. Several of the dependencies
   `Workers.HealthCheckWorker` checks are facts about one node — the listener
