@@ -3691,11 +3691,15 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # manipulate header case), and one a step added as the step wrote it.
   # `headers` may name a header in either case. `case_map` is the current
   # block's (`original_header_case_map/1`), when the caller has it.
+  #
+  # The early scrub ran before any step, so the depth header is dropped again
+  # here: every changed head passes through, and it never reaches an upstream.
   defp put_request_head(parsed, headers, case_map \\ nil) do
     case_map = case_map || original_header_case_map(parsed.headers_block)
 
     {lower, wire} =
       headers
+      |> drop_depth_header()
       |> Enum.map(fn {name, value} ->
         name = to_string(name)
         key = String.downcase(name, :ascii)
@@ -3704,6 +3708,23 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       |> Enum.unzip()
 
     %{parsed | headers: lower, headers_block: rebuild_headers_block(wire)}
+  end
+
+  defp drop_depth_header(headers) do
+    depth_header = ForwardCall.depth_header()
+
+    Enum.reject(headers, fn {name, _value} ->
+      dropped? = String.downcase(to_string(name), :ascii) == depth_header
+
+      if dropped? do
+        Logger.warning(
+          "[H1PoolForwarder] a step set #{depth_header}; ignored (the header is the " <>
+            "proxy's own and never reaches an upstream)"
+        )
+      end
+
+      dropped?
+    end)
   end
 
   # A request header's value by its lower-case name; `parsed.headers` names
