@@ -25,8 +25,16 @@ defmodule AlterneraProxy.Pipelines.Hooks do
   def load_variables_with_secrets(tenant_id, environment_id),
     do: impl().load_variables_with_secrets(tenant_id, environment_id)
 
+  @doc "`Testing.PipelineTests.freeze/2`: the tests a release keeps of its pipelines."
+  @callback freeze_pipeline_tests(pipeline_ids :: [String.t()], tenant_id :: String.t()) ::
+              {:ok, %{String.t() => [map()]}} | {:error, term()}
+
   @doc "See `c:invalidate_variable_cache/1`."
   def invalidate_variable_cache(tenant_id), do: impl().invalidate_variable_cache(tenant_id)
+
+  @doc "See `c:freeze_pipeline_tests/2`."
+  def freeze_pipeline_tests(pipeline_ids, tenant_id),
+    do: impl().freeze_pipeline_tests(pipeline_ids, tenant_id)
 
   defp impl, do: Application.fetch_env!(:alternera_proxy, :pipelines_hooks)
 end

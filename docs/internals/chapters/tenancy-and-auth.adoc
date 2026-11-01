@@ -1316,4 +1316,7 @@ is best-effort: a raise or an exit is logged under the step's label and the
 next step runs. The cache steps are `Accounts.Hooks.tenant_deleted_steps/2`,
 which `Application.AccountsHooks` implements, because they reach every layer
 above `Accounts`; `TenantDeletion.invalidate_caches/2` runs each under that
-same guard.
+same guard. They run on the node that deleted the tenant; the other nodes'
+caches converge through their TTLs and reloads, except the pipeline list a node
+keeps to fall back on, which only a newer list replaces, so
+`Engine.announce_tenant_deleted/1` tells them to drop it.

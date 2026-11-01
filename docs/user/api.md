@@ -212,6 +212,18 @@ plain JSON rather than a JSON:API document (`201` for a `POST`), and are
 open to every member of the tenant. A pipeline's `callers` field, the
 pipelines that call it, is sent only when asked for:
 `?fields[pipeline]=name,callers`.
+
+`/tenants/:tenant_id/pipeline-releases` is the
+[Releases tab](pipelines.md#releases) for a program, and answers as the
+MCP tools of the same purpose do, in the same plain JSON: `GET` the list,
+`POST` a ready release (`pipeline_ids`, `name`, `note`; every pipeline
+without `pipeline_ids`), `GET …/:id`, `POST …/:id/activate`,
+`GET …/:id/export` (the file as YAML, masked for the caller) and
+`DELETE …/:id` for a ready release. `POST …/preview-token` (`hours`, at most
+720) answers the token, once, and `DELETE …/preview-token` revokes it.
+Members read and tenant admins write. Activating and a new token answer an
+error while the tenant's release control is off.
+
 Index routes that paginate take `page[limit]` and `page[offset]` (default
 100, at most 1000 per page; the traffic resources — exchanges,
 connections, WebSocket messages, passthrough statistics, certificate

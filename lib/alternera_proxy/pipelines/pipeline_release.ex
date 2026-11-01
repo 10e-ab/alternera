@@ -10,6 +10,11 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
   each other and going back to a release is one more release with its
   `items` (`Changes.ApplyRelease`). `items` is nil on a ready release.
 
+  `pinned_tests` holds the tests of those pipelines as the release froze them
+  (`Testing.PipelineTests.freeze/2`), which its file carries. They hold
+  recorded values and are not public: they leave only through
+  `Exporter.export_release/2`, masked for its reader.
+
   The rows are the log; what the proxy reads is
   `pipelines.released_revision`, which the activation's transaction writes.
   See `Pipelines.Releases`.
@@ -18,7 +23,10 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
   use Ash.Resource,
     domain: AlterneraProxy.Pipelines,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshJsonApi.Resource]
+
+  alias AlterneraProxy.Pipelines.ReleaseApi
 
   postgres do
     table "pipeline_releases"
@@ -31,8 +39,83 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
     end
   end
 
+  # Every route is a generic action answering `ReleaseApi`'s map, as the
+  # MCP tools do; `pinned_tests` holds recorded values and stays off them.
+  json_api do
+    type "pipeline_release"
+
+    routes do
+      base "/tenants/:tenant_id/pipeline-releases"
+      route :get, "/", :api_list
+      route :post, "/", :api_create
+      route :post, "/preview-token", :api_new_preview_token
+      route :delete, "/preview-token", :api_revoke_preview_token
+      route :get, "/:id", :api_get
+      route :post, "/:id/activate", :api_activate
+      route :get, "/:id/export", :api_export
+      route :delete, "/:id", :api_discard
+    end
+  end
+
   actions do
     defaults [:read]
+
+    action :api_list, :map do
+      description "The tenant's releases, newest first: number, name, state, what each holds."
+      run fn input, context -> ReleaseApi.list(input.arguments, context) end
+    end
+
+    action :api_get, :map do
+      description "One release."
+      argument :id, :uuid, allow_nil?: false
+      run fn input, context -> ReleaseApi.get(input.arguments, context) end
+    end
+
+    action :api_create, :map do
+      description "A ready release of the chosen pipelines at their current revisions, " <>
+                    "with their tests frozen. Nothing live changes."
+
+      argument :pipeline_ids, {:array, :uuid},
+        description: "The pipelines it holds; every pipeline without it"
+
+      argument :name, :string, constraints: [max_length: 200]
+      argument :note, :string, constraints: [max_length: 5000]
+      run fn input, context -> ReleaseApi.create(input.arguments, context) end
+    end
+
+    action :api_activate, :map do
+      description "Make a ready release live, over what is live now. Needs release control."
+      argument :id, :uuid, allow_nil?: false
+      run fn input, context -> ReleaseApi.activate(input.arguments, context) end
+    end
+
+    action :api_discard, :map do
+      description "Delete a ready release; an activated one is the log and stays."
+      argument :id, :uuid, allow_nil?: false
+      run fn input, context -> ReleaseApi.discard(input.arguments, context) end
+    end
+
+    action :api_export, :map do
+      description "The release's file as YAML, masked for the caller."
+      argument :id, :uuid, allow_nil?: false
+      run fn input, context -> ReleaseApi.export(input.arguments, context) end
+    end
+
+    action :api_new_preview_token, :map do
+      description "A new preview token, replacing the one before; shown once. " <>
+                    "Needs release control."
+
+      argument :hours, :integer,
+        constraints: [min: 1, max: 720],
+        description: "Hours until it expires (default 720, 30 days)"
+
+      run fn input, context -> ReleaseApi.new_preview_token(input.arguments, context) end
+    end
+
+    action :api_revoke_preview_token, :map do
+      description "Revoke the preview token."
+      run fn input, context -> ReleaseApi.revoke_preview_token(input.arguments, context) end
+    end
 
     create :prepare do
       primary? true
@@ -80,6 +163,8 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
       validate attribute_equals(:activated_at, nil) do
         message "an activated release cannot be deleted"
       end
+
+      change AlterneraProxy.Pipelines.Changes.GuardDiscard
     end
   end
 
@@ -90,6 +175,23 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
 
     policy action_type(:read) do
       authorize_if expr(exists(tenant.memberships, user_id == ^actor(:id) and disabled == false))
+    end
+
+    # The API's reads: a member of the tenant. The export is masked for it.
+    policy action([:api_list, :api_get, :api_export]) do
+      authorize_if {AlterneraProxy.Checks.ActorTenantMembership,
+                    roles: [:tenant_admin, :test_admin, :log_viewer]}
+    end
+
+    policy action([
+             :api_create,
+             :api_activate,
+             :api_discard,
+             :api_new_preview_token,
+             :api_revoke_preview_token
+           ]) do
+      forbid_if {AlterneraProxy.Checks.ApiKeyInsufficientRole, roles: [:tenant_admin]}
+      authorize_if {AlterneraProxy.Checks.ActorTenantMembership, roles: [:tenant_admin]}
     end
 
     policy action_type([:create, :update, :destroy]) do
@@ -140,6 +242,10 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
     attribute :items, :map do
       public? true
       description "The whole set once activated: pipeline id => revision. Nil until then."
+    end
+
+    attribute :pinned_tests, :map do
+      description "The chosen pipelines' tests when it was made: pipeline id => their documents."
     end
 
     attribute :activated_at, :utc_datetime_usec do

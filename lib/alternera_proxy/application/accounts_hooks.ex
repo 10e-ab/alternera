@@ -34,6 +34,7 @@ defmodule AlterneraProxy.Application.AccountsHooks do
   alias AlterneraProxy.Accounts.TenantCache
   alias AlterneraProxy.Assistant.Access
   alias AlterneraProxy.Pipelines.Cache, as: PipelinesCache
+  alias AlterneraProxy.Pipelines.Engine
   alias AlterneraProxy.Pipelines.Evaluator
   alias AlterneraProxy.Pipelines.Runtime, as: PipelinesRuntime
   alias AlterneraProxy.Pipelines.Store
@@ -64,7 +65,8 @@ defmodule AlterneraProxy.Application.AccountsHooks do
          Evaluator.invalidate_host_pipelines_cache(tenant_id)
          Evaluator.invalidate_host_no_match_cache(tenant_id)
        end},
-      {"pipelines cache", fn -> PipelinesCache.clear(tenant_id) end},
+      {"pipelines cache", fn -> PipelinesCache.forget_tenant(tenant_id) end},
+      {"other nodes' pipelines", fn -> Engine.announce_tenant_deleted(tenant_id) end},
       {"pipeline store", fn -> Store.drop_tenant(tenant_id) end},
       {"rules runtime", fn -> PipelinesRuntime.unload_module(tenant_id) end},
       {"tests runtime", fn -> TestsRuntime.unload_module(tenant_id) end},

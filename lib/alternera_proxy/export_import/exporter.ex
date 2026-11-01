@@ -136,20 +136,25 @@ defmodule AlterneraProxy.ExportImport.Exporter do
     # of any other stays as it was.
     |> then(&if Map.get(rule, :private) == true, do: Map.put(&1, "private", true), else: &1)
     |> Map.merge(declarations(rule))
-    |> with_tests(rule, Keyword.get(opts, :scope, :unmasked))
+    |> with_tests(rule, Keyword.get(opts, :scope, :unmasked), Keyword.get(opts, :tests))
   end
 
   # The pipeline's tests (spec 067, format 7), only when it has any, so a
   # pipeline without tests exports as before. They hold recorded values, so
   # they are masked under `scope` as a mock's export is.
-  defp with_tests(exported, %{id: id, tenant_id: tenant_id}, scope) when not is_nil(id) do
+  defp with_tests(exported, _rule, _scope, []), do: exported
+
+  defp with_tests(exported, _rule, _scope, [_ | _] = frozen),
+    do: Map.put(exported, "tests", frozen)
+
+  defp with_tests(exported, %{id: id, tenant_id: tenant_id}, scope, nil) when not is_nil(id) do
     case PipelineTests.export_tests(id, tenant_id, scope) do
       [] -> exported
       tests -> Map.put(exported, "tests", tests)
     end
   end
 
-  defp with_tests(exported, _rule, _scope), do: exported
+  defp with_tests(exported, _rule, _scope, nil), do: exported
 
   # What the pipeline declares (spec 059): its parameters, call and
   # wrapper ones, and the context it owns (spec 063).
@@ -161,7 +166,8 @@ defmodule AlterneraProxy.ExportImport.Exporter do
 
   @doc """
   A release as one document: its name and note, and each pipeline at the
-  revision the release pinned, not as it is saved now. The importer lands it
+  revision the release pinned with the tests it froze, not as they are saved
+  now (a release made before it froze tests has the ones saved). The importer lands it
   as a ready release (`Pipelines.Releases`). `{:ok, map}`, or `{:error, reason}`
   (logged) when a pinned revision cannot be read: a file short of a pipeline
   would release something else than was tested.
@@ -180,10 +186,20 @@ defmodule AlterneraProxy.ExportImport.Exporter do
          "note" => release.note,
          "number" => release.number,
          "exported_at" => DateTime.to_iso8601(DateTime.utc_now()),
-         "pipelines" => Enum.map(pipelines, &export_pipeline(&1, names, users, scope: scope))
+         "pipelines" =>
+           Enum.map(pipelines, fn pipeline ->
+             tests = frozen_tests(release, pipeline, scope)
+             export_pipeline(pipeline, names, users, scope: scope, tests: tests)
+           end)
        }}
     end
   end
+
+  defp frozen_tests(%{pinned_tests: %{} = pinned, tenant_id: tenant_id}, pipeline, scope) do
+    pinned |> Map.get(to_string(pipeline.id), []) |> PipelineTests.shown_frozen(tenant_id, scope)
+  end
+
+  defp frozen_tests(_release, _pipeline, _scope), do: nil
 
   # A Call to a pipeline the file does not hold keeps its name, the only way
   # the target tenant can find the pipeline it means.

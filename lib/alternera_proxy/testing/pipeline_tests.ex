@@ -445,6 +445,65 @@ defmodule AlterneraProxy.Testing.PipelineTests do
   end
 
   @doc """
+  The tests of `pipeline_ids` as a release freezes them: `{:ok, %{pipeline id
+  => documents}}`, each document as an unmasked export holds it, or `{:error,
+  error}` (logged). What a pipeline test holds has no whole history
+  (`:changes_only` versions, stubs none), so the release keeps its own copy
+  and `shown_frozen/3` masks it when it leaves.
+  """
+  @spec freeze([String.t()], String.t()) :: {:ok, %{String.t() => [map()]}} | {:error, term()}
+  def freeze(pipeline_ids, tenant_id) do
+    PipelineTest
+    |> Ash.Query.filter(pipeline_id in ^pipeline_ids)
+    |> Ash.Query.sort(inserted_at: :asc, id: :asc)
+    |> Ash.Query.load(:stubs)
+    |> Ash.read(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, tests} ->
+        {:ok,
+         tests
+         |> Enum.group_by(&to_string(&1.pipeline_id))
+         |> Map.new(fn {id, own} ->
+           {id, Enum.map(own, &shown_test(&1, tenant_id, :unmasked))}
+         end)}
+
+      {:error, error} ->
+        Logger.error("Failed to freeze the tests of tenant #{tenant_id}: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  @doc """
+  Documents `freeze/2` kept, as an export under `scope` shows them: the same
+  values masked as `shown_test/3` masks a stored test's.
+  """
+  @spec shown_frozen([map()], String.t(), DataMasker.scope()) :: [map()]
+  def shown_frozen(tests, _tenant_id, :unmasked), do: tests
+
+  def shown_frozen(tests, tenant_id, scope) do
+    Enum.map(tests, fn test ->
+      Map.merge(test, %{
+        "input" => shown_input(test["input"], tenant_id, scope),
+        "expectations" => shown_expectations(test["expectations"], tenant_id, scope),
+        "store_seed" => Enum.map(test["store_seed"] || [], &shown_seed(&1, tenant_id, scope)),
+        "stubs" => Enum.map(test["stubs"] || [], &shown_frozen_stub(&1, tenant_id, scope)),
+        "masked" => true
+      })
+    end)
+  end
+
+  defp shown_frozen_stub(stub, tenant_id, scope) do
+    Map.merge(stub, %{
+      "url" => DataMasker.shown_url(stub["url"], tenant_id, scope),
+      "request_headers" => DataMasker.shown_headers(stub["request_headers"], tenant_id, scope),
+      "query_params" => DataMasker.shown_query_params(stub["query_params"], tenant_id, scope),
+      "request_text_body" => DataMasker.shown_body(stub["request_text_body"], tenant_id, scope),
+      "response_headers" => DataMasker.shown_headers(stub["response_headers"], tenant_id, scope),
+      "response_text_body" => DataMasker.shown_body(stub["response_text_body"], tenant_id, scope)
+    })
+  end
+
+  @doc """
   `test` (its stubs loaded) as an export or the API shows it: the input,
   the stubs, the values the expectations check and the seed redacted and
   masked under `scope` (`MaskingAccess.scope/2`); `"masked" => true` when

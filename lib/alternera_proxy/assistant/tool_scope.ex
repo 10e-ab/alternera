@@ -87,6 +87,10 @@ defmodule AlterneraProxy.Assistant.ToolScope do
   ]
 
   @never_for_assistant [
+    # Returns the preview token, a secret that opens unreleased pipelines.
+    :new_release_preview_token,
+    # The whole file of a release, recorded values with it.
+    :export_pipeline_release,
     :fetch_auth_profile_token,
     :export_all,
     :export_settings,
@@ -144,6 +148,11 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :get_pipeline,
     # Pipeline tests (spec 067) that answer no recorded value.
     :list_pipeline_tests,
+    :list_pipeline_releases,
+    :create_pipeline_release,
+    :activate_pipeline_release,
+    :discard_pipeline_release,
+    :revoke_release_preview_token,
     :delete_pipeline_test,
     :pipeline_test_history,
     :check_pipeline_test_staleness,
@@ -300,6 +309,10 @@ defmodule AlterneraProxy.Assistant.ToolScope do
   # not a name match: tool_scope_test.exs fails for a new delete-like or
   # settings tool that is not on it.
   @needs_card [
+    :create_pipeline_release,
+    :activate_pipeline_release,
+    :discard_pipeline_release,
+    :revoke_release_preview_token,
     # Deletes
     :delete_pipeline,
     :delete_test,

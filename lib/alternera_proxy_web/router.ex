@@ -293,6 +293,14 @@ defmodule AlterneraProxyWeb.Router do
         :match_test_pipelines,
         :describe_pipelines,
         :get_pipeline_guide,
+        # Pipeline releases tools
+        :list_pipeline_releases,
+        :create_pipeline_release,
+        :activate_pipeline_release,
+        :discard_pipeline_release,
+        :export_pipeline_release,
+        :new_release_preview_token,
+        :revoke_release_preview_token,
         # Pipeline tests tools
         :list_pipeline_tests,
         :get_pipeline_test,

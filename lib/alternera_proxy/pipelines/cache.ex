@@ -68,4 +68,15 @@ defmodule AlterneraProxy.Pipelines.Cache do
 
     :ok
   end
+
+  @doc """
+  Drops everything kept for a deleted tenant, the list the engine falls back
+  on included, which `clear/2` spares and nothing else would ever replace.
+  """
+  @spec forget_tenant(String.t()) :: :ok
+  def forget_tenant(tenant_id) when is_binary(tenant_id) do
+    clear(tenant_id, :tenant_deleted)
+    :ets.delete(@pipelines_cache_table, {tenant_id, :pipelines_served})
+    Engine.erase_pipelines(tenant_id)
+  end
 end

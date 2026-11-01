@@ -8,6 +8,7 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
 
   import AlterneraProxy.TestHelpers
 
+  alias AlterneraProxy.Accounts.TenantDeletion
   alias AlterneraProxy.DataRedactor
   alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.Engine
@@ -243,6 +244,21 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
       {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user)
       {:ok, _active} = Releases.activate(ctx.tenant, ready.id, ctx.user)
       assert {:error, _logged} = Releases.discard(ctx.tenant, ready.id, ctx.user)
+    end
+
+    test "a Delete that read it ready is refused once it is activated", ctx do
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user)
+      {:ok, active} = Releases.activate(ctx.tenant, ready.id, ctx.user)
+
+      # What a Delete in flight holds: the row as it was before the commit,
+      # which its validation passes.
+      assert {:error, _refused} =
+               ready
+               |> Ash.Changeset.for_destroy(:discard, %{}, actor: ctx.user, tenant: ctx.tenant.id)
+               |> Ash.destroy()
+
+      assert {:ok, %{id: id}} = Releases.get(ctx.tenant.id, active.id, ctx.user)
+      assert id == active.id
     end
 
     test "a preview aimed at it gets its revisions, not what was saved since", ctx do
@@ -490,6 +506,21 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
 
       assert targets[saved.id].revision == saved.revision
     end
+  end
+
+  describe "a deleted tenant" do
+    test "leaves no list behind", ctx do
+      turn_on!(ctx)
+      assert [_pipeline] = Engine.tenant_pipelines(ctx.tenant.id)
+      assert [{_key, list_key}] = :ets.lookup(:pipelines_cache, served_key(ctx))
+
+      TenantDeletion.invalidate_caches(ctx.tenant.id, [])
+
+      assert :ets.lookup(:pipelines_cache, served_key(ctx)) == []
+      assert :persistent_term.get(list_key, :gone) == :gone
+    end
+
+    defp served_key(ctx), do: {ctx.tenant.id, :pipelines_served}
   end
 
   describe "a pinned revision outlives the pipeline's next save" do

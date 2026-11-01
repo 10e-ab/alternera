@@ -279,6 +279,57 @@ defmodule AlterneraProxy.Mcp do
       """
     end
 
+    # Pipeline releases
+    tool :list_pipeline_releases, AlterneraProxy.Mcp.PipelinesTools, :list_pipeline_releases do
+      description """
+      The tenant's pipeline releases, newest first: number, name, state (ready, active or earlier) and the pipeline revisions each holds. The same as GET /tenants/:tenant_id/pipeline-releases.
+      """
+    end
+
+    tool :create_pipeline_release, AlterneraProxy.Mcp.PipelinesTools, :create_pipeline_release do
+      description """
+      A ready release: the chosen pipelines pinned at their current revisions, with their tests frozen. Nothing live changes until it is activated. The same as POST /tenants/:tenant_id/pipeline-releases.
+      """
+    end
+
+    tool :activate_pipeline_release,
+         AlterneraProxy.Mcp.PipelinesTools,
+         :activate_pipeline_release do
+      description """
+      Make a ready release live, over what is live now: traffic gets its revisions at once. Needs release control on the tenant. The same as POST /tenants/:tenant_id/pipeline-releases/:id/activate.
+      """
+    end
+
+    tool :discard_pipeline_release,
+         AlterneraProxy.Mcp.PipelinesTools,
+         :discard_pipeline_release do
+      description """
+      Delete a ready release. An activated release is the log and is refused. The same as DELETE /tenants/:tenant_id/pipeline-releases/:id.
+      """
+    end
+
+    tool :export_pipeline_release, AlterneraProxy.Mcp.PipelinesTools, :export_pipeline_release do
+      description """
+      A release's file as YAML: its pipelines at the pinned revisions and the tests it froze, recorded values masked for you. An import lands it as a ready release. The same as GET /tenants/:tenant_id/pipeline-releases/:id/export.
+      """
+    end
+
+    tool :new_release_preview_token,
+         AlterneraProxy.Mcp.PipelinesTools,
+         :new_release_preview_token do
+      description """
+      A new preview token, replacing the one before, with the header and query parameter that carry it. It is shown here and never again. Needs release control on the tenant. The same as POST /tenants/:tenant_id/pipeline-releases/preview-token.
+      """
+    end
+
+    tool :revoke_release_preview_token,
+         AlterneraProxy.Mcp.PipelinesTools,
+         :revoke_release_preview_token do
+      description """
+      Revoke the preview token. The same as DELETE /tenants/:tenant_id/pipeline-releases/preview-token.
+      """
+    end
+
     # Pipeline tests (spec 067 S11)
     tool :list_pipeline_tests, AlterneraProxy.Mcp.PipelinesTools, :list_pipeline_tests do
       description """
