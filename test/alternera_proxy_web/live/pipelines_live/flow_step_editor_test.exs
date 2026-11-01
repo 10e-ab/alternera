@@ -257,6 +257,77 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
     refute has_element?(view, "#{@editor} [id$='-type'][value='denied']")
   end
 
+  describe "a redraw while typing" do
+    # The flow's draw of the last change is held back, as it is for the
+    # moment after a change that the dry run's result can land in.
+    defp hold_follow do
+      wait = Application.get_env(:alternera_proxy, :flow_follow_draft_ms)
+      Application.put_env(:alternera_proxy, :flow_follow_draft_ms, 60_000)
+      on_exit(fn -> Application.put_env(:alternera_proxy, :flow_follow_draft_ms, wait) end)
+    end
+
+    test "the flow's older copy of the step does not undo what was typed since", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      view = conn |> open_deny(pipeline) |> edit_deny()
+      typed(view, "first")
+      settle(view.pid)
+
+      hold_follow()
+      typed(view, "second")
+
+      # Anything else on the flow changing draws the details again, the
+      # dry run's result for one.
+      render_hook(view, "toggle_result", %{})
+
+      assert has_element?(view, "#{@editor} [id$='-type'][value='second']")
+    end
+
+    test "the echo of an earlier change is not taken for someone else's", %{
+      conn: conn,
+      pipeline: pipeline,
+      key: key
+    } do
+      view = conn |> open_deny(pipeline) |> edit_deny()
+      hold_follow()
+      typed(view, "first")
+      typed(view, "second")
+
+      # The draft is drawn as it stood at the first change.
+      send(view.pid, {:flow_follow_draft, key})
+      _ = :sys.get_state(view.pid)
+
+      assert has_element?(view, "#{@editor} [id$='-type'][value='second']")
+    end
+
+    test "someone else's change to the step reaches the open editor", %{
+      conn: conn,
+      user: user,
+      pipeline: pipeline,
+      key: key
+    } do
+      view = conn |> open_deny(pipeline) |> edit_deny()
+      typed(view, "mine")
+      settle(view.pid)
+
+      session = Sessions.lookup(key)
+      holder = spawn_link(fn -> Process.sleep(:infinity) end)
+      {:ok, client_id, _snapshot} = Session.join(session, user, pid: holder)
+
+      {:ok, _rev} =
+        Session.apply(session, client_id, %{
+          "type" => "set_settings",
+          "id" => "deny",
+          "settings" => %{"type" => "theirs"}
+        })
+
+      settle(view.pid)
+
+      assert has_element?(view, "#{@editor} [id$='-type'][value='theirs']")
+    end
+  end
+
   test "a draft whose session is busy does not hold the flow up: the saved pipeline is drawn", %{
     conn: conn,
     user: user,

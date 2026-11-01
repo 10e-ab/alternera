@@ -686,7 +686,12 @@ A step's settings form (`FlowStepEditor`) is unlocked only in edit
 mode on a step of the flow's own pipeline, and sends every change the
 plugin's editor reports into the draft as `set_settings`; it sits in a
 form of its own, as the plugin editors' fields send their own
-`phx-change`, which LiveView sends only from inside a form. The match
+`phx-change`, which LiveView sends only from inside a form. The flow
+draws a change a moment after it, and draws its details in between for
+its own reasons (a dry run's result arriving), so while unlocked the
+plugin's editor gets the settings it last reported, not the flow's
+copy; a draft change that is none of those it reported is someone
+else's, and replaces them. The match
 (`FlowMatchPanel`, the canvas's Match box) edits the host with
 `set_meta`, in the editor's `HostPatternField` (`set_host_mode`: Any
 host stores `*` and keeps the typed host in `typed_host`, Specific hosts

@@ -13,6 +13,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
 
   While it is unlocked the step editor is not drawn again from the draft
   on its own changes, only when another step is picked or edit mode ends.
+  The flow draws a change a moment after it (`FlowState.schedule_follow/1`)
+  and draws its details in between for its own reasons (a dry run's result
+  arriving), so its copy of the step can be older than what the editor
+  holds: the step editor gets the settings it last reported (`latest`)
+  instead, and those it reported and the flow has not drawn yet (`unseen`)
+  tell its own change coming back from someone else's. Someone else's
+  change is drawn, over what is being typed.
 
   A For each's **Make it a pipeline** arrives here too
   (`make_loop_pipeline`, `FlowState.make_loop_pipeline/4`).
@@ -55,6 +62,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
        call_targets: nil,
        proxy_users: nil,
        latest: nil,
+       unseen: [],
        auto_generated: nil
      )}
   end
@@ -66,18 +74,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
 
     case FlowState.save_step(flow, node, settings, user) do
       {:ok, _how} ->
-        {:ok, assign(socket, message: nil, latest: settings)}
+        {:ok, socket |> assign(:message, nil) |> reported(settings)}
 
       {:error, :changed} ->
         {:ok,
-         assign(
-           socket,
+         socket
+         |> assign(:latest, settings)
+         |> assign(
            :message,
            {:warning, "The pipeline changed meanwhile: pick the step again."}
          )}
 
       {:error, message} ->
-        {:ok, assign(socket, :message, {:error, message})}
+        {:ok, socket |> assign(:latest, settings) |> assign(:message, {:error, message})}
     end
   end
 
@@ -164,6 +173,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
         not socket.assigns.editing? and socket.assigns.drawn != assigns.node.settings ->
           assign(socket, generation: socket.assigns.generation + 1)
 
+        socket.assigns.drawn != assigns.node.settings ->
+          draft_moved(socket, assigns.node)
+
         true ->
           socket
       end
@@ -186,7 +198,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
 
       case FlowState.save_step(flow, node, settings, user) do
         {:ok, _how} ->
-          {:ok, assign(socket, message: nil, latest: settings), settings}
+          {:ok, socket |> assign(:message, nil) |> reported(settings), settings}
 
         {:error, why} ->
           Logger.warning(
@@ -256,11 +268,34 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   defp current_settings(%{assigns: %{node: node}}),
     do: Draft.editor_settings(node.plugin, node.settings, node.side)
 
+  # Settings the step editor holds now, on their way into the draft.
+  defp reported(socket, settings) do
+    assign(socket,
+      latest: settings,
+      unseen: socket.assigns.unseen ++ [drawn_settings(settings, socket.assigns.node)]
+    )
+  end
+
+  # The flow draws the step differently, unlocked. What the editor reported
+  # is its own change coming back, with the ones before it (a draw shows
+  # the draft as it is, so it can skip some); the editor stays as it is.
+  # Anything else is someone else's, and the editor takes it.
+  defp draft_moved(socket, node) do
+    case Enum.split_while(socket.assigns.unseen, &(&1 != node.settings)) do
+      {_earlier, [_echo | later]} -> assign(socket, :unseen, later)
+      {_all, []} -> assign(socket, latest: nil, unseen: [])
+    end
+  end
+
+  # `settings` as the flow's node carries them.
+  defp drawn_settings(settings, node), do: Draft.strip_direction(node.plugin, settings)
+
   defp reset(socket, step, message) do
     assign(socket,
       step: step,
       message: message,
       latest: nil,
+      unseen: [],
       generation: socket.assigns.generation + 1
     )
   end
@@ -320,7 +355,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
                 node_key={@node.path}
                 plugin={@node.plugin}
                 section={@node.side}
-                settings={Draft.editor_settings(@node.plugin, @node.settings, @node.side)}
+                settings={@latest || Draft.editor_settings(@node.plugin, @node.settings, @node.side)}
                 errors={[]}
                 tenant_id={@flow.tenant_id}
                 read_only={not @editing?}
