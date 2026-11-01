@@ -1,8 +1,12 @@
 defmodule AlterneraProxy.Plugin.TestHostTest do
   use ExUnit.Case, async: true
 
+  alias AlterneraProxy.Pipelines.PluginHost
+  alias AlterneraProxy.Plugin
   alias AlterneraProxy.Plugin.Test.Host
   alias AlterneraProxy.Plugin.UnresolvedVariableError
+  alias AlterneraProxy.Plugin.Variables
+  alias AlterneraProxy.Settings.Defaults
 
   test "the SDK defaults to the stand-in, and the proxy names its own host" do
     app = Path.join(:code.lib_dir(:alternera_plugin_sdk), "ebin/alternera_plugin_sdk.app")
@@ -11,7 +15,7 @@ defmodule AlterneraProxy.Plugin.TestHostTest do
     assert spec[:env] == [host: Host]
 
     assert Application.fetch_env!(:alternera_plugin_sdk, :host) ==
-             AlterneraProxy.Pipelines.PluginHost
+             PluginHost
   end
 
   test "a reference is {{NAME}} or {{secret.NAME}}" do
@@ -48,20 +52,20 @@ defmodule AlterneraProxy.Plugin.TestHostTest do
 
   test "the in-memory limit is the proxy's default" do
     assert Host.in_memory_hold_max_bytes() ==
-             AlterneraProxy.Settings.Defaults.in_memory_hold_max_bytes()
+             Defaults.in_memory_hold_max_bytes()
   end
 
   test "an unresolved reference is the step's failure under Plugin.Test.run" do
     defmodule Resolves do
       def request(_message, _opts, context) do
-        AlterneraProxy.Plugin.Variables.resolve("{{NOPE}}", %{tenant_vars: context.vars})
+        Variables.resolve("{{NOPE}}", %{tenant_vars: context.vars})
         {:cont, %{}}
       end
     end
 
-    context = AlterneraProxy.Plugin.Test.context(%{vars: nil})
+    context = Plugin.Test.context(%{vars: nil})
 
     assert {:error, "unresolved_variable", _message} =
-             AlterneraProxy.Plugin.Test.run(Resolves, :request, %{}, [], context)
+             Plugin.Test.run(Resolves, :request, %{}, [], context)
   end
 end
