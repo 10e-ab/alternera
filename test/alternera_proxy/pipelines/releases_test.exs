@@ -406,6 +406,13 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
       assert request.url == "http://#{@host}/?a=1&b=2"
     end
 
+    test "every casing of the header comes off", ctx do
+      headers = %{"Alternera-Release-Preview" => "one", Releases.header() => "two"}
+
+      assert {:live, request} = Releases.preview(request(headers), ctx.tenant.id)
+      assert request.headers == %{}
+    end
+
     test "a query value that is no token comes off the URL too", ctx do
       for pair <- ["#{Releases.query_param()}=%zz", Releases.query_param()] do
         query = "a=1&#{pair}"

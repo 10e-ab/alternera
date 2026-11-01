@@ -179,9 +179,10 @@ defmodule AlterneraProxy.Pipelines.Releases do
   end
 
   defp take_header(headers) when is_map(headers) do
-    case Enum.find(Map.keys(headers), &(String.downcase(to_string(&1)) == @header)) do
-      nil -> {nil, headers}
-      key -> {to_string(Map.get(headers, key)), Map.delete(headers, key)}
+    # Names keep the client's case, so one request can hold several of these.
+    case Enum.filter(Map.keys(headers), &(String.downcase(to_string(&1)) == @header)) do
+      [] -> {nil, headers}
+      [key | _more] = keys -> {to_string(Map.get(headers, key)), Map.drop(headers, keys)}
     end
   end
 
