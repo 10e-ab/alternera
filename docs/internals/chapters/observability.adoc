@@ -709,8 +709,8 @@ filtering per subscriber is unnecessary and tenant data never crosses a
 buffer boundary. Subscribers declare their active tab, and a paused or
 hidden view stops receiving batches rather than accumulating them; the
 `VisibilityHook` maps a hidden browser tab to a pause. Dropping is by
-design here, and it happens in five places, all of them protecting a
-screen rather than storage. A stream turned off in configuration, either
+design here, and within a node it happens in five places, all of them
+protecting a screen rather than storage. A stream turned off in configuration, either
 the global `stream_buffer` flag or that stream's own `enabled` key, drops
 at the door with a telemetry event and no counter, since there is no batch
 for a count to arrive on. A message for a stream nobody is watching never
@@ -756,6 +756,43 @@ broadcasts, which is the safe default.
 Buffers are created per tenant and per stream type on demand, so an idle one
 is a leak waiting to happen: a cleanup pass runs every minute and reaps any
 buffer untouched for five.
+
+Across nodes the buffer is carried by `StreamBuffer.ClusterRelay`, one per
+node, started right after it. A relay joins a `:pg` group in the
+`:alternera_stream_buffer_relay` scope, one group per stream type, for each
+relayable stream its own node has an active, unpaused subscriber on, and
+monitors the scope to learn what other nodes joined. It then subscribes to
+exactly the streams watched elsewhere, as an ordinary `StreamBuffer`
+subscriber, which is what opens `:stream_buffer_watched_streams` for them on
+a node with no browser of its own; with no watcher in the cluster the
+subscription is empty and nothing crosses the network. Its batches go out
+with `Phoenix.PubSub.direct_broadcast/4` to the watching nodes alone, on the
+`stream_buffer:remote_batches` topic, which each node's singleton subscribes
+to. The receiver hands a `{:remote_batch, stream_type, batch}` to its active,
+unpaused subscribers as a normal `{:stream_batch, stream_type, batch}` and
+never to its relay, so a batch makes one hop and a LiveView cannot tell it
+from a local one. The relay's own subscription does not count as a local
+watcher, or two nodes would keep each other subscribed after the last browser
+left.
+
+Only `http_exchanges`, `websocket_sessions`, `websocket_messages`,
+`certificate_errors`, `pipeline_executions`, `test_executions`,
+`inbound_connections` and `outbound_connections` are relayed. They are events
+about one row. `metrics_snapshots`, `pool_stats`, `passthrough_stats` and
+`rate_limit_stats` are a node's own aggregates, which a receiver would replace
+its figures with, so those stay per node.
+
+The send sits in the relay because `direct_broadcast/4` is a plain `send/2`,
+which suspends its caller while the distribution buffer to that node is over
+`+zdbbl`, and a suspended `StreamBuffer` would stall every live view on the
+node. The buffer gives the relay no batch while the relay's queue holds two
+hundred messages or more, counting a `message_dropped` with reason
+`:relay_busy`, and that is what bounds the queue during a suspension. A
+receiving singleton past two thousand queued messages drops the batch with
+reason `:mailbox_full`. These are two more drops of the live tail alone;
+recording does not pass through any of it. One relay serves every peer, so a
+congested link to one node delays the batches for the others, and each link
+is the same distribution channel the rest of the cluster's PubSub traffic uses.
 
 One consumer holds its own queue in front of the stream. The monitor's HTTP
 tab hears about an exchange twice, once when the request arrives and once

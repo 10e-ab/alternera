@@ -279,6 +279,7 @@ end
 - Tab-aware: Use `update_active_streams/2` when switching tabs
 - Pause-aware: Use `update_pause_state/3` for pause/resume
 - Graceful degradation: Messages dropped when buffer full (better than crash)
+- Across nodes: `StreamBuffer.ClusterRelay` forwards a stream to clustered nodes with a watcher, with no change to producers or consumers. A new stream of per-row events goes in its `@relayed_base_streams`; a node's own aggregates stay out, or a view flips between nodes
 - See the "Live views and the stream buffer" section of
   `docs/internals/chapters/observability.adoc` for the architecture
 

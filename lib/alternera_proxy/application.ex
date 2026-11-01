@@ -51,6 +51,7 @@ defmodule AlterneraProxy.Application do
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.SSL.CertificateManager
   alias AlterneraProxy.SSL.EndpointCertificateProvisioner
+  alias AlterneraProxy.StreamBuffer.ClusterRelay
   alias AlterneraProxy.Telemetry.MetricsAccumulator
   alias AlterneraProxy.Telemetry.PassthroughMetrics
   alias AlterneraProxy.Telemetry.PipelinesHandler
@@ -195,6 +196,8 @@ defmodule AlterneraProxy.Application do
       # Vault, alongside the other small infrastructure singletons, well
       # ahead of anything that could plausibly send mail during boot.
       AlterneraProxy.Email.OAuthToken,
+      # Which node watches which live stream; ClusterRelay joins it.
+      ClusterRelay.pg_child_spec(),
       {Phoenix.PubSub, name: AlterneraProxy.PubSub},
       # Mints the leaf for every intercepted CONNECT, for every tenant. Its
       # cache table is created above by `CertificateManager.init/0` and owned

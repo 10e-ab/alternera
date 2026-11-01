@@ -58,7 +58,10 @@ defmodule AlterneraProxy.Proxy.RecordingAndCleanupSupervisor do
         # LiveView live-tail batching. UI-only and drop-tolerant by design
         # (producers whereis-guard their casts; subscribers lose their
         # subscription on ANY restart of this process, island or not).
-        AlterneraProxy.StreamBuffer
+        AlterneraProxy.StreamBuffer,
+        # Carries those batches to nodes with a watcher. After the buffer, which
+        # it subscribes to from init and stops with.
+        AlterneraProxy.StreamBuffer.ClusterRelay
       ] ++
         PipelineHook.recording_children() ++
         exchange_buffer_child() ++
