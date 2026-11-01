@@ -339,11 +339,29 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
       %{tenant: tenant, token: token, candidate: candidate}
     end
 
+    test "a replay's pass works once, with no token, and goes no further", ctx do
+      {:ok, tenant} = Releases.revoke_preview_token(ctx.tenant, ctx.user)
+      headers = %{Releases.header() => Releases.replay_pass(tenant.id)}
+
+      assert {:candidate, seen} = Releases.preview(request(headers), tenant.id)
+      assert seen.headers == %{}
+
+      assert {:live, _request} = Releases.preview(request(headers), tenant.id)
+    end
+
+    test "a replay's pass is for its own tenant", ctx do
+      other = create_tenant()
+      headers = %{Releases.header() => Releases.replay_pass(other.id)}
+
+      assert {:live, seen} = Releases.preview(request(headers), ctx.tenant.id)
+      assert seen.headers == %{}
+    end
+
     test "with the token a request runs the candidate, without it the release", ctx do
       assert {:ok, _request, live} = Engine.apply_pipelines(request(), ctx.tenant.id)
       assert applied_revisions(live) == %{ctx.pipeline.id => 1}
 
-      headers = %{"Alternera-Proxy-Release-Token" => ctx.token}
+      headers = %{"Alternera-Release-Preview" => ctx.token}
       assert {:ok, seen, candidate} = Engine.apply_pipelines(request(headers), ctx.tenant.id)
       assert applied_revisions(candidate) == %{ctx.pipeline.id => ctx.candidate.revision}
       assert seen.headers == %{}

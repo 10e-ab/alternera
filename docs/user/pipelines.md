@@ -5484,8 +5484,8 @@ all read the same state: tests and the preview run what is saved, and a
 
 To try changes on real traffic, press **New token** under **Preview**
 and copy the token, which is shown once and lasts 24 hours. Send it as
-the `ALTERNERA-PROXY-RELEASE-TOKEN` header, or as the
-`alternera_release_token` query parameter where a browser cannot set a
+the `ALTERNERA-RELEASE-PREVIEW` header, or as the
+`alternera_release_preview` query parameter where a browser cannot set a
 header. That request runs the saved pipelines, or, once you press
 **Preview** on a ready release, what is live with that release's pipelines
 over it, which is what activating it would serve. Its Call steps call the
@@ -5493,7 +5493,9 @@ same set, and any other request runs what is live. Activating or deleting
 the release sets the preview back to what is saved. The token is removed
 before the request goes on, right or wrong, and is redacted in the
 recording whatever the tenant's redaction settings say. Only the request
-carrying it is previewed, so a page's images and scripts are not. A new
+carrying it is previewed, so a page's images and scripts are not.
+[Replay](replay.md#replaying-from-a-pipeline) needs no token: its **Send as
+release preview** box does the same for the one request it sends. A new
 token replaces the old one and **Revoke** ends it. Where the
 `compiled_proxy_users` licensing feature is on, you can also tick proxy
 users who always get the preview.

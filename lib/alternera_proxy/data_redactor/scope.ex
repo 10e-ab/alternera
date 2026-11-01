@@ -22,8 +22,8 @@ defmodule AlterneraProxy.DataRedactor.Scope do
   alias AlterneraProxy.DataRedactor
   alias AlterneraProxy.SettingsCache
 
-  @release_token_header "alternera-proxy-release-token"
-  @release_token_query_param "alternera_release_token"
+  @release_token_header "alternera-release-preview"
+  @release_token_query_param "alternera_release_preview"
 
   @enforce_keys [:tenant_id]
   defstruct tenant_id: nil, headers: [], query_params: [], request_body: [], response_body: []

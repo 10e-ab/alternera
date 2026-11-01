@@ -13,10 +13,10 @@ defmodule AlterneraProxy.Pipelines.Releases do
   compile are built from.
 
   Preview traffic gets the candidate: a request with the tenant's preview
-  token (`ALTERNERA-PROXY-RELEASE-TOKEN`, or the query parameter
-  `alternera_release_token` where a browser cannot set a header), or from a
-  proxy user in `release_preview_proxy_user_ids`. `preview/2` answers per
-  request. A preview can be aimed at a ready release instead, so what is
+  token (`ALTERNERA-RELEASE-PREVIEW`, or the query parameter
+  `alternera_release_preview` where a browser cannot set a header), or from a
+  proxy user in `release_preview_proxy_user_ids`, or a replay with a
+  single-use pass (`replay_pass/1`). `preview/2` answers per request. A preview can be aimed at a ready release instead, so what is
   tested is what its activation serves (`preview_pipelines/1`). The token
   never goes upstream, valid or not, and `DataRedactor.Scope` redacts it
   from what is recorded.
@@ -41,10 +41,12 @@ defmodule AlterneraProxy.Pipelines.Releases do
   alias AlterneraProxy.Pipelines.PipelineRelease
   alias AlterneraProxy.Pipelines.Revisions
   alias AlterneraProxy.Pipelines.Storage
+  alias AlterneraProxy.Proxy.InternalAuth
   alias AlterneraProxy.SettingsCache
   alias AlterneraProxy.SystemActor
 
   @header Scope.release_token_header()
+  @replay_pass_prefix "replay."
   @query_param Scope.release_token_query_param()
   @token_bytes 32
   @default_token_hours 24
@@ -71,7 +73,7 @@ defmodule AlterneraProxy.Pipelines.Releases do
     if Map.get(settings, :release_control) == true do
       {token, stripped} = take_token(request)
 
-      if candidate?(settings, token, request),
+      if candidate?(settings, token, request, tenant_id),
         do: {:candidate, Map.put(stripped, :release_candidate, true)},
         else: {:live, stripped}
     else
@@ -81,8 +83,26 @@ defmodule AlterneraProxy.Pipelines.Releases do
 
   def preview(request, _tenant_id), do: {:live, request}
 
-  defp candidate?(settings, token, request) do
-    token_valid?(settings, token) or
+  @doc """
+  A value for the token header that lets one replay of `tenant_id` through,
+  whether or not the tenant has a token. The token is stored only as a hash,
+  so Replay cannot send it; this is spent by the request it was made for and
+  dies in `InternalAuth`'s TTL otherwise.
+  """
+  @spec replay_pass(String.t()) :: String.t()
+  def replay_pass(tenant_id) when is_binary(tenant_id) do
+    @replay_pass_prefix <> InternalAuth.issue(tenant_id, release_preview: true)
+  end
+
+  @doc "Whether saves in `tenant_id` wait for a release."
+  @spec control?(String.t() | nil) :: boolean()
+  def control?(tenant_id) do
+    is_binary(tenant_id) and
+      SettingsCache.get_setting(tenant_id, :release_control, false) == true
+  end
+
+  defp candidate?(settings, token, request, tenant_id) do
+    replay_pass_valid?(token, tenant_id) or token_valid?(settings, token) or
       request_proxy_user(request) in (Map.get(settings, :release_preview_proxy_user_ids) || [])
   end
 
@@ -92,6 +112,14 @@ defmodule AlterneraProxy.Pipelines.Releases do
       _none -> :no_proxy_user
     end
   end
+
+  # Only what carries the prefix reaches `InternalAuth`, whose refusals are
+  # logged as attacks: a wrong token here is an ordinary typing mistake.
+  defp replay_pass_valid?(@replay_pass_prefix <> pass, tenant_id) do
+    match?({:ok, %{tenant_id: ^tenant_id, release_preview: true}}, InternalAuth.consume(pass))
+  end
+
+  defp replay_pass_valid?(_token, _tenant_id), do: false
 
   defp token_valid?(_settings, nil), do: false
 
@@ -195,7 +223,7 @@ defmodule AlterneraProxy.Pipelines.Releases do
   @doc "What a save adds to its message: that it is not live yet, or nothing."
   @spec save_note(String.t() | nil) :: String.t()
   def save_note(tenant_id) do
-    if SettingsCache.get_setting(tenant_id, :release_control, false) == true,
+    if control?(tenant_id),
       do: " It is not live until it is released.",
       else: ""
   end

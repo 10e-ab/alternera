@@ -43,6 +43,7 @@ defmodule AlterneraProxy.Proxy.InternalAuth do
           required(:record_exchange) => boolean(),
           required(:redact_credentials) => boolean(),
           optional(:trace_id) => String.t(),
+          optional(:release_preview) => true,
           optional(:token_fetch) => %{profile_id: String.t(), environment_id: String.t() | nil}
         }
 
@@ -68,6 +69,8 @@ defmodule AlterneraProxy.Proxy.InternalAuth do
       the token it fetches. A pipeline call on that exchange that needs the
       same token fails instead of waiting for it (`Plugins.Request`). Left
       out when nil.
+    * `:release_preview` — the token is a replay's pass into the release
+      preview (`Pipelines.Releases.replay_pass/1`), not a proxy credential.
     * `:ttl_ms` — token lifetime (default #{@default_ttl_ms}ms).
 
   Returns the opaque token string to place after `Internal ` in the
@@ -120,6 +123,7 @@ defmodule AlterneraProxy.Proxy.InternalAuth do
       }
       |> put_trace(Keyword.get(opts, :trace_id))
       |> put_token_fetch(Keyword.get(opts, :token_fetch))
+      |> put_release_preview(Keyword.get(opts, :release_preview))
 
     :ets.insert(@table, {token, payload, expires_at})
     {:reply, token, state}
@@ -176,6 +180,9 @@ defmodule AlterneraProxy.Proxy.InternalAuth do
     do: Map.put(payload, :token_fetch, Map.take(fetch, [:profile_id, :environment_id]))
 
   defp put_token_fetch(payload, _token_fetch), do: payload
+
+  defp put_release_preview(payload, true), do: Map.put(payload, :release_preview, true)
+  defp put_release_preview(payload, _release_preview), do: payload
 
   defp schedule_sweep do
     Process.send_after(self(), :sweep, @sweep_interval_ms)

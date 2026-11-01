@@ -4459,11 +4459,15 @@ tenant serves, and leaves that version active.
 
 `Engine.apply_pipelines/3` asks `Releases.preview/2` first. Only with
 release control on does it read anything of the request: it takes
-`alternera-proxy-release-token` out of the headers and
-`alternera_release_token` out of the query, valid or not, and compares the
+`alternera-release-preview` out of the headers and
+`alternera_release_preview` out of the query, valid or not, and compares the
 SHA-256 of the value with `release_preview_token_hash` and its expiry, both
 from `SettingsCache`. A proxy user in `release_preview_proxy_user_ids`
-qualifies without a token. A request that lost a token carries
+qualifies without a token, and so does a value from
+`Releases.replay_pass/1`: `replay.` and a single-use `InternalAuth` token
+marked `:release_preview`, which `ReplayModal` makes and `ReplayExecutor` puts
+in the header through either door, leaving it off a direct send. Replay needs it because only the
+hash of the tenant's token is stored. A request that lost a token carries
 `:release_token_stripped`, and `apply_with_decision/3` answers
 `:transformed` for it even with no pipeline applied, because the
 byte-preserving path would otherwise send the token upstream. It also keeps

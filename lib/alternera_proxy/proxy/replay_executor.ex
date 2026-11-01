@@ -48,6 +48,7 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
 
   require Logger
 
+  alias AlterneraProxy.DataRedactor.Scope
   alias AlterneraProxy.Proxy.HttpProxyServer
   alias AlterneraProxy.Proxy.InternalAuth
   alias AlterneraProxy.Proxy.ResponseBodyLimit
@@ -89,6 +90,8 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
     attributed to (and whose rules/mocks apply)
   - `:trace_id` - `:proxy` mode only; the trace the replay is recorded in
     (`Proxy.TraceContext`), shared with a token fetch it needed.
+  - `:release_pass` - `Pipelines.Releases.replay_pass/1`'s value, which sends
+    it as release preview traffic; ignored in `:direct` mode
   - `:record_exchange` - `:proxy` mode only; persist the replay as a new
     exchange (default `true`)
 
@@ -110,6 +113,7 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
       protocols = protocols_for(Map.get(attrs, :client_protocol), scheme)
       headers = attrs.headers |> List.wrap() |> sanitize_headers(:http2 in protocols)
       headers = trace_headers(mode, headers, Map.get(attrs, :trace_id))
+      headers = release_preview_headers(mode, headers, attrs)
       body = normalize_body(attrs.body)
 
       start_time = System.monotonic_time(:microsecond)
@@ -179,6 +183,17 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
   end
 
   defp trace_headers(_mode, headers, _trace_id), do: headers
+
+  # Through either door a replay can ask for the release preview. A direct
+  # send has no proxy to take the pass off it, so it would reach the upstream.
+  defp release_preview_headers(mode, headers, %{release_pass: pass})
+       when mode in [:proxy, :reverse] and is_binary(pass) do
+    name = Scope.release_token_header()
+    kept = Enum.reject(headers, fn {key, _value} -> String.downcase(key) == name end)
+    [{name, pass} | kept]
+  end
+
+  defp release_preview_headers(_mode, headers, _attrs), do: headers
 
   # `:proxy` mode mints a single-use token bound to the tenant + record
   # preference, sent to the proxy via Mint's `:proxy_headers`. `:direct` mode

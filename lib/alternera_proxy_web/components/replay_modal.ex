@@ -142,6 +142,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.ExchangeSnapshot
+  alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.ReplayRun
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Proxy.ReplayExecutor
@@ -391,6 +392,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
     |> assign_new(:reauthorize_touched, fn -> false end)
     |> assign_new(:pipeline, fn -> nil end)
     |> assign_new(:draft?, fn -> false end)
+    |> assign_new(:release_preview_choice, fn -> nil end)
     |> assign_new(:trace_id, fn -> nil end)
     |> assign_new(:run, fn -> nil end)
   end
@@ -540,6 +542,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
       active_tab: if(problem, do: "body", else: "params"),
       mode: "proxy",
       record_exchange: true,
+      release_preview_choice: nil,
       replay_summary: nil,
       sending: false,
       response: nil,
@@ -902,6 +905,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
         record_exchange: reverse?(socket.assigns) or form_params["record_exchange"] == "true"
       )
       |> assign(reauthorize: form_params["reauthorize"] == "true")
+      |> assign_release_preview(target, form_params)
 
     # An explicit flip of the re-authorize toggle is remembered for the rest
     # of this modal session so compute_auth_match never overrides it.
@@ -1353,6 +1357,36 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   defp replay_refusal_message(:unknown),
     do: TestWriteAccess.refusal_message(:unknown, "replay a request")
 
+  # Only a flip of the box itself counts: a disabled box posts nothing.
+  defp assign_release_preview(socket, ["release_preview"], form_params) do
+    assign(socket, release_preview_choice: form_params["release_preview"] == "true")
+  end
+
+  defp assign_release_preview(socket, _target, _form_params), do: socket
+
+  # Sent from a pipeline, a replay is there to try what was saved, so it
+  # starts as a preview; from the monitor it starts as what traffic gets.
+  defp release_preview?(assigns) do
+    Releases.control?(assigns[:tenant_id]) and assigns.mode == "proxy" and
+      case assigns.release_preview_choice do
+        nil -> assigns.pipeline != nil
+        choice -> choice
+      end
+  end
+
+  defp runs_what(assigns) do
+    cond do
+      not Releases.control?(assigns[:tenant_id]) ->
+        "Runs saved revision #{assigns.pipeline.revision}."
+
+      release_preview?(assigns) ->
+        "Runs the release preview."
+
+      true ->
+        "Runs what is live, which may not be saved revision #{assigns.pipeline.revision}."
+    end
+  end
+
   defp send_replay(socket) do
     case unsendable(socket.assigns) do
       nil -> send_to_permitted(socket)
@@ -1466,6 +1500,8 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
       record_exchange: socket.assigns.record_exchange
     }
 
+    release_preview? = release_preview?(socket.assigns)
+
     socket =
       socket
       |> drop_run()
@@ -1501,6 +1537,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
             |> Map.put(:headers, headers)
             |> Map.put(:body, body)
             |> Map.put(:trace_id, trace_id)
+            |> Map.put(:release_pass, if(release_preview?, do: Releases.replay_pass(tenant_id)))
           )
         end
       end)
@@ -2432,6 +2469,25 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
               <span class="text-gray-600 dark:text-gray-300">Record this replay</span>
             </label>
 
+            <label
+              :if={Releases.control?(@tenant_id)}
+              class={[
+                "flex items-center gap-2",
+                @mode == "direct" && "opacity-50 cursor-not-allowed"
+              ]}
+            >
+              <input
+                id={@dom_prefix <> "replay-release-preview"}
+                type="checkbox"
+                name="release_preview"
+                value="true"
+                checked={release_preview?(assigns)}
+                disabled={@mode == "direct"}
+                class="alternera-check"
+              />
+              <span class="text-gray-600 dark:text-gray-300">Send as release preview</span>
+            </label>
+
             <span :if={@mode == "direct"} class="text-xs text-gray-600 dark:text-gray-300">
               Bypasses the proxy — no pipelines, mocks, or recording.
             </span>
@@ -2449,7 +2505,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
             <%= if @mode == "direct" do %>
               Sent direct: no pipeline runs on it.
             <% else %>
-              Runs saved revision {@pipeline.revision}.
+              {runs_what(assigns)}
               <span :if={@draft?}>
                 Your draft is not live: Save it first, or use Preview.
               </span>
