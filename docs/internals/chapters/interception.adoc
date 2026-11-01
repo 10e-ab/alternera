@@ -5572,7 +5572,10 @@ steps read when nothing is declared, started from the `inputs` of the
 last Call step entry naming the pipeline, at any depth of the summaries
 (a Call outcome records the inputs after binding, `with_calls/2`, cut and
 redacted as variables by `StepOutcomes.summary/1` and
-`StepVars.redact_summary/3`), else the default. `Preview.run/3` takes them
+`StepVars.redact_summary/3`; a For each outcome records the inputs its
+iterations share the same way, and is passed over here, its summary
+counting `items`, for its iterations' entries, which hold the element
+too), else the default. `Preview.run/3` takes them
 as `:inputs`' `call` and then runs the pipeline as a call runs it
 (`as_call/3`): a caller of one Call step whose prepared options carry the
 editor's prepared pipeline (`:callee`, which `Runner`'s `callee/3` takes

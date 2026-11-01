@@ -543,43 +543,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
   describe "a Call step's inputs on the canvas" do
     alias AlterneraProxyWeb.PipelinesLive.FlowStepChanges
 
-    test "compact/1 lists them first, sorted, as text" do
-      assert [
-               %{label: "Inputs", lines: lines, more: 0},
-               %{label: "Failed"}
-             ] =
+    test "compact/1 leaves them to the box (`FlowCallInputs`)" do
+      assert [%{label: "Failed"}] =
                FlowStepChanges.compact([
-                 %{
-                   inputs: %{"b" => "two", "a" => 1, "c" => %{"k" => "v"}},
-                   outcome: :failed,
-                   error: "no"
-                 }
+                 %{inputs: %{"a" => 1}, outcome: :failed, error: "no"}
                ])
 
-      assert lines == [{:note, "a = 1"}, {:note, "b = two"}, {:note, ~s(c = {"k":"v"})}]
+      assert FlowStepChanges.compact([%{inputs: %{"a" => 1}}, %{outcome: :applied}]) == []
     end
 
-    test "compact/1 gives them once for a step with an outcome per phase" do
-      step = %{inputs: %{"a" => "1"}}
-
-      assert [%{label: "Inputs", lines: [{:note, "a = 1"}]}] =
-               FlowStepChanges.compact([step, step])
-    end
-
-    test "compact/1 keeps to the box's limits" do
-      inputs = Map.new(1..45, &{"n#{&1}", String.duplicate("x", 200)})
-
-      assert [%{lines: lines, more: 5}] = FlowStepChanges.compact([%{inputs: inputs}])
-      assert length(lines) == 40
-      assert {:note, text} = hd(lines)
-      assert String.ends_with?(text, "…")
-    end
-
-    test "compact/1 has no row for a step without inputs" do
-      assert FlowStepChanges.compact([%{inputs: %{}}, %{outcome: :applied}]) == []
-    end
-
-    test "the selected Call step's box shows them, masked for a viewer",
+    test "the selected Call step's card does not draw them again",
          %{conn: conn} do
       tenant = create_tenant(%{mask_headers: ["item_number"]})
       SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
@@ -641,9 +614,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
 
       render_hook(view, "select_node", %{"path" => "implementation/0"})
 
-      result = "[id='pipeline-flow-result-implementation/0']"
-      assert has_element?(view, result, "Inputs")
-      assert has_element?(view, result, "plain = shown")
+      refute has_element?(view, "[data-flow-result]", "plain")
       refute has_element?(view, "[data-flow-result]", @secret)
     end
   end

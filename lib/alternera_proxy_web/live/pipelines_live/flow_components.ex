@@ -205,6 +205,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           called: assigns.state.called,
           outcomes: FlowState.outcomes(assigns.state),
           context_values: FlowState.context_values(assigns.state),
+          call_inputs: FlowState.call_inputs(assigns.state),
           timings: FlowTimings.build(assigns.state),
           current_user: assigns.current_user,
           diff: history_diff(assigns.state),
@@ -1740,6 +1741,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           <span class="alternera-flow-node-id">{@node.id}</span>
           <.outcome_pill outcome={outcome(@node, @ctx)} />
           <.context_chips node={@node} ctx={@ctx} />
+          <.node_inputs node={@node} ctx={@ctx} />
         </button>
       </div>
       <%!-- Fades in when the callee is opened (`@call_open`). --%>
@@ -1808,6 +1810,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       </span>
       <span :if={@node.note} class="alternera-pill alternera-pill-gray mt-1 self-start">{@node.note}</span>
       <.context_chips node={@node} ctx={@ctx} />
+      <.node_inputs node={@node} ctx={@ctx} />
     </div>
     """
   end
@@ -1843,6 +1846,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <span :if={@node.summary} class="alternera-flow-node-summary">{summary(@node, @ctx.called)}</span>
       <span :if={@node.note} class="alternera-pill alternera-pill-gray mt-1 self-start">{@node.note}</span>
       <.context_chips node={@node} ctx={@ctx} />
+      <.node_inputs node={@node} ctx={@ctx} />
       <.test_facts path={@node.path} ctx={@ctx} />
     </button>
     <%= if @node.continue? and @inner != [] do %>
@@ -1888,6 +1892,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <.outcome_pill outcome={outcome(@node, @ctx)} />
         <span :if={@node.note} class="alternera-pill alternera-pill-gray">{@node.note}</span>
         <.context_chips node={@node} ctx={@ctx} />
+        <.node_inputs node={@node} ctx={@ctx} />
         <.test_facts path={@node.path} ctx={@ctx} />
       </button>
       <div class="alternera-flow-lanes">
@@ -2005,6 +2010,50 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     </span>
     """
   end
+
+  attr :node, :map, required: true
+  attr :ctx, :map, required: true
+
+  # What a Call or For each step passed in the dry run (`FlowCallInputs`,
+  # masked for the viewer), drawn as the context chips are: spans, so a
+  # click falls through to the node, each value whole in its title. There
+  # whether the step is selected or not, and whatever Inline diff says.
+  defp node_inputs(assigns) do
+    assigns =
+      assign(assigns,
+        box: "#{assigns.ctx.id}-node-#{assigns.node.path}-inputs",
+        entry: Map.get(assigns.ctx.call_inputs, assigns.node.path)
+      )
+
+    ~H"""
+    <span :if={@entry} id={@box} class="alternera-flow-context">
+      <span :if={@entry.inputs != []} class="alternera-flow-node-id">Inputs</span>
+      <span :if={@entry.items} id={"#{@box}-items"} class="alternera-flow-node-id">
+        {items_text(@entry.items)}
+      </span>
+      <span
+        :for={input <- @entry.inputs}
+        id={"#{@box}-#{input.name}"}
+        class="alternera-pill alternera-flow-name-pill alternera-flow-name-pill-valued alternera-pill-gray font-mono"
+        title={input.title}
+      >
+        {input.name}
+        <span class="alternera-flow-chip-value">= {input.text}</span>
+      </span>
+      <span
+        :if={@entry.more > 0}
+        id={"#{@box}-more"}
+        class="alternera-flow-node-id"
+        title={@entry.more_title}
+      >
+        +{@entry.more} more
+      </span>
+    </span>
+    """
+  end
+
+  defp items_text(1), do: "1 item"
+  defp items_text(items), do: "#{items} items"
 
   defp context_uses(%{reads: reads, writes: writes, whole?: whole?}, entry) do
     written =

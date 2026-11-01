@@ -7274,7 +7274,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       frame,
       Enum.reverse(acc.results),
       for_each_summary(run, length(errors)),
-      {Enum.reverse(acc.outs), %{}},
+      {Enum.reverse(acc.outs), run.inputs},
       %{"errors" => errors}
     )
   end
@@ -7307,7 +7307,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # and the inputs it gave it after binding (`inputs`, none when it gave
   # none): the preview of the called pipeline starts its fields from them
   # (`PreviewInputs.parameters/2`); the record cuts and redacts them as a
-  # step's variables (`StepOutcomes`, `StepVars`).
+  # step's variables (`StepOutcomes`, `StepVars`). A For each's `inputs` are
+  # the ones its iterations share, without the element, which that preview
+  # leaves out (`PreviewInputs`): an iteration's own outcome has them all.
   defp with_calls(outcome, {calls, inputs}) do
     outcome = Map.put(outcome, :calls, calls)
     if inputs == %{}, do: outcome, else: Map.put(outcome, :inputs, inputs)

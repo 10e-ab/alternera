@@ -83,6 +83,39 @@ defmodule AlterneraProxy.Pipelines.PreviewParametersTest do
       assert [%{required?: true, type: "text", description: "who"} | _] = fields
     end
 
+    test "a For each's shared inputs are not a call's" do
+      loop = %{
+        "path" => "before/1",
+        "plugin" => "for_each",
+        "outcome" => "called",
+        "summary" => %{"pipeline_id" => "greeting", "items" => 0},
+        "inputs" => %{"lang" => "shared"}
+      }
+
+      called = execution("greeting", %{"name" => "ada", "lang" => "sv"})
+      both = update_in(called, [:summary, "steps"], &(&1 ++ [loop]))
+
+      assert [{"name", "ada", :recorded}, {"lang", "sv", :recorded} | _] =
+               fields(PreviewInputs.parameters(greeting(), [both]))
+
+      alone = put_in(called, [:summary, "steps"], [loop])
+
+      assert [{"name", nil, :none}, {"lang", "en", :default} | _] =
+               fields(PreviewInputs.parameters(greeting(), [alone]))
+
+      iteration = %{
+        "plugin" => "for_each",
+        "summary" => %{"pipeline_id" => "greeting", "item" => 0},
+        "inputs" => %{"name" => "element"}
+      }
+
+      with_iteration =
+        put_in(called, [:summary, "steps"], [Map.put(loop, "calls", [iteration])])
+
+      assert [{"name", "element", :recorded} | _] =
+               fields(PreviewInputs.parameters(greeting(), [with_iteration]))
+    end
+
     test "without a recorded call, the defaults" do
       assert fields(PreviewInputs.parameters(greeting(), [])) == [
                {"name", nil, :none},

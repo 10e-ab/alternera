@@ -11,7 +11,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChanges do
 
   use Phoenix.Component
 
-  alias AlterneraProxy.Pipelines.PreviewInputs
   alias AlterneraProxy.Testing.ResponseDiffer
   alias AlterneraProxyWeb.Components.BeforeAfterComponents
 
@@ -256,42 +255,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChanges do
   defp header(_headers, _name), do: nil
 
   @doc """
-  What the canvas draws inside a step's box (`FlowComponents`): the inputs
-  a Call step passed, its error and its `changes`, from the dry run's
-  outcomes of that step, as rows `%{label, lines, more}` (`lines`
-  `{:del | :add | :note, text}`, at most `#{@canvas_lines}`, `more` the
-  lines left out). Worked out once per dry run (`FlowState`), not on every
-  render. Empty when the step passed nothing and changed nothing.
-
-  The inputs are the outcome's own `inputs`, which `Preview.mask/3` masked
-  for the viewer before they get here.
+  What the canvas draws inside a step's box (`FlowComponents`): its error
+  and its `changes`, from the dry run's outcomes of that step, as rows
+  `%{label, lines, more}` (`lines` `{:del | :add | :note, text}`, at most
+  `#{@canvas_lines}`, `more` the lines left out). Worked out once per dry
+  run (`FlowState`), not on every render. Empty when the step changed
+  nothing. The inputs a step passed are on its box (`FlowCallInputs`).
   """
   @spec compact([map()]) :: [map()]
-  def compact(steps) do
-    input_rows(steps) ++ Enum.flat_map(steps, &outcome_rows/1)
-  end
-
-  # One step can have an outcome per phase, each with the same inputs.
-  defp input_rows(steps) do
-    inputs =
-      steps
-      |> Enum.map(&Map.get(&1, :inputs))
-      |> Enum.filter(&is_map/1)
-      |> Enum.reduce(%{}, &Map.merge(&2, &1))
-
-    if inputs == %{} do
-      []
-    else
-      {lines, more} =
-        inputs
-        |> Enum.map(fn {name, value} -> "#{name} = #{PreviewInputs.text(value)}" end)
-        |> Enum.sort()
-        |> Enum.map(&{:note, cut(&1)})
-        |> take_lines()
-
-      [%{label: "Inputs", lines: lines, more: more}]
-    end
-  end
+  def compact(steps), do: Enum.flat_map(steps, &outcome_rows/1)
 
   defp outcome_rows(step) do
     error =
@@ -409,7 +381,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChanges do
     {Enum.take(lines, @canvas_lines), max(length(lines) - @canvas_lines, 0)}
   end
 
-  defp cut(text) do
+  @doc "`text` cut to what a box shows of a line."
+  @spec cut(term()) :: String.t()
+  def cut(text) do
     text = to_string(text)
 
     if String.length(text) > @canvas_line_chars,

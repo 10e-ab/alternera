@@ -4510,9 +4510,18 @@ one. While anything differs from the recording, **Inputs** and the
 **Request** end say *edited*, the **Request** end shows the method you
 chose, and **Back to recorded** takes every change back.
 
-With **Inline diff** on, a selected Call step's card on the diagram
-lists the **Inputs** it gave the pipeline it called, as `name = value`,
-masked as they are in the step's details.
+A Call step that passed inputs lists them on its box on the diagram,
+selected or not and whatever **Inline diff** says: **Inputs**, then
+each `name = value`, masked as they are in the step's details. A For
+each step lists the inputs its iterations share and how many items it
+ran over, as in `12 items`; the element each iteration gets is in the
+step's details. A box shows six inputs and counts the rest, hover the
+count to read them. A long value is cut; hover it for all of it. A
+Call that passed nothing shows nothing extra, and a For each that
+shares nothing shows only its count. The steps of
+a called pipeline drawn in the flow show theirs too; a Call step run by
+a For each shows what the last recorded iteration passed. Tests and
+History draw none of this.
 
 **Response** first lists what the dry run wrote **out of the
 pipeline**: the variables it set. Its **What the pipeline changed**
@@ -4822,7 +4831,8 @@ them.
 On the Preview, a Call step's details list the **Inputs** it gave the
 called pipeline, each as `input.<name>` with the value it resolved to on
 the exchange, masked as a variable of that name is. The pipeline
-executions show them on the Call step the same way.
+executions show them on the Call step the same way, and on a For each
+step the inputs its iterations share.
 
 ### Moving around the flow
 
