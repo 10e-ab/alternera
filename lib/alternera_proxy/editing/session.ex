@@ -98,7 +98,11 @@ defmodule AlterneraProxy.Editing.Session do
 
   The session stops `idle_ms` (default ten minutes, `:editing_idle_ms` in
   the application environment) after its last client left. The draft row
-  stays.
+  stays, except a new document's, which nobody could find again.
+
+  A new pipeline's draft created or discarded ends for good: how goes in
+  `Editing.EndedDrafts` before anyone hears of it, so its key can never be
+  opened again as a blank draft (`Editing.Sessions.open/2`).
   """
 
   use GenServer, restart: :transient
@@ -110,6 +114,7 @@ defmodule AlterneraProxy.Editing.Session do
   alias AlterneraProxy.Editing.Access, as: EditingAccess
   alias AlterneraProxy.Editing.Client, as: ClientRow
   alias AlterneraProxy.Editing.Draft
+  alias AlterneraProxy.Editing.EndedDrafts
   alias AlterneraProxy.Editing.Fields
   alias AlterneraProxy.Editing.Kind
   alias AlterneraProxy.InstanceIdentity
@@ -328,7 +333,9 @@ defmodule AlterneraProxy.Editing.Session do
   (`PipelinesLive.FlowState`) observes the draft it draws. The message
   carries nothing of the draft: the observer reads the snapshot itself.
   It is also told `{:editing_observed_presence, key}` when who is where or
-  what the draft changes moves, which draws no draft again.
+  what the draft changes moves, which draws no draft again, and
+  `{:editing_observed_ended, key, info}` when a new pipeline's draft is
+  created or discarded and the session stops (`info`, `Editing.EndedDrafts`).
   A cast, so it returns at once even while the session is busy.
   """
   @spec observe(pid(), pid()) :: :ok
@@ -726,7 +733,7 @@ defmodule AlterneraProxy.Editing.Session do
   defp discard_draft(state, client) do
     if new_document?(state) do
       destroy_draft(state)
-      broadcast(state, :discarded)
+      end_new_draft(state, :discarded, client, :discarded)
       clear_loop_orphans(state)
       {:stop, :normal, :ok, state}
     else
@@ -1094,7 +1101,7 @@ defmodule AlterneraProxy.Editing.Session do
 
         info = saved_info(state, created, nil, true, client)
 
-        broadcast(state, {:committed, info})
+        end_new_draft(state, {:created, to_string(created.id)}, client, {:committed, info})
         {:ok, info, state}
 
       {:error, error} ->
@@ -1441,6 +1448,21 @@ defmodule AlterneraProxy.Editing.Session do
     if observed?(message), do: notify_observers(state)
     if around_draft?(message), do: notify_observers(state, :editing_observed_presence)
   end
+
+  # The draft of a new document is over: on record first, so that whoever
+  # hears of it finds the key closed. Tests keep their own way of ending.
+  defp end_new_draft(%{kind: kind} = state, outcome, client, message)
+       when kind in [:pipeline, "pipeline"] do
+    info = %{outcome: outcome, by: client.name, client_id: client.id}
+    EndedDrafts.put(state.key, info)
+    broadcast(state, message)
+
+    Enum.each(state.observers, fn {_ref, pid} ->
+      send(pid, {:editing_observed_ended, state.key, info})
+    end)
+  end
+
+  defp end_new_draft(state, _outcome, _client, message), do: broadcast(state, message)
 
   defp notify_observers(state, tag \\ :editing_observed),
     do: Enum.each(state.observers, fn {_ref, pid} -> send(pid, {tag, state.key}) end)

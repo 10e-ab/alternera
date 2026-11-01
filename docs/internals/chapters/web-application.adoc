@@ -219,10 +219,12 @@ saved yet. What follows describes pipelines; tests differ only where
 finds the session in `Editing.SessionRegistry` or starts it under
 `Editing.SessionSupervisor` (at most 200 children per instance); both are
 children of the application supervisor next to `LiveViewRegistry`, outside
-the proxy and recording supervisors. A session is `:transient` and stops
+the proxy and recording supervisors, and so is `Editing.EndedDrafts`, which
+keeps how a new pipeline's draft ended. A session is `:transient` and stops
 `:editing_idle_ms` after its last client left (ten minutes; 100 ms in the
 test environment, where every editor test starts one). A stopped session
-loses nothing: the working copy is in its draft row.
+loses nothing: the working copy is in its draft row, except on a `new:` key,
+whose row goes with it.
 
 The working copy is an `Editing.Document`: the pipeline in its stored
 shape, string keys, the fields the `:update` action accepts. Steps and
@@ -625,6 +627,30 @@ and shows what the session holds. The editor's own Create answers
 `created` and a `:created` action; a discarded draft leaves nothing to
 draw, `{:gone, level, text}`, and the page goes to the list and the tab
 closes.
+Another client can end the draft (Parallel on the same `new:<uuid>`, the
+assistant through its `document_id`). The session records how in
+`Editing.EndedDrafts` and then tells its observers
+`{:editing_observed_ended, key, info}`, `info` being `%{outcome:
+{:created, id} | :discarded, by: name, client_id: id}`; only a `:pipeline`
+draft does, and a saved pipeline's save or discard does not. Both flow hosts
+send themselves `{:flow_draft_ended, key, info}` first, so that it runs
+behind anything their own Create or Discard already queued: a host whose
+`created` is set by then, or whose tab was re-keyed or closed, drops it.
+Otherwise `FlowParallel.ended/2` answers `:created` or `{:gone, :info, text}`,
+the same actions as the editor's own, naming `by` unless the client was the
+flow's. A Workbench tab observes only while drawn, so `update/2` asks
+`FlowState.ended_draft/1` when it is shown again. `Sessions.open/2` refuses
+an ended key with `{:error, {:draft_ended, info}}`, which is what keeps it
+from starting a blank draft under the same id, whose Create would make a
+second pipeline: `FlowEditing.ensure_client/2` then sends itself the
+observers' message, the editor (`SessionBridge`) goes the way its host would
+on `{:pipeline_saved, {:created_open, _}, _}` or
+`{:pipeline_draft_discarded, _}`, and `new_pipeline/3` answers the error the
+hosts show. A session that idled out records nothing: its row is gone too,
+but the key opens again, the canvas with `FlowState.draft_seed/1`, a new
+pipeline's defaults. `Editing.EndedDrafts` is an ETS table in this instance's
+memory, kept at least 24 hours (swept hourly), so a key opened after a restart
+or on another instance is not refused.
 A choice's branches move with `move_branch` (`Editing.Document`: the
 choice's id, the branch's `_eid`, its place once moved), which the flow
 added to the session's vocabulary: by the arrows on a branch's lane

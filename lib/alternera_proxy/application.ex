@@ -227,6 +227,7 @@ defmodule AlterneraProxy.Application do
       # and stale tests, started under the editing sessions' supervisor.
       {Registry, keys: :unique, name: AlterneraProxy.Review.SessionRegistry},
       AlterneraProxy.Editing.SessionSupervisor,
+      AlterneraProxy.Editing.EndedDrafts,
       # Assistant conversations (spec 057): one process per active
       # conversation, owning its coding agent's turn.
       {Registry, keys: :unique, name: AlterneraProxy.Assistant.ConversationRegistry},

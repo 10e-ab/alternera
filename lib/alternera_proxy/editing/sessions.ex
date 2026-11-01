@@ -11,6 +11,7 @@ defmodule AlterneraProxy.Editing.Sessions do
   require Ash.Query
   require Logger
 
+  alias AlterneraProxy.Editing.EndedDrafts
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.SessionSupervisor
   alias AlterneraProxy.Pipelines.LoopOrphans
@@ -278,6 +279,10 @@ defmodule AlterneraProxy.Editing.Sessions do
     end
   end
 
+  @doc "How the draft of `key` ended (`Editing.EndedDrafts`), or `:error` while it has not."
+  @spec ended(key()) :: {:ok, map()} | :error
+  def ended(key), do: EndedDrafts.fetch(key)
+
   @doc "The running session of `key`, or nil."
   @spec lookup(key()) :: pid() | nil
   def lookup(key) do
@@ -290,7 +295,9 @@ defmodule AlterneraProxy.Editing.Sessions do
   @doc """
   The session of `key`, started when none runs. Options go to
   `Editing.Session.start_link/1`: `seed` (the fields a document not saved
-  yet starts with), `idle_ms`.
+  yet starts with), `idle_ms`. A new pipeline's draft that was created or
+  discarded stays closed: `{:error, {:draft_ended, info}}`
+  (`Editing.EndedDrafts`). One that merely idled out starts again.
   """
   @spec open(key(), keyword()) :: {:ok, pid()} | {:error, term()}
   def open(key, opts \\ []), do: open(key, opts, 5)
@@ -300,9 +307,10 @@ defmodule AlterneraProxy.Editing.Sessions do
   # that is gone. Tried again a few times, 10 ms apart.
   defp open(key, opts, attempts) do
     result =
-      case lookup(key) do
-        nil -> start(key, opts)
-        pid -> {:ok, pid}
+      case {EndedDrafts.fetch(key), lookup(key)} do
+        {{:ok, info}, _session} -> {:error, {:draft_ended, info}}
+        {:error, nil} -> start(key, opts)
+        {:error, pid} -> {:ok, pid}
       end
 
     case result do

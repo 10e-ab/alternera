@@ -4227,7 +4227,9 @@ draft, so you can switch at any time and keep what you typed. Give it
 a name and a host and add its steps; on the canvas those are the
 Pipeline card's settings and **Match**, and a row under the toolbar names
 what is missing. **Create** saves it, in any layout, and the flow is
-then the new pipeline's, in the same layout. A new
+then the new pipeline's, in the same layout. When someone else in the
+draft creates it, your flow moves to the pipeline too and says who did;
+when they discard it, the flow says so and closes. A new
 pipeline has no **Tests**, **Executions**, **History**, wrappers or last
 match until it is created.
 

@@ -177,19 +177,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     document_id = document_id || elem(Sessions.new_key(tenant_id, :pipeline), 2)
     blank = PipelineEditorHost.blank_pipeline(tenant_id)
 
-    seed =
-      blank
-      |> Map.take([
-        :priority,
-        :enabled,
-        :conditions,
-        :deadline_ms,
-        :over_limit,
-        :failure_log_level | Flow.keys()
-      ])
-      |> Map.reject(fn {_field, value} -> is_nil(value) end)
-
-    case Sessions.open(Sessions.key(tenant_id, :pipeline, document_id), seed: seed) do
+    case Sessions.open(Sessions.key(tenant_id, :pipeline, document_id), seed: blank_seed(blank)) do
       {:ok, _pid} ->
         pipeline =
           blank
@@ -202,6 +190,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
          |> build(user, new: true)
          |> FlowEditing.start(user)}
 
+      {:error, {:draft_ended, info}} ->
+        Logger.warning("Pipeline flow: the draft #{document_id} ended: #{inspect(info)}")
+        {:error, FlowParallel.ended_message(info.by, info.outcome)}
+
       {:error, reason} ->
         Logger.error(
           "Pipeline flow: no draft for a new pipeline in #{tenant_id}: #{inspect(reason)}"
@@ -209,6 +201,38 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
         {:error, "Could not start a new pipeline."}
     end
+  end
+
+  defp blank_seed(blank) do
+    blank
+    |> Map.take([
+      :priority,
+      :enabled,
+      :conditions,
+      :deadline_ms,
+      :over_limit,
+      :failure_log_level | Flow.keys()
+    ])
+    |> Map.reject(fn {_field, value} -> is_nil(value) end)
+  end
+
+  @doc """
+  What the flow's draft starts with if it has to start again: a new
+  pipeline's defaults after its session idled out, nothing for a saved one.
+  """
+  @spec draft_seed(t()) :: map()
+  def draft_seed(%{pipeline: %{id: "new:" <> _uuid}, tenant_id: tenant_id}),
+    do: tenant_id |> PipelineEditorHost.blank_pipeline() |> blank_seed()
+
+  def draft_seed(_state), do: %{}
+
+  @doc """
+  How a new pipeline's draft ended (`Editing.EndedDrafts`): `{:ok, info}`,
+  or `:error` for a saved pipeline and a draft still open.
+  """
+  @spec ended_draft(t()) :: {:ok, map()} | :error
+  def ended_draft(state) do
+    if new?(state), do: Sessions.ended(draft_key(state)), else: :error
   end
 
   @doc "Whether the flow is of a pipeline not saved yet (`new_pipeline/3`)."
@@ -456,7 +480,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       edit_gen: 0,
       save_tried?: false,
       typed_host: nil,
-      created: nil
+      created: nil,
+      created_by: nil
     }
 
     state

@@ -37,7 +37,9 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   it is the tab already open. Create saves it and the tab becomes the created
   pipeline's, in the same layout: the canvas's through `{:flow_created,
   state}`, the editor's in Parallel and Text through `FlowParallel.message/3`
-  (`:created`), a `:rekey` either way.
+  (`:created`), a `:rekey` either way. So does someone else's Create, and
+  their Discard closes the tab, when told (`{:editing_observed_ended, _, _}`)
+  or, for a tab that was not drawn, when it is shown again.
 
   `pipeline_tab=executions` beside an exchange, a link from that exchange,
   opens on Executions with its execution picked; a tab already open goes
@@ -311,6 +313,33 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     end
   end
 
+  # A new pipeline's draft ended, by someone else or by this tab: looked at
+  # again once what is already in the mailbox has run, by when this tab's
+  # own Create has re-keyed it (`{:flow_created, state}`) or its Discard
+  # closed it, and the message finds no tab. A tab not drawn takes it too.
+  def handle_info({:editing_observed_ended, key, info}, %{state: state}, _ctx) do
+    if key == FlowState.draft_key(state) do
+      send(self(), {:flow_draft_ended, key, info})
+      {:ok, state, []}
+    else
+      :unhandled
+    end
+  end
+
+  def handle_info({:flow_draft_ended, key, info}, %{state: state}, ctx) do
+    cond do
+      key != FlowState.draft_key(state) ->
+        :unhandled
+
+      is_binary(state.created) ->
+        {:ok, state, []}
+
+      true ->
+        {state, actions} = FlowParallel.ended(state, info)
+        parallel_actions(state, actions, ctx.current_user)
+    end
+  end
+
   # Who is in the draft, or what it changed: the canvas's chips and marks.
   def handle_info({:editing_observed_presence, key}, %{state: state}, ctx) do
     cond do
@@ -503,12 +532,20 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
         # observed before it is read again.
         FlowState.observe_draft(fresh)
 
-        if Map.get(fresh, :fresh?),
-          do: Map.delete(fresh, :fresh?),
-          else:
+        case {Map.get(fresh, :fresh?), FlowState.ended_draft(fresh)} do
+          {true, _ended} ->
+            Map.delete(fresh, :fresh?)
+
+          # Its draft ended while it was not drawn: nothing to join or read.
+          {_shown_again, {:ok, info}} ->
+            send(self(), {:flow_draft_ended, FlowState.draft_key(fresh), info})
+            fresh
+
+          _shown_again ->
             fresh
             |> FlowEditing.rejoin(assigns.current_user)
             |> FlowState.refresh(assigns.current_user)
+        end
       else
         fresh
       end

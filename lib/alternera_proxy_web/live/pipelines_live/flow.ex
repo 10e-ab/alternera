@@ -569,6 +569,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
     end
   end
 
+  # A new pipeline's draft ended. Looked at again once what is already in
+  # the mailbox has run: this page's own Create or Discard arrives after the
+  # session's word on it.
+  def handle_info({:editing_observed_ended, key, info}, socket) do
+    if key == FlowState.draft_key(socket.assigns.flow),
+      do: send(self(), {:flow_draft_ended, key, info})
+
+    {:noreply, socket}
+  end
+
+  def handle_info({:flow_draft_ended, key, info}, socket) do
+    flow = socket.assigns.flow
+
+    if key != FlowState.draft_key(flow) or is_binary(flow.created) or socket.assigns[:flow_gone?] do
+      {:noreply, socket}
+    else
+      {flow, actions} = FlowParallel.ended(flow, info)
+      {:noreply, socket |> assign(:flow, flow) |> parallel_actions(actions)}
+    end
+  end
+
   def handle_info({:pipelines_deleted, _tenant_id, ids, _meta}, socket) do
     ids = Enum.map(ids, &to_string/1)
 
@@ -652,7 +673,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
         follow_created(socket)
 
       {:gone, level, message}, socket ->
-        socket |> put_flash(level, message) |> push_navigate(to: ~p"/pipelines")
+        socket
+        |> assign(:flow_gone?, true)
+        |> put_flash(level, message)
+        |> push_navigate(to: ~p"/pipelines")
 
       {:preview, choice}, socket ->
         update(socket, :flow, &FlowState.set_preview_source(&1, choice, user))

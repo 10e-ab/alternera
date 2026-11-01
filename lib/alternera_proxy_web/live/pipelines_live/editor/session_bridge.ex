@@ -147,6 +147,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
       |> tell_new_draft(key)
       |> tell_session()
     else
+      {:error, {:draft_ended, info}} ->
+        draft_ended(socket, key, info)
+
       error ->
         Editor.log(
           :error,
@@ -164,6 +167,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge do
       )
 
       assign(socket, :editing, nil)
+  end
+
+  # A new pipeline's draft that ended while this editor was not drawn (a
+  # Workbench tab shown again): the host goes where it would have gone had
+  # the editor been there, and nothing is opened under that key.
+  defp draft_ended(socket, key, %{outcome: outcome}) do
+    Editor.log(:warning, "PipelinesLive.Editor: draft #{inspect(key)} ended: #{inspect(outcome)}")
+
+    case outcome do
+      {:created, id} ->
+        Save.created(socket, id, false, [])
+
+      :discarded ->
+        Editor.notify_host(socket, {:pipeline_draft_discarded, "This draft was discarded."})
+    end
+
+    assign(socket, :editing, nil)
   end
 
   # Joins in `mode`. Without the `:collaborative_editing` gate a session

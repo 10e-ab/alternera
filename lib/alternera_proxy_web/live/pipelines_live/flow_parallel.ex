@@ -28,7 +28,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   takes what it holds; its Create ends in `{:created_open, pipeline}`, which
   sets `created` and asks the host for `:created`: the host moves to the
   created pipeline's flow in the same layout (`carry_over/3`). The draft
-  discarded leaves the host nothing to show: `{:gone, level, text}`.
+  discarded leaves the host nothing to show: `{:gone, level, text}`. Someone
+  else's Create or Discard, on any layout, ends the same way (`ended/2`).
 
   The Text layout (`layout: :text`) is the same editor in its text mode
   (`Editor.TextMode`): the pipeline as YAML in place of the cards, the
@@ -199,15 +200,53 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
   def carry_over(created, _canvas, _user), do: created
 
   @doc """
-  What the host says once the pipeline is created, the save's warnings with
-  it.
+  What the host says once the pipeline is created: whether it is live yet, and
+  the save's warnings with it.
   """
   @spec created_message(map()) :: String.t()
-  def created_message(%{parallel: %{host: %{save_warnings: %{warnings: warnings}}}}) do
-    @created_message <> " " <> PipelineEditorHost.save_warnings_notice(warnings)
+  def created_message(%{parallel: %{host: %{save_warnings: %{warnings: warnings}}}} = state) do
+    created_note(state) <> " " <> PipelineEditorHost.save_warnings_notice(warnings)
   end
 
-  def created_message(_state), do: @created_message
+  def created_message(state), do: created_note(state)
+
+  defp created_note(%{created_by: by}) when is_binary(by),
+    do: "Pipeline created by #{by}."
+
+  defp created_note(_state), do: @created_message
+
+  @doc """
+  A new pipeline's draft ended (`Editing.EndedDrafts`), as `message/3`
+  answers: `:created` with `created` set, or `{:gone, level, text}`. The host
+  calls it once the mailbox has caught up, when its own Create or Discard
+  has had its say, and ignores it if `created` is set by then.
+  """
+  @spec ended(map(), map()) :: {map(), [term()]}
+  def ended(state, %{outcome: {:created, id}} = info),
+    do: {%{state | created: id, created_by: who(state, info)}, [:created]}
+
+  def ended(state, %{outcome: :discarded} = info),
+    do: {state, [{:gone, :info, ended_message(state, info)}]}
+
+  @doc "What a client on an ended draft is told: `state` and `info`, or who and the outcome."
+  @spec ended_message(map() | String.t() | nil, map() | term()) :: String.t()
+  def ended_message(%{} = state, %{outcome: outcome} = info),
+    do: ended_message(who(state, info), outcome)
+
+  def ended_message(nil, {:created, _id}), do: "This pipeline was created."
+  def ended_message(by, {:created, _id}), do: "This pipeline was created by #{by}."
+  def ended_message(nil, :discarded), do: "This new pipeline's draft was discarded."
+  def ended_message(by, :discarded), do: "This new pipeline's draft was discarded by #{by}."
+
+  # Who ended it, unless it was this flow's own client.
+  defp who(state, %{by: by, client_id: client_id}) do
+    own = [
+      get_in(state, [:draft, :client_id]),
+      get_in(state, [:parallel, :session, :client_id])
+    ]
+
+    if client_id not in own, do: by
+  end
 
   @doc "The editor component's id: one per pipeline. It ends up in a DOM id."
   @spec editor_id(map()) :: String.t()
@@ -363,6 +402,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowParallel do
     do:
       {state,
        [:refresh, {:notify, :info, PipelineEditorHost.saved_message(:updated)}]}
+
+  # Already followed (`ended/2`): the editor's own word on the same Create.
+  defp effect(%{created: id} = state, {:created_open, _pipeline}) when is_binary(id),
+    do: {state, []}
 
   # The editor's Create: the host moves to the created pipeline's flow.
   defp effect(state, {:created_open, pipeline}),

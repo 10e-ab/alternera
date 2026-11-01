@@ -1271,7 +1271,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   defp ensure_client(state, user) do
     key = FlowState.draft_key(state)
 
-    with {:ok, pid} <- Sessions.open(key, seed: %{}),
+    with {:ok, pid} <- Sessions.open(key, seed: FlowState.draft_seed(state)),
          {:ok, client_id, own} <- client(pid, state, user) do
       Session.observe(pid)
 
@@ -1295,6 +1295,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
           {:error, "Could not open the draft."}
       end
     else
+      # Ended unseen (a tab that did not observe it): the host follows it as
+      # if told, and the key is not opened again.
+      {:error, {:draft_ended, info}} ->
+        Logger.warning("Pipeline flow: the draft #{state.pipeline.id} ended: #{inspect(info)}")
+        send(self(), {:editing_observed_ended, key, info})
+        {:error, FlowParallel.ended_message(state, info)}
+
       {:error, {:editor_cap, names}} ->
         Logger.warning(
           "Pipeline flow: #{Enum.join(names, ", ")} edits #{state.pipeline.id}, one editor allowed"
