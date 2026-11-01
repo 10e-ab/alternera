@@ -9,7 +9,8 @@ defmodule AlterneraProxy.MixProject do
       elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
       aliases: aliases(),
-      deps: deps(),
+      deps: deps() ++ plugin_deps(),
+      lockfile: lockfile(),
       compilers: [:boundary, :phoenix_live_view] ++ Mix.compilers(),
       listeners: [Phoenix.CodeReloader],
       consolidate_protocols: Mix.env() != :dev,
@@ -50,6 +51,38 @@ defmodule AlterneraProxy.MixProject do
   # Specifies which paths to compile per environment.
   defp elixirc_paths(:test), do: ["lib", "test/support"]
   defp elixirc_paths(_), do: ["lib"]
+
+  @plugins_file Path.expand("config/plugins.exs", __DIR__)
+  @plugins_lock Path.expand("plugins.lock", __DIR__)
+
+  # The plugins file names the dependencies of this installation's own plugins
+  # (docs/WRITING_PLUGINS.md). It is git-ignored and usually absent.
+  defp plugin_deps do
+    if File.exists?(@plugins_file) do
+      @plugins_file
+      |> Config.Reader.read!(env: Mix.env())
+      |> get_in([:alternera_proxy, :plugin_deps])
+      |> List.wrap()
+    else
+      []
+    end
+  end
+
+  # With a plugins file the lock is `plugins.lock`, seeded from `mix.lock`, so
+  # that a build with plugins changes no tracked file.
+  defp lockfile do
+    cond do
+      not File.exists?(@plugins_file) ->
+        "mix.lock"
+
+      File.exists?(@plugins_lock) ->
+        "plugins.lock"
+
+      true ->
+        File.cp!(Path.expand("mix.lock", __DIR__), @plugins_lock)
+        "plugins.lock"
+    end
+  end
 
   # Specifies your project dependencies.
   #
@@ -143,8 +176,8 @@ defmodule AlterneraProxy.MixProject do
       {:telemetry_poller, "~> 1.0"},
       {:gettext, "~> 1.0"},
       {:jason, "~> 1.2"},
-      {:alternera_plugin_sdk, path: "packages/alternera_plugin_sdk"},
-      {:alternera_plugin_editor, path: "packages/alternera_plugin_editor"},
+      {:alternera_plugin_sdk, path: "packages/alternera_plugin_sdk", override: true},
+      {:alternera_plugin_editor, path: "packages/alternera_plugin_editor", override: true},
       {:alternera_plugin_map, path: "packages/alternera_plugin_map"},
       # JSON Schema for the Validate plugin and the test body assertions;
       # also a dependency of ash_json_api, made direct because lib/ calls it.
@@ -204,6 +237,8 @@ defmodule AlterneraProxy.MixProject do
       # ~95s, because the `async: false` modules no longer queue behind one
       # another. Takes `mix test` arguments; `--help` documents the knobs.
       "test.parallel": ["cmd ./scripts/run_parallel_tests.sh"],
+      # The generated asset files are git-ignored, so a fresh checkout has none.
+      "phx.server": ["alternera.plugin_assets", "phx.server"],
       "assets.setup": ["tailwind.install --if-missing", "esbuild.install --if-missing"],
       "assets.build": [
         "alternera.plugin_assets",

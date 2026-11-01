@@ -1031,7 +1031,12 @@ calls no `Pipelines` or `Proxy` module except
 `test/alternera_proxy/plugin/sdk_dependencies_test.exs` checks. Tenant
 variables and `${allowed_methods}` need the running pipelines, so
 `Plugin.Host` calls them through the implementation named under
-`:alternera_plugin_sdk, :host`, `Pipelines.PluginHost`.
+`:alternera_plugin_sdk, :host`, `Pipelines.PluginHost`. The SDK's own default
+there is `Plugin.Test.Host`, for a plugin's tests in a project with no proxy. A
+plugin from elsewhere comes in through the git-ignored `config/plugins.exs`,
+which `config.exs` imports and `mix.exs` reads for its dependencies, with
+`plugins.lock` as the lock; `PluginRegistry.check_configured!/0` refuses one that
+does not name `sdk:`.
 
 * *Rewrite* (`rewrite`) and *Transform* (`transform`), no feature, are
   split by what they change: Rewrite the message head, Transform the

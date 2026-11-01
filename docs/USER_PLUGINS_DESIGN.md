@@ -211,7 +211,8 @@ logic was a few lines of Gleam, so this proves the route, not a scripting plugin
 5. The analysis callbacks, `Plugin.Provisional.Analysis`, read through
    `Pipelines.StepAnalysis`. Done.
 6. The web side, starting with moving the pickers into the editor package.
-7. The plugins file, the required `sdk:`, and the SDK reachable from outside.
+7. The plugins file, the required `sdk:`, and the SDK reachable from outside. Done:
+   `docs/WRITING_PLUGINS.md` is the guide.
 8. My Script 2.0: a real plugin in a project of its own, built through the plugins
    file. That is the proof.
 

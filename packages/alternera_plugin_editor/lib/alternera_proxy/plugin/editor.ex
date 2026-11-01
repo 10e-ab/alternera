@@ -129,7 +129,7 @@ defmodule AlterneraProxy.Plugin.Editor do
   `mix alternera.plugin_assets` imports every package application's hooks
   into its bundle and adds the package's `lib` to the Tailwind `@source`
   list, so a class used only in a package is generated. The proxy runs the
-  task before each asset build and keeps its two generated files committed;
+  task before each asset build, and its two generated files are git-ignored;
   a package adds nothing else. The proxy's own rule against `<script>` in
   HEEx does not reach into a package: colocated is how a package ships JS.
 

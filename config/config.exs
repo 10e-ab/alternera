@@ -937,6 +937,10 @@ config :alternera_proxy, Oban,
     observatory_scheduler: 1
   ]
 
+# The plugins this installation builds with (docs/WRITING_PLUGINS.md). Imported,
+# not read, so that Mix recompiles when it changes.
+if File.exists?(Path.expand("plugins.exs", __DIR__)), do: import_config("plugins.exs")
+
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.
 import_config "#{config_env()}.exs"

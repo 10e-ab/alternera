@@ -145,7 +145,7 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
   @doc """
   Checks the `:plugins` application env key. Raises on a module that does
   not implement `AlterneraProxy.Plugin`, one written against another major
-  of the contract, one whose editor module is no LiveComponent, or on a
+  of the contract or naming none, one whose editor module is no LiveComponent, or on a
   plugin id that is taken.
   """
   @spec check_configured!() :: :ok
@@ -200,11 +200,16 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
   defp check_sdk!(module) do
     current = AlterneraProxy.Plugin.sdk_version()
 
-    case Map.get(module.__plugin__(), :sdk) do
-      ^current ->
+    case module.__plugin__() do
+      %{sdk: ^current, sdk_pinned?: true} ->
         :ok
 
-      other ->
+      %{sdk: ^current} ->
+        raise ArgumentError,
+              "#{inspect(module)} under :alternera_proxy, :plugins names no SDK major: add " <>
+                "sdk: #{current} to its `use AlterneraProxy.Plugin`"
+
+      %{sdk: other} ->
         raise ArgumentError,
               "#{inspect(module)} under :alternera_proxy, :plugins was written against plugin " <>
                 "SDK #{inspect(other)}; this proxy implements #{current}"

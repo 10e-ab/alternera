@@ -300,10 +300,12 @@ not map a change there to tests, so run them by hand; a package also has a
 run with `cd packages/<name> && mix test` (CI runs it). A package editor's JavaScript is
 a colocated hook in its HEEx (`<script :type={Phoenix.LiveView.ColocatedHook}
 name=".X">`; the web rule against `<script>` in HEEx is the proxy's, not a
-package's), and `mix alternera.plugin_assets` writes the two committed files
+package's), and `mix alternera.plugin_assets` writes the two generated files
 that bring every package's hooks and Tailwind classes into the bundle
 (`assets/js/plugin_hooks.js`, `assets/css/plugin_sources.css`); `mix
-assets.build` runs it, and a test fails when they are stale. A package that
+assets.build` and `mix phx.server` run it, and both files are git-ignored
+because a build with `config/plugins.exs` (`docs/WRITING_PLUGINS.md`) writes
+other content. A package that
 ships a hook needs `compilers: [:phoenix_live_view] ++ Mix.compilers()` in
 its `mix.exs`.
 
