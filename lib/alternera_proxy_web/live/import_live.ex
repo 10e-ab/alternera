@@ -497,7 +497,24 @@ defmodule AlterneraProxyWeb.ImportLive do
             <%!-- Import mode selector. A phx-change select must sit in a form:
                   outside one, LiveView's client refuses the event and the
                   server never hears the change. --%>
-            <form id="import-mode-form" phx-change="set_import_mode" class="mb-6">
+            <.callout
+              :if={@preview[:release]}
+              id="import-release-notice"
+              kind={:info}
+              class="mb-6"
+            >
+              <:title>
+                Release {@preview.release["name"] || @preview.release["number"]}
+              </:title>
+              Importing writes its pipelines as they are in the file and adds a ready release. Nothing goes live until you activate it.
+            </.callout>
+
+            <form
+              :if={!@preview[:release]}
+              id="import-mode-form"
+              phx-change="set_import_mode"
+              class="mb-6"
+            >
               <.alternera_filter_select
                 label="Import Mode"
                 name="mode"
@@ -602,12 +619,23 @@ defmodule AlterneraProxyWeb.ImportLive do
               </div>
             </div>
 
+            <.callout :if={@results[:release_error]} kind={:error} class="mt-6">
+              {@results.release_error}
+            </.callout>
+            <.callout :if={@results[:release]} id="import-release-ready" kind={:success} class="mt-6">
+              Release {@results.release} is ready. Preview and activate it on the
+              <.link navigate={~p"/pipelines?pipelines_tab=releases"} class="underline">Releases</.link>
+              tab.
+            </.callout>
             <.callout
-              :if={written?(@results.pipelines) && release_control?(@import_tenant_id)}
+              :if={
+                !@results[:release] && !@results[:release_error] && written?(@results.pipelines) &&
+                  release_control?(@import_tenant_id)
+              }
               kind={:info}
               class="mt-6"
             >
-              These pipelines are not live yet: test them with a preview token, then release them on the
+              These pipelines are not live yet: put them in a release on the
               <.link navigate={~p"/pipelines?pipelines_tab=releases"} class="underline">Releases</.link>
               tab.
             </.callout>

@@ -1,12 +1,12 @@
 defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
   @moduledoc """
-  Makes a `PipelineRelease` row what the proxy serves, in the row's
-  transaction.
+  Pins a `PipelineRelease`'s selection and, with `activate?: true`, makes it
+  what the proxy serves, in the row's transaction.
 
   A per-tenant advisory lock holds concurrent releases apart while the next
-  number and the set are read. One `UPDATE` then moves every pipeline's
-  `released_revision` to its entry in `items`, or to null for a pipeline the
-  set does not hold, so a release is all or nothing and neither takes a
+  number and the sets are read. Activating, one `UPDATE` then moves every
+  pipeline's `released_revision` to its entry in `items`, or to null for a
+  pipeline the set does not hold, so it is all or nothing and neither takes a
   revision nor moves `updated_at`, which an open editor reads as someone
   else's save.
 
@@ -25,10 +25,26 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
   alias Ecto.Adapters.SQL
 
   @impl true
+  def change(%{action_type: :create} = changeset, opts, context) do
+    activate? = Keyword.fetch!(opts, :activate?)
+
+    changeset
+    |> put_actor(if(activate?, do: :released_by_id, else: :created_by_id), context.actor)
+    |> Ash.Changeset.before_action(&prepare(&1, activate?))
+    |> activates(activate?)
+  end
+
   def change(changeset, _opts, context) do
     changeset
-    |> put_released_by(context.actor)
-    |> Ash.Changeset.before_action(&prepare/1)
+    |> put_actor(:released_by_id, context.actor)
+    |> Ash.Changeset.before_action(&prepare_activation/1)
+    |> activates(true)
+  end
+
+  defp activates(changeset, false), do: changeset
+
+  defp activates(changeset, true) do
+    changeset
     |> Ash.Changeset.after_action(&move_pointers/2)
     |> Ash.Changeset.after_transaction(fn
       _changeset, {:ok, release} = result ->
@@ -41,27 +57,69 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
   end
 
   # A system actor (an import applied by a job) releases as nobody.
-  defp put_released_by(changeset, %User{id: id}),
-    do: Ash.Changeset.force_change_attribute(changeset, :released_by_id, id)
+  defp put_actor(changeset, attribute, %User{id: id}),
+    do: Ash.Changeset.force_change_attribute(changeset, attribute, id)
 
-  defp put_released_by(changeset, _actor), do: changeset
+  defp put_actor(changeset, _attribute, _actor), do: changeset
 
-  defp prepare(changeset) do
+  defp prepare(changeset, activate?) do
     tenant_id = Ash.Changeset.get_attribute(changeset, :tenant_id)
 
+    with :ok <- lock(tenant_id),
+         {:ok, number} <- next_number(tenant_id),
+         {:ok, set} <- chosen_set(changeset, tenant_id) do
+      changeset
+      |> Ash.Changeset.force_change_attribute(:number, number)
+      |> Ash.Changeset.force_change_attribute(:selection, set)
+      |> put_activated(activate?, set)
+    else
+      {:error, error} -> refuse(changeset, tenant_id, error)
+    end
+  end
+
+  # The row is read again under the lock: two people pressing Activate read
+  # it ready before either wrote.
+  defp prepare_activation(changeset) do
+    %{id: id, tenant_id: tenant_id, selection: selection} = changeset.data
+
+    with :ok <- lock(tenant_id),
+         :ok <- still_ready(id),
+         {:ok, items} <- over_live(selection, tenant_id) do
+      put_activated(changeset, true, items)
+    else
+      {:error, error} -> refuse(changeset, tenant_id, error)
+    end
+  end
+
+  defp put_activated(changeset, false, _items), do: changeset
+
+  defp put_activated(changeset, true, items) do
+    changeset
+    |> Ash.Changeset.force_change_attribute(:items, items)
+    |> Ash.Changeset.force_change_attribute(:activated_at, DateTime.utc_now())
+  end
+
+  defp refuse(changeset, tenant_id, error) do
+    Logger.error("Failed to prepare a release of tenant #{tenant_id}: #{inspect(error)}")
+    Ash.Changeset.add_error(changeset, message: "could not prepare the release")
+  end
+
+  defp lock(tenant_id) do
     with {:ok, _locked} <-
            SQL.query(Repo, "SELECT pg_advisory_xact_lock(hashtext($1))", [
              "pipeline_release:#{tenant_id}"
-           ]),
-         {:ok, number} <- next_number(tenant_id),
-         {:ok, items} <- items(changeset, tenant_id) do
-      changeset
-      |> Ash.Changeset.force_change_attribute(:number, number)
-      |> Ash.Changeset.force_change_attribute(:items, items)
-    else
-      {:error, error} ->
-        Logger.error("Failed to prepare a release of tenant #{tenant_id}: #{inspect(error)}")
-        Ash.Changeset.add_error(changeset, message: "could not prepare the release")
+           ]) do
+      :ok
+    end
+  end
+
+  defp still_ready(id) do
+    case SQL.query(Repo, "SELECT activated_at FROM pipeline_releases WHERE id = $1", [
+           Ecto.UUID.dump!(id)
+         ]) do
+      {:ok, %{rows: [[nil]]}} -> :ok
+      {:ok, _rows} -> {:error, :release_not_ready}
+      {:error, error} -> {:error, error}
     end
   end
 
@@ -76,33 +134,49 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
     end
   end
 
-  defp items(changeset, tenant_id) do
+  defp chosen_set(changeset, tenant_id) do
     case {Ash.Changeset.get_argument(changeset, :revisions),
           Ash.Changeset.get_argument(changeset, :from_release_id)} do
       {%{} = revisions, _release_id} -> {:ok, revisions}
-      {nil, nil} -> merged_items(changeset, tenant_id)
+      {nil, nil} -> current_revisions(changeset, tenant_id)
       {nil, release_id} -> earlier_items(release_id, tenant_id)
     end
   end
 
-  # What is released now, with the chosen pipelines at their current revision.
-  defp merged_items(changeset, tenant_id) do
+  # The chosen pipelines at their current revision, or every pipeline.
+  defp current_revisions(changeset, tenant_id) do
     chosen = Ash.Changeset.get_argument(changeset, :pipeline_ids)
 
+    with {:ok, rows} <- pipeline_rows(tenant_id) do
+      {:ok,
+       for [id, revision, _released] <- rows, is_nil(chosen) or id in chosen, into: %{} do
+         {id, revision}
+       end}
+    end
+  end
+
+  # What is live, with the selection over it. A pipeline deleted since it
+  # was selected has no row to release.
+  defp over_live(selection, tenant_id) do
+    with {:ok, rows} <- pipeline_rows(tenant_id) do
+      {:ok,
+       Enum.reduce(rows, %{}, fn [id, _revision, released], acc ->
+         case Map.get(selection, id, released) do
+           nil -> acc
+           revision -> Map.put(acc, id, revision)
+         end
+       end)}
+    end
+  end
+
+  defp pipeline_rows(tenant_id) do
     with {:ok, %{rows: rows}} <-
            SQL.query(
              Repo,
              "SELECT id::text, revision, released_revision FROM pipelines WHERE tenant_id = $1",
              [Ecto.UUID.dump!(tenant_id)]
            ) do
-      {:ok,
-       Enum.reduce(rows, %{}, fn [id, revision, released], acc ->
-         cond do
-           is_nil(chosen) or id in chosen -> Map.put(acc, id, revision)
-           is_integer(released) -> Map.put(acc, id, released)
-           true -> acc
-         end
-       end)}
+      {:ok, rows}
     end
   end
 
@@ -112,7 +186,8 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
            "SELECT items FROM pipeline_releases WHERE id = $1 AND tenant_id = $2",
            [Ecto.UUID.dump!(release_id), Ecto.UUID.dump!(tenant_id)]
          ) do
-      {:ok, %{rows: [[items]]}} -> {:ok, items}
+      {:ok, %{rows: [[%{} = items]]}} -> {:ok, items}
+      {:ok, %{rows: [[nil]]}} -> {:error, :release_never_active}
       {:ok, %{rows: []}} -> {:error, :release_not_found}
       {:error, error} -> {:error, error}
     end

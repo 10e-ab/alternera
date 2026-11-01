@@ -1,6 +1,8 @@
 defmodule AlterneraProxy.Pipelines.Releases do
   @moduledoc """
-  Which saved state of a tenant's pipelines a request gets.
+  Which saved state of a tenant's pipelines a request gets, and the releases
+  that decide it: made ready (`create/3`), then activated (`activate/3`) or
+  exported.
 
   With the tenant's `release_control` off a save goes live at once, as it
   always did. With it on, the stored row is the *candidate* and everyone
@@ -14,8 +16,10 @@ defmodule AlterneraProxy.Pipelines.Releases do
   token (`ALTERNERA-PROXY-RELEASE-TOKEN`, or the query parameter
   `alternera_release_token` where a browser cannot set a header), or from a
   proxy user in `release_preview_proxy_user_ids`. `preview/2` answers per
-  request. The token never goes upstream, valid or not; both names contain
-  `token`, so `DataMasker` masks them in what is recorded.
+  request. A preview can be aimed at a ready release instead, so what is
+  tested is what its activation serves (`preview_pipelines/1`). The token
+  never goes upstream, valid or not, and `DataRedactor.Scope` redacts it
+  from what is recorded.
 
   A candidate request runs interpreted from a list read for it alone: it
   bypasses the tenant's caches rather than keep a second set, and its Call
@@ -30,9 +34,9 @@ defmodule AlterneraProxy.Pipelines.Releases do
   alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.DataRedactor.Scope
   alias AlterneraProxy.Pipelines.CallTargets
+  alias AlterneraProxy.Pipelines.Changes.ClearCacheAfterChange
   alias AlterneraProxy.Pipelines.CompilationSupervisor
   alias AlterneraProxy.Pipelines.CompiledModule
-  alias AlterneraProxy.Pipelines.Changes.ClearCacheAfterChange
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineRelease
   alias AlterneraProxy.Pipelines.Revisions
@@ -212,6 +216,27 @@ defmodule AlterneraProxy.Pipelines.Releases do
     end
   end
 
+  @doc """
+  What preview traffic gets: the release it is aimed at
+  (`release_preview_release_id`), which is what is live with that release's
+  pinned revisions over it, so what is tested is what Activate serves; or
+  what is stored. `{:ok, pipelines}` or `:error` (logged).
+  """
+  @spec preview_pipelines(String.t()) :: {:ok, [Pipeline.t()]} | :error
+  def preview_pipelines(tenant_id) do
+    case SettingsCache.get_setting(tenant_id, :release_preview_release_id, nil) do
+      nil -> candidate_pipelines(tenant_id)
+      release_id -> release_pipelines(tenant_id, release_id)
+    end
+  end
+
+  defp release_pipelines(tenant_id, release_id) do
+    case get(tenant_id, release_id, SystemActor.new()) do
+      {:ok, release} -> released_pipelines(tenant_id, release.selection)
+      {:error, _logged} -> :error
+    end
+  end
+
   @doc "The candidates as a preview request's Call steps find them."
   @spec call_targets([map()], String.t()) :: map()
   def call_targets(pipelines, tenant_id), do: CallTargets.by_id_and_name(pipelines, tenant_id)
@@ -232,14 +257,13 @@ defmodule AlterneraProxy.Pipelines.Releases do
     end
   end
 
-  defp released_pipelines(tenant_id) do
+  defp released_pipelines(tenant_id, over \\ %{}) do
     with {:ok, rows} <- candidate_pipelines(tenant_id) do
       rows
-      |> Enum.reject(&is_nil(&1.released_revision))
       |> Enum.reduce_while({:ok, []}, fn row, {:ok, acc} ->
-        case released_state(row, tenant_id) do
+        case released_state(%{row | released_revision: revision(row, over)}, tenant_id) do
           {:ok, %{enabled: true} = pipeline} -> {:cont, {:ok, [pipeline | acc]}}
-          {:ok, _disabled_when_released} -> {:cont, {:ok, acc}}
+          {:ok, _disabled_or_never_released} -> {:cont, {:ok, acc}}
           :error -> {:halt, :error}
         end
       end)
@@ -249,6 +273,11 @@ defmodule AlterneraProxy.Pipelines.Releases do
       end
     end
   end
+
+  defp revision(row, over), do: Map.get(over, to_string(row.id), row.released_revision)
+
+  defp released_state(%{released_revision: nil} = row, _tenant_id),
+    do: {:ok, %{row | enabled: false}}
 
   defp released_state(%{revision: same, released_revision: same} = row, _tenant_id),
     do: {:ok, row}
@@ -271,16 +300,40 @@ defmodule AlterneraProxy.Pipelines.Releases do
   # ── Releasing ──────────────────────────────────────────────────────────
 
   @doc """
-  Releases the tenant's pipelines at their current revision, or only those
-  in `:pipeline_ids`. `opts`: `:pipeline_ids`, `:name`, `:note`.
+  A ready release: nothing live changes until `activate/3`. `opts`:
+  `:pipeline_ids` (pinned at their current revision), or `:revisions`
+  (pipeline id => revision), and `:name`, `:note`, `:imported_from`.
   """
-  @spec release(String.t(), term(), keyword()) :: {:ok, PipelineRelease.t()} | {:error, term()}
-  def release(tenant_id, actor, opts \\ []) do
-    write(tenant_id, actor, %{
+  @spec create(String.t(), term(), keyword()) :: {:ok, PipelineRelease.t()} | {:error, term()}
+  def create(tenant_id, actor, opts \\ []) do
+    write_row(:prepare, tenant_id, actor, %{
       name: opts[:name],
       note: opts[:note],
-      pipeline_ids: opts[:pipeline_ids]
+      imported_from: opts[:imported_from],
+      pipeline_ids: opts[:pipeline_ids],
+      revisions: opts[:revisions]
     })
+  end
+
+  @doc "Makes a ready release live, over what is live now."
+  @spec activate(Tenant.t(), String.t(), term()) :: {:ok, PipelineRelease.t()} | {:error, term()}
+  def activate(%Tenant{} = tenant, release_id, actor) do
+    with {:ok, release} <- get(tenant.id, release_id, actor),
+         {:ok, activated} <- change_release(release, :activate, actor) do
+      follow_compiled(tenant.id)
+      clear_preview_target(tenant, release_id, actor)
+      {:ok, activated}
+    end
+  end
+
+  @doc "Deletes a ready release."
+  @spec discard(Tenant.t(), String.t(), term()) :: :ok | {:error, term()}
+  def discard(%Tenant{} = tenant, release_id, actor) do
+    with {:ok, release} <- get(tenant.id, release_id, actor),
+         :ok <- destroy_release(release, actor) do
+      clear_preview_target(tenant, release_id, actor)
+      :ok
+    end
   end
 
   @doc "Goes back to an earlier release: a new release with its set."
@@ -292,6 +345,58 @@ defmodule AlterneraProxy.Pipelines.Releases do
       note: opts[:note],
       from_release_id: release_id
     })
+  end
+
+  @doc "One release of the tenant."
+  @spec get(String.t(), String.t(), term()) :: {:ok, PipelineRelease.t()} | {:error, term()}
+  def get(tenant_id, release_id, actor) do
+    case Ash.get(PipelineRelease, release_id, actor: actor, tenant: tenant_id) do
+      {:ok, release} ->
+        {:ok, release}
+
+      {:error, error} ->
+        Logger.error("Failed to read release #{release_id}: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  defp change_release(release, action, actor) do
+    release
+    |> Ash.Changeset.for_update(action, %{}, actor: actor, tenant: release.tenant_id)
+    |> Ash.update()
+    |> tap(fn
+      {:error, error} ->
+        Logger.error("Failed to #{action} release #{release.id}: #{inspect(error)}")
+
+      _changed ->
+        :ok
+    end)
+  end
+
+  defp destroy_release(release, actor) do
+    result =
+      release
+      |> Ash.Changeset.for_destroy(:discard, %{}, actor: actor, tenant: release.tenant_id)
+      |> Ash.destroy()
+
+    case result do
+      :ok ->
+        :ok
+
+      {:error, error} ->
+        Logger.error("Failed to delete release #{release.id}: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  # A preview aimed at a release that is live or gone would show nothing
+  # new: it goes back to what is saved.
+  defp clear_preview_target(tenant, release_id, actor) do
+    if SettingsCache.get_setting(tenant.id, :release_preview_release_id, nil) == release_id do
+      set_preview_release(tenant, nil, actor)
+    end
+
+    :ok
   end
 
   defp write(tenant_id, actor, input) do
@@ -391,18 +496,20 @@ defmodule AlterneraProxy.Pipelines.Releases do
     end
   end
 
-  defp create_release(tenant_id, actor, input) do
+  defp create_release(tenant_id, actor, input), do: write_row(:release, tenant_id, actor, input)
+
+  defp write_row(action, tenant_id, actor, input) do
     params =
       input
       |> Map.reject(fn {_key, value} -> is_nil(value) end)
       |> Map.put(:tenant_id, tenant_id)
 
     PipelineRelease
-    |> Ash.Changeset.for_create(:release, params, actor: actor, tenant: tenant_id)
+    |> Ash.Changeset.for_create(action, params, actor: actor, tenant: tenant_id)
     |> Ash.create()
     |> tap(fn
       {:error, error} ->
-        Logger.error("Failed to release pipelines of tenant #{tenant_id}: #{inspect(error)}")
+        Logger.error("Failed to #{action} pipelines of tenant #{tenant_id}: #{inspect(error)}")
 
       _released ->
         :ok
@@ -492,6 +599,15 @@ defmodule AlterneraProxy.Pipelines.Releases do
     update_tenant(tenant, :set_release_preview, params, actor)
   end
 
+  @doc """
+  Aims preview traffic at a ready release, or with nil back at what is saved.
+  """
+  @spec set_preview_release(Tenant.t(), String.t() | nil, term()) ::
+          {:ok, Tenant.t()} | {:error, term()}
+  def set_preview_release(%Tenant{} = tenant, release_id, actor) do
+    update_tenant(tenant, :set_release_preview, %{release_preview_release_id: release_id}, actor)
+  end
+
   @doc "Sets which proxy users always get the candidates."
   @spec set_preview_proxy_users(Tenant.t(), [String.t()], term()) ::
           {:ok, Tenant.t()} | {:error, term()}
@@ -508,12 +624,26 @@ defmodule AlterneraProxy.Pipelines.Releases do
 
     case result do
       {:ok, updated} ->
-        SettingsCache.update_tenant_settings_sync(updated.id, updated)
-        ClearCacheAfterChange.announce(updated.id)
-        {:ok, updated}
+        refresh_settings(updated)
 
       {:error, error} ->
         Logger.error("Failed to #{action} of tenant #{tenant.id}: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  # `updated` is the caller's struct with this change on it: a page holds one
+  # from when it loaded, and caching that would put back a token someone made
+  # since. The cache takes the row as it is now.
+  defp refresh_settings(updated) do
+    case Ash.get(Tenant, updated.id, authorize?: false) do
+      {:ok, fresh} ->
+        SettingsCache.update_tenant_settings_sync(fresh.id, fresh)
+        ClearCacheAfterChange.announce(fresh.id)
+        {:ok, fresh}
+
+      {:error, error} ->
+        Logger.error("Failed to read tenant #{updated.id} back: #{inspect(error)}")
         {:error, error}
     end
   end

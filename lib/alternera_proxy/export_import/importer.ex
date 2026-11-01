@@ -1,6 +1,10 @@
 defmodule AlterneraProxy.ExportImport.Importer do
   @moduledoc """
   Validates and applies imports of Tests, Pipelines, and Tenant Settings from YAML/ZIP.
+
+  A `pipeline_release` file (`Exporter.export_release/2`) writes its pipelines
+  and lands them as one ready release (`Pipelines.Releases`): nothing goes
+  live until someone activates it.
   """
 
   require Ash.Query
@@ -18,11 +22,13 @@ defmodule AlterneraProxy.ExportImport.Importer do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Plugins
   alias AlterneraProxy.Settings.Defaults
+  alias AlterneraProxy.SettingsCache
   alias AlterneraProxy.Testing.PipelineTests
   alias AlterneraProxy.Testing.Test, as: TestResource
   alias AlterneraProxy.Testing.TestMasking
@@ -36,6 +42,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
   # their own.
   @max_yaml_bytes 10 * 1024 * 1024
 
+  @release_needs_control "This file is a release. Turn on release control on the Releases tab " <>
+                           "of Pipelines first: without it these pipelines would go live at once."
   @routing_rules_refusal "Routing rules were replaced by pipelines; this export predates that change and cannot be imported."
 
   @modes %{
@@ -82,7 +90,77 @@ defmodule AlterneraProxy.ExportImport.Importer do
     with {:ok, parsed} <- parse_input(data),
          {:ok, version} <- validate_format_version(parsed),
          {:ok, parsed} <- migrate_format(parsed, version) do
-      parsed |> to_flow(tenant_id) |> build_preview(tenant_id, opts)
+      parsed = parsed |> to_flow(tenant_id) |> require_release_control(tenant_id)
+
+      opts =
+        Keyword.update(opts, :mode, release_mode(parsed, :create_only), &release_mode(parsed, &1))
+
+      with {:ok, preview} <- build_preview(parsed, tenant_id, opts) do
+        {:ok, Map.put(preview, :release, Map.get(parsed, :release))}
+      end
+    end
+  end
+
+  # A release is its pipelines as they stand in the file, whatever the page's
+  # mode says: Create only would skip the ones the tenant has and the release
+  # would pin something else.
+  defp release_mode(%{release: %{}}, _mode), do: :overwrite_all
+  defp release_mode(_parsed, mode), do: mode
+
+  # Without release control the pipelines would be live as they are written.
+  defp require_release_control(%{release: %{}} = parsed, tenant_id) do
+    if SettingsCache.get_setting(tenant_id, :release_control, false) == true,
+      do: parsed,
+      else: %{parsed | errors: parsed.errors ++ [@release_needs_control]}
+  end
+
+  defp require_release_control(parsed, _tenant_id), do: parsed
+
+  # The pipelines at the revision they landed with, as one ready release.
+  defp land_release(
+         %{release: %{}},
+         _tenant_id,
+         _actor,
+         %{pipelines: %{failed: failed}} = results
+       )
+       when failed > 0 do
+    message = "The release was not created: #{failed} of its pipelines failed to import."
+    Logger.error(message)
+    Map.put(results, :release_error, message)
+  end
+
+  defp land_release(%{release: %{} = release} = parsed, tenant_id, actor, results) do
+    with {:ok, revisions} <- landed_revisions(parsed.pipelines, tenant_id),
+         {:ok, created} <-
+           Releases.create(tenant_id, actor,
+             revisions: revisions,
+             name: release["name"],
+             note: release["note"],
+             imported_from: Map.take(release, ["name", "number", "exported_at"])
+           ) do
+      Map.put(results, :release, created.number)
+    else
+      {:error, _logged} ->
+        Map.put(results, :release_error, "The pipelines landed, but the release was not created.")
+    end
+  end
+
+  defp land_release(_parsed, _tenant_id, _actor, results), do: results
+
+  defp landed_revisions(pipelines, tenant_id) do
+    case Ash.read(Pipeline, authorize?: false, tenant: tenant_id) do
+      {:ok, rows} ->
+        by_id = Map.new(rows, &{&1.id, &1})
+        by_name = Map.new(rows, &{&1.name, &1})
+
+        {:ok,
+         for data <- pipelines, row = find_existing(data, by_id, by_name), into: %{} do
+           {to_string(row.id), row.revision}
+         end}
+
+      {:error, error} ->
+        Logger.error("Failed to read the pipelines of an imported release: #{inspect(error)}")
+        {:error, error}
     end
   end
 
@@ -100,8 +178,10 @@ defmodule AlterneraProxy.ExportImport.Importer do
     with {:ok, parsed} <- parse_input(data),
          {:ok, version} <- validate_format_version(parsed),
          {:ok, parsed} <- migrate_format(parsed, version),
-         parsed = to_flow(parsed, tenant_id),
+         parsed = parsed |> to_flow(tenant_id) |> require_release_control(tenant_id),
          :ok <- refuse_unrecognised(parsed) do
+      mode = release_mode(parsed, mode)
+
       results = %{
         tests: %{created: 0, updated: 0, skipped: 0, failed: 0, errors: []},
         pipelines: %{created: 0, updated: 0, skipped: 0, failed: 0, errors: []},
@@ -117,7 +197,10 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
       results =
         if include_pipelines,
-          do: import_pipelines(parsed, tenant_id, mode, actor, results),
+          do:
+            parsed
+            |> import_pipelines(tenant_id, mode, actor, results)
+            |> then(&land_release(parsed, tenant_id, actor, &1)),
           else: results
 
       results =
@@ -513,6 +596,17 @@ defmodule AlterneraProxy.ExportImport.Importer do
       settings: nil,
       pipelines: [data],
       tests: [],
+      errors: []
+    }
+  end
+
+  defp normalize_single(%{"resource_type" => "pipeline_release"} = data) do
+    %{
+      format_version: data["format_version"] || 1,
+      settings: nil,
+      pipelines: List.wrap(data["pipelines"]),
+      tests: [],
+      release: Map.take(data, ["name", "note", "number", "exported_at"]),
       errors: []
     }
   end

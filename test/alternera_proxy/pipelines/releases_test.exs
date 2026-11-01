@@ -60,6 +60,11 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
     tenant
   end
 
+  defp release(ctx, opts \\ []) do
+    {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, opts)
+    Releases.activate(ctx.tenant, ready.id, ctx.user)
+  end
+
   defp live!(tenant_id) do
     {:ok, pipelines} = Releases.live_pipelines(tenant_id)
     Map.new(pipelines, &{&1.id, &1.revision})
@@ -114,7 +119,7 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
       assert {:ok, [listed]} = Releases.unreleased(ctx.tenant.id, ctx.user)
       assert listed.id == updated.id
 
-      {:ok, _release} = Releases.release(ctx.tenant.id, ctx.user)
+      {:ok, _release} = release(ctx)
       assert live!(ctx.tenant.id) == %{updated.id => updated.revision}
       assert {:ok, []} = Releases.unreleased(ctx.tenant.id, ctx.user)
     end
@@ -122,7 +127,7 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
     test "a release neither takes a revision nor moves updated_at", ctx do
       turn_on!(ctx)
       saved = update!(ctx.pipeline, %{priority: 7}, ctx)
-      {:ok, _release} = Releases.release(ctx.tenant.id, ctx.user)
+      {:ok, _release} = release(ctx)
 
       after_release = Ash.get!(Pipeline, saved.id, tenant: ctx.tenant.id, actor: ctx.user)
       assert after_release.revision == saved.revision
@@ -134,7 +139,7 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
       other = create!(ctx.tenant, ctx.user, "New")
 
       refute Map.has_key?(live!(ctx.tenant.id), other.id)
-      {:ok, _release} = Releases.release(ctx.tenant.id, ctx.user, pipeline_ids: [other.id])
+      {:ok, _release} = release(ctx, pipeline_ids: [other.id])
       assert Map.has_key?(live!(ctx.tenant.id), other.id)
     end
 
@@ -144,7 +149,7 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
       first = update!(ctx.pipeline, %{priority: 7}, ctx)
       second = update!(other, %{priority: 8}, ctx)
 
-      {:ok, _release} = Releases.release(ctx.tenant.id, ctx.user, pipeline_ids: [first.id])
+      {:ok, _release} = release(ctx, pipeline_ids: [first.id])
 
       assert live!(ctx.tenant.id) == %{first.id => first.revision, second.id => 1}
     end
@@ -153,7 +158,7 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
       turn_on!(ctx)
       saved = update!(ctx.pipeline, %{priority: 7}, ctx)
       {:ok, before} = Releases.list(ctx.tenant.id, ctx.user)
-      {:ok, release} = Releases.release(ctx.tenant.id, ctx.user)
+      {:ok, release} = release(ctx)
       assert live!(ctx.tenant.id) == %{saved.id => saved.revision}
 
       {:ok, back} = Releases.roll_back(ctx.tenant.id, hd(before).id, ctx.user)
@@ -172,7 +177,94 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
       turn_on!(ctx)
       viewer = create_user(%{})
 
-      assert {:error, %Ash.Error.Forbidden{}} = Releases.release(ctx.tenant.id, viewer)
+      assert {:error, %Ash.Error.Forbidden{}} = Releases.create(ctx.tenant.id, viewer)
+    end
+  end
+
+  describe "a ready release" do
+    setup ctx do
+      %{tenant: turn_on!(ctx)}
+    end
+
+    test "changes nothing live until it is activated, and pins what was saved", ctx do
+      before = live!(ctx.tenant.id)
+      saved = update!(ctx.pipeline, %{priority: 50}, ctx)
+
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, name: "Pinned")
+      assert ready.items == nil
+      assert ready.activated_at == nil
+      assert ready.created_by_id == ctx.user.id
+      assert live!(ctx.tenant.id) == before
+
+      update!(saved, %{priority: 60}, ctx)
+      {:ok, active} = Releases.activate(ctx.tenant, ready.id, ctx.user)
+
+      assert active.activated_at
+      assert active.released_by_id == ctx.user.id
+      assert live!(ctx.tenant.id) == %{saved.id => saved.revision}
+    end
+
+    test "two made side by side do not undo each other", ctx do
+      other = create!(ctx.tenant, ctx.user, "Other")
+      saved = update!(ctx.pipeline, %{priority: 50}, ctx)
+
+      {:ok, first} = Releases.create(ctx.tenant.id, ctx.user, pipeline_ids: [saved.id])
+      {:ok, second} = Releases.create(ctx.tenant.id, ctx.user, pipeline_ids: [other.id])
+
+      {:ok, _active} = Releases.activate(ctx.tenant, first.id, ctx.user)
+      {:ok, _active} = Releases.activate(ctx.tenant, second.id, ctx.user)
+
+      assert live!(ctx.tenant.id) == %{saved.id => saved.revision, other.id => other.revision}
+    end
+
+    test "is activated once", ctx do
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user)
+      {:ok, _active} = Releases.activate(ctx.tenant, ready.id, ctx.user)
+      assert {:error, _logged} = Releases.activate(ctx.tenant, ready.id, ctx.user)
+    end
+
+    test "can be deleted; an activated one cannot, and is no rollback target before", ctx do
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user)
+      assert {:error, _never_active} = Releases.roll_back(ctx.tenant.id, ready.id, ctx.user)
+      assert :ok = Releases.discard(ctx.tenant, ready.id, ctx.user)
+
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user)
+      {:ok, _active} = Releases.activate(ctx.tenant, ready.id, ctx.user)
+      assert {:error, _logged} = Releases.discard(ctx.tenant, ready.id, ctx.user)
+    end
+
+    test "a preview aimed at it gets its revisions, not what was saved since", ctx do
+      pinned = update!(ctx.pipeline, %{priority: 50}, ctx)
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user)
+      newer = update!(pinned, %{priority: 60}, ctx)
+
+      {:ok, tenant} = Releases.set_preview_release(ctx.tenant, ready.id, ctx.user)
+      assert {:ok, [%{revision: revision}]} = Releases.preview_pipelines(tenant.id)
+      assert revision == pinned.revision
+
+      {:ok, tenant} = Releases.set_preview_release(tenant, nil, ctx.user)
+      assert {:ok, [%{revision: revision}]} = Releases.preview_pipelines(tenant.id)
+      assert revision == newer.revision
+    end
+
+    test "a change from a stale tenant keeps a token made since", ctx do
+      stale = ctx.tenant
+      {:ok, token, _fresh} = Releases.new_preview_token(ctx.tenant, ctx.user)
+
+      {:ok, tenant} = Releases.set_preview_release(stale, nil, ctx.user)
+
+      assert tenant.release_preview_token_hash
+      headers = %{Releases.header() => token}
+      assert {:candidate, _request} = Releases.preview(request(headers), ctx.tenant.id)
+    end
+
+    test "activating or deleting it ends a preview aimed at it", ctx do
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user)
+      {:ok, tenant} = Releases.set_preview_release(ctx.tenant, ready.id, ctx.user)
+
+      {:ok, _active} = Releases.activate(tenant, ready.id, ctx.user)
+
+      assert SettingsCache.get_setting(tenant.id, :release_preview_release_id, nil) == nil
     end
   end
 
@@ -211,7 +303,7 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
 
     test "a release takes the tenant off that version at once", ctx do
       turn_on!(ctx)
-      {:ok, _release} = Releases.release(ctx.tenant.id, ctx.user)
+      {:ok, _release} = release(ctx)
 
       assert active_version(ctx) == nil
       assert live!(ctx.tenant.id) == %{ctx.saved.id => ctx.saved.revision}
@@ -223,7 +315,7 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
 
       assert Releases.compiled_current?(ctx.tenant.id, old)
 
-      {:ok, _release} = Releases.release(ctx.tenant.id, ctx.user)
+      {:ok, _release} = release(ctx)
       refute Releases.compiled_current?(ctx.tenant.id, old)
     end
   end

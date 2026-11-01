@@ -158,6 +158,50 @@ defmodule AlterneraProxy.ExportImport.Exporter do
       "context" => Map.get(rule, :context) || []
     }
 
+  @doc """
+  A release as one document: its name and note, and each pipeline at the
+  revision the release pinned, not as it is saved now. The importer lands it
+  as a ready release (`Pipelines.Releases`). `{:ok, map}`, or `{:error, reason}`
+  (logged) when a pinned revision cannot be read: a file short of a pipeline
+  would release something else than was tested.
+  """
+  @spec export_release(map(), DataMasker.scope()) :: {:ok, map()} | {:error, term()}
+  def export_release(%{tenant_id: tenant_id, selection: selection} = release, scope) do
+    with {:ok, pipelines} <- pinned_pipelines(tenant_id, selection) do
+      names = pipeline_names(pipelines)
+      users = if pipelines == [], do: %{}, else: proxy_user_names(tenant_id)
+
+      {:ok,
+       %{
+         "format_version" => Format.current_version(),
+         "resource_type" => "pipeline_release",
+         "name" => release.name,
+         "note" => release.note,
+         "number" => release.number,
+         "exported_at" => DateTime.to_iso8601(DateTime.utc_now()),
+         "pipelines" => Enum.map(pipelines, &export_pipeline(&1, names, users, scope: scope))
+       }}
+    end
+  end
+
+  defp pinned_pipelines(tenant_id, selection) do
+    selection
+    |> Enum.reduce_while({:ok, []}, fn {id, revision}, {:ok, acc} ->
+      case Pipelines.Revisions.fetch(tenant_id, id, revision) do
+        {:ok, pipeline, _saved_at} ->
+          {:cont, {:ok, [pipeline | acc]}}
+
+        {:error, error} ->
+          Logger.error("Failed to read pipeline #{id} at revision #{revision}: #{inspect(error)}")
+          {:halt, {:error, error}}
+      end
+    end)
+    |> case do
+      {:ok, pipelines} -> {:ok, Enum.sort_by(pipelines, & &1.name)}
+      {:error, error} -> {:error, error}
+    end
+  end
+
   @doc "The names of pipelines by id, for `export_pipeline/2`."
   @spec pipeline_names([map()]) :: %{String.t() => String.t()}
   def pipeline_names(pipelines), do: Map.new(pipelines, &{to_string(&1.id), &1.name})

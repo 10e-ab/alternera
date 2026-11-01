@@ -860,6 +860,7 @@ defmodule AlterneraProxy.SettingsCache do
       release_control: tenant.release_control,
       release_preview_token_hash: tenant.release_preview_token_hash,
       release_preview_expires_at: tenant.release_preview_expires_at,
+      release_preview_release_id: tenant.release_preview_release_id,
       release_preview_proxy_user_ids: tenant.release_preview_proxy_user_ids,
       # Upstream connect (TCP/TLS/H2 handshake) timeout - nil means use global default of 10s
       upstream_connect_timeout_ms: tenant.upstream_connect_timeout_ms

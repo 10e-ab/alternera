@@ -4427,13 +4427,20 @@ compile both read this list, so `CallTargets.fetch/2`, the host index and a
 compiled version all follow the release. Disabling a row is outside the
 release: the row is not read at all, so the off switch is immediate.
 
-A `PipelineRelease` row is one release: `number`, per tenant, and `items`,
-every released pipeline's id and revision. `Changes.ApplyRelease` takes a
-per-tenant advisory lock, reads the next number and the set, inserts the row
-and moves every `released_revision` with one `UPDATE`, in one transaction.
-`items` holds the whole set, and a pipeline it does not name gets null, so a
-rollback is a new release with an older set. The `UPDATE` goes past the
-Pipeline actions on purpose: a release is no save, so it takes no revision,
+A `PipelineRelease` row is one release: `number`, per tenant, and
+`selection`, the pipeline ids and revisions it holds, pinned when it is
+made. `Releases.create/3` makes a ready one (the `:prepare` action): nothing
+live moves. `Releases.activate/3` (`:activate`) writes `items`, which is
+what is live with the selection over it, and `activated_at`, and moves every
+`released_revision` with one `UPDATE`, in one transaction. A selection
+therefore does not undo a release activated after it was made, and `items`
+stays the whole set, so a rollback (`:release` with `from_release_id`) is a
+new release with an older set. `items` is nil on a ready release, and a
+rollback refuses one. `Changes.ApplyRelease` does all of this under a
+per-tenant advisory lock, and rereads `activated_at` under it, so a second
+Activate of the same row fails. A ready release can be deleted (`:discard`);
+an activated one is the log. The `UPDATE` goes past the Pipeline actions on
+purpose: a release is no save, so it takes no revision,
 writes no version and leaves `updated_at`, which an open editor reads as
 someone else's write. The caches are cleared after the commit
 (`ClearCacheAfterChange.announce/1`); cleared inside the transaction a
@@ -4463,6 +4470,14 @@ byte-preserving path would otherwise send the token upstream. It also keeps
 `:release_candidate`, so the pass after the body was read gets the same
 answer from a request without a token.
 
+`Exporter.export_release/2` writes one `pipeline_release` document with the
+selection at its pinned revisions. `Importer` lands it: it refuses a tenant
+without release control, forces `:overwrite_all` so a pipeline the tenant has
+takes the file's state, and creates a ready release from the revisions the
+pipelines landed at, with `imported_from` naming the source. A failed
+pipeline leaves the rest written and creates no release, since that release
+would hold something other than the file.
+
 The exchange records the client's URL and, on a head a pipeline changed,
 the client's head (`original_request`), both from before the token was
 taken out. `DataRedactor.Scope.build/2` therefore adds the header and the
@@ -4470,6 +4485,12 @@ query parameter to the scope of a tenant with release control on, whatever
 its redaction lists and its `redaction_enabled` say, so every recorded copy
 holds the redaction marker. The names live in `Scope` because the kernel
 may not call up into `Pipelines`.
+
+A preview runs what is stored, unless `release_preview_release_id` aims it
+at a ready release: `Releases.preview_pipelines/1` then builds the live list
+with that release's `selection` over `released_revision`, read back from the
+versions as a released revision is, so it serves what activating the
+release would. Activating or deleting the release clears the field.
 
 A candidate request skips the host check, whose index is built from the
 live list, and reads the enabled rows for itself: no cache holds them, and

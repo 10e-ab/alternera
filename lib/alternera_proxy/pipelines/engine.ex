@@ -129,7 +129,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
   defp apply_candidates(request, tenant_id, opts) do
     start_time = System.monotonic_time(:microsecond)
 
-    case Pipelines.Releases.candidate_pipelines(tenant_id) do
+    case Pipelines.Releases.preview_pipelines(tenant_id) do
       {:ok, pipelines} ->
         prepared = Enum.map(pipelines, &compile_pipeline/1)
 

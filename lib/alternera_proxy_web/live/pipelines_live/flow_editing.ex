@@ -42,6 +42,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.Sessions
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Plugins
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxyWeb.Components.ConditionEditor
@@ -1184,7 +1185,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   end
 
   defp save_done(state, info, user) do
-    saved = "Saved." <> AlterneraProxy.Pipelines.Releases.save_note(state.tenant_id)
+    saved = "Saved." <> Releases.save_note(state.tenant_id)
 
     notice =
       case Map.get(info, :warnings, []) do

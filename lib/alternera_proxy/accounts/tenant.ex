@@ -508,7 +508,8 @@ defmodule AlterneraProxy.Accounts.Tenant do
       accept [
         :release_preview_token_hash,
         :release_preview_expires_at,
-        :release_preview_proxy_user_ids
+        :release_preview_proxy_user_ids,
+        :release_preview_release_id
       ]
 
       require_atomic? false
@@ -1183,6 +1184,11 @@ defmodule AlterneraProxy.Accounts.Tenant do
     attribute :release_preview_expires_at, :utc_datetime_usec do
       description "When the preview token stops working"
       public? true
+    end
+
+    attribute :release_preview_release_id, :uuid do
+      public? true
+      description "The ready release preview traffic gets; nil for what is saved."
     end
 
     attribute :release_preview_proxy_user_ids, {:array, :string} do

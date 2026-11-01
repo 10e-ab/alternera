@@ -35,7 +35,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
     view
   end
 
-  test "turning control on, saving and releasing", ctx do
+  defp newest(ctx) do
+    {:ok, [release | _older]} = Releases.list(ctx.tenant.id, ctx.user)
+    release
+  end
+
+  test "turning control on, saving, creating and activating", ctx do
     view = open(ctx.conn)
 
     view |> element("#pipelines-releases-control") |> render_click()
@@ -53,8 +58,36 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
     |> form("#pipelines-releases-form", %{name: "First"})
     |> render_submit(%{"pipeline_ids" => [ctx.pipeline.id]})
 
+    # Ready: the pipeline is still not released.
+    assert has_element?(view, "#pipelines-releases-row-#{ctx.pipeline.id}")
+    ready = newest(ctx)
+    assert ready.activated_at == nil
+    assert has_element?(view, "#release-status-#{ready.id}", "Ready")
+
+    view |> element("#release-activate-#{ready.id}") |> render_click()
+
+    assert has_element?(view, "#release-status-#{ready.id}", "Active")
+    refute has_element?(view, "#release-delete-#{ready.id}")
     refute has_element?(view, "#pipelines-releases-row-#{ctx.pipeline.id}")
     assert {:ok, []} = Releases.unreleased(ctx.tenant.id, ctx.user)
+  end
+
+  test "a ready release is previewed, exported and deleted", ctx do
+    {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+    {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, name: "Later")
+    view = open(ctx.conn)
+
+    view |> element("#release-preview-#{ready.id}") |> render_click()
+    assert has_element?(view, "#pipelines-releases-preview-target", "release #{ready.number}")
+
+    view |> element("#release-export-#{ready.id}") |> render_click()
+    assert_push_event(view, "download", %{filename: filename, content: content})
+    assert filename == "release-#{ready.number}.yaml"
+    assert Base.decode64!(content) =~ "pipeline_release"
+
+    view |> element("#release-delete-#{ready.id}") |> render_click()
+    refute has_element?(view, "#release-#{ready.id}")
+    refute has_element?(view, "#pipelines-releases-preview-target", "release #{ready.number}")
   end
 
   test "the list marks a pipeline saved since the release", ctx do

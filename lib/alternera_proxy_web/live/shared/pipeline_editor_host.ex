@@ -36,6 +36,7 @@ defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineFromExchange
+  alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxyWeb.PipelineWriteAccess
 
@@ -192,7 +193,7 @@ defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
   @doc "What a save says, and on a tenant with release control that it is not live."
   @spec saved_message(atom(), String.t() | nil) :: String.t()
   def saved_message(action, tenant_id) do
-    case AlterneraProxy.Pipelines.Releases.save_note(tenant_id) do
+    case Releases.save_note(tenant_id) do
       "" -> saved_message(action)
       note -> saved_message(action) <> "." <> note
     end
