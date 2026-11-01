@@ -201,10 +201,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H1GrammarTest do
     # there is nothing to drop the field into), while `Bridge.TrailerTranslator`
     # STRIPS it (that path is rewriting the section into the other protocol).
     # Both read the set from here so they cannot drift.
-    test "names every field RFC 9110 §6.5.1 forbids in a trailer" do
+    test "names every field RFC 9110 §6.5.1 forbids in a trailer, and the depth header" do
       assert H1Grammar.forbidden_trailer_fields() == ~w(content-length transfer-encoding host
              trailer te authorization proxy-authorization content-encoding content-type
-             content-range)
+             content-range alternera-proxy-depth)
     end
 
     test "refuses each forbidden field, case-insensitively" do
