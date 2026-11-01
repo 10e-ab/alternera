@@ -1179,14 +1179,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   # became (`created`), the draft it was is gone.
   defp save_done(state, %{created: true, pipeline_id: id}, _user) do
     AlterneraProxy.Pipelines.clear_cache(state.tenant_id)
+
     %{state | created: to_string(id), own_client: nil, edit_notice: {:info, "Created."}}
   end
 
   defp save_done(state, info, user) do
+    saved = "Saved." <> AlterneraProxy.Pipelines.Releases.save_note(state.tenant_id)
+
     notice =
       case Map.get(info, :warnings, []) do
-        [] -> {:info, "Saved."}
-        warnings -> {:info, "Saved. " <> Enum.join(warnings, " ")}
+        [] -> {:info, saved}
+        warnings -> {:info, saved <> " " <> Enum.join(warnings, " ")}
       end
 
     AlterneraProxy.Pipelines.clear_cache(state.tenant_id)

@@ -424,7 +424,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineEditorItem do
 
   defp effect({:kept_open, pipeline}, state, _tab, _ctx) do
     {%{state | pipeline: pipeline},
-     [{:notify, :success, PipelineEditorHost.saved_message(:updated)}]}
+     [{:notify, :success, PipelineEditorHost.saved_message(:updated, pipeline.tenant_id)}]}
   end
 
   # A new pipeline created and kept open: the tab is the saved pipeline's
@@ -443,7 +443,10 @@ defmodule AlterneraProxyWeb.Workbench.PipelineEditorItem do
     }
 
     {state,
-     [{:rekey, key(state)}, {:notify, :success, PipelineEditorHost.saved_message(:created)}]}
+     [
+       {:rekey, key(state)},
+       {:notify, :success, PipelineEditorHost.saved_message(:created, pipeline.tenant_id)}
+     ]}
   end
 
   # Saved and closed: the save's warnings, if any, go in a warning beside
@@ -456,7 +459,10 @@ defmodule AlterneraProxyWeb.Workbench.PipelineEditorItem do
       end
 
     {state,
-     [{:notify, :success, PipelineEditorHost.saved_message(action)}] ++ warning ++ [:close]}
+     [
+       {:notify, :success,
+        PipelineEditorHost.saved_message(action, Map.get(state.pipeline, :tenant_id))}
+     ] ++ warning ++ [:close]}
   end
 
   defp effect({:discarded, message}, state, _tab, _ctx),

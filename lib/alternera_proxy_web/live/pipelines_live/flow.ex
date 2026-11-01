@@ -641,6 +641,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   # The Parallel layout's editor (`FlowParallel`): its messages, as the
   # Pipelines page takes its editor's. The tenant's topic carries
   # compilation results too; this page has no use for them.
+  # A release changes what is live, not what these pages show: the stored
+  # pipelines stay as they were.
+  def handle_info({:pipelines_released, _tenant_id}, socket), do: {:noreply, socket}
+
   def handle_info(message, socket) do
     user = socket.assigns.current_user
 

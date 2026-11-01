@@ -1,0 +1,349 @@
+defmodule AlterneraProxy.Pipelines.ReleasesTest do
+  @moduledoc """
+  Release control (`Pipelines.Releases`): what is live while a candidate is
+  saved, what a preview request gets, and that its token never goes on.
+  """
+
+  use AlterneraProxy.DataCase, async: true
+
+  import AlterneraProxy.TestHelpers
+
+  alias AlterneraProxy.DataRedactor
+  alias AlterneraProxy.Pipelines.CallTargets
+  alias AlterneraProxy.Pipelines.Engine
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.Storage
+  alias AlterneraProxy.SettingsCache
+  alias AlterneraProxyWeb.Live.Shared.PipelineEditorHost
+
+  @host "releases.example.com"
+
+  setup do
+    {:ok, _pid} = SettingsCache.start_test_instance(self())
+
+    tenant = create_tenant()
+    user = create_user(%{current_tenant_id: tenant.id})
+    SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+    %{tenant: tenant, user: user, pipeline: create!(tenant, user, "Released")}
+  end
+
+  defp create!(tenant, user, name, attrs \\ %{}) do
+    Pipeline
+    |> Ash.Changeset.for_create(
+      :create,
+      Map.merge(
+        %{
+          tenant_id: tenant.id,
+          name: name,
+          host_pattern: @host,
+          priority: 100,
+          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+        },
+        attrs
+      ),
+      tenant: tenant.id,
+      actor: user
+    )
+    |> Ash.create!(tenant: tenant.id)
+  end
+
+  defp update!(pipeline, attrs, ctx) do
+    pipeline
+    |> Ash.Changeset.for_update(:update, attrs, tenant: ctx.tenant.id, actor: ctx.user)
+    |> Ash.update!(tenant: ctx.tenant.id)
+  end
+
+  defp turn_on!(ctx) do
+    {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+    tenant
+  end
+
+  defp live!(tenant_id) do
+    {:ok, pipelines} = Releases.live_pipelines(tenant_id)
+    Map.new(pipelines, &{&1.id, &1.revision})
+  end
+
+  defp request(headers \\ %{}, query \\ nil) do
+    %{
+      method: "GET",
+      host: @host,
+      path: "/",
+      url: "http://#{@host}/" <> if(query, do: "?" <> query, else: ""),
+      query_string: query,
+      headers: headers
+    }
+  end
+
+  defp applied_revisions(applied), do: Map.new(applied, &{&1.id, &1.revision})
+
+  describe "with release control off" do
+    test "a save is live at once", ctx do
+      updated = update!(ctx.pipeline, %{priority: 50}, ctx)
+      assert live!(ctx.tenant.id) == %{updated.id => updated.revision}
+    end
+
+    test "a token is not redacted either", ctx do
+      assert DataRedactor.redact_headers(%{Releases.header() => "ordinary"}, ctx.tenant.id) ==
+               %{Releases.header() => "ordinary"}
+    end
+
+    test "a token is ordinary traffic and goes on as it came", ctx do
+      headers = %{Releases.header() => "anything"}
+      assert {:live, request} = Releases.preview(request(headers), ctx.tenant.id)
+      assert request.headers == headers
+    end
+  end
+
+  describe "with release control on" do
+    test "turning it on changes nothing for traffic", ctx do
+      updated = update!(ctx.pipeline, %{priority: 50}, ctx)
+      turn_on!(ctx)
+      assert live!(ctx.tenant.id) == %{updated.id => updated.revision}
+    end
+
+    test "a save waits for the release, and the released definition is what runs", ctx do
+      turn_on!(ctx)
+      updated = update!(ctx.pipeline, %{priority: 7}, ctx)
+
+      assert live!(ctx.tenant.id) == %{ctx.pipeline.id => 1}
+      assert {:ok, [released]} = Releases.live_pipelines(ctx.tenant.id)
+      assert released.priority == 100
+
+      assert {:ok, [listed]} = Releases.unreleased(ctx.tenant.id, ctx.user)
+      assert listed.id == updated.id
+
+      {:ok, _release} = Releases.release(ctx.tenant.id, ctx.user)
+      assert live!(ctx.tenant.id) == %{updated.id => updated.revision}
+      assert {:ok, []} = Releases.unreleased(ctx.tenant.id, ctx.user)
+    end
+
+    test "a release neither takes a revision nor moves updated_at", ctx do
+      turn_on!(ctx)
+      saved = update!(ctx.pipeline, %{priority: 7}, ctx)
+      {:ok, _release} = Releases.release(ctx.tenant.id, ctx.user)
+
+      after_release = Ash.get!(Pipeline, saved.id, tenant: ctx.tenant.id, actor: ctx.user)
+      assert after_release.revision == saved.revision
+      assert after_release.updated_at == saved.updated_at
+    end
+
+    test "a new pipeline is not live until it is released", ctx do
+      turn_on!(ctx)
+      other = create!(ctx.tenant, ctx.user, "New")
+
+      refute Map.has_key?(live!(ctx.tenant.id), other.id)
+      {:ok, _release} = Releases.release(ctx.tenant.id, ctx.user, pipeline_ids: [other.id])
+      assert Map.has_key?(live!(ctx.tenant.id), other.id)
+    end
+
+    test "a release of one pipeline leaves another's candidate unreleased", ctx do
+      other = create!(ctx.tenant, ctx.user, "Other")
+      turn_on!(ctx)
+      first = update!(ctx.pipeline, %{priority: 7}, ctx)
+      second = update!(other, %{priority: 8}, ctx)
+
+      {:ok, _release} = Releases.release(ctx.tenant.id, ctx.user, pipeline_ids: [first.id])
+
+      assert live!(ctx.tenant.id) == %{first.id => first.revision, second.id => 1}
+    end
+
+    test "rolling back releases the earlier set under a new number", ctx do
+      turn_on!(ctx)
+      saved = update!(ctx.pipeline, %{priority: 7}, ctx)
+      {:ok, before} = Releases.list(ctx.tenant.id, ctx.user)
+      {:ok, release} = Releases.release(ctx.tenant.id, ctx.user)
+      assert live!(ctx.tenant.id) == %{saved.id => saved.revision}
+
+      {:ok, back} = Releases.roll_back(ctx.tenant.id, hd(before).id, ctx.user)
+
+      assert back.number == release.number + 1
+      assert live!(ctx.tenant.id) == %{saved.id => 1}
+    end
+
+    test "disabling is immediate", ctx do
+      turn_on!(ctx)
+      update!(ctx.pipeline, %{enabled: false}, ctx)
+      assert live!(ctx.tenant.id) == %{}
+    end
+
+    test "a member who is no tenant admin cannot release", ctx do
+      turn_on!(ctx)
+      viewer = create_user(%{})
+
+      assert {:error, %Ash.Error.Forbidden{}} = Releases.release(ctx.tenant.id, viewer)
+    end
+  end
+
+  describe "on a tenant with an active compiled version" do
+    setup ctx do
+      saved = update!(ctx.pipeline, %{priority: 50}, ctx)
+
+      :ok =
+        Storage.store_bytecode(
+          ctx.tenant.id,
+          1,
+          :"releases_test_#{ctx.tenant.id}",
+          "beam",
+          nil,
+          %{
+            pipeline_revisions: %{ctx.pipeline.id => 1}
+          }
+        )
+
+      {:ok, _status} = Storage.set_active_version(ctx.tenant.id, 1)
+      %{saved: saved}
+    end
+
+    defp active_version(ctx) do
+      {:ok, status} = Storage.get_compilation_status(ctx.tenant.id)
+      status.active_version
+    end
+
+    test "turning control on releases what that version runs and keeps it active", ctx do
+      turn_on!(ctx)
+
+      assert live!(ctx.tenant.id) == %{ctx.pipeline.id => 1}
+      assert active_version(ctx) == 1
+      assert {:ok, [_saved_since]} = Releases.unreleased(ctx.tenant.id, ctx.user)
+    end
+
+    test "a release takes the tenant off that version at once", ctx do
+      turn_on!(ctx)
+      {:ok, _release} = Releases.release(ctx.tenant.id, ctx.user)
+
+      assert active_version(ctx) == nil
+      assert live!(ctx.tenant.id) == %{ctx.saved.id => ctx.saved.revision}
+    end
+
+    test "a compile from before a release is not current", ctx do
+      turn_on!(ctx)
+      old = [%{"id" => ctx.pipeline.id, "revision" => 1}]
+
+      assert Releases.compiled_current?(ctx.tenant.id, old)
+
+      {:ok, _release} = Releases.release(ctx.tenant.id, ctx.user)
+      refute Releases.compiled_current?(ctx.tenant.id, old)
+    end
+  end
+
+  describe "the save note" do
+    test "says so only under release control", ctx do
+      assert PipelineEditorHost.saved_message(:updated, ctx.tenant.id) ==
+               PipelineEditorHost.saved_message(:updated)
+
+      turn_on!(ctx)
+      assert Releases.save_note(ctx.tenant.id) =~ "not live"
+      assert PipelineEditorHost.saved_message(:updated, ctx.tenant.id) =~ "not live"
+    end
+  end
+
+  describe "preview traffic" do
+    setup ctx do
+      tenant = turn_on!(ctx)
+      {:ok, token, tenant} = Releases.new_preview_token(tenant, ctx.user)
+      candidate = update!(ctx.pipeline, %{priority: 7}, ctx)
+      %{tenant: tenant, token: token, candidate: candidate}
+    end
+
+    test "with the token a request runs the candidate, without it the release", ctx do
+      assert {:ok, _request, live} = Engine.apply_pipelines(request(), ctx.tenant.id)
+      assert applied_revisions(live) == %{ctx.pipeline.id => 1}
+
+      headers = %{"Alternera-Proxy-Release-Token" => ctx.token}
+      assert {:ok, seen, candidate} = Engine.apply_pipelines(request(headers), ctx.tenant.id)
+      assert applied_revisions(candidate) == %{ctx.pipeline.id => ctx.candidate.revision}
+      assert seen.headers == %{}
+    end
+
+    test "a wrong token gets the release and is removed all the same", ctx do
+      headers = %{Releases.header() => "wrong"}
+      assert {:live, request} = Releases.preview(request(headers), ctx.tenant.id)
+      assert request.headers == %{}
+    end
+
+    test "the token is redacted from what is recorded, the tenant's lists or not", ctx do
+      scope = DataRedactor.scope(ctx.tenant.id)
+
+      assert DataRedactor.redact_headers(%{Releases.header() => ctx.token}, scope) ==
+               %{Releases.header() => DataRedactor.redacted_value()}
+
+      url = "https://a.test/p?#{Releases.query_param()}=#{ctx.token}&keep=1"
+      redacted = DataRedactor.redact_url_query(url, scope)
+      refute redacted =~ ctx.token
+      assert redacted =~ "keep=1"
+
+      params = DataRedactor.redact_query_params(%{Releases.query_param() => ctx.token}, scope)
+      assert params == %{Releases.query_param() => DataRedactor.redacted_value()}
+    end
+
+    test "the token leaves the URL when it came in the query", ctx do
+      query = "a=1&#{Releases.query_param()}=#{ctx.token}&b=2"
+      assert {:candidate, request} = Releases.preview(request(%{}, query), ctx.tenant.id)
+      assert request.query_string == "a=1&b=2"
+      assert request.url == "http://#{@host}/?a=1&b=2"
+    end
+
+    test "a request that lost its token is never forwarded as received", ctx do
+      headers = %{Releases.header() => "wrong"}
+      other_host = %{request(headers) | host: "nothing-here.example.com"}
+
+      assert {:transformed, seen, []} = Engine.apply_with_decision(other_host, ctx.tenant.id)
+      assert seen.headers == %{}
+    end
+
+    test "the decision after the body keeps the answer", ctx do
+      headers = %{Releases.header() => ctx.token}
+      {:candidate, stripped} = Releases.preview(request(headers), ctx.tenant.id)
+
+      assert {:candidate, _again} = Releases.preview(stripped, ctx.tenant.id)
+    end
+
+    test "an expired token gets the release", ctx do
+      {:ok, _token, tenant} = Releases.new_preview_token(ctx.tenant, ctx.user, hours: -1)
+      SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+      assert {:live, _request} =
+               Releases.preview(request(%{Releases.header() => ctx.token}), ctx.tenant.id)
+    end
+
+    test "a revoked token gets the release", ctx do
+      {:ok, _tenant} = Releases.revoke_preview_token(ctx.tenant, ctx.user)
+
+      assert {:live, _request} =
+               Releases.preview(request(%{Releases.header() => ctx.token}), ctx.tenant.id)
+    end
+
+    test "a proxy user on the list gets the candidate", ctx do
+      id = Ecto.UUID.generate()
+      {:ok, _tenant} = Releases.set_preview_proxy_users(ctx.tenant, [id], ctx.user)
+
+      as_user = Map.put(request(), :auth_info, %{proxy_user_id: id})
+      as_other = Map.put(request(), :auth_info, %{proxy_user_id: Ecto.UUID.generate()})
+
+      assert {:candidate, _request} = Releases.preview(as_user, ctx.tenant.id)
+      assert {:live, _request} = Releases.preview(as_other, ctx.tenant.id)
+    end
+  end
+
+  describe "Call steps" do
+    test "a live call finds the released callee", ctx do
+      turn_on!(ctx)
+      update!(ctx.pipeline, %{priority: 7}, ctx)
+
+      assert {:ok, callee} = CallTargets.fetch(ctx.tenant.id, ctx.pipeline.id)
+      assert callee.revision == 1
+    end
+
+    test "a preview call finds the candidate", ctx do
+      turn_on!(ctx)
+      saved = update!(ctx.pipeline, %{priority: 7}, ctx)
+
+      {:ok, candidates} = Releases.candidate_pipelines(ctx.tenant.id)
+      targets = Releases.call_targets(candidates, ctx.tenant.id)
+
+      assert targets[saved.id].revision == saved.revision
+    end
+  end
+end

@@ -68,6 +68,29 @@ defmodule AlterneraProxy.Pipelines.CallTargets do
   def draft(_drafts, _target), do: :error
 
   @doc """
+  `pipelines` prepared as a run's own callees (`:pipeline_call_targets`),
+  each under its id and its name.
+  """
+  @spec by_id_and_name([map()], String.t()) :: %{String.t() => map()}
+  def by_id_and_name(pipelines, tenant_id) do
+    Enum.reduce(pipelines, %{}, fn pipeline, acc ->
+      id = Map.get(pipeline, :id) || Map.get(pipeline, "id")
+      name = Map.get(pipeline, :name)
+
+      prepared =
+        Runner.prepare_pipeline(Map.put_new(pipeline, :tenant_id, tenant_id), %{
+          tenant_id: tenant_id,
+          pipeline_id: id,
+          pipeline_name: name
+        })
+
+      acc
+      |> Map.put(to_string(id), prepared)
+      |> then(&if(name, do: Map.put(&1, name, prepared), else: &1))
+    end)
+  end
+
+  @doc """
   The tenant's enabled pipelines as a call finds them (the engine's cache,
   filled on a miss), unprepared or prepared: their stored sections are
   there either way.

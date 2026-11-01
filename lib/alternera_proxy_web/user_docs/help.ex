@@ -63,6 +63,7 @@ defmodule AlterneraProxyWeb.UserDocs.Help do
     # pipelines tabs
     pipelines_list: {"pipelines", "the-pipelines-list"},
     pipelines_executions: {"pipelines", "executions"},
+    pipeline_releases: {"pipelines", "releases"},
     # tests tabs
     mocks_spies: {"mocks", nil},
     tests_executions: {"tests", "executions"},

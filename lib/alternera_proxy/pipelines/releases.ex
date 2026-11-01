@@ -1,0 +1,522 @@
+defmodule AlterneraProxy.Pipelines.Releases do
+  @moduledoc """
+  Which saved state of a tenant's pipelines a request gets.
+
+  With the tenant's `release_control` off a save goes live at once, as it
+  always did. With it on, the stored row is the *candidate* and everyone
+  gets the revision `released_revision` names, read back from its version
+  (`Revisions`). A pipeline never released is out of the live list; a
+  disabled row is out of it whatever was released, so the off switch does
+  not wait for a release. `live_pipelines/1` is what the engine's list and a
+  compile are built from.
+
+  Preview traffic gets the candidate: a request with the tenant's preview
+  token (`ALTERNERA-PROXY-RELEASE-TOKEN`, or the query parameter
+  `alternera_release_token` where a browser cannot set a header), or from a
+  proxy user in `release_preview_proxy_user_ids`. `preview/2` answers per
+  request. The token never goes upstream, valid or not; both names contain
+  `token`, so `DataMasker` masks them in what is recorded.
+
+  A candidate request runs interpreted from a list read for it alone: it
+  bypasses the tenant's caches rather than keep a second set, and its Call
+  steps find the candidates through `:pipeline_call_targets`, as a pipeline
+  test's do. So one preview request costs a database read, which is why the
+  token has to pass before anything is read.
+  """
+
+  require Ash.Query
+  require Logger
+
+  alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.DataRedactor.Scope
+  alias AlterneraProxy.Pipelines.CallTargets
+  alias AlterneraProxy.Pipelines.CompilationSupervisor
+  alias AlterneraProxy.Pipelines.CompiledModule
+  alias AlterneraProxy.Pipelines.Changes.ClearCacheAfterChange
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.PipelineRelease
+  alias AlterneraProxy.Pipelines.Revisions
+  alias AlterneraProxy.Pipelines.Storage
+  alias AlterneraProxy.SettingsCache
+  alias AlterneraProxy.SystemActor
+
+  @header Scope.release_token_header()
+  @query_param Scope.release_token_query_param()
+  @token_bytes 32
+  @default_token_hours 24
+
+  @doc "The request header that carries the preview token."
+  def header, do: @header
+
+  @doc "The query parameter that carries the preview token."
+  def query_param, do: @query_param
+
+  # ── What a request gets ────────────────────────────────────────────────
+
+  @doc """
+  What `request` gets: `{:live, request}` or `{:candidate, request}`, the
+  request without its token. A request that was already told so (the
+  decision pass after the body was read) keeps its answer.
+  """
+  @spec preview(map(), String.t() | nil) :: {:live | :candidate, map()}
+  def preview(%{release_candidate: true} = request, _tenant_id), do: {:candidate, request}
+
+  def preview(request, tenant_id) when is_binary(tenant_id) do
+    settings = SettingsCache.get_settings(tenant_id)
+
+    if Map.get(settings, :release_control) == true do
+      {token, stripped} = take_token(request)
+
+      if candidate?(settings, token, request),
+        do: {:candidate, Map.put(stripped, :release_candidate, true)},
+        else: {:live, stripped}
+    else
+      {:live, request}
+    end
+  end
+
+  def preview(request, _tenant_id), do: {:live, request}
+
+  defp candidate?(settings, token, request) do
+    token_valid?(settings, token) or
+      request_proxy_user(request) in (Map.get(settings, :release_preview_proxy_user_ids) || [])
+  end
+
+  defp request_proxy_user(request) do
+    case request[:auth_info] do
+      %{proxy_user_id: id} when is_binary(id) -> id
+      _none -> :no_proxy_user
+    end
+  end
+
+  defp token_valid?(_settings, nil), do: false
+
+  defp token_valid?(settings, token) do
+    with hash when is_binary(hash) <- Map.get(settings, :release_preview_token_hash),
+         %DateTime{} = expires_at <- Map.get(settings, :release_preview_expires_at) do
+      DateTime.compare(expires_at, DateTime.utc_now()) == :gt and
+        Plug.Crypto.secure_compare(hash, hash_token(token))
+    else
+      _none -> false
+    end
+  end
+
+  # The token out of the headers and the query, and the request without it.
+  # Only a request that carries one is rewritten: `release_token_stripped`
+  # tells the engine this request cannot go out as the bytes received.
+  defp take_token(request) do
+    {from_header, headers} = take_header(request[:headers])
+    {from_query, query} = take_query(request[:query_string])
+
+    case from_header || from_query do
+      nil ->
+        {nil, request}
+
+      token ->
+        {token,
+         request
+         |> Map.put(:release_token_stripped, true)
+         |> put_headers(headers)
+         |> put_query(query, from_query)}
+    end
+  end
+
+  defp take_header(headers) when is_map(headers) do
+    case Enum.find(Map.keys(headers), &(String.downcase(to_string(&1)) == @header)) do
+      nil -> {nil, headers}
+      key -> {to_string(Map.get(headers, key)), Map.delete(headers, key)}
+    end
+  end
+
+  defp take_header(headers), do: {nil, headers}
+
+  defp take_query(query) when is_binary(query) and query != "" do
+    {ours, others} =
+      query
+      |> String.split("&")
+      |> Enum.split_with(&String.starts_with?(&1, @query_param <> "="))
+
+    case ours do
+      [] -> {nil, query}
+      [pair | _more] -> {decoded_value(pair), Enum.join(others, "&")}
+    end
+  end
+
+  defp take_query(query), do: {nil, query}
+
+  defp decoded_value(pair) do
+    pair |> String.split("=", parts: 2) |> List.last() |> URI.decode_www_form()
+  rescue
+    ArgumentError -> nil
+  end
+
+  defp put_headers(request, headers),
+    do: if(is_map(headers), do: Map.put(request, :headers, headers), else: request)
+
+  defp put_query(request, _query, nil), do: request
+
+  defp put_query(request, query, _token) do
+    empty? = query == ""
+
+    request
+    |> Map.put(:query_string, if(empty?, do: nil, else: query))
+    |> Map.update(:query_params, %{}, &Map.delete(&1 || %{}, @query_param))
+    |> Map.update(:url, nil, &strip_url_token(&1, empty?, query))
+  end
+
+  defp strip_url_token(nil, _empty?, _query), do: nil
+
+  defp strip_url_token(url, empty?, query) do
+    case String.split(to_string(url), "?", parts: 2) do
+      [base, _query] -> if empty?, do: base, else: base <> "?" <> query
+      [_no_query] -> url
+    end
+  end
+
+  @doc """
+  The pipelines everyone gets, in evaluation order: `{:ok, pipelines}` or
+  `:error` (logged). A released revision that cannot be read fails the
+  whole list: a list without it could skip an auth pipeline, and serving the
+  candidate in its place would be a release nobody made.
+  """
+  @spec live_pipelines(String.t()) :: {:ok, [Pipeline.t()]} | :error
+  def live_pipelines(tenant_id) do
+    case release_control(tenant_id) do
+      {:ok, true} -> released_pipelines(tenant_id)
+      {:ok, false} -> candidate_pipelines(tenant_id)
+      :error -> :error
+    end
+  end
+
+  @doc "What a save adds to its message: that it is not live yet, or nothing."
+  @spec save_note(String.t() | nil) :: String.t()
+  def save_note(tenant_id) do
+    if SettingsCache.get_setting(tenant_id, :release_control, false) == true,
+      do: " It is not live until it is released.",
+      else: ""
+  end
+
+  @doc "The stored pipelines preview traffic gets: `{:ok, pipelines}` or `:error` (logged)."
+  @spec candidate_pipelines(String.t()) :: {:ok, [Pipeline.t()]} | :error
+  def candidate_pipelines(tenant_id) do
+    case Pipeline.list_enabled_pipelines_by_tenant(tenant_id,
+           actor: SystemActor.new(),
+           tenant: tenant_id
+         ) do
+      {:ok, pipelines} ->
+        {:ok, pipelines}
+
+      {:error, error} ->
+        Logger.error("Failed to fetch pipelines for tenant #{tenant_id}: #{inspect(error)}")
+        :error
+    end
+  end
+
+  @doc "The candidates as a preview request's Call steps find them."
+  @spec call_targets([map()], String.t()) :: map()
+  def call_targets(pipelines, tenant_id), do: CallTargets.by_id_and_name(pipelines, tenant_id)
+
+  defp release_control(tenant_id) do
+    query = Tenant |> Ash.Query.filter(id == ^tenant_id) |> Ash.Query.select([:release_control])
+
+    case Ash.read_one(query, authorize?: false) do
+      {:ok, %{release_control: control}} ->
+        {:ok, control == true}
+
+      {:ok, nil} ->
+        {:ok, false}
+
+      {:error, error} ->
+        Logger.error("Failed to read release control of tenant #{tenant_id}: #{inspect(error)}")
+        :error
+    end
+  end
+
+  defp released_pipelines(tenant_id) do
+    with {:ok, rows} <- candidate_pipelines(tenant_id) do
+      rows
+      |> Enum.reject(&is_nil(&1.released_revision))
+      |> Enum.reduce_while({:ok, []}, fn row, {:ok, acc} ->
+        case released_state(row, tenant_id) do
+          {:ok, %{enabled: true} = pipeline} -> {:cont, {:ok, [pipeline | acc]}}
+          {:ok, _disabled_when_released} -> {:cont, {:ok, acc}}
+          :error -> {:halt, :error}
+        end
+      end)
+      |> case do
+        {:ok, pipelines} -> {:ok, Enum.sort_by(pipelines, &{&1.priority, &1.name})}
+        :error -> :error
+      end
+    end
+  end
+
+  defp released_state(%{revision: same, released_revision: same} = row, _tenant_id),
+    do: {:ok, row}
+
+  defp released_state(row, tenant_id) do
+    case Revisions.fetch(tenant_id, row.id, row.released_revision) do
+      {:ok, pipeline, _saved_at} ->
+        {:ok, pipeline}
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read released revision #{row.released_revision} of pipeline #{row.id}: " <>
+            inspect(error)
+        )
+
+        :error
+    end
+  end
+
+  # ── Releasing ──────────────────────────────────────────────────────────
+
+  @doc """
+  Releases the tenant's pipelines at their current revision, or only those
+  in `:pipeline_ids`. `opts`: `:pipeline_ids`, `:name`, `:note`.
+  """
+  @spec release(String.t(), term(), keyword()) :: {:ok, PipelineRelease.t()} | {:error, term()}
+  def release(tenant_id, actor, opts \\ []) do
+    write(tenant_id, actor, %{
+      name: opts[:name],
+      note: opts[:note],
+      pipeline_ids: opts[:pipeline_ids]
+    })
+  end
+
+  @doc "Goes back to an earlier release: a new release with its set."
+  @spec roll_back(String.t(), String.t(), term(), keyword()) ::
+          {:ok, PipelineRelease.t()} | {:error, term()}
+  def roll_back(tenant_id, release_id, actor, opts \\ []) do
+    write(tenant_id, actor, %{
+      name: opts[:name],
+      note: opts[:note],
+      from_release_id: release_id
+    })
+  end
+
+  defp write(tenant_id, actor, input) do
+    with {:ok, release} <- create_release(tenant_id, actor, input) do
+      follow_compiled(tenant_id)
+      {:ok, release}
+    end
+  end
+
+  # An active compiled version holds the set it was built from, so a
+  # release would not reach traffic. The tenant goes interpreted, which
+  # serves the release from the next request, and a compile from the
+  # released list brings it back (`compile_tenant/2` activates what it
+  # builds). Without the compile licence it stays interpreted. A version
+  # pinned on a proxy user is that user's own choice and is left alone.
+  defp follow_compiled(tenant_id) do
+    case active_compiled_version(tenant_id) do
+      nil ->
+        :ok
+
+      version ->
+        case Storage.set_active_version(tenant_id, nil) do
+          {:ok, _status} ->
+            Phoenix.PubSub.broadcast(
+              AlterneraProxy.PubSub,
+              "pipelines:changes",
+              {:pipelines_released, tenant_id, node()}
+            )
+
+            recompile(tenant_id)
+
+          {:error, error} ->
+            Logger.error(
+              "A release of tenant #{tenant_id} left compiled version #{version} active: " <>
+                inspect(error)
+            )
+        end
+    end
+  end
+
+  defp recompile(tenant_id) do
+    case CompilationSupervisor.compile_tenant(tenant_id) do
+      :ok ->
+        :ok
+
+      {:error, error} ->
+        Logger.warning("Tenant #{tenant_id} stays interpreted: #{inspect(error)}")
+    end
+  end
+
+  defp active_compiled_version(tenant_id) do
+    case Storage.get_compilation_status(tenant_id) do
+      {:ok, %{active_version: version}} when is_integer(version) -> version
+      _none -> nil
+    end
+  end
+
+  @doc """
+  Whether `pipelines`, the maps a compile took, are still what is released:
+  a compile that started before a release must not activate. Always true
+  with release control off, where a compile takes what is stored.
+  """
+  @spec compiled_current?(String.t(), [map()]) :: boolean()
+  def compiled_current?(tenant_id, pipelines) do
+    case {release_control(tenant_id), live_pipelines(tenant_id)} do
+      {{:ok, true}, {:ok, live}} ->
+        Map.new(live, &{to_string(&1.id), &1.revision}) ==
+          Map.new(pipelines, &{to_string(&1["id"]), &1["revision"]})
+
+      _off_or_unread ->
+        true
+    end
+  end
+
+  # What the tenant serves today where that is not what is stored: the
+  # revisions its active compiled version was built from.
+  defp served_revisions(tenant_id) do
+    with version when is_integer(version) <- active_compiled_version(tenant_id),
+         {:ok, [%{metadata: metadata}]} <-
+           CompiledModule.get_module_by_version(tenant_id, version,
+             actor: SystemActor.new(),
+             tenant: tenant_id
+           ),
+         %{} = revisions <- metadata["pipeline_revisions"] || metadata[:pipeline_revisions] do
+      revisions
+    else
+      nil ->
+        nil
+
+      other ->
+        Logger.warning(
+          "Compiled version of tenant #{tenant_id} names no revisions (#{inspect(other)}); " <>
+            "releasing what is stored"
+        )
+
+        nil
+    end
+  end
+
+  defp create_release(tenant_id, actor, input) do
+    params =
+      input
+      |> Map.reject(fn {_key, value} -> is_nil(value) end)
+      |> Map.put(:tenant_id, tenant_id)
+
+    PipelineRelease
+    |> Ash.Changeset.for_create(:release, params, actor: actor, tenant: tenant_id)
+    |> Ash.create()
+    |> tap(fn
+      {:error, error} ->
+        Logger.error("Failed to release pipelines of tenant #{tenant_id}: #{inspect(error)}")
+
+      _released ->
+        :ok
+    end)
+  end
+
+  @doc "The tenant's releases, newest first."
+  @spec list(String.t(), term()) :: {:ok, [PipelineRelease.t()]} | {:error, term()}
+  def list(tenant_id, actor) do
+    PipelineRelease
+    |> Ash.Query.sort(number: :desc)
+    |> Ash.read(actor: actor, tenant: tenant_id)
+    |> tap(fn
+      {:error, error} ->
+        Logger.error("Failed to list releases of tenant #{tenant_id}: #{inspect(error)}")
+
+      _listed ->
+        :ok
+    end)
+  end
+
+  @doc "The tenant's pipelines whose stored revision is not the released one."
+  @spec unreleased(String.t(), term()) :: {:ok, [Pipeline.t()]} | {:error, term()}
+  def unreleased(tenant_id, actor) do
+    Pipeline
+    |> Ash.Query.filter(is_nil(released_revision) or revision != released_revision)
+    |> Ash.Query.sort(name: :asc)
+    |> Ash.read(actor: actor, tenant: tenant_id)
+    |> tap(fn
+      {:error, error} ->
+        Logger.error("Failed to list unreleased pipelines of #{tenant_id}: #{inspect(error)}")
+
+      _listed ->
+        :ok
+    end)
+  end
+
+  # ── The switch and the token ───────────────────────────────────────────
+
+  @doc """
+  Turns release control on: what the tenant serves now is released first,
+  so nothing changes for traffic at the moment of the switch. That is what
+  is stored, or on a compiled tenant the revisions its active version holds.
+  """
+  @spec turn_on(Tenant.t(), term()) :: {:ok, Tenant.t()} | {:error, term()}
+  def turn_on(%Tenant{} = tenant, actor) do
+    input = %{name: "Release control turned on", revisions: served_revisions(tenant.id)}
+
+    with {:ok, _release} <- create_release(tenant.id, actor, input) do
+      set_control(tenant, true, actor)
+    end
+  end
+
+  @doc "Turns release control off: what is stored goes live, unreleased changes included."
+  @spec turn_off(Tenant.t(), term()) :: {:ok, Tenant.t()} | {:error, term()}
+  def turn_off(%Tenant{} = tenant, actor), do: set_control(tenant, false, actor)
+
+  defp set_control(tenant, control, actor) do
+    update_tenant(tenant, :set_release_control, %{release_control: control}, actor)
+  end
+
+  @doc """
+  A new preview token, replacing the one before: `{:ok, token, tenant}`.
+  The token is shown once; only its hash is stored. `opts`: `:hours` until
+  it expires (default #{@default_token_hours}).
+  """
+  @spec new_preview_token(Tenant.t(), term(), keyword()) ::
+          {:ok, String.t(), Tenant.t()} | {:error, term()}
+  def new_preview_token(%Tenant{} = tenant, actor, opts \\ []) do
+    token = Base.url_encode64(:crypto.strong_rand_bytes(@token_bytes), padding: false)
+    hours = Keyword.get(opts, :hours, @default_token_hours)
+
+    params = %{
+      release_preview_token_hash: hash_token(token),
+      release_preview_expires_at: DateTime.add(DateTime.utc_now(), hours * 3600, :second)
+    }
+
+    with {:ok, tenant} <- update_tenant(tenant, :set_release_preview, params, actor) do
+      {:ok, token, tenant}
+    end
+  end
+
+  @doc "Revokes the preview token."
+  @spec revoke_preview_token(Tenant.t(), term()) :: {:ok, Tenant.t()} | {:error, term()}
+  def revoke_preview_token(%Tenant{} = tenant, actor) do
+    params = %{release_preview_token_hash: nil, release_preview_expires_at: nil}
+    update_tenant(tenant, :set_release_preview, params, actor)
+  end
+
+  @doc "Sets which proxy users always get the candidates."
+  @spec set_preview_proxy_users(Tenant.t(), [String.t()], term()) ::
+          {:ok, Tenant.t()} | {:error, term()}
+  def set_preview_proxy_users(%Tenant{} = tenant, proxy_user_ids, actor) do
+    params = %{release_preview_proxy_user_ids: proxy_user_ids}
+    update_tenant(tenant, :set_release_preview, params, actor)
+  end
+
+  defp update_tenant(tenant, action, params, actor) do
+    result =
+      tenant
+      |> Ash.Changeset.for_update(action, params, actor: actor)
+      |> Ash.update()
+
+    case result do
+      {:ok, updated} ->
+        SettingsCache.update_tenant_settings_sync(updated.id, updated)
+        ClearCacheAfterChange.announce(updated.id)
+        {:ok, updated}
+
+      {:error, error} ->
+        Logger.error("Failed to #{action} of tenant #{tenant.id}: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  defp hash_token(token), do: Base.encode16(:crypto.hash(:sha256, token), case: :lower)
+end

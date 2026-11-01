@@ -5438,6 +5438,59 @@ to the next request without a restart.
 
 Compiling pipelines and activating a version are gated by the
 `compiled_pipelines` licensing feature; without it the compile controls
+## Releases
+
+By default a saved pipeline goes live at once. With **release control**
+on, for one tenant, a save or an [import](import-export.md) stays a
+*candidate*: everyone keeps the released revision until you release it.
+Open the [**Releases**](app:/pipelines?pipelines_tab=releases) tab of the
+Pipelines page to switch it. Turning it on releases everything as it is
+stored, so traffic does not change at that moment; turning it off puts
+everything saved live, unreleased changes included. While it is on, a
+save says it is not live yet and the pipelines list marks the pipeline
+**Not released**.
+
+**Not released** lists each pipeline whose saved revision differs from
+the released one, or **New** for one never released. Tick the ones to
+release, name the release if you like, and press **Release**. The chosen
+pipelines go live together; a pipeline you did not tick keeps its released
+revision. **Releases** logs each one; **Roll back** on an earlier entry
+makes a new release with that entry's set.
+
+Disabling a pipeline takes effect at once, without a release. Deleting
+one does too. A pipeline test, the editor's preview and a compile do not
+all read the same state: tests and the preview run what is saved, and a
+[compile](#compiling-a-version) takes what is released.
+
+To try a candidate on real traffic, press **New token** under **Preview**
+and copy the token, which is shown once and lasts 24 hours. Send it as
+the `ALTERNERA-PROXY-RELEASE-TOKEN` header, or as the
+`alternera_release_token` query parameter where a browser cannot set a
+header. That request runs the saved pipelines, and its Call steps call the
+saved pipelines too; any other request runs the release. The token is
+removed before the request goes on, right or wrong, and is masked in the
+recording. Only the request carrying it is previewed, so a page's images
+and scripts are not. A new token replaces the old one and **Revoke** ends
+it. Where the `compiled_proxy_users` licensing feature is on, you can also
+tick proxy users who always get the saved pipelines.
+
+A preview request reads the pipelines from the database and runs them
+interpreted, so it is slower than live traffic. It shares the tenant's
+[stores](caching-and-store.md#the-stores-tab), variables and upstreams with
+live traffic: a preview that writes to a store writes to the real one.
+
+Only pipelines take part. Mocks and spies go live when saved.
+
+On a tenant with an active compiled version, turning release control on
+releases the revisions that version was built from, which is what the
+tenant serves; a pipeline saved since shows as not released. A release or
+rollback takes the tenant to interpreted at once, so it reaches traffic
+straight away, and a [compile](#compiling-a-version) of the released
+pipelines starts in the background and activates when it is done. Without
+the compile licence the tenant stays interpreted. A proxy user pinned to a
+version keeps that version, and activating an older version by hand serves it
+whatever was released.
+
 are not shown and a tenant runs on the interpreted matcher, which is the
 default and needs no configuration. A version that was active when a
 licence lapsed keeps serving, and the

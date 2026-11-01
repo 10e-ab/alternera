@@ -88,7 +88,10 @@ profiles, no proxy users or members, and no recorded traffic.
    instead of creating twins.
 5. **Apply Import** and read **Results**: each failed test, pipeline or
    settings group is listed there by name with its reason.
-6. Recreate what does not travel: variables, auth profiles,
+6. On a target with [release control](pipelines.md#releases) on, the
+   imported pipelines are not live yet: try them with a preview token,
+   then release them.
+7. Recreate what does not travel: variables, auth profiles,
    certificates, proxy users and members. On a target that uses
    compiled matching, compile and activate a new version, since an
    imported pipeline or mock is not in the active one.

@@ -43,6 +43,7 @@ defmodule AlterneraProxy.Pipelines.TestRun do
 
   alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Pipelines.ApiActions
+  alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.Evaluator
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Store
@@ -294,20 +295,7 @@ defmodule AlterneraProxy.Pipelines.TestRun do
       %{}
   end
 
-  defp call_targets(pipelines, tenant_id) do
-    Enum.reduce(pipelines, %{}, fn pipeline, acc ->
-      prepared =
-        Runner.prepare_pipeline(Map.put_new(pipeline, :tenant_id, tenant_id), %{
-          tenant_id: tenant_id,
-          pipeline_id: id_of(pipeline),
-          pipeline_name: Map.get(pipeline, :name)
-        })
-
-      acc
-      |> Map.put(to_string(id_of(pipeline)), prepared)
-      |> then(&if(name = Map.get(pipeline, :name), do: Map.put(&1, name, prepared), else: &1))
-    end)
-  end
+  defp call_targets(pipelines, tenant_id), do: CallTargets.by_id_and_name(pipelines, tenant_id)
 
   # -- the run -------------------------------------------------------------
 

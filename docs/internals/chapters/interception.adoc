@@ -4411,6 +4411,74 @@ upstream answered (`answer_response/7`, `answer_in_place/4`) is not
 replaced.
 
 [[body-transformations]]
+==== Releases
+
+`Pipelines.Releases` decides which saved state of a tenant's pipelines a
+request gets. With `tenants.release_control` false the stored rows are what
+runs. With it true a row is the candidate and `pipelines.released_revision`
+names what everyone gets. `Releases.live_pipelines/1` builds that list from
+the enabled rows: a row without a released revision is left out, a row at
+its released revision is used as it is, and any other is read back from its
+version (`Revisions.fetch/3`). A snapshot whose `enabled` is false is left
+out too. A released revision that cannot be read fails the whole list,
+which the engine treats like any failed read: a list without that pipeline
+could skip an authorization step. `Engine.fetch_pipelines_inline/1` and the
+compile both read this list, so `CallTargets.fetch/2`, the host index and a
+compiled version all follow the release. Disabling a row is outside the
+release: the row is not read at all, so the off switch is immediate.
+
+A `PipelineRelease` row is one release: `number`, per tenant, and `items`,
+every released pipeline's id and revision. `Changes.ApplyRelease` takes a
+per-tenant advisory lock, reads the next number and the set, inserts the row
+and moves every `released_revision` with one `UPDATE`, in one transaction.
+`items` holds the whole set, and a pipeline it does not name gets null, so a
+rollback is a new release with an older set. The `UPDATE` goes past the
+Pipeline actions on purpose: a release is no save, so it takes no revision,
+writes no version and leaves `updated_at`, which an open editor reads as
+someone else's write. The caches are cleared after the commit
+(`ClearCacheAfterChange.announce/1`); cleared inside the transaction a
+concurrent request would refill them from the old rows.
+
+A compiled version holds the set it was built from, so after a release
+`Releases` sets the tenant's `active_version` to nil and asks
+`CompilationSupervisor.compile_tenant/2` for a new one, which activates
+itself. `{:pipelines_released, tenant_id, node}` on `pipelines:changes`
+refreshes the evaluation mode on the other nodes, which cache it. A compile
+already running refuses the second request, so before activating it calls
+`Releases.compiled_current?/2` and compiles again if the set moved. A
+`release_control` switch to on goes past all this: it releases the
+`pipeline_revisions` in the active version's metadata, which is what the
+tenant serves, and leaves that version active.
+
+`Engine.apply_pipelines/3` asks `Releases.preview/2` first. Only with
+release control on does it read anything of the request: it takes
+`alternera-proxy-release-token` out of the headers and
+`alternera_release_token` out of the query, valid or not, and compares the
+SHA-256 of the value with `release_preview_token_hash` and its expiry, both
+from `SettingsCache`. A proxy user in `release_preview_proxy_user_ids`
+qualifies without a token. A request that lost a token carries
+`:release_token_stripped`, and `apply_with_decision/3` answers
+`:transformed` for it even with no pipeline applied, because the
+byte-preserving path would otherwise send the token upstream. It also keeps
+`:release_candidate`, so the pass after the body was read gets the same
+answer from a request without a token.
+
+The exchange records the client's URL and, on a head a pipeline changed,
+the client's head (`original_request`), both from before the token was
+taken out. `DataRedactor.Scope.build/2` therefore adds the header and the
+query parameter to the scope of a tenant with release control on, whatever
+its redaction lists and its `redaction_enabled` say, so every recorded copy
+holds the redaction marker. The names live in `Scope` because the kernel
+may not call up into `Pipelines`.
+
+A candidate request skips the host check, whose index is built from the
+live list, and reads the enabled rows for itself: no cache holds them, and
+it runs interpreted with `:candidate_pipelines` in the options. Its Call
+steps find the candidates through `:pipeline_call_targets`, the field a
+pipeline test run sets. `allowed_methods` still resolves against the live
+list for such a request. A forward CONNECT decides its tunnel before the
+request head is visible, so the token cannot affect that decision.
+
 === Body transformations
 
 A side whose body steps all stream is not held at all (<<streaming-steps>>);

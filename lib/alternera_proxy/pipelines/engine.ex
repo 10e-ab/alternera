@@ -13,7 +13,6 @@ defmodule AlterneraProxy.Pipelines.Engine do
   alias AlterneraProxy.Pipelines.Cache
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Hooks
-  alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.StepOutcomes
@@ -118,6 +117,44 @@ defmodule AlterneraProxy.Pipelines.Engine do
   This avoids pipeline evaluation for hosts that don't match any pipeline's host_pattern.
   """
   def apply_pipelines(request, tenant_id, opts \\ []) do
+    case Pipelines.Releases.preview(request, tenant_id) do
+      {:live, request} -> apply_live(request, tenant_id, opts)
+      {:candidate, request} -> apply_candidates(request, tenant_id, opts)
+    end
+  end
+
+  # A preview request: the stored pipelines, read for it alone and run
+  # interpreted, its Call steps finding the candidates too. There is no host
+  # check: its index is built from the released list.
+  defp apply_candidates(request, tenant_id, opts) do
+    start_time = System.monotonic_time(:microsecond)
+
+    case Pipelines.Releases.candidate_pipelines(tenant_id) do
+      {:ok, pipelines} ->
+        prepared = Enum.map(pipelines, &compile_pipeline/1)
+
+        request =
+          Map.put(
+            request,
+            :pipeline_call_targets,
+            Pipelines.Releases.call_targets(prepared, tenant_id)
+          )
+
+        opts =
+          opts
+          |> Keyword.put(:evaluation_mode, :interpreted)
+          |> Keyword.put(:candidate_pipelines, prepared)
+
+        do_apply_pipelines_direct(request, tenant_id, start_time, opts)
+
+      :error ->
+        # Logged by the read. Everyone else's list stands; a failed preview
+        # is not a reason to run what nobody asked this request to test.
+        apply_live(Map.delete(request, :release_candidate), tenant_id, opts)
+    end
+  end
+
+  defp apply_live(request, tenant_id, opts) do
     host = request[:host]
     start_time = System.monotonic_time(:microsecond)
 
@@ -178,6 +215,11 @@ defmodule AlterneraProxy.Pipelines.Engine do
           {:unchanged, map, [map]} | {:transformed, map, [map]}
   def apply_with_decision(request, tenant_id, opts \\ []) do
     case apply_pipelines(request, tenant_id, opts) do
+      # A request that lost its preview token must not go out as the bytes
+      # received, even with no pipeline applied.
+      {:ok, %{release_token_stripped: true} = transformed, applied_pipelines} ->
+        {:transformed, transformed, applied_pipelines}
+
       {:ok, transformed, applied_pipelines}
       when applied_pipelines == [] ->
         {:unchanged, transformed, []}
@@ -213,7 +255,11 @@ defmodule AlterneraProxy.Pipelines.Engine do
     :path_params,
     :pipeline_result,
     # Which pipeline set evaluated the request (`Pipelines.AllowedMethods`).
-    :pipeline_set
+    :pipeline_set,
+    # That it is preview traffic (`Pipelines.Releases`), and its callees.
+    :release_candidate,
+    :release_token_stripped,
+    :pipeline_call_targets
   ]
 
   defp transformed_equivalent?(transformed, request) do
@@ -271,21 +317,28 @@ defmodule AlterneraProxy.Pipelines.Engine do
     mode = Keyword.fetch!(opts, :evaluation_mode)
 
     pipelines =
-      if mode == :interpreted do
-        cache_start = System.monotonic_time(:microsecond)
-        {pipelines, cache_hit?} = get_tenant_pipelines_direct(tenant_id)
-        cache_duration = System.monotonic_time(:microsecond) - cache_start
+      cond do
+        candidates = Keyword.get(opts, :candidate_pipelines) ->
+          candidates
 
-        # Emit cache telemetry
-        :telemetry.execute(
-          [:alternera_proxy, :pipelines, :cache, if(cache_hit?, do: :hit, else: :miss)],
-          %{duration: cache_duration, pipelines_count: length(pipelines)},
-          metadata
-        )
+        mode == :interpreted ->
+          cache_start = System.monotonic_time(:microsecond)
+          {pipelines, cache_hit?} = get_tenant_pipelines_direct(tenant_id)
+          cache_duration = System.monotonic_time(:microsecond) - cache_start
 
-        bump_stat(if(cache_hit?, do: :cache_hits, else: :cache_misses))
+          # Emit cache telemetry
+          :telemetry.execute(
+            [:alternera_proxy, :pipelines, :cache, if(cache_hit?, do: :hit, else: :miss)],
+            %{duration: cache_duration, pipelines_count: length(pipelines)},
+            metadata
+          )
 
-        pipelines
+          bump_stat(if(cache_hit?, do: :cache_hits, else: :cache_misses))
+
+          pipelines
+
+        true ->
+          nil
       end
 
     # Find matching pipelines and apply transformations
@@ -578,22 +631,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
   end
 
   # `{:ok, pipelines}` or `:error` (logged).
-  defp fetch_pipelines_inline(tenant_id) do
-    case Pipeline.list_enabled_pipelines_by_tenant(tenant_id,
-           actor: AlterneraProxy.SystemActor.new(),
-           tenant: tenant_id
-         ) do
-      {:ok, pipelines} ->
-        {:ok, pipelines}
-
-      {:error, error} ->
-        Logger.error("Failed to fetch pipelines for tenant #{tenant_id}: #{inspect(error)}")
-        :error
-
-      pipelines when is_list(pipelines) ->
-        {:ok, pipelines}
-    end
-  end
+  defp fetch_pipelines_inline(tenant_id), do: Pipelines.Releases.live_pipelines(tenant_id)
 
   # Evaluate and attach the execution data the recorder writes.
   defp process_request_direct(request, pipelines, tenant_id, start_time, opts) do
@@ -677,6 +715,19 @@ defmodule AlterneraProxy.Pipelines.Engine do
   # again would be a second scan of `:pipelines_cache` under its write lock
   # for nothing. A two-element message is one from a node running older code
   # and is cleared as before.
+  # A release took a compiled tenant to interpreted
+  # (`Pipelines.Releases`). Each node caches the mode for minutes, and
+  # another node would go on serving the old version.
+  @impl true
+  def handle_info({:pipelines_released, tenant_id, origin}, state) do
+    if origin != node() do
+      Pipelines.Evaluator.refresh_eval_mode_cache(tenant_id)
+      Pipelines.Cache.clear(tenant_id, :pipeline_released)
+    end
+
+    {:noreply, state}
+  end
+
   @impl true
   def handle_info({event, tenant_id, origin}, state)
       when event in [:pipeline_changed, :pipelines_deleted] do

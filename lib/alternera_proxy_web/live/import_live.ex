@@ -602,6 +602,16 @@ defmodule AlterneraProxyWeb.ImportLive do
               </div>
             </div>
 
+            <.callout
+              :if={written?(@results.pipelines) && release_control?(@import_tenant_id)}
+              kind={:info}
+              class="mt-6"
+            >
+              These pipelines are not live yet: test them with a preview token, then release them on the
+              <.link navigate={~p"/pipelines?pipelines_tab=releases"} class="underline">Releases</.link>
+              tab.
+            </.callout>
+
             <%!-- A link per kind the import actually wrote: a pipelines-only
                  import must not end on "Go to Tests". --%>
             <div
@@ -631,6 +641,9 @@ defmodule AlterneraProxyWeb.ImportLive do
     </Layouts.app>
     """
   end
+
+  defp release_control?(tenant_id),
+    do: AlterneraProxy.SettingsCache.get_setting(tenant_id, :release_control, false) == true
 
   @impl true
   def handle_event("validate_upload", _params, socket) do

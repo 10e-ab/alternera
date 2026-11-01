@@ -189,6 +189,15 @@ defmodule AlterneraProxyWeb.Live.Shared.PipelineEditorHost do
   def saved_message(:updated), do: "Pipeline updated successfully"
   def saved_message(_other), do: "Pipeline saved successfully"
 
+  @doc "What a save says, and on a tenant with release control that it is not live."
+  @spec saved_message(atom(), String.t() | nil) :: String.t()
+  def saved_message(action, tenant_id) do
+    case AlterneraProxy.Pipelines.Releases.save_note(tenant_id) do
+      "" -> saved_message(action)
+      note -> saved_message(action) <> "." <> note
+    end
+  end
+
   @doc """
   One warning line for a save that closed the editor (its Save bar is gone
   with it), or nil when it had none.
