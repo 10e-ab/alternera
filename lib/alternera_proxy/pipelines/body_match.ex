@@ -29,7 +29,8 @@ defmodule AlterneraProxy.Pipelines.BodyMatch do
   """
 
   alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Testing.BodyMatch, as: TestBodyMatch
+  alias AlterneraProxy.Proxy.Interceptors.TestHook
+  alias AlterneraProxy.Settings
 
   @type decision :: {:unchanged | :transformed, map(), [map()]}
 
@@ -47,8 +48,8 @@ defmodule AlterneraProxy.Pipelines.BodyMatch do
   @spec decide(map(), binary() | nil, boolean(), keyword()) :: {:head, decision()} | :read_body
   def decide(request, tenant_id, body?, opts \\ []) do
     cond do
-      not TestBodyMatch.enabled?(tenant_id) ->
-        {:head, apply_pipelines(TestBodyMatch.unavailable(request), tenant_id, opts)}
+      not Settings.body_matching_enabled?(tenant_id) ->
+        {:head, apply_pipelines(TestHook.unavailable(request), tenant_id, opts)}
 
       not body? ->
         {:head, apply_pipelines(request, tenant_id, opts)}
@@ -73,7 +74,7 @@ defmodule AlterneraProxy.Pipelines.BodyMatch do
   end
 
   def with_body(request, tenant_id, :unavailable, opts) do
-    request |> TestBodyMatch.unavailable() |> apply_pipelines(tenant_id, opts)
+    request |> TestHook.unavailable() |> apply_pipelines(tenant_id, opts)
   end
 
   @doc """
@@ -118,7 +119,7 @@ defmodule AlterneraProxy.Pipelines.BodyMatch do
   # The decision stands for any body, and the test match that follows sees
   # the body as not read.
   defp mark_unavailable({tag, request, fired}),
-    do: {tag, TestBodyMatch.unavailable(request), fired}
+    do: {tag, TestHook.unavailable(request), fired}
 
   defp apply_pipelines(request, tenant_id, opts),
     do: Pipelines.Engine.apply_with_decision(request, tenant_id, opts)

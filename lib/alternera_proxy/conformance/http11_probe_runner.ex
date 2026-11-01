@@ -74,7 +74,7 @@ defmodule AlterneraProxy.Conformance.Http11ProbeRunner do
   alias AlterneraProxy.Conformance.LoopbackRelay
   alias AlterneraProxy.Conformance.ProbeUpstream
   alias AlterneraProxy.Conformance.Waivers
-  alias AlterneraProxy.Proxy.SsrfAllowlist
+  alias AlterneraProxy.SsrfAllowlist
 
   require Logger
 

@@ -66,12 +66,12 @@ defmodule AlterneraProxy.Pipelines.PreviewUpstream do
 
   alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.Compression
+  alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Pipelines.SavedStepOutputs
   alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Proxy.ForwardCall
   alias AlterneraProxy.Proxy.ReplayExecutor
   alias AlterneraProxy.Settings.Defaults
-  alias AlterneraProxy.Testing.ExchangeSnapshot
 
   @key "__upstream__"
 

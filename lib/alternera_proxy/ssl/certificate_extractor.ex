@@ -8,8 +8,8 @@ defmodule AlterneraProxy.SSL.CertificateExtractor do
 
   require Logger
 
-  alias AlterneraProxy.Proxy.SsrfProtection
   alias AlterneraProxy.Proxy.Streaming.SelfLoopGuard
+  alias AlterneraProxy.SsrfProtection
 
   @doc """
   Extract certificate information from PEM-encoded certificate data.

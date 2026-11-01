@@ -20,11 +20,11 @@ defmodule AlterneraProxyWeb.WorkbenchReplayItemTest do
   import AlterneraProxy.LogLevelHelpers, only: [raise_module_level: 2]
 
   alias AlterneraProxy.MaskingFixtures
+  alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.Repo
   alias AlterneraProxy.SettingsCache
-  alias AlterneraProxy.Testing.ExchangeSnapshot
   alias AlterneraProxyWeb.Components.ReplayModal
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.Workbench.ReplayItem

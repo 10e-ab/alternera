@@ -24,6 +24,10 @@ defmodule AlterneraProxy.Pipelines.SecretValueCallSitesTest do
     "load_variables_with_secrets(" => %{
       "lib/alternera_proxy/pipelines/tenant_vars.ex" =>
         "loads the tenant's variables into the cache WireSecrets reads",
+      "lib/alternera_proxy/pipelines/hooks.ex" =>
+        "the hook TenantVars calls; it only passes it on",
+      "lib/alternera_proxy/application/pipelines_hooks.ex" =>
+        "the hook's implementation; it only passes it on",
       "lib/alternera_proxy/testing/variable_substitutor.ex" =>
         "mocks and probes substitute variables into what the proxy sends; the definition",
       "lib/alternera_proxy/testing/probe_executor.ex" => "a probe's outbound request"

@@ -27,10 +27,10 @@ defmodule AlterneraProxy.Testing.AutoMockCreator do
   alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.HostPattern
   alias AlterneraProxy.HostPattern.Upgrade
+  alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.RegexCache
   alias AlterneraProxy.SystemActor
-  alias AlterneraProxy.Testing.ExchangeSnapshot
   alias AlterneraProxy.Testing.Test
   alias AlterneraProxy.Testing.TestFromExchange
   alias AlterneraProxy.Testing.TestIdHeader

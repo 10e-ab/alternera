@@ -5375,7 +5375,7 @@ runs on `:create`, `:create_from_exchange`, `:update` and
 `:connect_exchange` (the flow's Executions tab, which writes the connection
 at once: no revision, no version, no cache clearing): when
 `source_exchange_id` changes to an id it stores
-`Testing.ExchangeSnapshot.build_for_pipeline/1` of the exchange (the one
+`Pipelines.ExchangeSnapshot.build_for_pipeline/1` of the exchange (the one
 `SeedFromExchange` or `ValidateSourceExchange` already read, handed over in
 the changeset context as `:linked_exchange`, else read as `SystemActor` in
 the pipeline's tenant), and when it changes to nil it clears both. An id

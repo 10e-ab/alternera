@@ -12,12 +12,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowReplayTest do
   import AlterneraProxy.TestHelpers
 
   alias AlterneraProxy.MaskingFixtures
+  alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.Pipelines.ReplayRun
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Repo
-  alias AlterneraProxy.Testing.ExchangeSnapshot
   alias AlterneraProxyWeb.Components.ReplayModal
   alias AlterneraProxyWeb.Workbench
   alias AlterneraProxyWeb.WorkbenchLive

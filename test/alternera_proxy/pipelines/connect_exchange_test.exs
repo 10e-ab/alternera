@@ -13,10 +13,10 @@ defmodule AlterneraProxy.Pipelines.ConnectExchangeTest do
 
   alias AlterneraProxy.PipelineFactory
   alias AlterneraProxy.Pipelines.ExchangeExecutions
+  alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PreviewInputs
   alias AlterneraProxy.Proxy.HttpExchange
-  alias AlterneraProxy.Testing.ExchangeSnapshot
 
   setup do
     tenant = create_tenant(%{name: "C#{System.unique_integer([:positive])}"})

@@ -8,7 +8,7 @@ defmodule AlterneraProxy.Proxy.RecordedBody do
 
     * its capture failed (`storage_type` `capture_failed`);
     * it is not in a pipeline's copy of its linked exchange (`storage_type`
-      `not_copied`, `Testing.ExchangeSnapshot.build_for_pipeline/1`: the
+      `not_copied`, `Pipelines.ExchangeSnapshot.build_for_pipeline/1`: the
       copy keeps a text body only);
     * it was recorded only in part (`*_is_truncated`, over the recording
       limit): working on the prefix would show a result the whole body

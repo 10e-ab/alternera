@@ -11,8 +11,8 @@ defmodule AlterneraProxy.Integration.TestAutocompleteTest do
   use AlterneraProxy.DataCase, async: true
 
   alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Proxy.HttpExchange
-  alias AlterneraProxy.Testing.ExchangeSnapshot
   alias AlterneraProxy.Testing.Test, as: ProxyTest
 
   setup do

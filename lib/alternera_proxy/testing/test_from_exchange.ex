@@ -58,13 +58,13 @@ defmodule AlterneraProxy.Testing.TestFromExchange do
   alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.HostPattern
   alias AlterneraProxy.HostPattern.Upgrade
+  alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Proxy.ForwardCall
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Proxy.OriginalResponse
   alias AlterneraProxy.Proxy.RewrittenBodies
   alias AlterneraProxy.Proxy.Streaming.Termination
   alias AlterneraProxy.Settings
-  alias AlterneraProxy.Testing.ExchangeSnapshot
   alias AlterneraProxy.Testing.Test
   alias AlterneraProxy.Testing.TestIdHeader
   alias AlterneraProxy.Testing.Validations.StatusCode

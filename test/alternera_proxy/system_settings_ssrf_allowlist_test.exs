@@ -11,7 +11,7 @@ defmodule AlterneraProxy.SystemSettingsSsrfAllowlistTest do
   alias AlterneraProxy.Accounts.InstallationSettings
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.Licensing.Store, as: LicensingStore
-  alias AlterneraProxy.Proxy.SsrfAllowlist
+  alias AlterneraProxy.SsrfAllowlist
   alias AlterneraProxy.SystemActor
   alias AlterneraProxy.SystemSettings
 

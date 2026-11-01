@@ -61,7 +61,6 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.Response
   alias AlterneraProxy.Proxy.ReverseHeaders
-  alias AlterneraProxy.Proxy.SsrfProtection
   alias AlterneraProxy.Proxy.Streaming.H1ChunkedDecoder
   alias AlterneraProxy.Proxy.Streaming.H1PoolForwarder
   alias AlterneraProxy.Proxy.Streaming.Recording
@@ -73,6 +72,7 @@ defmodule AlterneraProxy.Proxy.Streaming.WebSocketUpgrade do
   alias AlterneraProxy.Proxy.WebSocketFrameRecorder
   alias AlterneraProxy.Proxy.WebSocketRecorder
   alias AlterneraProxy.SSL.CertificateVerifier
+  alias AlterneraProxy.SsrfProtection
 
   @upstream_handshake_recv_timeout_ms 10_000
   @max_response_head_bytes 64 * 1024

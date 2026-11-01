@@ -216,7 +216,7 @@ The same row holds the SSRF allowlist entered on the System tab
 (`ssrf_allowlist`, written by `SystemSettings.put_ssrf_allowlist/1`, which
 refuses without the `multi_user` gate). Unlike email it is read on every
 upstream dial, so the dial never reads the row:
-`Proxy.SsrfAllowlist` keeps the saved list in a `persistent_term`
+`SsrfAllowlist` keeps the saved list in a `persistent_term`
 snapshot, and `SsrfProtection.allowlist/0` answers the configured list
 (`:ssrf_connect_allowlist`, `SSRF_CONNECT_ALLOWLIST`) followed by the
 snapshot while `Licensing.feature_enabled?(:multi_user)` is true. The gate

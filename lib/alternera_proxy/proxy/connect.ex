@@ -26,7 +26,6 @@ defmodule AlterneraProxy.Proxy.Connect do
   alias AlterneraProxy.Proxy.PassthroughStatsCollector
   alias AlterneraProxy.Proxy.ProxyHelpers
   alias AlterneraProxy.Proxy.Response
-  alias AlterneraProxy.Proxy.SsrfProtection
   alias AlterneraProxy.Proxy.Streaming.Forwarder
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
   alias AlterneraProxy.Proxy.Streaming.PathSelector
@@ -35,6 +34,7 @@ defmodule AlterneraProxy.Proxy.Connect do
   alias AlterneraProxy.RateLimiting.RateLimitChecker
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.SSL.CertificateManager
+  alias AlterneraProxy.SsrfProtection
 
   # File streaming chunk size for mocked SSL file responses.
   @file_stream_chunk_size 64 * 1024

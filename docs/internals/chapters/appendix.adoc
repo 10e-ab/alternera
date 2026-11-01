@@ -157,7 +157,11 @@ core: they ask `Checks.ActorRoles`, which `:actor_roles` points at
 check depend at compile time on nothing beyond it. The SSL notifiers do
 the same through `SSL.Notifiers.Effects` (`:ssl_notifier_effects`), and
 `Accounts` reaches the parts above the Kernel through `Accounts.Hooks`
-(`:accounts_hooks`, implemented by `Application.AccountsHooks`). The
+(`:accounts_hooks`, implemented by `Application.AccountsHooks`), and
+`SettingsCache` through `SettingsCache.Hooks` (`:settings_cache_hooks`,
+implemented by `Application.SettingsCacheHooks`). `Pipelines` reaches
+`Testing` the same way, through `Pipelines.Hooks` (`:pipelines_hooks`,
+implemented by `Application.PipelinesHooks`). The
 router names `LiveUserAuth` in `sign_in_route`'s `on_mount` through
 `AlterneraProxyWeb.runtime_aliases/1`, so it is a runtime dependency there
 as it is in Phoenix's own `live_session`. The Pipelines domain's code
@@ -182,7 +186,7 @@ that parent could then call its siblings.
 | Layer | Boundaries | May use
 
 | Kernel
-| `AlterneraProxy` (`lib/alternera_proxy.ex`): every core module no other boundary claims, which includes `Accounts`, the repos, `Settings`, `Matching`, `BodyStorage`, `DataRedactor`, `Monitoring` except `HealthCheck`, `Compression`, `Partition` and `RateLimiting`
+| `AlterneraProxy` (`lib/alternera_proxy.ex`): every core module no other boundary claims, which includes `Accounts`, the repos, `Settings`, `Matching`, `BodyStorage`, `DataRedactor`, `Monitoring` except `HealthCheck`, `Compression`, `Partition`, `RateLimiting`, `SsrfProtection` and `SsrfAllowlist`
 | nothing
 
 | Proxy
@@ -194,8 +198,8 @@ that parent could then call its siblings.
 | Kernel, `Proxy`, `Telemetry`, and in that order each other
 
 | Pipelines and tests
-| `Pipelines`, `Testing`, `Plugins`, `Editing`, `Review`
-| Kernel, `Proxy`, and in that order each other; `Testing` also `Telemetry` and `Conformance`
+| `Testing.Assertions`, `Pipelines`, `Testing`, `Plugins`, `Editing`, `Review`
+| Kernel, `Proxy`, and in that order each other; `Testing.Assertions` the Kernel alone; `Testing` also `Telemetry` and `Conformance`
 
 | Above them
 | `Search`, `ExportImport`, `CompiledVersionPruner`, `Monitoring.HealthCheck`, `Assistant`, `Workers`, `Mcp`, `Seeds`, `Release`
@@ -244,10 +248,24 @@ long as `Matching.semantics_version/0` holds; moving the generated calls would
 strand every stored module, and a version bump would send every tenant to the
 interpreted matcher until it recompiles.
 
+`SsrfProtection` and `SsrfAllowlist` sit in the Kernel for the same reason, and
+so does `SsrfAllowlist.Loader`, which fills the saved list's snapshot: `Proxy`,
+`SSL`, `Assistant` and Web all ask the guard, the guard needs nothing above the
+Kernel, and `SystemSettings` and `InstallationSettings` validate and save the
+list.
+
+`Testing` depends on `Pipelines`, so nothing in `Pipelines` names `Testing`
+except `Testing.Assertions`, a boundary of its own below both, because
+`Pipelines.TestRun.Compare` evaluates a pipeline test's expectations with it and
+it needs only the Kernel. `Pipelines.ExchangeSnapshot` is in `Pipelines` because
+pipeline previews and linked exchanges read it, and `Testing` calls down to it.
+Tenant variables are `Testing` resources, so a step's values come through
+`Pipelines.Hooks`.
+
 The boundary graph may not have a cycle, and the code has some: `Proxy` and
 `SSL`, `Proxy` and `ReverseProxy`, and `Pipelines`, `Plugins` and `Testing`.
 The reference against the direction of the layers is listed in the caller's
-`dirty_xrefs`, 33 modules in all, 3 of them on the Kernel. The compiler
+`dirty_xrefs`, 23 modules in all, none of them on the Kernel. The compiler
 reports an entry nothing references any more, so the list only shrinks.
 
 The tenant lifecycle is not one of those cycles, although nearly every part
@@ -257,6 +275,9 @@ root because it calls all those parts. One module holds the steps rather than
 a list per part because the order of a tenant's cleanup crosses the parts:
 Kernel, `Proxy`, Kernel, `Pipelines`, `Testing`, `SSL`, `ReverseProxy`, `SSL`.
 The steps are in code rather than in config so that the compiler checks them.
+`SettingsCache` keeps a tenant's active certificate id and tells the pools when
+what they verify against changes, so it asks `SettingsCache.Hooks` for both, the
+same way.
 
 Boundary sees calls and struct uses, not a module merely named. A `resource`
 line in an Ash domain, a relationship's destination and a child in a

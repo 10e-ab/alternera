@@ -13,12 +13,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H2Connector do
   require Logger
 
   alias AlterneraProxy.Proxy.FlowControl.Config, as: FlowControlConfig
-  alias AlterneraProxy.Proxy.SsrfProtection
   alias AlterneraProxy.Proxy.Streaming.H1Connection
   alias AlterneraProxy.Proxy.Streaming.H2FrameRouter
   alias AlterneraProxy.Proxy.Streaming.H2HpackCodecPair
   alias AlterneraProxy.Proxy.Streaming.SelfLoopGuard
   alias AlterneraProxy.SSL.CertificateVerifier
+  alias AlterneraProxy.SsrfProtection
 
   @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
   @default_connect_timeout 10_000

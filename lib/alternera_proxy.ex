@@ -24,23 +24,19 @@ defmodule AlterneraProxy do
   `Proxy.Interceptors`. `AlterneraProxy.Application` is a boundary of its own
   above all of them, because it starts them all. Where the core needs a web
   piece it asks a module of its own that config names the web implementation
-  of (`EndpointConfig`, `UserGuide`), and `Accounts` reaches the parts that
-  keep something per tenant the same way (`Accounts.Hooks`).
+  of (`EndpointConfig`, `UserGuide`), and `Accounts` and `SettingsCache` reach
+  the parts that keep something per tenant the same way (`Accounts.Hooks`,
+  `SettingsCache.Hooks`); so does `Pipelines` for `Testing`
+  (`Pipelines.Hooks`).
 
-  `dirty_xrefs` is the list of references that point the wrong way, here and
-  on the other boundaries. Each is a call this layering would rather not have
-  and that cannot become a dep without closing a cycle. The compiler reports
-  an entry nothing uses any more, so the list only shrinks. See "Boundaries"
-  in `docs/internals/chapters/appendix.adoc`.
+  `dirty_xrefs` on the other boundaries lists the references that point the
+  wrong way. Each is a call this layering would rather not have and that
+  cannot become a dep without closing a cycle. The compiler reports an entry
+  nothing uses any more, so the lists only shrink. The Kernel has none. See
+  "Boundaries" in `docs/internals/chapters/appendix.adoc`.
   """
 
   use Boundary,
     deps: [],
-    dirty_xrefs: [
-      # A settings change reaches the running proxy.
-      AlterneraProxy.Proxy.PoolManager,
-      AlterneraProxy.Proxy.SsrfAllowlist,
-      AlterneraProxy.SSL.TenantCertificate
-    ],
     exports: :all
 end

@@ -14,11 +14,11 @@ defmodule AlterneraProxyWeb.Components.ReplayModalCopyTest do
 
   alias AlterneraProxy.DataRedactor
   alias AlterneraProxy.MaskingFixtures
+  alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Repo
   alias AlterneraProxy.SettingsCache
   alias AlterneraProxy.Testing.AuthProfile
-  alias AlterneraProxy.Testing.ExchangeSnapshot
   alias AlterneraProxyWeb.Components.ReplayModal
 
   @redacted DataRedactor.redacted_value()

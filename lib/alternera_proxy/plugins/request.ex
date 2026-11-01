@@ -94,7 +94,7 @@ defmodule AlterneraProxy.Plugins.Request do
   user, the values a real run sends. Played (the preview's Play) it runs
   for real and also returns `record`, a copy of the request as built and
   of the response as it came, bodies cut at 64 KB
-  (`Testing.ExchangeSnapshot.max_body_size/0`).
+  (`Pipelines.ExchangeSnapshot.max_body_size/0`).
   `replay_recorded/2` builds the same from the exchange a live run
   recorded.
 
@@ -119,6 +119,7 @@ defmodule AlterneraProxy.Plugins.Request do
   require Logger
 
   alias AlterneraProxy.Licensing
+  alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Pipelines.SavedStepOutputs
   alias AlterneraProxy.Pipelines.SecretParts
   alias AlterneraProxy.Pipelines.WireSecrets
@@ -134,7 +135,6 @@ defmodule AlterneraProxy.Plugins.Request do
   alias AlterneraProxy.Settings
   alias AlterneraProxy.Testing.AuthHostMatcher
   alias AlterneraProxy.Testing.AuthTokenCache
-  alias AlterneraProxy.Testing.ExchangeSnapshot
 
   @methods ~w(GET POST PUT PATCH DELETE HEAD OPTIONS)
   @backoffs ~w(none linear exponential)

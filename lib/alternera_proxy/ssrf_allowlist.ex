@@ -1,6 +1,6 @@
-defmodule AlterneraProxy.Proxy.SsrfAllowlist do
+defmodule AlterneraProxy.SsrfAllowlist do
   @moduledoc """
-  The hosts the SSRF guard (`AlterneraProxy.Proxy.SsrfProtection`) lets
+  The hosts the SSRF guard (`AlterneraProxy.SsrfProtection`) lets
   through, from two sources:
 
     * the configured list, `config :alternera_proxy, :ssrf_connect_allowlist`,
@@ -29,7 +29,7 @@ defmodule AlterneraProxy.Proxy.SsrfAllowlist do
   """
 
   alias AlterneraProxy.Licensing
-  alias AlterneraProxy.Proxy.SsrfProtection
+  alias AlterneraProxy.SsrfProtection
 
   @saved_key {__MODULE__, :saved}
   @pubsub_topic "ssrf_allowlist"

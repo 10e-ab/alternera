@@ -13,20 +13,14 @@ defmodule AlterneraProxy.Pipelines do
 
   use AlterneraProxy.DomainBoundary,
     top_level?: true,
-    deps: [AlterneraProxy, AlterneraProxy.Proxy],
+    deps: [AlterneraProxy, AlterneraProxy.Proxy, AlterneraProxy.Testing.Assertions],
     dirty_xrefs: [
       AlterneraProxy.ExportImport.Exporter,
       AlterneraProxy.Plugins,
       AlterneraProxy.Plugins.ForEach,
       AlterneraProxy.Plugins.Script,
       AlterneraProxy.Plugins.Script.Reads,
-      AlterneraProxy.Plugins.Script.Sandbox,
-      AlterneraProxy.Testing.Assertions.Evaluator,
-      AlterneraProxy.Testing.Assertions.IgnoreFields,
-      AlterneraProxy.Testing.Assertions.StepSpyAssertion,
-      AlterneraProxy.Testing.BodyMatch,
-      AlterneraProxy.Testing.ExchangeSnapshot,
-      AlterneraProxy.Testing.VariableSubstitutor
+      AlterneraProxy.Plugins.Script.Sandbox
     ],
     exports: :all
 

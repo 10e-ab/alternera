@@ -5,7 +5,11 @@ defmodule AlterneraProxy.Testing do
 
   use AlterneraProxy.DomainBoundary,
     top_level?: true,
-    deps: [AlterneraProxy, AlterneraProxy.{Conformance, Pipelines, Proxy, Telemetry}],
+    deps: [
+      AlterneraProxy,
+      AlterneraProxy.{Conformance, Pipelines, Proxy, Telemetry},
+      AlterneraProxy.Testing.Assertions
+    ],
     dirty_xrefs: [
       AlterneraProxy.Editing.TestDocument,
       AlterneraProxy.Plugins.Script.Lua,

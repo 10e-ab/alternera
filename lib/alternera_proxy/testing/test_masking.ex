@@ -117,7 +117,7 @@ defmodule AlterneraProxy.Testing.TestMasking do
 
   defp mask_fields(record, _scope, _key), do: record
 
-  # `AlterneraProxy.Testing.ExchangeSnapshot`: the exchange's fields under
+  # `AlterneraProxy.Pipelines.ExchangeSnapshot`: the exchange's fields under
   # their names as strings, which are the names the test's own fields have.
   defp mask_snapshot(%{} = snapshot, scope) do
     snapshot

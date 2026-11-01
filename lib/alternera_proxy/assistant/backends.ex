@@ -37,7 +37,7 @@ defmodule AlterneraProxy.Assistant.Backends do
   alias AlterneraProxy.Assistant.Availability
   alias AlterneraProxy.Assistant.ContextWindow
   alias AlterneraProxy.Assistant.TenantConfig
-  alias AlterneraProxy.Proxy.SsrfProtection
+  alias AlterneraProxy.SsrfProtection
   alias AlterneraProxy.SystemSettings
 
   @typedoc "Whose settings a backend runs on: the installation's or a tenant's own."

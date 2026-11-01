@@ -1,7 +1,7 @@
-defmodule AlterneraProxy.Testing.ExchangeSnapshotCutBodyTest do
+defmodule AlterneraProxy.Pipelines.ExchangeSnapshotCutBodyTest do
   use ExUnit.Case, async: true
 
-  alias AlterneraProxy.Testing.ExchangeSnapshot
+  alias AlterneraProxy.Pipelines.ExchangeSnapshot
 
   setup do
     dir = Path.join(System.tmp_dir!(), "cut_body_test_#{System.unique_integer([:positive])}")

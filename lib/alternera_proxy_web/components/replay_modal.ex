@@ -141,13 +141,13 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   alias AlterneraProxy.DataRedactor
   alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.MaskingAccess
+  alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Pipelines.ReplayRun
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Proxy.ReplayExecutor
   alias AlterneraProxy.Testing.AuthHostMatcher
   alias AlterneraProxy.Testing.AuthProfile
   alias AlterneraProxy.Testing.AuthTokenCache
-  alias AlterneraProxy.Testing.ExchangeSnapshot
   alias AlterneraProxyWeb.Components.MaskedValue
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.JsonFormatter

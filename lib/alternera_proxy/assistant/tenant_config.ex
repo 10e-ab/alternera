@@ -18,7 +18,7 @@ defmodule AlterneraProxy.Assistant.TenantConfig do
 
   A tenant admin's base URL is a host the proxy will connect to, so it gets
   the check a reverse site's upstream gets
-  (`AlterneraProxy.Proxy.SsrfProtection.resolve_reverse_upstream/3`): the
+  (`AlterneraProxy.SsrfProtection.resolve_reverse_upstream/3`): the
   installation's SSRF allowlist admits loopback and private hosts, and a
   link-local or metadata address is refused whatever the list says.
   `put/3` refuses an address that is refused as written; a name is looked up
@@ -32,8 +32,8 @@ defmodule AlterneraProxy.Assistant.TenantConfig do
 
   alias AlterneraProxy.Assistant.Agent.OpenaiApi
   alias AlterneraProxy.Assistant.TenantSettings
-  alias AlterneraProxy.Proxy.SsrfProtection
   alias AlterneraProxy.RecordCache
+  alias AlterneraProxy.SsrfProtection
   alias AlterneraProxy.Vault
 
   @ttl_ms 30_000

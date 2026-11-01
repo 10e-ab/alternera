@@ -33,11 +33,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewSetup do
   alias AlterneraProxy.Pipelines.ApiActions
   alias AlterneraProxy.Pipelines.BodySample
   alias AlterneraProxy.Pipelines.ExchangeExecutions
+  alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PreviewInputs
   alias AlterneraProxy.Pipelines.Private
-  alias AlterneraProxy.Testing.ExchangeSnapshot
   alias AlterneraProxyWeb.PipelinesLive.PreviewPanel
 
   @typedoc "What `load/5` read for one exchange (`copy_at`: the time of the linked exchange's copy it runs on)."

@@ -19,8 +19,8 @@ defmodule AlterneraProxy.Proxy.ReverseSite.Validations.UpstreamHostAllowed do
 
   require Logger
 
-  alias AlterneraProxy.Proxy.SsrfAllowlist
-  alias AlterneraProxy.Proxy.SsrfProtection
+  alias AlterneraProxy.SsrfAllowlist
+  alias AlterneraProxy.SsrfProtection
 
   @link_local "is a link-local or metadata address; a site cannot front it"
 

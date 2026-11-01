@@ -65,7 +65,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
   alias AlterneraProxy.Assistant.Backends
   alias AlterneraProxy.Assistant.TenantConfig
   alias AlterneraProxy.ErrorMessage
-  alias AlterneraProxy.Proxy.SsrfAllowlist
+  alias AlterneraProxy.SsrfAllowlist
   alias AlterneraProxy.SystemSettings
   alias AlterneraProxyWeb.Assistant.DataAccess
 
