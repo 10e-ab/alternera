@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ValidateEditor do
+defmodule AlterneraProxy.Plugins.Validate.Editor do
   @moduledoc """
   Editor for a Validate step's settings (`AlterneraProxy.Plugins.Validate`),
   mounted by the pipeline editor once per step:
@@ -22,16 +22,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ValidateEditor do
   others). The schema and On mismatch report as they change (`change`,
   `_target` naming the field), the To list through `targets`,
   `add_target` and `remove_target`. The settings go to the pipeline
-  editor with `PipelinesLive.Editor.notify_step_settings_changed/2`.
+  editor with `Plugin.Editor.notify_step_settings_changed/2`.
   """
-  use AlterneraProxyWeb, :live_component
+  use Phoenix.LiveComponent
   require Logger
+
+  import AlterneraProxy.Plugin.Editor
 
   alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugin.Editor.TargetList
   alias AlterneraProxy.Plugins.Validate
-  alias AlterneraProxyWeb.PipelinesLive.Editor
-  alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
 
   @input_class "alternera-input-sm w-full font-mono"
   @row_input_class "w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-2 focus:ring-blue-500 dark:bg-gray-700 dark:border-gray-600 dark:text-white"
@@ -48,7 +48,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ValidateEditor do
      |> assign(assigns)
      |> assign_new(:errors, fn -> [] end)
      |> assign_new(:read_only, fn -> false end)
-     |> assign_new(:editing_in, fn -> nil end)
      |> assign_new(:parse_error, fn -> nil end)
      |> assign_new(:json_paths, fn -> %{} end)
      |> assign_new(:name_hints, fn -> %{} end)
@@ -132,7 +131,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ValidateEditor do
     if settings == settings(socket.assigns.settings) do
       {:noreply, socket}
     else
-      Editor.notify_step_settings_changed(socket.assigns, settings)
+      notify_step_settings_changed(socket.assigns, settings)
       {:noreply, assign(socket, :settings, settings)}
     end
   end
@@ -195,9 +194,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ValidateEditor do
 
     ~H"""
     <div id={@id} data-step-editor="validate" class="group/code">
-      <StepFields.section_toggle id={@id} editing={@editing_in}>
-        Configuration
-      </StepFields.section_toggle>
+      <.section_toggle id={@id}>Configuration</.section_toggle>
       <div id={"#{@id}-content"} class="mt-2 space-y-2 group-data-[collapsed]/code:hidden">
         <p class="text-xs text-gray-500 dark:text-gray-300">
           Checks the body of this section's message against a JSON Schema (draft 4, 6 or 7). A body that does not match, is not JSON or could not be held fails with type validation and status 400 on a request, 502 on a response, which On error can answer with.

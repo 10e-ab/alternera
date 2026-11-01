@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.Plugins.Validate do
   @moduledoc """
   Checks the body of its section's message against a JSON Schema (drafts
-  4, 6 and 7, `AlterneraProxy.JsonSchema`) and fails with type `validation`
+  4, 6 and 7, `Plugins.Validate.JsonSchema`) and fails with type `validation`
   when it does not hold (FR-091). The error's `status` is 400 for a
   request body and 502 for a response body (the upstream's): an On error
   answering with `${error.status}` uses it; uncaught, the step fails closed
@@ -44,8 +44,10 @@ defmodule AlterneraProxy.Plugins.Validate do
     feature: nil,
     directional: true
 
-  alias AlterneraProxy.JsonSchema
+  @behaviour AlterneraProxy.Plugin.Provisional.Editing
+
   alias AlterneraProxy.Plugin.Targets
+  alias AlterneraProxy.Plugins.Validate.JsonSchema
 
   @keys ~w(direction schema on_invalid targets)
   @on_invalid ~w(fail continue)
@@ -274,7 +276,13 @@ defmodule AlterneraProxy.Plugins.Validate do
   end
 
   @impl true
-  def editor, do: {:builtin, :validate}
+  def editor, do: AlterneraProxy.Plugins.Validate.Editor
+
+  @impl AlterneraProxy.Plugin.Provisional.Editing
+  def initial_settings(_side), do: %{"schema" => %{"type" => "object"}}
+
+  @impl AlterneraProxy.Plugin.Provisional.Editing
+  def configuration_toggle?, do: true
 
   @impl true
   def settings_schema do

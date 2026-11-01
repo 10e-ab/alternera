@@ -25,7 +25,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.NewStep do
 
   defp initial_settings("respond", _side), do: %{"status" => 200}
   defp initial_settings("return", _side), do: %{"value" => ""}
-  defp initial_settings("validate", _side), do: %{"schema" => %{"type" => "object"}}
 
   # A Store step starts as a get that works as it stands: a missing key
   # gives the empty default instead of failing the request.

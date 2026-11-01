@@ -48,7 +48,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   alias AlterneraProxyWeb.PipelinesLive.Plugins.ReturnEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.StoreEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.TransformEditor
-  alias AlterneraProxyWeb.PipelinesLive.Plugins.ValidateEditor
 
   # The fields each subsection of a card holds, as `data-editing-field`
   # marks them inside it: who is in one of them shows on the subsection's
@@ -1062,7 +1061,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   defp editor_module({:builtin, :return}), do: ReturnEditor
   defp editor_module({:builtin, :store}), do: StoreEditor
   defp editor_module({:builtin, :transform}), do: TransformEditor
-  defp editor_module({:builtin, :validate}), do: ValidateEditor
   defp editor_module(module) when is_atom(module) and not is_nil(module), do: module
 
   # What a folded branch or catch holds.

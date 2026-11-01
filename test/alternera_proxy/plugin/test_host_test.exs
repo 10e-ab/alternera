@@ -3,6 +3,7 @@ defmodule AlterneraProxy.Plugin.TestHostTest do
 
   alias AlterneraProxy.Pipelines.PluginHost
   alias AlterneraProxy.Plugin
+  alias AlterneraProxy.Plugin.Provisional.Cache
   alias AlterneraProxy.Plugin.Test.Host
   alias AlterneraProxy.Plugin.UnresolvedVariableError
   alias AlterneraProxy.Settings.Defaults
@@ -88,6 +89,19 @@ defmodule AlterneraProxy.Plugin.TestHostTest do
     assert {:ok, true} = Host.store_delete("t", "s", "k", dry_run?: true)
     assert {:ok, true} = Host.store_delete("t", "s", "k", [])
     assert {:error, :store_key_not_found} = Host.store_update("t", "s", "k", {:replace, 1}, [])
+  end
+
+  test "a cache lives in the calling process, and flushes past its limit" do
+    assert :miss = Cache.get("c", :a)
+    assert :built = Cache.fetch("c", :a, fn -> :built end)
+    assert {:ok, :built} = Cache.get("c", :a)
+    assert :built = Cache.fetch("c", :a, fn -> flunk("kept, not built again") end)
+
+    assert :ok = Cache.put("small", :a, 1, max_entries: 2)
+    assert :ok = Cache.put("small", :b, 2, max_entries: 2)
+    assert :ok = Cache.put("small", :c, 3, max_entries: 2)
+    assert :miss = Cache.get("small", :a)
+    assert {:ok, 3} = Cache.get("small", :c)
   end
 
   test "an error's map has string keys" do

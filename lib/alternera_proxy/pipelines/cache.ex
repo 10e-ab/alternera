@@ -3,7 +3,7 @@ defmodule AlterneraProxy.Pipelines.Cache do
   Owns the `:pipelines_cache` ETS table. The pipeline engine and the
   evaluator keep their per-tenant entries in it under tuple keys
   (`{tenant_id, :pipelines}`, `{tenant_id, :eval_mode}`, …), and
-  `RegexCache`, `HostPattern` and `JsonSchema` memoise in it too, so a
+  `RegexCache`, `HostPattern` and `PluginCache` memoise in it too, so a
   scan of the table (`clear/2`'s `select_delete`) walks every one of them.
   """
 

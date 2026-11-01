@@ -10,7 +10,8 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   A secret reference stays as it was written, which is what a step sees in the
   proxy too, and raises under `allow_secret?: false`. No method is allowed, the
   limits are the proxy's defaults, an error's map is its own fields, and the
-  stores live in the calling process: a test starts empty and sees its own writes.
+  stores and caches live in the calling process: a test starts empty and sees
+  its own writes.
   """
 
   @behaviour AlterneraProxy.Plugin.Host
@@ -123,6 +124,24 @@ defmodule AlterneraProxy.Plugin.Test.Host do
 
     {:ok, entries, %{truncated: length(matching) > limit}}
   end
+
+  @impl true
+  def cache_get(name, key) do
+    case cached(name) do
+      %{^key => value} -> {:ok, value}
+      _none -> :miss
+    end
+  end
+
+  @impl true
+  def cache_put(name, key, value, max_entries) do
+    held = cached(name)
+    held = if map_size(held) >= max_entries, do: %{}, else: held
+    Process.put({__MODULE__, :cache, name}, Map.put(held, key, value))
+    :ok
+  end
+
+  defp cached(name), do: Process.get({__MODULE__, :cache, name}, %{})
 
   defp stored(tenant, name), do: Process.get({__MODULE__, tenant, name}, %{})
 

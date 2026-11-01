@@ -83,7 +83,8 @@ stable.
   name `Plugin.Host`, `Plugin.Targets`, `Plugin.Template`, `Plugin.Body`,
   `Plugin.Variables`, `Plugin.JsonPath` and `Plugin.Editor.props/0`, which it does
   not name today. Each is reviewed before it is named: naming one is the promise.
-- **Provisional:** capabilities added for Script. They live under
+- **Provisional:** capabilities added for a plugin of ours, so far Script and
+  Validate. They live under
   `AlterneraProxy.Plugin.Provisional.*`, their documentation says so, and a
   change to them needs a changelog line but no new major. One moves to stable
   only when a plugin outside this repository has used it and it has not changed
@@ -226,6 +227,11 @@ logic was a few lines of Gleam, so this proves the route, not a scripting plugin
 8. My Script 2.0: a real plugin in a project of its own, built through the plugins
    file. Done: `examples/my_script`, and the CI job "Build with a plugins file"
    runs it on a real response. That is the proof.
+
+After the plan, Validate moved the same way: `Plugins.Validate.JsonSchema` and
+`Plugins.Validate.Editor` sit beside it, it calls nothing past the SDK, and
+`Plugin.Provisional.Cache`, with `cache_get/2` and `cache_put/4` on the host, took
+the place of writing to `:pipelines_cache` by name.
 
 Steps 1 and 3 to 6 can stop at any point and leave the proxy better than they
 found it, which makes this a safe thing to try. The length of the two allow-lists
