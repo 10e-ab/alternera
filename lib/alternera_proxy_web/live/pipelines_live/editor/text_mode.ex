@@ -166,6 +166,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
         socket =
           socket
           |> assign(:text_typed, text)
+          |> assign(:text_unreadable, false)
           |> SessionBridge.show_document(doc)
           |> then(&Editor.put_sections(&1, &1.assigns.sections))
           |> PreviewRuntime.refresh_preview()
@@ -179,7 +180,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
             "does not read: #{Enum.map_join(diagnostics, "; ", & &1.message)}"
         )
 
-        {:noreply, push_diagnostics(socket, diagnostics)}
+        {:noreply, socket |> assign(:text_unreadable, true) |> push_diagnostics(diagnostics)}
     end
   end
 
@@ -197,6 +198,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
     {:noreply,
      socket
      |> assign(:text_errors, nil)
+     |> assign(:text_unreadable, false)
      |> push_event("pipeline_text:set", %{id: dom_id(assigns), text: text(assigns)})
      |> push_event("pipeline_text:schema", %{id: dom_id(assigns), schema: schema(assigns)})
      |> assign(:text_marks, nil)
@@ -404,6 +406,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
     else
       socket
       |> assign(:text_errors, nil)
+      |> assign(:text_unreadable, false)
       |> push_event("pipeline_text:set", %{id: dom_id(assigns), text: text})
       |> assign(:text_typed, nil)
       |> push_marks()
@@ -425,6 +428,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
   attr :read_only, :boolean, required: true
   attr :session_form_errors, :list, required: true
   attr :text_errors, :list, default: nil, doc: "the last change's errors, nil before one"
+  attr :unreadable, :boolean, default: false, doc: "the last change's text did not read"
   attr :ai, :boolean, default: false, doc: "whether suggestions are offered (`assign_ai/1`)"
   attr :myself, :any, required: true
   attr :dom_prefix, :string, required: true
@@ -473,6 +477,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
         label="Pipeline as YAML"
         read_only={@read_only}
         ai={@ai}
+        unreadable={@unreadable}
         target={@myself}
       >
         <:note>

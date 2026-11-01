@@ -858,6 +858,11 @@ field's key); they do not stop the change. The banner over the text
 one in its own words and several as a count of the lines marked, because
 the session's save check never sees text that does not read; until a
 change, and after the text is replaced, it shows the session's check.
+Text that does not read is in the browser alone, so `text_unreadable`
+draws the `UnsavedGuard` hook in `YamlTextEditor` until a change reads or
+the text is replaced; the test editor and the flow's test text do the same.
+The hook asks once for a click when two are drawn. Closing a Workbench tab
+does not leave the page, so this guard does not cover it.
 Another client's operations
 (`{:ops, …}`, `{:resync, …}`) replace the text with
 `pipeline_text:set`. Completion and hover read the text's indentation
@@ -1094,6 +1099,14 @@ A read stops after 5 seconds. The tab does not subscribe to the
 `test-execution:<id>` Workbench item, or `/tests?execution_id=<id>` with
 the Workbench off. The form stays drawn under every tab, without its
 fields, because the modal's Save submits it by id.
+
+The heading is sticky in the modal body, so the body scrolls under it and
+not under the modal's floating controls. A sticky element stays inside
+its parent, and the form holds the heading while Text, Executions and
+History are drawn after the form, so with no fields
+(`Tabs.fields?/1` false) the form is `display: contents` and the heading's
+parent is the editor. The editor is `relative` for the cursors' overlay,
+which the form positions only while it has fields.
 
 History (`TestsLive.Editor.History`) shares `Components.VersionList` with
 the flow's History. A test's version records are `:changes_only`, so

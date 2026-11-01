@@ -273,7 +273,8 @@ editor) navigates the page behind and leaves the Workbench open.
 - **Editors start at the top line:** an editor's tab shows no frame title
   (`Item.own_heading?/0`); the editor's own heading shares its line with
   the floating Assistant and Close controls (`alternera_modal`'s
-  `float_header`), and the draft note sits in the heading.
+  `float_header`), and the draft note sits in the heading. That heading
+  is sticky, so the body scrolls under it and never under those controls.
 
 ## Decided (2026-10-27): panes, up to four
 

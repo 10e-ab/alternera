@@ -11,6 +11,10 @@ defmodule AlterneraProxyWeb.Components.YamlTextEditor do
   `events` (`"<events>_change"`, `"<events>_open"`, `"<events>_suggest"`;
   back `"<events>:set"`, `":diagnostics"`, `":schema"`, `":suggestion"`,
   `":marks"`, the others' places, `EditingTextMarks`).
+
+  Text that does not read goes nowhere: it is in this browser alone, not in
+  the draft, so while it is (`unreadable`) the `UnsavedGuard` hook asks
+  before the page is left.
   Its ids are `id` and, under it, `-source` (the textarea), `-editor` (the
   editor's parent), `-suggest` and `-suggest-status` (Suggest, when `ai`).
   """
@@ -24,6 +28,7 @@ defmodule AlterneraProxyWeb.Components.YamlTextEditor do
   attr :label, :string, required: true, doc: "the textarea's accessible name"
   attr :read_only, :boolean, required: true
   attr :ai, :boolean, default: false, doc: "whether Suggest is offered"
+  attr :unreadable, :boolean, default: false, doc: "the last change's text did not read"
   attr :target, :any, required: true, doc: "the component the hook's events go to"
   slot :note, doc: "the line above the editor, beside Suggest"
 
@@ -50,6 +55,14 @@ defmodule AlterneraProxyWeb.Components.YamlTextEditor do
       >
         <.icon name="hero-sparkles" class="w-3.5 h-3.5 mr-1" /> Suggest
       </button>
+    </div>
+    <div
+      :if={@unreadable}
+      id={@id <> "-unreadable"}
+      phx-hook="UnsavedGuard"
+      data-message="The text has errors, so your latest changes are not in the draft. Leave and lose them?"
+      class="hidden"
+    >
     </div>
     <div
       id={@id}

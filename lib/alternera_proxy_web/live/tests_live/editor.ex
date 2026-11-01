@@ -1303,6 +1303,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
       |> assign_new(:condition_validation_errors, fn -> %{} end)
       |> assign_new(:show_ignore_rules, fn -> false end)
       |> assign_new(:editor_tab, fn -> :configuration end)
+      |> assign_new(:text_unreadable, fn -> false end)
       |> assign_new(:editor_executions, fn -> nil end)
       |> assign_new(:execution_picked, fn -> nil end)
       |> assign_new(:execution_shown, fn -> nil end)
@@ -2900,6 +2901,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
         socket
         |> push_event("test_text:set", %{id: TextMode.dom_id(socket.assigns), text: text})
         |> assign(:text_typed, nil)
+        |> assign(:text_unreadable, false)
 
       _same ->
         socket
@@ -3257,7 +3259,8 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
      socket
      |> push_event("test_text:set", %{id: id, text: shown_text(socket) || ""})
      |> push_event("test_text:schema", %{id: id, schema: TextMode.schema()})
-     |> assign(:text_marks, nil)}
+     |> assign(:text_marks, nil)
+     |> assign(:text_unreadable, false)}
   end
 
   # The text as typed: when it reads, the working copy (the event path then
@@ -3268,7 +3271,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
 
     case TextMode.read(text, wanted_doc(socket), socket.assigns.masking) do
       {:ok, doc} ->
-        socket = show_document(socket, doc)
+        socket = socket |> assign(:text_unreadable, false) |> show_document(doc)
         {:noreply, push_text_diagnostics(socket, TextMode.diagnostics(text, doc, socket.assigns))}
 
       {:error, diagnostics} ->
@@ -3277,7 +3280,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
             "does not read: #{Enum.map_join(diagnostics, "; ", & &1.message)}"
         )
 
-        {:noreply, push_text_diagnostics(socket, diagnostics)}
+        {:noreply, socket |> assign(:text_unreadable, true) |> push_text_diagnostics(diagnostics)}
     end
   end
 

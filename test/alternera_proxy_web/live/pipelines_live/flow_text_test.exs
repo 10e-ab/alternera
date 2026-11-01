@@ -112,6 +112,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextTest do
     assert [%{"id" => "late-tag", "plugin" => "rewrite"}] = stored.after
   end
 
+  test "text that does not read asks before the page is left, until it reads", %{
+    conn: conn,
+    pipeline: pipeline
+  } do
+    view = text_layout(conn, pipeline)
+    text = current_text(view)
+    refute has_element?(view, "#pipeline-text-unreadable")
+
+    view
+    |> element("#pipeline-text")
+    |> render_hook("pipeline_text_change", %{"text" => text <> "bogus: 1\n"})
+
+    assert has_element?(view, "#pipeline-text-unreadable[phx-hook=UnsavedGuard]")
+
+    view |> element("#pipeline-text") |> render_hook("pipeline_text_change", %{"text" => text})
+
+    refute has_element?(view, "#pipeline-text-unreadable")
+  end
+
   test "text that does not read changes nothing and comes back with its line", %{
     conn: conn,
     pipeline: pipeline

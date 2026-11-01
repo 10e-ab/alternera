@@ -2,7 +2,7 @@
      another test's editor replaces the component instead of morphing its
      root into the next one's (see the pipeline editor's root). --%>
 <div id={"test-editor-component-#{@id}"} class="contents">
-  <div id={@dom_prefix <> "test-editor"}>
+  <div id={@dom_prefix <> "test-editor"} class="relative">
     <.callout
       :if={@editing_watching && not @read_only_access}
       id={@dom_prefix <> "test-editing-watching"}
@@ -158,13 +158,22 @@
       phx-target={@myself}
       phx-change="validate"
       phx-submit="save"
-      class="relative"
+      class={if(Tabs.fields?(assigns), do: "relative", else: "contents")}
     >
       <%!-- The title, the top line of the modal: it stops short of the
          modal's controls, which float over its right end
-         (`alternera_modal`'s `float_header`). Its bottom edge turns amber
+         (`alternera_modal`'s `float_header`). It sticks as the pipeline
+         editor's does (`Heading`, which says why the offsets): the body
+         scrolls under it, not under those controls. A sticky element stays
+         inside its parent, and with no fields the form ends with its tab
+         bar while Text, Executions and History are drawn after it, hence
+         `contents` on the form there; the cursors' overlay then measures
+         from the `relative` editor around it. Its bottom edge turns amber
          while the Enabled switch in it is off. --%>
-      <div class={["mb-2 pb-2 min-w-0 xl:pr-36", EnabledSwitch.heading_class()]}>
+      <div class={[
+        "sticky top-[calc(var(--alternera-editor-top,0px)-1rem)] z-20 -mt-4 pt-4 mb-2 pb-2 min-w-0 xl:pr-36 bg-white dark:bg-gray-800",
+        EnabledSwitch.heading_class()
+      ]}>
         <%!-- 40px, the floating controls' line, so the title sits level
            with them. --%>
         <div class="flex h-10 min-w-0 items-center gap-3">
@@ -1274,6 +1283,7 @@
         text={@layout_text || ""}
         read_only={@read_only}
         ai={Map.get(assigns, :text_ai, false)}
+        unreadable={@text_unreadable}
         myself={@myself}
         dom_prefix={@dom_prefix}
       />
