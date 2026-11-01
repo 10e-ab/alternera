@@ -77,8 +77,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
     {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, name: "Later")
     view = open(ctx.conn)
 
-    view |> element("#release-preview-#{ready.id}") |> render_click()
-    assert has_element?(view, "#pipelines-releases-preview-target", "release #{ready.number}")
+    view
+    |> form("#pipelines-releases-preview-target", %{"release_id" => ready.id})
+    |> render_change()
+
+    assert has_element?(view, "#pipelines-releases-preview-choice option[selected]", "Later")
 
     view |> element("#release-export-#{ready.id}") |> render_click()
     assert_push_event(view, "download", %{filename: filename, content: content})
@@ -87,7 +90,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
 
     view |> element("#release-delete-#{ready.id}") |> render_click()
     refute has_element?(view, "#release-#{ready.id}")
-    refute has_element?(view, "#pipelines-releases-preview-target", "release #{ready.number}")
+    refute has_element?(view, "#pipelines-releases-preview-choice option", "Later")
   end
 
   test "the list marks a pipeline saved since the release", ctx do

@@ -88,7 +88,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModalReleaseTest do
     view = open(ctx, @pipeline)
 
     assert has_element?(view, "#replay-release-preview[checked]")
-    assert has_element?(view, "#replay-pipeline-callout", "Runs the release preview")
+    assert has_element?(view, "#replay-pipeline-callout", "Runs the saved pipelines")
 
     view
     |> form("#replay-modal-form")
@@ -96,6 +96,16 @@ defmodule AlterneraProxyWeb.Components.ReplayModalReleaseTest do
 
     refute has_element?(view, "#replay-release-preview[checked]")
     assert has_element?(view, "#replay-pipeline-callout", "Runs what is live")
+  end
+
+  test "the callout names the release the preview is aimed at", ctx do
+    {:ok, tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+    {:ok, ready} = Releases.create(tenant.id, ctx.user, name: "Later")
+    {:ok, _tenant} = Releases.set_preview_release(tenant, ready.id, ctx.user)
+
+    view = open(ctx, @pipeline)
+
+    assert has_element?(view, "#replay-pipeline-callout", "Release #{ready.number}: Later")
   end
 
   test "starts off from the monitor, and a direct send cannot use it", ctx do

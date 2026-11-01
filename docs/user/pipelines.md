@@ -5470,7 +5470,6 @@ in it. From there:
 - **Export** downloads it as one file with its pipelines at the pinned
   revisions, to [import](import-export.md#moving-a-release-to-another-environment)
   somewhere else. Any release can be exported.
-- **Preview** aims preview traffic at it.
 - **Delete** removes a ready release. The saved pipelines stay.
 
 The release that went live last is **Active** and the ones before it are
@@ -5486,11 +5485,11 @@ To try changes on real traffic, press **New token** under **Preview**
 and copy the token, which is shown once and lasts 24 hours. Send it as
 the `ALTERNERA-RELEASE-PREVIEW` header, or as the
 `alternera_release_preview` query parameter where a browser cannot set a
-header. That request runs the saved pipelines, or, once you press
-**Preview** on a ready release, what is live with that release's pipelines
-over it, which is what activating it would serve. Its Call steps call the
-same set, and any other request runs what is live. Activating or deleting
-the release sets the preview back to what is saved. The token is removed
+header. **Preview traffic gets** says what that request runs: the saved
+pipelines, or a ready release, which means what is live with that release's
+pipelines over it, as activating it would serve. Its Call steps call the same
+set, and any other request runs what is live. Activating or deleting the
+release sets the choice back to the saved pipelines. The token is removed
 before the request goes on, right or wrong, and is redacted in the
 recording whatever the tenant's redaction settings say. Only the request
 carrying it is previewed, so a page's images and scripts are not.

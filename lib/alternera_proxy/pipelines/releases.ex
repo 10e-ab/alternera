@@ -94,6 +94,27 @@ defmodule AlterneraProxy.Pipelines.Releases do
     @replay_pass_prefix <> InternalAuth.issue(tenant_id, release_preview: true)
   end
 
+  @doc "A release as a person reads it."
+  @spec label(PipelineRelease.t()) :: String.t()
+  def label(%{number: number, name: nil}), do: "Release #{number}"
+  def label(%{number: number, name: name}), do: "Release #{number}: #{name}"
+
+  @doc "What preview traffic of `tenant_id` gets, as a sentence's end."
+  @spec preview_target(String.t()) :: String.t()
+  def preview_target(tenant_id) do
+    case Map.get(SettingsCache.get_settings(tenant_id), :release_preview_release_id) do
+      nil -> "the saved pipelines"
+      id -> preview_target(tenant_id, id)
+    end
+  end
+
+  defp preview_target(tenant_id, release_id) do
+    case get(tenant_id, release_id, SystemActor.new()) do
+      {:ok, release} -> label(release)
+      {:error, _logged} -> "the release preview"
+    end
+  end
+
   @doc "Whether saves in `tenant_id` wait for a release."
   @spec control?(String.t() | nil) :: boolean()
   def control?(tenant_id) do

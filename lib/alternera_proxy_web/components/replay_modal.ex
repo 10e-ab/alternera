@@ -1380,7 +1380,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
         "Runs saved revision #{assigns.pipeline.revision}."
 
       release_preview?(assigns) ->
-        "Runs the release preview."
+        "Runs #{Releases.preview_target(assigns.tenant_id)}."
 
       true ->
         "Runs what is live, which may not be saved revision #{assigns.pipeline.revision}."

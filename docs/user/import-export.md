@@ -113,8 +113,9 @@ in one environment is what goes live in the next.
 3. Upload the file under **Import**. There is no mode to pick: the
    pipelines are written as they are in the file, a pipeline the target
    has by id or name is updated, and a new one is created.
-4. The release appears on the target as **Ready**, marked imported. Press
-   **Preview** on it, make a **New token**, and try it on real traffic.
+4. The release appears on the target as **Ready**, marked imported. Pick it
+   under **Preview traffic gets**, make a **New token**, and try it on real
+   traffic.
 5. Press **Activate** when you are ready. A pipeline of the target's own
    that the file does not hold is left as it is.
 

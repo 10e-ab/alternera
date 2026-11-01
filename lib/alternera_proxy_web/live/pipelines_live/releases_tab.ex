@@ -173,11 +173,29 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
         </.alternera_section>
 
         <.alternera_section title="Preview">
-          <p
+          <.form
+            for={%{}}
             id="pipelines-releases-preview-target"
-            class="text-sm text-gray-600 dark:text-gray-300 mb-3"
+            phx-change="set_preview_target"
+            phx-target={@myself}
+            class="mb-3 flex items-center gap-3 text-sm"
           >
-            {preview_target(@tenant, @releases)} Every other request gets what is live. The token is removed before the request goes on.
+            <label for="pipelines-releases-preview-choice" class="text-gray-600 dark:text-gray-300">
+              Preview traffic gets
+            </label>
+            <.input
+              type="select"
+              id="pipelines-releases-preview-choice"
+              name="release_id"
+              value={@tenant.release_preview_release_id || ""}
+              options={preview_options(@releases, @current_id)}
+              control_size="sm"
+              class="w-72"
+              disabled={!@can_write}
+            />
+          </.form>
+          <p class="text-sm text-gray-600 dark:text-gray-300 mb-3">
+            Every other request gets what is live. The token is removed before the request goes on.
           </p>
           <div :if={@new_token} class="mb-3 space-y-2">
             <.callout kind={:info}>Copy the token now: it is not shown again.</.callout>
@@ -279,17 +297,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
               <td>{map_size(release.selection)}</td>
               <td class="text-right space-x-1 whitespace-nowrap">
                 <%= if status(release, @current_id) == :ready and @can_write and @tenant.release_control do %>
-                  <button
-                    type="button"
-                    id={"release-preview-#{release.id}"}
-                    phx-click="preview_release"
-                    phx-value-id={release.id}
-                    phx-target={@myself}
-                    aria-pressed={to_string(previewed?(@tenant, release))}
-                    class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-                  >
-                    {if previewed?(@tenant, release), do: "Stop preview", else: "Preview"}
-                  </button>
                   <button
                     type="button"
                     id={"release-activate-#{release.id}"}
@@ -412,12 +419,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
     end)
   end
 
-  def handle_event("preview_release", %{"id" => id}, socket) do
+  def handle_event("set_preview_target", %{"release_id" => id}, socket) do
     with_write(socket, "aim the preview", fn socket ->
       %{tenant: tenant, current_user: user} = socket.assigns
-      target = if tenant.release_preview_release_id != id, do: id
 
-      case Releases.set_preview_release(tenant, target, user) do
+      case Releases.set_preview_release(tenant, text(id), user) do
         {:ok, tenant} -> assign(socket, :tenant, tenant)
         {:error, _logged} -> put_flash(socket, :error, "The preview could not be changed")
       end
@@ -534,16 +540,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
   defp status(%{id: id}, id), do: :active
   defp status(_release, _current_id), do: :earlier
 
-  defp previewed?(tenant, release), do: tenant.release_preview_release_id == release.id
-
-  defp preview_target(%{release_preview_release_id: nil}, _releases),
-    do: "A request with the token gets the saved pipelines."
-
-  defp preview_target(%{release_preview_release_id: id}, releases) do
-    case Enum.find(releases, &(&1.id == id)) do
-      nil -> "A request with the token gets the saved pipelines."
-      release -> "A request with the token gets release #{release.number}."
-    end
+  defp preview_options(releases, current_id) do
+    ready = Enum.filter(releases, &(status(&1, current_id) == :ready))
+    [{"The saved pipelines", ""} | Enum.map(ready, &{Releases.label(&1), &1.id})]
   end
 
   defp text(value) do
