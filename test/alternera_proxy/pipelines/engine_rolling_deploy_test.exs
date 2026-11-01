@@ -5,7 +5,7 @@ defmodule AlterneraProxy.Pipelines.EngineRollingDeployTest do
   engine survives a message it does not know.
   """
 
-  use AlterneraProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: true
 
   import AlterneraProxy.TestHelpers
 
