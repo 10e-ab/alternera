@@ -555,6 +555,19 @@ defmodule AlterneraProxy.Testing.TestFromExchangeTest do
   end
 
   describe "params/4 test-id condition" do
+    test "the call depth header is no condition: matching never sees it" do
+      params =
+        full_exchange(%{
+          request_headers: %{"alternera-proxy-depth" => "3", "alternera-proxy-env" => "staging"}
+        })
+        |> TestFromExchange.params(:mock, "tenant-1")
+
+      fields = params.conditions |> Map.values() |> Enum.map(& &1["field"])
+      assert "alternera-proxy-env" in fields
+      refute "alternera-proxy-depth" in fields
+      assert TestFromExchange.creation_instruction_header?("Alternera-Proxy-Depth")
+    end
+
     test "minted and adopted ids get the same condition" do
       minted = TestFromExchange.params(full_exchange(), :mock, "tenant-1").conditions["2"]
 

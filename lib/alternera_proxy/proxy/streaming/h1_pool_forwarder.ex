@@ -112,11 +112,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # This list is scrubbed EARLY, before the parsed head is built, so nothing
   # downstream can read a credential the proxy hop owns.
   #
-  # `x-alternera-proxy-depth` is the proxy's own too: a pipeline's Request
-  # step sets it on its call (`Proxy.ForwardCall`), and the door reads it
-  # into the exchange's starting call depth (`ForwardCall.call_depth/1`) before
-  # the scrub drops it.
-  @upstream_strip_request_headers ~w(proxy-authorization proxy-connection x-alternera-proxy-depth)
+  # `ForwardCall.depth_header/0` is the proxy's own too, and the scrub adds it
+  # to this list: a pipeline's Request step sets it on its call
+  # (`Proxy.ForwardCall`), and the door reads it into the exchange's starting
+  # call depth (`ForwardCall.call_depth/1`) before the scrub drops it.
+  @upstream_strip_request_headers ~w(proxy-authorization proxy-connection)
 
   # Upgrade-offer headers, stripped LATE — at the wire send, not at parse.
   #
@@ -5054,25 +5054,21 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  # Drop `@upstream_strip_request_headers` from both the parsed `{name, value}`
-  # list (names already lowercased) and the raw header block, keeping the two
-  # in sync. The block is filtered line-by-line so surviving headers retain
-  # their original wire casing and order.
+  # Drop `@upstream_strip_request_headers` and the depth header from both the
+  # parsed `{name, value}` list (names already lowercased) and the raw header
+  # block, keeping the two in sync. The block is filtered line-by-line so
+  # surviving headers retain their original wire casing and order.
   defp scrub_upstream_request_headers(headers, headers_block) do
-    scrubbed_headers =
-      Enum.reject(headers, fn {name, _value} -> name in @upstream_strip_request_headers end)
+    stripped = [ForwardCall.depth_header() | @upstream_strip_request_headers]
+    scrubbed_headers = Enum.reject(headers, fn {name, _value} -> name in stripped end)
 
     scrubbed_block =
       headers_block
       |> :binary.split("\r\n", [:global])
-      |> Enum.reject(&stripped_request_header_line?/1)
+      |> Enum.reject(&header_line_named?(&1, stripped))
       |> Enum.join("\r\n")
 
     {scrubbed_headers, scrubbed_block}
-  end
-
-  defp stripped_request_header_line?(line) do
-    header_line_named?(line, @upstream_strip_request_headers)
   end
 
   # Drop the upgrade offer from the assembled wire block, at the last moment

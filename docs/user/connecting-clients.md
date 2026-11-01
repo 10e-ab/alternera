@@ -315,8 +315,10 @@ Hop-by-hop headers — `Proxy-Connection`, `Proxy-Authorization`,
 names — are stripped before a request goes upstream, so a client's
 `Connection: close` closes only its own connection to the proxy, never
 the proxy's pooled connection to the server. The monitor still shows
-them as the client sent them. Nothing is added on the forward path, and
-there are no `X-Alternera-Proxy-*` headers to look for. A request head of
+them as the client sent them. Nothing is added on the forward path. The
+one header the proxy keeps to itself is `Alternera-Proxy-Depth`, which
+counts how deep a pipeline's Request and Call steps have nested: it is
+read at the door and never reaches the upstream. A request head of
 more than 100 headers or 8 KiB is refused with
 `431 Request Header Fields Too Large`, a malformed head with
 `400 Bad Request`, and a request body that trickles in below 500 bytes

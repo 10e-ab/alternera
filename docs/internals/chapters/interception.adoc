@@ -2233,11 +2233,11 @@ exchange's outbound pipeline time (<<recording>>). A failed step carries
 `outbound_us` on its error, which `Runner.fail_step/4` moves onto the
 failed outcome's summary.
 
-The depth crosses the hop in the request header `x-alternera-proxy-depth`
+The depth crosses the hop in the request header `alternera-proxy-depth`
 (`ForwardCall.depth_header/0`), the caller's `call_depth` plus one. Both
 doors read it with `ForwardCall.call_depth/1` (a small non-negative
 integer, else 0): the H1 head parser before the scrub that drops it with
-`proxy-authorization` (`@upstream_strip_request_headers`) into
+`@upstream_strip_request_headers` into
 `parsed.call_depth` and the pipeline request's `call_depth`;
 `H2HolderCodec.build_pipeline_request/2` from the decoded headers,
 leaving it out of the headers the pipelines see; `HeaderTranslator`
@@ -6643,8 +6643,9 @@ hold the failure. A Request step's calls carry no test header, so they
 create nothing of their own: they become the test's stubs.
 
 `ALTERNERA-PROXY-*` headers ride through to the upstream unchanged (the
-streaming path strips only `proxy-authorization`, `proxy-connection` and
-the hop-by-hop fields `Connection` names),
+streaming path strips only `proxy-authorization`, `proxy-connection`,
+the hop-by-hop fields `Connection` names and `alternera-proxy-depth`, the
+one name under the prefix that is the proxy's own),
 so an instrumented client's headers are visible to the backend it is
 testing. A created test stores the request headers as recorded, prefix
 included. Two narrower rules apply instead: `TestFromExchange` never
@@ -6657,7 +6658,10 @@ call carried becomes a header-equality condition; and a mock's stored
 writes those itself. Replay strips the prefix outright so a replayed
 exchange cannot re-trigger creation. Any `ALTERNERA-PROXY-*` header that is
 not one of the control headers below also becomes a label on the created
-test.
+test. The depth header is left out of both: `TestHook.control_header_key?/1`
+refuses it, so it is no label, and `creation_instruction_header?/1` counts
+it, so it is no condition. The H2 door's recording and test hooks read the
+unscrubbed list, so both rules are needed there.
 
 A mock is built from the response before the pipelines, because serving it
 runs the response steps again (<<mock-response-steps>>): a mock made from

@@ -68,6 +68,7 @@ defmodule AlterneraProxy.Pipelines.PreviewUpstream do
   alias AlterneraProxy.Compression
   alias AlterneraProxy.Pipelines.SavedStepOutputs
   alias AlterneraProxy.Pipelines.WireSecrets
+  alias AlterneraProxy.Proxy.ForwardCall
   alias AlterneraProxy.Proxy.ReplayExecutor
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.Testing.ExchangeSnapshot
@@ -82,10 +83,10 @@ defmodule AlterneraProxy.Pipelines.PreviewUpstream do
   @safe_methods ~w(GET HEAD OPTIONS)
 
   # Owned by the proxy or the transport on the way out, so never part of
-  # what the pipeline decides to send.
+  # what the pipeline decides to send. `ignored_headers/0` adds the depth
+  # header (`ForwardCall.depth_header/0`).
   @ignored_headers ~w(host content-length connection keep-alive proxy-connection
-    proxy-authorization proxy-authenticate te trailer transfer-encoding upgrade
-    x-alternera-proxy-depth)
+    proxy-authorization proxy-authenticate te trailer transfer-encoding upgrade)
 
   # Above this a kept response body goes to a file (`keep_body/3`): the cap
   # of one saved value. Read at run time: `SavedStepOutputs` aliases this module.
@@ -103,7 +104,7 @@ defmodule AlterneraProxy.Pipelines.PreviewUpstream do
 
   @doc "The header names the fingerprint leaves out."
   @spec ignored_headers() :: [String.t()]
-  def ignored_headers, do: @ignored_headers
+  def ignored_headers, do: [ForwardCall.depth_header() | @ignored_headers]
 
   @doc "Whether playing `method` only reads (it plays without a confirmation)."
   @spec safe_method?(String.t()) :: boolean()
@@ -749,9 +750,11 @@ defmodule AlterneraProxy.Pipelines.PreviewUpstream do
 
   # Headers compared: names lowercased, the ignored ones out, sorted.
   defp comparable_headers(headers) do
+    ignored = ignored_headers()
+
     headers
     |> Enum.map(fn {name, value} -> {String.downcase(name), value} end)
-    |> Enum.reject(fn {name, _} -> name in @ignored_headers end)
+    |> Enum.reject(fn {name, _} -> name in ignored end)
     |> Enum.sort()
   end
 

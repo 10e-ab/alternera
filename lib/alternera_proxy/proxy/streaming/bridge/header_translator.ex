@@ -8,6 +8,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   "Header translation rules (detail)".
   """
 
+  alias AlterneraProxy.Proxy.ForwardCall
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
 
   @type h2_header_pair :: {String.t(), String.t()}
@@ -18,11 +19,11 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   # `Connection` header's value list is also hop-by-hop and dropped at the
   # boundary.
   #
-  # `x-alternera-proxy-depth` is the proxy's own (`Proxy.ForwardCall`), read at
-  # the door and never forwarded.
+  # `ForwardCall.depth_header/0` is the proxy's own, read at the door and never
+  # forwarded: the translation drops it with these.
   @standard_hop_by_hop ~w(connection keep-alive transfer-encoding te trailer
                           upgrade proxy-connection proxy-authenticate
-                          proxy-authorization x-alternera-proxy-depth)
+                          proxy-authorization)
 
   # Headers scrubbed from H2 requests forwarded H2→H2 (the holder path):
   # proxy-internal credentials plus the RFC 9113 §8.2.2 connection-specific
@@ -34,10 +35,9 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   # `strip_upgrade_offer_lines/1`, but that operates on `headers_block`, which
   # this bridge never reads — it takes `parsed.headers`. Without it here, an
   # h2c request that fell through to bridging still carried HTTP2-Settings to
-  # the H2 upstream.
+  # the H2 upstream. `ForwardCall.depth_header/0` goes the same way.
   @h2_request_scrub ~w(proxy-authorization proxy-connection connection
-                       keep-alive transfer-encoding upgrade http2-settings
-                       x-alternera-proxy-depth)
+                       keep-alive transfer-encoding upgrade http2-settings)
 
   # RFC 7230 §3.2.6 token: the set of characters allowed in an HTTP method.
   # Notably excludes SP, CR, LF and other separators — the chars that would
@@ -477,12 +477,14 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.HeaderTranslator do
   """
   @spec scrub_h2_request_headers([h2_header_pair()]) :: [h2_header_pair()]
   def scrub_h2_request_headers(decoded) do
+    depth_header = ForwardCall.depth_header()
+
     Enum.reject(decoded, fn {k, v} ->
       lower = String.downcase(k)
 
       cond do
         String.starts_with?(lower, ":") -> false
-        lower in @h2_request_scrub -> true
+        lower in @h2_request_scrub or lower == depth_header -> true
         lower == "te" -> String.downcase(String.trim(v)) != "trailers"
         true -> false
       end
@@ -781,6 +783,6 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.HeaderTranslator do
         |> Enum.map(&String.downcase/1)
       end)
 
-    MapSet.new(@standard_hop_by_hop ++ connection_values)
+    MapSet.new([ForwardCall.depth_header() | @standard_hop_by_hop] ++ connection_values)
   end
 end

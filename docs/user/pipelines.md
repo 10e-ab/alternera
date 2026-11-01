@@ -4985,7 +4985,7 @@ same proxy-user opt-in and tenant switches apply, and so do the
 
 The test is saved as **Save as pipeline test** saves one, with the
 innermost pipeline that applied as its owner, the test id as its capture
-id (not as a header of its input) and any other `ALTERNERA-PROXY-*` header
+id (not as a header of its input) and any other `ALTERNERA-PROXY-*` header but `ALTERNERA-PROXY-DEPTH`
 as a label. Only the request
 that enters the pipelines needs the header: the calls its Request steps
 make become the test's stubs. A request no pipeline applied to saves
