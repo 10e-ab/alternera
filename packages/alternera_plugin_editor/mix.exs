@@ -19,6 +19,9 @@ defmodule AlterneraPluginEditor.MixProject do
   end
 
   defp deps do
-    [{:phoenix_live_view, "~> 1.2.0"}]
+    [
+      {:alternera_plugin_sdk, path: "../alternera_plugin_sdk"},
+      {:phoenix_live_view, "~> 1.2.0"}
+    ]
   end
 end

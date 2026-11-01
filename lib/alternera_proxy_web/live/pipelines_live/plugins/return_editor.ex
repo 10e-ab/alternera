@@ -22,7 +22,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ReturnEditor do
 
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
-  alias AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker
+  alias AlterneraProxy.Plugin.Editor.LocationPicker
 
   @modes [{"Value", "value"}, {"From", "from"}]
 

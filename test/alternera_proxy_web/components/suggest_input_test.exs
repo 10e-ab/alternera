@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.Components.SuggestInputTest do
+defmodule AlterneraProxy.Plugin.Editor.SuggestInputTest do
   @moduledoc """
   Locks the markup contract the SuggestInput hook depends on: the hook sits
   on the input, reads `data-suggestions` as a JSON array and builds its list
@@ -11,7 +11,7 @@ defmodule AlterneraProxyWeb.Components.SuggestInputTest do
 
   import Phoenix.LiveViewTest, only: [render_component: 2]
 
-  alias AlterneraProxyWeb.Components.SuggestInput
+  alias AlterneraProxy.Plugin.Editor.SuggestInput
 
   defp render(assigns), do: render_component(&SuggestInput.suggest_input/1, assigns)
 
@@ -21,7 +21,10 @@ defmodule AlterneraProxyWeb.Components.SuggestInputTest do
     html = render(id: "name", name: "name", suggestions: ["accept", "x-trace"])
     input = input(html)
 
-    assert LazyHTML.attribute(input, "phx-hook") == ["SuggestInput"]
+    assert LazyHTML.attribute(input, "phx-hook") == [
+             "AlterneraProxy.Plugin.Editor.SuggestInput.SuggestInput"
+           ]
+
     assert LazyHTML.attribute(input, "autocomplete") == ["off"]
     assert LazyHTML.attribute(input, "data-suggestions") == [~s(["accept","x-trace"])]
 

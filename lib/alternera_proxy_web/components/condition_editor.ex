@@ -66,7 +66,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
   use Phoenix.Component
 
   import AlterneraProxyWeb.Components.Icon, only: [icon: 1]
-  import AlterneraProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias AlterneraProxy.Matching
   alias AlterneraProxy.Pipelines.Matcher

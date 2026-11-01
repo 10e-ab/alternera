@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker do
+defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
   @moduledoc """
   The From and To of a step editor (`TransformEditor`, `ScriptEditor`,
   `RequestEditor`): a
@@ -54,9 +54,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker do
   undeclared name, or from anywhere but Before
   (`Changes.ValidateDeclarations`).
   """
-  use AlterneraProxyWeb, :html
+  use Phoenix.Component
 
-  import AlterneraProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
+  import AlterneraProxy.Plugin.Editor, only: [icon: 1]
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias AlterneraProxy.Plugin.Location
 

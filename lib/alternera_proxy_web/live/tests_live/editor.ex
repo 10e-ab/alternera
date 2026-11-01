@@ -60,7 +60,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   """
   use AlterneraProxyWeb, :live_component
 
-  import AlterneraProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
   import AlterneraProxyWeb.Components.HttpMethodSelect, only: [http_method_select: 1]
   import AlterneraProxyWeb.Components.VariableInput
   require Logger

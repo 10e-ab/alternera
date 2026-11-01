@@ -65,12 +65,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TransformEditor do
   use AlterneraProxyWeb, :live_component
   require Logger
 
-  import AlterneraProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias AlterneraProxy.Plugins.Rewrite
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
-  alias AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker
+  alias AlterneraProxy.Plugin.Editor.LocationPicker
 
   # The body actions in the order the action select offers them, with the
   # fields each one reads (`Plugins.Transform.Body`).

@@ -9,7 +9,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugin.LocationPickerStepsTest do
   import Phoenix.LiveViewTest
 
   alias AlterneraProxy.Plugin.Location
-  alias AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker
+  alias AlterneraProxy.Plugin.Editor.LocationPicker
 
   @steps [
     %{

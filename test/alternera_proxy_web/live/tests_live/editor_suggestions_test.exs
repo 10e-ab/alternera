@@ -134,7 +134,7 @@ defmodule AlterneraProxyWeb.TestsLive.EditorSuggestionsTest do
 
     assert has_element?(
              view,
-             ~s(#test_target_url[phx-hook="SuggestInput"][data-suggest-mode="variable"])
+             ~s(#test_target_url[phx-hook$=".SuggestInput"][data-suggest-mode="variable"])
            )
 
     assert suggests?(view, "#test_target_url", "API_HOST")

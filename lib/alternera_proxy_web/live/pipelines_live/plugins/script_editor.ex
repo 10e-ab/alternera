@@ -94,8 +94,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ScriptEditor do
   alias AlterneraProxy.Plugins.Script.Starter
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
-  alias AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker
-  alias AlterneraProxyWeb.PipelinesLive.Plugins.TargetList
+  alias AlterneraProxy.Plugin.Editor.LocationPicker
+  alias AlterneraProxy.Plugin.Editor.TargetList
 
   @impl true
   def update(assigns, socket) do

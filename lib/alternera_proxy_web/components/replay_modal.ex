@@ -131,7 +131,7 @@ defmodule AlterneraProxyWeb.Components.ReplayModal do
   require Logger
 
   import AlterneraProxyWeb.AlterneraCoreComponents, only: [alternera_badge: 1, alternera_modal: 1]
-  import AlterneraProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias AlterneraProxy.Accounts.TenantRole
   alias AlterneraProxy.BinarySlice

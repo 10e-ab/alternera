@@ -15,7 +15,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
   use Phoenix.Component
   import AlterneraProxyWeb.Components.Disclosure, only: [fold_row: 1]
   import AlterneraProxyWeb.Components.Icon, only: [icon: 1]
-  import AlterneraProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias AlterneraProxy.Testing.Assertions.StepRuns
   import AlterneraProxyWeb.Components.HttpMethodSelect, only: [http_method_select: 1]

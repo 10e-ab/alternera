@@ -8,7 +8,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugin.LocationPickerContextTest do
   use ExUnit.Case, async: true
   import Phoenix.LiveViewTest
 
-  alias AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker
+  alias AlterneraProxy.Plugin.Editor.LocationPicker
 
   defp render_picker(role, side, settings, hints \\ %{}) do
     render_component(&LocationPicker.picker/1,

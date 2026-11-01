@@ -1,4 +1,4 @@
-defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TargetList do
+defmodule AlterneraProxy.Plugin.Editor.TargetList do
   @moduledoc """
   The **To** of a step whose plugin registers several outputs
   (`AlterneraProxy.Plugin`'s `outputs/0`, read by `Plugin.Targets`): a
@@ -43,11 +43,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TargetList do
   `Script: `) shows under it; one about the list as a whole above the
   rows.
   """
-  use AlterneraProxyWeb, :html
+  use Phoenix.Component
 
-  import AlterneraProxyWeb.Components.SuggestInput, only: [suggest_input: 1]
+  import AlterneraProxy.Plugin.Editor, only: [icon: 1]
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
-  alias AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker
+  alias AlterneraProxy.Plugin.Editor.LocationPicker
 
   # A response's header names a key is most often one of, when the editor
   # knows none of the call's own.

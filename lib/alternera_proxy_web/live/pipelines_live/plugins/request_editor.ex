@@ -61,8 +61,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
   alias AlterneraProxy.Plugins.Request
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
-  alias AlterneraProxyWeb.PipelinesLive.Plugins.LocationPicker
-  alias AlterneraProxyWeb.PipelinesLive.Plugins.TargetList
+  alias AlterneraProxy.Plugin.Editor.LocationPicker
+  alias AlterneraProxy.Plugin.Editor.TargetList
 
   @methods ~w(GET POST PUT PATCH DELETE HEAD OPTIONS)
   @backoffs [{"None", "none"}, {"Linear", "linear"}, {"Exponential", "exponential"}]
