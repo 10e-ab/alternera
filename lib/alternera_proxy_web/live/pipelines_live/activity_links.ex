@@ -15,6 +15,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityLinks do
       match in the last day". It reads recorded executions, so a match the
       tenant does not record is not counted.
 
+  A View exchange link opens the exchange as a Workbench tab
+  (`data-workbench-open`), which leaves the pipeline where it is; without a
+  Workbench it goes to Search on the exchange.
+
   Both are read when the component mounts on a connected socket, once per
   pipeline: the details panel renders it only for an expanded row, never for
   every list row, and a collapsed row drops it. Every read runs as the
@@ -161,6 +165,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityLinks do
             <.link
               id={"#{@dom_id}-source-link"}
               navigate={"/search?exchange_id=#{exchange_id}"}
+              data-workbench-open={"exchange:#{exchange_id}"}
               data-no-expand
               class="inline-flex items-center text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
             >
@@ -199,6 +204,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityLinks do
                 <.link
                   id={"#{@dom_id}-last-match-link"}
                   navigate={"/search?exchange_id=#{match.exchange_id}"}
+                  data-workbench-open={"exchange:#{match.exchange_id}"}
                   data-no-expand
                   class="inline-flex items-center text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
                 >

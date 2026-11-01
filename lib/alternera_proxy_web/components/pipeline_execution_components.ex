@@ -965,6 +965,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       <.link
         :if={@execution.exchange_id}
         navigate={"/search?exchange_id=#{@execution.exchange_id}"}
+        data-workbench-open={"exchange:#{@execution.exchange_id}"}
         data-no-expand
         class="alternera-btn alternera-btn-outline"
       >

@@ -2364,7 +2364,8 @@ defmodule AlterneraProxyWeb.TestsListTabTest do
       # Representative exchange link.
       assert has_element?(
                view,
-               ~s(a[href="/search?exchange_id=#{candidate.exchange_id}"])
+               ~s(a[href="/search?exchange_id=#{candidate.exchange_id}"]) <>
+                 ~s([data-workbench-open="exchange:#{candidate.exchange_id}"])
              )
 
       # Dismiss is offered; findings are never adoptable, so the apply-all

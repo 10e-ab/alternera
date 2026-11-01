@@ -121,6 +121,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityLinksTest do
                "View exchange"
              )
 
+      assert has_element?(
+               view,
+               "#{details(pipeline)}-source-link[data-workbench-open='exchange:#{exchange.id}']"
+             )
+
       refute has_element?(view, "#{details(pipeline)}-source-gone")
 
       {:ok, editor_view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
@@ -193,6 +198,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityLinksTest do
                view,
                "#{details(pipeline)}-last-match-link[href='/search?exchange_id=#{exchange.id}']",
                "View exchange"
+             )
+
+      assert has_element?(
+               view,
+               "#{details(pipeline)}-last-match-link[data-workbench-open='exchange:#{exchange.id}']"
              )
 
       refute has_element?(view, "#{details(pipeline)}-last-match-none")

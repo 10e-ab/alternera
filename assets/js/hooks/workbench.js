@@ -67,6 +67,12 @@ import { PIN_MEDIA, htmlPin, normalizeTop, resolveTop } from "./modal_pin_state"
 let active = null;
 const queued = [];
 
+// Whether the Workbench takes this click: a link it opens as a tab stays on
+// the page, so nothing asks before leaving it (`UnsavedGuard`).
+export function takesClick(e) {
+  return Boolean(active && active.ready && S.plainClick(e) && S.itemToOpen(e.target));
+}
+
 function pushOpen(item) {
   if (active && active.ready) {
     active.pushEvent("open", { item });

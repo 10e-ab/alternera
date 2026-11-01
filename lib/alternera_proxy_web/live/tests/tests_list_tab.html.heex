@@ -1123,6 +1123,7 @@
         <%= if @selected_execution.http_exchange_id && !@execution_from_exchange do %>
           <.link
             navigate={"/search?exchange_id=#{@selected_execution.http_exchange_id}"}
+            data-workbench-open={"exchange:#{@selected_execution.http_exchange_id}"}
             class="alternera-btn alternera-btn-primary w-full sm:ml-3 sm:w-auto"
           >
             <.icon name="hero-arrow-top-right-on-square" class="w-4 h-4 mr-1.5" /> View Exchange
@@ -1544,6 +1545,7 @@
               <div class="mt-3 pt-3 border-t border-purple-200 dark:border-purple-800">
                 <.link
                   navigate={"/search?exchange_id=#{@diff_candidate.exchange_id}"}
+                  data-workbench-open={"exchange:#{@diff_candidate.exchange_id}"}
                   class="inline-flex items-center gap-1 text-xs text-blue-600 dark:text-blue-400 hover:underline"
                 >
                   <.icon name="hero-arrow-top-right-on-square" class="w-3.5 h-3.5" />
