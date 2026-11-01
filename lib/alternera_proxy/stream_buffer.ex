@@ -1408,11 +1408,11 @@ defmodule AlterneraProxy.StreamBuffer do
   # stream on every tick, hence one log line in a hundred.
   defp count_relay_skip(state, _stream_type, %{count: 0}), do: state
 
-  defp count_relay_skip(state, stream_type, _buffer) do
+  defp count_relay_skip(state, stream_type, %{count: count}) do
     if state |> active_subscriber_pids(stream_type) |> relay_busy?(state) do
       skipped = Map.get(state, :relay_skipped, 0) + 1
 
-      emit_telemetry(:message_dropped, %{count: 1}, %{
+      emit_telemetry(:message_dropped, %{count: count}, %{
         stream_type: stream_type,
         reason: :relay_busy
       })
