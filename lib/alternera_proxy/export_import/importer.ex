@@ -347,6 +347,80 @@ defmodule AlterneraProxy.ExportImport.Importer do
     end
   end
 
+  # A Call that lands on nothing: its pipeline is neither in the file nor
+  # here under the id or name the file gives it (`remap_call/2`'s two
+  # lookups), so it fails when it runs.
+  defp unresolved_call_warnings(pipelines, tenant_id) when is_binary(tenant_id) do
+    case called_elsewhere(pipelines) do
+      [] -> []
+      calls -> unresolved_calls(calls, pipelines, tenant_id)
+    end
+  end
+
+  defp unresolved_call_warnings(_pipelines, _tenant_id), do: []
+
+  defp called_elsewhere(pipelines) do
+    in_file = MapSet.new(pipelines, & &1["id"])
+
+    for pipeline <- pipelines,
+        %{"plugin" => plugin, "settings" => %{"pipeline_id" => id} = settings} <-
+          document_steps(pipeline),
+        plugin in ["call", "for_each"],
+        not MapSet.member?(in_file, id) do
+      {pipeline["name"], id, settings["pipeline_name"]}
+    end
+  end
+
+  defp unresolved_calls(calls, pipelines, tenant_id) do
+    names = MapSet.new(pipelines, & &1["name"])
+    here = tenant_pipeline_refs(tenant_id)
+
+    for {caller, id, name} <- Enum.uniq(calls),
+        not (MapSet.member?(here, id) or MapSet.member?(here, name) or
+               MapSet.member?(names, name)) do
+      "Pipeline #{inspect(caller)} calls #{inspect(name || id)}, which is neither in this " <>
+        "file nor here: the call fails until that pipeline is imported"
+    end
+  end
+
+  defp tenant_pipeline_refs(tenant_id) do
+    Pipeline
+    |> Ash.Query.select([:id, :name])
+    |> Ash.read(authorize?: false, tenant: tenant_id)
+    |> case do
+      {:ok, pipelines} ->
+        pipelines |> Enum.flat_map(&[to_string(&1.id), &1.name]) |> MapSet.new()
+
+      {:error, error} ->
+        Logger.error("Import: could not read the pipelines of #{tenant_id}: #{inspect(error)}")
+        MapSet.new()
+    end
+  end
+
+  # A Request step still holding a proxy user id that is not this tenant's:
+  # `remap_proxy_users/2` found no single user by the file's name.
+  defp unresolved_proxy_user_warnings(pipelines, tenant_id) when is_binary(tenant_id) do
+    steps =
+      for pipeline <- pipelines,
+          %{"plugin" => "request", "settings" => %{"proxy_user_id" => id} = settings} <-
+            document_steps(pipeline),
+          trimmed(id) not in [nil, ""],
+          do: {pipeline["name"], trimmed(id), settings["proxy_user_name"]}
+
+    if steps == [] do
+      []
+    else
+      ids = tenant_proxy_user_ids(tenant_id)
+
+      for {pipeline, id, name} <- Enum.uniq(steps), not MapSet.member?(ids, id) do
+        "Pipeline #{inspect(pipeline)} acts as proxy user #{inspect(name || id)}, who is not " <>
+          "found here: the step fails until it is edited"
+      end
+    end
+  end
+
+  defp unresolved_proxy_user_warnings(_pipelines, _tenant_id), do: []
+
   defp names_proxy_user?(%{} = pipeline) do
     pipeline
     |> document_steps()
@@ -718,7 +792,9 @@ defmodule AlterneraProxy.ExportImport.Importer do
         both_keys_warnings(parsed.pipelines) ++
         unlicensed_step_warnings(parsed.pipelines) ++
         unknown_plugin_warnings(parsed.pipelines) ++
-        undefined_variable_warnings(parsed.pipelines, tenant_id)
+        undefined_variable_warnings(parsed.pipelines, tenant_id) ++
+        unresolved_call_warnings(parsed.pipelines, tenant_id) ++
+        unresolved_proxy_user_warnings(parsed.pipelines, tenant_id)
 
     preview = %{
       format_version: parsed.format_version,

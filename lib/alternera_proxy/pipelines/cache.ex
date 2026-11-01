@@ -55,7 +55,8 @@ defmodule AlterneraProxy.Pipelines.Cache do
     :ets.delete(@pipelines_cache_table, {tenant_id, :pipelines_storing})
     :ets.delete(@pipelines_cache_table, {tenant_id, :pipelines})
     :ets.delete(@pipelines_cache_table, tenant_id)
-    # The list the row named lives in `:persistent_term`: it goes too.
+    # The list the row named lives in `:persistent_term`: it goes too, unless
+    # it is the one the engine falls back on (`{tenant_id, :pipelines_served}`).
     Engine.erase_pipelines(tenant_id)
     Evaluator.invalidate_host_pipelines_cache(tenant_id)
 

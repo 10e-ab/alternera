@@ -5471,6 +5471,11 @@ in it. From there:
 - **Export** downloads it as one file with its pipelines at the pinned
   revisions, to [import](import-export.md#moving-a-release-to-another-environment)
   somewhere else. Any release can be exported.
+
+When a pipeline you chose calls one you did not, the form names it under
+**Calls outside this release**, and **Add to this release** takes it in at
+its saved revision. Left out, the call runs whatever is live when the release
+is activated here, and the pipeline is not in an exported file.
 - **Delete** removes a ready release. The saved pipelines stay.
 
 The release that went live last is **Active** and the ones before it are

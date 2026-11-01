@@ -236,7 +236,8 @@ defmodule AlterneraProxy.Pipelines.Releases do
   The pipelines everyone gets, in evaluation order: `{:ok, pipelines}` or
   `:error` (logged). A released revision that cannot be read fails the
   whole list: a list without it could skip an auth pipeline, and serving the
-  candidate in its place would be a release nobody made.
+  candidate in its place would be a release nobody made. The engine then
+  keeps the list it last served (`Engine`).
   """
   @spec live_pipelines(String.t()) :: {:ok, [Pipeline.t()]} | :error
   def live_pipelines(tenant_id) do
@@ -338,7 +339,7 @@ defmodule AlterneraProxy.Pipelines.Releases do
     do: {:ok, row}
 
   defp released_state(row, tenant_id) do
-    case Revisions.fetch(tenant_id, row.id, row.released_revision) do
+    case Revisions.fetch_whole(tenant_id, row.id, row.released_revision) do
       {:ok, pipeline, _saved_at} ->
         {:ok, pipeline}
 
@@ -589,6 +590,56 @@ defmodule AlterneraProxy.Pipelines.Releases do
       _listed ->
         :ok
     end)
+  end
+
+  @doc """
+  Every pipeline of the tenant with what it calls, for
+  `calls_outside/2`: `%{id => %{pipeline: pipeline, calls: ids}}`.
+  """
+  @spec call_graph(String.t(), term()) :: {:ok, map()} | {:error, term()}
+  def call_graph(tenant_id, actor) do
+    case Ash.read(Pipeline, actor: actor, tenant: tenant_id) do
+      {:ok, pipelines} ->
+        {:ok,
+         Map.new(pipelines, fn pipeline ->
+           {to_string(pipeline.id),
+            %{
+              pipeline: Map.take(pipeline, [:id, :name, :revision, :released_revision]),
+              calls: CallTargets.called_ids(pipeline)
+            }}
+         end)}
+
+      {:error, error} ->
+        Logger.error("Failed to read the calls of tenant #{tenant_id}: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
+  @doc """
+  What the chosen pipelines call that is not chosen, each called pipeline
+  once: `[%{called: pipeline, by: [name]}]`, by name. A release runs such a
+  call against what is live, and its file does not hold the pipeline. A call
+  to a pipeline that no longer exists is left to the editor, which marks it.
+  """
+  @spec calls_outside(map(), Enumerable.t()) :: [map()]
+  def calls_outside(graph, chosen) do
+    chosen = MapSet.new(chosen, &to_string/1)
+
+    chosen
+    |> Enum.flat_map(fn id ->
+      case Map.get(graph, id) do
+        nil -> []
+        %{pipeline: caller, calls: calls} -> Enum.map(calls, &{&1, caller.name})
+      end
+    end)
+    |> Enum.reject(fn {id, _caller} ->
+      MapSet.member?(chosen, id) or not is_map_key(graph, id)
+    end)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.map(fn {id, callers} ->
+      %{called: graph[id].pipeline, by: Enum.sort(callers)}
+    end)
+    |> Enum.sort_by(& &1.called.name)
   end
 
   @doc "The tenant's pipelines whose stored revision is not the released one."

@@ -19,7 +19,26 @@ defmodule AlterneraProxy.Pipelines.CallTargets do
   """
 
   alias AlterneraProxy.Pipelines.Engine
+  alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Runner
+
+  @doc "The ids of the pipelines `pipeline`'s Call and For each steps run, at any depth."
+  @spec called_ids(map()) :: [String.t()]
+  def called_ids(pipeline) do
+    Flow.keys()
+    |> Enum.flat_map(&Flow.get(pipeline, &1))
+    |> Node.steps_in()
+    |> Enum.flat_map(fn
+      %{"plugin" => plugin, "settings" => %{"pipeline_id" => id}}
+      when plugin in ["call", "for_each"] and is_binary(id) ->
+        [id]
+
+      _other ->
+        []
+    end)
+    |> Enum.uniq()
+  end
 
   @doc "`{:ok, prepared_pipeline}` or `:error` when no enabled pipeline of the tenant is `target`."
   @spec fetch(String.t() | nil, String.t() | nil) :: {:ok, map()} | :error

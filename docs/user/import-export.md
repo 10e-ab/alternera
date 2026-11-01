@@ -105,14 +105,19 @@ in one environment is what goes live in the next.
 
 1. On the source, under [**Releases**](app:/pipelines?pipelines_tab=releases),
    create a release from the pipelines you want and press **Export**. The
-   file holds them at the revisions the release pinned, with their tests,
-   and not whatever was saved after.
+   file holds them at the revisions the release pinned, and not whatever
+   was saved after. Their tests come along as they are now: tests have no
+   revisions. A pipeline they call stays out of the file unless it is in
+   the release; the release form warns you and can add it.
 2. On the target, turn on release control. An import of a release file
    refuses without it, because the pipelines would go live as they are
    written.
 3. Upload the file under **Import**. There is no mode to pick: the
    pipelines are written as they are in the file, a pipeline the target
-   has by id or name is updated, and a new one is created.
+   has by id or name is updated, and a new one is created. The preview
+   warns about a Call whose pipeline is neither in the file nor on the
+   target, and a Request step whose proxy user the target does not have.
+   Those steps fail when they run, so import what they need first.
 4. The release appears on the target as **Ready**, marked imported. Pick it
    under **Preview traffic gets**, make a **New token**, and try it on real
    traffic.

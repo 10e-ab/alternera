@@ -4477,8 +4477,31 @@ byte-preserving path would otherwise send the token upstream. It also keeps
 `:release_candidate`, so the pass after the body was read gets the same
 answer from a request without a token.
 
+A pinned revision has to read back after the pipeline's next save, and a
+version need not exist: a pipeline older than its versions has none for its
+revision, and one saved before snapshot tracking holds only what that save
+changed. `Changes.ApplyRelease` therefore calls `Revisions.pin/2` in the
+release's transaction: a pipeline still at the pinned revision without a
+version holding `name` and `implementation` gets one copied from its row, as
+an `update` by nobody, and a pipeline that has moved on from a revision no such
+version holds refuses the release. `Revisions.fetch/3` prefers that whole
+version and still shows a partial one in a history; `Revisions.fetch_whole/3`,
+which the live list and the export read, answers `{:error, :partial}`.
+
+A released revision that still cannot be read makes `live_pipelines/1` answer
+`:error`. The engine does not cache that. The request gets the list last stored
+for the tenant, named by the `{tenant_id, :pipelines_served}` row: a tenant
+clear leaves that row and `erase_pipelines/1` spares its list, the next stored
+list replaces it, and `Cache.clear(:all)` takes both. A node that has stored no
+list runs no pipelines, as for any failed read.
+
 `Exporter.export_release/2` writes one `pipeline_release` document with the
-selection at its pinned revisions. `Importer` lands it: it refuses a tenant
+selection at its pinned revisions, in reading order (`@release_key_rank`, the
+pipeline's rank behind the release's header). A Call to a pipeline outside the
+selection keeps its `pipeline_name`, and tests are exported as they are now.
+`Releases.calls_outside/2` names those Calls on the Releases tab, and the
+import preview warns about a Call or a proxy user that resolves to nothing.
+`Importer` lands it: it refuses a tenant
 without release control, forces `:overwrite_all` so a pipeline the tenant has
 takes the file's state, and creates a ready release from the revisions the
 pipelines landed at, with `imported_from` naming the source. A failed

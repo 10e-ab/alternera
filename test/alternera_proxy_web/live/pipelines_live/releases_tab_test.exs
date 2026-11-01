@@ -118,4 +118,51 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTabTest do
 
     refute has_element?(open(ctx.conn), "#pipelines-releases-token-code")
   end
+
+  test "a Call outside the chosen pipelines is named and can be added", ctx do
+    caller =
+      Pipeline
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: ctx.tenant.id,
+          name: "Caller #{System.unique_integer([:positive])}",
+          host_pattern: "releases-tab.example.com",
+          priority: 90,
+          before: [
+            %{
+              "id" => "call",
+              "plugin" => "call",
+              "settings" => %{"pipeline_id" => to_string(ctx.pipeline.id)}
+            }
+          ],
+          implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+        },
+        tenant: ctx.tenant.id,
+        actor: ctx.user
+      )
+      |> Ash.create!(tenant: ctx.tenant.id)
+
+    {:ok, _tenant} = Releases.turn_on(ctx.tenant, ctx.user)
+
+    # Saved after control went on, so only the caller is unreleased.
+    caller
+    |> Ash.Changeset.for_update(:update, %{priority: 91}, tenant: ctx.tenant.id, actor: ctx.user)
+    |> Ash.update!(tenant: ctx.tenant.id)
+
+    view = open(ctx.conn)
+    assert has_element?(view, "#pipelines-releases-calls-outside", ctx.pipeline.name)
+    refute has_element?(view, "#pipelines-releases-row-#{ctx.pipeline.id}")
+
+    view |> element("#pipelines-releases-add-calls") |> render_click()
+
+    refute has_element?(view, "#pipelines-releases-calls-outside")
+    assert has_element?(view, "#pipelines-releases-row-#{ctx.pipeline.id}")
+
+    view
+    |> form("#pipelines-releases-form")
+    |> render_submit(%{"pipeline_ids" => [to_string(caller.id), to_string(ctx.pipeline.id)]})
+
+    assert map_size(newest(ctx).selection) == 2
+  end
 end

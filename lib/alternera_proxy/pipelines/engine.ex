@@ -495,7 +495,9 @@ defmodule AlterneraProxy.Pipelines.Engine do
   # build itself; one that waited 2,000 ms builds a list of its
   # own and stores nothing. A read that failed is not cached: "could not
   # read" is not "no pipelines", and an empty entry would stand until the
-  # tenant's next pipeline write.
+  # tenant's next pipeline write. That request gets the list last stored
+  # (`last_served/1`): with nothing to run, a tenant's auth and routing
+  # pipelines are all skipped at once.
   defp fill_pipelines(tenant_id, deadline) do
     lock = {tenant_id, :pipelines_storing}
     token = make_ref()
@@ -516,7 +518,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
         prepared
 
       :error ->
-        []
+        last_served(tenant_id)
     end
   after
     :ets.match_delete(:pipelines_cache, {lock, :_, token})
@@ -540,8 +542,26 @@ defmodule AlterneraProxy.Pipelines.Engine do
   defp build_pipelines(tenant_id) do
     case read_pipelines(tenant_id) do
       {:ok, prepared} -> prepared
-      :error -> []
+      :error -> last_served(tenant_id)
     end
+  end
+
+  # The row `{tenant_id, :pipelines_served}` names the newest list stored and
+  # outlives a clear, which is why `erase_pipelines/1` spares that list; the
+  # next list stored replaces it. A node that has stored none has nothing to
+  # keep to, and runs no pipelines.
+  defp last_served(tenant_id) do
+    with [{_key, list_key}] <- :ets.lookup(:pipelines_cache, {tenant_id, :pipelines_served}),
+         pipelines when is_list(pipelines) <- :persistent_term.get(list_key, :gone) do
+      Logger.error("Pipelines of tenant #{tenant_id} unread: keeping the list last served")
+      pipelines
+    else
+      _none ->
+        Logger.error("Pipelines of tenant #{tenant_id} unread and none served yet: none run")
+        []
+    end
+  rescue
+    ArgumentError -> []
   end
 
   defp read_pipelines(tenant_id) do
@@ -589,6 +609,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
 
     case :ets.lookup(:pipelines_cache, lock) do
       [{^lock, _taken, ^token}] ->
+        :ets.insert(:pipelines_cache, {{tenant_id, :pipelines_served}, key})
         GenServer.cast(server_name(), {:sweep_pipelines, key})
 
       _cleared ->
@@ -599,20 +620,28 @@ defmodule AlterneraProxy.Pipelines.Engine do
 
   @doc """
   Erases the lists `:persistent_term` keeps for `tenant_id` (`:all` for
-  every tenant). `Pipelines.Cache.clear/2` calls it with the row already
-  gone. Each erase makes the VM scan every process, so it is done when a
-  list is replaced or the cache cleared, never per request.
+  every tenant), except the one `{tenant_id, :pipelines_served}` names.
+  `Pipelines.Cache.clear/2` calls it with the row already gone. Each erase
+  makes the VM scan every process, so it is done when a list is replaced or
+  the cache cleared, never per request.
   """
   @spec erase_pipelines(String.t() | :all) :: :ok
   def erase_pipelines(tenant_id) do
     for {{__MODULE__, :pipelines, owner, _n} = key, _list} <- :persistent_term.get(),
         tenant_id == :all or owner == tenant_id,
+        not served?(owner, key),
         do: :persistent_term.erase(key)
 
     :ok
   rescue
     ArgumentError -> :ok
   end
+
+  defp served?(tenant_id, key),
+    do:
+      :ets.lookup(:pipelines_cache, {tenant_id, :pipelines_served}) == [
+        {{tenant_id, :pipelines_served}, key}
+      ]
 
   # The lists of `stored`'s tenant stored before it. Keys are numbered in
   # the order they are stored and the row only ever names a newer one, so

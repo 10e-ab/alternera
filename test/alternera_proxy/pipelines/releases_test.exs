@@ -14,6 +14,7 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.Storage
+  alias AlterneraProxy.Repo
   alias AlterneraProxy.SettingsCache
   alias AlterneraProxyWeb.Live.Shared.PipelineEditorHost
 
@@ -481,6 +482,66 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
       targets = Releases.call_targets(candidates, ctx.tenant.id)
 
       assert targets[saved.id].revision == saved.revision
+    end
+  end
+
+  describe "a pinned revision outlives the pipeline's next save" do
+    defp forget_versions(pipeline) do
+      Repo.query!("DELETE FROM pipelines_versions WHERE version_source_id = $1", [
+        Ecto.UUID.dump!(to_string(pipeline.id))
+      ])
+    end
+
+    defp live_names(tenant) do
+      {:ok, pipelines} = Releases.live_pipelines(tenant.id)
+      Enum.map(pipelines, & &1.name)
+    end
+
+    test "a pipeline older than its versions gets one when it is pinned", ctx do
+      forget_versions(ctx.pipeline)
+      turn_on!(ctx)
+
+      update!(ctx.pipeline, %{priority: 7}, ctx)
+
+      assert live_names(ctx.tenant) == ["Released"]
+      assert {:ok, [%{priority: 100}]} = Releases.live_pipelines(ctx.tenant.id)
+    end
+
+    test "a version that holds only what its save changed is replaced by a whole one", ctx do
+      Repo.query!(
+        "UPDATE pipelines_versions SET changes = changes - 'name' - 'implementation' " <>
+          "WHERE version_source_id = $1",
+        [Ecto.UUID.dump!(to_string(ctx.pipeline.id))]
+      )
+
+      turn_on!(ctx)
+      update!(ctx.pipeline, %{name: "Renamed"}, ctx)
+
+      assert live_names(ctx.tenant) == ["Released"]
+    end
+
+    test "a revision no version holds is refused rather than pinned", ctx do
+      moved_on = update!(ctx.pipeline, %{priority: 7}, ctx)
+      forget_versions(moved_on)
+
+      assert {:error, _logged} =
+               Releases.create(ctx.tenant.id, ctx.user,
+                 revisions: %{to_string(moved_on.id) => ctx.pipeline.revision}
+               )
+    end
+
+    test "an unreadable revision keeps the list last served, not none", ctx do
+      create!(ctx.tenant, ctx.user, "Other", %{priority: 200})
+      turn_on!(ctx)
+
+      assert ["Released", "Other"] == Enum.map(Engine.tenant_pipelines(ctx.tenant.id), & &1.name)
+
+      update!(ctx.pipeline, %{priority: 7}, ctx)
+      forget_versions(ctx.pipeline)
+      assert :error = Releases.live_pipelines(ctx.tenant.id)
+      Engine.clear_cache(ctx.tenant.id)
+
+      assert ["Released", "Other"] == Enum.map(Engine.tenant_pipelines(ctx.tenant.id), & &1.name)
     end
   end
 end

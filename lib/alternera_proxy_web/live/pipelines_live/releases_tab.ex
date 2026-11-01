@@ -35,7 +35,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
      socket
      |> assign(:tenant_id, nil)
      |> assign(:new_token, nil)
-     |> assign(:chosen, MapSet.new())}
+     |> assign(:chosen, MapSet.new())
+     |> assign(:added, [])
+     |> assign(:call_graph, %{})}
   end
 
   @impl true
@@ -110,7 +112,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
                 </tr>
               </thead>
               <tbody>
-                <tr :for={pipeline <- @unreleased} id={"pipelines-releases-row-#{pipeline.id}"}>
+                <tr
+                  :for={pipeline <- @unreleased ++ @added}
+                  id={"pipelines-releases-row-#{pipeline.id}"}
+                >
                   <td>
                     <input
                       type="checkbox"
@@ -140,6 +145,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
                 </tr>
               </tbody>
             </table>
+            <% outside = Releases.calls_outside(@call_graph, @chosen) %>
+            <.callout :if={outside != []} kind={:warning}>
+              <:title>Calls outside this release</:title>
+              <div id="pipelines-releases-calls-outside">
+                <p :for={call <- outside}>
+                  {Enum.join(call.by, ", ")} calls {call.called.name}.
+                </p>
+                <p class="mt-1">
+                  They run what is live when activated here, and are not in an exported file.
+                </p>
+                <button
+                  type="button"
+                  id="pipelines-releases-add-calls"
+                  phx-click="add_calls"
+                  phx-target={@myself}
+                  class="alternera-btn alternera-btn-secondary alternera-btn-xs mt-2"
+                >
+                  Add to this release
+                </button>
+              </div>
+            </.callout>
             <div class="flex items-center gap-2">
               <input
                 type="text"
@@ -376,6 +402,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
     {:noreply, assign(socket, :chosen, MapSet.new(params["pipeline_ids"] || []))}
   end
 
+  def handle_event("add_calls", _params, socket) do
+    %{call_graph: graph, chosen: chosen, unreleased: unreleased, added: added} = socket.assigns
+    called = graph |> Releases.calls_outside(chosen) |> Enum.map(& &1.called)
+    listed = MapSet.new(unreleased ++ added, &to_string(&1.id))
+
+    {:noreply,
+     socket
+     |> assign(:added, added ++ Enum.reject(called, &MapSet.member?(listed, to_string(&1.id))))
+     |> assign(:chosen, Enum.into(called, chosen, & &1.id))}
+  end
+
   def handle_event("create_release", params, socket) do
     with_write(socket, "create a release", fn socket ->
       %{tenant_id: tenant_id, current_user: user} = socket.assigns
@@ -522,9 +559,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
     |> assign(:tenant, tenant)
     |> assign(:unreleased, unreleased)
     |> assign(:chosen, MapSet.new(unreleased, & &1.id))
+    |> assign(:added, [])
+    |> assign_call_graph(tenant_id, user)
     |> assign_releases(list_or_empty(Releases.list(tenant_id, user)))
     |> assign(:proxy_users_licensed, Licensing.feature_enabled?(:compiled_proxy_users))
     |> assign(:proxy_users, proxy_users(tenant_id, user))
+  end
+
+  defp assign_call_graph(socket, tenant_id, user) do
+    case Releases.call_graph(tenant_id, user) do
+      {:ok, graph} -> assign(socket, :call_graph, graph)
+      {:error, _logged} -> assign(socket, :call_graph, %{})
+    end
   end
 
   defp assign_releases(socket, releases) do

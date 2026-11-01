@@ -4,7 +4,10 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
   what the proxy serves, in the row's transaction.
 
   A per-tenant advisory lock holds concurrent releases apart while the next
-  number and the sets are read. Activating, one `UPDATE` then moves every
+  number and the sets are read. What is pinned must read back after the
+  pipeline's next save, so a pipeline older than its versions gets one here
+  (`Revisions.pin/2`), and a revision that cannot be read refuses the release.
+  Activating, one `UPDATE` then moves every
   pipeline's `released_revision` to its entry in `items`, or to null for a
   pipeline the set does not hold, so it is all or nothing and neither takes a
   revision nor moves `updated_at`, which an open editor reads as someone
@@ -21,6 +24,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
 
   alias AlterneraProxy.Accounts.User
   alias AlterneraProxy.Pipelines.Changes.ClearCacheAfterChange
+  alias AlterneraProxy.Pipelines.Revisions
   alias AlterneraProxy.Repo
   alias Ecto.Adapters.SQL
 
@@ -67,7 +71,8 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
 
     with :ok <- lock(tenant_id),
          {:ok, number} <- next_number(tenant_id),
-         {:ok, set} <- chosen_set(changeset, tenant_id) do
+         {:ok, set} <- chosen_set(changeset, tenant_id),
+         :ok <- Revisions.pin(tenant_id, set) do
       changeset
       |> Ash.Changeset.force_change_attribute(:number, number)
       |> Ash.Changeset.force_change_attribute(:selection, set)
@@ -84,7 +89,8 @@ defmodule AlterneraProxy.Pipelines.Changes.ApplyRelease do
 
     with :ok <- lock(tenant_id),
          :ok <- still_ready(id),
-         {:ok, items} <- over_live(selection, tenant_id) do
+         {:ok, items} <- over_live(selection, tenant_id),
+         :ok <- Revisions.pin(tenant_id, items) do
       put_activated(changeset, true, items)
     else
       {:error, error} -> refuse(changeset, tenant_id, error)

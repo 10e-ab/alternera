@@ -21,7 +21,19 @@ defmodule AlterneraProxy.Pipelines.Revisions do
   require Logger
 
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Repo
   alias Ash.Resource.Info, as: ResourceInfo
+  alias Ecto.Adapters.SQL
+
+  # What a version must hold to stand for its pipeline. A version written
+  # before snapshot tracking holds only what that save changed, and reads
+  # back as a pipeline with no name or no steps.
+  @whole ~w(name implementation)
+
+  # What a version does not hold of the row (`paper_trail`'s
+  # `ignore_attributes`).
+  @not_versioned ~w(inserted_at updated_at linked_exchange_snapshot linked_exchange_snapshot_at
+                    step_outputs released_revision)
 
   @doc """
   The revisions of the pipelines in `matching_pipelines` (the engine's
@@ -108,7 +120,8 @@ defmodule AlterneraProxy.Pipelines.Revisions do
   copy and saved step outputs, which versions do not hold, empty), and
   `saved_at` when that save happened. `{:error, :not_found}` when no
   version holds the revision (a pipeline older than its versions); a
-  failed read is logged and returned.
+  failed read is logged and returned. Of several versions naming the
+  revision a whole one is taken (`pin/2`).
 
   Reads without authorization: the caller has checked that the viewer may
   read the tenant's pipelines.
@@ -123,9 +136,96 @@ defmodule AlterneraProxy.Pipelines.Revisions do
     end
   end
 
-  # The oldest version that names the revision: a destroy repeats the last
-  # one, and it is no save. The id breaks a tie within one instant, as
-  # `DeletedNames` reads them.
+  @doc """
+  `fetch/3` for a revision that is to run or leave the tenant: `{:error,
+  :partial}` for a version that does not hold the whole pipeline, which
+  `fetch/3` still shows in a history.
+  """
+  @spec fetch_whole(String.t(), String.t(), pos_integer()) ::
+          {:ok, Pipeline.t(), DateTime.t()} | {:error, :not_found | :partial | term()}
+  def fetch_whole(tenant_id, pipeline_id, revision) do
+    with {:ok, version} <- version(tenant_id, pipeline_id, revision) do
+      if whole?(version) do
+        {:ok, from_snapshot(pipeline_id, tenant_id, version.changes, version),
+         version.version_inserted_at}
+      else
+        {:error, :partial}
+      end
+    end
+  end
+
+  @doc """
+  Makes sure every pipeline of `set` (pipeline id => revision) can be read
+  back at its revision, in the caller's transaction: a pipeline still at
+  that revision whose version is missing or partial gets a whole one, copied
+  from its row, so a revision pinned before the pipeline's next save
+  outlives that save. Its action is an `update`, as a save's, by nobody.
+
+  `{:error, {:unreadable_revisions, ids}}` for a pipeline that has moved on
+  from a revision no whole version holds: nothing can bring that one back. A
+  deleted pipeline is no one's concern here; it has no row to release.
+  """
+  @spec pin(String.t(), %{String.t() => pos_integer()}) :: :ok | {:error, term()}
+  def pin(tenant_id, set) when is_binary(tenant_id) and is_map(set) do
+    tenant = Ecto.UUID.dump!(tenant_id)
+
+    with {:ok, _written} <- write_missing(tenant, set),
+         {:ok, %{rows: rows}} <- unpinnable(tenant, set) do
+      case rows do
+        [] -> :ok
+        _rows -> {:error, {:unreadable_revisions, List.flatten(rows)}}
+      end
+    end
+  end
+
+  defp write_missing(tenant, set) do
+    SQL.query(
+      Repo,
+      """
+      INSERT INTO pipelines_versions
+        (version_action_type, version_action_name, tenant_id, version_source_id, changes)
+      SELECT 'update', 'update', p.tenant_id, p.id, to_jsonb(p) - $3::text[]
+      FROM pipelines p
+      WHERE p.tenant_id = $1
+        AND p.revision = ($2::jsonb ->> p.id::text)::bigint
+        AND NOT #{whole_version_exists("p.id", "p.revision", "$4::text[]")}
+      """,
+      [tenant, set, @not_versioned, @whole]
+    )
+  end
+
+  defp unpinnable(tenant, set) do
+    SQL.query(
+      Repo,
+      """
+      SELECT p.id::text
+      FROM pipelines p
+      JOIN jsonb_each_text($2::jsonb) pinned ON pinned.key = p.id::text
+      WHERE p.tenant_id = $1
+        AND NOT #{whole_version_exists("p.id", "pinned.value::bigint", "$3::text[]")}
+      """,
+      [tenant, set, @whole]
+    )
+  end
+
+  defp whole_version_exists(id, revision, keys) do
+    """
+    EXISTS (
+      SELECT 1 FROM pipelines_versions v
+      WHERE v.version_source_id = #{id}
+        AND v.version_action_type <> 'destroy'
+        AND (v.changes ->> 'revision')::bigint = #{revision}
+        AND v.changes ?& #{keys}
+    )
+    """
+  end
+
+  defp whole?(%{changes: %{} = changes}), do: Enum.all?(@whole, &Map.has_key?(changes, &1))
+  defp whole?(_no_changes), do: false
+
+  # The oldest whole version that names the revision, else its oldest: a
+  # destroy repeats the last one, and it is no save. The id breaks a tie
+  # within one instant, as `DeletedNames` reads them.
   defp version(tenant_id, pipeline_id, revision) do
     query =
       Pipeline.Version
@@ -134,11 +234,10 @@ defmodule AlterneraProxy.Pipelines.Revisions do
           fragment("(?->>'revision')::bigint = ?", changes, ^revision)
       )
       |> Ash.Query.sort(version_inserted_at: :asc, id: :asc)
-      |> Ash.Query.limit(1)
 
     case Ash.read(query, authorize?: false, tenant: tenant_id) do
-      {:ok, [version]} ->
-        {:ok, version}
+      {:ok, [oldest | _later] = versions} ->
+        {:ok, Enum.find(versions, oldest, &whole?/1)}
 
       {:ok, []} ->
         {:error, :not_found}

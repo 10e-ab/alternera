@@ -66,15 +66,24 @@ defmodule AlterneraProxy.Pipelines.EngineListCacheTest do
     assert Pipelines.Runner.prepared?(pipeline)
   end
 
-  test "a clear erases the list with the row", %{tenant_id: tenant_id} do
+  test "a clear takes the row and keeps the one list a failed read falls back on",
+       %{tenant_id: tenant_id} do
     _ = Engine.tenant_pipelines(tenant_id)
-    assert [_] = terms(tenant_id)
+    assert [served] = terms(tenant_id)
 
     Pipelines.Cache.clear(tenant_id)
 
     assert row(tenant_id) == []
-    assert terms(tenant_id) == []
+    assert terms(tenant_id) == [served]
     assert Engine.cached_pipelines(tenant_id) == :miss
+  end
+
+  test "a clear of every tenant erases the list too", %{tenant_id: tenant_id} do
+    _ = Engine.tenant_pipelines(tenant_id)
+
+    Pipelines.Cache.clear(:all)
+
+    assert terms(tenant_id) == []
   end
 
   test "a rebuilt list replaces the one before", %{tenant_id: tenant_id} do
