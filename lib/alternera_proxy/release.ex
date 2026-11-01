@@ -9,8 +9,16 @@ defmodule AlterneraProxy.Release do
     deps: [AlterneraProxy, AlterneraProxy.SSL],
     exports: :all
 
+  require Logger
+
   @app :alternera_proxy
 
+  # Beyond the repos': what the services in `start_seed_services/0` run on, and
+  # the password hash of the seeded admin.
+  @seed_apps [:logger, :cloak, :phoenix_pubsub, :bcrypt_elixir, :ash]
+
+  alias AlterneraProxy.SettingsCache
+  alias AlterneraProxy.SSL.CertificateManager
   alias AlterneraProxy.SSL.TenantCaKeyMigration
 
   def migrate do
@@ -26,32 +34,75 @@ defmodule AlterneraProxy.Release do
     {:ok, _, _} = Ecto.Migrator.with_repo(repo, &Ecto.Migrator.run(&1, :down, to: version))
   end
 
+  @doc """
+  Seeds a fresh install: `bin/seed` calls this. Run `migrate/0` first.
+
+  This does not start the application, so it can run beside a live node without
+  taking its ports. Provisioning the default tenant's CA reaches past the repos,
+  so `start_seed_services/0` starts what that path needs. Raises on a failure,
+  so a scripted install exits non-zero.
+  """
   def seed do
     load_app()
+    start_seed_services()
 
-    # Start the app to ensure all services are available
-    Application.load(@app)
-
-    # Start dependencies needed for seeds
-    {:ok, _} = Application.ensure_all_started(:postgrex)
-    {:ok, _} = Application.ensure_all_started(:ecto)
-    {:ok, _} = Application.ensure_all_started(:telemetry)
-
-    # Start the repos
-    for repo <- repos() do
-      {:ok, _} = repo.start_link(pool_size: 2)
-    end
-
-    # Run the seed script
     seed_script = Path.join([:code.priv_dir(@app), "repo", "seeds.exs"])
 
     if File.exists?(seed_script) do
       IO.puts("Running seed script...")
-      Code.eval_file(seed_script)
+      run_seed_script(seed_script)
       IO.puts("Seed script completed!")
     else
-      IO.puts("No seed script found at #{seed_script}")
+      Logger.error("No seed script found at #{seed_script}")
+      raise "No seed script found at #{seed_script}"
     end
+  end
+
+  # The part of `AlterneraProxy.Application` that `GenerateTenantCa` reaches:
+  # the Vault encrypts the CA key; activating the CA refreshes the settings
+  # cache, drops the tenant's leaves from the cache table and broadcasts both.
+  # Those last steps are best effort, so a missing service here is an error in
+  # the log rather than a crash.
+  defp start_seed_services do
+    ensure_repos!()
+    Enum.each(@seed_apps, &start_app/1)
+
+    SettingsCache.init_cache()
+    CertificateManager.init()
+
+    children = [
+      AlterneraProxy.Vault,
+      {Phoenix.PubSub, name: AlterneraProxy.PubSub},
+      SettingsCache
+    ]
+
+    case Supervisor.start_link(children, strategy: :one_for_one) do
+      {:ok, _pid} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error("Failed to start the services the seeds need: #{inspect(reason)}")
+        raise "Failed to start the services the seeds need: #{inspect(reason)}"
+    end
+  end
+
+  defp start_app(app) do
+    case Application.ensure_all_started(app) do
+      {:ok, _started} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error("Failed to start #{app} for the seeds: #{inspect(reason)}")
+        raise "Failed to start #{app} for the seeds: #{inspect(reason)}"
+    end
+  end
+
+  defp run_seed_script(seed_script) do
+    Code.eval_file(seed_script)
+  rescue
+    error ->
+      Logger.error("Seeding failed: #{Exception.format(:error, error, __STACKTRACE__)}")
+      reraise error, __STACKTRACE__
   end
 
   @doc """

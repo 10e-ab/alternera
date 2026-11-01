@@ -244,9 +244,10 @@ how the system works, one chapter per subsystem. The [user guide](docs/user/)
 describes the application screen by screen; the running application serves it
 at `/docs`.
 
-Three operator documents in [docs/](docs/) cover deployment topics neither
+Four operator documents in [docs/](docs/) cover deployment topics neither
 guide does:
 
+- [PRODUCTION_INSTALL.md](docs/PRODUCTION_INSTALL.md) — installing and deploying with `docker-compose.prod.yml`: `.env.prod`, migrations, the first seed
 - [SECURE_INGRESS.md](docs/SECURE_INGRESS.md) — deploying TLS on the proxy port: certificate sources, rotation, capacity
 - [STORAGE_CONFIGURATION.md](docs/STORAGE_CONFIGURATION.md) — where certificates, bodies and exports are stored on disk
 - [OBSERVATORY_COMPILED_MODE.md](docs/OBSERVATORY_COMPILED_MODE.md) — running the Observatory from a release

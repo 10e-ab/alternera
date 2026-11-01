@@ -521,3 +521,32 @@ status 255 rather than 0. `Dockerfile.dev` passes the same two flags in
 `ELIXIR_ERL_OPTIONS`, because `mix phx.server` reads no `vm.args`; a node
 started by hand with `mix phx.server` or `iex -S mix phx.server` has
 neither.
+
+=== Release tasks
+
+A release does not migrate on boot: `Application.start/2` runs no migrations,
+and the only path that does is `bin/migrate`, which calls
+`AlterneraProxy.Release.migrate/0`. Every deploy of `docker-compose.prod.yml`
+therefore runs `bin/migrate` before it starts the new image, and a first
+install runs `bin/seed` after it. The steps are in
+`docs/PRODUCTION_INSTALL.md`, and `scripts/test_release_first_install.sh` walks
+them on a built image against an empty database.
+
+`Endpoint` opens the web port only when `PHX_SERVER` is set
+(`config/runtime.exs`). `bin/server` sets it, and `docker-compose.prod.yml`
+sets it in the app service's `environment`, because that service starts
+`bin/alternera_proxy start` directly: `bin/server` changes into `/app/bin`,
+which would resolve the relative storage paths off the mounted volumes.
+
+`bin/seed` runs `AlterneraProxy.Release.seed/0` under `eval`, so the application
+is not started and the tasks can run beside a live node without taking its
+ports. It changes into the release root rather than `bin/` for the same reason
+as above: the seeds write the default tenant's CA under `priv/ssl`. The seeds
+create that tenant with `provision_sync: true`, so CA provisioning runs in this
+process, and it reaches past the repos. `Release.seed/0` starts what it reaches:
+the repos in `ecto_repos`, `Vault`, `Phoenix.PubSub`, `SettingsCache`, and the
+`CertificateManager` and `SettingsCache` ETS tables. Only the `Vault` is fatal
+when missing. The steps after the CA row is saved are best effort
+(`ActivateTenantCertificateExclusively`), so a missing `SettingsCache` shows
+as an error in the log, not as a failed seed. A failed seed logs the error and
+exits non-zero.

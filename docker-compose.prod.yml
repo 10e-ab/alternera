@@ -3,12 +3,15 @@
 # Usage:
 #   docker compose -f docker-compose.prod.yml build
 #   docker compose -f docker-compose.prod.yml up -d postgres
-#   docker compose -f docker-compose.prod.yml run --rm app /app/bin/migrate
-#   docker compose -f docker-compose.prod.yml run --rm app /app/bin/seed   # first install only
+#   docker compose -f docker-compose.prod.yml run --rm app /app/bin/migrate   # every deploy
+#   docker compose -f docker-compose.prod.yml run --rm app /app/bin/seed      # first install only
 #   docker compose -f docker-compose.prod.yml up -d
 #
-# Secrets and host settings live in .env.prod (git-ignored) — see .env.prod
-# comments for what each variable does.
+# The app does not migrate on boot: every deploy runs bin/migrate before it
+# starts the new image.
+#
+# Secrets and host settings live in .env.prod (git-ignored) — see
+# docs/PRODUCTION_INSTALL.md for the file and what each variable does.
 #
 # Note: postgres publishes on host port 5433 (not 5432) because another
 # project's postgres container already occupies 5432 on this server.
@@ -72,6 +75,10 @@ services:
     env_file:
       - deploy/app.env
       - .env.prod
+    environment:
+      # Serve the web port. Set here because `command` below is the plain
+      # release start, not bin/server, which is what would set it otherwise.
+      PHX_SERVER: "true"
     # Deliberately NOT /app/bin/server: that script cd's into /app/bin,
     # which would resolve the relative storage paths (priv/ssl, logs) to
     # /app/bin/... off the mounted volumes. Start from /app instead.
