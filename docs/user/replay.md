@@ -193,6 +193,13 @@ spies or recording. The connection is verified with the tenant's
 refused for
 [private or loopback targets](blocked-upstream-addresses.md#which-addresses-are-refused).
 
+A reverse site's exchange records the public URL, which leads back to the
+proxy, so **Direct to upstream** goes to the upstream the site names,
+keeping the path and query. `Host` follows the site's host header policy
+and the request goes as HTTP/1.1. A site that only answers has no upstream,
+and the replay says so. A URL edited to a host that is not a site of this
+tenant goes where it says.
+
 ### The result
 
 **Send** turns into **Cancel** while the request runs; a replay can run for up to two

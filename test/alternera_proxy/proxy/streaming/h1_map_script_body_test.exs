@@ -497,6 +497,20 @@ defmodule AlterneraProxy.Proxy.Streaming.H1MapScriptBodyTest do
       assert {_, "text/plain"} = content_type_of(original)
     end
 
+    test "a rewritten body keeps the Content-Length the client sent", %{tenant: tenant} do
+      create_pipeline(tenant,
+        on_receive: [script_step(:on_receive, ~s|return body .. " and more"|)]
+      )
+
+      {_head, "upstream"} = post(tenant, "hello", ok_response("upstream"), "text/plain")
+
+      recorded = await_exchange(tenant.id)
+      assert %{"headers" => original} = recorded.original_request
+
+      assert {_, "5"} =
+               Enum.find(original, fn {name, _} -> String.downcase(name) == "content-length" end)
+    end
+
     test "a request without a Content-Type gets one", %{tenant: tenant} do
       create_pipeline(tenant,
         on_receive: [script_step(:on_receive, ~s|return body, "text/plain"|)]

@@ -225,6 +225,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorInputsTest do
     assert settings["max_items"] == 50
   end
 
+  test "a For each's array can be the request body, whole or by a path",
+       %{conn: conn, tenant: tenant} do
+    part = callee(tenant)
+    card = "pipeline-step-before-0"
+    main = create_pipeline(tenant, "EachBody", %{before: []})
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+    add_step(view, "for_each")
+    view |> element("##{card}-pipeline") |> render_change(%{"#{card}-pipeline" => part.id})
+
+    type_into(view, "#{card}-loc-source-in", "request_body")
+    assert has_element?(view, ~s|##{card}-loc-source-in option[value="request_body"][selected]|)
+
+    type_into(view, "#{card}-loc-source-address", "$.items")
+    save(view, main)
+
+    assert [%{"settings" => %{"each" => each}}] = request_steps(main, tenant)
+    assert each == %{"in" => "request_body", "path" => "$.items"}
+  end
+
   test "a change keeps the settings it does not touch", %{conn: conn, tenant: tenant} do
     part = callee(tenant)
 

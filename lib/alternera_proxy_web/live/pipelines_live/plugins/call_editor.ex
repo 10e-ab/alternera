@@ -212,10 +212,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
 
     case LocationPicker.changed(params, prefix, %{"source" => each(settings)}, side) do
       {:ok, changed} ->
-        put_settings(
-          socket,
-          Map.put(settings, "each", Map.get(changed, "source", each(settings)))
-        )
+        # The picker drops the side's whole body, its default; Each has a
+        # default of its own, so the body is written out.
+        default = %{"in" => LocationPicker.default_body("source", side)}
+        put_settings(socket, Map.put(settings, "each", Map.get(changed, "source", default)))
 
       :error ->
         Logger.warning("CallEditor ignored a location change: #{inspect(Map.keys(params))}")

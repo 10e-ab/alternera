@@ -16,7 +16,9 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
 
     * `:direct` — sends straight to the target upstream, bypassing the proxy
       entirely (no rules, mocks, spies, or recording). A Postman-style raw
-      send for comparing the proxied path against the origin.
+      send for comparing the proxied path against the origin. A reverse
+      site's exchange records the public URL, and that name leads back to the
+      proxy, so it goes to the site's own upstream (`site_origin/3`).
 
   A replay of a reverse site's exchange (`:direction` `:reverse`) in `:proxy`
   mode goes back in by that door: it dials the reverse listener on loopback
@@ -52,6 +54,8 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
   alias AlterneraProxy.Proxy.HttpProxyServer
   alias AlterneraProxy.Proxy.InternalAuth
   alias AlterneraProxy.Proxy.ResponseBodyLimit
+  alias AlterneraProxy.Proxy.SiteCache
+  alias AlterneraProxy.Proxy.Streaming.H1PoolForwarder
   alias AlterneraProxy.Proxy.TraceContext
   alias AlterneraProxy.SSL.CertificateVerifier
   alias AlterneraProxy.SsrfProtection
@@ -85,7 +89,8 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
   - `:client_protocol` - original inbound protocol ("HTTP/1.1", "HTTP/2", ...)
   - `:mode` - `:proxy` (default) or `:direct`
   - `:direction` - the exchange's: `:reverse` in `:proxy` mode goes in by the
-    reverse door; anything else by the forward door
+    reverse door, anything else by the forward door; `:reverse` in `:direct`
+    mode goes to the upstream of the tenant's site for the URL's host, if any
   - `:tenant_id` - REQUIRED in `:proxy` mode; the tenant the replay is
     attributed to (and whose rules/mocks apply)
   - `:trace_id` - `:proxy` mode only; the trace the replay is recorded in
@@ -105,13 +110,21 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
     mode = route(attrs)
     uri = URI.parse(attrs.url || "")
 
-    with {:ok, scheme} <- scheme_atom(uri.scheme),
+    with {:ok, site} <- site_origin(mode, attrs, uri),
+         uri = dial_uri(uri, site),
+         {:ok, scheme} <- scheme_atom(uri.scheme),
          {:ok, host} <- require_host(uri.host),
          {:ok, proxy_headers} <- proxy_headers_for(mode, attrs),
          {:ok, port} <- dial_port(mode, scheme, uri) do
       path = path_with_query(uri)
-      protocols = protocols_for(Map.get(attrs, :client_protocol), scheme)
-      headers = attrs.headers |> List.wrap() |> sanitize_headers(:http2 in protocols)
+      protocols = protocols_for(client_protocol(attrs, site), scheme)
+
+      headers =
+        attrs.headers
+        |> List.wrap()
+        |> sanitize_headers(:http2 in protocols)
+        |> site_host_header(site)
+
       headers = trace_headers(mode, headers, Map.get(attrs, :trace_id))
       headers = release_preview_headers(mode, headers, attrs)
       body = normalize_body(attrs.body)
@@ -150,6 +163,63 @@ defmodule AlterneraProxy.Proxy.ReplayExecutor do
       {mode, _direction} -> mode
     end
   end
+
+  # Direct to upstream for a reverse site's exchange. Its URL is the public
+  # one, whose name leads back to the proxy, so the origin is the one the site
+  # names. A host that is no site of this tenant's was edited to something
+  # else, and is dialled as typed. The SSRF guard and TLS verification apply
+  # to the upstream as to any direct send.
+  defp site_origin(:direct, %{direction: direction} = attrs, uri)
+       when direction in [:reverse, "reverse"] do
+    tenant_id = Map.get(attrs, :tenant_id)
+
+    case SiteCache.match(uri.host) do
+      {:ok, %{tenant_id: ^tenant_id, upstream: nil}} ->
+        Logger.warning("[ReplayExecutor] direct replay to answer-only site #{uri.host}")
+        {:error, "This reverse site answers by itself: it has no upstream to send to"}
+
+      {:ok, %{tenant_id: ^tenant_id} = site} ->
+        {:ok, Map.put(site, :public, uri)}
+
+      _no_site_of_this_tenant ->
+        {:ok, nil}
+    end
+  end
+
+  defp site_origin(_mode, _attrs, _uri), do: {:ok, nil}
+
+  defp dial_uri(uri, nil), do: uri
+
+  defp dial_uri(uri, %{upstream: upstream}) do
+    %{uri | scheme: Atom.to_string(upstream.scheme), host: upstream.host, port: upstream.port}
+  end
+
+  # What the client spoke to the proxy says nothing of what the upstream
+  # speaks, and over HTTP/2 `Host` would be lost to the dialled `:authority`.
+  defp client_protocol(attrs, nil), do: Map.get(attrs, :client_protocol)
+  defp client_protocol(_attrs, _site), do: "HTTP/1.1"
+
+  # The site's policy, as `H1PoolForwarder` applies it to live traffic:
+  # `:rewrite` names the upstream, `:preserve` keeps the row the user sent,
+  # the public name when they sent none.
+  defp site_host_header(headers, nil), do: headers
+
+  defp site_host_header(headers, %{host_header_policy: :rewrite} = site) do
+    kept = Enum.reject(headers, &host_header?/1)
+    [{"Host", H1PoolForwarder.reverse_host_value(site.upstream)} | kept]
+  end
+
+  defp site_host_header(headers, %{public: public}) do
+    if Enum.any?(headers, &host_header?/1) do
+      headers
+    else
+      scheme = String.to_existing_atom(public.scheme)
+      value = %{scheme: scheme, host: public.host, port: public.port}
+      [{"Host", H1PoolForwarder.reverse_host_value(value)} | headers]
+    end
+  end
+
+  defp host_header?({name, _value}), do: String.downcase(name) == "host"
 
   defp dial_port(:reverse, scheme, _uri) do
     config = Application.get_env(:alternera_proxy, :reverse_proxy, [])

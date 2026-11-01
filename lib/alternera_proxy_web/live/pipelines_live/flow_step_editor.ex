@@ -430,7 +430,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
 
   defp call_targets(%{flow: flow, current_user: user, node: node}) do
     Pipeline
-    |> Ash.Query.filter(id != ^node.pipeline_id)
+    |> other_than(node.pipeline_id)
     |> Ash.Query.select([:id, :name, :parameters, :context, :private] ++ Flow.keys())
     |> Ash.Query.sort(name: :asc)
     |> Ash.read(actor: user, tenant: flow.tenant_id)
@@ -447,4 +447,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
         []
     end
   end
+
+  # A new pipeline's id is its draft's, which no row holds.
+  defp other_than(query, "new:" <> _uuid), do: query
+  defp other_than(query, id), do: Ash.Query.filter(query, id != ^id)
 end

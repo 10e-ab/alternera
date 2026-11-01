@@ -55,6 +55,89 @@ defmodule AlterneraProxy.Proxy.ReplayExecutorDirectTest do
     assert request =~ ~r/host: 127\.0\.0\.1:#{ctx.port}/i
   end
 
+  describe "a reverse site's exchange" do
+    @tenant_id "11111111-1111-1111-1111-111111111111"
+
+    defp put_site(hostname, overrides) do
+      entry =
+        Map.merge(
+          %{tenant_id: @tenant_id, host_header_policy: :preserve, hostname: hostname},
+          overrides
+        )
+
+      :ets.insert(:reverse_proxy_vhosts, {hostname, entry})
+      on_exit(fn -> :ets.delete(:reverse_proxy_vhosts, hostname) end)
+    end
+
+    defp site_attrs(url, headers) do
+      %{
+        method: "GET",
+        url: url,
+        headers: headers,
+        body: nil,
+        client_protocol: "HTTP/2",
+        mode: :direct,
+        direction: "reverse",
+        tenant_id: @tenant_id
+      }
+    end
+
+    defp upstream(port), do: %{scheme: :http, host: "127.0.0.1", port: port}
+
+    test "goes to the site's upstream, keeping the path and the Host sent", ctx do
+      put_site("direct-site.test", %{upstream: upstream(ctx.port)})
+      attrs = site_attrs("https://direct-site.test/a?b=1", [{"Host", "direct-site.test"}])
+
+      assert {:ok, %{status: 200}} = ReplayExecutor.replay(attrs, timeout: 5_000)
+
+      assert_receive {:upstream_request, request}, 1_000
+      assert request =~ "GET /a?b=1 HTTP/1.1"
+      assert request =~ ~r/host: direct-site\.test\r\n/i
+    end
+
+    test "names the public host when no Host row is sent", ctx do
+      put_site("direct-site.test", %{upstream: upstream(ctx.port)})
+      attrs = site_attrs("https://direct-site.test/a", [])
+
+      assert {:ok, %{status: 200}} = ReplayExecutor.replay(attrs, timeout: 5_000)
+
+      assert_receive {:upstream_request, request}, 1_000
+      assert request =~ ~r/host: direct-site\.test\r\n/i
+    end
+
+    test "a site that rewrites Host names the upstream", ctx do
+      put_site("direct-site.test", %{
+        upstream: upstream(ctx.port),
+        host_header_policy: :rewrite
+      })
+
+      attrs = site_attrs("https://direct-site.test/a", [{"host", "direct-site.test"}])
+
+      assert {:ok, %{status: 200}} = ReplayExecutor.replay(attrs, timeout: 5_000)
+
+      assert_receive {:upstream_request, request}, 1_000
+      assert request =~ ~r/host: 127\.0\.0\.1:#{ctx.port}\r\n/i
+      refute request =~ "direct-site.test"
+    end
+
+    test "an answer-only site has no upstream to send to" do
+      put_site("direct-site.test", %{upstream: nil})
+      attrs = site_attrs("https://direct-site.test/a", [])
+
+      assert {:error, "This reverse site answers by itself" <> _} =
+               ReplayExecutor.replay(attrs, timeout: 5_000)
+    end
+
+    test "another tenant's site is not used: the URL is dialled as typed", ctx do
+      put_site("127.0.0.1", %{upstream: upstream(1), tenant_id: Ecto.UUID.generate()})
+      attrs = site_attrs("http://127.0.0.1:#{ctx.port}/typed", [])
+
+      assert {:ok, %{status: 200}} = ReplayExecutor.replay(attrs, timeout: 5_000)
+      assert_receive {:upstream_request, request}, 1_000
+      assert request =~ "GET /typed HTTP/1.1"
+    end
+  end
+
   test "ALTERNERA-PROXY-* headers are sent like any other", ctx do
     attrs = %{attrs(ctx.port) | headers: [{"ALTERNERA-PROXY-TEST-ID", "cart-42"}]}
 

@@ -202,6 +202,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowCallInputsTest do
       assert has_element?(view, "[id='#{@box}-items']", "3 items")
     end
 
+    test "a For each shows no time of its own: it is on the steps it called", ctx do
+      caller =
+        caller(ctx.tenant, [for_each(returning(ctx.tenant), [])], %{before: [list_step()]})
+
+      view = open(ctx.conn, ctx.tenant, caller, ctx.exchange)
+
+      assert has_element?(view, "[id='#{@box}-items']", "3 items")
+      refute has_element?(view, ~s|[data-flow-node="implementation/0"]|, "µs")
+    end
+
+    test "a Script's box names the pipeline it calls by name, not by id", ctx do
+      target = returning(ctx.tenant)
+
+      caller =
+        caller(ctx.tenant, [script(~s|pipeline.call("#{target.id}")\nreturn "done"|)])
+
+      view = open(ctx.conn, ctx.tenant, caller, ctx.exchange)
+
+      assert has_element?(view, ~s|[data-flow-node="implementation/0"]|, target.name)
+      refute has_element?(view, ~s|[data-flow-node="implementation/0"]|, target.id)
+    end
+
     test "a For each's value stays masked", ctx do
       caller =
         caller(

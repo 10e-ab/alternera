@@ -1688,7 +1688,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
     state =
       state
-      |> keep_original_request(sid, decoded, plan.content_type)
+      |> keep_original_request(sid, decoded, :head)
       |> put_pending_exchange(sid, plan.exchange)
       |> open_upstream_stream(sid, headers, false)
 
@@ -2087,11 +2087,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
                 |> hold_rewritten(sid, rewritten)
                 |> record_request_body_outcome(sid, {:applied, skipped})
                 |> put_rewritten_request_meta(sid, rewritten, new_type || content_type)
-                |> keep_original_request(
-                  sid,
-                  headers,
-                  if(changes == [], do: new_type, else: :head)
-                )
+                |> keep_original_request(sid, headers, :head)
                 |> put_pending_exchange(sid, new_exchange)
 
               {state, new_headers, new_body}
@@ -2177,13 +2173,13 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     %{state | pending_meta: Map.put(state.pending_meta, sid, entry)}
   end
 
-  # A body step that set the content type changed the request head, which
-  # is still held (the stream opens upstream after this rewrite): the head
-  # as the client sent it goes to the recording (`Proxy.OriginalRequest`)
-  # unless a request step already put it there.
+  # A rewritten body changed the request head, its length if nothing else,
+  # and the head is still held (the stream opens upstream after this
+  # rewrite): the head as the client sent it goes to the recording
+  # (`Proxy.OriginalRequest`) unless a request step already put it there.
   defp keep_original_request(state, _sid, _headers, nil), do: state
 
-  defp keep_original_request(state, sid, headers, _new_type) do
+  defp keep_original_request(state, sid, headers, :head) do
     entry = pending_meta_for(state, sid)
 
     case entry.metadata do

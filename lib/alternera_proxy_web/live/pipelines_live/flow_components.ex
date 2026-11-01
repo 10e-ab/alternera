@@ -203,6 +203,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               do: FlowState.collab(assigns.state, assigns.target, assigns.id <> "-editing")
             ),
           called: assigns.state.called,
+          script_called: assigns.state.script_called,
           outcomes: FlowState.outcomes(assigns.state),
           context_values: FlowState.context_values(assigns.state),
           call_inputs: FlowState.call_inputs(assigns.state),
@@ -1843,7 +1844,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <.outcome_pill outcome={outcome(@node, @ctx)} call_us={call_us(@node, @ctx)} />
       <span class="alternera-flow-node-name">{@node.name}</span>
       <span class="alternera-flow-node-id">{@node.id}</span>
-      <span :if={@node.summary} class="alternera-flow-node-summary">{summary(@node, @ctx.called)}</span>
+      <span :if={@node.summary} class="alternera-flow-node-summary">{summary(
+        @node,
+        @ctx.called,
+        @ctx.script_called
+      )}</span>
       <span :if={@node.note} class="alternera-pill alternera-pill-gray mt-1 self-start">{@node.note}</span>
       <.context_chips node={@node} ctx={@ctx} />
       <.node_inputs node={@node} ctx={@ctx} />
@@ -2659,7 +2664,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           {@node.description}
         </p>
         <p :if={@node.summary} class="text-gray-700 dark:text-gray-200">
-          {summary(@node, @called)}
+          {summary(@node, @called, @script_called)}
         </p>
         <.alternera_detail_list :if={@node.calls} layout="rows" size="xs">
           <:item label="Calls">
@@ -3254,7 +3259,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       >
         {@outcome.label}
       </span>
-      <.node_time :if={@outcome && is_integer(@outcome[:time_us])} us={@outcome.time_us} />
+      <%!-- A Call or a For each charges nothing of its own: the time is on
+           the steps it called. --%>
+      <.node_time :if={@outcome && (@outcome[:time_us] || 0) > 0} us={@outcome.time_us} />
       <.response_time :if={@call_us} us={@call_us} />
     </span>
     """
@@ -3317,7 +3324,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   # A Call step stores only its callee's id, which its plugin's summary
   # repeats; the callee's name says more while it exists.
-  defp summary(%{calls: id} = node, called) when is_binary(id) do
+  defp summary(%{calls: id} = node, called, _script_called) when is_binary(id) do
     case called[id] do
       nil -> node.summary
       name -> "Calls " <> name
@@ -3325,15 +3332,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   end
 
   # A Script's calls are in its source, out of sight on the card.
-  defp summary(%{script_calls: [_ | _] = targets, summary: summary}, _called)
+  defp summary(%{script_calls: [_ | _] = targets, summary: summary}, _called, script_called)
        when is_binary(summary) do
     case targets do
-      [target] -> summary <> ", calls " <> target
+      [target] -> summary <> ", calls " <> script_callee_name(script_called, target)
       _several -> summary <> ", calls #{length(targets)} pipelines"
     end
   end
 
-  defp summary(node, _called), do: node.summary
+  defp summary(node, _called, _script_called), do: node.summary
+
+  defp script_callee_name(script_called, target) do
+    case script_called[target] do
+      nil -> target
+      callee -> callee.name
+    end
+  end
 
   @doc """
   What a flow at an earlier revision says it draws (`FlowState.revision()`,
