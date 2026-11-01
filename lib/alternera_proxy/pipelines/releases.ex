@@ -628,8 +628,8 @@ defmodule AlterneraProxy.Pipelines.Releases do
   """
   @spec turn_off(Tenant.t(), term()) :: {:ok, Tenant.t()} | {:error, term()}
   def turn_off(%Tenant{} = tenant, actor) do
-    with {:ok, tenant} <- set_control(tenant, false, actor) do
-      revoke_preview_token(tenant, actor)
+    with {:ok, tenant} <- revoke_preview_token(tenant, actor) do
+      set_control(tenant, false, actor)
     end
   end
 
