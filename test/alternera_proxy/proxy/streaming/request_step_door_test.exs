@@ -224,6 +224,45 @@ defmodule AlterneraProxy.Proxy.Streaming.RequestStepDoorTest do
       refute String.downcase(upstream) =~ "alternera-proxy-depth"
     end
 
+    test "a step cannot send the header upstream at the H1 door, in any case", ctx do
+      create_pipeline(ctx.tenant, [
+        set_header("alternera-proxy-depth", "5"),
+        set_header("Alternera-Proxy-Depth", "6"),
+        set_header("X-Seen", "1")
+      ])
+
+      assert h1(ctx.tenant, post_orders()) =~ "200 OK"
+      assert_received {:upstream_request, upstream}
+      assert upstream =~ "X-Seen: 1"
+      refute String.downcase(upstream) =~ "alternera-proxy-depth"
+    end
+
+    test "a step cannot send the header upstream on the H2 paths" do
+      headers = [
+        {":method", "GET"},
+        {":scheme", "https"},
+        {":authority", "h.example"},
+        {":path", "/x"},
+        {"accept", "*/*"}
+      ]
+
+      request = %{
+        H2HolderCodec.build_pipeline_request(%{tenant_id: nil}, headers)
+        | headers: %{"accept" => "*/*", "Alternera-Proxy-Depth" => "5"}
+      }
+
+      transformed = H2HolderCodec.pipeline_request_to_h2_headers(request, headers)
+
+      refute List.keymember?(
+               HeaderTranslator.scrub_h2_request_headers(transformed),
+               "alternera-proxy-depth",
+               0
+             )
+
+      {_line, bridged} = HeaderTranslator.h2_to_h1(transformed)
+      refute List.keymember?(bridged, "alternera-proxy-depth", 0)
+    end
+
     test "the H1 door never sends the header on as a trailer", ctx do
       raw =
         "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nTransfer-Encoding: chunked\r\n" <>
