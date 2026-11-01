@@ -93,6 +93,8 @@ connect to `alternera_proxy@<ip>` for each address. `rel/env.sh.eex` names each
 node by the address that query returns, because a node on two networks has two
 addresses and only that one is reachable from its peers. Nothing else needs
 configuring: scaling up adds a node, and a restarted node rejoins by itself.
+A node whose own IPv4 address is not in the answer refuses to start, so it cannot
+run unclustered unnoticed; `eval` and other one-off commands still run there.
 
 ```bash
 docker exec alternera_ha_rp1 bin/alternera_proxy rpc 'IO.inspect(Node.list())'
