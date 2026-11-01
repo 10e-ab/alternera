@@ -136,7 +136,7 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
   value}}`, a missing `from` left out, and an empty value left out of a
   row marked `omit_empty`, or `{:error, message}` when a location cannot
   be read. A template that does not resolve raises
-  `Pipelines.UnresolvedVariableError`, as a step's own templates do.
+  `Plugin.UnresolvedVariableError`, as a step's own templates do.
   """
   @spec resolve([input()], Location.view()) :: {:ok, map()} | {:error, String.t()}
   def resolve(inputs, view) do

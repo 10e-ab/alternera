@@ -44,8 +44,8 @@ defmodule AlterneraProxy.Pipelines.TenantVars do
   alias AlterneraProxy.Pipelines.Hooks
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PluginRegistry
-  alias AlterneraProxy.Pipelines.UnresolvedVariableError
   alias AlterneraProxy.Pipelines.WireSecrets
+  alias AlterneraProxy.Plugin.UnresolvedVariableError
 
   @ref ~r/\{\{(secret\.)?([A-Z0-9_]+)\}\}/
 
@@ -283,7 +283,7 @@ defmodule AlterneraProxy.Pipelines.TenantVars do
     end
   end
 
-  @doc "`resolve/4`, raising `Pipelines.UnresolvedVariableError` when a reference does not resolve."
+  @doc "`resolve/4`, raising `Plugin.UnresolvedVariableError` when a reference does not resolve."
   @spec resolve!(String.t(), scope() | nil, keyword(), (String.t() -> String.t())) :: String.t()
   def resolve!(text, scope, opts \\ [], literal \\ & &1) do
     case resolve(text, scope, opts, literal) do

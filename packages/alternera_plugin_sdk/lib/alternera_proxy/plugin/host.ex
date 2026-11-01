@@ -8,6 +8,9 @@ defmodule AlterneraProxy.Plugin.Host do
   application names the implementation under `:host`:
 
       config :alternera_plugin_sdk, :host, MyApp.PluginHost
+
+  Without one the SDK uses `AlterneraProxy.Plugin.Test.Host`, the stand-in a
+  plugin's own tests run on.
   """
 
   @callback tenant_var_references?(String.t()) :: boolean()

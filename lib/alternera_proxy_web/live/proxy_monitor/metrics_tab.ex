@@ -2333,7 +2333,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
   attr :unit, :atom,
     default: :us,
     values: [:us, :reductions],
-    doc: "What the figures count: µs, or reductions (`Pipelines.Reductions`)."
+    doc: "What the figures count: µs, or reductions (`Plugin.Provisional.Reductions`)."
 
   attr :rest, :global
 

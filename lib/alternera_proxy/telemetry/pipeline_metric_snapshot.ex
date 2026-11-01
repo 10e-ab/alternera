@@ -3,7 +3,7 @@ defmodule AlterneraProxy.Telemetry.PipelineMetricSnapshot do
   One pipeline's cost for one minute on one node: how many exchanges it
   applied to, how many of its executions failed and were written, its
   steps' own time on the request and the response side, and their
-  reductions per exchange (`Pipelines.Reductions`). Written by
+  reductions per exchange (`Plugin.Provisional.Reductions`). Written by
   `Telemetry.PerformanceMetrics` at each flush, one row per pipeline that
   applied or had an execution written in the interval, beside the tenant's
   `PerformanceMetricSnapshot`. The Metrics tab's per-pipeline table reads it

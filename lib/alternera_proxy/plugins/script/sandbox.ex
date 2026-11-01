@@ -75,8 +75,8 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
   for after the deadline is refused.
   """
 
-  alias AlterneraProxy.Pipelines.Reductions
   alias AlterneraProxy.Pipelines.StepHeap
+  alias AlterneraProxy.Plugin.Provisional.Reductions
   alias AlterneraProxy.Plugins.Script.Cache
   alias AlterneraProxy.Plugins.Script.Lua
   alias AlterneraProxy.Plugins.Script.Reaper
@@ -161,7 +161,7 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
     # The call process puts itself under the reaper before it runs anything:
     # were this process to do it after the spawn, a kill between the two
     # would leave a call nobody watches. Its result goes with its own
-    # reductions, which count toward the step's (`Pipelines.Reductions`).
+    # reductions, which count toward the step's (`Plugin.Provisional.Reductions`).
     {worker, monitor} =
       :erlang.spawn_opt(
         fn ->
@@ -587,7 +587,7 @@ defmodule AlterneraProxy.Plugins.Script.Sandbox do
   # `snapshot` is the state just after setup, put back every
   # `@records_per_reset` records. Each answer carries the reductions the
   # worker spent since its last one (`reported` is its count then), which
-  # the caller adds to the step's (`Pipelines.Reductions`).
+  # the caller adds to the step's (`Plugin.Provisional.Reductions`).
   defp records_loop(caller, ref, {records, snapshot, count, reported}, idle_ms) do
     receive do
       {^ref, :batch, elements} ->

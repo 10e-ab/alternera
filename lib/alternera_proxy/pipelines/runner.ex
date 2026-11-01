@@ -161,7 +161,6 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PathParams
   alias AlterneraProxy.Pipelines.PluginRegistry
-  alias AlterneraProxy.Pipelines.Reductions
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Runner.Result
   alias AlterneraProxy.Pipelines.SavedStepOutputs
@@ -176,12 +175,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.Store.Limits, as: StoreLimits
   alias AlterneraProxy.Pipelines.Store.ResponseFill
   alias AlterneraProxy.Pipelines.TenantVars
-  alias AlterneraProxy.Pipelines.UnresolvedVariableError
   alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Provisional.Reductions
   alias AlterneraProxy.Plugin.StepOutputs
   alias AlterneraProxy.Plugin.Targets
+  alias AlterneraProxy.Plugin.UnresolvedVariableError
   alias AlterneraProxy.Plugins.Script.Reads
   alias AlterneraProxy.Proxy.ExchangeMetadata
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
@@ -2897,7 +2897,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   with the bytes it took and gave and `time_us`, the time spent in its
   plugin (`stream_init/2`, every `stream_chunk/2` and `stream_finish/1`;
   waiting for the body is not counted), and `reductions`, the same calls'
-  reductions (`Pipelines.Reductions`), by its key (`stream_outcomes/2`).
+  reductions (`Plugin.Provisional.Reductions`), by its key (`stream_outcomes/2`).
   `{:error, failure}` when a filter cannot finish (a body that ended early).
   """
   @spec stream_finish([stream_filter()]) ::
@@ -5486,7 +5486,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # called record theirs, and a script's `pipeline.call`s are not counted
   # twice. Summing every outcome of an exchange therefore gives its step
   # time (`Pipelines.StepOutcomes.step_time/1`). Its reductions
-  # (`Pipelines.Reductions`) are counted the same way, a Script's sandbox
+  # (`Plugin.Provisional.Reductions`) are counted the same way, a Script's sandbox
   # process's included.
   defp charge_outcome({:applied, frame, out}, spent),
     do: {:applied, charge(frame, spent.us), put_spent(out, spent)}
@@ -5701,16 +5701,21 @@ defmodule AlterneraProxy.Pipelines.Runner do
       Task.Supervisor.async_nolink(AlterneraProxy.TaskSupervisor, fn ->
         Enum.each(pdict, fn {key, value} -> Process.put(key, value) end)
         if heap, do: limit_heap(heap)
-        run_caught(step, phase, args)
+        outcome = run_caught(step, phase, args)
+        # The step's reductions were spent here, and a Script's sandbox
+        # reported its own to this process, not to the one measuring.
+        {Reductions.now(), outcome}
       end)
 
     case Task.yield(task, wait) || Task.shutdown(task, :brutal_kill) do
-      {:ok, {:raised, kind, reason, stacktrace}} ->
+      {:ok, {reductions, {:raised, kind, reason, stacktrace}}} ->
         # Raised, thrown or exited in the task: re-raised here, so the
         # caller reports it as it reports an inline step's.
+        Reductions.add_elsewhere(reductions)
         :erlang.raise(kind, reason, stacktrace)
 
-      {:ok, {:returned, result}} ->
+      {:ok, {reductions, {:returned, result}}} ->
+        Reductions.add_elsewhere(reductions)
         result
 
       {:exit, :killed} when heap != nil ->
@@ -5778,7 +5783,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   @doc """
   Calls a plugin's phase callback. A tenant-variable reference that does
-  not resolve (`Pipelines.UnresolvedVariableError`, raised wherever the plugin
+  not resolve (`Plugin.UnresolvedVariableError`, raised wherever the plugin
   resolves it) is the step's failure of type `unresolved_variable`, not a
   crash. Every step call goes through it, inline or in a task.
   """

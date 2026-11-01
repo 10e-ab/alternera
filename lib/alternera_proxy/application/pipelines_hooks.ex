@@ -1,12 +1,13 @@
 defmodule AlterneraProxy.Application.PipelinesHooks do
   @moduledoc """
-  The implementation of `AlterneraProxy.Pipelines.Hooks`: what `Testing`
-  answers for `Pipelines`. It sits in the composition root because `Pipelines`
-  may not name `Testing`.
+  The implementation of `AlterneraProxy.Pipelines.Hooks`: what `Testing` and
+  `ExportImport` answer for `Pipelines`. It sits in the composition root because
+  `Pipelines` may not name either.
   """
 
   @behaviour AlterneraProxy.Pipelines.Hooks
 
+  alias AlterneraProxy.ExportImport.Exporter
   alias AlterneraProxy.Testing.VariableSubstitutor
 
   @impl true
@@ -19,4 +20,11 @@ defmodule AlterneraProxy.Application.PipelinesHooks do
   defdelegate freeze_pipeline_tests(pipeline_ids, tenant_id),
     to: AlterneraProxy.Testing.PipelineTests,
     as: :freeze
+
+  @impl true
+  def export_release_yaml(release, scope) do
+    with {:ok, exported} <- Exporter.export_release(release, scope) do
+      {:ok, Exporter.to_yaml(exported)}
+    end
+  end
 end

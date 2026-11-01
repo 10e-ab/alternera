@@ -12,6 +12,7 @@ defmodule AlterneraProxy.Application do
       AlterneraProxyWeb,
       AlterneraProxy.{
         Assistant,
+        ExportImport,
         Mcp,
         Observatory,
         Pipelines,

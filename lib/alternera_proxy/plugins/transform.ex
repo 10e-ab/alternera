@@ -384,7 +384,7 @@ defmodule AlterneraProxy.Plugins.Transform do
   # The values an action writes take the tenant's variables (`{{NAME}}`,
   # `{{secret.NAME}}`), resolved as the step runs; nothing else of an
   # action does (a pattern, a field path). A reference that does not
-  # resolve fails the step (`Pipelines.UnresolvedVariableError`).
+  # resolve fails the step (`Plugin.UnresolvedVariableError`).
   defp resolve_actions(actions, context) do
     case Map.get(context, :tenant_vars) do
       nil ->

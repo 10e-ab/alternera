@@ -20,7 +20,7 @@ defmodule AlterneraProxy.Plugin.Template do
   where the request leaves the proxy (`Pipelines.WireSecrets`). Options:
   `allow_secret?: false` refuses a secret reference (a template whose
   result goes to the client or into an error). A reference that does not
-  resolve raises `Pipelines.UnresolvedVariableError`.
+  resolve raises `Plugin.UnresolvedVariableError`.
   """
 
   alias AlterneraProxy.Plugin.Variables

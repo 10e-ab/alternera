@@ -8,10 +8,14 @@ defmodule AlterneraProxy.Plugin.Test do
 
       opts = Plugin.Test.prepare!(MyPlugin, %{"direction" => "response"})
       {:ok, body, summary} = Plugin.Test.run(MyPlugin, :response_body, "{}", opts)
+
+  What a plugin asks of the proxy (`AlterneraProxy.Plugin.Host`) is answered by
+  `AlterneraProxy.Plugin.Test.Host`, with no setup.
   """
 
   alias AlterneraProxy.Plugin
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.UnresolvedVariableError
 
   @phases [:request, :response, :request_body, :response_body]
 
@@ -72,7 +76,7 @@ defmodule AlterneraProxy.Plugin.Test do
   Calls one phase on `message` (a head map or a body binary) with the
   prepared settings and a context (`context/1` with `phase` set, unless
   one is given), the way the runner does: an
-  `AlterneraProxy.Pipelines.UnresolvedVariableError` the plugin raises is the
+  `AlterneraProxy.Plugin.UnresolvedVariableError` the plugin raises is the
   step's `unresolved_variable` failure, not a crash. Returns what the
   phase returned.
   """
@@ -81,17 +85,9 @@ defmodule AlterneraProxy.Plugin.Test do
     context = context || context(%{phase: phase, side: side_of(phase)})
     apply(plugin, phase, [message, opts, context])
   rescue
-    error ->
-      if unresolved_variable?(error),
-        do: {:error, "unresolved_variable", Exception.message(error)},
-        else: reraise(error, __STACKTRACE__)
+    error in UnresolvedVariableError ->
+      {:error, UnresolvedVariableError.type(), Exception.message(error)}
   end
-
-  # The exception is the host's (`Plugin.Host.resolve_tenant_vars!/4` raises
-  # it), so the SDK knows it by name only.
-  @unresolved :"Elixir.AlterneraProxy.Pipelines.UnresolvedVariableError"
-  defp unresolved_variable?(%{__struct__: @unresolved}), do: true
-  defp unresolved_variable?(_error), do: false
 
   defp side_of(phase) when phase in [:request, :request_body], do: :request
   defp side_of(_phase), do: :response

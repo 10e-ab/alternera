@@ -347,7 +347,7 @@ defmodule AlterneraProxy.Plugin do
   `load/1`. A secret reference is checked then and left as written: no
   step ever sees a secret's value, which goes in where the request is
   written to a socket (`Pipelines.WireSecrets`). A reference that does
-  not resolve raises `Pipelines.UnresolvedVariableError`; the runner
+  not resolve raises `Plugin.UnresolvedVariableError`; the runner
   fails the step with type `unresolved_variable`.
 
   ## Reserved

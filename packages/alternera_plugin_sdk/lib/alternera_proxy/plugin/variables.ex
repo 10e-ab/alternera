@@ -69,7 +69,7 @@ defmodule AlterneraProxy.Plugin.Variables do
   `data[:allow_secret?]` false refuses a secret reference. The `${…}`
   placeholders apply to the text around the references only, so a
   variable's value is never read as a template. A reference that does not
-  resolve raises `Pipelines.UnresolvedVariableError`.
+  resolve raises `Plugin.UnresolvedVariableError`.
   """
   def resolve(value, data) when is_binary(value) do
     if :binary.match(value, "{{") != :nomatch and Host.tenant_var_references?(value) do

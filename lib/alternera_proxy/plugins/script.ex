@@ -95,14 +95,14 @@ defmodule AlterneraProxy.Plugins.Script do
 
   require Logger
 
-  alias AlterneraProxy.HttpUtils
-  alias AlterneraProxy.MediaType
   alias AlterneraProxy.Pipelines.AllowedMethods
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Plugin.JsonArrayStream
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.MediaType
   alias AlterneraProxy.Plugin.Targets
+  alias AlterneraProxy.Plugin.Variables
   alias AlterneraProxy.Plugins.Script.JsonPathSeek
   alias AlterneraProxy.Plugins.Script.Lua
   alias AlterneraProxy.Plugins.Script.Reads
@@ -1244,8 +1244,8 @@ defmodule AlterneraProxy.Plugins.Script do
   defp with_facts(message, view) do
     request = view && Map.get(view, :request)
 
-    HttpUtils.request_facts()
-    |> Enum.reduce(message, &Map.put(&2, &1, HttpUtils.request_fact(&1, request)))
+    Variables.request_facts()
+    |> Enum.reduce(message, &Map.put(&2, &1, Variables.request_fact(&1, request)))
     |> Map.put(:path_params, (request && Map.get(request, :path_params)) || %{})
   end
 

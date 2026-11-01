@@ -170,7 +170,7 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
   without one), `path`, `section`, `side`, `phase`, the plugin (or `type` for a
   container), the outcome, `time_us` (the step's own time, its calls'
   excluded; absent for a container and a step that did not run) and
-  `reductions` (its reductions alike, `Pipelines.Reductions`), the
+  `reductions` (its reductions alike, `Plugin.Provisional.Reductions`), the
   plugin's summary, the error and its type,
   a choice's `branch`, a try's `caught`, a cache container's `cache`
   (`status`, `key`, `age_s`, `reason`, `skipped_write`), a call's nested `calls`, the
@@ -251,7 +251,7 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
       step's calls, every attempt and redirect, its failed ones too, and a
       token fetch, an Authorize step's too), a called pipeline's included.
       Part of the steps' time, not added to it;
-    * `reductions`: each entry's `reductions` (`Pipelines.Reductions`), every
+    * `reductions`: each entry's `reductions` (`Plugin.Provisional.Reductions`), every
       phase's. An entry recorded before steps counted them adds nothing.
 
   It runs on every exchange a pipeline applied to, more than once, so it is

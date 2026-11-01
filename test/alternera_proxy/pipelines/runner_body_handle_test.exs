@@ -15,6 +15,26 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Settings
 
+  defmodule Burner do
+    use AlterneraProxy.Plugin,
+      id: "body_handle_burner",
+      name: "Burner",
+      description: "Spends a known amount of work on a body.",
+      feature: nil
+
+    def init(settings), do: {:ok, settings}
+    def requirements(_opts), do: [:request_body]
+    def exchange?(_opts), do: true
+
+    def request_body(body, _opts, _context) do
+      Enum.each(1..200_000, fn _turn -> :ok end)
+      {:ok, body, %{}}
+    end
+
+    def editor, do: __MODULE__
+    def describe(_settings), do: "burner"
+  end
+
   defmodule Probe do
     use AlterneraProxy.Plugin,
       id: "body_probe",
@@ -157,6 +177,17 @@ defmodule AlterneraProxy.Pipelines.RunnerBodyHandleTest do
         )
 
       assert result.body == {:inline, @large <> "!"}
+    end
+
+    # The step runs in a task, so the process measuring it spends almost nothing.
+    test "counts the reductions the step spent in its own process", %{dir: dir} do
+      body = file_body(dir, @large)
+      step = %{probe(%{}) | module: Burner, plugin: "body_handle_burner", needs: [:request_body]}
+
+      result = Runner.run_body([pipeline(%{on_receive: [step]})], :request_body, body)
+
+      assert [[%{outcome: :applied, reductions: reductions}]] = result.outcomes
+      assert reductions >= 200_000
     end
 
     test "is read under a heap limit sized from the handle", %{dir: dir} do

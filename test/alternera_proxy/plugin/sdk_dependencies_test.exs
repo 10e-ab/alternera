@@ -54,8 +54,11 @@ defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
           AlterneraProxy.Plugin.Input,
           AlterneraProxy.Plugin.JsonArrayStream,
           AlterneraProxy.Plugin.Location,
+          AlterneraProxy.Plugin.MediaType,
+          AlterneraProxy.Plugin.Provisional.Reductions,
           AlterneraProxy.Plugin.StepOutputs,
           AlterneraProxy.Plugin.Targets,
+          AlterneraProxy.Plugin.UnresolvedVariableError,
           AlterneraProxy.Plugin.ValueType,
           AlterneraProxy.Plugin.Variables
         ] do

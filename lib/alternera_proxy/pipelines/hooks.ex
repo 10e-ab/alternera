@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.Pipelines.Hooks do
   @moduledoc """
-  What `Pipelines` asks of `Testing`, which sits above it: the contract, and
-  the calls that go to it.
+  What `Pipelines` asks of `Testing` and `ExportImport`, which sit above it: the
+  contract, and the calls that go to it.
 
   Tenant variables are `Testing` resources, and pipeline steps resolve them
   from `Testing.VariableSubstitutor`'s per-node cache. `Testing` depends on
@@ -29,12 +29,19 @@ defmodule AlterneraProxy.Pipelines.Hooks do
   @callback freeze_pipeline_tests(pipeline_ids :: [String.t()], tenant_id :: String.t()) ::
               {:ok, %{String.t() => [map()]}} | {:error, term()}
 
+  @doc "`ExportImport.Exporter.export_release/2` as YAML: a release's file."
+  @callback export_release_yaml(release :: map(), scope :: term()) ::
+              {:ok, String.t()} | {:error, term()}
+
   @doc "See `c:invalidate_variable_cache/1`."
   def invalidate_variable_cache(tenant_id), do: impl().invalidate_variable_cache(tenant_id)
 
   @doc "See `c:freeze_pipeline_tests/2`."
   def freeze_pipeline_tests(pipeline_ids, tenant_id),
     do: impl().freeze_pipeline_tests(pipeline_ids, tenant_id)
+
+  @doc "See `c:export_release_yaml/2`."
+  def export_release_yaml(release, scope), do: impl().export_release_yaml(release, scope)
 
   defp impl, do: Application.fetch_env!(:alternera_proxy, :pipelines_hooks)
 end
