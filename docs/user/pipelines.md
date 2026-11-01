@@ -5453,7 +5453,8 @@ on, for one tenant, a save or an [import](import-export.md) stays a
 it is activated. Open the [**Releases**](app:/pipelines?pipelines_tab=releases)
 tab of the Pipelines page to switch it. Turning it on releases everything
 as it is stored, so traffic does not change at that moment; turning it off
-puts everything saved live, unreleased changes included. While it is on, a
+puts everything saved live, unreleased changes included, and revokes the
+preview token. While it is on, a
 save says it is not live yet and the pipelines list marks the pipeline
 **Not released**.
 

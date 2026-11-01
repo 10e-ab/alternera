@@ -4467,7 +4467,10 @@ qualifies without a token, and so does a value from
 `Releases.replay_pass/1`: `replay.` and a single-use `InternalAuth` token
 marked `:release_preview`, which `ReplayModal` makes and `ReplayExecutor` puts
 in the header through either door, leaving it off a direct send. Replay needs it because only the
-hash of the tenant's token is stored. A request that lost a token carries
+hash of the tenant's token is stored. With release control off `preview/2` reads nothing of the request, so the
+name goes upstream as ordinary traffic, and `Releases.turn_off/2` revokes the
+token so that what a client still sends is no credential. A request that lost
+a token carries
 `:release_token_stripped`, and `apply_with_decision/3` answers
 `:transformed` for it even with no pipeline applied, because the
 byte-preserving path would otherwise send the token upstream. It also keeps

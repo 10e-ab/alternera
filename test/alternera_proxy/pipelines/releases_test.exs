@@ -84,6 +84,17 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
   defp applied_revisions(applied), do: Map.new(applied, &{&1.id, &1.revision})
 
   describe "with release control off" do
+    test "turning it off revokes the token", ctx do
+      tenant = turn_on!(ctx)
+      {:ok, _token, tenant} = Releases.new_preview_token(tenant, ctx.user)
+
+      {:ok, tenant} = Releases.turn_off(tenant, ctx.user)
+
+      refute tenant.release_control
+      assert tenant.release_preview_token_hash == nil
+      assert tenant.release_preview_expires_at == nil
+    end
+
     test "a save is live at once", ctx do
       updated = update!(ctx.pipeline, %{priority: 50}, ctx)
       assert live!(ctx.tenant.id) == %{updated.id => updated.revision}

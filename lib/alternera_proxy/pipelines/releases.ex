@@ -16,10 +16,14 @@ defmodule AlterneraProxy.Pipelines.Releases do
   token (`ALTERNERA-RELEASE-PREVIEW`, or the query parameter
   `alternera_release_preview` where a browser cannot set a header), or from a
   proxy user in `release_preview_proxy_user_ids`, or a replay with a
-  single-use pass (`replay_pass/1`). `preview/2` answers per request. A preview can be aimed at a ready release instead, so what is
-  tested is what its activation serves (`preview_pipelines/1`). The token
-  never goes upstream, valid or not, and `DataRedactor.Scope` redacts it
-  from what is recorded.
+  single-use pass (`replay_pass/1`). `preview/2` answers per request. A
+  preview can be aimed at a ready release instead, so what is tested is what
+  its activation serves (`preview_pipelines/1`). With release control on the
+  token never goes upstream, valid or not, and `DataRedactor.Scope` redacts
+  it from what is recorded. With it off `preview/2` reads nothing of the
+  request, so a tenant that does not use releases pays nothing for them: the
+  name is then ordinary traffic. `turn_off/2` revokes the token, so what a
+  client still sends by then is no credential.
 
   A candidate request runs interpreted from a list read for it alone: it
   bypasses the tenant's caches rather than keep a second set, and its Call
@@ -618,9 +622,16 @@ defmodule AlterneraProxy.Pipelines.Releases do
     end
   end
 
-  @doc "Turns release control off: what is stored goes live, unreleased changes included."
+  @doc """
+  Turns release control off: what is stored goes live, unreleased changes
+  included, and the preview token is revoked.
+  """
   @spec turn_off(Tenant.t(), term()) :: {:ok, Tenant.t()} | {:error, term()}
-  def turn_off(%Tenant{} = tenant, actor), do: set_control(tenant, false, actor)
+  def turn_off(%Tenant{} = tenant, actor) do
+    with {:ok, tenant} <- set_control(tenant, false, actor) do
+      revoke_preview_token(tenant, actor)
+    end
+  end
 
   defp set_control(tenant, control, actor) do
     update_tenant(tenant, :set_release_control, %{release_control: control}, actor)
