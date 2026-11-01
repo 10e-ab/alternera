@@ -19,7 +19,7 @@ defmodule AlterneraProxy.RegexCallSitesTest do
     "lib/alternera_proxy_web/user_docs/" => "the guide's own patterns; a search token is escaped",
     "lib/alternera_proxy_web/live/proxy_monitor/web_socket_messages_tab.ex" =>
       "a literal bound to a variable",
-    "lib/alternera_proxy/testing/variable_substitutor.ex" => "a module attribute, piped in",
+    "lib/alternera_proxy/variable_placeholders.ex" => "a module attribute, piped in",
     "lib/alternera_proxy/testing/endpoint_template.ex" => "a list held in a module attribute",
     "lib/alternera_proxy/pipelines/wire_secrets.ex" => "module attributes, passed to a helper",
     "lib/alternera_proxy/pipelines/var_refs.ex" => "module attributes, passed to a helper",
