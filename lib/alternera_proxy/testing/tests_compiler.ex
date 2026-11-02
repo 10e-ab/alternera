@@ -1473,6 +1473,13 @@ defmodule AlterneraProxy.Testing.TestsCompiler do
       response_text_body: get_field(test, "response_text_body"),
       response_binary_body: get_field(test, "response_binary_body"),
       response_delay_ms: get_field(test, "response_delay_ms") || 0,
+      # Read on each serve (`MockConcurrency`). The KEY must always be
+      # present: a module compiled before it was baked would serve past the
+      # limit, so `servable_from_compiled_data?/1` reads its presence.
+      concurrency_limit: get_field(test, "concurrency_limit"),
+      queue_size: get_field(test, "queue_size"),
+      queue_timeout_ms: get_field(test, "queue_timeout_ms"),
+      over_limit_status: get_field(test, "over_limit_status"),
       response_content_type: get_field(test, "response_content_type"),
       # Serve-time re-compression (see TestExecutor.maybe_recompress/3); a
       # compiled mock is served from this map, so it must be baked in too.

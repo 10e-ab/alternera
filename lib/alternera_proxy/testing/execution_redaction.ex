@@ -49,7 +49,7 @@ defmodule AlterneraProxy.Testing.ExecutionRedaction do
   # The engine context `TestExecutor.match_context_map/1` adds beside the
   # condition details.
   @match_context_keys ~w(evaluation_mode compiled_tests_version response_delay_ms
-                         response_delay_us test_name)
+                         response_delay_us queue_wait_us over_limit test_name)
 
   @doc "The string that stands in for a withheld value."
   @spec marker() :: String.t()

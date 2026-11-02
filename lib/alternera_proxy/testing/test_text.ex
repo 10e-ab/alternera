@@ -45,7 +45,8 @@ defmodule AlterneraProxy.Testing.TestText do
                   request_headers query_params request_content_type request_text_body
                   status_code response_headers response_content_type
                   response_content_encoding response_text_body response_script
-                  response_delay_ms answer_over_pipeline assertions
+                  response_delay_ms concurrency_limit queue_size queue_timeout_ms
+                  over_limit_status answer_over_pipeline assertions
                   similarity_config url_pattern_config ignored_diff_patterns
                   target_url target_method timeout_ms cron_schedule schedule_enabled
                   environment_id use_host_auth)
@@ -66,7 +67,8 @@ defmodule AlterneraProxy.Testing.TestText do
   @maps ~w(labels request_headers query_params assertions similarity_config
            url_pattern_config ignored_diff_patterns)
   @string_maps ~w(labels request_headers query_params)
-  @integers ~w(priority status_code response_delay_ms timeout_ms)
+  @integers ~w(priority status_code response_delay_ms concurrency_limit queue_size
+               queue_timeout_ms over_limit_status timeout_ms)
   @booleans ~w(enabled answer_over_pipeline schedule_enabled use_host_auth)
   @types ~w(mock spy probe)
 

@@ -30,6 +30,7 @@ defmodule AlterneraProxy.Proxy.Interceptors.TestHook do
   @callback find_switched_mock(map(), binary() | nil) :: {term(), non_neg_integer()}
   @callback switched_mocks?(binary() | nil) :: boolean()
   @callback reads_request_body?(map()) :: boolean()
+  @callback mock_waits?(map()) :: boolean()
   @callback create_response(map()) :: struct()
 
   # A test id on the CONNECT line.
@@ -111,6 +112,7 @@ defmodule AlterneraProxy.Proxy.Interceptors.TestHook do
   def find_switched_mock(request, tenant_id), do: impl().find_switched_mock(request, tenant_id)
   def switched_mocks?(tenant_id), do: impl().switched_mocks?(tenant_id)
   def reads_request_body?(test), do: impl().reads_request_body?(test)
+  def mock_waits?(test), do: impl().mock_waits?(test)
   def create_response(test_response), do: impl().create_response(test_response)
 
   def check_test_header(headers), do: impl().check_test_header(headers)

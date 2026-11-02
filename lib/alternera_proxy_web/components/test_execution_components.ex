@@ -11,7 +11,8 @@ defmodule AlterneraProxyWeb.Components.TestExecutionComponents do
 
   Neither includes the upstream round trip, and a mock's configured response
   delay is deliberate waiting rather than cost, so it is reported apart from
-  both (see `response_delay_us/1`).
+  both (see `response_delay_us/1`), and so is the time a request queued for the
+  mock's concurrency limit (see `queue_wait_us/1`).
 
   These live here because three surfaces render them — the Executions tab, its
   detail modal, and the monitor's exchange detail — and they had drifted: the
@@ -63,6 +64,43 @@ defmodule AlterneraProxyWeb.Components.TestExecutionComponents do
           # configured value; ms → µs so the display is consistent.
           ms = Map.get(matched, :response_delay_ms) || Map.get(matched, "response_delay_ms")
           if is_integer(ms) and ms > 0, do: ms * 1000
+        end
+
+      _ ->
+        nil
+    end
+  end
+
+  @doc """
+  The time a request queued for its mock's concurrency limit, in microseconds,
+  or nil when it did not queue.
+
+  NOT part of `total_duration_us/1`, like the response delay: the executor takes
+  it out of the measured window (`TestExecutor.subtract_response_delay/2`).
+  """
+  def queue_wait_us(execution) do
+    case Map.get(execution, :matched_conditions) do
+      %{} = matched ->
+        us = Map.get(matched, :queue_wait_us) || Map.get(matched, "queue_wait_us")
+        if is_integer(us) and us > 0, do: us
+
+      _ ->
+        nil
+    end
+  end
+
+  @doc """
+  Why the mock's concurrency limit refused this request, in words, or nil when
+  it did not. The execution of a refused request is a success, as a mock's is
+  whatever it answers, so this line is what tells the two apart.
+  """
+  def over_limit_text(execution) do
+    case Map.get(execution, :matched_conditions) do
+      %{} = matched ->
+        case Map.get(matched, :over_limit) || Map.get(matched, "over_limit") do
+          reason when reason in [:queue_full, "queue_full"] -> "Refused: queue full"
+          reason when reason in [:queue_timeout, "queue_timeout"] -> "Refused: queue timeout"
+          _ -> nil
         end
 
       _ ->
@@ -133,6 +171,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionComponents do
       |> assign(:matching_us, Map.get(assigns.execution, :matching_duration_us))
       |> assign(:execution_us, Map.get(assigns.execution, :execution_duration_us))
       |> assign(:delay_us, response_delay_us(assigns.execution))
+      |> assign(:queue_us, queue_wait_us(assigns.execution))
       |> assign(:total_us, total_duration_us(assigns.execution))
 
     ~H"""
@@ -156,6 +195,14 @@ defmodule AlterneraProxyWeb.Components.TestExecutionComponents do
       >
         {FormatHelpers.format_duration_us(@delay_us)}
       </:item>
+      <:item
+        :if={@queue_us}
+        label="Queued:"
+        class="text-amber-600 dark:text-amber-400"
+        title="Waiting for the mock's concurrency limit — excluded from Execution and Total"
+      >
+        {FormatHelpers.format_duration_us(@queue_us)}
+      </:item>
     </.alternera_detail_list>
     """
   end
@@ -174,6 +221,7 @@ defmodule AlterneraProxyWeb.Components.TestExecutionComponents do
       |> assign(:matching_us, Map.get(assigns.execution, :matching_duration_us) || 0)
       |> assign(:execution_us, Map.get(assigns.execution, :execution_duration_us) || 0)
       |> assign(:delay_us, response_delay_us(assigns.execution))
+      |> assign(:queue_us, queue_wait_us(assigns.execution))
       |> assign(:total_us, total_duration_us(assigns.execution))
 
     ~H"""
@@ -195,6 +243,13 @@ defmodule AlterneraProxyWeb.Components.TestExecutionComponents do
         title="Deliberate mock response delay — excluded from the total"
       >
         Delay {FormatHelpers.format_duration_us(@delay_us)}
+      </span>
+      <span
+        :if={@queue_us}
+        class="text-amber-600 dark:text-amber-400"
+        title="Waiting for the mock's concurrency limit — excluded from the total"
+      >
+        Queued {FormatHelpers.format_duration_us(@queue_us)}
       </span>
     </div>
     """

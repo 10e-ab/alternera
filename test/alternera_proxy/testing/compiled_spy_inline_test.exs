@@ -89,6 +89,7 @@ defmodule AlterneraProxy.Testing.CompiledSpyInlineTest do
                status_code: 200,
                response_storage_type: :inline_text,
                response_script: nil,
+               concurrency_limit: nil,
                path_template: nil,
                assertions: %{}
              })

@@ -95,6 +95,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # decided inline, as every stream was before 2026-11-02.
   @max_pending_decisions 32
 
+  # The longest a mock's execution may run in its task (`await_mock/5`):
+  # the longest queue (`queue_timeout_ms`), delay and response script a mock
+  # may have, with a margin. They bound it themselves; this is the stream's
+  # guarantee against a task that hangs or dies.
+  @mock_execution_bound_ms 135_000
+
   # The 503 a tenant whose `database_outage_policy` is `:refuse` answers
   # while the recording database is away (`dispatch_valid_stream/5`).
   @outage_refusal_body "Service unavailable - the proxy's recording database is unreachable and " <>
@@ -886,6 +892,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       {:DOWN, mref, :process, pid, reason} when is_map_key(state.decision_monitors, mref) ->
         {:cont, decision_down(state, mref, pid, reason)}
 
+      {:mock_executed, sid, token, outcome} ->
+        {:cont, mock_executed(state, sid, token, outcome)}
+
+      {:mock_overdue, sid, token} ->
+        {:cont, mock_overdue(state, sid, token)}
+
       {:auth_renewal, sid, token, result} ->
         {:cont, renewal_result(state, sid, token, result)}
 
@@ -992,8 +1004,17 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         end
     after
       state.idle_timeout_ms ->
-        Logger.warning("[H2HolderCodec] idle timeout — no traffic for #{state.idle_timeout_ms}ms")
-        {:cont, close(state, :idle_timeout)}
+        # A delayed mock sends nothing while it waits, and the client is
+        # owed its answer; `mock_execution_bound_ms/0` bounds the wait.
+        if awaiting_mocks(state) > 0 do
+          {:cont, state}
+        else
+          Logger.warning(
+            "[H2HolderCodec] idle timeout — no traffic for #{state.idle_timeout_ms}ms"
+          )
+
+          {:cont, close(state, :idle_timeout)}
+        end
     end
   catch
     kind, reason ->
@@ -1352,8 +1373,24 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # arrived meanwhile, in reverse, with the bytes the stream's window is
   # withheld for.
 
-  defp pending_decisions(state),
-    do: Enum.count(state.streams, fn {_sid, entry} -> is_map_key(entry, :pending_decision) end)
+  defp pending_decisions(state) do
+    Enum.count(state.streams, fn
+      {_sid, %{pending_decision: pending}} -> not is_map_key(pending, :resume)
+      _other -> false
+    end)
+  end
+
+  # A test's own settings-cache and engine instances, and the log metadata
+  # the lines of this connection carry, for a task of this stream.
+  defp task_context do
+    {SettingsCache.instance_pdict_entries() ++ PipelineHook.decision_pdict_entries(),
+     Logger.metadata()}
+  end
+
+  defp enter_task_context({pdict, metadata}) do
+    Enum.each(pdict, fn {key, value} -> Process.put(key, value) end)
+    Logger.metadata(metadata)
+  end
 
   # The wall-clock bound on one decision (`PhaseTask.bound_ms/0`): the
   # longest timeout a step may set with a margin, unless the installation
@@ -1369,14 +1406,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     opts = pipeline_opts(state)
     token = make_ref()
     codec = self()
-    # A test's own settings-cache and engine instances, and the log
-    # metadata the lines of this connection carry.
-    pdict = SettingsCache.instance_pdict_entries() ++ PipelineHook.decision_pdict_entries()
-    metadata = Logger.metadata()
+    context = task_context()
 
     decide = fn ->
-      Enum.each(pdict, fn {key, value} -> Process.put(key, value) end)
-      Logger.metadata(metadata)
+      enter_task_context(context)
       outcome = decide_outcome(request, tenant_id, end_stream?, opts, decoded)
       send(codec, {:pipeline_decision, sid, token, outcome})
     end
@@ -1486,6 +1519,15 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     state = %{state | decision_monitors: monitors}
 
     case sid && Map.fetch(state.streams, sid) do
+      # A mock's task: the stream goes on as for a mock that raised.
+      {:ok, %{pending_decision: %{pid: ^pid, resume: _resume} = pending}} ->
+        Logger.error(
+          "[H2HolderCodec] the mock of stream #{sid} exited: " <>
+            "#{inspect(reason, limit: 10)}; going on without it"
+        )
+
+        mock_executed(state, sid, pending.token, :no_mock)
+
       {:ok, %{pending_decision: %{pid: ^pid} = pending}} ->
         ids = stream_ids(pending.arrival)
         request = pipeline_request_for(state, pending.decoded, pending.end_stream?, ids)
@@ -1564,6 +1606,20 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # decision ended (an answer, a refusal) takes nothing more: the bytes
   # were credited to the connection on receipt, and the stream is gone.
   defp replay_pending(state, sid, pending) do
+    case Map.fetch(state.streams, sid) do
+      # The decision led to a mock that waits: what queued for the one
+      # queues on for the other, its window credit still owed.
+      {:ok, %{pending_decision: %{queue: queue, bytes: bytes} = waiting} = entry} ->
+        waiting = %{waiting | queue: queue ++ pending.queue, bytes: bytes + pending.bytes}
+        entry = %{entry | pending_decision: waiting}
+        %{state | streams: Map.put(state.streams, sid, entry)}
+
+      _other ->
+        replay_queue(state, sid, pending)
+    end
+  end
+
+  defp replay_queue(state, sid, pending) do
     state = credit_pending_bytes(state, sid, pending.bytes)
 
     Enum.reduce_while(Enum.reverse(pending.queue), state, fn item, state ->
@@ -1580,7 +1636,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp replay_item(state, sid, {:window_update, increment}),
-    do: apply_stream_window_update(state, sid, increment)
+    do: handle_inbound_frame({:window_update, sid, increment}, state)
 
   defp replay_item(state, sid, {:trailers, decoded}) do
     case Map.fetch(state.streams, sid) do
@@ -1667,23 +1723,195 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # The task of a stream released before it answered: killed, its timer
   # cancelled and its monitor dropped; a late answer is ignored by its
   # token. The connection's teardown (`cleanup_streams/2`) kills without
-  # the state, which it clears whole.
+  # the state, which it clears whole. A mock's task killed in its queue or
+  # under a slot gives the slot back through `MockConcurrency`'s monitor.
+  # The pipeline answer a switched mock was going to replace is given up
+  # with it, as `serve_mock_over_pipeline/6` would have.
   defp stop_pending_decision(state, %{pending_decision: pending}) do
     state = forget_pending_decision(state, pending)
     Process.exit(pending.pid, :kill)
+    release_switched_answer(pending)
     state
   end
 
   defp stop_pending_decision(state, _entry), do: state
 
-  defp stop_pending_decision(%{pending_decision: %{pid: pid, timer: timer, monitor: monitor}}) do
+  defp stop_pending_decision(%{
+         pending_decision: %{pid: pid, timer: timer, monitor: monitor} = pending
+       }) do
     Process.cancel_timer(timer)
     Process.demonitor(monitor, [:flush])
     Process.exit(pid, :kill)
-    :ok
+    release_switched_answer(pending)
   end
 
   defp stop_pending_decision(_entry), do: :ok
+
+  defp release_switched_answer(%{resume: {:switched, _end_stream?, stop, _held}}),
+    do: LocalAnswer.release(stop)
+
+  defp release_switched_answer(_pending), do: :ok
+
+  ## ── the mock that waits ───────────────────────────────────────────────
+  #
+  # A mock's delay, the queue of its concurrency limit and its response
+  # script wait or run in `TestExecutor`, and this process serves every
+  # stream of the connection: inline, a 500 ms mock held the others, their
+  # WINDOW_UPDATEs and PINGs behind it. So a mock that can wait
+  # (`TestHook.mock_waits?/1`) executes in a task, the stream tracked as for
+  # a pending decision (its DATA, trailers and window credits queue), and
+  # continues where the inline path did when the task answers. Every other
+  # test executes inline: a task per request costs more than it does.
+  #
+  # `resume` says where: `{:head, end_stream?}`, matched on the request's
+  # head; `{:held, trailers, body_received_mono}`, a stream held for its
+  # body, which keeps its entry, budget claim included, through the wait;
+  # `{:switched, end_stream?, stop, held}`, in place of a pipeline's answer.
+  # The tasks are bounded by the connection's MAX_CONCURRENT_STREAMS, which
+  # a client that keeps to it never reaches; past it a mock executes inline,
+  # as it did. They do not count against `@max_pending_decisions`, so a
+  # mock's queue cannot push decisions inline.
+
+  defp mock_waits?({test, _match_info, _request, _record_id, _lookup_us}),
+    do: TestHook.mock_waits?(test)
+
+  defp mock_waits?(:no_match), do: false
+
+  defp mock_execution_bound_ms do
+    Application.get_env(:alternera_proxy, :mock_execution_bound_ms, @mock_execution_bound_ms)
+  end
+
+  defp awaiting_mocks(state) do
+    Enum.count(state.streams, fn
+      {_sid, %{pending_decision: %{resume: _resume}}} -> true
+      _other -> false
+    end)
+  end
+
+  defp await_mock(state, sid, decoded, matched, resume) do
+    if awaiting_mocks(state) < state.inbound_max_streams do
+      start_mock_task(state, sid, decoded, matched, resume)
+    else
+      resume_mock(state, sid, decoded, resume, execute_matched_test(state, matched))
+    end
+  end
+
+  defp start_mock_task(state, sid, decoded, matched, resume) do
+    token = make_ref()
+    codec = self()
+    context = task_context()
+    tenant = Map.take(state, [:tenant_id])
+
+    execute = fn ->
+      enter_task_context(context)
+      send(codec, {:mock_executed, sid, token, execute_matched_test(tenant, matched)})
+    end
+
+    case Task.Supervisor.start_child(AlterneraProxy.TaskSupervisor, execute) do
+      {:ok, pid} ->
+        timer = Process.send_after(self(), {:mock_overdue, sid, token}, mock_execution_bound_ms())
+        monitor = Process.monitor(pid)
+
+        pending = %{
+          token: token,
+          pid: pid,
+          timer: timer,
+          monitor: monitor,
+          decoded: decoded,
+          resume: resume,
+          queue: [],
+          bytes: 0
+        }
+
+        entry = mock_wait_entry(state, sid, decoded, resume)
+        entry = Map.put(entry, :pending_decision, pending)
+
+        %{
+          state
+          | streams: Map.put(state.streams, sid, entry),
+            decision_monitors: Map.put(state.decision_monitors, monitor, sid)
+        }
+
+      {:error, reason} ->
+        Logger.error(
+          "[H2HolderCodec] could not start the mock of stream #{sid}: " <>
+            inspect(reason) <> "; executing inline"
+        )
+
+        resume_mock(state, sid, decoded, resume, execute_matched_test(state, matched))
+    end
+  end
+
+  defp mock_wait_entry(state, sid, _decoded, {:held, _trailers, _mono}),
+    do: Map.fetch!(state.streams, sid)
+
+  defp mock_wait_entry(state, sid, decoded, _resume) do
+    pending = pending_meta_for(state, sid)
+
+    %{
+      handle: nil,
+      ref: nil,
+      claimed?: false,
+      mock_served?: false,
+      deferred?: false,
+      rec: pending_recording(state, pending.original_decoded || decoded, pending),
+      metadata: pending.metadata,
+      spy_info: nil
+    }
+  end
+
+  # The task answered. A token that is not the entry's is a mock of a stream
+  # already released: its answer goes nowhere.
+  defp mock_executed(state, sid, token, outcome) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{pending_decision: %{token: ^token} = pending} = entry} ->
+        state = forget_pending_decision(state, pending)
+        state = leave_mock_wait(state, sid, entry, pending.resume)
+        state = resume_mock(state, sid, pending.decoded, pending.resume, outcome)
+        replay_pending(state, sid, pending)
+
+      _stale ->
+        state
+    end
+  end
+
+  # The task ran past every wait it can have: the stream goes on as for a
+  # mock that raised (`run_executor/4`) rather than hanging. A task that
+  # died is noticed sooner, by its `:DOWN` (`decision_down/4`).
+  defp mock_overdue(state, sid, token) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{pending_decision: %{token: ^token} = pending}} ->
+        Process.exit(pending.pid, :kill)
+
+        Logger.error(
+          "[H2HolderCodec] the mock of stream #{sid} ran past " <>
+            "#{mock_execution_bound_ms()}ms and was stopped; going on without it"
+        )
+
+        mock_executed(state, sid, token, :no_mock)
+
+      _stale ->
+        state
+    end
+  end
+
+  defp leave_mock_wait(state, sid, entry, {:held, _trailers, _mono}) do
+    %{state | streams: Map.put(state.streams, sid, Map.delete(entry, :pending_decision))}
+  end
+
+  defp leave_mock_wait(state, sid, _entry, _resume),
+    do: %{state | streams: Map.delete(state.streams, sid)}
+
+  defp resume_mock(state, sid, decoded, {:head, end_stream?}, outcome),
+    do: continue_executed(state, sid, decoded, end_stream?, outcome)
+
+  defp resume_mock(state, sid, _decoded, {:held, trailers, body_received_mono}, outcome) do
+    entry = Map.fetch!(state.streams, sid)
+    continue_held(state, sid, entry, outcome, trailers, body_received_mono)
+  end
+
+  defp resume_mock(state, sid, decoded, {:switched, end_stream?, stop, held}, outcome),
+    do: continue_switched(state, sid, decoded, end_stream?, stop, held, outcome)
 
   # A rule's body condition decides. Hold the stream for its body when it can
   # be held, and apply the rules at END_STREAM (`dispatch_deferred_end_stream/3`);
@@ -2015,7 +2243,16 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp dispatch_executed(state, sid, decoded, end_stream?, matched) do
-    case execute_matched_test(state, matched) do
+    if mock_waits?(matched) do
+      await_mock(state, sid, decoded, matched, {:head, end_stream?})
+    else
+      outcome = execute_matched_test(state, matched)
+      continue_executed(state, sid, decoded, end_stream?, outcome)
+    end
+  end
+
+  defp continue_executed(state, sid, decoded, end_stream?, outcome) do
+    case outcome do
       {:mock, mock_response} ->
         test_response = TestHook.create_response(mock_response)
         payload = response_to_mock_payload(test_response)
@@ -3351,16 +3588,16 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     %{original_decoded: original_decoded, record_id: record_id} =
       pending_meta_for(state, sid)
 
-    {deferred_result, lookup_us, mode} =
+    {matched, lookup_us, mode} =
       if TestHook.mutation?(
            original_decoded || headers,
            state.reverse,
            state.auth_info,
            state.tenant_id
          ),
-         do: {:no_mock, 0, nil},
+         do: {:no_match, 0, nil},
          else:
-           run_deferred_executor(
+           match_held_stream(
              state,
              headers,
              body,
@@ -3372,7 +3609,18 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     # The second pass belongs to the stream's test decision window too.
     state = add_test_matching(state, sid, lookup_us, mode)
 
-    case deferred_result do
+    if mock_waits?(matched) do
+      await_mock(state, sid, headers, matched, {:held, trailers, body_received_mono})
+    else
+      outcome = execute_matched_test(state, matched)
+      continue_held(state, sid, entry, outcome, trailers, body_received_mono)
+    end
+  end
+
+  defp continue_held(state, sid, entry, outcome, trailers, body_received_mono) do
+    headers = entry.deferred_headers
+
+    case outcome do
       {:mock, mock_response} ->
         test_response = TestHook.create_response(mock_response)
         payload = response_to_mock_payload(test_response)
@@ -5698,7 +5946,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     end)
   end
 
-  defp run_deferred_executor(
+  defp match_held_stream(
          %{tenant_id: nil},
          _headers,
          _body,
@@ -5706,9 +5954,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
          _body_match,
          _exchange_record_id
        ),
-       do: {:no_mock, 0, nil}
+       do: {:no_match, 0, nil}
 
-  defp run_deferred_executor(
+  defp match_held_stream(
          state,
          headers,
          body,
@@ -5730,15 +5978,19 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
     # Timed: what the lookup cost goes into the stream's test decision
     # window (`add_test_matching/4`), next to the head match's.
-    {result, lookup_us, mode} = TestHook.execute_timed(pipeline_request, state.tenant_id)
-    {run_executor(state, pipeline_request, exchange_record_id, fn -> result end), lookup_us, mode}
+    {result, lookup_us, mode} = TestHook.find_match_measured(pipeline_request, state.tenant_id)
+
+    case head_match_result(result, pipeline_request, exchange_record_id, lookup_us) do
+      {:matched, _test, matched} -> {matched, lookup_us, mode}
+      :no_match -> {:no_match, lookup_us, mode}
+    end
   rescue
     e ->
       Logger.warning(
         "[H2HolderCodec] TestExecutor error: " <> Exception.format(:error, e, __STACKTRACE__)
       )
 
-      {:no_mock, 0, nil}
+      {:no_match, 0, nil}
   end
 
   # What the head declares, for the `has_request_body` condition. A HEADERS
@@ -6260,33 +6512,51 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # (`watch_pipeline_answer/5`). `held` is the body a held stream read,
   # `{body, body_match}`, or nil.
   defp serve_pipeline_answer(state, sid, decoded, end_stream?, stop, held \\ nil) do
-    case switched_mock_answer(state, sid, decoded, end_stream?, stop, held) do
+    case switched_mock_match(state, sid, decoded, end_stream?, stop, held) do
       nil ->
         serve_pipeline_answer_as_is(state, sid, decoded, end_stream?, stop, held)
 
-      mock_response ->
-        serve_mock_over_pipeline(state, sid, decoded, end_stream?, stop, mock_response)
+      matched ->
+        if mock_waits?(matched) do
+          await_mock(state, sid, decoded, matched, {:switched, end_stream?, stop, held})
+        else
+          outcome = execute_matched_test(state, matched)
+          continue_switched(state, sid, decoded, end_stream?, stop, held, outcome)
+        end
     end
   end
 
-  # Spec 067 FR-058: the executed answer of the switched mock that matches
-  # a request a pipeline answered, or nil. Asked only for an answer
+  # What a switched mock did, or the pipeline's answer when it did not.
+  defp continue_switched(state, sid, decoded, end_stream?, stop, _held, {:mock, mock_response}),
+    do: serve_mock_over_pipeline(state, sid, decoded, end_stream?, stop, mock_response)
+
+  defp continue_switched(state, sid, decoded, end_stream?, stop, held, outcome) do
+    Logger.warning(
+      "[H2HolderCodec] switched mock of stream #{sid} did not execute: " <>
+        "#{inspect(outcome)} — the pipeline's answer stands"
+    )
+
+    serve_pipeline_answer_as_is(state, sid, decoded, end_stream?, stop, held)
+  end
+
+  # Spec 067 FR-058: the switched mock that matches a request a pipeline
+  # answered, ready for `execute_matched_test/2`, or nil. Asked only for an answer
   # (`LocalAnswer.replaceable_by_mock?/1`: never a failure) and only when
   # the tenant has a switched mock, one ETS read
   # (`TestMatcher.switched_mocks?/1`), on the request the spies see here
   # (`pipeline_answer_request/5`). A body the pipelines did not hold is not
   # read for it: its body conditions and assertions see none.
-  defp switched_mock_answer(%{tenant_id: nil}, _sid, _decoded, _end_stream?, _stop, _held),
+  defp switched_mock_match(%{tenant_id: nil}, _sid, _decoded, _end_stream?, _stop, _held),
     do: nil
 
-  defp switched_mock_answer(state, sid, decoded, end_stream?, stop, held) do
+  defp switched_mock_match(state, sid, decoded, end_stream?, stop, held) do
     if LocalAnswer.replaceable_by_mock?(stop) and TestHook.switched_mocks?(state.tenant_id) do
       pending = pending_meta_for(state, sid)
       request = pipeline_answer_request(state, pending, decoded, end_stream?, held)
 
       case TestHook.find_switched_mock(request, state.tenant_id) do
         {{:ok, test, match_info}, lookup_us} ->
-          execute_switched_mock(state, request, pending, test, match_info, lookup_us)
+          {test, match_info, request, recording_id(pending), lookup_us}
 
         {{:error, :no_match}, _lookup_us} ->
           nil
@@ -6299,25 +6569,6 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
           nil
       end
-    end
-  end
-
-  defp execute_switched_mock(state, request, pending, test, match_info, lookup_us) do
-    execute = fn ->
-      TestHook.execute_matched(test, match_info, request, state.tenant_id, lookup_us)
-    end
-
-    case run_executor(state, request, recording_id(pending), execute) do
-      {:mock, mock_response} ->
-        mock_response
-
-      other ->
-        Logger.warning(
-          "[H2HolderCodec] switched mock #{Map.get(test, :id)} did not execute: " <>
-            "#{inspect(other)} — the pipeline's answer stands"
-        )
-
-        nil
     end
   end
 

@@ -142,6 +142,7 @@ defmodule AlterneraProxy.Testing.MockBodyFidelityTest do
         stale
         |> Map.put(:response_storage_type, nil)
         |> Map.put(:response_script, nil)
+        |> Map.put(:concurrency_limit, nil)
         |> Map.put(:path_template, nil)
         |> Map.put(:assertions, %{})
 

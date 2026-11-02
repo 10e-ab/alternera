@@ -2432,8 +2432,17 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   end
 
   # A number field cleared before Save takes its default, as Save has
-  # always stored it (`prepare_test_params/1`).
-  @blank_defaults %{"priority" => 100, "status_code" => 200, "response_delay_ms" => 0}
+  # always stored it (`prepare_test_params/1`). A mock's concurrency fields
+  # store nil: the runtime's own default stands in for it.
+  @blank_defaults %{
+    "priority" => 100,
+    "status_code" => 200,
+    "response_delay_ms" => 0,
+    "concurrency_limit" => nil,
+    "queue_size" => nil,
+    "queue_timeout_ms" => nil,
+    "over_limit_status" => nil
+  }
 
   defp put_blank_defaults(test, test_params) do
     Enum.reduce(@blank_defaults, test, fn {field, default}, test ->
@@ -2689,6 +2698,10 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
       |> maybe_update_uuid_field(:environment_id, test_params["environment_id"])
       |> maybe_update_int_field(:status_code, test_params["status_code"])
       |> maybe_update_int_field(:response_delay_ms, test_params["response_delay_ms"])
+      |> maybe_update_int_field(:concurrency_limit, test_params["concurrency_limit"])
+      |> maybe_update_int_field(:queue_size, test_params["queue_size"])
+      |> maybe_update_int_field(:queue_timeout_ms, test_params["queue_timeout_ms"])
+      |> maybe_update_int_field(:over_limit_status, test_params["over_limit_status"])
       |> maybe_update_field(:response_content_encoding, test_params["response_content_encoding"])
       |> maybe_update_field(:response_script, test_params["response_script"])
       |> maybe_update_int_field(:timeout_ms, test_params["timeout_ms"])
@@ -5569,6 +5582,10 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
       "conditions",
       "assertions",
       "response_delay_ms",
+      "concurrency_limit",
+      "queue_size",
+      "queue_timeout_ms",
+      "over_limit_status",
       # Mocks only; `prepare_test_params/1` sends false for any other type.
       "answer_over_pipeline",
       "response_content_encoding",
@@ -6381,6 +6398,10 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
     # key is left missing and defaulted only for a brand-new test.
     |> update_present("status_code", &to_integer(&1, 200))
     |> update_present("response_delay_ms", &to_integer(&1, 0))
+    |> update_present("concurrency_limit", &to_integer(&1, nil))
+    |> update_present("queue_size", &to_integer(&1, nil))
+    |> update_present("queue_timeout_ms", &to_integer(&1, nil))
+    |> update_present("over_limit_status", &to_integer(&1, nil))
     |> update_present("answer_over_pipeline", &(&1 in ["true", true]))
     |> only_mock_answers_over_pipeline()
     |> update_present("host_pattern", &blank_to_nil/1)
@@ -6713,6 +6734,95 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
             the origin used.
           </p>
         </div>
+      </div>
+
+      <div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
+          <div class="relative" data-editing-node="meta" data-editing-field="concurrency_limit">
+            <EditingPresence.in_field collab={@collab} node="meta" field="concurrency_limit" />
+            <label
+              for={@dom_prefix <> "test_concurrency_limit"}
+              class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+            >
+              Concurrency Limit
+            </label>
+            <input
+              type="number"
+              id={@dom_prefix <> "test_concurrency_limit"}
+              name="test[concurrency_limit]"
+              value={Map.get(@test, :concurrency_limit)}
+              min="1"
+              max="100000"
+              placeholder="No limit"
+              class="alternera-input w-full"
+            />
+          </div>
+
+          <div class="relative" data-editing-node="meta" data-editing-field="queue_size">
+            <EditingPresence.in_field collab={@collab} node="meta" field="queue_size" />
+            <label
+              for={@dom_prefix <> "test_queue_size"}
+              class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+            >
+              Queue Size
+            </label>
+            <input
+              type="number"
+              id={@dom_prefix <> "test_queue_size"}
+              name="test[queue_size]"
+              value={Map.get(@test, :queue_size)}
+              min="0"
+              max="10000"
+              placeholder="0"
+              class="alternera-input w-full"
+            />
+          </div>
+
+          <div class="relative" data-editing-node="meta" data-editing-field="queue_timeout_ms">
+            <EditingPresence.in_field collab={@collab} node="meta" field="queue_timeout_ms" />
+            <label
+              for={@dom_prefix <> "test_queue_timeout_ms"}
+              class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+            >
+              Queue Timeout (ms)
+            </label>
+            <input
+              type="number"
+              id={@dom_prefix <> "test_queue_timeout_ms"}
+              name="test[queue_timeout_ms]"
+              value={Map.get(@test, :queue_timeout_ms)}
+              min="0"
+              max="60000"
+              placeholder="30000"
+              class="alternera-input w-full"
+            />
+          </div>
+
+          <div class="relative" data-editing-node="meta" data-editing-field="over_limit_status">
+            <EditingPresence.in_field collab={@collab} node="meta" field="over_limit_status" />
+            <label
+              for={@dom_prefix <> "test_over_limit_status"}
+              class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+            >
+              Over-Limit Status
+            </label>
+            <input
+              type="number"
+              id={@dom_prefix <> "test_over_limit_status"}
+              name="test[over_limit_status]"
+              value={Map.get(@test, :over_limit_status)}
+              min="200"
+              max="599"
+              placeholder="503"
+              class="alternera-input w-full"
+            />
+          </div>
+        </div>
+        <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+          How many requests this mock answers at once, on each proxy node, counted through the
+          response delay. Past it a request waits in the queue, in arrival order, and gets the
+          over-limit status when the queue is full or the wait runs out.
+        </p>
       </div>
 
       <div

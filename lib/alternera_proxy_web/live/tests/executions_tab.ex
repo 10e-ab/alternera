@@ -1044,6 +1044,18 @@ defmodule AlterneraProxyWeb.Tests.ExecutionsTab do
     as: :response_delay_us
 
   @doc """
+  The time a request queued for its mock's concurrency limit, in microseconds,
+  or nil. Not part of `execution_total_duration_us/1`, like the response delay.
+  """
+  defdelegate execution_queue_wait_us(execution),
+    to: TestExecutionComponents,
+    as: :queue_wait_us
+
+  defdelegate execution_over_limit_text(execution),
+    to: TestExecutionComponents,
+    as: :over_limit_text
+
+  @doc """
   Total cost of an execution: matching + execution.
 
   The table shows this rather than the execution slice alone, so the column

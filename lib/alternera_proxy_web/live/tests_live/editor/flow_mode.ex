@@ -212,6 +212,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
     "match" => ~w(host_pattern conditions),
     "request" => ~w(request_headers query_params request_text_body),
     "answer" => ~w(status_code response_headers response_text_body response_delay_ms
+                   concurrency_limit queue_size queue_timeout_ms over_limit_status
                    response_script)
   }
 
@@ -951,7 +952,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
       <h3 class="alternera-flow-details-heading">Mock</h3>
       <div class="alternera-card space-y-2 p-3">
         <h4 class="text-sm font-semibold text-gray-900 dark:text-gray-100">Mock answer</h4>
-        <div class="flex items-center gap-4">
+        <div class="flex flex-wrap items-center gap-4">
           <label class="flex items-center gap-2 text-xs font-medium text-gray-700 dark:text-gray-200">
             Status
             <input type="text" value={@doc["status_code"]} disabled class="alternera-input-sm w-24" />
@@ -961,6 +962,15 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
             <input
               type="text"
               value={"#{@doc["response_delay_ms"] || 0} ms"}
+              disabled
+              class="alternera-input-sm w-24"
+            />
+          </label>
+          <label class="flex items-center gap-2 text-xs font-medium text-gray-700 dark:text-gray-200">
+            Concurrency
+            <input
+              type="text"
+              value={@doc["concurrency_limit"] || "No limit"}
               disabled
               class="alternera-input-sm w-24"
             />
@@ -1274,9 +1284,10 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
         do: "#{doc["response_delay_ms"]} ms delay",
         else: "no delay"
 
+    limit = if doc["concurrency_limit"], do: " · limit #{doc["concurrency_limit"]}"
     script = if present(doc["response_script"]), do: " · script"
 
-    "#{body} · #{delay}#{script}"
+    "#{body} · #{delay}#{limit}#{script}"
   end
 
   defp labels(doc), do: pairs(doc["labels"])

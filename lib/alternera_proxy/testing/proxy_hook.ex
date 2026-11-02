@@ -33,6 +33,8 @@ defmodule AlterneraProxy.Testing.ProxyHook do
   @impl true
   defdelegate find_switched_mock(request, tenant_id), to: TestExecutor
   @impl true
+  defdelegate mock_waits?(test), to: TestExecutor
+  @impl true
   defdelegate switched_mocks?(tenant_id), to: TestMatcher
   @impl true
   defdelegate reads_request_body?(test), to: MockScript
