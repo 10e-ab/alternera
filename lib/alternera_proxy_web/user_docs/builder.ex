@@ -30,7 +30,7 @@ defmodule AlterneraProxyWeb.UserDocs.Builder do
   @section_names [
     "Basics",
     "Traffic control",
-    "Plugins",
+    "Pipeline plugins",
     "Testing",
     "Tenant administration",
     "Installation administration",

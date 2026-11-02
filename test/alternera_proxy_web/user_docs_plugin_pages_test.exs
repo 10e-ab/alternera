@@ -13,7 +13,7 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
   @page """
   ---
   title: Outside
-  section: Plugins
+  section: Pipeline plugins
   order: 1
   summary: A plugin from another project.
   verified: "0.1.0"
@@ -105,7 +105,12 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
     def describe(_settings), do: "misfiled"
 
     def user_doc,
-      do: String.replace(AlterneraProxyWeb.UserDocsPluginPagesTest.page(), "Plugins", "Basics")
+      do:
+        String.replace(
+          AlterneraProxyWeb.UserDocsPluginPagesTest.page(),
+          "Pipeline plugins",
+          "Basics"
+        )
   end
 
   defmodule SelfGated do
@@ -140,11 +145,11 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
 
   def page, do: @page
 
-  test "a plugin outside the repository gets a page in the Plugins section" do
+  test "a plugin outside the repository gets a page in the Pipeline plugins section" do
     page = PluginPages.page(Outside)
 
     assert page.slug == "plugin-outside_doc"
-    assert page.section == "Plugins"
+    assert page.section == "Pipeline plugins"
     assert page.licensed == nil
   end
 
@@ -176,8 +181,8 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
     assert PluginPages.page(Mentions).licensed == nil
   end
 
-  test "a page outside the Plugins section is refused" do
-    assert_raise ArgumentError, ~r/section must be "Plugins"/, fn ->
+  test "a page outside the Pipeline plugins section is refused" do
+    assert_raise ArgumentError, ~r/section must be "Pipeline plugins"/, fn ->
       PluginPages.page(Misfiled)
     end
   end
@@ -187,10 +192,11 @@ defmodule AlterneraProxyWeb.UserDocsPluginPagesTest do
   end
 
   test "the guide serves the Script plugin's page" do
-    assert {:ok, %{section: "Plugins", title: "Script"}} = UserDocs.fetch("plugin-script")
+    assert {:ok, %{section: "Pipeline plugins", title: "Script"}} =
+             UserDocs.fetch("plugin-script")
   end
 
-  test "every documented plugin has a page or is listed as waiting for one" do
+  test "every documented plugin has a page or is listed as a core plugin" do
     missing =
       for plugin <- PluginRegistry.documented(),
           not PluginPages.page?(plugin),

@@ -110,6 +110,7 @@ defmodule AlterneraProxy.Plugins.Request do
 
   use AlterneraProxy.Plugin,
     id: "request",
+    docs: "request/docs/user.md",
     directional: true,
     name: "Request",
     description:

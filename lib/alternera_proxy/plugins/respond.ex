@@ -37,6 +37,7 @@ defmodule AlterneraProxy.Plugins.Respond do
 
   use AlterneraProxy.Plugin,
     id: "respond",
+    docs: "respond/docs/user.md",
     name: "Respond",
     description:
       "Answers the exchange with a status, headers and a body. In Before: answers early, the upstream is not contacted. In the Implementation's own steps: the response the pipeline makes. In After: replaces the response that came back. In a catch or On error: answers the error.",

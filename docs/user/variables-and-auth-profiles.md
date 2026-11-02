@@ -145,15 +145,15 @@ duplicate copies are dropped.
 
 Pipelines use them in two places, with the same
 [Which profile applies](#which-profile-applies) rule and the same cached
-tokens: a [Request](pipelines.md#authorizing-the-call-with-an-auth-profile)
+tokens: a [Request](plugin-request.md#authorizing-the-call-with-an-auth-profile)
 step with **Authorize with the auth profile for this URL** sends its call
 with the token of the profile for the call's URL, and makes one more call
 with a new token on a `401`; an
-[Authorize](pipelines.md#the-authorize-plugin) step puts the token of the
+[Authorize](plugin-authorize.md) step puts the token of the
 profile for the request's host on your clients' own traffic through the
 proxy, and sends the request once more with a new token when the service
 answers `401`
-([When the service answers 401](pipelines.md#when-the-service-answers-401)).
+([When the service answers 401](plugin-authorize.md#when-the-service-answers-401)).
 Both fail the step with `auth_failed` when no profile applies or
 no token can be had. Otherwise proxied traffic from your own clients is
 not touched, and neither are staleness checks, which send nothing. When

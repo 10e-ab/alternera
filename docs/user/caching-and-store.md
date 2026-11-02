@@ -35,46 +35,8 @@ Entries live in memory on the proxy instance that wrote them. See
 when more than one instance serves the tenant, and note that a restart
 empties every store.
 
-## The Store step
-
-A **Store** step does one operation on one key of one store. **Key**,
-and a text **Value** or **Default**, are templates: `${path}`,
-`${var.customer_id}`, `${steps.lookup.value}`. A JSON value (an object,
-a list, a number) is written as it is, and **From** writes what a place
-of the exchange holds, a variable or a step's output, keeping its shape.
-
-| Operation | What it does | Outputs | Fails with |
-|---|---|---|---|
-| get | Reads the key. A missing key gives **Default** when there is one; the default is not written back. | `value`, `found`, `age` | `store_key_not_found` (missing, no default) |
-| put | Writes the key, with an optional **TTL**. With **Only if absent** an existing key is left alone. | `written` | `store_key_exists` (only if absent) |
-| update | Changes the key atomically: **replace** (an existing key only), **increment** (add **By** to a number) or **merge** (an object's fields into a stored object). Increment and merge can **Create if missing** from an **Initial** value. Without a TTL the key keeps its expiry. | `value`, `created` | `store_key_not_found`, `store_type_mismatch` |
-| delete | Removes the key. A missing key is not an error. | `deleted` | — |
-| list | Returns the store's entries, roughly oldest written first (an entry read while its store was full can have moved to the end), as a list of `key`, `value` and `age`: those whose key starts with **Key prefix** (a template) when one is given, at most **Limit** (default 100, up to 1000). It takes no key. | `value`, `count`, `truncated` | — |
-| invalidate | Removes the entry a [cache container](#cache-containers) of the same pipeline would use. It takes no store or key: it names the **Cache** and gives **Inputs**, see [Invalidating an entry](#invalidating-an-entry). | `deleted`, `key` | — |
-
-The outputs go where the step's To list says; `value` is the default
-output, so a single target row writes it. Any step can fail with
-`store_value_too_large` (over the store's limits) or
-`store_invalid_value` (a bad name or key, a put or update of a key that
-starts with `$cache/`, or a value that is not plain data). Every one of
-these error types can be caught by name in a **try**, for example to
-fall back when a cached token is missing.
-
-"Atomically" means that ten requests incrementing the same counter at
-the same moment leave it ten higher, and that of many puts with **Only
-if absent** exactly one succeeds: a simple lock.
-
-A lock entry is an entry like any other: when the store or the tenant is
-full, [eviction](#limits-and-eviction) can remove it before its lifetime
-ends, and the next put with **Only if absent** then succeeds while the
-first holder still believes it has the lock. Keep locks in a store of
-their own whose limits leave room for every lock you take, and give each
-lock a lifetime, so a holder that never deletes it does not keep it
-forever.
-
-In a preview, a dry run or a match test, put, update and delete do not
-write. They return what the write would have returned, and the step's
-record says `skipped: dry_run`. A get reads the store for real.
+Pipelines reach a store with the [Store](plugin-store.md) pipeline
+plugin, and scripts with the [Lua store functions](#lua-store-functions).
 
 ## Cache containers
 
@@ -410,7 +372,7 @@ MCP tools, the JSON:API and an import take them (see
 [Pipelines and steps](pipelines.md#pipelines-and-steps)); the host
 pattern and the conditions are left out. A Request step's
 `proxy_user_id` names the proxy user its call is made as (see
-[The Request plugin](pipelines.md#the-request-plugin)).
+[The Request plugin](plugin-request.md)).
 
 ### A counter
 

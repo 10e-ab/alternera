@@ -43,6 +43,7 @@ defmodule AlterneraProxy.Plugins.Authorize do
 
   use AlterneraProxy.Plugin,
     id: "authorize",
+    docs: "authorize/docs/user.md",
     name: "Authorize",
     description:
       "Sends the request with the token of the tenant's auth profile for the host it goes to, the profile a replay to that URL would use, in its Authorization header, and once more with a new token when the upstream answers 401; fails with auth_failed when no profile applies or its token cannot be fetched.",

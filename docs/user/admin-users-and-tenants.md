@@ -129,7 +129,7 @@ literal username `admin`, whatever the account's email says; with it,
 the email — though `admin` keeps working until that email is changed
 away from the seeded one, so licensing an installation set up without a
 key does not move the login out from under you (see
-[licensing an installation](admin-users-and-tenants.md#licensing-an-installation)).
+[licensing an installation](#licensing-an-installation)).
 
 The password of the super admin can always be reset from the server
 console, whether or not the web reset works:

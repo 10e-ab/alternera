@@ -49,6 +49,7 @@ defmodule AlterneraProxy.Plugins.ForEach do
 
   use AlterneraProxy.Plugin,
     id: "for_each",
+    docs: "for_each/docs/user.md",
     directional: true,
     name: "For each",
     description:

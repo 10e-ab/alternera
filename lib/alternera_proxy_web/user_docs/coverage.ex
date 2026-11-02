@@ -702,27 +702,18 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
     {{:tab, @web <> @tests_bar, "probes"}, "Probes: shared the scenarios page, dropped with it"}
   ]
 
-  # Plugins whose prose is still in a shared page, by plugin id, each with
-  # the reason. The test in `user_docs_plugin_pages_test.exs` compares this
-  # with the plugins that bring no page, so a new plugin cannot ship without
-  # one and an entry goes when its page lands.
-  @in_pipelines_page "documented in pipelines.md, not moved to a page of its own yet"
+  # Plugins without a page of their own, by plugin id, each with the reason.
+  # The core plugins stay in the proxy, so their prose stays in the page that
+  # explains the pipeline around them. The test in
+  # `user_docs_plugin_pages_test.exs` compares this with the plugins that
+  # bring no page, so a new plugin cannot ship without one.
+  @core "core plugin, documented in pipelines.md"
   @plugins_without_page %{
-    "authorize" => @in_pipelines_page,
-    "call" => @in_pipelines_page,
-    "for_each" => @in_pipelines_page,
-    "configuration" => @in_pipelines_page,
-    "continue" => @in_pipelines_page,
-    "fail" => @in_pipelines_page,
-    "request" => @in_pipelines_page,
-    "respond" => @in_pipelines_page,
-    "return" => @in_pipelines_page,
-    "rewrite" => @in_pipelines_page,
-    "set" => @in_pipelines_page,
-    "store" => @in_pipelines_page,
-    "transform" => @in_pipelines_page,
-    "upstream" => @in_pipelines_page,
-    "validate" => @in_pipelines_page
+    "configuration" => @core,
+    "continue" => @core,
+    "rewrite" => @core,
+    "transform" => @core,
+    "upstream" => @core
   }
 
   @doc "Every registered surface."

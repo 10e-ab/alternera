@@ -31,7 +31,7 @@ defmodule AlterneraProxyWeb.UserDocs.Generated.Plugins do
   @spec markdown() :: String.t()
   def markdown do
     Markdown.front_matter(
-      title: "Plugins",
+      title: "Pipeline plugins",
       section: "Reference",
       order: 50,
       summary:

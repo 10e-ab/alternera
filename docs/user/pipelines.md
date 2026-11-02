@@ -418,8 +418,8 @@ steps write to **Response body**, **Response status** and **Response
 headers**. A [Script](plugin-script.md) writes what it returns there
 by default (with its content type); one whose To list is empty
 (`"targets": []`) writes nothing and keeps its outputs for the steps
-after it. A [Request](#as-the-response) or a
-[Call pipeline](#inputs-and-the-result) step writes there only through
+after it. A [Request](plugin-request.md#as-the-response) or a
+[Call pipeline](plugin-call.md#inputs-and-the-result) step writes there only through
 its To rows: with none it keeps its outputs for the steps after it. The
 status is `200` when no step set one. An
 Implementation whose steps wrote nothing fails with `no_response`, which
@@ -444,7 +444,7 @@ sections and its pivot into Implementation:
 | Continue Processing off, on a site with no upstream | (empty) | On receive, its own steps | On send |
 
 A pipeline that another pipeline calls needs no row of its own: a
-[Call](#the-call-pipeline-plugin) skips the called pipeline's Continue
+[Call](plugin-call.md) skips the called pipeline's Continue
 or Upstream, which is what a call did with the old lists.
 
 So no stored pipeline changed what it does, with two exceptions: the
@@ -487,11 +487,11 @@ On error too; to branch on what came back, use **Response Header**.
 |-----------|-----------|---------|
 | Variable | a [variable](#sources-targets-and-variables), or with a **Path** a value inside it, `equals`, `not_equals`, `contains` or matches (`regex`) a value, `exists`, or is there and `not_empty` (not `""`, `[]` or `{}`); one that is not text is compared as its JSON | `{"type": "var", "name": "order", "path": "customer.tier", "operator": "equals", "value": "gold"}` |
 | Step output | an earlier step's [output](#step-outputs), with a **Key** (a header, a named output) or a **Path** inside it, with the operators of a variable; a step that did not run is absent | `{"type": "step", "id": "tech-class", "output": "body", "path": "value", "operator": "not_empty"}` |
-| Input | in a called pipeline, an [input](#inputs-and-the-result) its Call step passed, or in a wrapper after its Continue, an [inner parameter](#inner-parameters); with an optional **Path** inside it, with the operators of a variable; an input not passed is absent | `{"type": "input", "name": "skip_package_parts", "operator": "equals", "value": "true"}` |
+| Input | in a called pipeline, an [input](plugin-call.md#inputs-and-the-result) its Call step passed, or in a wrapper after its Continue, an [inner parameter](#inner-parameters); with an optional **Path** inside it, with the operators of a variable; an input not passed is absent | `{"type": "input", "name": "skip_package_parts", "operator": "equals", "value": "true"}` |
 | Context | a [context](#context) value a pipeline around this one (or this one) wrote, with an optional **Path** inside it, with the operators of a variable; a value not written is absent | `{"type": "context", "name": "request_id", "operator": "exists"}` |
 | Response status | in After, in a catch of the try around the pivot, or in On error: the status `equals` one, is `in_list` (`"400, 404"`), in a `class` (`"5xx"`) or a `range` (`"500-599"`) | `{"type": "response_status", "operator": "class", "value": "5xx"}` |
 | Response header | in After, in a catch of the try around the pivot, or in On error: a response header, named in any case, `equals`, `not_equals`, `contains` or matches (`regex`) a value, or `exists`; a header sent more than once is its values joined with `, ` | `{"type": "response_header", "name": "content-type", "operator": "contains", "value": "xml"}` |
-| Error | in a catch or On error: the error's `type`, `message`, `status`, `target`, `step_id` or `attempt`, or with `outputs` and a `key` a value the failed step's To rows selected ([Request](#statuses-errors-and-retries)), or `step`, `request` or `response` with an optional `path` inside it ([the error's details](#the-errors-details)), or `cause`, the error an On error was handling when it failed itself, with a `path` inside it (`type`, `response.status`; without one only `exists` and `not_empty`), with the operators of a variable | `{"type": "error", "name": "response", "path": "status", "operator": "equals", "value": "429"}` |
+| Error | in a catch or On error: the error's `type`, `message`, `status`, `target`, `step_id` or `attempt`, or with `outputs` and a `key` a value the failed step's To rows selected ([Request](plugin-request.md#statuses-errors-and-retries)), or `step`, `request` or `response` with an optional `path` inside it ([the error's details](#the-errors-details)), or `cause`, the error an On error was handling when it failed itself, with a `path` inside it (`type`, `response.status`; without one only `exists` and `not_empty`), with the operators of a variable | `{"type": "error", "name": "response", "path": "status", "operator": "equals", "value": "429"}` |
 
 `"negate": true` inverts any of them. A response status or response
 header condition in Before or among the Implementation's own steps is
@@ -540,7 +540,7 @@ inside it the error is readable as `${error.type}`, `${error.message}`,
 `${error.response.status}`, …), as the **Error** location of a
 Transform source and as `err` in a Script. A
 failure inside a catch goes to the enclosing try, never to a sibling
-catch. A catch may answer with a [Respond](#the-respond-plugin) step.
+catch. A catch may answer with a [Respond](plugin-respond.md) step.
 
 ```json
 {"type": "try", "id": "try-1",
@@ -569,21 +569,21 @@ its time. Each failure has a **type**:
 | `write_refused` | a step that wrote where its side may not |
 | `no_response` | an [implementation of its own](#an-implementation-of-its-own) whose steps made no response |
 | `no_upstream` | an [Upstream](#the-sections) step on a site that has no upstream any more |
-| `unsupported_encoding` | a [Request](#as-the-response) step whose response is coded other than gzip or deflate, or does not decode |
+| `unsupported_encoding` | a [Request](plugin-request.md#as-the-response) step whose response is coded other than gzip or deflate, or does not decode |
 | `crashed` | a plugin that raised |
 | `memory_limit` | a body step that passed its [memory limit](#body-size) |
 | `body_too_large` | a body step whose body is over the tenant's cap or the pipeline's [body limit](#body-size), or that left one over it, when the pipeline refuses (status 413 for a request body, 502 for a response body) |
 | `body_unavailable` | a body step whose body the proxy could not hold for another reason (body transformations off, a coding it cannot decode, an event stream, a 206) when the pipeline refuses; see [When the body cannot be held](#when-the-body-cannot-be-held) |
 | `malformed_body` | a [streamed](#streaming-the-body) Map or Script whose JSON array or XML document broke off or stopped parsing after part of it went out |
-| `not_found`, `depth_exceeded` | a [Call pipeline](#the-call-pipeline-plugin) step, or a [Request](#the-request-plugin) step |
-| `invalid_items`, `too_many_items` | a [For each](#the-for-each-plugin) step |
-| `validation` | a [Validate](#the-validate-plugin) step whose body did not match its schema, was not JSON or could not be held |
+| `not_found`, `depth_exceeded` | a [Call pipeline](plugin-call.md) step, or a [Request](plugin-request.md) step |
+| `invalid_items`, `too_many_items` | a [For each](plugin-for_each.md) step |
+| `validation` | a [Validate](plugin-validate.md) step whose body did not match its schema, was not JSON or could not be held |
 | `connection`, `tls`, `timeout`, `unavailable`, `blocked` | an [upstream failure](#on-error), or a Request step's call |
 | `http_status` | a Request step whose call answered a status it does not count as success |
 | `forward_pipeline_failed` | a Request step whose call a forward-side pipeline failed |
-| `auth_failed` | an [Authorize](#the-authorize-plugin) step, or a Request step with [Authorize](#authorizing-the-call-with-an-auth-profile), that found no enabled auth profile for the URL or could not get its token; nothing was sent |
+| `auth_failed` | an [Authorize](plugin-authorize.md) step, or a Request step with [Authorize](plugin-request.md#authorizing-the-call-with-an-auth-profile), that found no enabled auth profile for the URL or could not get its token; nothing was sent |
 | `unresolved_variable` | a step whose [tenant variable](#tenant-variables-and-secrets) reference has no value, names a variable of the other kind, or would send a secret to the client |
-| any slug you choose | a [Fail](#the-fail-plugin) step (`failed` when it names none) |
+| any slug you choose | a [Fail](plugin-fail.md) step (`failed` when it names none) |
 
 What follows is the step's **On failure** (`on_error` in the stored step):
 
@@ -633,10 +633,10 @@ format, with `Content-Language: en`:
 
 - `code` is the error's [type](#when-a-step-fails), or a Fail step's own
   (a script's [`fail(...)`](plugin-script.md#failing-on-purpose)'s).
-- `target`, only when a [Fail](#the-fail-plugin) step's **Error target**
+- `target`, only when a [Fail](plugin-fail.md) step's **Error target**
   resolved to text, is what in the request the error is about (`q`). It
   never names a pipeline, a step or a URL.
-- `message` is a [Fail](#the-fail-plugin) step's message, or a script's
+- `message` is a [Fail](plugin-fail.md) step's message, or a script's
   [`fail(...)`](plugin-script.md#failing-on-purpose)'s, which you wrote for the client, at
   every level. For any other error it is a fixed
   sentence per type that names nothing internal, unless the tenant's
@@ -751,13 +751,13 @@ records every pipeline whose On error ran (`handlers`, in order) and the
 one that answered (`handled_by`, empty when none did).
 
 On error runs in the phase the error happened in, the request head or
-body, the response head or body. A [Respond](#the-respond-plugin) and a
-[Fail](#the-fail-plugin) step run there whichever phase it is, and so
+body, the response head or body. A [Respond](plugin-respond.md) and a
+[Fail](plugin-fail.md) step run there whichever phase it is, and so
 does a step that reads no body and writes only variables (as in a
 [choice that waits](#choice-and-try)). Any other step that cannot run in
 that phase is skipped (`not_in_phase`).
 
-On error answers the error with a [Respond](#the-respond-plugin) step —
+On error answers the error with a [Respond](plugin-respond.md) step —
 for example a `503` whose body names the error type with
 `${error.type}`, or a status taken from the error with
 `"status": "${error.status}"`. Its other steps still run when it does
@@ -776,8 +776,8 @@ Besides its type, message and status, the error names what failed:
 
 | Field | When | What it holds |
 |---|---|---|
-| `step` | any step's failure | `id`, `plugin`, `description`, `pipeline_id`, `pipeline_name` of the step that failed; a failure inside a [called pipeline](#the-call-pipeline-plugin) names the called pipeline's step |
-| `request` | a [Request](#the-request-plugin) step's failure | the call: `method`, `url` (scheme, host, port and path: `https://api.example.com:443/v2/orders`) and `query` (the parameters by name); a [secret](#tenant-variables-and-secrets) in them is its reference, never the value |
+| `step` | any step's failure | `id`, `plugin`, `description`, `pipeline_id`, `pipeline_name` of the step that failed; a failure inside a [called pipeline](plugin-call.md) names the called pipeline's step |
+| `request` | a [Request](plugin-request.md) step's failure | the call: `method`, `url` (scheme, host, port and path: `https://api.example.com:443/v2/orders`) and `query` (the parameters by name); a [secret](#tenant-variables-and-secrets) in them is its reference, never the value |
 | `answer` | a step's failure, in a catch or On error | the [error answer](#the-error-answer) the client would get if nothing answered, at the tenant's detail level: `status`, `content_type`, `body`; empty for an upstream failure; never recorded |
 | `response` | a Request step's `http_status` failure | the response that failed it: `status`, `headers` (lower-case names), `content_type`, `body` (JSON when it parses, else text; at most the tenant's body inspection cap and 1 MiB, `body_truncated` true when it was cut; left out when it is not text, with `body_binary` true) and `exchange_id`, the call's own exchange |
 
@@ -843,7 +843,7 @@ long poll) needs a longer read timeout.
 An upstream that answers is not a failure, whatever its status: a `404`
 or a `500` is a response, and the After steps run on it. To treat a
 status as an error, put a [choice](#choice-and-try) in After with a
-**Response status** condition (class `5xx`, say) and a [Fail](#the-fail-plugin)
+**Response status** condition (class `5xx`, say) and a [Fail](plugin-fail.md)
 step inside it, with the type and status you want; the status then
 reaches On error like any other error and gets the shared answer. A
 Respond step in that branch replaces the response without going through
@@ -882,7 +882,7 @@ caused by a spent budget can still be answered.
 A [Transform](#from-and-to) step reads a value from a **source** and
 writes the result to a **target**; a [Script](plugin-script.md) step
 reads the whole exchange and writes one target; a
-[Request](#the-request-plugin) step writes a list of them, one per thing
+[Request](plugin-request.md) step writes a list of them, one per thing
 its call returned. Through the API or an import, a Transform or Script
 step may also give its target as a one-row list,
 `"targets": [{"output": "body", "to": <location>}]`. All of them name
@@ -899,7 +899,7 @@ needs one, a name or a JSON path:
 | Error | in a catch or On error, the error handled: `type`, `message`, `status`, `target`, `step_id` or `attempt`; read only | `{"in": "error", "name": "type"}` |
 | Step output | an earlier step's [output](#step-outputs), with an optional `key` or `path`; read only | `{"in": "steps", "id": "langs", "output": "headers", "key": "etag"}` |
 | Path parameter | a value of the pipeline's [path template](#path-templates), by name; read only | `{"in": "path", "name": "id"}` |
-| Input | in a called pipeline, an [input](#inputs-and-the-result) its Call step passed, or in a wrapper after its Continue, an [inner parameter](#inner-parameters); with an optional `path`; read only, missing when not passed | `{"in": "input", "name": "item_number"}` |
+| Input | in a called pipeline, an [input](plugin-call.md#inputs-and-the-result) its Call step passed, or in a wrapper after its Continue, an [inner parameter](#inner-parameters); with an optional `path`; read only, missing when not passed | `{"in": "input", "name": "item_number"}` |
 | Outer pipeline parameter | an [inner parameter](#inner-parameters) of the wrappers around this pipeline, by name; write only, a target | `{"in": "outer", "name": "health"}` |
 | Context | a [context](#context) value, by name, with an optional `path` when read; read where a pipeline around this one (or this one) wrote it, written once by the pipeline that declares it, from Before | `{"in": "context", "name": "request_id"}` |
 
@@ -941,7 +941,7 @@ the caller's are as they were when the call returns. To give a value to
 another pipeline, use [context](#context) (from a wrapper to the
 pipelines inside it), an [inner parameter](#inner-parameters) (from the
 pipelines inside back to their wrapper) or a call's
-[inputs and result](#inputs-and-the-result). A save refuses a step that
+[inputs and result](plugin-call.md#inputs-and-the-result). A save refuses a step that
 reads a variable no step of its pipeline writes, naming it. It holds
 any JSON value, as large as the tenant's **Body inspection cap**
 ([tenant settings](tenant-settings.md)) as JSON, but never less than
@@ -957,7 +957,7 @@ value reads one as `${var.order_id}`.
 A **path** reads one value inside a variable, with the dot syntax of a
 body path: keys separated by dots, a number indexing an array.
 `${var.order.customer.id}`, `${var.order.items.0.sku}` and, for all the
-headers a [Request](#the-request-plugin) step wrote to `h`,
+headers a [Request](plugin-request.md) step wrote to `h`,
 `${var.h.etag}` (header names there are lower case). A variable that
 holds text is read as JSON first, so a header carrying JSON works too;
 text that is not JSON has nothing inside it. A path that leads nowhere
@@ -975,7 +975,7 @@ variable holding JSON as text is decoded first and keeps the decoded
 value. A step fails when the path cannot be set: a number or text in
 the way, an array index past the end, or a variable holding text that
 is not JSON. The variable's size limit counts what it holds after the
-write. In a [To list](#the-request-plugin), no two rows write the same
+write. In a [To list](plugin-request.md), no two rows write the same
 variable unless they name different paths, neither inside the other
 (`ctx.a` and `ctx.b`, not `ctx` and `ctx.a`), and a **Headers** row
 writes a whole variable only: its masking covers the whole variable.
@@ -1008,7 +1008,7 @@ A later step reads one as a From, **Step output** in the picker
 text is written as JSON, a missing one as nothing, and each value in a
 Request's URL is percent-encoded), in a **Step output** condition of a
 choice or a catch, and in a script as
-[`steps`](plugin-script.md#what-a-script-reads). A [Request](#the-request-plugin) step
+[`steps`](plugin-script.md#what-a-script-reads). A [Request](plugin-request.md) step
 with no row in its To list only keeps its outputs, so the step after it
 can read the body it got, and so does a [Script](plugin-script.md#what-a-script-writes)
 whose To list is empty (`"targets": []`): it writes nothing, and the
@@ -1194,7 +1194,7 @@ pipeline at a time, so name a host wherever you can.
 
 Turn on **Private** under the host and the pipeline matches no request,
 whatever its host and conditions: it runs only when another pipeline
-calls it, with a [Call step](#the-call-pipeline-plugin) or a script's
+calls it, with a [Call step](plugin-call.md) or a script's
 `pipeline.call`. It keeps its host, so
 grouping by host puts it beside the pipelines that call it, and the host
 still says which site it belongs to (whether an **Upstream** step can
@@ -1350,7 +1350,7 @@ The steps read a value three ways:
   only;
 - `req.path_params.id` in a [script](plugin-script.md#what-a-script-reads).
 
-A value written into a [Request URL](#the-request-plugin) is encoded
+A value written into a [Request URL](plugin-request.md) is encoded
 again, `/` included, since it was one segment: `x/y` goes out as `x%2Fy`.
 A [Rewrite](#the-rewrite-and-transform-plugins) of the path writes it as
 it is, without encoding.
@@ -1360,8 +1360,8 @@ A save is refused for a template the proxy cannot read (`/a/{}`,
 for a second template condition in the same pipeline, and for a step
 that reads a parameter the template does not name. The values belong to
 the pipeline whose template matched: a pipeline inside it reads its own,
-and a pipeline it [calls](#the-call-pipeline-plugin) reads none; the
-caller passes a value on as an [input](#inputs-and-the-result).
+and a pipeline it [calls](plugin-call.md) reads none; the
+caller passes a value on as an [input](plugin-call.md#inputs-and-the-result).
 
 ### Answering 405 when the path takes another method
 
@@ -1467,51 +1467,30 @@ is refused unless its host pattern names one host: **Any host** or a
 `*.example.com` suffix could match every request and have every body
 read.
 
-## The Set plugin
+## Pipeline plugins
 
-A **Set** step sets values. Each row writes one place: a header, a query
-parameter, a body or a field in one, a variable, or the response status.
-The value comes from another place or from the row itself, so a step can
-copy, hard-code and combine values without a step per value:
+Every step of a pipeline is a **pipeline plugin**. Rewrite, Transform and
+Configuration are described below, and Continue and Upstream with
+[the sections](#the-sections). The others have a page each, under
+**Pipeline plugins** in this guide:
 
-```json
-{"plugin": "set", "settings": {"values": [
-  {"to": {"in": "request_body", "path": "user.id"},
-   "from": {"in": "request_headers", "name": "X-User-Id"},
-   "default": "anonymous"},
-  {"to": {"in": "request_headers", "name": "X-Env"}, "value": "staging"},
-  {"to": {"in": "vars", "name": "limits"}, "value": {"per_minute": 60}}]}}
-```
-
-**To** and **From** are [locations](#sources-targets-and-variables) its
-section allows. A row's value is **Text**, a template that takes
-`${var.name}`, `${steps.id.output}`, `{{NAME}}` and `{{secret.NAME}}`, or
-**JSON**, written as it is. A **From** row may have an **If missing**
-value, for when there is nothing to read.
-
-Rows run in order, and each sees what the rows before it wrote. A row
-with nothing to read and no **If missing** is skipped and named on the
-step's record; the other rows go on. A step whose rows were all skipped
-is skipped. A write that fails fails the step, and none of its rows take
-effect.
-
-A step with a row on its section's own body runs on the body, all its
-rows with it, as a Transform does: the proxy holds the body, and the
-pipeline's **Over the limit** decides what happens to the whole step when
-it cannot. By then the request line and the
-status line have been settled, so such a step cannot write a query
-parameter or the response status: the editor refuses it on save, and
-those rows belong in a step of their own.
-
-A header copied to a variable is treated as that header wherever the
-variable is recorded or shown, so it goes to a whole variable, not a
-path inside one.
+- [Script](plugin-script.md) runs a Lua script on the exchange.
+- [Set](plugin-set.md) sets headers, parameters, bodies, variables or the status.
+- [Request](plugin-request.md) calls an HTTP or HTTPS service.
+- [Respond](plugin-respond.md) answers the exchange itself.
+- [Fail](plugin-fail.md) fails on purpose.
+- [Validate](plugin-validate.md) checks a JSON body against a schema.
+- [Call pipeline](plugin-call.md) runs another pipeline.
+- [For each](plugin-for_each.md) runs a pipeline for every element of an array.
+- [Return](plugin-return.md) ends a called pipeline with a result.
+- [Store](plugin-store.md) does one operation on a key of a store.
+- [Authorize](plugin-authorize.md) sends the request with an auth profile's token.
 
 ## The Rewrite and Transform plugins
 
 A **Rewrite** step changes the head of a message, a **Transform** step
 its body. To copy a value or set a fixed one, use a
-[Set](#the-set-plugin) step. Each works on the side its
+[Set](plugin-set.md) step. Each works on the side its
 [section](#the-sections) gives it: in Before on the request before it
 is forwarded, in After on the response before it is returned. Moving
 the step from one to the other switches it. A Rewrite step holds a list
@@ -1802,7 +1781,7 @@ and a Respond or Fail after the body step still runs where the walk
 reaches it. A step set to continue on failure lets the walk go on and
 the body through untouched. With **Bypass**, the body steps are skipped,
 the execution records why, and the body goes on as it came; a
-[Validate step](#the-validate-plugin) there still fails, since it
+[Validate step](plugin-validate.md) there still fails, since it
 demands the body.
 
 On error runs on the same body, so the same holds there, by the setting
@@ -1989,7 +1968,7 @@ and `yes`/`no`.
   pipelines' body steps hold stays in memory up to it and is written to
   disk past it ([body size](#body-size)). A string of digits is read as
   the number. It does not apply to the response of a
-  [Request](#the-request-plugin) step's call, which uses the tenant's.
+  [Request](plugin-request.md) step's call, which uses the tenant's.
 - **Large bodies** replaces the tenant's
   [**Large Payload File Storage**](tenant-settings.md#recording) domains
   for the exchanges the pipeline matches: how a request or response body
@@ -2009,7 +1988,7 @@ and `yes`/`no`.
   forward-proxy traffic, and an answer a pipeline gives carries none.
 - **Pipeline call traceparent** replaces the tenant's
   [setting of that name](tenant-settings.md) for the calls
-  [Request](#the-request-plugin) steps make after this step, in this
+  [Request](plugin-request.md) steps make after this step, in this
   pipeline, in the pipelines after it and in On send sections. A call
   made before the Configuration step runs still follows the tenant. A
   Request step's own **Send traceparent** choice still decides for that
@@ -2059,831 +2038,6 @@ compiled pipelines must recompile before a change takes effect. The
 [Executions](app:/pipelines?pipelines_tab=executions) tab lists the
 overrides each step contributed to a request.
 
-## The Authorize plugin [pro]
-
-An **Authorize** step sends the request with the token of the tenant's
-[auth profile](variables-and-auth-profiles.md#auth-profiles) for the
-host it goes to, in its `Authorization` header. It is meant for your
-clients' traffic through the proxy: a client that should not hold the
-service's credentials sends its request without them, and a pipeline on
-the service's host adds them. It needs the `auth_profiles` licence
-feature: without it **Add step...** does not offer it, and a stored
-Authorize step is kept but never applied (see
-[Steps whose plugin is not available](#steps-whose-plugin-is-not-available)).
-It stands in Before only, and has no settings. A pipeline with the
-**Host Pattern** `api.example.com`:
-
-```json
-{"before": [{"plugin": "authorize", "settings": {}}],
- "implementation": [{"plugin": "continue"}]}
-```
-
-With an enabled profile for `api.example.com`, a client's
-`GET https://api.example.com/v2/orders` through the forward proxy goes
-upstream with `Authorization: Bearer <token>`. The profile is the one a
-[replay](replay.md) to that URL uses, chosen as
-[Which profile applies](variables-and-auth-profiles.md#which-profile-applies)
-says, from the URL as it stands at the step (after an earlier Rewrite).
-On a reverse site it is the site's upstream, not the public hostname the
-client called.
-The token is fetched once and reused until it is about to expire, and a
-profile's `{{VARS}}` resolve from global variables. An `Authorization`
-header the client sent keeps its case and only its value is replaced.
-
-A request to the profile's own **Token URL** (the same scheme, host,
-port and path; the query aside) goes on as it came, with no token added
-and none fetched: it is a token request, most often the proxy's own
-fetch, which goes out through the proxy and so meets the pipeline when
-the token endpoint is on the service's host. Its execution says
-`token_request: true`.
-
-When no enabled profile applies to the request, or its token cannot be
-fetched, the step fails with `auth_failed`, naming the profile or the
-URL, never the credentials, and the request is not sent without its
-token: the step's **On failure**, a try or [On error](#on-error) decides
-what the client gets. `${error.status}` is empty for it.
-
-The header the step writes is added to the exchange's redacted headers,
-as a [Configuration](#the-configuration-plugin) step's **Redact headers**
-would, so the exchange records `[REDACTED]` in place of the token
-whether or not the tenant's own redaction is on. The step's execution
-names the profile it used. The editor's preview fetches no token: there
-the header reads `(token of auth profile "<name>")`, so you see which
-profile applies without a token on the screen.
-
-### When the service answers 401
-
-The service may revoke a token before it expires. When it answers a
-request that carries the step's token with a `401`, the proxy holds that
-answer back, fetches a new token and sends the request once more with
-it; the client gets the answer to the second request and never sees the
-`401`. This happens once per request: a `401` to the new token goes to
-the client. Requests that get a `401` at the same time share one new
-token. When the new token cannot be fetched, the client gets the
-service's `401` as it came, with the pipeline's After steps run on it as
-on any answer.
-
-A request can only go again when the proxy still has all of it:
-
-- a request without a body (a `GET`, a `DELETE`, a WebSocket handshake);
-- an HTTP/2 request with a body, to an HTTP/2 service, up to 1 MiB, when
-  no step holds the body;
-- an HTTP/1.1 request with a body, to an HTTP/2 service, up to 1 MiB;
-- an HTTP/1.1 request to an HTTP/1.1 service whose body the proxy held
-  whole anyway: a call a [Request](#the-request-plugin) step makes, or a
-  request whose body a step reads.
-
-An HTTP/1.1 request whose body went on to an HTTP/1.1 service as it
-arrived, an HTTP/2 request with a body to an HTTP/1.1 service, an HTTP/2
-request whose body a step holds, a request that ended with trailers, and
-a CONNECT tunnel the proxy does not intercept cannot go again; their
-`401` goes to the client. So does a `401` whose body is larger than
-64 KiB; from an HTTP/1.1 service the client gets a `502` instead, since
-part of the `401` has been read by then.
-
-The exchange is recorded once, with the answer the client got; its
-**Timing** section says **Auth token: renewed after a 401, request sent
-again**, **Auth token: rejected with a 401 and not renewed** (the
-renewal failed: no new token, or a `401` too large to hold), or **Auth
-token: rejected with a 401; the request could not be sent again, so not
-renewed** (one of the requests above that cannot go again), and the new
-token's fetch is an exchange of its own in the same trace. A step
-that writes `Authorization` after the Authorize step takes the header
-over: its `401` is the client's.
-
-A pipeline's [Request](#the-request-plugin) step whose call reaches a
-service through a pipeline with an Authorize step gets the same: the
-call is sent again with the new token before the step sees the answer.
-
-## The Respond plugin
-
-A **Respond** step answers the exchange itself:
-
-```json
-{"plugin": "respond", "settings": {"status": 200,
-  "headers": [{"name": "X-Source", "value": "${var.source}"}],
-  "body": "{\"status\":\"UP\"}", "content_type": "application/json"}}
-```
-
-- In Before, or among the Implementation's own steps, the upstream is
-  not asked: the answer is served as a [mock](mocks.md#mock-responses)
-  would be, after the request body, if any, is read or drained, and the
-  After steps of the pipelines outside this one run on it
-  ([how pipelines nest](#how-pipelines-nest)). In Before this
-  pipeline's Implementation and After are skipped; among the
-  Implementation's own steps the answer is the response the pipeline
-  makes, and its After runs on it first.
-- In After it replaces the response that came back; the upstream's
-  status and headers are kept on the exchange as its original response,
-  and the After steps of the pipelines outside this one run on the
-  answer.
-- In a catch or On error it answers the error, in whichever phase the
-  error happened.
-
-Its section stops at it; in Before no inner pipeline runs. **Status**
-is a number of 100 to 599, 200 when left out, or a template that resolves to one (`${error.status}`); **Headers** are name
-and value pairs whose values are templates; **Body** is a template, or
-**Body from** reads a [location](#sources-targets-and-variables) instead
-(a value that is not text is sent as its JSON); **Content type** is a
-template too (`${error.answer.content_type}`) and adds a `Content-Type`
-header when the headers have none, or none when it resolves to empty; a
-value that is not one header value (over 256 bytes, a line break) fails
-the step with `invalid_result`. It starts, on a new
-step, as the response's content type on the exchange the
-[preview](#previewing-against-the-recorded-exchange) runs on, which the
-answer replaces; change or clear it. Templates resolve like
-a [Rewrite value](#the-rewrite-and-transform-plugins): `${var.<name>}`,
-`${error.<name>}`, `${error.outputs.<name>}`
-([what a failed step selected](#statuses-errors-and-retries)),
-`${method}`, `${path}`, [`${path.<name>}`](#path-templates),
-`${client_ip}`, `${request_id}`, `${timestamp}`,
-[`${allowed_methods}`](#answering-405-when-the-path-takes-another-method).
-`Content-Length` and
-`Transfer-Encoding` are the proxy's and refused on save; a header value
-that resolves to a line break fails the step, and a `Connection` header
-is replaced by the proxy's own; a template that resolves to a status outside 100 to 599
-fails the step with `invalid_result`. A `HEAD` request, a 1xx, a 204 and
-a 304 get no body. The exchange is recorded with the upstream **Not
-called** (on the request) or **Replaced** (on the response), and its execution
-names the step.
-
-In the editor the **Body** is a code editor, as a Script's source is:
-JSON is coloured and the placeholders, `${…}` and `{{…}}`, stand out
-wherever they are. **Format** pretty-prints the body, with the
-placeholders set aside while the JSON is read, so
-`"dependencies": ${input.health}` stays as it is. Only the spaces and line
-breaks change: keys keep their order and numbers stay as typed. A body
-that is not JSON is left alone, and a line under it says so.
-
-## The Fail plugin
-
-A **Fail** step fails on purpose, for a [try](#choice-and-try) or
-[On error](#on-error) to handle:
-
-```json
-{"plugin": "fail", "settings": {"type": "not_found", "message": "no route for ${path}", "status": 404}}
-```
-
-**Error type** is a slug of your choosing (`failed` when left out),
-**Message** a template, and **Status**, optional, a number of 100 to
-599 that On error can answer with (`"status": "${error.status}"` in a
-Respond). When nothing answers, the client gets the
-[error answer](#the-error-answer) with that status (502 without one),
-the type as its `code` and the message as its `message`, at every detail
-level: write the message for the client, and never put an internal
-reason in it. **Error target**, optional, a template of at most 256
-bytes, names what in the request the error is about:
-
-```json
-{"plugin": "fail", "settings": {"type": "bad_request", "status": 400, "message": "q is required", "error_target": "q"}}
-```
-
-It is the answer's `target` and `${error.target}` in a catch or On
-error. Like the message it takes plain variables (`${var.field}`), never
-a secret, and when it resolves to nothing there is no target. A Fail step with **On failure: Go on** is recorded as
-failed and the steps after it run, like any failed step. A script fails
-the same way with [`fail(type, message, status)`](plugin-script.md#failing-on-purpose),
-when the decision is easier to make in the script; unanswered, a
-script's failure is answered as any step's, 502 and a fixed message at
-the default detail level.
-
-## The Validate plugin
-
-A **Validate** step checks the body of its side's message, the
-request in Before and the response in After, against a JSON
-Schema (draft 4, 6 or 7):
-
-```json
-{"plugin": "validate", "settings": {"schema": {"type": "object", "required": ["texts"]}}}
-```
-
-The body is left as it is. When it does not match, or is not JSON, the
-step fails with type `validation`, and its message says where and why
-(`$.texts[1]: type must be string`) without quoting the body. The
-error's status is 400 for a request body and 502 for a response body
-(the upstream's): an [On error](#on-error) that answers with
-`"status": "${error.status}"` sends it, and without one the exchange
-fails closed with 502, like any failed step.
-
-A Validate step needs the body. When the proxy does not hold it, a
-Validate step in a pipeline whose Over the limit is Refuse fails as any
-body step does, with `body_too_large` or `body_unavailable`
-([When the body cannot be held](#when-the-body-cannot-be-held)); in one
-set to Bypass, where the other body steps are skipped, and for a request
-without a body, it fails with `validation` and the reason: when
-[body transformations](tenant-settings.md) are off for the tenant (the
-default), when the body is over the tenant's **Body inspection cap**
-(also when it has no declared length and crosses the cap as it arrives,
-on HTTP/1.1 and HTTP/2 alike), when the proxy's bound on held bodies or
-the disk would not take it (`held-bytes budget`, `spool failed`), when
-its coding is one the proxy cannot decode, for a request that has no
-body, for a `206` partial response and for an event stream. A
-response that has no body by the protocol (to a `HEAD`, a `204`, a
-`304`) is not checked. So turn body transformations on for a tenant
-whose pipelines validate bodies.
-
-A schema's `pattern` and `patternProperties` are regular expressions run
-on the body for every request the step sees. Keep them simple: a pattern
-that backtracks heavily on some input costs time on every such request.
-
-### Acting on the result
-
-**On mismatch** says what a mismatch is. **Fail**, the default, is what
-is described above. **Continue** makes it a result: the step does not
-fail, and the walk goes on, so a [Choice](#choice-and-try) after it can
-decide. Under **To**, a [list](#the-request-plugin) like a Request
-step's, two outputs can be written:
-
-| Output | What it is |
-|--------|------------|
-| Valid  | `true` when the body matched, else `false` |
-| Errors | a list of `{"path": "$.texts[1]", "message": "type must be string"}`, empty when valid; at most 50, each message at most 500 bytes, and one last entry `… and N more` when there were more |
-
-A body that could not be checked (not JSON, not held) is a mismatch with
-one error saying why, its path empty. The errors name where the body
-failed and what the schema asked for, never a value from the body.
-
-```json
-{"plugin": "validate", "settings": {
-  "schema": {"type": "object", "required": ["texts"]},
-  "on_invalid": "continue",
-  "targets": [
-    {"output": "valid", "to": {"in": "vars", "name": "order_valid"}},
-    {"output": "errors", "to": {"in": "vars", "name": "order_errors"}}
-  ]}}
-```
-
-The steps after it see both. A [Choice](#choice-and-try) after it waits
-for the body, so a branch on **Variable** `order_valid` equals `false`
-can answer 422 with `{"errors": ${var.order_errors}}` while valid
-bodies go on; a Respond after it can answer with both, and a later
-pipeline or a response step can branch on them too. Under **Fail** the rows are
-not written, since the step fails, but their values go with the error,
-and [On error](#on-error) runs in the body phase the error happened in,
-so it can answer 422 with `{"errors": ${error.outputs.order_errors}}`.
-
-## The Call pipeline plugin
-
-A **Call pipeline** step runs another pipeline of the tenant on the
-current exchange:
-
-```json
-{"plugin": "call", "settings": {"pipeline_id": "0192f0c4-…"}}
-```
-
-It runs the called pipeline's Before, its Implementation's own steps and
-its After, in that order, on the side the Call step stands on (from a
-catch or On error, the side of the error), on the message as it stands;
-what the called pipeline writes to the request or the response is there
-for the steps after the call. Its variables are its own: each call
-starts with none, and the caller's are as they were when it returns.
-What the called pipeline works out comes back as its
-[result](#inputs-and-the-result).
-A Continue or Upstream in the called pipeline's Implementation is
-skipped: a call runs a pipeline's steps, it does not hand the request
-on. So a pipeline that matches traffic with a pivot can be called too,
-and a [private](#private-pipelines) pipeline is one that only a call
-runs.
-The called pipeline's host
-pattern, conditions, priority, On error and deadline do not apply: it runs on the
-caller's budget, and a failure in it is the calling step's (its On
-failure, the enclosing try, the caller's On error), with the called
-pipeline's failed step as `${error.step.…}`. Its step outcomes are
-listed under the calling step.
-
-A called step that reads no body and writes only variables runs in the
-first phase the Call step runs in on that side of the exchange, and only
-then: from a Call before any body step that is the head, from a Call in
-a [choice that waits for the body](#choice-and-try) it is the body
-phase. A pipeline of such steps can therefore be called from either
-place. A called step that needs the body runs in the body phase, as it
-would in the caller; one that only works on the head runs only when the
-Call runs in the head.
-
-A pipeline that is disabled or no longer exists fails the call with
-`not_found`. Calls may form a cycle (the editor notes it), and nest at
-most 8 deep: a deeper call fails with `depth_exceeded`. The step holds
-the called pipeline's id, so renaming it does not break the call; a
-pipeline another one calls cannot be deleted ("tax is called by
-checkout: remove those calls first, or disable it"), and saving a call
-to a pipeline the tenant does not have is refused. An export carries the
-called pipeline's name next to its id, and an import into another tenant
-points the call at the pipeline of that name. A Script can do the same
-with [`pipeline.call`](plugin-script.md#calling-another-pipeline-from-a-script); a
-script that names the pipeline in quotes, `pipeline.call("tax")`,
-counts as a caller too, but one that builds the name while it runs does
-not, so deleting the pipeline is not refused for it. The MCP tool
-`get_pipeline` and the API's `callers` field list a pipeline's callers
-before a delete is tried ([Using MCP](mcp.md#building-a-pipeline-from-a-program)).
-
-### Inputs and the result
-
-A Call step can pass **inputs** and gets the called pipeline's
-**result** back:
-
-```json
-{"plugin": "call", "settings": {
-  "pipeline_id": "0192f0c4-…",
-  "inputs": [{"name": "item_number", "value": "${path.id}"},
-             {"name": "who", "from": {"in": "request_headers", "name": "X-User"}}],
-  "targets": [{"output": "body", "to": {"in": "vars", "name": "part"}}]}}
-```
-
-Each input has a name and either a `value`, a template, or `from`, a
-[source](#sources-targets-and-variables); both are read in the calling
-pipeline before the call. The called pipeline reads an input as the
-source `{"in": "input", "name": "item_number"}`, as `${input.item_number}`
-in a template (`${input.item_number.<path>}` inside a JSON value), as an
-`input` condition in a choice or catch, and as `input.item_number` in a
-script. An input holds at most what a variable may; a larger value, or
-a source that cannot be read, fails the Call step with `input_error`.
-An input the Call step did not pass reads as missing. A called
-pipeline sees only the inputs its own caller passed, never those of the
-pipeline that called its caller. That includes [path
-parameters](#path-templates): a called pipeline reads none of its
-caller's, so the caller passes one on as an input (`"value":
-"${path.id}"`).
-
-In the editor, once a pipeline is chosen, **Edit** beside it opens that
-pipeline's editor (unsaved changes here wait in the draft; in the
-Workbench, split it beside this one and this pipeline's preview runs its
-[unsaved draft](#previewing-against-the-recorded-exchange)), and the Call
-step lists the inputs that pipeline reads, one field each, for a template; for a pipeline that
-[declares its parameters](#declared-parameters), the parameters it
-declares, the required ones first.
-
-The **result** is what the called pipeline's
-[Return](#the-return-plugin) step names or, without one, the output of
-its last step that produced one: a Request's body, a Script's or
-Transform's result. It is the Call step's `body`
-[output](#step-outputs), so later steps read it as `${steps.<id>.body}`,
-and its To rows (`targets`) write it where they say; with no rows it is
-only kept. Among an Implementation's own steps a row to the response
-body makes the result the response:
-
-```json
-"targets": [{"output": "body", "to": {"in": "response_body"}}]
-```
-
-An endpoint can therefore be one Call step, and the After of the
-pipelines around it runs on that response. A result that is JSON (a
-Script's table, a Request's JSON body) written as the whole response
-body gives the response `Content-Type: application/json`, unless it
-already names a JSON type; a text result leaves the Content-Type as it
-is.
-
-Each call starts with no step outputs: the called pipeline does not see
-the caller's, nor those of an earlier call to it, and the caller does not
-see the called pipeline's. The save of a called pipeline that declares
-nothing warns about an input that no Call step calling it passes.
-
-A Script without a To list (no `targets`) writes its side's whole body,
-so it waits for that body, and a request with none (a `GET`) never runs
-it. A Script meant to give a called pipeline its result takes an empty
-To list (`"targets": []`): it then writes nothing, runs on the head, and
-what it returns is still the pipeline's result.
-
-### Declared parameters
-
-A pipeline can say what it takes, the way a function signature does:
-its **parameters** (`parameters`), each with a name, required or
-optional, a type, a kind, a default for an optional one and a
-description. The kind says who fills it: `input` (the default, **From
-the caller** in the editor) is passed by a caller,
-`inner` (**From the inner pipelines**) is written by the pipelines
-inside a wrapper (see [Inner parameters](#inner-parameters)). Both kinds
-are read the same way, as `input.<name>`. This section is about input
-parameters. A kind is named for who fills it; `call` and `wrapper`, the
-names these kinds had before, are refused when a pipeline is saved or
-imported.
-
-```json
-"parameters": [
-  {"name": "name", "required": true, "description": "the name to greet"},
-  {"name": "lang", "default": "en", "description": "sv, de or en"},
-  {"name": "limit", "type": "number", "default": 10}
-]
-```
-
-The type is `text` (the default), `number`, `boolean` or `json`. A
-value is converted to it before the pipeline runs:
-
-| Type | Takes | Fails on |
-|------|-------|----------|
-| text | any value; one that is not text becomes its JSON text | nothing |
-| number | a number, or a text that reads as one (`"20"`) | anything else |
-| boolean | `true`, `false` or their text | anything else |
-| json | any value; a text is parsed | a text that does not parse |
-
-A pipeline declares at most 32 parameters, each name once whatever its
-kind. A required one has no default
-(a default makes it optional), and a default must convert to its type
-and hold at most 64 KiB; saving any other is refused. A default or a
-converted value holds at most what a variable may, as a passed input
-does. A pipeline with no parameters declares
-nothing and takes any input, as described above.
-
-When a pipeline declares its parameters:
-
-- **Before any of its steps runs**, each call is checked. An omitted
-  optional parameter gets its default, each value is converted, and a
-  missing required one, a value that does not convert or a name it does
-  not declare fails the Call step with `input_error`, naming the
-  parameter and the pipeline. A Try around the Call catches it, as any
-  failure of the call. The same holds for
-  [`pipeline.call`](plugin-script.md#calling-another-pipeline-from-a-script) in a script.
-- **Only an omitted input is missing.** An empty text is a value and
-  replaces the default. To give a default its turn when the value is
-  empty, as with `?lang=`, tick **Leave out when empty** on the Call's
-  input (`"omit_empty": true`): an empty value then passes nothing. A
-  `from` source that reads nothing is always left out.
-- **Its save** refuses a step that reads an input it does not declare,
-  so `${input.nmae}` is caught when it is written, and warns about a
-  parameter no step reads and about the Call steps of other pipelines
-  that omit a required parameter or pass one it does not declare.
-- **A caller's save** refuses a Call step that passes a name the
-  pipeline does not declare, or one of its inner parameters, and warns
-  about one that omits a required parameter. Neither save waits on the other: a pipeline can make a
-  parameter required before its callers pass it, and the warnings say
-  which calls still fail. A script's `pipeline.call` table is checked
-  only when it runs. An import is checked neither way: not against the
-  pipeline's callers, nor its own Call steps against the pipelines they
-  call, since either may land later in the same import. An imported Call
-  that passes a name the pipeline does not declare is kept, and fails
-  with `input_error` when it runs; the editor marks the input until it
-  is cleared.
-
-In the editor, the **Parameters** panel, below Labels, holds the
-declaration, one row per parameter with its **Kind** (the default is
-hidden while a row is required); **Declare from the steps** adds every
-input the steps read as an optional text parameter, of kind From the
-inner pipelines on a wrapper when only After, On error or a catch around
-the Continue reads
-it, and a line names the inputs the steps read that are not declared
-yet. A Call step's input gets its **Leave out when
-empty** box once it has a value. The MCP tools take and return
-`parameters` as well, and `get_pipeline` lists each caller's Call steps
-and what they pass.
-
-## The For each plugin
-
-**For each** runs a pipeline once for every element of a JSON array, one
-after the other, and collects what each run returns. The pipeline is another
-one you pick, or steps of its own: choose **Pipeline** or **Inline steps** at
-the top of the step.
-
-**Each** picks the array: a variable, a step's output, a JSON path in a
-body, or text that holds a JSON array. Anything else fails the step with
-`invalid_items`. **At most** caps the elements (100 unless you say, 1000 at
-the very most); a longer array fails with `too_many_items` before anything
-runs.
-
-The called pipeline reads the element as `${input.item}` and its position,
-from 0, as `${input.index}`, next to the inputs you pass, which are resolved
-once. A pipeline that declares parameters gets `item` and `index` only if
-it declares them.
-
-Each run is on its own: fresh variables and step outputs, and what it
-changes on the message is dropped. Only its result comes back, so end the
-called pipeline with a [Return](#inputs-and-the-result) step or a step that
-produces something. A run cannot answer the request: a called pipeline that
-does fails the step with `invalid_result`.
-
-With **Inline steps** the loop holds its steps under **Each element**, as a
-Cache holds its own. They are an anonymous pipeline, saved, versioned and
-exported with the one around them, and they behave as a called pipeline does.
-Nothing outside reaches them but inputs: they read `${input.item}`,
-`${input.index}` and the rows you add to **Inputs**, and their own variables
-and step outputs. To use a variable, add an input row whose source is that
-variable and read `${input.<name>}`. Saving refuses a step inside that reads
-a variable, a step output or a path value from outside, an input the loop
-does not pass, and a Continue or Upstream. Nothing outside reads what the
-steps inside leave either, only the loop's outputs.
-
-A loop over the request body runs once the body has arrived, and a
-[Respond](#the-respond-plugin) answers before that unless it reads the body itself. So a
-Respond in the same pipeline stops the loop from running, and saving warns about
-it. Send the loop's results to the upstream instead, or read a list from the
-head of the request.
-
-**Make it a pipeline** turns the steps into a private pipeline of their own,
-saved at once, and points the loop at it. Discarding your draft afterwards
-deletes that pipeline again, unless something else calls it or you changed it.
-
-The results, in order, are the step's **Results** output. **If an element
-fails** chooses what happens next: stop and fail the step with that error,
-which names the element, or go on, leaving null in that place and adding
-the failure to the **Errors** output (an index, a type and a message).
-
-The runs share the pipeline's deadline, which is 10 seconds by default, and
-the step's timeout. Running out of either stops the loop, whichever you
-chose above. Fifty calls of 300 ms need a longer deadline.
-
-The loop runs in one phase: the step's side, or that side's body phase when
-**Each** or an input reads the body. Only the called pipeline's steps of
-that phase run, plus Return, Fail, Respond and those that read no body and
-write only variables. So a loop over a variable does not run a Transform of
-the body in the called pipeline, and a loop over the body does not run a
-Rewrite of a header. Saving the pipeline that holds the loop warns about
-the steps that will not run, by name. Saving the called pipeline does not,
-so save the loop again after changing what it calls.
-
-The execution shows the first 20 runs and every failed one.
-
-## The Return plugin
-
-A **Return** step ends a called pipeline's steps with a result:
-
-```json
-{"plugin": "return", "settings": {"from": {"in": "steps", "id": "canonical", "output": "body"}}}
-{"plugin": "return", "settings": {"value": "part ${input.item_number}"}}
-```
-
-`from` reads a [source](#sources-targets-and-variables), `value` is a
-template; a step has one of the two. The value is the result of the
-[Call pipeline](#inputs-and-the-result) step that ran the pipeline, and
-no step after the Return runs: not the rest of its section, nor the
-sections after it.
-
-In a pipeline that no other pipeline calls, a Return only ends the steps
-of its side: in Before the Continue or Upstream still runs, and among an
-Implementation's own steps the response is what the steps before it
-wrote (nothing written fails with `no_response`). Its value is not used
-there, and saving such a pipeline warns about it; use
-[Respond](#the-respond-plugin) to answer.
-
-## The Request plugin
-
-A **Request** step calls an HTTP or HTTPS service and writes its
-response into the exchange:
-
-```json
-{"plugin": "request", "settings": {
-  "method": "POST",
-  "url": "https://api.example.com/v2/translate?lang=${var.lang}",
-  "headers": [{"name": "Accept", "value": "application/json"}],
-  "source": {"in": "request_body"},
-  "targets": [
-    {"output": "body", "to": {"in": "vars", "name": "translation"}},
-    {"output": "status", "to": {"in": "vars", "name": "translation_status"}},
-    {"output": "headers", "key": "content-language",
-     "to": {"in": "vars", "name": "translation_language"}}
-  ],
-  "proxy_user_id": "0192f0c4-…"}}
-```
-
-The URL's scheme, host and port are fixed in the step; its path and
-query may hold templates (`${var.lang}`, `${path}`, `${path.id}`) and
-[tenant variables](#tenant-variables-and-secrets) (`{{VERSION}}`,
-`{{secret.API_KEY}}`), and so may header values. A template's value in the path or query is percent-encoded, all
-but `/`: a `#`, `?`, `&`, `=` or space in a variable is sent as data and
-cannot end the path or add a query parameter. A
-[path template](#path-templates) value (`${path.id}`) has its `/`
-encoded too. A value with a `.` or
-`..` segment (`../admin`) fails the step with `invalid_request`, so it
-cannot reach another path of the service. **From** (`source`) is the body sent, chosen like a Transform
-step's [From](#from-and-to); a value that is not text, a JSON object in
-a variable say, is sent as JSON. Without one the call has no body. A
-From that is a whole body the pipeline holds on disk (over the
-[spool threshold](#body-size)) is sent from there, so a large body costs
-the step no memory; a From with a JSON path reads the body, at most
-16 MiB, and fails the step with `invalid_source` above that.
-**To** (`targets`) is a list: each row takes one thing the call
-returned and says where it goes. **Add target** adds a row; the first
-select offers what a Request step returns:
-
-| Output        | What it is | Where it may go |
-|---------------|------------|-----------------|
-| Response body | the body as it came to a whole body, as JSON (when it is JSON) to a JSON path or a variable | anywhere a Transform To may write, a path inside a variable too; one row at most |
-| Status        | the status of the final response, after redirects and retries | a variable or a path inside one, or the response status |
-| Headers       | with a **key**, one header by name (any case); without one, all of them as an object of lower-case names | one header: a whole variable or a header of the step's side; all of them: a whole variable |
-
-A header sent twice reads as its values joined with `, `, and a header
-the response lacks writes nothing, so the variable stays unset. No two
-rows may write the same variable or header, except into different
-[paths](#sources-targets-and-variables) of one variable, and at most
-one row writes a whole body. The key field suggests the header names the call
-returned when the step has run in the preview. A step stored with a
-single `target` reads as one **Response body** row, and the editor saves
-it as a list. The step's section bounds every row, as for Transform. A
-step whose From or To is its side's body runs in the body phase, so it
-runs only while the tenant has
-[body transformations](#body-transformations) on and the body is within
-the cap; otherwise it is skipped, as a Transform step is. A step that
-runs in the response body phase cannot write the response status any
-more: save refuses a Status row to the response status there; write the
-status to a variable instead.
-
-A variable a Headers row writes is treated as that header wherever it
-is recorded or shown: the tenant's header
-[redaction](recording.md#redaction) and
-[masking](recording.md#masking) apply to its value, key by key for all
-the headers, as well as the rules for the variable's own name.
-A step that only reads the status or the headers still runs the call;
-without a Response body row the body is read and dropped.
-
-The response may be up to 16 MiB (a larger one fails the step with
-`connection`). A whole-body To takes up to the pipeline's
-[body limit](#body-size) instead when that is larger, with no limit for
-0; a JSON path or a variable To stays at 16 MiB, since its response is
-read into memory. One whose body is over the tenant's
-[spool threshold](#body-size) is written to disk as it arrives, like a
-held body. A whole-body To takes it from there, so the exchange then
-carries the call's body without the proxy reading it into memory; a
-JSON path or a variable To reads it whole, and the file is removed.
-If the response cannot be written to disk, the step fails with
-`unavailable`.
-
-### The call goes through the forward side
-
-The call is made as a **proxy user** of the tenant, and goes through the
-forward side as that user's own traffic would: the forward-side
-pipelines matched on the service's host and that user run on it, mocks
-and spies apply, the tenant's outbound protocols and the SSRF guard
-apply, and the call is recorded as an exchange of its own, with
-**Auth method** `pipeline`. So the step needs no credential value for
-the service: either a forward-side pipeline matched on the service's
-host and the proxy user adds it, with a Rewrite step that sets the header
-the service reads from a secret variable (`Bearer {{secret.API_KEY}}`),
-or the step's own header names the secret. Either way the call's own
-exchange records the reference, not the value. The call does not leave
-the proxy to reach the forward side, so it takes no client connection of
-the tenant.
-
-The proxy user must be one a tenant admin has granted to pipelines with
-**Pipelines may act as this user** ([proxy users](members-and-proxy-users.md));
-saving a step that names another one, or a user of another tenant or an
-inactive one, is refused. A grant removed later fails the step with
-`not_found`.
-
-A call's exchange links to the exchange whose pipeline made it, and back:
-in the [HTTP](app:/monitor?monitor_tab=http) tab the call shows **Called
-by**, and the exchange that made calls shows **N calls**
-([recording](recording.md)). The step's execution lists each call with
-its exchange, method, URL, status, time and attempt.
-
-### Authorizing the call with an auth profile
-
-**Authorize with the auth profile for this URL** (`"authorize": true`,
-absent when off) sends the call with the token of the tenant's
-[auth profile](variables-and-auth-profiles.md#auth-profiles) for the
-call's URL, in its `Authorization` header: the profile a
-[replay](replay.md) to that URL uses, chosen as
-[Which profile applies](variables-and-auth-profiles.md#which-profile-applies)
-says (`https`, or `http` when the profile allows it, on the profile's
-port; the exact host before the longest `*.suffix`). The token is fetched
-once and reused until it is about to expire; a profile's `{{VARS}}`
-resolve from global variables. A header the step names `Authorization`
-keeps its case and only its value is replaced.
-
-The service may revoke a token before it expires, so a `401` gets one
-more call with a new token, with the step's retry policy of its own; a
-`401` to that call is the step's `http_status` failure, as any status
-outside **Success statuses** is. Calls that get a `401` at the same time
-share one new token. When
-no enabled profile applies to the URL, or its token cannot be fetched,
-nothing is sent and the step fails with `auth_failed`, naming the
-profile or the URL, never the credentials.
-
-The proxy fetches a profile's token through itself, so with the token
-endpoint on the service's host its token request meets that host's
-pipelines. A call with **Authorize** made on that token request, for the
-same profile, would need the very token being fetched: the step fails
-at once with `auth_failed`, saying the exchange is the profile's own
-token request, rather than wait until its timeout. The step's **On
-failure** decides what the token request gets; by default it fails, and
-so does the request that needed the token. Give such a pipeline a
-condition that leaves the **Token URL** out, or run the call without
-**Authorize**.
-
-Only the call that goes out holds the token. The call's own exchange is
-recorded with its credentials redacted, whatever the tenant's redaction
-says: the `Authorization` and `Proxy-Authorization` headers read
-`[REDACTED]` and credential fields in its bodies (`access_token`,
-`client_secret`, `password` and the like) are redacted. The step's
-saved output, its execution and its error show the call as the step
-built it, without the header. Auth profiles are gated by licensing: the
-setting needs the `auth_profiles` feature, and without it the step fails
-with `auth_failed` saying so.
-
-To add a profile's token to your clients' own traffic rather than to a
-call a pipeline makes, use the
-[Authorize plugin](#the-authorize-plugin) instead; it renews the token on a
-`401` too ([When the service answers 401](#when-the-service-answers-401)).
-When a call the step makes with **Authorize** reaches a pipeline with an
-Authorize step for the same service, the proxy renews there, and the
-step does not renew a second time.
-
-### Statuses, errors and retries
-
-A status in **Success statuses** (`success_statuses`, default `2xx`;
-entries are `2xx`, `201` or `200-204`) writes To. Any other status fails
-the step with `http_status`, the status in `${error.status}`. The step
-then writes none of its To rows, but what its Status and Headers rows
-selected from that response goes with the error, under the variable the
-row would have written: `${error.outputs.order_etag}` in a template, an
-**Error** condition on **outputs** with that name in a branch or catch.
-A row that writes no variable is named after its output (`status`,
-`headers.etag`). The call and the response, its headers and body
-included, go with the error as `${error.request.…}` and
-`${error.response.…}` ([the error's details](#the-errors-details)), so
-an On error elsewhere can answer with what the service said. A failed
-call keeps its type: `blocked` (an address or protocol the tenant does
-not allow), `connection`, `tls`, `timeout`, `unavailable`,
-`forward_pipeline_failed` (a forward-side pipeline failed the call),
-`not_found` (the grant is gone), `depth_exceeded`, `invalid_request`
-(a header value resolved to text with a line break, or a URL value with a
-`.` or `..` segment, so a value read from the exchange can neither add
-header lines to the call nor move it to another path) and `auth_failed`
-(with **Authorize**, no profile or no token). Each reaches the
-step's On failure, a catch and On error like any step's error, with
-`${error.status}` the status the proxy would have answered (`403` for
-`blocked`, `504` for `timeout`, `503` for `unavailable`, `502` for
-`connection`, `tls` and `forward_pipeline_failed`). `not_found`,
-`depth_exceeded`, `invalid_request` and `auth_failed` have no status: `${error.status}`
-is empty for them, so an On error that answers them names its own.
-
-A redirect is a status like any other, unless **Follow redirects** is on:
-then at most five redirects to the same scheme, host and port are
-followed, each a call of its own. A `303`, and a `301` or `302` after a
-`POST`, is followed with a `GET` without a body.
-
-**Retry** re-sends the call: at most **Max attempts** (1 to 5), with
-**Delay** (0 to 10,000 ms) between attempts, growing by **Backoff**
-(`none`, `linear`, `exponential`), on the outcomes **Retry on** lists
-(`5xx`, `4xx`, `connection`, `timeout`, `unavailable`, `tls`). Every
-attempt and every delay counts against the step's **Timeout**; the
-forward side does not retry the call again. A retry sends the call again
-as it was, body and method included, whatever the method: retry a `POST`
-only when the service tolerates receiving it twice (a `timeout` may mean
-the first one arrived).
-
-**Send traceparent** decides whether the call carries the exchange's
-trace ([traces](recording.md#traces)) as a W3C `traceparent` header:
-**As the tenant's setting** (the default) follows **Send a traceparent on
-pipeline calls** in the tenant's settings, **Always** sends it, **Never**
-does not. The call is in the exchange's trace either way; this decides
-only whether the service hears of it. When the header is sent, the proxy
-writes `traceparent`, and `tracestate` when the client sent one; a value
-the step's own headers give them is replaced. With **Never** a
-`traceparent` header the step writes goes as written.
-
-### As the response
-
-A Request step with no To row makes its call and writes nothing, in
-every section: its body, status and headers are kept as its
-[outputs](#step-outputs) for the steps after it. A check whose answer
-only a later step reads (a health check, say) therefore needs no row.
-Among the Implementation's [own steps](#an-implementation-of-its-own),
-To rows make the call's response the response the pipeline makes:
-
-```json
-"targets": [
-  {"output": "body", "to": {"in": "response_body"}},
-  {"output": "status", "to": {"in": "response_status"}},
-  {"output": "headers", "key": "content-type", "to": {"in": "response_headers", "name": "Content-Type"}}
-]
-```
-
-Copy only the headers you mean to: `Server`, `Alt-Svc` and the like
-belong to the service, not to your API.
-
-A status outside **Success statuses** is still an `http_status` error, so
-the pipeline's [On error](#on-error) and those of the pipelines outside it
-see a failed call, not a response; to pass every status through as the
-response (a health check, say), set **Success statuses** to `100-599`.
-
-A service may compress its answer although the step asks for none. A
-`gzip` or `deflate` body is decoded before anything reads it, and its
-`Content-Encoding` dropped; any other coding fails the step with
-`unsupported_encoding`, as does a body that does not decode, or one that
-decodes to more than the step can hold.
-
-### When the step runs
-
-The step waits on the network, so the proxy stops it when its timeout
-runs out instead of waiting for it, and the call is abandoned. While it
-waits, an HTTP/2 client's other streams on the same connection wait too.
-
-On the request side, when the tenant matches pipelines on request bodies
-([body conditions](#body-conditions)), the proxy first runs the
-request's pipelines on its head to decide whether to read the body. A
-Request step sends nothing in that first pass: the body is read, and
-the step runs once, in the pass that decides. A Request step in Before
-therefore always costs reading the body on such a tenant.
-
-A call carries its depth to the forward side: a Request step whose call
-comes back to the proxy (a reverse site of the proxy, say) runs that
-exchange's pipelines one level deeper, and calls nest at most 8 deep, as
-pipeline calls do; the exchange that would go deeper fails with
-`depth_exceeded` before any of its steps.
-
-The [preview](#previewing-against-the-recorded-exchange) sends no call
-on its own: it shows the step as **would call** the method and URL **as**
-the proxy user. To preview the steps after it, [run the
-step](#running-a-step-that-reaches-outside): its call is sent once and
-its output kept for later previews.
-
 ## How pipelines nest
 
 Pipelines are sorted by **Priority**, lowest number first; pipelines with
@@ -2927,7 +2081,7 @@ one answer from what each endpoint inside it found: a shared health
 answer, a timing header, an audit record. Variables can carry such a
 value, but nothing then says which endpoint owes which value, and a
 typo in a name passes silently. Instead the wrapper declares an
-**inner parameter**, a [parameter](#declared-parameters) of kind
+**inner parameter**, a [parameter](plugin-call.md#declared-parameters) of kind
 `inner` (**From the inner pipelines**), and the endpoint fills it:
 
 ```json
@@ -3225,7 +2379,7 @@ executions, **Match tester** and **Export** work, the row's action is
 Pipeline**, **Import** and the enable, disable and delete controls are
 not shown. Deleting a pipeline deletes its rows on the
 [Executions](app:/pipelines?pipelines_tab=executions) tab with it. A
-pipeline another pipeline [calls](#the-call-pipeline-plugin) is not
+pipeline another pipeline [calls](plugin-call.md) is not
 deleted: the refusal names the callers; disable it instead, or remove
 the calls first.
 
@@ -3253,7 +2407,7 @@ compiled version answers for its compiled pipelines, not for an edit you
 have not recompiled. Nothing is sent upstream, and nothing is sent by a
 step either: the pipelines run as in the
 [preview](#previewing-against-the-recorded-exchange), so a
-[Request](#the-request-plugin) step, in a called pipeline too, says
+[Request](plugin-request.md) step, in a called pipeline too, says
 what it would call instead of calling, and the steps after it run
 without its response.
 
@@ -3445,7 +2599,7 @@ column, beside the form (below it on a narrow screen), with **View Exchange** (t
 The MCP tool `preview_pipeline` and the API route `POST
 /tenants/:tenant_id/pipelines/preview` run the same preview against any
 exchange you name, or the connected one (its copy once it is gone); they
-take `inputs`, the [parameters](#declared-parameters) a caller passes a
+take `inputs`, the [parameters](plugin-call.md#declared-parameters) a caller passes a
 pipeline another calls, and `outer_values`, what the pipelines inside
 a wrapper write to its [inner parameters](#inner-parameters). For a
 saved pipeline nested among others they also run the pipelines outside
@@ -3514,7 +2668,7 @@ read once; **Refresh** reads it again. The exchange it runs on also gives the st
 their suggestions (JSON paths, header and query parameter names) and a
 new Rewrite or Transform step its starting side.
 
-A [Call](#the-call-pipeline-plugin) runs the called pipeline as saved,
+A [Call](plugin-call.md) runs the called pipeline as saved,
 except while that pipeline is open beside this one in the
 [Workbench](getting-started.md#the-workbench) with unsaved changes: the
 preview then runs its draft, and says so in a line under the panel's
@@ -3683,14 +2837,14 @@ editor and not saved yet), the panel says it is no longer stored.
 #### Running a step that reaches outside
 
 A step whose plugin reaches outside the proxy, a
-[Request](#the-request-plugin) step today, is marked with a small globe
+[Request](plugin-request.md) step today, is marked with a small globe
 beside its plugin's name on its card and in the preview, and with ↗ in
 the list you add steps from. The preview never runs such a step on its
 own. When the exchange you preview against went through the pipeline on
 live traffic and the step made its call then, the preview uses the
 response that call got, read from the recording: nothing is sent and
 nothing is kept. The same holds for the steps of a pipeline a
-[Call](#the-call-pipeline-plugin) step runs, so a called pipeline answers
+[Call](plugin-call.md) step runs, so a called pipeline answers
 in the preview as it did on that exchange. Otherwise a step after it
 that reads what it wrote (`${var.response}`, a Transform, a Validate, a
 Respond) sees nothing.
@@ -3906,7 +3060,7 @@ the preview, lists them:
   pipelines wrote to [inner parameters](#inner-parameters) is listed
   here too, each as `outer.<name>`.
 - **Parameters**: for a pipeline another calls, one field per
-  [declared input parameter](#declared-parameters) (or, when it declares none,
+  [declared input parameter](plugin-call.md#declared-parameters) (or, when it declares none,
   per input its steps read), started from what a recorded call to it on
   the exchange passed, else the parameter's default. With **Run as a
   call** on (the default for a pipeline that declares parameters) the
@@ -3914,7 +3068,7 @@ the preview, lists them:
   fields, values are converted to their types, a missing required one or
   a value that does not convert stops the run with `input_error`, and
   the preview's response is what the caller gets back: the
-  [Return](#the-return-plugin) step's value, else the last producing
+  [Return](plugin-return.md) step's value, else the last producing
   step's output. An empty field passes nothing. A recorded value the
   recording cut short or redacted is marked and not used, so the field
   starts empty and the default applies. For a pipeline that declares
@@ -4045,7 +3199,7 @@ script that returns the body as it is ([generated from its
 input](plugin-script.md) when it has one), a Respond step with status
 200 and the preview exchange's response content type, a Transform step
 with its side's ([Content type](#content-type)), a
-[Request](#the-request-plugin) step with a `GET` to `https://`
+[Request](plugin-request.md) step with a `GET` to `https://`
 whose response goes to the variable `response`. An empty list says "No
 steps."
 
@@ -4115,15 +3269,15 @@ the rest of the card. The form is the [Rewrite or
 Transform](#the-rewrite-and-transform-plugins) list, the
 [Script](plugin-script.md) source, the
 [Configuration](#the-configuration-plugin) fields, or the
-[Respond](#the-respond-plugin) (**Status**, **Headers**, **Body**, **Body
-from**, **Content type**), [Fail](#the-fail-plugin) (**Error type**,
-**Message**, **Status**), [Validate](#the-validate-plugin) (**JSON
-Schema**, a problem parsing it shown under the field), [Request](#the-request-plugin)
+[Respond](plugin-respond.md) (**Status**, **Headers**, **Body**, **Body
+from**, **Content type**), [Fail](plugin-fail.md) (**Error type**,
+**Message**, **Status**), [Validate](plugin-validate.md) (**JSON
+Schema**, a problem parsing it shown under the field), [Request](plugin-request.md)
 (**Method**, **URL**, **Headers**, **Send a body** with **From**, **To**,
 **Proxy user**, **Success statuses**, **Follow redirects**,
 **Authorize with the auth profile for this URL** and a
-**Retry** group) or [Call pipeline](#the-call-pipeline-plugin)
-fields. An [Authorize](#the-authorize-plugin) step has no form: it says
+**Retry** group) or [Call pipeline](plugin-call.md)
+fields. An [Authorize](plugin-authorize.md) step has no form: it says
 what it does and links to the tenant's
 [**Authorization**](app:/tenants/{tenant}?tenants_tab=authorization)
 tab. **Pipeline** in a Call pipeline step lists the tenant's other
@@ -5480,7 +4634,7 @@ ran.
 In the default *interpreted* mode the engine keeps each tenant's enabled
 pipelines in an in-memory cache, with every step's settings prepared by
 its plugin once, and walks them in priority order for every request
-whose host matches at least one host pattern; a [Call pipeline](#the-call-pipeline-plugin)
+whose host matches at least one host pattern; a [Call pipeline](plugin-call.md)
 step finds the pipeline it calls in the same cache. Saving, enabling,
 disabling or deleting a pipeline clears the cache, so a change applies
 to the next request without a restart.

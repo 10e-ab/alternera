@@ -1,0 +1,67 @@
+---
+title: Respond
+section: Pipeline plugins
+order: 13
+summary: Pipeline plugin that answers the exchange itself, without an upstream.
+verified: "0.1.0"
+---
+
+A **Respond** step answers the exchange itself:
+
+```json
+{"plugin": "respond", "settings": {"status": 200,
+  "headers": [{"name": "X-Source", "value": "${var.source}"}],
+  "body": "{\"status\":\"UP\"}", "content_type": "application/json"}}
+```
+
+- In Before, or among the Implementation's own steps, the upstream is
+  not asked: the answer is served as a [mock](mocks.md#mock-responses)
+  would be, after the request body, if any, is read or drained, and the
+  After steps of the pipelines outside this one run on it
+  ([how pipelines nest](pipelines.md#how-pipelines-nest)). In Before this
+  pipeline's Implementation and After are skipped; among the
+  Implementation's own steps the answer is the response the pipeline
+  makes, and its After runs on it first.
+- In After it replaces the response that came back; the upstream's
+  status and headers are kept on the exchange as its original response,
+  and the After steps of the pipelines outside this one run on the
+  answer.
+- In a catch or On error it answers the error, in whichever phase the
+  error happened.
+
+Its section stops at it; in Before no inner pipeline runs. **Status**
+is a number of 100 to 599, 200 when left out, or a template that resolves to one (`${error.status}`); **Headers** are name
+and value pairs whose values are templates; **Body** is a template, or
+**Body from** reads a [location](pipelines.md#sources-targets-and-variables) instead
+(a value that is not text is sent as its JSON); **Content type** is a
+template too (`${error.answer.content_type}`) and adds a `Content-Type`
+header when the headers have none, or none when it resolves to empty; a
+value that is not one header value (over 256 bytes, a line break) fails
+the step with `invalid_result`. It starts, on a new
+step, as the response's content type on the exchange the
+[preview](pipelines.md#previewing-against-the-recorded-exchange) runs on, which the
+answer replaces; change or clear it. Templates resolve like
+a [Rewrite value](pipelines.md#the-rewrite-and-transform-plugins): `${var.<name>}`,
+`${error.<name>}`, `${error.outputs.<name>}`
+([what a failed step selected](plugin-request.md#statuses-errors-and-retries)),
+`${method}`, `${path}`, [`${path.<name>}`](pipelines.md#path-templates),
+`${client_ip}`, `${request_id}`, `${timestamp}`,
+[`${allowed_methods}`](pipelines.md#answering-405-when-the-path-takes-another-method).
+`Content-Length` and
+`Transfer-Encoding` are the proxy's and refused on save; a header value
+that resolves to a line break fails the step, and a `Connection` header
+is replaced by the proxy's own; a template that resolves to a status outside 100 to 599
+fails the step with `invalid_result`. A `HEAD` request, a 1xx, a 204 and
+a 304 get no body. The exchange is recorded with the upstream **Not
+called** (on the request) or **Replaced** (on the response), and its execution
+names the step.
+
+In the editor the **Body** is a code editor, as a Script's source is:
+JSON is coloured and the placeholders, `${…}` and `{{…}}`, stand out
+wherever they are. **Format** pretty-prints the body, with the
+placeholders set aside while the JSON is read, so
+`"dependencies": ${input.health}` stays as it is. Only the spaces and line
+breaks change: keys keep their order and numbers stay as typed. A body
+that is not JSON is left alone, and a line under it says so.
+
+Add one to a pipeline from [**Pipelines**](app:/pipelines).
