@@ -30,7 +30,11 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
   @callback charge_phase(exchange(), phase(), integer()) :: exchange()
   @callback max_call_depth() :: pos_integer()
   @callback max_step_timeout_ms() :: pos_integer()
-  @callback decision_pdict_entries() :: [{atom(), term()}]
+  @callback decision_pdict_entries() :: [{term(), term()}]
+  @callback stopped_decision(pid(), map()) :: {:ok, map()} | :none
+  @callback decision_failed(map(), String.t(), String.t()) :: map()
+  @callback stopped_phase(pid(), exchange() | nil) :: {:ok, exchange()} | :none
+  @callback phase_failed(exchange() | nil, String.t(), String.t()) :: exchange()
 
   # The response.
   @callback run_response([map()], map(), exchange() | nil) :: map()
@@ -132,11 +136,43 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
   def max_step_timeout_ms, do: impl().max_step_timeout_ms()
 
   @doc """
-  The process-dictionary entries a process that runs the decision on a
-  codec's behalf (the HTTP/2 codec's decision task) copies first: a
-  test's own engine instance, `[]` otherwise.
+  The process-dictionary entries a process that runs a decision or a
+  response phase on a codec's behalf (the codecs' decision tasks) copies
+  first: the mark that lets a step's timeout stop the process
+  (`Pipelines.StepWatchdog`), and a test's own engine instance.
   """
   def decision_pdict_entries, do: impl().decision_pdict_entries()
+
+  @doc """
+  The request a decision task that died answers with, when a step's
+  timeout stopped it (`Pipelines.StepWatchdog.verdict/1`): `{:ok,
+  request}` with the stop that fails the exchange closed naming the step,
+  as the engine hands a request back; `:none` when the process died for
+  another reason.
+  """
+  def stopped_decision(pid, request), do: impl().stopped_decision(pid, request)
+
+  @doc """
+  The request a decision that could not be made answers with: the stop
+  that fails the exchange closed with an error of `type` and `message`
+  (a decision task that crashed, or ran past the codec's bound).
+  """
+  def decision_failed(request, type, message),
+    do: impl().decision_failed(request, type, message)
+
+  @doc """
+  The exchange a response-side phase that died answers with, when a
+  step's timeout stopped the task running it: `{:ok, exchange}` with the
+  stop that fails the exchange closed naming the step (`stop/1` reads
+  it); `:none` when the process died for another reason.
+  """
+  def stopped_phase(pid, exchange), do: impl().stopped_phase(pid, exchange)
+
+  @doc """
+  The exchange a phase that could not run answers with: the stop that
+  fails it closed with an error of `type` and `message`.
+  """
+  def phase_failed(exchange, type, message), do: impl().phase_failed(exchange, type, message)
 
   def run_response(pipelines, response, exchange),
     do: impl().run_response(pipelines, response, exchange)

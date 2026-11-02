@@ -18,6 +18,7 @@ defmodule AlterneraProxy.Pipelines.ProxyHook do
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Runtime
   alias AlterneraProxy.Pipelines.StepOutcomes
+  alias AlterneraProxy.Pipelines.StepWatchdog
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.Store.Flight
   alias AlterneraProxy.Pipelines.Store.ResponseFill
@@ -47,7 +48,48 @@ defmodule AlterneraProxy.Pipelines.ProxyHook do
   @impl true
   defdelegate max_step_timeout_ms, to: Runner, as: :max_timeout_ms
   @impl true
-  defdelegate decision_pdict_entries, to: Engine, as: :instance_pdict_entries
+  def decision_pdict_entries,
+    do: StepWatchdog.pdict_entries() ++ Engine.instance_pdict_entries()
+
+  @impl true
+  def stopped_decision(pid, request) do
+    case StepWatchdog.verdict(pid) do
+      nil -> :none
+      verdict -> {:ok, failed_request(request, Runner.killed_step_stop(verdict, request))}
+    end
+  end
+
+  @impl true
+  def decision_failed(request, type, message) do
+    failed_request(request, Runner.fail_closed_stop(Error.new(type, message), request))
+  end
+
+  @impl true
+  def stopped_phase(pid, exchange) do
+    case StepWatchdog.verdict(pid) do
+      nil -> :none
+      verdict -> {:ok, failed_exchange(exchange, &Runner.killed_step_stop(verdict, &1))}
+    end
+  end
+
+  @impl true
+  def phase_failed(exchange, type, message) do
+    failed_exchange(exchange, &Runner.fail_closed_stop(Error.new(type, message), &1))
+  end
+
+  # The exchange with the stop a phase that could not run leaves, built
+  # from the exchange's request (the answer's content type and id).
+  defp failed_exchange(exchange, stop) do
+    exchange = exchange || Runner.exchange(nil)
+    Map.put(exchange, :stop, stop.(Map.get(exchange, :request)))
+  end
+
+  # The request as the engine hands one back whose cascade could not run
+  # (`Evaluator`'s compiled failure): the stop in `:pipeline_result`, and
+  # the fields the exchange's metadata reads (`ExchangeMetadata.from_engine/3`).
+  defp failed_request(request, stop) do
+    Map.merge(request, %{pipeline_result: stop, record_execution: true, directives: %{}})
+  end
 
   @impl true
   defdelegate run_response(pipelines, response, exchange), to: Runner

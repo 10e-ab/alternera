@@ -32,9 +32,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
   toggle (`StepFields.disclosure/1`, shown when the timeout has an error), an
   **On failure** select
   (`set_step_on_error`: **Fail**, the default, or **on failure: go on**,
-  worded apart from the Continue step) and, when
-  its plugin's `stoppable?/1` says a timeout interrupts it (Script, Call),
-  **Timeout (ms)** (`set_step_timeout`); the card's header badge says
+  worded apart from the Continue step) and
+  **Timeout (ms)** (`set_step_timeout`, enforced for every plugin:
+  `Pipelines.StepWatchdog`); the card's header badge says
   "Goes on after a failure" whatever the toggle shows. Its plugin's editor (`plugin.editor/0`
   names it, `StepBodies` maps the name to the module) is a
   LiveComponent given `id`, `prefix`, `node_key`, `plugin`, `section`,

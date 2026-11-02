@@ -150,6 +150,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.SavedStepOutputs
   alias AlterneraProxy.Pipelines.SecretParts
   alias AlterneraProxy.Pipelines.StepAnalysis
+  alias AlterneraProxy.Pipelines.StepWatchdog
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.Store.Delta
@@ -2561,6 +2562,39 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp with_fail_closed_type(summary, _request, _failing, _content_type), do: summary
 
+  @doc """
+  The stop an exchange gets when the watchdog killed the process running
+  its steps (`Pipelines.StepWatchdog.verdict/1`): a `timeout` error
+  naming the step, failing closed (502, as every `timeout` answers,
+  `Pipelines.ErrorAnswer.status/1`). The steps before it
+  are lost with the process, so the stop carries no outcomes, no handler
+  ran for it and the step's policy did not apply: the decision was
+  stopped, not the step.
+  """
+  @spec killed_step_stop(StepWatchdog.verdict(), map() | nil) :: map()
+  def killed_step_stop(verdict, request) do
+    fail_closed_stop(killed_step_error(verdict), request)
+  end
+
+  @doc "The error `killed_step_stop/2` fails with."
+  @spec killed_step_error(StepWatchdog.verdict()) :: Error.t()
+  def killed_step_error(verdict) do
+    Error.new(
+      "timeout",
+      "step #{verdict.step_id || "?"} (#{verdict.plugin}) ran past its " <>
+        "#{verdict.time_left_ms} ms and was stopped",
+      step_id: verdict.step_id,
+      pipeline_id: verdict.pipeline_id,
+      step: %{
+        "id" => verdict.step_id,
+        "plugin" => verdict.plugin,
+        "description" => nil,
+        "pipeline_id" => verdict.pipeline_id,
+        "pipeline_name" => verdict.pipeline_name
+      }
+    )
+  end
+
   @doc false
   # An error stop the engine makes for `request` outside any cascade (the
   # pipelines could not be read, a compiled module crashed after a step
@@ -4473,7 +4507,27 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
     if Map.get(step, :run_in_task?) == true or heap != nil or holds_file?(args),
       do: invoke_in_task(step, phase, args, context, heap),
-      else: run_materialized(step, phase, args)
+      else: invoke_watched(step, phase, args, context)
+  end
+
+  # An inline step under the watchdog (`Pipelines.StepWatchdog`): armed
+  # with its time left before the call and disarmed after, in a process
+  # that may be killed; a step still running when its time is up ends
+  # with the process, and the owner answers for it
+  # (`killed_step_stop/2`). Nothing is armed where a kill would take a
+  # connection or a page, nor for a step that stops itself.
+  defp invoke_watched(step, phase, args, context) do
+    case StepWatchdog.arm(step, phase, context) do
+      nil ->
+        run_materialized(step, phase, args)
+
+      armed ->
+        try do
+          run_materialized(step, phase, args)
+        after
+          StepWatchdog.disarm(armed)
+        end
+    end
   end
 
   # The plugin's call on its arguments read into binaries. A body step that

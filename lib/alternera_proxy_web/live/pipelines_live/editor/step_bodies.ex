@@ -22,8 +22,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
 
   use Phoenix.Component
 
-  require Logger
-
   import AlterneraProxyWeb.Components.Icon, only: [icon: 1]
 
   import AlterneraProxyWeb.Components.Disclosure, only: [disclosure_chevron: 1]
@@ -74,7 +72,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
     assigns =
       assigns
       |> assign(:settings, Draft.editor_settings(node.plugin, node.settings, section))
-      |> assign(:stoppable?, stoppable?(node.plugin, node.settings, section))
       |> assign(:played_header_names, played_header_names(assigns.ctx.run, assigns.effective_id))
       |> assign(:node_id, Map.get(node, :doc_id))
 
@@ -233,7 +230,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
             </option>
           </select>
         </div>
-        <div :if={@stoppable?} class="relative">
+        <div class="relative">
           <label
             for={"#{@dom}-timeout"}
             class="block text-xs font-medium text-gray-600 dark:text-gray-300"
@@ -987,31 +984,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
       {@label}
     </div>
     """
-  end
-
-  # Whether a timeout interrupts a step of this plugin (`stoppable?/1`):
-  # only then does the step show its Timeout field.
-  defp stoppable?(plugin_id, settings, section) do
-    with {:ok, plugin} <- PluginRegistry.fetch(plugin_id),
-         true <- Code.ensure_loaded?(plugin),
-         true <- function_exported?(plugin, :stoppable?, 1) do
-      opts =
-        case plugin.init(Draft.editor_settings(plugin_id, settings, section)) do
-          {:ok, opts} -> opts
-          {:error, _messages} -> %{}
-        end
-
-      plugin.stoppable?(opts) == true
-    else
-      _ -> false
-    end
-  rescue
-    error ->
-      Logger.warning(
-        "PipelinesLive.Editor: #{plugin_id}'s stoppable?/1 raised: #{Exception.message(error)}"
-      )
-
-      false
   end
 
   # The response header names of a step's played call or saved output

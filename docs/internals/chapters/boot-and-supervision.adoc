@@ -170,6 +170,11 @@ comes next. The reaper kills a Script call's worker process when the
 request process that started it goes first, or when it is still running
 2 s past its deadline, and at start monitors again every call the table
 holds (xref:plugins.adoc#script-plugin[the Script plugin]).
+`Pipelines.StepWatchdog` follows it: it owns
+`:alternera_pipelines_step_watchdog`, the pipeline steps running under a
+timer, and kills the process running a step that ran past its time left
+(<<pipeline-time>>). The table is the watchdog's own, so a restart loses
+the steps armed at the time to the decision bound.
 
 `Accounts.SignInThrottle` is the last of the group. It owns
 `:sign_in_throttle`, the failed web sign-in counters the sign-in action

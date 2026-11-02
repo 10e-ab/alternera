@@ -24,8 +24,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
     * The sections that open folded (`empty_section_names/1`).
 
   A plugin that raises while its settings are judged is logged, with the
-  editor's prefix, and counts as not stoppable, not streaming or not a
-  body step.
+  editor's prefix, and counts as not streaming or not a body step.
   """
 
   require Logger
@@ -353,7 +352,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Draft do
   end
 
   # A step's `streams?/1` answer for its settings as they stand, prepared
-  # as `StepBodies`' `stoppable?/3` prepares them.
+  # as the editor prepares them (`editor_settings/3`).
   defp step_streams(plugin_id, settings, section) do
     case PluginRegistry.fetch(plugin_id) do
       {:ok, plugin} ->
