@@ -146,9 +146,19 @@ defmodule AlterneraProxy.Testing.AuthHostMatcher do
         index
 
       :miss ->
-        index = tenant_id |> load_enabled_profiles() |> build_index()
-        cache_put(tenant_id, index)
-        index
+        # A read that failed is not cached: "could not read" is not "no
+        # profiles", and until 2026-11-02 the empty index stood until the
+        # tenant's next profile write. No profile applies to this request;
+        # the next one asks again.
+        case load_enabled_profiles(tenant_id) do
+          {:ok, profiles} ->
+            index = build_index(profiles)
+            cache_put(tenant_id, index)
+            index
+
+          :error ->
+            build_index([])
+        end
     end
   end
 
@@ -206,11 +216,11 @@ defmodule AlterneraProxy.Testing.AuthHostMatcher do
   defp load_enabled_profiles(tenant_id) do
     case AuthProfile.enabled_for_tenant(tenant_id, tenant: tenant_id, authorize?: false) do
       {:ok, profiles} ->
-        profiles
+        {:ok, profiles}
 
       {:error, error} ->
         Logger.error("[AuthHostMatcher] Failed to load enabled profiles: #{inspect(error)}")
-        []
+        :error
     end
   end
 end

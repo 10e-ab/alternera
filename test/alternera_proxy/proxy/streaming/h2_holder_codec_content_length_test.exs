@@ -162,14 +162,16 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodecContentLengthTest do
   end
 
   describe "a request that contradicts its content-length is reset" do
+    # The frames arrive in one batch while the stream's pipeline decision is
+    # pending (`H2HolderCodec.start_decision/5`), so the contradiction is seen
+    # before anything is forwarded: no upstream stream is opened, and nothing
+    # of the request reaches the upstream.
     test "DATA runs past it: the extra bytes never reach the upstream", %{tenant: tenant} do
       {events, row} =
         post(tenant, "4", [{:data, "ab", false}, {:data, "cdefgh", false}])
 
       assert [{:rst, @protocol_error}] = events
-      assert_receive {:upstream_data, "ab", false}, 5_000
-      assert_receive {:upstream_rst, @cancel}, 5_000
-      refute_received {:upstream_data, "cdefgh", _}
+      refute_received {:upstream_data, _, _}
       assert_request_framing(row)
     end
 
@@ -179,7 +181,6 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodecContentLengthTest do
       {events, row} = post(tenant, "10", [{:data, "abc", true}])
 
       assert [{:rst, @protocol_error}] = events
-      assert_receive {:upstream_rst, @cancel}, 5_000
       refute_received {:upstream_data, _, _}
       assert_request_framing(row)
     end
@@ -189,7 +190,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodecContentLengthTest do
         post(tenant, "10", [{:data, "abc", false}, {:headers, [{"x-checksum", "0"}], true}])
 
       assert [{:rst, @protocol_error}] = events
-      assert_receive {:upstream_rst, @cancel}, 5_000
+      refute_received {:upstream_data, _, _}
       assert_request_framing(row)
     end
 

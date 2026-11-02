@@ -318,6 +318,7 @@ defmodule AlterneraProxy.ExportImport.ExporterTest do
       recording = result["recording"]
 
       assert Map.has_key?(recording, "recording_mode")
+      assert recording["database_outage_policy"] == "hold"
       assert Map.has_key?(recording, "recorded_hosts")
       assert Map.has_key?(recording, "ignored_hosts")
     end

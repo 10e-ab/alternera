@@ -208,12 +208,22 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
       end)
     end
 
-    if scenario_execution_id do
-      # Scenario request - record synchronously so verify steps can find the execution
-      record_fn.()
-    else
-      # Normal request - record async to not block proxy response
-      RecordingTasks.start(record_fn)
+    # The buffer's watermark holds this process, the connection's, not the
+    # recording task: a held task would hold its row's memory as the table
+    # does (`ExchangeBuffer.hold_producer/1`). Shed (the database away and
+    # the tenant's policy not to hold), the exchange goes unrecorded.
+    case ExchangeBuffer.hold_producer(Map.get(prepared_request, :tenant_id)) do
+      :shed ->
+        :ok
+
+      :ok ->
+        if scenario_execution_id do
+          # Scenario request - record synchronously so verify steps can find the execution
+          record_fn.()
+        else
+          # Normal request - record async to not block proxy response
+          RecordingTasks.start(record_fn)
+        end
     end
   end
 
@@ -331,10 +341,14 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
       end)
     end
 
-    if scenario_execution_id do
-      commit_fn.()
-    else
-      RecordingTasks.start(commit_fn)
+    # The buffer's watermark holds this process, the connection's, before
+    # the commit starts (`ExchangeBuffer.hold_producer/1`). Shed (the
+    # database away and the tenant's policy not to hold), the view is
+    # built and handed on but the exchange goes unrecorded.
+    case ExchangeBuffer.hold_producer(Map.get(prepared_request, :tenant_id)) do
+      :shed -> :ok
+      :ok when scenario_execution_id != nil -> commit_fn.()
+      :ok -> RecordingTasks.start(commit_fn)
     end
 
     {:ok, exchange}

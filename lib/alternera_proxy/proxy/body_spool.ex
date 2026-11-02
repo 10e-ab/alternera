@@ -20,6 +20,13 @@ defmodule AlterneraProxy.Proxy.BodySpool do
   the file over it. Its owner releases it (`Plugin.Body.release/1`);
   a spool given up before that is `discard/1`ed.
 
+  A spool that keeps a body for the recording alone (a streamed rewrite's
+  body as sent) is opened with `:max_size`, the tenant's recording limit:
+  past it the file stops growing and the rest is only counted, as the
+  codec's own capture does (`BodyTee`), and `to_recorded_body/1` gives the
+  cut file with the whole body's size. A spool a step will read has no
+  cap: the steps need the whole body.
+
   Spilling emits `[:alternera_proxy, :body_spool, :spilled]` (measurement
   `threshold`, metadata `record_id`, `path`, `tenant_id`).
 
@@ -62,10 +69,27 @@ defmodule AlterneraProxy.Proxy.BodySpool do
   def threshold(_metadata, tenant_id), do: Settings.get_spool_threshold_bytes(tenant_id)
 
   @doc """
+  The `:max_size` of a spool that keeps a body as sent for the recording:
+  the tenant's recording limit (`body_max_size_bytes`), past which the
+  recorder keeps a body's start anyway (`RewrittenBodies.store/5`); nil,
+  no cap, when the limit is 0 or there is no tenant.
+  """
+  @spec recording_limit(String.t() | nil) :: pos_integer() | nil
+  def recording_limit(nil), do: nil
+
+  def recording_limit(tenant_id) do
+    case Settings.get_storage_setting(tenant_id, :body_max_size_bytes) do
+      limit when is_integer(limit) and limit > 0 -> limit
+      _none -> nil
+    end
+  end
+
+  @doc """
   A new, empty spool. Options: `:exchange_id` and `:side` (the record id
   `"<exchange_id>-held-<side>"`), `:threshold` (bytes kept in memory),
   `:tenant_id`, `:url` and `:content_type` (the file's directory, name and
-  extension). An `:exchange_id` with a `_`, or a `:side` that is not one of
+  extension), and `:max_size` (the most bytes kept, nil or 0 for all of
+  them). An `:exchange_id` with a `_`, or a `:side` that is not one of
   the sides `BodyStorage.held_file?/1` names, raises `ArgumentError`: the
   sweep could never match its file.
   """
@@ -93,6 +117,7 @@ defmodule AlterneraProxy.Proxy.BodySpool do
         tenant_id: Keyword.get(opts, :tenant_id),
         url: Keyword.get(opts, :url) || "",
         content_type: Keyword.get(opts, :content_type) || "application/octet-stream",
+        max_size: Keyword.get(opts, :max_size),
         file_mode: 0o600
       )
 
@@ -120,8 +145,10 @@ defmodule AlterneraProxy.Proxy.BodySpool do
     tee = BodyTee.capture(before, bytes)
 
     # A spill-to-file tee is truncated only when its file failed: it
-    # degrades instead of raising (`BodyTee.capture/2`).
-    if tee.truncated? or tee.capture_failed? do
+    # degrades instead of raising (`BodyTee.capture/2`). A spool whose
+    # `:max_size` is under the threshold truncates in memory instead
+    # (`on_overflow: :truncate`), which is the cap at work, not a failure.
+    if tee.capture_failed? or (tee.truncated? and tee.on_overflow == :spill_to_file) do
       Logger.error(
         "Body spool failed for #{spool.record_id}: the held body could not be " <>
           "written to the body storage directory; the phase is bypassed"
@@ -156,8 +183,9 @@ defmodule AlterneraProxy.Proxy.BodySpool do
   memory has no file and is returned as it is.
   """
   @spec keep_fresh(t()) :: t()
-  def keep_fresh(%__MODULE__{tee: %BodyTee{mode: :file, file_path: path}} = spool),
-    do: %{spool | touched_at: Body.keep_fresh(path, spool.touched_at)}
+  def keep_fresh(%__MODULE__{tee: %BodyTee{mode: mode, file_path: path}} = spool)
+      when mode in [:file, :capped],
+      do: %{spool | touched_at: Body.keep_fresh(path, spool.touched_at)}
 
   def keep_fresh(%__MODULE__{} = spool), do: spool
 
@@ -178,6 +206,32 @@ defmodule AlterneraProxy.Proxy.BodySpool do
     case tee |> BodyTee.finalize() |> Body.from_tee() do
       {:ok, body} -> {:ok, body}
       {:error, _reason} -> {:error, :spool_failed}
+    end
+  end
+
+  @doc """
+  The body fed, closing the file, for the recorder: `{:ok, body, size}`,
+  the body as `to_body/1` gives it and the bytes fed in all. A spool
+  opened with `:max_size` that went past it gives the file (or the bytes
+  in memory) cut at the cap with the whole body's size, so the recorder
+  keeps its start as it keeps any body over the recording limit
+  (`RewrittenBodies.store/5`); `to_body/1` would give such a spool up as
+  incomplete.
+  """
+  @spec to_recorded_body(t()) :: {:ok, Body.t(), non_neg_integer()} | {:error, :spool_failed}
+  def to_recorded_body(%__MODULE__{tee: tee}) do
+    case BodyTee.finalize(tee) do
+      {:file_truncated, path, total} ->
+        {:ok, {:file, path, tee.max_size}, total}
+
+      {:inline, bytes, total, true} ->
+        {:ok, {:inline, bytes}, total}
+
+      result ->
+        case Body.from_tee(result) do
+          {:ok, body} -> {:ok, body, Body.size(body)}
+          {:error, _reason} -> {:error, :spool_failed}
+        end
     end
   end
 

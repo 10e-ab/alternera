@@ -97,6 +97,9 @@ count against the threshold per window), "Live list is behind - pause to
 let it catch up" when the page has more than 1000 updates it has not
 processed, and "N rows not shown in the live list (high load) - they are
 still recorded" while the buffer is dropping rows from the live list.
+What the traffic itself does while the recording database is
+unreachable is the tenant's **Database outage** choice
+([tenant settings](tenant-settings.md#recording)).
 Recording rate limits are
 set on the gated [Rate Limiting](tenant-settings.md#rate-limits) card
 (`rate_limiting`); a tenant that never had the feature never sees the

@@ -92,14 +92,37 @@ defmodule AlterneraProxy.Testing.TestsStorageTest do
       assert {:error, _} = TestsStorage.compiled_enabled?(@unreadable_tenant)
     end
 
-    test "is not cached, so the next request queries again" do
+    test "answers for a few seconds, not for the status cache's TTL" do
       TestsStorage.init_cache()
       on_exit(fn -> TestsStorage.invalidate_cache(@unreadable_tenant) end)
 
       assert {:error, _} = TestsStorage.get_compilation_status(@unreadable_tenant)
 
-      assert :ets.lookup(:test_compilation_status_cache, @unreadable_tenant) == [],
-             "a query failure says nothing about the tenant and must not be cached"
+      # A query failure says nothing about the tenant: it is kept only long
+      # enough that an outage costs one read every few seconds, not two per
+      # request, and never for the minute a status is.
+      assert [{@unreadable_tenant, {:error, _}, expiry}] =
+               :ets.lookup(:test_compilation_status_cache, @unreadable_tenant)
+
+      assert expiry - System.monotonic_time(:millisecond) <= 5_000
+    end
+
+    test "answers with the status cached before it, when there is one" do
+      TestsStorage.init_cache()
+      on_exit(fn -> TestsStorage.invalidate_cache(@unreadable_tenant) end)
+
+      # An expired entry: what a tenant has once its status's minute is up.
+      stale = {:error, :not_found}
+      expired = System.monotonic_time(:millisecond) - 1
+      :ets.insert(:test_compilation_status_cache, {@unreadable_tenant, stale, expired})
+
+      assert stale == TestsStorage.get_compilation_status(@unreadable_tenant)
+
+      assert [{@unreadable_tenant, ^stale, expiry}] =
+               :ets.lookup(:test_compilation_status_cache, @unreadable_tenant)
+
+      assert expiry > System.monotonic_time(:millisecond)
+      assert expiry - System.monotonic_time(:millisecond) <= 5_000
     end
   end
 end

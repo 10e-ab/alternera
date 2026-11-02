@@ -111,11 +111,18 @@ defmodule AlterneraProxy.Testing.VariableSubstitutor do
         cached
 
       :miss ->
-        # Load from database
-        result = do_load_variables_with_secrets(tenant_id, environment_id)
-        # Cache the result
-        cache_put(cache_key, result)
-        result
+        # A read that failed is not cached: "could not read" is not "no
+        # variables", and until 2026-11-02 the empty result stood until the
+        # tenant's next variable write. The request runs without variables
+        # once; the next one asks again.
+        case do_load_variables_with_secrets(tenant_id, environment_id) do
+          {:ok, result} ->
+            cache_put(cache_key, result)
+            result
+
+          :error ->
+            {%{}, []}
+        end
     end
   end
 
@@ -140,17 +147,13 @@ defmodule AlterneraProxy.Testing.VariableSubstitutor do
   end
 
   defp do_load_variables_with_secrets(tenant_id, environment_id) do
-    # Load global variables first
-    global_vars = load_global_variables(tenant_id)
+    with {:ok, global_vars} <- load_global_variables(tenant_id),
+         {:ok, env_vars} <- load_environment_variables(tenant_id, environment_id) do
+      {:ok, build_variables(tenant_id, global_vars, env_vars)}
+    end
+  end
 
-    # Load environment-specific variables if environment_id provided
-    env_vars =
-      if environment_id do
-        load_environment_variables(tenant_id, environment_id)
-      else
-        []
-      end
-
+  defp build_variables(tenant_id, global_vars, env_vars) do
     # Build variable map with environment overriding global
     {variables, secret_keys, undecryptable} =
       (global_vars ++ env_vars)
@@ -212,24 +215,26 @@ defmodule AlterneraProxy.Testing.VariableSubstitutor do
          |> Ash.Query.for_read(:list_global)
          |> Ash.read(tenant: tenant_id, actor: AlterneraProxy.SystemActor.new()) do
       {:ok, vars} ->
-        vars
+        {:ok, vars}
 
       {:error, error} ->
         Logger.error("Failed to load global variables: #{inspect(error)}")
-        []
+        :error
     end
   end
+
+  defp load_environment_variables(_tenant_id, nil), do: {:ok, []}
 
   defp load_environment_variables(tenant_id, environment_id) do
     case AlterneraProxy.Testing.Variable
          |> Ash.Query.for_read(:list_by_environment, %{environment_id: environment_id})
          |> Ash.read(tenant: tenant_id, actor: AlterneraProxy.SystemActor.new()) do
       {:ok, vars} ->
-        vars
+        {:ok, vars}
 
       {:error, error} ->
         Logger.error("Failed to load environment variables: #{inspect(error)}")
-        []
+        :error
     end
   end
 end

@@ -59,6 +59,7 @@ defmodule AlterneraProxy.Proxy.RecordingRetry do
 
   require Logger
 
+  alias AlterneraProxy.Proxy.RecordingOutage
   alias AlterneraProxy.Proxy.RecordingRetry.PoolExitError
   alias AlterneraProxy.TrafficRepo
 
@@ -191,14 +192,24 @@ defmodule AlterneraProxy.Proxy.RecordingRetry do
     repo = Keyword.get(opts, :repo, TrafficRepo)
 
     {count, _} = repo.insert_all(pg_table, db_records, on_conflict: :nothing)
+    RecordingOutage.database_up()
     {:ok, count}
   rescue
-    e -> {:error, classify(e), e}
+    e -> {:error, classify(e), e} |> note_outage()
   catch
     # A pool checkout that timed out or a pool that is not running. Keeps its
     # own type so `known_transient?/1` can exempt it from the retry budget.
-    :exit, reason -> {:error, :retriable, %PoolExitError{reason: reason}}
+    :exit, reason -> {:error, :retriable, %PoolExitError{reason: reason}} |> note_outage()
   end
+
+  # A known-transient failure is the database being away (or too slow to
+  # take a checkout): the outage flag follows it (`RecordingOutage`).
+  defp note_outage({:error, :retriable, exception} = result) do
+    if known_transient?(exception), do: RecordingOutage.database_down(exception)
+    result
+  end
+
+  defp note_outage(result), do: result
 
   @default_direct_backoffs_ms [50, 150, 400, 1000]
 

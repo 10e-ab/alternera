@@ -353,7 +353,80 @@ defmodule AlterneraProxy.SSL.CertificateVerifier do
   end
 
   # Load custom CA certificates from database
+  # The tenant's custom CA certificates, decoded, from a cache that every
+  # upstream TLS dial read the database for before 2026-11-02 (one read per
+  # dial, none during an outage). A row is `{tenant_id, certs, expiry}`:
+  # fresh for `@ca_cache_ttl_ms`, then read again; a read that fails
+  # answers with the stale row, re-armed for `@ca_failed_read_ttl_ms`, or
+  # with no certificates when there is none. A write to the tenant's
+  # certificates drops the row (`invalidate_ca_cache/1`).
+  @ca_cache_table :upstream_ca_certificate_cache
+  @ca_cache_ttl_ms 60_000
+  @ca_failed_read_ttl_ms 5_000
+
+  @doc "Creates the custom CA cache table. Called from `Application.start/2`."
+  @spec init_cache() :: :ok
+  def init_cache do
+    if :ets.whereis(@ca_cache_table) == :undefined do
+      :ets.new(@ca_cache_table, [:set, :public, :named_table, read_concurrency: true])
+    end
+
+    :ok
+  end
+
+  @doc "Drops a tenant's cached custom CA certificates: the next dial reads them again."
+  @spec invalidate_ca_cache(String.t()) :: :ok
+  def invalidate_ca_cache(tenant_id) do
+    if :ets.whereis(@ca_cache_table) != :undefined, do: :ets.delete(@ca_cache_table, tenant_id)
+    :ok
+  end
+
   defp load_custom_ca_certs(tenant_id) do
+    now = System.monotonic_time(:millisecond)
+
+    case cached_ca_certs(tenant_id, now) do
+      {:fresh, certs} ->
+        certs
+
+      {stale_or_miss, stale} ->
+        case read_custom_ca_certs(tenant_id) do
+          {:ok, certs} ->
+            cache_ca_certs(tenant_id, certs, now + @ca_cache_ttl_ms)
+            certs
+
+          :error when stale_or_miss == :stale ->
+            Logger.warning(
+              "Answering with the #{length(stale)} custom CA certificates cached before " <>
+                "for tenant #{tenant_id}"
+            )
+
+            cache_ca_certs(tenant_id, stale, now + @ca_failed_read_ttl_ms)
+            stale
+
+          :error ->
+            []
+        end
+    end
+  end
+
+  defp cached_ca_certs(tenant_id, now) do
+    case :ets.lookup(@ca_cache_table, tenant_id) do
+      [{^tenant_id, certs, expiry}] when now < expiry -> {:fresh, certs}
+      [{^tenant_id, certs, _expired}] -> {:stale, certs}
+      [] -> {:miss, nil}
+    end
+  rescue
+    # No table (a standalone start without `init_cache/0`): every dial reads.
+    ArgumentError -> {:miss, nil}
+  end
+
+  defp cache_ca_certs(tenant_id, certs, expiry) do
+    :ets.insert(@ca_cache_table, {tenant_id, certs, expiry})
+  rescue
+    ArgumentError -> false
+  end
+
+  defp read_custom_ca_certs(tenant_id) do
     # Load CA certificates using Ash query (the resource names its domain)
     Logger.debug("Querying CA certificates for tenant_id: #{tenant_id}")
 
@@ -407,11 +480,11 @@ defmodule AlterneraProxy.SSL.CertificateVerifier do
           end)
 
         Logger.info("Loaded #{length(certs)} DER certificates for tenant #{tenant_id}")
-        certs
+        {:ok, certs}
 
       {:error, reason} ->
         Logger.error("Failed to load CA certificates for tenant #{tenant_id}: #{inspect(reason)}")
-        []
+        :error
     end
   end
 

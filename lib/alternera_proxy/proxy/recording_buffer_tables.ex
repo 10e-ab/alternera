@@ -28,6 +28,9 @@ defmodule AlterneraProxy.Proxy.RecordingBufferTables do
 
   @buffer_modules [
     AlterneraProxy.Proxy.ExchangeBuffer,
+    # The shed counts of a database outage, written by producers at the
+    # buffers' watermark and read when the database returns.
+    AlterneraProxy.Proxy.RecordingOutage,
     AlterneraProxy.Proxy.WebSocketMessageBuffer,
     AlterneraProxy.Proxy.WebSocketSessionBuffer,
     # L3: per-session recording counters (seq/bytes/messages) — written

@@ -30,26 +30,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   `prepare/2` turns the stored lists into prepared ones once — the
   interpreted cache and the compiler both use it — and every later call
-  works on the prepared form. A prepared step is
-
-      %{plugin: plugin_id, id: String.t() | nil, path: String.t(),
-        section: atom, module: module | nil, feature: atom | nil, opts: term,
-        error: [String.t()] | nil, skipped: [String.t()],
-        contexts: %{phase => context}, needs: [phase], disabled: boolean,
-        policy: :fail | :continue, timeout_ms: pos_integer,
-        any_phase?: boolean, stoppable?: boolean}
-
-  and a prepared container `%{type: :choice | :try, id, path, disabled,
-  …}` with its lists prepared the same way. Everything is plain data, so
-  the compiler embeds it as a literal.
-
-  Stored settings are loaded leniently (the plugin's `load/1`): an entry
-  the plugin cannot use is skipped and named in `skipped`, logged once
-  here, and every outcome of the step carries the names as
-  `skipped_entries`. A disabled step is prepared as `disabled: true`
-  without its plugin being looked up. A step whose plugin is not
-  installed, refuses its settings, or whose `load/1` raised is prepared
-  with an `error` and never runs (`:unavailable`).
+  works on the prepared form. Preparing lives in `Runner.Prepare`, whose
+  moduledoc describes a prepared step and container; the runner keeps
+  `prepare/2` and the other names its callers use as delegates, and reads
+  the prepared form from here on (`steps/1`, `prepared_flow/1`).
 
   ## The walk
 
@@ -155,18 +139,16 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.ErrorAnswer
-  alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Matcher
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PathParams
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner.Error
+  alias AlterneraProxy.Pipelines.Runner.Prepare
   alias AlterneraProxy.Pipelines.Runner.Result
   alias AlterneraProxy.Pipelines.SavedStepOutputs
   alias AlterneraProxy.Pipelines.SecretParts
-  alias AlterneraProxy.Pipelines.Sections
-  alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepAnalysis
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.Store.CacheKey
@@ -184,6 +166,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugin.UnresolvedVariableError
   alias AlterneraProxy.Proxy.ExchangeMetadata
+  alias AlterneraProxy.Proxy.HeldBytesBudget
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
   alias AlterneraProxy.Proxy.Streaming.LocalAnswer
@@ -193,7 +176,6 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   require Body
 
-  @phases [:request, :response, :request_body, :response_body]
   @default_timeout_ms 10_000
   @default_deadline_ms 10_000
   @max_timeout_ms 600_000
@@ -203,53 +185,14 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # How much of a spooled body a preview's step trace keeps (`traced/1`).
   @trace_body_bytes 262_144
 
-  @type phase :: :request | :response | :request_body | :response_body
-
-  @type prepared_step :: %{
-          required(:plugin) => String.t() | nil,
-          required(:id) => String.t() | nil,
-          required(:module) => module() | nil,
-          required(:feature) => atom() | nil,
-          required(:opts) => term(),
-          required(:error) => [String.t()] | nil,
-          required(:skipped) => [String.t()],
-          required(:contexts) => %{optional(phase()) => map()},
-          required(:needs) => [phase()],
-          optional(:path) => String.t(),
-          optional(:section) => atom(),
-          optional(:side) => :request | :response,
-          optional(:policy) => :fail | :continue,
-          optional(:timeout_ms) => pos_integer(),
-          optional(:description) => String.t() | nil,
-          optional(:any_phase?) => boolean(),
-          optional(:neutral?) => boolean(),
-          optional(:follows?) => boolean(),
-          optional(:stoppable?) => boolean(),
-          optional(:disabled) => boolean()
-        }
-
-  @type prepared_node :: prepared_step() | map()
-
-  @type prepared_pivot :: %{
-          required(:kind) => :continue | :upstream,
-          required(:id) => String.t() | nil,
-          required(:path) => String.t(),
-          required(:try_id) => String.t() | nil,
-          required(:catches) => [map()] | nil,
-          optional(:try_path) => String.t()
-        }
-
-  @type prepared_flow :: %{
-          required(:request) => [prepared_node()],
-          required(:pivot) => prepared_pivot() | nil,
-          required(:response) => [prepared_node()],
-          optional(:call) => %{request: [prepared_node()], response: [prepared_node()]}
-        }
-
-  @type prepared_sections :: %{
-          flow: prepared_flow(),
-          on_error: %{request: [prepared_node()], response: [prepared_node()]}
-        }
+  # The prepared form, and the phases, are `Runner.Prepare`'s; the runner's
+  # specs name them.
+  @type phase :: Prepare.phase()
+  @type prepared_step :: Prepare.prepared_step()
+  @type prepared_node :: Prepare.prepared_node()
+  @type prepared_pivot :: Prepare.prepared_pivot()
+  @type prepared_flow :: Prepare.prepared_flow()
+  @type prepared_sections :: Prepare.prepared_sections()
 
   @type outcome :: %{
           required(:plugin) => String.t() | nil,
@@ -396,300 +339,42 @@ defmodule AlterneraProxy.Pipelines.Runner do
   def max_timeout_ms, do: @max_timeout_ms
 
   # ── prepare ──────────────────────────────────────────────────────────
+  #
+  # Preparing lives in `Runner.Prepare`; the runner keeps the names its
+  # callers use.
 
-  @doc """
-  Prepares a pipeline's stored steps for running: a map with the sections
-  (`before`, `implementation`, `after`) and `on_error` (atom or string
-  keys; a missing one is empty). `identity` names the pipeline, for the
-  step contexts. Logs every step that cannot run.
+  @doc "Prepares a pipeline's stored steps for running: `Prepare.prepare/2`."
+  defdelegate prepare(lists, identity \\ %{}), to: Prepare
 
-  The result's `flow` is the runner's view of the sections
-  (`Pipelines.Flow.split/1`): `request` is Before, prepared with the
-  request direction, followed by the Implementation's own steps when it
-  holds no pivot, prepared with the `answer` direction (they may write the
-  response they make); `pivot` is the Implementation's Continue or
-  Upstream as `%{kind, id, path, try_id, catches}` (`catches` are the
-  catches of the Try around it, prepared for the response side, or nil),
-  nil when it holds none; `response` is After, prepared with the response
-  direction. Each node keeps the path of its stored position
-  (`before/<index>/…`, `implementation/…`, `after/…`). `call` holds the
-  three sections in order, the pivot left out, prepared once for each
-  direction, for a Call step that runs the pipeline as a callee.
+  @doc "A pipeline prepared once, in place: `Prepare.prepare_pipeline/2`."
+  defdelegate prepare_pipeline(pipeline, identity), to: Prepare
 
-  On error is prepared twice, once for each direction: it runs in the
-  phase of the error it handles.
+  @doc "Whether a pipeline is in the prepared form: `Prepare.prepared?/1`."
+  defdelegate prepared?(pipeline), to: Prepare
 
-  A map with one `flow` list (a pivot step in it) is cut into the
-  sections first (`Flow.from_list/1`). A map in the shape before the
-  sections (`on_receive`, `on_send`, `continue`: a pipeline built in
-  memory by an older caller, an export read before it is imported) is
-  prepared with its two lists as the two sides, keeping their paths
-  (`on_receive/<index>`, `on_send/<index>`), around a Continue when it is
-  marked `continue`, an Upstream otherwise, which no stored step stands
-  for (its `id` is nil). A list, the flat step list pipelines had before
-  sections, is split by each step's `direction` (`Sections.split_flat/2`)
-  with every step given the `continue` policy, as the data migration
-  stored it.
-  """
-  @spec prepare(map() | [map()] | nil, identity()) :: prepared_sections()
-  def prepare(lists, identity \\ %{})
-  def prepare(nil, identity), do: prepare(%{}, identity)
+  @doc "The direction a side's directional steps get: `Prepare.side_direction/2`."
+  defdelegate side_direction(side, own?), to: Prepare
 
-  def prepare(steps, identity) when is_list(steps),
-    do: prepare(Sections.split_flat(steps, continue: true), identity)
+  @doc "Whether an Implementation's own steps make a response: `Prepare.produces_response?/1`."
+  defdelegate produces_response?(nodes), to: Prepare
 
-  def prepare(lists, identity) when is_map(lists) do
-    on_error = Flow.get(lists, :on_error)
+  @doc "Why a step a choice strands on the head does not run: `Prepare.stranded_reason/0`."
+  defdelegate stranded_reason(), to: Prepare
 
-    identity =
-      identity
-      |> Map.put_new(:cache_version, cache_version(lists))
-      |> Map.put(:cache_containers, cache_containers(lists))
+  @doc "A prepared node's error policy: `Prepare.policy/1`."
+  defdelegate policy(node), to: Prepare
 
-    flow =
-      cond do
-        Flow.sectioned?(lists) ->
-          prepare_sections(lists, identity)
+  @doc "A prepared node's timeout: `Prepare.timeout_ms/1`."
+  defdelegate timeout_ms(node), to: Prepare
 
-        is_list(Map.get(lists, :flow, Map.get(lists, "flow"))) ->
-          lists
-          |> Map.get(:flow, Map.get(lists, "flow"))
-          |> Flow.from_list()
-          |> prepare_sections(identity)
+  @doc "One step prepared for a plugin module: `Prepare.prepare_with/6`."
+  defdelegate prepare_with(module, settings, position, identity, step_id \\ nil, opts \\ []),
+    to: Prepare
 
-        Flow.legacy?(lists) ->
-          prepare_legacy(lists, identity)
+  @doc "The tenant-variable references a step's settings hold: `Prepare.var_refs/2`."
+  defdelegate var_refs(module, settings), to: Prepare
 
-        true ->
-          prepare_sections(%{}, identity)
-      end
-
-    %{
-      flow: flow,
-      on_error: %{
-        request: prepare_section(on_error, :on_error, "request", identity),
-        response: prepare_section(on_error, :on_error, "response", identity)
-      },
-      cache_version: identity.cache_version
-    }
-    |> with_step_reads(step_refs(lists))
-    |> with_call_results()
-  end
-
-  # The version of a pipeline's steps its cache containers keep their own
-  # entries under (spec 062 R4, Q2): a hash of the stored sections, so a
-  # save that changes them leaves the old entries unreachable on every
-  # instance, and the same steps give the same version wherever they are
-  # prepared (the engine, the compiler, a call).
-  defp cache_version(lists) do
-    sections = if Flow.sectioned?(lists), do: Flow.sections(lists), else: lists
-    sections |> :erlang.phash2(4_294_967_296) |> Integer.to_string(36)
-  end
-
-  # The pipeline's cache containers by id, for the Store steps that
-  # invalidate one (`with_cache_target/2`). A response cache (a cache
-  # around the Upstream step) keys its entries as `response_cache/3` and
-  # `response_key/5` do: its own default key, and an Accept-Encoding
-  # variant per entry (`response?`).
-  defp cache_containers(lists) when is_map(lists) do
-    for {node, _path} <- Node.flatten(stored_nodes(lists), ""),
-        is_map(node) and Node.type(node) == :cache,
-        id = Node.id(node),
-        into: %{} do
-      response? = Flow.pivot_cache?(node)
-
-      {id,
-       %{
-         key: node_get(node, "key") || CacheKey.default(),
-         store: node_get(node, "store"),
-         response?: response?
-       }}
-    end
-  end
-
-  # A Store step's invalidate names a container of its own pipeline: it
-  # gets the container's key template and store (`Plugins.Store`).
-  defp with_cache_target(
-         %{plugin: "store", opts: %{operation: :invalidate, cache: id} = opts} = step,
-         identity
-       ) do
-    target =
-      case Map.get(Map.get(identity, :cache_containers) || %{}, id) do
-        nil ->
-          nil
-
-        %{store: store} = container when is_binary(store) and store != "" ->
-          %{key: container.key, ref: {:named, store}, response?: container.response?}
-
-        container ->
-          case Map.get(identity, :pipeline_id) do
-            nil ->
-              nil
-
-            pipeline ->
-              %{
-                key: container.key,
-                ref: {:private, to_string(pipeline), Map.get(identity, :cache_version, "0"), id},
-                response?: container.response?
-              }
-          end
-      end
-
-    %{step | opts: Map.put(opts, :cache_target, target)}
-  end
-
-  defp with_cache_target(step, _identity), do: step
-
-  # The steps of the sections a call runs (`flow.call`) may each be the
-  # last that produces a value, the call's result (`run_callee/4`): each
-  # keeps its default output on the frame (`result?`), and a Request keeps
-  # its body to give it (`keep_body?`). The flow's own sides are not
-  # touched: outside a call nothing reads a result. This is safe because
-  # `prepare_sections/2` prepares the `call` lists on their own; were they
-  # ever to share prepared nodes with `request` or `response`, the marks
-  # would reach those too.
-  defp with_call_results(%{flow: %{call: %{} = call} = flow} = prepared) do
-    nodes = &Enum.map(&1, fn node -> as_result(node) end)
-    call = call |> update_present(:request, nodes) |> update_present(:response, nodes)
-    %{prepared | flow: %{flow | call: call}}
-  end
-
-  defp with_call_results(prepared), do: prepared
-
-  defp as_result(%{type: :choice} = node) do
-    %{
-      node
-      | branches:
-          Enum.map(node.branches, &%{&1 | steps: Enum.map(&1.steps, fn n -> as_result(n) end)}),
-        otherwise: Enum.map(node.otherwise, &as_result/1)
-    }
-  end
-
-  defp as_result(%{type: :try} = node) do
-    %{
-      node
-      | steps: Enum.map(node.steps, &as_result/1),
-        catches:
-          Enum.map(node.catches, &%{&1 | steps: Enum.map(&1.steps, fn n -> as_result(n) end)})
-    }
-  end
-
-  defp as_result(%{type: :cache} = node), do: %{node | steps: Enum.map(node.steps, &as_result/1)}
-
-  defp as_result(%{plugin: "request", opts: %{} = opts} = step),
-    do: %{step | opts: Map.put(opts, :keep_body?, true)} |> Map.put(:result?, true)
-
-  defp as_result(%{plugin: _plugin} = step), do: Map.put(step, :result?, true)
-  defp as_result(other), do: other
-
-  # ── step outputs ───────────────────────────────────────────────────────
-
-  # What the pipeline's steps read of each other's outputs
-  # (`Plugin.StepOutputs`): `steps` locations, `${steps.…}` templates
-  # and `step` conditions anywhere in its stored lists, and what its
-  # scripts name (`Script.Reads`); `:all` when a script may reach any step.
-  defp step_refs(lists) do
-    scripts =
-      lists
-      |> stored_nodes()
-      |> Node.steps_in()
-      |> Enum.flat_map(fn step ->
-        case step |> StepAnalysis.reads() |> StepOutputs.script_refs() do
-          {:ok, pairs} -> pairs
-          :unknown -> [:all]
-        end
-      end)
-
-    StepOutputs.refs(StepOutputs.settings_refs(lists) ++ scripts)
-  end
-
-  defp stored_nodes(lists) when is_map(lists) do
-    Enum.flat_map(lists, fn
-      {_key, nodes} when is_list(nodes) -> nodes
-      _other -> []
-    end)
-  end
-
-  defp stored_nodes(lists) when is_list(lists), do: lists
-  defp stored_nodes(_other), do: []
-
-  # Each prepared step whose outputs a later step reads carries what is
-  # read (`reads_of`, `StepOutputs.read_of/2`), so the runner keeps its
-  # `body` and `outputs` only then; a Request whose body is read keeps it
-  # (`keep_body?` in its options) instead of releasing it unread.
-  defp with_step_reads(prepared, refs) when refs == %{}, do: prepared
-
-  defp with_step_reads(%{flow: flow, on_error: on_error} = prepared, refs) do
-    nodes = &reads_in_nodes(&1, refs)
-
-    flow =
-      flow
-      |> update_present(:request, nodes)
-      |> update_present(:response, nodes)
-      |> update_present(:call, fn call ->
-        call |> update_present(:request, nodes) |> update_present(:response, nodes)
-      end)
-      |> update_present(:pivot, fn
-        %{catches: [_ | _] = catches} = pivot ->
-          %{pivot | catches: Enum.map(catches, &%{&1 | steps: nodes.(&1.steps)})}
-
-        pivot ->
-          pivot
-      end)
-
-    %{
-      prepared
-      | flow: flow,
-        on_error: %{request: nodes.(on_error.request), response: nodes.(on_error.response)}
-    }
-  end
-
-  defp update_present(map, key, fun) do
-    case map do
-      %{^key => value} when not is_nil(value) -> Map.put(map, key, fun.(value))
-      _ -> map
-    end
-  end
-
-  defp reads_in_nodes(nodes, refs) when is_list(nodes),
-    do: Enum.map(nodes, &reads_in_node(&1, refs))
-
-  defp reads_in_nodes(other, _refs), do: other
-
-  defp reads_in_node(%{type: :choice} = node, refs) do
-    %{
-      node
-      | branches: Enum.map(node.branches, &%{&1 | steps: reads_in_nodes(&1.steps, refs)}),
-        otherwise: reads_in_nodes(node.otherwise, refs)
-    }
-  end
-
-  defp reads_in_node(%{type: :try} = node, refs) do
-    %{
-      node
-      | steps: reads_in_nodes(node.steps, refs),
-        catches: Enum.map(node.catches, &%{&1 | steps: reads_in_nodes(&1.steps, refs)})
-    }
-  end
-
-  defp reads_in_node(%{type: :cache} = node, refs),
-    do: %{node | steps: reads_in_nodes(node.steps, refs)}
-
-  defp reads_in_node(%{} = step, refs) do
-    case StepOutputs.read_of(refs, Map.get(step, :id)) do
-      nil ->
-        step
-
-      read ->
-        step = Map.put(step, :reads_of, read)
-
-        if step.plugin == "request" and is_map(step.opts) and StepOutputs.reads?(read, "body"),
-          do: %{step | opts: Map.put(step.opts, :keep_body?, true)},
-          else: step
-    end
-  end
-
-  defp reads_in_node(other, _refs), do: other
+  # ── step scopes and contexts ────────────────────────────────────────────
 
   # The scope a frame's steps keep their outputs in, and read them from:
   # its pipeline in the call it runs in (`frame.scope`).
@@ -879,799 +564,6 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end)
   end
 
-  defp prepare_legacy(lists, identity) do
-    get = fn key ->
-      case Map.get(lists, key, Map.get(lists, Atom.to_string(key))) do
-        list when is_list(list) -> list
-        _none -> []
-      end
-    end
-
-    continue? = Map.get(lists, :continue, Map.get(lists, "continue")) == true
-
-    %{
-      request: prepare_section(get.(:on_receive), :on_receive, "request", identity),
-      pivot: %{
-        kind: if(continue?, do: :continue, else: :upstream),
-        id: nil,
-        path: "implementation/pivot",
-        try_id: nil,
-        catches: nil
-      },
-      response: prepare_section(get.(:on_send), :on_send, "response", identity)
-    }
-  end
-
-  defp prepare_sections(sections, identity) do
-    before = Flow.get(sections, :before)
-    implementation = Flow.get(sections, :implementation)
-    after_nodes = Flow.get(sections, :after)
-    %{pivot: pivot} = Flow.split(sections)
-
-    own = if pivot, do: [], else: implementation
-    quiet = quiet(identity)
-
-    before_request = prepare_indexed(before, :before, :request, "request", identity)
-    after_response = prepare_indexed(after_nodes, :after, :response, "response", identity)
-
-    %{
-      request:
-        before_request ++ prepare_indexed(own, :implementation, :request, "answer", identity),
-      pivot: pivot && prepare_pivot(hd(implementation), identity),
-      response: after_response,
-      call: %{
-        request:
-          before_request ++
-            prepare_indexed(own, :implementation, :request, "request", quiet) ++
-            prepare_indexed(after_nodes, :after, :request, "request", quiet),
-        response:
-          prepare_indexed(before, :before, :response, "response", quiet) ++
-            prepare_indexed(own, :implementation, :response, "response", quiet) ++ after_response
-      }
-    }
-  end
-
-  defp quiet(identity), do: Map.put(identity, :quiet_prepare, true)
-
-  # A section's nodes at their stored positions, all on one side. Their
-  # `section` is `:flow` (the pipeline's steps, as against On error); the
-  # path names the stored section.
-  defp prepare_indexed(nodes, section, side, direction, identity) do
-    ctx = %{section: :flow, side: side, direction: direction, identity: identity}
-    name = Atom.to_string(section)
-
-    {prepared, _body_seen?} =
-      nodes
-      |> Enum.with_index()
-      |> Enum.map_reduce(false, fn {node, index}, body_seen? ->
-        prepare_node(node, Node.child_path(name, nil, index), ctx, body_seen?)
-      end)
-
-    prepared
-  end
-
-  defp prepare_pivot(node, identity) do
-    path = Node.child_path("implementation", nil, 0)
-
-    cond do
-      Flow.pivot?(node) ->
-        %{kind: Flow.kind(node), id: Node.id(node), path: path, try_id: nil, catches: nil}
-
-      Flow.pivot_cache?(node) ->
-        [step] = node_get(node, "steps")
-
-        %{
-          kind: Flow.kind(step),
-          id: Node.id(step),
-          path: Node.child_path(path, "cache", 0),
-          try_id: nil,
-          catches: nil,
-          cache: response_cache(node, path, identity)
-        }
-
-      true ->
-        [inner] = node_get(node, "steps")
-        ctx = %{section: :flow, side: :response, direction: "response", identity: identity}
-        {try_node, _} = prepare_try(node, path, ctx, false)
-        inner_path = Node.child_path(path, "try", 0)
-
-        {step, step_path, cache} =
-          if Flow.pivot_cache?(inner) do
-            [step] = node_get(inner, "steps")
-
-            {step, Node.child_path(inner_path, "cache", 0),
-             response_cache(inner, inner_path, identity)}
-          else
-            {inner, inner_path, nil}
-          end
-
-        %{
-          kind: Flow.kind(step),
-          id: Node.id(step),
-          path: step_path,
-          try_id: Node.id(node),
-          try_path: path,
-          catches: try_node.catches
-        }
-        |> put_present(:cache, cache)
-    end
-  end
-
-  @default_cache_statuses [200, 203, 204, 301, 404, 410]
-
-  # A cache around the Upstream step (spec 062 S3, the response cache):
-  # its settings as `visit_cache/2` reads a container's, and the response
-  # rules (FR-030). It is never walked: the cascade looks it up where the
-  # upstream would be called (`finish_cascade/2`), and the response head
-  # decides whether the upstream's response is kept (`record_pivot/3`).
-  defp response_cache(node, path, identity) do
-    response = node_get(node, "response") || %{}
-    get = fn key, atom, default -> Map.get(response, key, Map.get(response, atom, default)) end
-
-    %{
-      type: :cache,
-      id: Node.id(node) || path,
-      path: path,
-      disabled: Node.disabled?(node) or node_get(node, "disabled") == true,
-      waits?: false,
-      key: node_get(node, "key") || CacheKey.default(),
-      ttl: integer_setting(node_get(node, "ttl")),
-      store: node_get(node, "store"),
-      skip_lookup_when: List.wrap(node_get(node, "skip_lookup_when")),
-      store_when: node_get(node, "store_when"),
-      wait_ms: integer_setting(node_get(node, "wait_ms")),
-      limits: cache_limits(node_get(node, "limits")),
-      version: Map.get(identity, :cache_version) || "0",
-      dry_run?: Map.get(identity, :dry_run?) == true,
-      body_phase: nil,
-      response: %{
-        statuses: get.("statuses", :statuses, @default_cache_statuses),
-        cache_authorized: get.("cache_authorized", :cache_authorized, false) == true,
-        allow_set_cookie: get.("allow_set_cookie", :allow_set_cookie, false) == true,
-        status_header: get.("status_header", :status_header, false) == true
-      }
-    }
-  end
-
-  @doc """
-  A pipeline with its steps prepared: the pipeline's stored `flow` and
-  `on_error` replaced by `prepare/2`'s result. A pipeline whose steps are
-  already prepared passes through.
-  """
-  @spec prepare_pipeline(map(), identity()) :: map()
-  def prepare_pipeline(pipeline, identity) do
-    if prepared?(pipeline) do
-      pipeline
-    else
-      stored = Map.take(pipeline, Flow.keys() ++ [:on_receive, :on_send, :continue])
-
-      pipeline
-      |> Map.drop([:on_receive, :on_send, :continue])
-      |> Map.merge(prepare(stored, identity))
-    end
-  end
-
-  @doc "Whether a pipeline's steps are prepared (`prepare/2`)."
-  @spec prepared?(map()) :: boolean()
-  def prepared?(%{flow: %{request: _, response: _}, on_error: %{request: _, response: _}}),
-    do: true
-
-  def prepared?(_pipeline), do: false
-
-  @doc """
-  The direction a step on `side` is prepared with: `"request"` in Before,
-  `"answer"` for the Implementation's own steps (`side` `:request` with
-  `own?` true, or `:implementation`), which may write the response they
-  make, `"response"` in After; nil for On error and the pivot.
-  """
-  @spec side_direction(atom(), boolean()) :: String.t() | nil
-  def side_direction(:implementation, _own?), do: "answer"
-  def side_direction(:request, true), do: "answer"
-  def side_direction(:request, _pivotless?), do: "request"
-  def side_direction(:response, _pivotless?), do: "response"
-  def side_direction(_side, _pivotless?), do: nil
-
-  # The plugins whose step makes a response in an Implementation of own
-  # steps: one that answers (Respond, Fail), a Script that names no place,
-  # whose result goes to its own body, the response there, and a Request, a
-  # Call or a Script whose To rows write the response
-  # (`writes_response?/1`); without rows they only keep their outputs.
-  @producing ~w(respond fail)
-  @row_producing ~w(request call script)
-
-  @doc """
-  Whether a flow's nodes hold, at any depth, an enabled step that can make
-  a response: one of the plugins that answer or produce (`@producing`).
-  An Implementation of own steps and without one fails `no_response`
-  (`Pipelines.FlowCheck` warns).
-  """
-  @spec produces_response?([map()]) :: boolean()
-  def produces_response?(nodes) do
-    nodes
-    |> Node.without_inline()
-    |> Node.steps_in(skip_disabled: true)
-    |> Enum.any?(fn step ->
-      plugin = to_string(Map.get(step, "plugin", Map.get(step, :plugin)))
-
-      Step.enabled?(step) and
-        (plugin in @producing or (plugin in @row_producing and writes_response?(step)))
-    end)
-  end
-
-  @response_kinds ~w(response_body response_status response_headers)
-
-  defp writes_response?(step) do
-    settings = Map.get(step, "settings", Map.get(step, :settings)) || %{}
-
-    script_default_body?(step, settings) or response_rows?(settings)
-  end
-
-  # A Script with neither `target` nor `targets` writes its own body: in
-  # an Implementation of own steps, the response.
-  defp script_default_body?(step, settings) do
-    to_string(Map.get(step, "plugin", Map.get(step, :plugin))) == "script" and
-      not Map.has_key?(settings, "target") and not Map.has_key?(settings, "targets")
-  end
-
-  defp response_rows?(settings) do
-    rows =
-      case Map.get(settings, "target") do
-        %{} = to -> [%{"to" => to} | List.wrap(Map.get(settings, "targets"))]
-        _none -> List.wrap(Map.get(settings, "targets"))
-      end
-
-    Enum.any?(rows, &match?(%{"to" => %{"in" => kind}} when kind in @response_kinds, &1))
-  end
-
-  defp prepare_section(nodes, section, direction, identity) do
-    side = if direction == "response", do: :response, else: :request
-    ctx = %{section: section, side: side, direction: direction, identity: identity}
-
-    {prepared, _body_seen?} = prepare_list(nodes, Atom.to_string(section), nil, ctx, false)
-    prepared
-  end
-
-  defp prepare_list(nodes, parent, segment, ctx, body_seen?) when is_list(nodes) do
-    nodes
-    |> Enum.with_index()
-    |> Enum.map_reduce(body_seen?, fn {node, index}, body_seen? ->
-      prepare_node(node, Node.child_path(parent, segment, index), ctx, body_seen?)
-    end)
-  end
-
-  defp prepare_list(_other, _parent, _segment, _ctx, body_seen?), do: {[], body_seen?}
-
-  defp prepare_node(node, path, ctx, body_seen?) when is_map(node) do
-    case Node.type(node) do
-      :step -> prepare_tree_step(node, path, ctx, body_seen?)
-      :choice -> prepare_choice(node, path, ctx, body_seen?)
-      :try -> prepare_try(node, path, ctx, body_seen?)
-      :cache -> prepare_cache(node, path, ctx, body_seen?)
-    end
-  end
-
-  defp prepare_node(other, path, ctx, body_seen?) do
-    Logger.warning("Pipeline step is not an object: #{inspect(other)}")
-
-    step =
-      nil
-      |> unavailable(nil, nil, nil, ["step is not an object"])
-      |> Map.merge(%{path: path, section: ctx.section, side: ctx.side})
-
-    {step, body_seen?}
-  end
-
-  # A choice after a body step waits for the body (`waits?`): the head
-  # phase passes it, the body phase decides it on the variables the body
-  # steps before it wrote, as a Respond or Fail after a body step runs in
-  # the body phase. Its branches are prepared knowing it (`ctx.waiting`),
-  # so a step that only runs on the head is marked `stranded`. On error
-  # runs in the one phase of the error: its choices never wait.
-  defp prepare_choice(node, path, ctx, body_seen?) do
-    waits? = body_seen? and ctx.section != :on_error
-    ctx = if waits?, do: Map.put(ctx, :waiting, true), else: ctx
-
-    {branches, body_seen?} =
-      node
-      |> node_get("branches")
-      |> List.wrap()
-      |> Enum.with_index()
-      |> Enum.map_reduce(body_seen?, fn {branch, index}, seen ->
-        {steps, seen} =
-          prepare_list(node_get(branch, "steps"), path, "branch:#{index}", ctx, seen)
-
-        {%{when: List.wrap(node_get(branch, "when")), steps: steps}, seen}
-      end)
-
-    {otherwise, body_seen?} =
-      prepare_list(node_get(node, "otherwise"), path, "otherwise", ctx, body_seen?)
-
-    {%{
-       type: :choice,
-       id: Node.id(node),
-       path: path,
-       section: ctx.section,
-       side: ctx.side,
-       disabled: Node.disabled?(node),
-       waits?: waits?,
-       branches: branches,
-       otherwise: otherwise
-     }, body_seen?}
-  end
-
-  # The steps an inline For each holds, prepared as a pipeline of their own
-  # that the step's `callee/3` finds: the loop's iterations cannot tell it
-  # from a saved one, and the marks of a called pipeline's lists are made
-  # here as `prepare/2` makes them.
-  defp with_inline_callee(%{opts: %{} = opts, error: nil} = step, node, path, ctx) do
-    if Node.inline_loop?(node) do
-      side = if ctx.direction == "response", do: :response, else: :request
-      steps = node_get(node, "steps")
-      identity = quiet(ctx.identity)
-
-      inner = %{
-        ctx
-        | section: :flow,
-          side: side,
-          direction: Atom.to_string(side),
-          identity: identity
-      }
-
-      {nodes, _body_seen?} = prepare_list(steps, path, "each", inner, false)
-
-      callee =
-        %{
-          flow: %{request: nodes, pivot: nil, response: [], call: %{side => nodes}},
-          on_error: %{request: [], response: []}
-        }
-        |> with_step_reads(step_refs(steps))
-        |> with_call_results()
-        |> Map.merge(%{
-          id: Map.get(ctx.identity, :pipeline_id),
-          name: Map.get(ctx.identity, :pipeline_name),
-          tenant_id: Map.get(ctx.identity, :tenant_id),
-          inline?: true
-        })
-
-      %{step | opts: Map.put(opts, :callee, callee)}
-    else
-      step
-    end
-  end
-
-  defp with_inline_callee(step, _node, _path, _ctx), do: step
-
-  defp prepare_try(node, path, ctx, body_seen?) do
-    {steps, body_seen?} = prepare_list(node_get(node, "steps"), path, "try", ctx, body_seen?)
-
-    {catches, body_seen?} =
-      node
-      |> node_get("catches")
-      |> List.wrap()
-      |> Enum.with_index()
-      |> Enum.map_reduce(body_seen?, fn {handler, index}, seen ->
-        {handler_steps, seen} =
-          prepare_list(node_get(handler, "steps"), path, "catch:#{index}", ctx, seen)
-
-        {%{
-           errors: catch_errors(node_get(handler, "errors")),
-           when: List.wrap(node_get(handler, "when")),
-           steps: handler_steps,
-           then:
-             if(node_get(handler, "then") in ["propagate", :propagate],
-               do: :propagate,
-               else: :continue
-             )
-         }, seen}
-      end)
-
-    {%{
-       type: :try,
-       id: Node.id(node),
-       path: path,
-       section: ctx.section,
-       side: ctx.side,
-       disabled: Node.disabled?(node),
-       steps: steps,
-       catches: catches
-     }, body_seen?}
-  end
-
-  # A cache container (spec 062 S2). Its steps are prepared as a try's
-  # are; `body_phase` is the body phase of its side when a step in it runs
-  # there: the fill ends in that phase, and the body is held for it. A key
-  # that reads the body makes it wait for the body as a choice does
-  # (`waits?`): decided in the body phase, its head-only steps stranded.
-  defp prepare_cache(node, path, ctx, body_seen?) do
-    key = node_get(node, "key") || CacheKey.default()
-    waits? = CacheKey.reads_body?(key) and ctx.section != :on_error
-    inner = if waits?, do: Map.merge(ctx, %{waiting: true, waiting_in: :cache}), else: ctx
-    {steps, body_seen?} = prepare_list(node_get(node, "steps"), path, "cache", inner, body_seen?)
-    {_head, body} = direction_phases(ctx.direction)
-
-    body_phase =
-      if waits? or Enum.any?(Node.steps_in(steps), &(body in Map.get(&1, :needs, []))),
-        do: body
-
-    {%{
-       type: :cache,
-       id: Node.id(node),
-       path: path,
-       section: ctx.section,
-       side: ctx.side,
-       disabled: Node.disabled?(node) or node_get(node, "disabled") == true,
-       waits?: waits?,
-       key: key,
-       ttl: integer_setting(node_get(node, "ttl")),
-       store: node_get(node, "store"),
-       skip_lookup_when: List.wrap(node_get(node, "skip_lookup_when")),
-       store_when: node_get(node, "store_when"),
-       wait_ms: integer_setting(node_get(node, "wait_ms")),
-       limits: cache_limits(node_get(node, "limits")),
-       version: Map.get(ctx.identity, :cache_version) || "0",
-       # A preview prepares its pipeline as a dry run (`identity/0`): its
-       # caches look up, and write nothing, from the first node on.
-       dry_run?: Map.get(ctx.identity, :dry_run?) == true,
-       body_phase: body_phase,
-       steps: steps
-     }, body_seen?}
-  end
-
-  defp integer_setting(value) when is_integer(value) and value >= 0, do: value
-  defp integer_setting(_value), do: nil
-
-  defp cache_limits(%{} = limits) do
-    for {key, value} <- limits,
-        key = to_string(key),
-        key in ~w(max_entries max_value_bytes max_bytes max_body_bytes spill_threshold_bytes),
-        is_integer(value),
-        into: %{},
-        do: {key, value}
-  end
-
-  defp cache_limits(_none), do: %{}
-
-  defp catch_errors(errors) when is_list(errors) do
-    case Enum.map(errors, &to_string/1) do
-      [] -> nil
-      types -> if "*" in types, do: nil, else: types
-    end
-  end
-
-  defp catch_errors(_errors), do: nil
-
-  defp node_get(map, key) when is_map(map),
-    do: Map.get(map, key, Map.get(map, String.to_existing_atom(key)))
-
-  defp node_get(_other, _key), do: nil
-
-  defp prepare_tree_step(node, path, ctx, body_seen?) do
-    plugin_id = node["plugin"] || node[:plugin]
-    settings = node["settings"] || node[:settings] || %{}
-    step_id = Step.id(node)
-
-    base =
-      if Step.enabled?(node) do
-        prepare_enabled(plugin_id, settings, path, ctx, step_id, body_seen?)
-      else
-        disabled(plugin_id, step_id)
-      end
-
-    step =
-      base
-      |> Map.merge(%{
-        path: path,
-        section: ctx.section,
-        side: ctx.side,
-        policy: policy(node),
-        timeout_ms: timeout_ms(node),
-        description: node_get(node, "description")
-      })
-      |> with_cache_target(ctx.identity)
-      |> with_inline_callee(node, path, ctx)
-      |> stranded(ctx)
-
-    {step, body_seen? or body_phase?(step, ctx.direction)}
-  end
-
-  @stranded_reason "the choice it is in waits for the body, and this step runs on the head"
-  @stranded_cache_reason "the cache it is in keys on the body, and this step runs on the head"
-
-  @doc "Why a step inside a choice that waits for the body does not run."
-  @spec stranded_reason() :: String.t()
-  def stranded_reason, do: @stranded_reason
-
-  # A step inside a choice that waits for the body which cannot run in the
-  # body phase (a Rewrite, a Configuration) would never run: it is recorded
-  # skipped with the reason (`visit_step/2`). A save refuses it
-  # (`FlowCheck`); this covers one stored before.
-  defp stranded(step, %{waiting: true, direction: direction} = ctx) do
-    reason =
-      if Map.get(ctx, :waiting_in) == :cache, do: @stranded_cache_reason, else: @stranded_reason
-
-    if Map.get(step, :needs, []) != [] and not body_phase?(step, direction),
-      do: Map.put(step, :stranded, reason),
-      else: step
-  end
-
-  defp stranded(step, _ctx), do: step
-
-  defp body_phase?(step, direction) when direction in ["request", "answer"],
-    do: :request_body in Map.get(step, :needs, [])
-
-  defp body_phase?(step, "response"), do: :response_body in Map.get(step, :needs, [])
-  defp body_phase?(_step, _direction), do: false
-
-  @doc "A stored step's error policy: `:continue` when it says so, `:fail` otherwise."
-  @spec policy(map()) :: :fail | :continue
-  def policy(node) when is_map(node) do
-    if Map.get(node, "on_error", Map.get(node, :on_error)) in ["continue", :continue],
-      do: :continue,
-      else: :fail
-  end
-
-  @doc "A stored step's timeout in milliseconds, the default when it sets none."
-  @spec timeout_ms(map()) :: pos_integer()
-  def timeout_ms(node) when is_map(node) do
-    case Map.get(node, "timeout_ms", Map.get(node, :timeout_ms)) do
-      ms when is_integer(ms) and ms > 0 -> min(ms, @max_timeout_ms)
-      _none -> @default_timeout_ms
-    end
-  end
-
-  defp prepare_enabled(plugin_id, settings, path, ctx, step_id, body_seen?) do
-    case PluginRegistry.fetch(plugin_id) do
-      {:ok, module} ->
-        prepare_in(module, settings, path, ctx, step_id, body_seen?)
-
-      :error ->
-        prepare_log(ctx.identity, :warning, fn ->
-          "Pipeline #{inspect(ctx.identity[:pipeline_name])} (#{ctx.identity[:pipeline_id]}) " <>
-            "step #{label(path, step_id, plugin_id)} uses plugin #{inspect(plugin_id)}, which is not installed; " <>
-            "it will not run"
-        end)
-
-        unavailable(plugin_id, step_id, nil, nil, [
-          "plugin #{inspect(plugin_id)} is not installed"
-        ])
-    end
-  end
-
-  # A disabled step: its plugin is not looked up and its settings are not
-  # loaded, so nothing about it is logged on a cache fill or a compile.
-  defp disabled(plugin_id, step_id) do
-    %{
-      plugin: plugin_id,
-      id: step_id,
-      module: nil,
-      feature: nil,
-      opts: nil,
-      error: nil,
-      skipped: [],
-      contexts: %{},
-      needs: [],
-      disabled: true
-    }
-  end
-
-  @doc """
-  Prepares one step of `module` with `settings` (as given: no direction is
-  injected), with the step id `step_id`, at `position` (a path, or an
-  index of the flow) of the pipeline `identity` names. Tests call it
-  with a plugin the registry does not list. `opts`: `:policy` (`:fail`,
-  the default, or `:continue`), `:timeout_ms`.
-
-  `load/1` and `requirements/1` are the plugin's own code, run while a cache
-  fills or a tenant compiles, so a raise, a throw or an exit there is logged
-  and makes the step unavailable rather than taking the fill or the compile
-  down with it.
-  """
-  @spec prepare_with(
-          module(),
-          map(),
-          String.t() | non_neg_integer(),
-          identity(),
-          String.t() | nil,
-          keyword()
-        ) ::
-          prepared_step()
-  def prepare_with(module, settings, position, identity, step_id \\ nil, opts \\ []) do
-    path = if is_integer(position), do: "before/#{position}", else: position
-    section = path_section(path)
-    direction = Map.get(settings, "direction")
-    side = if direction == "response", do: :response, else: :request
-    ctx = %{section: section, side: side, direction: direction, identity: identity}
-
-    module
-    |> prepare_loaded(settings, path, ctx, step_id, false)
-    |> Map.merge(%{
-      path: path,
-      section: section,
-      side: side,
-      policy: Keyword.get(opts, :policy, :fail),
-      timeout_ms: Keyword.get(opts, :timeout_ms, @default_timeout_ms)
-    })
-  end
-
-  defp path_section("on_error" <> _rest), do: :on_error
-  defp path_section(_path), do: :flow
-
-  defp prepare_in(module, settings, path, ctx, step_id, body_seen?) do
-    settings =
-      if directional?(module) and ctx.direction,
-        do: Map.put(settings, "direction", ctx.direction),
-        else: Map.delete(settings, "direction")
-
-    prepare_loaded(module, settings, path, ctx, step_id, body_seen?)
-  end
-
-  defp directional?(module), do: Map.get(module.__plugin__(), :directional, false) == true
-
-  defp prepare_loaded(module, settings, path, ctx, step_id, body_seen?) do
-    meta = module.__plugin__()
-    id = meta.id
-    feature = meta.feature
-    identity = ctx.identity
-
-    try do
-      case load(module, settings) do
-        {:ok, opts, skipped} ->
-          log_skipped(skipped, label(path, step_id, id), identity)
-          exported = Enum.filter(@phases, &function_exported?(module, &1, 3))
-          any_phase? = optional_flag(module, :any_phase?, opts)
-          neutral? = not any_phase? and optional_flag(module, :neutral?, opts)
-          follows? = not any_phase? and optional_flag(module, :follows?, opts)
-
-          needs =
-            module.requirements(opts)
-            |> Enum.filter(&(&1 in exported))
-            |> within_direction(ctx.direction)
-            |> any_phase_needs(any_phase? or follows?, exported, ctx.direction, body_seen?)
-            |> neutral_needs(neutral?, exported, ctx)
-
-          # An any-phase step (Respond, Fail) may run in either phase of its
-          # direction inside a catch or On error, and a phase-neutral one
-          # there and in a called pipeline too; their contexts cover both.
-          context_phases =
-            if any_phase? or neutral?,
-              do: Enum.uniq(needs ++ within_direction(exported, ctx.direction)),
-              else: needs
-
-          refs = var_refs(module, settings)
-
-          %{
-            plugin: id,
-            id: step_id,
-            module: module,
-            feature: feature,
-            opts: opts,
-            error: nil,
-            skipped: skipped,
-            contexts:
-              Map.new(
-                context_phases,
-                &{&1, context(identity, path, step_id, &1, {ctx.section, ctx.side})}
-              ),
-            needs: needs,
-            exchange?: optional_flag(module, :exchange?, opts),
-            keeps_request_body?: optional_flag(module, :keeps_request_body?, opts),
-            any_phase?: any_phase?,
-            neutral?: neutral?,
-            # Placed in the body phase after the body step it reads, though
-            # it reads no body itself (`holds_body?/2`).
-            follows?: follows?,
-            stoppable?: optional_flag(module, :stoppable?, opts),
-            run_in_task?: optional_flag(module, :run_in_task?, opts),
-            body_handles?: optional_flag(module, :body_handles?, opts),
-            # `true`, or `{:holds, reason}`: whether the step can filter its
-            # body as it passes (`plan_body/3`).
-            streams?: AlterneraProxy.Plugin.streams(module, opts),
-            # Whether the step reads the tenant's variables: a reference in
-            # a setting that takes one, or a name only known at run time.
-            tenant_vars?:
-              not TenantVars.none?(refs) or optional_flag(module, :tenant_vars?, opts),
-            # The parts of the exchange the step can leave a stamped secret
-            # reference in, so the exchange says so without a scan
-            # (`SecretParts`, `note_secret_parts/2`).
-            secret_parts: SecretParts.of(id, settings, ctx.direction, refs),
-            call?: id == "call",
-            for_each?: id == "for_each"
-          }
-          |> with_saved_output(module, step_id, identity)
-
-        {:error, messages} ->
-          prepare_log(identity, :warning, fn ->
-            "Pipeline #{inspect(identity[:pipeline_name])} (#{identity[:pipeline_id]}) " <>
-              "step #{label(path, step_id, id)} has settings its plugin refuses: #{inspect(messages)}"
-          end)
-
-          unavailable(id, step_id, module, feature, messages)
-      end
-    catch
-      kind, reason ->
-        message = caught_message(kind, reason, __STACKTRACE__)
-
-        prepare_log(identity, :error, fn ->
-          "Pipeline #{inspect(identity[:pipeline_name])} (#{identity[:pipeline_id]}) " <>
-            "step #{label(path, step_id, id)} could not be prepared, it will not run: #{message}"
-        end)
-
-        unavailable(id, step_id, module, feature, [
-          "the plugin could not prepare its settings: #{message}"
-        ])
-    end
-  end
-
-  # The phases a section's direction runs in. On error is prepared once per
-  # direction, so every step is prepared for one.
-  defp within_direction(phases, direction) when direction in ["request", "answer"],
-    do: Enum.filter(phases, &(&1 in [:request, :request_body]))
-
-  defp within_direction(phases, "response"),
-    do: Enum.filter(phases, &(&1 in [:response, :response_body]))
-
-  defp within_direction(phases, _direction), do: phases
-
-  # An any-phase step answers or fails where the walk reaches it. After a
-  # step that needs the body it runs in the body phase, so it sees what the
-  # body steps before it did; otherwise in the head phase. A step that
-  # follows (`follows?/1`: it reads a step output, reads no body, and writes
-  # only variables or the response its Implementation makes) is placed the
-  # same way, so it runs right after the body step before it and reads what
-  # that step left. A head step that reads a body step's output and cannot
-  # follow is refused when the pipeline is saved (`FlowCheck`).
-  defp any_phase_needs(needs, false, _exported, _direction, _body_seen?), do: needs
-
-  defp any_phase_needs(needs, true, exported, direction, body_seen?) do
-    {head, body} = direction_phases(direction)
-
-    cond do
-      body in needs -> [body]
-      body_seen? and body in exported -> [body]
-      head in exported -> [head]
-      true -> needs
-    end
-  end
-
-  # A phase-neutral step (`Plugin.neutral?/1`: it reads no body and writes
-  # only variables) runs in its head phase, as it always has, except inside
-  # a choice that waits for the body, where the walk reaches it only in the
-  # body phase: it runs there, after the body steps before the choice.
-  defp neutral_needs(needs, false, _exported, _ctx), do: needs
-
-  defp neutral_needs(needs, true, exported, %{waiting: true, direction: direction}) do
-    {_head, body} = direction_phases(direction)
-    if body in exported, do: [body], else: needs
-  end
-
-  defp neutral_needs(needs, true, _exported, _ctx), do: needs
-
-  defp direction_phases("response"), do: {:response, :response_body}
-  defp direction_phases(_request), do: {:request, :request_body}
-
-  # A step that reaches outside (`side_effect?/0`) is marked so; in a
-  # preview, unless it is the step being played, it carries the output the
-  # pipeline saved for it (`Pipelines.SavedStepOutputs`), which its dry run then
-  # writes.
-  defp with_saved_output(step, module, step_id, identity) do
-    if function_exported?(module, :side_effect?, 0) and module.side_effect?() == true do
-      saved =
-        case Map.get(identity, :step_outputs) do
-          %{} = outputs when is_binary(step_id) and step_id != "" ->
-            if played_step?(identity, step_id), do: nil, else: Map.get(outputs, step_id)
-
-          _none ->
-            nil
-        end
-
-      step
-      |> Map.put(:side_effect?, true)
-      |> then(&if(is_map(saved), do: Map.put(&1, :saved, saved), else: &1))
-    else
-      step
-    end
-  end
-
   # In a preview, a step that reaches outside and has no saved output
   # takes the output of the call it made on the recorded exchange, when the
   # preview found one (`Pipelines.ApiActions.recorded_outputs/4`): read from
@@ -1728,112 +620,6 @@ defmodule AlterneraProxy.Pipelines.Runner do
         "no_stub",
         "the test has no answer for call #{ordinal + 1} of step #{Map.get(step, :id)}"
       )
-
-  defp played_step?(identity, step_id),
-    do: is_binary(step_id) and Map.get(identity, :run_step_id) == step_id
-
-  # An optional plugin callback answering yes or no for the prepared
-  # settings; false when the plugin does not define it.
-  defp optional_flag(module, callback, opts) do
-    function_exported?(module, callback, 1) and apply(module, callback, [opts]) == true
-  end
-
-  @doc """
-  The tenant-variable references a step's stored `settings` hold in the
-  settings its plugin says take them (`templates/1`), by kind.
-  """
-  @spec var_refs(module(), map()) :: TenantVars.refs() | :unknown
-  def var_refs(module, settings) do
-    if function_exported?(module, :templates, 1) do
-      module.templates(settings) |> Enum.map(&elem(&1, 0)) |> TenantVars.refs_in()
-    else
-      %{plain: [], secret: []}
-    end
-  rescue
-    # Unknown is not none: the step is given the variables, so a reference
-    # in it still resolves (or fails) when it runs.
-    error ->
-      Logger.error(
-        "Could not read the variable references of #{inspect(module)}'s settings: " <>
-          "#{inspect(error.__struct__)}: #{Exception.message(error)}"
-      )
-
-      :unknown
-  end
-
-  # A module written against the contract before `load/1` existed (not
-  # through `use AlterneraProxy.Plugin`) is loaded strictly.
-  defp load(module, settings) do
-    if function_exported?(module, :load, 1) do
-      module.load(settings)
-    else
-      with {:ok, opts} <- module.init(settings), do: {:ok, opts, []}
-    end
-  end
-
-  defp log_skipped([], _label, _identity), do: :ok
-
-  defp log_skipped(skipped, label, identity) do
-    Enum.each(skipped, fn entry ->
-      prepare_log(identity, :warning, fn ->
-        "Pipeline #{inspect(identity[:pipeline_name])} (#{identity[:pipeline_id]}) " <>
-          "step #{label} has a stored entry its plugin cannot use; " <>
-          "it is skipped and the rest of the step runs: #{entry}"
-      end)
-    end)
-  end
-
-  # A pivotless flow's steps are prepared once more for each direction a
-  # Call may run them in (`prepare/2`'s `call`); what those preparations
-  # find was logged by the flow's own, or is only what a direction refuses
-  # (a response target on the request side), which the step does not do
-  # where it stands. They log nothing (`:quiet_prepare`).
-  defp prepare_log(identity, level, message) do
-    if Map.get(identity, :quiet_prepare) != true, do: Logger.log(level, message)
-    :ok
-  end
-
-  # How a log line names a step: its path, its step id (or the plugin id
-  # when it has none) and its plugin id: `flow/0 "transform-1" (transform)`.
-  defp label(path, step_id, plugin_id) do
-    "#{path} #{inspect(step_id || plugin_id)} (#{plugin_id})"
-  end
-
-  defp unavailable(id, step_id, module, feature, errors) do
-    %{
-      plugin: id,
-      id: step_id,
-      module: module,
-      feature: feature,
-      opts: nil,
-      error: errors,
-      skipped: [],
-      contexts: %{},
-      needs: []
-    }
-  end
-
-  defp context(identity, path, step_id, phase, {section, side}) do
-    context = %{
-      tenant_id: Map.get(identity, :tenant_id),
-      pipeline_id: Map.get(identity, :pipeline_id),
-      pipeline_name: Map.get(identity, :pipeline_name),
-      step: step_id || path,
-      path: path,
-      section: section,
-      side: side,
-      phase: phase
-    }
-
-    # A preview runs the steps on a recorded exchange (`Pipelines.Preview`):
-    # a step with effects outside the exchange describes them instead, but
-    # for the one step the preview plays, which runs for real.
-    cond do
-      Map.get(identity, :dry_run?) != true -> context
-      played_step?(identity, step_id) -> Map.put(context, :play?, true)
-      true -> Map.put(context, :dry_run?, true)
-    end
-  end
 
   # ── reading prepared pipelines ─────────────────────────────────────────
 
@@ -2003,6 +789,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
           :pipeline_vars,
           :pipeline_state,
           :pipeline_result,
+          :pipeline_owner,
           :pipeline_dry_run,
           :pipeline_recorded_outputs,
           :pipeline_called_drafts,
@@ -3761,6 +2548,24 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp with_fail_closed_type(summary, _request, _failing, _content_type), do: summary
 
+  @doc false
+  # An error stop the engine makes for `request` outside any cascade (the
+  # pipelines could not be read, a compiled module crashed after a step
+  # ran): the shape `fail_cascade/3` leaves in `:pipeline_result`, with
+  # the answer every error stop carries (`LocalAnswer.for_stop/1`).
+  @spec fail_closed_stop(Error.t(), map()) :: map()
+  def fail_closed_stop(%Error{} = error, request) do
+    type = fail_closed_type(request, request, nil)
+
+    %{
+      status: :error,
+      error: error,
+      handled_by: nil,
+      fail_closed_type: type,
+      fail_closed_answer: fail_closed_answer(error, request, type)
+    }
+  end
+
   @doc """
   The answer an exchange that fails closed on `error` sends
   (`Pipelines.ErrorAnswer`): at the `pipeline_error_detail` of the
@@ -4516,9 +3321,19 @@ defmodule AlterneraProxy.Pipelines.Runner do
     do:
       cache_decided(node, frame, {:bypass, "dry_run"}, Map.put(target, :skipped_write, "dry_run"))
 
+  # The process a flight is led by: the one that serves the exchange and
+  # completes the fill as the response arrives. That is this process, unless
+  # the request names another as `pipeline_owner`: the HTTP/2 codec runs the
+  # request-phase decision in a task of its own and names itself, so the
+  # flight outlives the task, its waiters are released by the codec's
+  # `release_stream/3` (`Flight.release/1` under the codec's pid), and the
+  # response-side fill, which runs in the codec, finds the flight it leads.
+  defp flight_owner(%{msg: %{pipeline_owner: pid}}) when is_pid(pid), do: pid
+  defp flight_owner(_frame), do: self()
+
   defp join_flight(node, frame, target) do
     flight_key = {target.tenant, target.ref, target.entry_key}
-    leader = {self(), exchange_id(frame) || make_ref()}
+    leader = {flight_owner(frame), exchange_id(frame) || make_ref()}
     wait_ms = node.wait_ms || Store.settings(target.tenant).cache_wait_ms
     wait_ms = Flight.wait_ms(wait_ms, div(max(budget_left(frame), 0), 1000))
 
@@ -5362,7 +4177,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
       _ ->
         if function_exported?(step.module, phase, 3) do
-          context(
+          Prepare.context(
             pipeline_identity(frame.pipeline),
             Map.get(step, :path),
             Map.get(step, :id),
@@ -5622,10 +4437,25 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # The body and the bodies in the step's view are `Plugin.Body` handles
   # until here: they are read where the step runs (`run_materialized/3`),
   # and a file-backed one always runs the step in a task, so the exchange's
-  # process never holds a spooled body. A step whose plugin says
+  # process never holds a spooled body; the task claims the bytes it will
+  # read from the held-bytes budget first (`run_claimed/3`). A step whose plugin says
   # `body_handles?/1` (the Request step) gets them as handles, unread: it
   # reads what it needs itself (`Plugin.Location.read/2`).
+  # Whether a step ran in this process since `forget_step_ran/0`: the
+  # evaluator asks after a compiled module crashed, to tell a crash before
+  # any step (safe to run the cascade again, interpreted) from one after a
+  # step may have reached outside (never run again).
+  @step_ran_key :alternera_proxy_pipelines_step_ran
+
+  @doc false
+  def forget_step_ran, do: Process.delete(@step_ran_key)
+
+  @doc false
+  @spec step_ran?() :: boolean()
+  def step_ran?, do: Process.get(@step_ran_key) == true
+
   defp invoke(step, phase, args, context) do
+    Process.put(@step_ran_key, true)
     heap = heap_limit_words(step, phase, args)
 
     if Map.get(step, :run_in_task?) == true or heap != nil or holds_file?(args),
@@ -5695,7 +4525,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       Task.Supervisor.async_nolink(AlterneraProxy.TaskSupervisor, fn ->
         Enum.each(pdict, fn {key, value} -> Process.put(key, value) end)
         if heap, do: limit_heap(heap)
-        outcome = run_caught(step, phase, args)
+        outcome = run_claimed(step, phase, args)
         # The step's reductions were spent here, and a Script's sandbox
         # reported its own to this process, not to the one measuring.
         {Reductions.now(), outcome}
@@ -5733,6 +4563,54 @@ defmodule AlterneraProxy.Pipelines.Runner do
       nil ->
         {:error, "timeout", "the step was stopped after #{wait} ms"}
     end
+  end
+
+  # The bytes a file-backed body takes once read (`run_materialized/3`) are
+  # claimed from the instance's held-bytes budget first, here in the task
+  # that will hold them. The codec's claim covered what the hold keeps in
+  # memory, at most its spool threshold (`BodyRewrite.claim_hold/2`); the
+  # rest went to disk, and under an unlimited hold that is the whole body.
+  # A refused claim fails the step as `memory_limit` with nothing read; the
+  # budget logs the refusal itself, once a second, so this adds no line. A
+  # step that takes handles (`body_handles?/1`) reads what it needs itself
+  # and claims nothing.
+  defp run_claimed(%{body_handles?: true} = step, phase, args), do: run_caught(step, phase, args)
+
+  defp run_claimed(step, phase, args) do
+    case file_bytes(args) do
+      0 ->
+        run_caught(step, phase, args)
+
+      bytes ->
+        case HeldBytesBudget.claim(bytes) do
+          {:ok, claim} ->
+            try do
+              run_caught(step, phase, args)
+            after
+              HeldBytesBudget.release(claim)
+            end
+
+          {:error, :budget_exhausted} ->
+            {:returned,
+             {:error, "memory_limit",
+              "the held-bytes budget could not take the #{bytes} bytes the step reads"}}
+        end
+    end
+  end
+
+  # The size of every file-backed body the step reads, each file once: its
+  # own and the bodies of its view.
+  defp file_bytes(args) do
+    args
+    |> Enum.flat_map(fn
+      body when is_tuple(body) -> [body]
+      %{view: %{} = view} -> [view.request_body, view.response_body]
+      _other -> []
+    end)
+    |> Enum.filter(&Body.file?/1)
+    |> Enum.uniq()
+    |> Enum.map(&Body.size/1)
+    |> Enum.sum()
   end
 
   defp run_caught(step, phase, args) do
@@ -5994,6 +4872,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end
   catch
     kind, reason ->
+      log_crash(step, frame, kind, reason, __STACKTRACE__)
+
       {:failed, step_error(step, frame, "crashed", caught_message(kind, reason, __STACKTRACE__)),
        frame}
   end
@@ -6640,6 +5520,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end
   catch
     kind, reason ->
+      log_crash(step, frame, kind, reason, __STACKTRACE__)
+
       {:failed, step_error(step, frame, "crashed", caught_message(kind, reason, __STACKTRACE__)),
        frame}
   end
@@ -7740,12 +6622,31 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp describe_result(result) when is_atom(result), do: inspect(result)
   defp describe_result(_result), do: "of another type"
 
+  # A step that raised, threw or exited is a fault of the proxy or the
+  # plugin, and the failure the pipeline records carries only the message
+  # (`caught_message/3`): the stacktrace goes to the log here, at error
+  # whatever the pipeline's failure log level, with the exchange and
+  # trace ids the failure line carries.
+  defp log_crash(step, frame, kind, reason, stacktrace) do
+    identity = failure_identity(step, frame)
+
+    Logger.error(
+      "Pipeline #{inspect(identity.pipeline_name)} (#{identity.pipeline_id}) step " <>
+        "#{Prepare.label(identity.path, identity.step_id, identity.plugin)} crashed in " <>
+        "#{identity.phase} for exchange #{identity.exchange_id || "unknown"}:\n" <>
+        Exception.format(kind, reason, stacktrace),
+      exch_id: identity.exchange_id,
+      trace_id: Map.get(identity, :trace_id)
+    )
+  end
+
   # A raise reads as its message, as it always has; a throw or an exit says
-  # which it was.
-  defp caught_message(:error, reason, stacktrace),
+  # which it was. Public for `Prepare`, which catches a plugin's `load/1`.
+  @doc false
+  def caught_message(:error, reason, stacktrace),
     do: :error |> Exception.normalize(reason, stacktrace) |> Exception.message()
 
-  defp caught_message(kind, reason, _stacktrace), do: "#{kind}: #{inspect(reason, limit: 5)}"
+  def caught_message(kind, reason, _stacktrace), do: "#{kind}: #{inspect(reason, limit: 5)}"
 
   # The exchange a failure belongs to. The request phase sees the request,
   # which carries it as `id` when the forwarder set one; later phases run
@@ -7859,7 +6760,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     |> log_at(
       fn ->
         "Pipeline #{inspect(step.pipeline_name)} (#{step.pipeline_id}) " <>
-          "step #{label(step.path, step.step_id, step.plugin)} failed in #{step.phase} " <>
+          "step #{Prepare.label(step.path, step.step_id, step.plugin)} failed in #{step.phase} " <>
           "for exchange #{step.exchange_id || "unknown"}: #{error.type}: #{error.message}"
       end,
       exch_id: step.exchange_id,

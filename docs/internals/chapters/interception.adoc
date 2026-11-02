@@ -25,10 +25,11 @@ pattern-matched dispatch instead of a loop over the tenant's definitions.
   plugins, the settings Rewrite and Transform share, and the JSON Schema
   checks Validate runs.
 
-| `Pipelines.Runner`, `Runner.Result`, `Runner.Error`, `Pipelines.CallTargets`
+| `Pipelines.Runner`, `Runner.Prepare`, `Runner.Result`, `Runner.Error`, `Pipelines.CallTargets`
 | Walks a matched pipeline's sections; the only caller of plugin phases;
   On error, budgets and pipeline calls; plans and runs a streamed body
-  (<<streaming-steps>>).
+  (<<streaming-steps>>). `Runner.Prepare` turns the stored lists into the
+  prepared form the walk reads.
 
 | `Plugin.Body`, `Proxy.BodySpool`
 | A body the steps hold, in memory or in a file, and the spool that
@@ -125,7 +126,38 @@ the place; the family keeps the list.
 
 The HTTP/1.1 codec fixes the order below and the HTTP/2 codec runs the
 same three stages per stream, pipelines, then mock and spy matching, then the
-response side. Both send an auto-mock CREATE/UPDATE/DELETE request to the
+response side.
+
+[[h2-pending-decision]]
+On HTTP/2 the first stage, the request-phase decision
+(`PipelineHook.decide/4`), does not run in the codec's event loop, which
+serves every stream of the connection: `dispatch_admitted_stream/5`
+starts it in a task (`start_decision/5`, under
+`AlterneraProxy.TaskSupervisor`, unlinked, answering by stream id and a
+token as the auth renewal does) and goes on to the next frame. Until
+2026-11-02 the decision ran inline, and a stream whose steps waited (a
+Request step's call, a large body, a cache flight) held every other
+stream behind it. While it is pending the stream has an entry in the
+stream table with `pending_decision` on it and a recording of the
+request's head, so a client reset releases it as a mock's (its task
+killed, the late outcome ignored by its token, the row recorded with the
+reset), a body that contradicts its `content-length` is refused as it is
+counted, before anything is forwarded, GOAWAY drains it, close cleans it up,
+and its DATA, trailers and stream window credits are queued in order
+with the stream's own window credit withheld (`record_recv_held/4`, so
+one stream can queue its receive window and no more; the connection is
+credited at once). When the task answers (`decision_result/4`) the codec
+continues where the inline path continued, `continue_decided/6`, then
+replays the queue through the paths a fresh frame takes
+(`replay_pending/3`): a stream promoted to a holder, or a streamed
+request to one, gets its queued bytes' credit back as the holder sends
+them; any other is credited then. A connection with no tenant decides
+inline (nothing to run), and one with `@max_pending_decisions` (32)
+streams already pending decides inline too. The decision task names the
+codec as the exchange's owner (`pipeline_owner` on the request,
+`Runner.flight_owner/1`), so a cache flight it leads is led under the
+codec's pid, which outlives the task and releases it with the stream.
+The response side still runs in the loop. Both send an auto-mock CREATE/UPDATE/DELETE request to the
 upstream before matching anything, so the hook sees the real response
 rather than re-recording an existing mock's own answer; the predicate is
 shared, `TestMatcher.auto_mock_mutation?/1`, and H2 evaluates it on the
@@ -409,8 +441,14 @@ pipelines without recompiling or runs a pinned version.
 `Pipelines.Evaluator.evaluate/4` puts `:pipeline_set` on the request
 before the cascade, the compiled module or `:interpreted` (an atom, so a
 request map stays JSON-encodable; `Engine`'s `@pipeline_meta_fields` keeps
-it from making a request "transformed"), and a compiled module that raises
-falls back to interpreted with `:interpreted` on the request.
+it from making a request "transformed"), and a compiled module that raises,
+throws or exits before any step ran falls back to interpreted with
+`:interpreted` on the request. After a step ran it does not: a step may
+have reached outside, and the cascade is not run a second time; the
+request fails closed as a crashed cascade instead (`Runner.fail_closed_stop/2`,
+status 502), and the compiled version stays on the request. The runner
+marks the process when a step runs (`Runner.step_ran?/0`, cleared by the
+evaluator before the module runs).
 `for_request/1` reads `module.match_definitions/0` for a compiled set:
 the `id`, `priority`, `host_pattern` and `conditions` of each enabled
 pipeline the module was compiled from, in priority order, the keys the
@@ -1301,7 +1339,11 @@ MCP tool, an old export) that sends the nodes back without ids.
 
 ==== The runner
 
-`Pipelines.Runner` is the only caller of plugin phases. `prepare/2` turns
+`Pipelines.Runner` is the only caller of plugin phases. `prepare/2` (the
+code is `Runner.Prepare`'s; the runner delegates the name, as it does
+`prepare_pipeline/2`, `prepare_with/6`, `side_direction/2`,
+`produces_response?/1`, `policy/1`, `timeout_ms/1`, `stranded_reason/0`
+and `var_refs/2`) turns
 a pipeline's stored sections and On error into prepared ones once, given the
 pipeline's identity
 (tenant, pipeline id and name), through each plugin's `load/1` (a module
@@ -1798,13 +1840,21 @@ with no budget left fails with `deadline` without running. Script uses
 `time_left_ms`, then `Task.shutdown(task, :brutal_kill)`): a task still
 running then fails the step with `timeout`, one that exits with
 `crashed`, and what the task held, a Request step's socket, closes with
-it. The task's `$callers` names the codec process. Every other plugin
-runs in the codec process and is not interrupted, so a step whose call
-took longer than its time fails afterwards with `timeout` (or
+it. The task's `$callers` names the process that runs the decision.
+Every other plugin runs in that process and is not interrupted, so a step
+whose call took longer than its time fails afterwards with `timeout` (or
 `deadline` when the budget was the smaller), its result discarded
-(`overrun/6`). `stoppable?/1` marks the plugins whose timeout the editor
-shows (Script, Call, Request). The budgets ride from the request phase to the
-later ones in the request's `:pipeline_state` and the codec's exchange.
+(`overrun/6`). On HTTP/1.1 that process is the connection's, and a step
+that does not return holds that connection alone. On HTTP/2 the
+request-phase decision runs in a task of its own
+(<<h2-pending-decision>>), bounded by a wall clock
+(`config :alternera_proxy, :pipeline_decision_timeout_ms`, default the
+longest step timeout, `Runner.max_timeout_ms/0`, plus a second): a
+decision past it is killed and the stream answered 502, and the
+connection's other streams never waited on it. `stoppable?/1` marks the
+plugins whose timeout the editor shows (Script, Call, Request). The
+budgets ride from the request phase to the later ones in the request's
+`:pipeline_state` and the codec's exchange.
 
 [[pipeline-calls]]
 ==== Pipeline calls
@@ -3953,11 +4003,13 @@ are numbered in the order they are stored and the row only moves to a
 newer one, so an older key is one the row no longer names; reading the
 row instead raced a build that stored while the sweep ran.
 The others poll every 2 ms for the stored list, and one that waited
-2,000 ms reads a list of its own and stores nothing; a lock a builder
-left behind is taken over after 5,000 ms. A read that fails is logged and
-not cached, so a database blip during a fill cannot stand as "no
-pipelines" until the tenant's next write; the lock is freed, and the
-next waiter tries. `Pipelines.Cache.clear/2` deletes the lock, then the
+2,000 ms takes the list last served to the tenant on this node, logged
+at warning, and only with none reads a list of its own and stores
+nothing (every waiter reading at once was the herd a slow build made); a
+lock a builder left behind is taken over after 5,000 ms. A read that
+fails is logged and not cached, so a database blip during a fill cannot
+stand as "no pipelines" until the tenant's next write; the lock is freed,
+and the next waiter tries. `Pipelines.Cache.clear/2` deletes the lock, then the
 row, then erases the tenant's keys. A builder checks its lock after it
 has stored, and a lock gone means a clear came while it read: it deletes
 its row and erases its key, so a list read before a save never outlives
@@ -4537,7 +4589,17 @@ clear leaves that row and `erase_pipelines/1` spares its list, the next stored
 list replaces it, and `Cache.clear(:all)` takes both, as `Cache.forget_tenant/1`
 does when a tenant is deleted (`{:tenant_deleted, tenant_id, node}` on
 `pipelines:releases` tells the other nodes). A node that has stored no
-list runs no pipelines, as for any failed read.
+list refuses the request, as for any failed read: the engine puts an
+error stop of type `pipelines_unavailable` (status 503) on the request
+(`Engine.refuse_unread/3`, `Runner.fail_closed_stop/2`), and the codec
+serves it as it serves a cascade's failure. Until 2026-11-02 such a
+request ran no pipelines, which let it past the tenant's auth and routing
+pipelines; `Engine.tenant_pipelines/1`, which pipeline calls read their
+callees from, still answers an empty list there. A read the database
+refused rather than failed to answer (an `Ash.Error.Invalid` whose errors
+are all the query's own, `Ash.Error.Query.*`: an id that is no tenant's;
+`Releases.refused_query?/1`) is no failed read: `Releases.live_pipelines/1`
+answers an empty list for it, as it does for a tenant that does not exist.
 
 `Exporter.export_release/2` writes one `pipeline_release` document with the
 selection at its pinned revisions, in reading order (`@release_key_rank`, the
@@ -5038,7 +5100,13 @@ response body step whose view carries the request body the exchange
 kept, that body's size (`heap_limit_words/3`), so a file-backed body is
 sized without being read. The bodies are read inside the task
 (`run_materialized/3`), the step's own body and the bodies of its view,
-the step's own only once. A raise, throw or exit in the task is re-raised
+the step's own only once. Before it reads them the task claims their
+bytes, each file once, from the held-bytes budget below
+(`run_claimed/3`): the codec's claim covered at most the spool
+threshold, and under an unlimited hold the file is the whole body. A
+refused claim fails the step as `memory_limit` with nothing read (the
+budget logs the refusal, once a second), and a granted one is given
+back when the step returns. A raise, throw or exit in the task is re-raised
 in the exchange's process, so it is reported as an inline step's is. A
 Script step gets no heap limit, since its call already runs in a limited
 process of its own; it runs inline unless its body or a view body is a
@@ -5053,6 +5121,8 @@ threshold, the most it keeps in memory (`BodyRewrite.claim_hold/2`; the
 cap is `cap_bytes/1`'s, so an unlimited hold without a spool claims at
 most 16 MiB); a refused claim skips the phase
 with the reason "held-bytes budget" and the body goes on untouched. The
+bytes past the threshold are claimed later, by the step's task as it
+reads the spooled body (above). The
 claim is released where the codec drops the buffer: on H1 when
 `rewrite_request_body/3` and the buffered response path return, on H2 at
 `flush_deferred_to_upstream/5`, `flush_deferred_overcap/3`,
@@ -5451,8 +5521,14 @@ Each codec also holds when it cannot stream:
 Nothing streamed is held, so the held-bytes budget, the hold cap and the
 spool threshold do not apply. The recording keeps the body as it came
 (the codec's usual capture) and the body as sent in a spool
-(`<exchange>-held-streamed-<side>`, the exchange's threshold), handed to
-`BodyRewrite.put_rewritten/4` and released with the exchange's held
+(`<exchange>-held-streamed-<side>`, the exchange's threshold), cut at
+the tenant's recording limit (`BodySpool.recording_limit/1`,
+`body_max_size_bytes`): past it the recorder keeps a body's start
+anyway, so the file stops growing there and the rest is only counted.
+`BodySpool.to_recorded_body/1` hands the cut file over with the whole
+body's size, to `BodyRewrite.put_rewritten/5`, and the recorder stores
+it as a body over the limit (`RewrittenBodies.store/5`); the body is
+released with the exchange's held
 bodies, as a held body's rewritten copy is. The side's outcome is
 `streamed` (`BodyRewrite.record_outcome/3`), each step's `:streamed`.
 
@@ -6439,7 +6515,17 @@ A spy whose assertions reference the response body cannot be:
 to the tenant's cap, evaluates against the real bytes, and then emits the
 response re-framed as chunked so an over-cap tail still streams (to an
 HTTP/1.0 client, a body in hand goes with its `Content-Length` and an
-over-cap tail close-delimited; see <<streaming-path>>).
+over-cap tail close-delimited; see <<streaming-path>>). The upstream's
+chunked trailers (`H1Connection`'s `response_trailers`, names
+lower-cased by the decoder) follow the last chunk on every HTTP/1.1
+response path, as the plain relay and the HTTP/2 codec pass them: the
+streamed path's and the overflow leg's terminator carries them
+(`chunked_terminator/1`), and the held path frames a rewritten body
+chunked rather than by its length when there are trailers to send
+(`buffered_payload/5`); an HTTP/1.0 client gets the length and no
+trailers. Until 2026-11-02 the streamed and held paths sent the
+terminator alone, and the trailers reached the recording but not the
+client.
 `H1Connection` hands the forwarder the upstream's header list with names
 lower-cased, so a head the H1 forwarder rebuilds (this one, a rewritten
 body's, or one a response step changed) takes each name the upstream sent
@@ -7000,7 +7086,10 @@ environment its caller names (a test's or probe's `environment_id`; nothing read
 values when it builds its cache, and caches the map per tenant and
 environment in the public ETS table `:variable_substitutor_cache`, which
 `Testing.Changes.InvalidateVariableCache` clears on every variable write
-and environment delete, on every node (below). `AuthProfile` binds a host pattern to a
+and environment delete, on every node (below). A read that fails is
+logged and not cached: the caller runs without variables once and the
+next one asks again (until 2026-11-02 the empty map stood until the next
+write). `AuthProfile` binds a host pattern to a
 grant (OAuth2 client credentials, password, refresh token, or a static
 token); at send time `AuthHostMatcher` finds the best profile for the
 target URL, `AuthTokenCache` ensures a valid token, and `AuthHeaderWriter`
@@ -7076,7 +7165,9 @@ bypasses both the token and the negative entry, and repeats for one key
 within five seconds are answered with the last outcome, so the button
 cannot be used to hammer an identity provider. Every create, update and
 destroy of a profile calls `AuthTokenCache.invalidate_profile/1` and
-`AuthHostMatcher.invalidate/1` from its after-action hook. The matcher
+`AuthHostMatcher.invalidate/1` from its after-action hook; a read of the
+profiles that fails is logged and not cached, so no profile applies to
+that request and the next one asks again. The matcher
 is asked with the whole URL, `match_url/2`, never with a host alone: a
 profile's token must not travel over cleartext or to another port of the
 same host. Over the tenant's enabled profiles it first keeps those whose

@@ -243,15 +243,31 @@ defmodule AlterneraProxy.Pipelines.RunnerFailureTest do
   end
 
   setup do
-    # config/test.exs silences the logger; the failure logs are part of the contract.
-    Logger.put_module_level(Runner, :warning)
-    on_exit(fn -> Logger.delete_module_level(Runner) end)
+    # config/test.exs silences the logger; the failure logs are part of the contract
+    # (preparing logs from `Runner.Prepare`, the walk from `Runner`).
+    Logger.put_module_level([Runner, Runner.Prepare], :warning)
+    on_exit(fn -> Logger.delete_module_level([Runner, Runner.Prepare]) end)
     attach_step_errors()
     :ok
   end
 
+  describe "the step marker the evaluator's double-run guard reads" do
+    test "the process is marked once a step ran" do
+      Runner.forget_step_ran()
+      refute Runner.step_ran?()
+
+      capture_log(fn ->
+        Runner.run_request(pipeline(%{on_receive: header_steps()}), @request)
+      end)
+
+      assert Runner.step_ran?()
+      Runner.forget_step_ran()
+      refute Runner.step_ran?()
+    end
+  end
+
   describe "a throw or an exit is a crashed step, like a raise" do
-    for module <- [Thrower, Exiter] do
+    for {module, formatted} <- [{Thrower, "** (throw) :thrown"}, {Exiter, "** (exit) :gone"}] do
       test "#{inspect(module)} in the request phase, under continue" do
         steps = [continue(raw(unquote(module))) | header_steps()]
 
@@ -270,6 +286,9 @@ defmodule AlterneraProxy.Pipelines.RunnerFailureTest do
           end)
 
         assert log =~ "failed in request"
+        # The stacktrace goes to the log, at error, beside the failure line.
+        assert log =~ "crashed in request"
+        assert log =~ unquote(formatted)
 
         assert_received {:step_error,
                          %{path: "on_receive/0", phase: :request, error_type: "crashed"}}
@@ -347,7 +366,7 @@ defmodule AlterneraProxy.Pipelines.RunnerFailureTest do
   # proxy's fault and an error whatever the pipeline says.
   describe "the level a failure is logged at" do
     defp failure_log(level, steps, module_level) do
-      Logger.put_module_level(Runner, module_level)
+      Logger.put_module_level([Runner, Runner.Prepare], module_level)
 
       capture_log([level: :debug], fn ->
         extra = if level, do: %{failure_log_level: level}, else: %{}

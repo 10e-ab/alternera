@@ -33,6 +33,9 @@ defmodule AlterneraProxy.Testing.TestsStorage do
   @compilation_status_cache :test_compilation_status_cache
   # 1 minute TTL
   @cache_ttl_ms 60_000
+  # How long a failed read answers for: the stale status (or `:not_found`)
+  # it had, re-armed for this long, or the failure itself when it had none.
+  @failed_read_ttl_ms 5_000
 
   @doc """
   Initialize ETS cache for compilation status.
@@ -143,7 +146,8 @@ defmodule AlterneraProxy.Testing.TestsStorage do
     case check_status_cache(tenant_id) do
       {:ok, _} = result -> result
       {:error, :not_found} = result -> result
-      :miss -> fetch_and_cache_status(tenant_id)
+      :miss -> fetch_and_cache_status(tenant_id, nil)
+      {:stale, stale} -> fetch_and_cache_status(tenant_id, stale)
       # A query failure, from a cache entry written before only successes and
       # :not_found were cached. Without this clause it raised CaseClauseError,
       # which `H2HolderCodec.match_before_dispatch/3` rescues as a miss — so a
@@ -158,17 +162,18 @@ defmodule AlterneraProxy.Testing.TestsStorage do
   defp cacheable_status?({:error, :not_found}), do: true
   defp cacheable_status?(_), do: false
 
+  # A fresh row answers; an expired one stays in the table as the stale
+  # answer a failed read falls back to (`fetch_and_cache_status/2`).
   defp check_status_cache(tenant_id) do
     if :ets.whereis(@compilation_status_cache) == :undefined do
       :miss
     else
       case :ets.lookup(@compilation_status_cache, tenant_id) do
         [{^tenant_id, result, expiry}] ->
-          if System.monotonic_time(:millisecond) < expiry do
-            result
-          else
-            :ets.delete(@compilation_status_cache, tenant_id)
-            :miss
+          cond do
+            System.monotonic_time(:millisecond) < expiry -> result
+            cacheable_status?(result) -> {:stale, result}
+            true -> :miss
           end
 
         [] ->
@@ -177,7 +182,7 @@ defmodule AlterneraProxy.Testing.TestsStorage do
     end
   end
 
-  defp fetch_and_cache_status(tenant_id) do
+  defp fetch_and_cache_status(tenant_id, stale) do
     result =
       case TestCompilationStatus.by_tenant(tenant_id,
              actor: AlterneraProxy.SystemActor.new(),
@@ -191,22 +196,40 @@ defmodule AlterneraProxy.Testing.TestsStorage do
 
         {:error, error} ->
           Logger.error(
-            "Failed to get test compilation status for tenant #{tenant_id}: #{inspect(error)}"
+            "Failed to get test compilation status for tenant #{tenant_id}: #{inspect(error)}" <>
+              if(stale, do: " — answering with the status cached before", else: "")
           )
 
           {:error, error}
       end
 
     # Cache a status, and :not_found too (a tenant that has never compiled is
-    # the common case and must not query every request). A query FAILURE is
-    # not cached: it says nothing about the tenant, and caching it made one
-    # transient database error answer for the whole TTL.
-    if cacheable_status?(result) and :ets.whereis(@compilation_status_cache) != :undefined do
-      expiry = System.monotonic_time(:millisecond) + @cache_ttl_ms
-      :ets.insert(@compilation_status_cache, {tenant_id, result, expiry})
+    # the common case and must not query every request), for the TTL. A
+    # query FAILURE says nothing about the tenant: the status cached before
+    # answers for it, re-armed for a short while so an outage costs one read
+    # per tenant every few seconds rather than two per request, and without
+    # one the failure itself answers for that while (until 2026-11-02 it was
+    # never cached, and every request paid the read).
+    cache_status(tenant_id, result, stale)
+  end
+
+  defp cache_status(tenant_id, result, stale) do
+    if :ets.whereis(@compilation_status_cache) != :undefined do
+      now = System.monotonic_time(:millisecond)
+
+      cond do
+        cacheable_status?(result) ->
+          :ets.insert(@compilation_status_cache, {tenant_id, result, now + @cache_ttl_ms})
+
+        stale != nil ->
+          :ets.insert(@compilation_status_cache, {tenant_id, stale, now + @failed_read_ttl_ms})
+
+        true ->
+          :ets.insert(@compilation_status_cache, {tenant_id, result, now + @failed_read_ttl_ms})
+      end
     end
 
-    result
+    if cacheable_status?(result) or stale == nil, do: result, else: stale
   end
 
   @doc """

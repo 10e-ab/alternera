@@ -399,12 +399,18 @@ A CA above the peer is taken as before and the path under it gets OTP's
 own hostname check. It also has a sharp
 edge: a tenant in custom mode with no uploaded rows still asks for
 `:verify_peer` but supplies no `cacerts`, so every dial fails rather than
-quietly falling back to the system store. Unlike the client identities,
-the anchors are not cached: every fresh dial in custom mode reads the
-tenant's `UpstreamCaCertificate` rows from the database and decodes them.
-A failed read is logged and treated as an empty list, so a database
-problem lands in the same state as an empty trust store, and every dial
-for that tenant fails closed.
+quietly falling back to the system store. The anchors are cached per
+tenant in `:upstream_ca_certificate_cache` (public ETS, created by
+`Application.start/2`, `CertificateVerifier.init_cache/0`): a fresh dial
+reads the tenant's `UpstreamCaCertificate` rows, decodes them and keeps
+the result for 60 seconds, and a create, update or destroy of a row
+drops the tenant's entry after its transaction
+(`invalidate_ca_cache/1`). A failed read is logged and answered with the
+entry cached before, re-armed for five seconds, so a database problem
+keeps the anchors a tenant had; only a tenant with none cached lands in
+the same state as an empty trust store, and every dial for it fails
+closed until a read succeeds (until 2026-11-02 every fresh dial read the
+database, and every one failed during an outage).
 
 A pooled connection was verified under the rules in force when it was
 dialled, so a change of the rules retires the tenant's pools

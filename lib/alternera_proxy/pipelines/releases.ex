@@ -267,10 +267,33 @@ defmodule AlterneraProxy.Pipelines.Releases do
         {:ok, pipelines}
 
       {:error, error} ->
-        Logger.error("Failed to fetch pipelines for tenant #{tenant_id}: #{inspect(error)}")
-        :error
+        if refused_query?(error) do
+          # The query was refused, not unanswered (an id that is no
+          # tenant's): such a tenant has no pipelines, which is not a
+          # failed read.
+          Logger.warning("No pipelines for tenant #{tenant_id}: #{Exception.message(error)}")
+          {:ok, []}
+        else
+          Logger.error("Failed to fetch pipelines for tenant #{tenant_id}: #{inspect(error)}")
+          :error
+        end
     end
   end
+
+  # A read the database refused rather than failed to answer: every error
+  # is the query's own (`Ash.Error.Query.*`, an id the filter cannot take),
+  # none the data layer's (`Ash.Error.Invalid.Unavailable` is a lock that
+  # could not be had, and shares the class). Such a read is "no rows";
+  # anything else is a read that may succeed next time, and the engine
+  # refuses the request meanwhile (`Engine.refuse_unread/3`).
+  defp refused_query?(%Ash.Error.Invalid{errors: [_ | _] = errors}) do
+    Enum.all?(errors, fn
+      %module{} -> module |> Module.split() |> Enum.take(3) == ["Ash", "Error", "Query"]
+      _other -> false
+    end)
+  end
+
+  defp refused_query?(_error), do: false
 
   @doc """
   What preview traffic gets: the release it is aimed at
@@ -308,8 +331,15 @@ defmodule AlterneraProxy.Pipelines.Releases do
         {:ok, false}
 
       {:error, error} ->
-        Logger.error("Failed to read release control of tenant #{tenant_id}: #{inspect(error)}")
-        :error
+        # A refused query (an id that is no tenant's) reads as `{:ok, nil}`
+        # does: no such tenant, not a failed read.
+        if refused_query?(error) do
+          {:ok, false}
+        else
+          Logger.error("Failed to read release control of tenant #{tenant_id}: #{inspect(error)}")
+
+          :error
+        end
     end
   end
 

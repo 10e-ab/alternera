@@ -83,7 +83,8 @@ completes, the codec hands over the captured request and response, the
 timing fields, and the connection-level context, and
 `HttpExchangeRecorder.build_and_record_async/4` builds the row
 (`record_exchange_async/4` is the same commit for the WebSocket-upgrade
-exchange). Building includes redaction (below) and deciding where each
+exchange); both first hold the codec's process at `ExchangeBuffer`'s
+watermark (<<recording-backpressure>>). Building includes redaction (below) and deciding where each
 body lives. The row's `url` and `Host` are the client's on every path;
 where a pipeline sent the request goes into `forwarded_url` and
 `forwarded_host`, nil unless a pipeline moved it (<<interception>>). A
@@ -287,10 +288,13 @@ salvage pass is also kept off the hot path of an outage, because
 row-by-row inserts against a dead pool cost one checkout timeout each,
 serially, in the buffer process.
 
+[[recording-backpressure]]
 === Backpressure
 
-One buffer has it, `WebSocketMessageBuffer`; the other four have none,
-by measurement rather than by omission. A producer's cost is one
+Three buffers have it, `WebSocketMessageBuffer`, `ExchangeBuffer` and
+`Pipelines.ExecutionBuffer`, on one mechanism, `Proxy.RecordingWatermark`;
+`WebSocketSessionBuffer` and `TestExecutionBuffer` have none, by
+measurement rather than by omission. A producer's cost is one
 `:ets.insert` into a public table. The flusher drains in bounded parallel
 batches, drains again immediately while a backlog remains, and backs off
 for a second when a pass makes no progress. Rows are size-bounded before
@@ -298,25 +302,45 @@ they are queued (bodies are truncated to the inline threshold or already
 spilled to a file), so queue depth is the memory bound and bytes need not
 be counted.
 
-`WebSocketMessageBuffer` holds its producers at a watermark. After its
-insert a producer reads the table's size, and above `high_water_rows`
-(200,000) it makes a blocking `GenServer.call(buffer, :await_capacity,
-:infinity)` that the flusher answers after the drain pass that brings the
-table down to `low_water_rows` (100,000), or at once when it is already
-there. The producer is the relay process, so a held producer is a relay
-that has stopped reading its sockets: the peers' TCP windows fill and the
-clients slow to the rate the database takes rows at. The row is in the
-table before the wait starts, so nothing is shed. A flusher that is not
-there to answer (it is restarting) is asked again every 100 ms, and the
-exit never reaches the relay. The marks are read from `config
-:alternera_proxy, :websocket_message_buffer` on every use. They come from the load tiers
-that were measured: the heavy tier peaks at about 120,000 buffered rows
-and drains in seconds, under the high mark, so it is never held; the
-overload tier peaked at about 400,000 rows and 1 GB, and is held at half
-of that. The flusher logs a warning when the first producer is held and
-an info line when none is held any more, each held producer emits
-`[:alternera_proxy, :websocket_message_buffer, :backpressure]` with its
-wait and its reason, and `stats/0` reports `held_producers`.
+A buffer with the watermark holds its producers (`RecordingWatermark.hold/2`).
+A producer reads the table's size, and above `high_water_rows` it makes
+a blocking `GenServer.call(buffer, :await_capacity, :infinity)` that the
+flusher answers after the drain pass that brings the table down to
+`low_water_rows` (`RecordingWatermark.await/5` and `release/2`, the
+flusher keeping the held producers in its state), or at once when it is
+already there. A flusher that is not there to answer (it is restarting)
+is asked again every 100 ms, and the exit never reaches the producer.
+Each buffer's marks are read from its own config key on every use, the
+flusher logs a warning when the first producer is held and an info line
+when none is held any more, each held producer emits the buffer's
+`:backpressure` event with its wait and its reason, and `stats/0`
+reports `held_producers`. Who the producer is differs:
+
+* `WebSocketMessageBuffer`: the relay process, after its insert (200,000
+  and 100,000 rows, `config :alternera_proxy, :websocket_message_buffer`).
+  A held producer is a relay that has stopped reading its sockets: the
+  peers' TCP windows fill and the clients slow to the rate the database
+  takes rows at. The row is in the table before the wait starts, so
+  nothing is shed. The marks come from the load tiers that were measured:
+  the heavy tier peaks at about 120,000 buffered rows and drains in
+  seconds, under the high mark, so it is never held; the overload tier
+  peaked at about 400,000 rows and 1 GB, and is held at half of that.
+* `ExchangeBuffer`: the connection process, before it starts the
+  recording task (`ExchangeBuffer.hold_producer/1`, called by
+  `HttpExchangeRecorder.build_and_record_async/4` and
+  `record_exchange_async/4`; 100,000 and 50,000 rows, `config
+  :alternera_proxy, :exchange_buffer`). The task is never held: a held
+  task would hold its row's memory as the table does. A held producer is
+  a codec that has stopped reading its connection; on HTTP/2 that is the
+  whole connection. The marks sit under the message buffer's because an
+  exchange row carries its headers and a preview of each body.
+* `Pipelines.ExecutionBuffer`: whoever calls `enqueue/1`, after its
+  insert, which in the normal path is `ExchangeBuffer`'s flusher in the
+  drain pass that made the exchange rows durable (200,000 and 100,000
+  rows, `config :alternera_proxy, :pipeline_execution_buffer`). A held
+  producer is an exchange buffer that stops draining, grows to its own
+  high mark and holds the connection processes in turn: the chain ends at
+  the clients.
 
 The marks are node-wide, since the memory is, and the room between them
 is divided per tenant. Beside the rows the buffer keeps
@@ -331,29 +355,81 @@ share or the table down to low water; a producer whose tenant is within
 its share is held only above high water, for the reason `:high_water`,
 until low water. One tenant's flood is therefore held at low water while
 the other tenants keep recording, and a tenant alone, whose share is the
-whole high mark, sees the two marks and nothing else. The message buffer has it
-and the others do not because one WebSocket peer can produce rows at wire
-speed for as long as it likes, while an HTTP exchange is one row per
-request that an upstream answered.
+whole high mark, sees the two marks and nothing else. `ExchangeBuffer`
+counts its rows per tenant the same way (`:exchange_buffer_tenant_rows`,
+counted up as the row is queued and down as it leaves); the execution
+buffer has the two marks and no share, since its producer is the
+exchange buffer's flusher, not a tenant's connection.
 
-For `ExchangeBuffer`, `ExecutionBuffer`, `WebSocketSessionBuffer` and
-`TestExecutionBuffer`
-nothing on the ingest path checks the table's size, and no codec waits
-for a flusher. The tripwire there is `Telemetry.RecordingBufferDepth`,
-which samples every buffer's ETS depth and mailbox each second and logs a
-throttled warning past 5,000 rows. It observes only. A deployment that
-logs that warning for one of them repeatedly under sustained load, not
-bursts, is the trigger for giving it the same watermark.
+For `WebSocketSessionBuffer` and `TestExecutionBuffer` nothing on the
+ingest path checks the table's size, and no codec waits for a flusher.
+The tripwire there is `Telemetry.RecordingBufferDepth`, which samples
+every buffer's ETS depth and mailbox each second and logs a throttled
+warning past 5,000 rows. It observes only. A deployment that logs that
+warning for one of them repeatedly under sustained load, not bursts, is
+the trigger for giving it the same watermark.
 
-The consequence for those four is that a database outage costs memory,
+The consequence for those two is that a database outage costs memory,
 not traffic: inserts fail transiently, the flusher keeps the rows and
 retries, the tables grow at the ingest rate, and everything drains when
-the database returns. For WebSocket messages an outage costs memory up to
-the high mark and traffic after it: the relays that record are held until
-the database returns. Nothing is dropped either way; the only removal
-path is quarantine of a row the database itself rejects. There is no
-outage mode and no notification machinery beyond the depth telemetry and
-the watermark's two log lines.
+the database returns. For messages, exchanges and executions an outage
+costs memory up to the high mark and, by default, traffic after it: the
+relays and connections that record are held until the database returns.
+Nothing is dropped either way; the only removal path is quarantine of a
+row the database itself rejects, and what a tenant chooses below.
+
+[[recording-outage-policy]]
+==== A database outage, per tenant
+
+`Proxy.RecordingOutage` keeps one flag for the node: whether the
+recording database is reachable, as the buffers last saw it.
+`RecordingRetry.insert_classified/3`, which every buffer's flush goes
+through, sets it on a bulk insert that fails with a known-transient
+error (`known_transient?/1`: the connection is gone, the pool checkout
+timed out, the server is restarting) and clears it on the next insert
+that lands. A database that is merely too slow to take a checkout flips
+it too, for as long as that lasts. The transitions are logged, once
+each, and emit `[:alternera_proxy, :recording_outage, :down]` and
+`[:up]` (the latter with the outage's `duration_ms` and the rows
+`shed`).
+
+While the flag is set, a producer that `RecordingWatermark.hold/2`
+would hold is treated by its tenant's `database_outage_policy` instead,
+read off the settings cache through `Settings.get_database_outage_policy/1`
+(the spec's `policy` function; the execution buffer, whose rows carry no
+tenant at the watermark, always holds):
+
+* `:hold`, the default: held as under any other load. The policy's
+  first sentence stands, a dead database is a slow one.
+* `:pass`: not held. `hold/2` answers `:shed`, the buffer's event
+  carries `shed: true`, and the row is counted against the tenant in
+  `:recording_outage_shed` (owned by `RecordingBufferTables`, keyed by
+  tenant and kind). `ExchangeBuffer.hold_producer/1` passes `:shed` to
+  the recorder, which then starts no recording task;
+  `WebSocketMessageBuffer` takes the row it just inserted out again.
+* `:refuse`: shed the same way, and the request is refused at its door.
+  Both codecs ask `ExchangeBuffer.refusing?/1` before anything is
+  matched or dialled (`H1PoolForwarder.forward_parsed_request/2`,
+  `H2HolderCodec.dispatch_valid_stream/5`): true when the database is
+  away, the policy is `:refuse` and the buffer is where the tenant would
+  be held (`RecordingWatermark.reason_to_hold/2`). HTTP/1.1 answers 503
+  with `Retry-After: 2` and closes the connection with the body unread;
+  HTTP/2 answers 503 with `Retry-After` on the stream and follows it
+  with `RST_STREAM(NO_ERROR)` when the client was still sending. The
+  refusal is not recorded (the row would be shed at the same mark) but
+  counted, kind `:refused`.
+
+Below the marks the policy never applies: a row the database will take
+when it returns is kept, whatever the tenant chose, so a short outage
+costs a `:pass` tenant nothing. The first shed row or refusal of a
+tenant in an outage is logged; when the database returns the totals are
+logged, raised as a system notification for the installation
+(`recording_outage`) and one per tenant that shed
+(`recording_outage:<tenant>`, linking to the tenant's Proxy Settings),
+and reset. Those two writes run inline in the flusher that saw the
+database return. The setting itself must be readable while the
+database is away, which is why `SettingsCache` keeps its table through
+a failed load (<<tenancy-and-auth.adoc#settings-cache,the settings cache>>).
 
 The direct writers are the weaker path, and deliberately so. A writer with
 no buffer table behind it holds the only copy of its row in its own

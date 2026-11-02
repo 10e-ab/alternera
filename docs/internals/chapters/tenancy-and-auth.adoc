@@ -1219,6 +1219,7 @@ actor. Retention uniformity is enforced in the worker, which reads the one
 retention value for every table when the installation is unlicensed, rather
 than trusting the stored per-table values.
 
+[[settings-cache]]
 === Settings
 
 Tenant settings live as attributes on `Accounts.Tenant`, edited one
@@ -1239,7 +1240,15 @@ outage. A load that fails does not crash the cache either: this process is
 a `rest_for_one` dependency of the listener, so a raising `init/1` would
 climb the restart-intensity ladder into an application exit. It keeps
 serving whatever survived in the table and retries every five seconds
-instead of at the normal refresh interval until the database comes back. A
+instead of at the normal refresh interval until the database comes back.
+A read that returns an error is such a failed load, not an empty tenant
+list: a refresh deletes every cached tenant the list does not name, and
+until 2026-11-02 an error came back as `%{}` and emptied the cache at the
+first refresh of an outage (`SettingsCache.load_tenant_settings/1`). The
+recording buffers read `database_outage_policy` off this cache while
+the database is away (<<recording.adoc#recording-outage-policy,a
+database outage, per tenant>>), which only works because the table
+survives the outage. A
 tenant write refreshes the cache through a change hook on the node that
 handled the write; other nodes pick it up on the scheduled refresh. The
 codecs read `body_matching_enabled` and `body_match_max_bytes` off the

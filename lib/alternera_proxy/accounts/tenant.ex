@@ -40,6 +40,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
 
   @recording_fields [
     :recording_mode,
+    :database_outage_policy,
     :recorded_hosts,
     :ignored_hosts,
     :save_large_payload_to_file_domains,
@@ -818,6 +819,14 @@ defmodule AlterneraProxy.Accounts.Tenant do
       default :record_all
       public? true
       constraints one_of: [:record_all, :record_selected]
+    end
+
+    attribute :database_outage_policy, :atom do
+      description "What this tenant's traffic does while the recording database is unreachable and a recording buffer is above its high mark: hold (default; traffic waits until the database returns, so nothing goes unrecorded), pass (traffic goes through unrecorded, the shed recordings are counted and a notification says how many when the database returns) or refuse (requests get a 503 with Retry-After before any upstream is dialled, so clients see a quick refusal instead of a stall; what is already in flight is shed as under pass). Below the high mark the three behave the same."
+      default :hold
+      allow_nil? false
+      public? true
+      constraints one_of: [:hold, :pass, :refuse]
     end
 
     attribute :recorded_hosts, {:array, :string} do

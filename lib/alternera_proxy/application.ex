@@ -53,6 +53,7 @@ defmodule AlterneraProxy.Application do
   alias AlterneraProxy.Proxy.WebSocketSessionCleanup
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.SSL.CertificateManager
+  alias AlterneraProxy.SSL.CertificateVerifier
   alias AlterneraProxy.SSL.EndpointCertificateProvisioner
   alias AlterneraProxy.StreamBuffer.ClusterRelay
   alias AlterneraProxy.Telemetry.MetricsAccumulator
@@ -114,6 +115,9 @@ defmodule AlterneraProxy.Application do
 
     # Initialize host-bound authorization profile matcher cache
     AuthHostMatcher.init_cache()
+
+    # The upstream custom CA certificates each tenant's TLS dials verify with
+    CertificateVerifier.init_cache()
 
     # Initialize test compilation status cache
     TestsStorage.init_cache()

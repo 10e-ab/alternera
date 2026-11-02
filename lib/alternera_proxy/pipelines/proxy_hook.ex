@@ -44,6 +44,10 @@ defmodule AlterneraProxy.Pipelines.ProxyHook do
   defdelegate charge_phase(exchange, phase, us), to: Runner
   @impl true
   defdelegate max_call_depth, to: Runner
+  @impl true
+  defdelegate max_step_timeout_ms, to: Runner, as: :max_timeout_ms
+  @impl true
+  defdelegate decision_pdict_entries, to: Engine, as: :instance_pdict_entries
 
   @impl true
   defdelegate run_response(pipelines, response, exchange), to: Runner

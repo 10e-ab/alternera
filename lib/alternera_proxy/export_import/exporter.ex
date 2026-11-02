@@ -767,6 +767,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   defp recording_section(tenant) do
     %{
       "recording_mode" => atom_to_string(tenant.recording_mode),
+      "database_outage_policy" => atom_to_string(tenant.database_outage_policy || :hold),
       "recorded_hosts" => tenant.recorded_hosts || [],
       "ignored_hosts" => tenant.ignored_hosts || [],
       "save_large_payload_to_file_domains" => tenant.save_large_payload_to_file_domains || [],

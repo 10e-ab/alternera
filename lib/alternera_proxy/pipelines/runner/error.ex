@@ -115,6 +115,12 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
     },
     %{type: "crashed", source: "step", description: "A step raised, threw or exited."},
     %{
+      type: "pipelines_unavailable",
+      source: "proxy",
+      description:
+        "The tenant's pipelines could not be read and this node had served none yet, so the request was refused (503) rather than run with no pipeline at all."
+    },
+    %{
       type: "memory_limit",
       source: "step",
       description:

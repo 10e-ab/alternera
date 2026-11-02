@@ -29,6 +29,8 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
   @callback keep_request_body?([map()]) :: boolean()
   @callback charge_phase(exchange(), phase(), integer()) :: exchange()
   @callback max_call_depth() :: pos_integer()
+  @callback max_step_timeout_ms() :: pos_integer()
+  @callback decision_pdict_entries() :: [{atom(), term()}]
 
   # The response.
   @callback run_response([map()], map(), exchange() | nil) :: map()
@@ -125,6 +127,16 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
   def keep_request_body?(pipelines), do: impl().keep_request_body?(pipelines)
   def charge_phase(exchange, phase, us), do: impl().charge_phase(exchange, phase, us)
   def max_call_depth, do: impl().max_call_depth()
+
+  @doc "The longest timeout a step may set: the HTTP/2 codec's decision bound starts from it."
+  def max_step_timeout_ms, do: impl().max_step_timeout_ms()
+
+  @doc """
+  The process-dictionary entries a process that runs the decision on a
+  codec's behalf (the HTTP/2 codec's decision task) copies first: a
+  test's own engine instance, `[]` otherwise.
+  """
+  def decision_pdict_entries, do: impl().decision_pdict_entries()
 
   def run_response(pipelines, response, exchange),
     do: impl().run_response(pipelines, response, exchange)

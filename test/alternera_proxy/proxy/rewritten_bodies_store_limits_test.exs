@@ -168,6 +168,42 @@ defmodule AlterneraProxy.Proxy.RewrittenBodiesStoreLimitsTest do
     refute File.exists?(source)
   end
 
+  # A streamed body's as-sent spool is cut at the recording limit as it is
+  # written (`BodySpool.to_recorded_body/1`): the entry's body is only the
+  # start, and its `size` is the whole body's.
+  test "an entry whose size is over its body's keeps the start with the whole size",
+       %{tenant: tenant} do
+    {:file, source, _} = body = held_file(tenant, :binary.copy("z", 200_000))
+
+    Logger.put_module_level(RewrittenBodies, :warning)
+    on_exit(fn -> Logger.delete_module_level(RewrittenBodies) end)
+
+    capture_log(fn ->
+      stored =
+        RewrittenBodies.store(
+          %{response: %{body: body, content_type: "text/plain", size: @limit + 5}},
+          record_id(),
+          tenant.id,
+          @url
+        )
+
+      assert %{
+               "response" => %{
+                 "storage_type" => "inline_text",
+                 "truncated" => true,
+                 "reason" => "over_size_limit",
+                 "size" => size,
+                 "text" => text
+               }
+             } = stored
+
+      assert size == @limit + 5
+      assert text == :binary.copy("z", AlterneraProxy.BodyStorage.inline_threshold())
+    end)
+
+    refute File.exists?(source)
+  end
+
   # Stored before 2026-10-15: not kept, and still read that way.
   test "an entry stored as not kept still reads as not kept", %{tenant: tenant} do
     for reason <- ["over_size_limit", "too_large_to_redact"] do

@@ -49,6 +49,16 @@ defmodule AlterneraProxy.Pipelines.Engine do
   # Client API
 
   @doc """
+  The process-dictionary entries that point a test process at its own
+  engine instance, for a process that runs the engine on its behalf (the
+  HTTP/2 codec's decision task): `[]` outside such a test.
+  """
+  @spec instance_pdict_entries() :: [{atom(), term()}]
+  def instance_pdict_entries do
+    for key <- [@pdict_server_key], value = Process.get(key), do: {key, value}
+  end
+
+  @doc """
   How this process reaches its engine: the registered name of the
   application-wide singleton, or — inside a test that called
   `start_test_instance/1` — the pid of that test's own instance. Either is a
@@ -239,6 +249,9 @@ defmodule AlterneraProxy.Pipelines.Engine do
   # almost never true even when no semantically-meaningful change
   # happened. Compare only the fields the wire form is derived from.
   @pipeline_meta_fields [
+    # The process that owns the exchange when the decision runs elsewhere
+    # (`Pipelines.Runner.flight_owner/1`).
+    :pipeline_owner,
     :compiled_pipelines_version,
     :pipeline_evaluation_time_us,
     :pipeline_evaluation_mode,
@@ -329,7 +342,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
           # Emit cache telemetry
           :telemetry.execute(
             [:alternera_proxy, :pipelines, :cache, if(cache_hit?, do: :hit, else: :miss)],
-            %{duration: cache_duration, pipelines_count: length(pipelines)},
+            %{duration: cache_duration, pipelines_count: list_length(pipelines)},
             metadata
           )
 
@@ -417,8 +430,25 @@ defmodule AlterneraProxy.Pipelines.Engine do
   """
   @spec tenant_pipelines(String.t()) :: [map()]
   def tenant_pipelines(tenant_id) do
-    {pipelines, _cache_hit?} = get_tenant_pipelines_direct(tenant_id)
-    pipelines
+    case read_tenant_pipelines(tenant_id) do
+      {:ok, pipelines} -> pipelines
+      :unread -> []
+    end
+  end
+
+  @doc """
+  `tenant_pipelines/1` that says when the list could not be read and this
+  node has served none (`:unread`): the request is then refused
+  (`refuse_unread/3`), and the host index that decides the fast path is
+  not built (`Pipelines.Evaluator.has_pipelines_for_host?/3`), since an
+  index of no pipelines would send every request past the refusal.
+  """
+  @spec read_tenant_pipelines(String.t()) :: {:ok, [map()]} | :unread
+  def read_tenant_pipelines(tenant_id) do
+    case get_tenant_pipelines_direct(tenant_id) do
+      {:unread, _cache_hit?} -> :unread
+      {pipelines, _cache_hit?} -> {:ok, pipelines}
+    end
   end
 
   # How long a builder's lock on a tenant's list holds before another may
@@ -492,12 +522,14 @@ defmodule AlterneraProxy.Pipelines.Engine do
   # finds its token gone once it has stored, and takes its list back out:
   # it never stands for pipelines a save has changed. A waiter that sees
   # neither a list nor a lock (the build failed, or was cleared) tries to
-  # build itself; one that waited 2,000 ms builds a list of its
-  # own and stores nothing. A read that failed is not cached: "could not
-  # read" is not "no pipelines", and an empty entry would stand until the
-  # tenant's next pipeline write. That request gets the list last stored
-  # (`last_served/1`): with nothing to run, a tenant's auth and routing
-  # pipelines are all skipped at once.
+  # build itself; one that waited 2,000 ms takes the list last stored, and
+  # only with none builds a list of its own, storing nothing (every waiter
+  # reading the database at once was the herd a slow build made). A read
+  # that failed is not cached: "could not read" is not "no pipelines", and
+  # an empty entry would stand until the tenant's next pipeline write. That
+  # request gets the list last stored (`last_served/1`), and with none the
+  # request is refused (`:unread`): a tenant's auth and routing pipelines
+  # are never all skipped at once.
   defp fill_pipelines(tenant_id, deadline) do
     lock = {tenant_id, :pipelines_storing}
     token = make_ref()
@@ -532,9 +564,21 @@ defmodule AlterneraProxy.Pipelines.Engine do
         pipelines
 
       :miss ->
-        if System.monotonic_time(:millisecond) >= deadline,
-          do: build_pipelines(tenant_id),
-          else: fill_pipelines(tenant_id, deadline)
+        cond do
+          System.monotonic_time(:millisecond) < deadline ->
+            fill_pipelines(tenant_id, deadline)
+
+          (served = served_list(tenant_id)) != :none ->
+            Logger.warning(
+              "Pipelines of tenant #{tenant_id} still building after #{@fill_wait_ms}ms: " <>
+                "serving the list last served"
+            )
+
+            served
+
+          true ->
+            build_pipelines(tenant_id)
+        end
     end
   end
 
@@ -550,19 +594,31 @@ defmodule AlterneraProxy.Pipelines.Engine do
   # outlives a clear, which is why `erase_pipelines/1` spares that list; the
   # next list stored replaces it, and deleting the tenant drops it
   # (`Cache.forget_tenant/1`). A node that has stored none has nothing to
-  # keep to, and runs no pipelines.
+  # keep to: `:unread`, and the request is refused rather than run with no
+  # pipeline (`refuse_unread/3`; until 2026-11-02 it ran none, which let
+  # every request past the tenant's auth and routing pipelines).
   defp last_served(tenant_id) do
+    case served_list(tenant_id) do
+      :none ->
+        Logger.error("Pipelines of tenant #{tenant_id} unread and none served yet: refusing")
+        :unread
+
+      pipelines ->
+        Logger.error("Pipelines of tenant #{tenant_id} unread: keeping the list last served")
+        pipelines
+    end
+  end
+
+  # The list last served to the tenant on this node, or `:none`.
+  defp served_list(tenant_id) do
     with [{_key, list_key}] <- :ets.lookup(:pipelines_cache, {tenant_id, :pipelines_served}),
          pipelines when is_list(pipelines) <- :persistent_term.get(list_key, :gone) do
-      Logger.error("Pipelines of tenant #{tenant_id} unread: keeping the list last served")
       pipelines
     else
-      _none ->
-        Logger.error("Pipelines of tenant #{tenant_id} unread and none served yet: none run")
-        []
+      _none -> :none
     end
   rescue
-    ArgumentError -> []
+    ArgumentError -> :none
   end
 
   defp read_pipelines(tenant_id) do
@@ -678,7 +734,40 @@ defmodule AlterneraProxy.Pipelines.Engine do
   # `{:ok, pipelines}` or `:error` (logged).
   defp fetch_pipelines_inline(tenant_id), do: Pipelines.Releases.live_pipelines(tenant_id)
 
+  defp list_length(:unread), do: 0
+  defp list_length(pipelines), do: length(pipelines)
+
+  # The tenant's list could not be read and this node has served none: the
+  # request fails closed with a 503 (`Runner.fail_closed_stop/2`), as a
+  # cascade's failure would, so the tenant's auth and routing pipelines
+  # are never skipped for want of a database. Nothing ran, so no execution
+  # is recorded; the stop goes on the exchange's metadata as any other.
+  defp refuse_unread(request, tenant_id, start_time) do
+    error =
+      Error.new(
+        "pipelines_unavailable",
+        "the pipelines of tenant #{tenant_id} could not be read and none were served on " <>
+          "this node yet",
+        status: 503
+      )
+
+    tracked_request =
+      Map.merge(request, %{
+        pipeline_result: Runner.fail_closed_stop(error, request),
+        compiled_pipelines_version: nil,
+        pipeline_evaluation_time_us: System.monotonic_time(:microsecond) - start_time,
+        pipeline_evaluation_mode: :interpreted,
+        record_execution: true,
+        directives: %{}
+      })
+
+    {:ok, tracked_request, []}
+  end
+
   # Evaluate and attach the execution data the recorder writes.
+  defp process_request_direct(request, :unread, tenant_id, start_time, _opts),
+    do: refuse_unread(request, tenant_id, start_time)
+
   defp process_request_direct(request, pipelines, tenant_id, start_time, opts) do
     case Pipelines.Evaluator.evaluate(request, tenant_id, pipelines, opts) do
       {:ok, evaluated_request, applied_pipelines} ->

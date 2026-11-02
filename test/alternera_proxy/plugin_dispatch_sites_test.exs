@@ -31,7 +31,9 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
     "lib/alternera_proxy/pipelines/for_each_skips.ex" => 2,
     "lib/alternera_proxy/pipelines/preview.ex" => 2,
     "lib/alternera_proxy/pipelines/preview_upstream.ex" => 1,
-    "lib/alternera_proxy/pipelines/runner.ex" => 5,
+    # The five the runner had, split by the prepare extraction (2026-11-02).
+    "lib/alternera_proxy/pipelines/runner.ex" => 2,
+    "lib/alternera_proxy/pipelines/runner/prepare.ex" => 3,
     "lib/alternera_proxy/pipelines/saved_step_outputs.ex" => 1,
     "lib/alternera_proxy/pipelines/step.ex" => 1,
     "lib/alternera_proxy/pipelines/store_refs.ex" => 1,

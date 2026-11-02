@@ -207,6 +207,66 @@ defmodule AlterneraProxy.Proxy.BodySpoolTest do
     end
   end
 
+  # A spool nothing but the recording reads (a streamed body as sent) is
+  # opened with the tenant's recording limit as `:max_size`: the recorder
+  # keeps a body's start past it, so the rest is counted, not written.
+  describe "with a max_size" do
+    test "the file stops at the cap; to_recorded_body/1 gives it with the whole size" do
+      bytes = :crypto.strong_rand_bytes(5_000)
+
+      spool =
+        feed_all(open(max_size: 3_000), [
+          binary_part(bytes, 0, 2_500),
+          binary_part(bytes, 2_500, 2_500)
+        ])
+
+      assert BodySpool.size(spool) == 5_000
+      assert {:ok, {:file, path, 3_000}, 5_000} = BodySpool.to_recorded_body(spool)
+      assert File.read!(path) == binary_part(bytes, 0, 3_000)
+    end
+
+    test "a cap under the threshold keeps the start in memory" do
+      spool = feed_all(open(max_size: 500), [:binary.copy("x", 400), :binary.copy("y", 1_600)])
+
+      assert {:ok, {:inline, kept}, 2_000} = BodySpool.to_recorded_body(spool)
+      assert kept == :binary.copy("x", 400) <> :binary.copy("y", 100)
+    end
+
+    test "a body within the cap is whole" do
+      spool = feed_all(open(max_size: 3_000), [:binary.copy("x", 2_000)])
+      assert {:ok, {:file, _path, 2_000}, 2_000} = BodySpool.to_recorded_body(spool)
+    end
+
+    test "a spool without a cap gives the whole body and its size" do
+      spool = feed_all(open(), [:binary.copy("x", 2_000)])
+      assert {:ok, {:file, _path, 2_000}, 2_000} = BodySpool.to_recorded_body(spool)
+
+      assert {:ok, {:inline, "abc"}, 3} =
+               open() |> feed_all(["abc"]) |> BodySpool.to_recorded_body()
+    end
+
+    # A spool the steps read is never capped; one that was is no body for them.
+    test "to_body/1 gives a capped spool up as failed, with its file" do
+      spool = feed_all(open(max_size: 3_000), [:binary.copy("x", 5_000)])
+      assert {:error, :spool_failed} = BodySpool.to_body(spool)
+
+      assert Path.wildcard(
+               Path.join(BodyStorage.date_dir(@tenant_id, Date.utc_today()), "*-held-*")
+             ) == []
+    end
+
+    test "keep_fresh/1 moves a capped file's modification time" do
+      spool = feed_all(open(max_size: 3_000), [:binary.copy("x", 5_000)])
+      path = spool.tee.file_path
+      File.touch!(path, System.os_time(:second) - 3_600)
+      %BodySpool{touched_at: touched} = BodySpool.keep_fresh(spool)
+
+      assert is_integer(touched)
+      assert File.stat!(path, time: :posix).mtime > System.os_time(:second) - 60
+      BodySpool.discard(spool)
+    end
+  end
+
   describe "discard/1" do
     test "removes a partial file" do
       spool = feed_all(open(), [:binary.copy("x", 2000)])

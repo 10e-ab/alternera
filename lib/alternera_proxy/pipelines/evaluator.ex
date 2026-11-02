@@ -12,6 +12,7 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
   alias AlterneraProxy.Pipelines.CompilationStatus
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Runtime
   alias AlterneraProxy.Pipelines.Storage
   # Evaluation-mode cache timings.
@@ -572,6 +573,7 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
       # The generated cascade runs each matched pipeline's steps between
       # matches and returns the changed request; running them here again
       # would apply them twice.
+      Runner.forget_step_ran()
       module_eval_start = System.monotonic_time(:microsecond)
       eval_result = module_name.evaluate_cascade(request)
       module_eval_time = System.monotonic_time(:microsecond) - module_eval_start
@@ -625,21 +627,55 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
 
           {:ok, tracked_request, applied_pipelines}
       end
-    rescue
-      error ->
-        Logger.error(
-          "Error evaluating compiled pipelines for tenant #{tenant_id}: #{inspect(error)}"
-        )
-
-        # Fall back to interpreted evaluation. `pipelines` is nil for a
-        # compiled request (the engine skips the list), and
+    catch
+      kind, reason ->
+        # A raise, a throw or an exit of the compiled module. Before any
+        # step ran, the cascade is run again interpreted: `pipelines` is nil
+        # for a compiled request (the engine skips the list), and
         # `evaluate_interpreted/4` then reads the engine's cache, so a module
-        # that keeps raising costs one database read per cache fill, not one
-        # per request.
-        request
-        |> Map.put(:pipeline_set, :interpreted)
-        |> evaluate_interpreted(tenant_id, pipelines, start_time)
+        # that keeps failing costs one database read per cache fill, not one
+        # per request. After a step ran it is not: a step may have reached
+        # outside (a Request step's call, a write), and running the cascade
+        # again would do that twice (until 2026-11-02 it did). The request
+        # then fails closed as a crashed cascade.
+        message = Runner.caught_message(kind, reason, __STACKTRACE__)
+
+        if Runner.step_ran?() do
+          Logger.error(
+            "Compiled pipelines of tenant #{tenant_id} (version #{version}) failed after a " <>
+              "step ran; failing the request rather than running the cascade again:\n" <>
+              Exception.format(kind, reason, __STACKTRACE__)
+          )
+
+          compiled_failure(request, tenant_id, version, message, start_time)
+        else
+          Logger.error(
+            "Compiled pipelines of tenant #{tenant_id} (version #{version}) failed before " <>
+              "any step ran; running the cascade interpreted:\n" <>
+              Exception.format(kind, reason, __STACKTRACE__)
+          )
+
+          request
+          |> Map.put(:pipeline_set, :interpreted)
+          |> evaluate_interpreted(tenant_id, pipelines, start_time)
+        end
     end
+  end
+
+  defp compiled_failure(request, _tenant_id, version, message, start_time) do
+    error = Error.new("crashed", "the compiled pipelines failed: #{message}", status: 502)
+
+    tracked_request =
+      Map.merge(request, %{
+        pipeline_result: Runner.fail_closed_stop(error, request),
+        compiled_pipelines_version: version,
+        pipeline_evaluation_time_us: System.monotonic_time(:microsecond) - start_time,
+        pipeline_evaluation_mode: :compiled,
+        record_execution: true,
+        directives: %{}
+      })
+
+    {:ok, tracked_request, []}
   end
 
   # Evaluate using interpreted pipelines
@@ -943,12 +979,18 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
   # cached only when the index had to scan regexes for it. A compiled
   # tenant gets here only with a module that has no host check of its own.
   defp compute_host_pipelines(tenant_id, host, cache_key) do
-    {result, cache?} = interpreted_host_check(tenant_id, host)
+    case interpreted_host_check(tenant_id, host) do
+      # The list could not be read and none was served: no verdict, the
+      # request takes the direct path and the engine refuses it there.
+      {:unread, _cache?} ->
+        :not_cached
 
-    if cache? and claim_host_verdict_slot(tenant_id),
-      do: keep_host_verdict(tenant_id, cache_key, result)
+      {result, cache?} ->
+        if cache? and claim_host_verdict_slot(tenant_id),
+          do: keep_host_verdict(tenant_id, cache_key, result)
 
-    if result, do: :has_pipelines, else: :no_pipelines
+        if result, do: :has_pipelines, else: :no_pipelines
+    end
   end
 
   # A verdict from the index stands only while the index does: a clear
@@ -991,10 +1033,14 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
 
   # Cached only from an index that was kept (`keep_host_index/4`).
   defp interpreted_host_check(tenant_id, host) do
-    {index, kept?} = host_index(tenant_id)
+    case host_index(tenant_id) do
+      :unread ->
+        {:unread, false}
 
-    {check_pipelines_for_host_interpreted(index, host),
-     kept? and HostPattern.Index.pattern_tier?(index)}
+      {index, kept?} ->
+        {check_pipelines_for_host_interpreted(index, host),
+         kept? and HostPattern.Index.pattern_tier?(index)}
+    end
   end
 
   defp check_pipelines_for_host_interpreted(index, host),
@@ -1011,19 +1057,23 @@ defmodule AlterneraProxy.Pipelines.Evaluator do
         {index, true}
 
       [] ->
-        pipelines = Pipelines.Engine.tenant_pipelines(tenant_id)
+        case Pipelines.Engine.read_tenant_pipelines(tenant_id) do
+          :unread ->
+            :unread
 
-        index =
-          pipelines
-          # A private pipeline matches no host (`Pipelines.Private`).
-          |> Enum.reject(&Private.private?/1)
-          # The id, not the pipeline: the index is copied out of ETS on
-          # every lookup.
-          |> Enum.map(&{&1[:host_pattern], &1[:id]})
-          |> Enum.reject(fn {pattern, _pipeline} -> is_nil(pattern) end)
-          |> HostPattern.Index.build()
+          {:ok, pipelines} ->
+            index =
+              pipelines
+              # A private pipeline matches no host (`Pipelines.Private`).
+              |> Enum.reject(&Private.private?/1)
+              # The id, not the pipeline: the index is copied out of ETS on
+              # every lookup.
+              |> Enum.map(&{&1[:host_pattern], &1[:id]})
+              |> Enum.reject(fn {pattern, _pipeline} -> is_nil(pattern) end)
+              |> HostPattern.Index.build()
 
-        {index, keep_host_index(tenant_id, key, index, pipelines)}
+            {index, keep_host_index(tenant_id, key, index, pipelines)}
+        end
     end
   end
 

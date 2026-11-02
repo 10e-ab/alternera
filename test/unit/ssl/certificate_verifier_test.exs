@@ -3,6 +3,7 @@ defmodule AlterneraProxy.SSL.CertificateVerifierTest do
 
   alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.SSL.CertificateVerifier
+  alias AlterneraProxy.SSL.UpstreamCaCertificate
 
   setup do
     # Create a test tenant
@@ -161,6 +162,33 @@ defmodule AlterneraProxy.SSL.CertificateVerifierTest do
       # But should still have basic verification settings
       assert is_list(ssl_opts)
       assert Keyword.has_key?(ssl_opts, :depth)
+    end
+  end
+
+  describe "the custom CA cache" do
+    test "caches a tenant's custom CA certificates and drops them on a write", %{tenant: tenant} do
+      {:ok, updated} =
+        Tenant.update(tenant, %{ssl_verification_mode: :verify_peer_custom_ca}, authorize?: false)
+
+      AlterneraProxy.SettingsCache.update_tenant_settings_sync(updated.id, updated)
+      CertificateVerifier.init_cache()
+      on_exit(fn -> CertificateVerifier.invalidate_ca_cache(updated.id) end)
+
+      # The first dial reads and caches, here a tenant with no certificates.
+      assert {:ok, _opts} = CertificateVerifier.get_ssl_options(updated.id, "api.example.com")
+
+      assert [{_tenant, [], expiry}] = :ets.lookup(:upstream_ca_certificate_cache, updated.id)
+      assert expiry > System.monotonic_time(:millisecond)
+
+      # A write drops the entry once its transaction is through, so the
+      # next dial reads the new set.
+      assert {:ok, _cert} =
+               UpstreamCaCertificate.create(ca_attrs(updated),
+                 authorize?: false,
+                 tenant: updated.id
+               )
+
+      assert :ets.lookup(:upstream_ca_certificate_cache, updated.id) == []
     end
   end
 
@@ -369,5 +397,26 @@ defmodule AlterneraProxy.SSL.CertificateVerifierTest do
 
       assert plain_opts == opts
     end
+  end
+
+  # The shape the SSL Verification tab sends after parsing an upload.
+  defp ca_attrs(tenant) do
+    unique = System.unique_integer([:positive])
+    now = DateTime.utc_now() |> DateTime.truncate(:second)
+
+    %{
+      tenant_id: tenant.id,
+      name: "Corp Root #{unique}",
+      description: "cache test",
+      cert_pem: "-----BEGIN CERTIFICATE-----\nMIIBtest\n-----END CERTIFICATE-----\n",
+      subject: "CN=Corp Root #{unique}",
+      issuer: "CN=Corp Root #{unique}",
+      valid_from: now,
+      valid_until: DateTime.add(now, 365, :day),
+      fingerprint_sha256: Base.encode16(:crypto.hash(:sha256, "cert-#{unique}"), case: :lower),
+      serial_number: Integer.to_string(unique),
+      key_type: "RSA",
+      key_size: 2048
+    }
   end
 end

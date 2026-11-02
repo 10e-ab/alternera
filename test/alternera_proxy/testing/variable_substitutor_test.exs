@@ -124,3 +124,25 @@ defmodule AlterneraProxy.Testing.VariableSubstitutorTest do
     end
   end
 end
+
+defmodule AlterneraProxy.Testing.VariableSubstitutorFailedReadTest do
+  @moduledoc """
+  A read of the variables that fails is not cached: the caller runs once
+  without variables and the next one asks again. Until 2026-11-02 the
+  empty map was cached and stood until the tenant's next variable write.
+  """
+  use AlterneraProxy.DataCase, async: true
+
+  alias AlterneraProxy.Testing.VariableSubstitutor
+
+  # An id the query rejects: the read fails rather than returning no rows,
+  # which is what a database error looks like from here.
+  @unreadable_tenant "not-a-uuid"
+
+  test "a failed read answers no variables and caches nothing" do
+    VariableSubstitutor.init_cache()
+
+    assert {%{}, []} = VariableSubstitutor.load_variables_with_secrets(@unreadable_tenant, nil)
+    assert :ets.lookup(:variable_substitutor_cache, {@unreadable_tenant, nil}) == []
+  end
+end
