@@ -283,13 +283,28 @@ defmodule AlterneraProxy.Proxy.Streaming.H2MockWaitTest do
     Application.put_env(:alternera_proxy, :mock_execution_bound_ms, 100)
     on_exit(fn -> Application.delete_env(:alternera_proxy, :mock_execution_bound_ms) end)
 
-    mock = mock!(ctx.tenant, "/delayed", %{response_delay_ms: 5_000, concurrency_limit: 1})
+    mock =
+      mock!(ctx.tenant, "/delayed", %{
+        concurrency_limit: 1,
+        response_script: "return { delay = 5000 }"
+      })
 
     conn = connect(ctx.tenant.id)
     conn = send_request(conn, 1, get_headers(ctx.authority, "/delayed"))
     {_conn, "200", "upstream", _headers} = read_response(conn, 1)
 
     usage_reaches(mock, %{active: 0, queued: 0})
+  end
+
+  test "a mock's stored delay is not cut short by the bound", ctx do
+    Application.put_env(:alternera_proxy, :mock_execution_bound_ms, 100)
+    on_exit(fn -> Application.delete_env(:alternera_proxy, :mock_execution_bound_ms) end)
+
+    mock!(ctx.tenant, "/delayed", %{response_delay_ms: @delay_ms})
+
+    conn = connect(ctx.tenant.id)
+    conn = send_request(conn, 1, get_headers(ctx.authority, "/delayed"))
+    {_conn, "200", "stored", _headers} = read_response(conn, 1)
   end
 
   test "past MAX_CONCURRENT_STREAMS a mock waits on the connection", ctx do

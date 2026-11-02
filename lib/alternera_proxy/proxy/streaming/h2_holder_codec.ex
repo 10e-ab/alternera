@@ -95,9 +95,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # decided inline, as every stream was before 2026-11-02.
   @max_pending_decisions 32
 
-  # The longest a mock's execution may run in its task (`await_mock/5`):
-  # the longest queue (`queue_timeout_ms`), delay and response script a mock
-  # may have, with a margin. They bound it themselves; this is the stream's
+  # The longest a mock's execution may run in its task (`await_mock/5`),
+  # past its own stored delay, which has no ceiling: the longest queue
+  # (`queue_timeout_ms`) and response script, and the longest `delay` a script
+  # may set, with a margin. They bound it themselves; this is the stream's
   # guarantee against a task that hangs or dies.
   @mock_execution_bound_ms 135_000
 
@@ -1005,7 +1006,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     after
       state.idle_timeout_ms ->
         # A delayed mock sends nothing while it waits, and the client is
-        # owed its answer; `mock_execution_bound_ms/0` bounds the wait.
+        # owed its answer; `mock_execution_bound_ms/1` bounds the wait.
         if awaiting_mocks(state) > 0 do
           {:cont, state}
         else
@@ -1777,8 +1778,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
   defp mock_waits?(:no_match), do: false
 
-  defp mock_execution_bound_ms do
-    Application.get_env(:alternera_proxy, :mock_execution_bound_ms, @mock_execution_bound_ms)
+  defp mock_execution_bound_ms(test) do
+    Application.get_env(:alternera_proxy, :mock_execution_bound_ms, @mock_execution_bound_ms) +
+      (Map.get(test, :response_delay_ms) || 0)
   end
 
   defp awaiting_mocks(state) do
@@ -1809,7 +1811,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
     case Task.Supervisor.start_child(AlterneraProxy.TaskSupervisor, execute) do
       {:ok, pid} ->
-        timer = Process.send_after(self(), {:mock_overdue, sid, token}, mock_execution_bound_ms())
+        bound_ms = mock_execution_bound_ms(elem(matched, 0))
+        timer = Process.send_after(self(), {:mock_overdue, sid, token}, bound_ms)
         monitor = Process.monitor(pid)
 
         pending = %{
@@ -1817,6 +1820,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
           pid: pid,
           timer: timer,
           monitor: monitor,
+          bound_ms: bound_ms,
           decoded: decoded,
           resume: resume,
           queue: [],
@@ -1885,7 +1889,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
         Logger.error(
           "[H2HolderCodec] the mock of stream #{sid} ran past " <>
-            "#{mock_execution_bound_ms()}ms and was stopped; going on without it"
+            "#{pending.bound_ms}ms and was stopped; going on without it"
         )
 
         mock_executed(state, sid, token, :no_mock)

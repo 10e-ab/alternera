@@ -6748,11 +6748,11 @@ which is what the connection advertises at most: past it a mock executes
 inline, so a client that ignores MAX_CONCURRENT_STREAMS is held behind the
 wait rather than given a process per stream. While a stream waits the
 connection's idle timeout does not close it, since a delayed mock sends
-nothing. `mock_overdue/3` ends a wait at `@mock_execution_bound_ms`
-(135,000, the longest queue, delay and script with a margin;
-`:mock_execution_bound_ms` overrides it): the task is killed, the error
-logged, and the stream goes on as for a mock that raised, upstream or to
-the pipeline's answer. A reset kills the task (`stop_pending_decision/1`),
+nothing. `mock_overdue/3` ends a wait at the mock's stored delay, which has
+no ceiling, plus `@mock_execution_bound_ms` (135,000, the longest queue,
+script and script `delay` with a margin; `:mock_execution_bound_ms`
+overrides it): the task is killed, the error logged, and the stream goes on
+as for a mock that raised, upstream or to the pipeline's answer. A reset kills the task (`stop_pending_decision/1`),
 `MockConcurrency`'s monitor gives back the slot or the queue place, and a
 switched mock's pipeline answer is released with it.
 
