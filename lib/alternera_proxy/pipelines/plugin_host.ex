@@ -3,12 +3,13 @@ defmodule AlterneraProxy.Pipelines.PluginHost do
   The pipelines' side of `AlterneraProxy.Plugin.Host`: tenant variables from
   `Pipelines.TenantVars`, allowed methods from `Pipelines.AllowedMethods`, the
   in-memory limit from `Settings.Defaults`, and the reads of
-  `Plugin.Provisional.Reads`.
+  `Plugin.Provisional.Reads`, and the caches of `Pipelines.PluginCache`.
   """
 
   @behaviour AlterneraProxy.Plugin.Host
 
   alias AlterneraProxy.Pipelines.AllowedMethods
+  alias AlterneraProxy.Pipelines.PluginCache
   alias AlterneraProxy.Pipelines.PluginStore
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.TenantVars
@@ -59,4 +60,10 @@ defmodule AlterneraProxy.Pipelines.PluginHost do
 
   @impl true
   defdelegate store_entries(tenant, name, opts), to: PluginStore, as: :entries
+
+  @impl true
+  defdelegate cache_get(name, key), to: PluginCache, as: :get
+
+  @impl true
+  defdelegate cache_put(name, key, value, max_entries), to: PluginCache, as: :put
 end

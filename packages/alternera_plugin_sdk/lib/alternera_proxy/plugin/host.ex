@@ -34,6 +34,8 @@ defmodule AlterneraProxy.Plugin.Host do
               {:ok, boolean()} | {:error, atom()}
   @callback store_entries(String.t(), String.t(), keyword()) ::
               {:ok, [map()], %{truncated: boolean()}} | {:error, atom()}
+  @callback cache_get(String.t(), term()) :: {:ok, term()} | :miss
+  @callback cache_put(String.t(), term(), term(), pos_integer()) :: :ok
 
   @doc "Whether `text` holds a tenant variable reference, `{{NAME}}` or `{{secret.NAME}}`."
   @spec tenant_var_references?(String.t()) :: boolean()

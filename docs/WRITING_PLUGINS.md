@@ -111,8 +111,10 @@ hex-tarball`, so building the proxy needs no Gleam compiler.
 ## What is promised
 
 - **Stable:** the `AlterneraProxy.Plugin` behaviour and `t:AlterneraProxy.Plugin.context/0`.
-- **Provisional:** everything under `AlterneraProxy.Plugin.Provisional`. It works
-  and Script is built on it, but a release can change it with a changelog line.
+- **Provisional:** everything under `AlterneraProxy.Plugin.Provisional`, such as
+  the tenant's stores (`Store`), pipeline calls (`Calls`) and a cache for what a
+  plugin compiled (`Cache`). It works and Script and Validate are built on it, but
+  a release can change it with a changelog line.
 - **Everything else:** possible, and unsupported.
 
 `docs/USER_PLUGINS_DESIGN.md` has the reasons.

@@ -1,6 +1,6 @@
-defmodule AlterneraProxy.JsonSchemaTest do
+defmodule AlterneraProxy.Plugins.Validate.JsonSchemaTest do
   @moduledoc """
-  The compiled-schema cache of `AlterneraProxy.JsonSchema`: each schema is
+  The compiled-schema cache of `Plugins.Validate.JsonSchema`: each schema is
   checked against its own build, never another's, and the cache is
   bounded.
   """
@@ -8,10 +8,10 @@ defmodule AlterneraProxy.JsonSchemaTest do
   # table, and the bound test fills and empties it.
   use ExUnit.Case, async: false
 
-  alias AlterneraProxy.JsonSchema
+  alias AlterneraProxy.Plugins.Validate.JsonSchema
 
   defp cached_schemas do
-    :ets.match(:pipelines_cache, {{:json_schema, :_}, :"$1", :_}) |> length()
+    :ets.match(:pipelines_cache, {{:plugin_cache, "validate", :_}, :"$1", :_}) |> length()
   end
 
   test "two schemas are each checked against their own build" do
