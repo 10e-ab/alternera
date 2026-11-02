@@ -28,6 +28,41 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimingsTest do
     assert timings.response_us == nil
   end
 
+  test "a Request step that ran in a body phase keeps its times under that phase" do
+    execution = %{
+      pipeline_id: "p1",
+      summary: %{
+        "steps" => [
+          %{
+            "path" => "implementation/0/try/0",
+            "plugin" => "request",
+            "outcome" => "skipped",
+            "summary" => %{},
+            "request_body" => %{
+              "outcome" => "applied",
+              "time_us" => 2334,
+              "reductions" => 33_994,
+              "summary" => %{
+                "outbound_us" => 2083,
+                "calls" => [%{"attempt" => 1, "status" => 200, "time_us" => 2083}]
+              }
+            }
+          }
+        ]
+      }
+    }
+
+    timings = FlowTimings.build(state(%{executions: [execution]}))
+    assert timings.calls == %{"implementation/0/try/0" => 2083}
+
+    assert timings.steps["implementation/0/try/0"] == %{
+             outbound_us: 2083,
+             time_us: 2334,
+             reductions: 33_994,
+             attempts: [%{attempt: 1, status: 200, time_us: 2083}]
+           }
+  end
+
   test "the exchange's times, in the order they ran, and the dry run's pipeline time" do
     exchange = %{
       response_time_us: 866_000,

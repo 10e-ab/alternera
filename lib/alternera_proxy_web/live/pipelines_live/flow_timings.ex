@@ -4,7 +4,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimings do
   Executions (`FlowComponents`): how long the exchange took to answer, on the
   Upstream step and the Response end; how long a Request step's calls took,
   as recorded on the exchange (its `summary.outbound_us`, every attempt and
-  redirect); the dry run's pipeline time, matching and every step summed,
+  redirect, in whichever phase the step ran), with the step's own recorded
+  time and each attempt in `steps`; the dry run's pipeline time, matching
+  and every step summed,
   on the Response end; and, in the details, every time the exchange
   recorded. A dry run calls nothing, so the response and call times are
   the exchange's, as it ran.
@@ -18,10 +20,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimings do
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.PreviewSetup
 
+  @typedoc "What the exchange recorded of a step that called out."
+  @type step_run :: %{
+          outbound_us: non_neg_integer(),
+          time_us: non_neg_integer(),
+          reductions: non_neg_integer(),
+          attempts: [
+            %{
+              attempt: pos_integer() | nil,
+              status: integer() | nil,
+              time_us: non_neg_integer()
+            }
+          ]
+        }
+
   @type t :: %{
           response_us: non_neg_integer() | nil,
           pipeline_us: non_neg_integer() | nil,
           calls: %{String.t() => non_neg_integer()},
+          steps: %{String.t() => step_run()},
           rows: [{String.t(), non_neg_integer(), String.t()}],
           status: pos_integer() | nil,
           recorded_answer?: boolean(),
@@ -36,11 +53,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimings do
   def build(%{details_tab: tab, preview: %{} = preview} = state)
       when tab in [:configuration, :executions] do
     exchange = exchange(preview)
+    steps = step_runs(FlowState.recorded_steps(state))
 
     %{
       response_us: exchange && int(Map.get(exchange, :response_time_us)),
       pipeline_us: pipeline_us(preview),
-      calls: calls(FlowState.recorded_steps(state)),
+      calls: Map.new(steps, fn {path, run} -> {path, run.outbound_us} end),
+      steps: steps,
       rows: rows(exchange),
       status: status(preview, exchange),
       recorded_answer?: recorded_answer?(preview),
@@ -104,14 +123,52 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimings do
 
   defp pipeline_us(_preview), do: nil
 
-  # A recorded step's calls, by its path, for the steps that made any.
-  defp calls(steps) do
-    for step <- steps,
-        us = int(get(get(step, :summary) || %{}, :outbound_us)),
-        us != nil and us > 0,
-        into: %{},
-        do: {to_string(get(step, :path)), us}
+  # What the steps that made calls recorded, by path: a step seen again
+  # (a loop's iterations) sums.
+  defp step_runs(steps) do
+    steps
+    |> FlowState.with_inline_steps()
+    |> Enum.reduce(%{}, fn step, runs ->
+      case step_run(step) do
+        %{outbound_us: 0} -> runs
+        run -> Map.update(runs, to_string(get(step, :path)), run, &merge_runs(&1, run))
+      end
+    end)
   end
+
+  # A step records each phase it ran in under that phase's key: a Request
+  # that holds the body has nothing on its head entry.
+  defp step_run(step) do
+    phases =
+      [step | Enum.map([:request_body, :response, :response_body], &get(step, &1))]
+      |> Enum.filter(&is_map/1)
+
+    summaries = Enum.map(phases, &(get(&1, :summary) || %{}))
+
+    %{
+      outbound_us: sum(summaries, :outbound_us),
+      time_us: sum(phases, :time_us),
+      reductions: sum(phases, :reductions),
+      attempts: Enum.flat_map(summaries, &attempts/1)
+    }
+  end
+
+  defp merge_runs(a, b) do
+    %{
+      outbound_us: a.outbound_us + b.outbound_us,
+      time_us: a.time_us + b.time_us,
+      reductions: a.reductions + b.reductions,
+      attempts: a.attempts ++ b.attempts
+    }
+  end
+
+  defp attempts(summary) do
+    for call <- List.wrap(get(summary, :calls)), is_map(call), us = int(get(call, :time_us)) do
+      %{attempt: int(get(call, :attempt)), status: int(get(call, :status)), time_us: us}
+    end
+  end
+
+  defp sum(maps, key), do: maps |> Enum.map(&(int(get(&1, key)) || 0)) |> Enum.sum()
 
   # Every time the exchange recorded, in the order it ran.
   defp rows(nil), do: []

@@ -4445,8 +4445,9 @@ time itself on hover. **Response**, the last box, shows the status the
 client gets (the dry run's, else the one recorded), and its caption the
 exchange's response time (in purple) and this pipeline's time in the
 dry run. Their details end with **Timing**: a
-Request step's lists its calls; the Upstream step's and **Response**'s
-list this
+Request step's starts with what the exchange recorded of it, its calls,
+each attempt when there were several, its time and its reductions; all of
+them, the Upstream step's and **Response**'s, then list this
 pipeline's time in the dry run and every time the exchange recorded,
 from the request body's arrival and the pipelines' matching, request and
 response phases to the **time to first byte** (when the proxy had the

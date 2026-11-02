@@ -57,6 +57,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   alias AlterneraProxyWeb.PipelinesLive.LastMatch
   alias AlterneraProxyWeb.PipelinesLive.PreviewPanel
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
+  alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.Workbench.PipelineEditorItem
 
   @doc """
@@ -1812,7 +1813,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         mark={diff_mark(@node, @ctx)}
         class="self-start"
       />
-      <.outcome_pill outcome={outcome(@node, @ctx)} call_us={call_us(@node, @ctx)} />
+      <.outcome_pill
+        outcome={outcome(@node, @ctx)}
+        call_us={call_us(@node, @ctx)}
+        call_title={call_title(@node)}
+      />
       <button
         type="button"
         data-flow-node-pick
@@ -1865,7 +1870,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         mark={diff_mark(@node, @ctx)}
         class="self-start"
       />
-      <.outcome_pill outcome={outcome(@node, @ctx)} call_us={call_us(@node, @ctx)} />
+      <.outcome_pill
+        outcome={outcome(@node, @ctx)}
+        call_us={call_us(@node, @ctx)}
+        call_title={call_title(@node)}
+      />
       <span class="alternera-flow-node-name">{@node.name}</span>
       <span class="alternera-flow-node-id">{@node.id}</span>
       <span :if={@node.summary} class="alternera-flow-node-summary">{summary(
@@ -3103,9 +3112,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   defp timed?(_node, _pipeline_id), do: false
 
-  # The times the flow knows (`FlowTimings`). A Request step's are its
-  # own calls only; the Response end and the Upstream step, whose time is
-  # the exchange's response, list the dry run's pipeline time and every
+  # The times the flow knows (`FlowTimings`): a Request step's own, as
+  # the exchange recorded them, then the dry run's pipeline time and every
   # time the exchange recorded, from its arrival on.
   attr :id, :string, required: true
   attr :node, :map, default: nil
@@ -3113,36 +3121,41 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   defp timing_section(assigns) do
     timings = FlowTimings.build(assigns.flow)
-
-    {call, exchange?} =
-      case assigns.node do
-        %{plugin: "request", path: path} when timings != nil ->
-          {Map.get(timings.calls, path), false}
-
-        _end_or_upstream ->
-          {nil, true}
-      end
+    run = step_run(assigns.node, timings)
 
     assigns =
       assign(assigns,
         timings: timings,
-        call: call,
-        pipeline_us: exchange? && timings && timings.pipeline_us,
-        rows: if(exchange? && timings, do: timings.rows, else: [])
+        run: run,
+        # One attempt is the calls' line itself.
+        attempts: if(run && match?([_, _ | _], run.attempts), do: run.attempts, else: []),
+        step_us: (run && run.time_us) || 0,
+        reductions: (run && run.reductions) || 0,
+        pipeline_us: timings && timings.pipeline_us,
+        rows: if(timings, do: timings.rows, else: [])
       )
 
     ~H"""
     <section
-      :if={@call || @pipeline_us || @rows != []}
+      :if={@run || @pipeline_us || @rows != []}
       id={"#{@id}-timing"}
     >
       <h3 class="alternera-flow-details-heading">Timing</h3>
       <.alternera_detail_list layout="rows" size="xs">
-        <:item :if={@call} label="This step's calls">
+        <:item :if={@run} label="This step's calls">
           <.response_time
-            us={@call}
+            us={@run.outbound_us}
             title="Every attempt and redirect, as the exchange recorded them"
           />
+        </:item>
+        <:item :for={attempt <- @attempts} label={attempt_label(attempt)}>
+          <span class="tabular-nums">{FlowTimings.format(attempt.time_us)}</span>
+        </:item>
+        <:item :if={@step_us > 0} label="This step, calls included">
+          <span class="tabular-nums">{FlowTimings.format(@step_us)}</span>
+        </:item>
+        <:item :if={@reductions > 0} label="This step's reductions">
+          <span class="tabular-nums">{FormatHelpers.format_reductions(@reductions)}</span>
         </:item>
         <:item :if={@pipeline_us} label="This pipeline (dry run)">
           <span class="tabular-nums">{FlowTimings.format(@pipeline_us)}</span>
@@ -3152,13 +3165,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         </:item>
       </.alternera_detail_list>
       <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
-        {if @call,
-          do:
-            "Every attempt and redirect of this step's calls, as the exchange recorded them: the dry run calls nothing.",
+        {if @run,
+          do: "This step's times are as the exchange recorded them: the dry run calls nothing.",
           else: "The dry run calls nothing: the response times are the exchange's, as it ran."}
       </p>
     </section>
     """
+  end
+
+  defp step_run(%{plugin: "request", path: path}, %{} = timings),
+    do: Map.get(timings.steps, path)
+
+  defp step_run(_node, _timings), do: nil
+
+  defp attempt_label(%{attempt: attempt, status: status}) do
+    ["Attempt", attempt, status && "· #{status}"]
+    |> Enum.reject(&is_nil/1)
+    |> Enum.join(" ")
   end
 
   defp frame_class_label(:matches), do: "wraps"
@@ -3288,6 +3311,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   attr :outcome, :map, default: nil
   attr :call_us, :integer, default: nil, doc: "the call's or the response's time (`call_us/2`)"
+  attr :call_title, :string, default: "Response time, as the exchange recorded it"
 
   defp outcome_pill(%{outcome: nil, call_us: nil} = assigns), do: ~H""
 
@@ -3304,7 +3328,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <%!-- A Call or a For each charges nothing of its own: the time is on
            the steps it called. --%>
       <.node_time :if={@outcome && (@outcome[:time_us] || 0) > 0} us={@outcome.time_us} />
-      <.response_time :if={@call_us} us={@call_us} />
+      <.response_time :if={@call_us} us={@call_us} title={@call_title} />
     </span>
     """
   end
@@ -3335,6 +3359,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   end
 
   defp call_us(_node, _ctx), do: nil
+
+  defp call_title(%{plugin: "request"}),
+    do: "Outbound: every attempt and redirect, as the exchange recorded them"
+
+  defp call_title(_node), do: "Response time, as the exchange recorded it"
 
   # A step's or the match's time on its box, beside its outcome.
   attr :us, :integer, required: true
