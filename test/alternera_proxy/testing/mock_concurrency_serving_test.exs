@@ -5,7 +5,7 @@ defmodule AlterneraProxy.Testing.MockConcurrencyServingTest do
   one reports, and the settings' way through the compiled data and the text.
   """
 
-  use AlterneraProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: true
 
   import AlterneraProxy.TestHelpers
 
