@@ -5977,7 +5977,7 @@ caller unmasked, as the editor's Context group takes it. What the caller
 gives goes over them name by name: `outer_values` merged over the
 recorded inner parameter values, `context_values` over the recorded
 context; `inputs` is `call` (no recorded call's inputs are read). `marks` goes to `Preview.mask/3`, so a variable an
-outer pipeline wrote from a response header is masked as that header.
+outer pipeline wrote from a header is masked as that header.
 On the request side `:outer` also takes errors: `Runner.run_request/2`
 runs no On error (the cascade's end does, `fail_cascade/3`), so
 `request_on_error/3` calls `Runner.handle_error/5` with this pipeline

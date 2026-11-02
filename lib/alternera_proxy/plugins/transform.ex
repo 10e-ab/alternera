@@ -31,7 +31,9 @@ defmodule AlterneraProxy.Plugins.Transform do
   everything and writes the response and the variables. The actions work
   on text: a value that is not a string (a JSON value read by path, a
   variable) is handed to them as JSON and read back as JSON when it still
-  is. A source with nothing there skips the step, saying which.
+  is. A source with nothing there skips the step, saying which. A variable
+  written from a header is marked as that header (`header_vars`,
+  `Pipelines.StepVars`), all of it when the target is a path inside it.
 
   ## Phases
 
@@ -368,11 +370,15 @@ defmodule AlterneraProxy.Plugins.Transform do
         {value, skipped} = apply_actions(value, actions)
 
         {:ok, value,
-         %{
-           skipped: skipped,
-           source: Location.describe(source),
-           target: Location.describe(target)
-         }}
+         marked(
+           %{
+             skipped: skipped,
+             source: Location.describe(source),
+             target: Location.describe(target)
+           },
+           source,
+           target
+         )}
 
       :missing ->
         {:skip, "the #{Location.describe(source)} is not there"}
@@ -381,6 +387,17 @@ defmodule AlterneraProxy.Plugins.Transform do
         {:skip, "the #{Location.describe(source)} cannot be read: #{reason}"}
     end
   end
+
+  # A variable written from a header stays that header for the recording
+  # and the masking (`Pipelines.StepVars`). A step may write a path inside
+  # the variable: the mark covers all of it.
+  defp marked(summary, %{in: kind, name: name}, %{in: :vars, name: variable})
+       when kind in [:request_headers, :response_headers] do
+    mark = if name, do: String.downcase(name), else: "*"
+    Map.put(summary, :header_vars, %{variable => mark})
+  end
+
+  defp marked(summary, _source, _target), do: summary
 
   # The values an action writes take the tenant's variables (`{{NAME}}`,
   # `{{secret.NAME}}`), resolved as the step runs; nothing else of an
