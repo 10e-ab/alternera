@@ -54,7 +54,7 @@ configuration, and last the steps it holds (`before`, `implementation`,
 `after`, `on_error`; a choice's `branches` and `otherwise`). What a step's
 `configuration` and the labels hold stays alphabetical. Two names
 travel beside the ids they explain: a Call step's `pipeline_name` and a
-[Request](pipelines.md#the-request-plugin) step's `proxy_user_name`, the
+[Request](plugin-request.md) step's `proxy_user_name`, the
 proxy user's display name. An import into a tenant that has no proxy user
 with the exported id uses its one proxy user of that name that pipelines
 may act as; with none or several, the step keeps the exported id and

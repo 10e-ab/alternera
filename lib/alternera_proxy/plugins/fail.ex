@@ -24,6 +24,7 @@ defmodule AlterneraProxy.Plugins.Fail do
 
   use AlterneraProxy.Plugin,
     id: "fail",
+    docs: "fail/docs/user.md",
     name: "Fail",
     description:
       "Raises an error of a chosen type, with a message and optionally a status, for a try's catch or On error to handle.",

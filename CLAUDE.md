@@ -364,8 +364,8 @@ for the current tenant's id), and
 `test/alternera_proxy_web/user_docs_app_links_test.exs` fails on a link to
 a route or tab that does not exist. A plugin's page lives next to its code and is declared with
 `use AlterneraProxy.Plugin, docs: "…"`; it is a written page with
-`section: Plugins`, served as `plugin-<id>`, and a shipped plugin needs one
-or an entry in `Coverage.plugins_without_page/0`. The five `reference-*` pages are generated from the code: never
+`section: Pipeline plugins`, served as `plugin-<id>`, and a shipped plugin
+needs one or, for a core plugin documented in `pipelines.md`, an entry in `Coverage.plugins_without_page/0`. The five `reference-*` pages are generated from the code: never
 edit their output, fix the attribute description, tool description,
 feature description or plugin description at the source. Prose says "gate" or "licensing"; only
 the badge says "Pro" (a ` [pro]` heading suffix or `licensed:` front

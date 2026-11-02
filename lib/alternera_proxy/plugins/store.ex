@@ -64,6 +64,7 @@ defmodule AlterneraProxy.Plugins.Store do
 
   use AlterneraProxy.Plugin,
     id: "store",
+    docs: "store/docs/user.md",
     directional: true,
     name: "Store",
     description:

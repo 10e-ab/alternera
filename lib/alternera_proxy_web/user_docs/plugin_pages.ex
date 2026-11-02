@@ -6,13 +6,13 @@ defmodule AlterneraProxyWeb.UserDocs.PluginPages do
   documented the same way as a built-in one.
 
   A page is a written page: the same front matter and the same rules, with
-  `section: Plugins` required, and the slug `plugin-<id>`. A plugin with a
+  `section: Pipeline plugins` required, and the slug `plugin-<id>`. A plugin with a
   `feature:` gates its page with that feature; a page cannot say otherwise.
   """
 
   alias AlterneraProxyWeb.UserDocs.{Builder, Page}
 
-  @section "Plugins"
+  @section "Pipeline plugins"
 
   @doc "The slug of `plugin`'s page."
   @spec slug(module()) :: String.t()
@@ -27,7 +27,7 @@ defmodule AlterneraProxyWeb.UserDocs.PluginPages do
   def pages(plugins), do: plugins |> Enum.filter(&page?/1) |> Enum.map(&page/1)
 
   @doc """
-  The page of `plugin`. Raises on a page outside the Plugins section, or one
+  The page of `plugin`. Raises on a page outside the Pipeline plugins section, or one
   whose gate is not the plugin's feature: the check is on the built page, so
   no spelling of the front matter gets around it.
   """

@@ -6,13 +6,13 @@ the mechanics), the app serves them at `/docs`, and GitHub renders the same
 files as they are. A broken page fails the build, naming the file and the
 rule.
 
-## A plugin's page
+## A pipeline plugin's page
 
-A plugin brings its own page, next to its code, declared with
+A pipeline plugin brings its own page, next to its code, declared with
 `use AlterneraProxy.Plugin, docs: "script/docs/user.md"` (relative to the
 plugin's file). The Markdown is embedded in the plugin's module, so a plugin
 from another Mix project reaches the guide the same way. It is a page like
-those below, with `section: Plugins`, served as `plugin-<id>`. A plugin with
+those below, with `section: Pipeline plugins`, served as `plugin-<id>`. A plugin with
 a `feature:` gates its page with that feature, so the page does not name
 `licensed` itself.
 
@@ -36,7 +36,7 @@ Task-oriented prose. **Bold** UI labels exactly as printed. Present tense,
 mechanism and reasons, no marketing.
 ```
 
-- `section` is one of: Basics, Traffic control, Plugins, Testing, Tenant
+- `section` is one of: Basics, Traffic control, Pipeline plugins, Testing, Tenant
   administration, Installation administration, Programmatic access,
   Reference. Pages sort by `order` inside a section.
 - `verified` is the release (`version:` in `mix.exs`) the page was last

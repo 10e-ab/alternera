@@ -38,6 +38,7 @@ defmodule AlterneraProxy.Plugins.Validate do
 
   use AlterneraProxy.Plugin,
     id: "validate",
+    docs: "validate/docs/user.md",
     name: "Validate",
     description:
       "Checks the body against a JSON Schema: a mismatch fails the step with type validation, or, with On mismatch: Continue, is written as valid false and the list of errors, each where its To row says.",

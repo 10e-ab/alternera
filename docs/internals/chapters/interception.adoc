@@ -1059,9 +1059,9 @@ differs from the build's.
 A plugin documents itself. `use AlterneraProxy.Plugin, docs: "…"` embeds a
 Markdown file in `user_doc/0`, and
 `AlterneraProxyWeb.UserDocs.PluginPages` turns it into the page
-`plugin-<id>` in the Plugins section, gated by the plugin's `feature`.
-`UserDocs.Coverage.plugins_without_page/0` lists the plugins whose prose is
-still in `pipelines.md`. How a plugin works internally is in the second book,
+`plugin-<id>` in the Pipeline plugins section, gated by the plugin's `feature`.
+`UserDocs.Coverage.plugins_without_page/0` lists the core plugins, whose
+prose stays in `pipelines.md`. How a plugin works internally is in the second book,
 xref:plugins.adoc[the plugins guide].
 
 `AlterneraProxy.Plugin.*` is the SDK a plugin builds on: `Location`,

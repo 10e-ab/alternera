@@ -54,6 +54,7 @@ defmodule AlterneraProxy.Plugins.Set do
 
   use AlterneraProxy.Plugin,
     id: "set",
+    docs: "set/docs/user.md",
     directional: true,
     name: "Set",
     description:

@@ -23,6 +23,7 @@ defmodule AlterneraProxy.Plugins.Return do
 
   use AlterneraProxy.Plugin,
     id: "return",
+    docs: "return/docs/user.md",
     directional: true,
     name: "Return",
     description:

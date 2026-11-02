@@ -42,6 +42,7 @@ defmodule AlterneraProxy.Plugins.Call do
 
   use AlterneraProxy.Plugin,
     id: "call",
+    docs: "call/docs/user.md",
     directional: true,
     name: "Call pipeline",
     description:

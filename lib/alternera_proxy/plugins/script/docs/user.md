@@ -1,6 +1,6 @@
 ---
 title: Script
-section: Plugins
+section: Pipeline plugins
 order: 10
 summary: Run a Lua script on the request or response body.
 verified: "0.1.0"
@@ -149,7 +149,7 @@ What the chunk returns is written there:
 | nothing, or `nil` | the target as it was; the values set in `outputs` are still written and kept |
 
 A script can also hand over named values: it sets them in the global
-table `outputs`, and **To**, a [list](pipelines.md#the-request-plugin) like a
+table `outputs`, and **To**, a [list](plugin-request.md) like a
 Request step's, says where each goes:
 
 ```
@@ -325,7 +325,7 @@ gets helpers:
 | `omit_blank(v)` | `v`, or, when `v` is blank, a value that `obj` and `arr` leave out: `"pushed", omit_blank(build.pushed)` writes `pushed` only when it has a value. An argument list takes no `if`, so this is how a key is left out inline. Anywhere else (a plain table, a return value) an omitted value fails the step, saying so |
 | `map(list, fn)` | An array of `fn(element, index)` for each element of `list`; an element for which `fn` returns `nil` is left out, so `map` also filters |
 | `merge(a, b, ...)` | A new object: `a`'s keys in order, then the keys of the later tables `a` does not have. On a key both have the later value wins, in the place the key first had, and two objects under one key are merged the same way (deep); arrays and other values are replaced. `nil` arguments are skipped, the tables given are left as they were |
-| `fail(type, message, status)` | Ends the script and fails its step with that error, as a [Fail](pipelines.md#the-fail-plugin) step does: see [Failing on purpose](#failing-on-purpose) |
+| `fail(type, message, status)` | Ends the script and fails its step with that error, as a [Fail](plugin-fail.md) step does: see [Failing on purpose](#failing-on-purpose) |
 | `now()`, `now("ms")`, `now("unix")` | The time now: ISO 8601 text in UTC to the second (`"2026-10-23T18:50:03Z"`), or Unix milliseconds or seconds as integers |
 | `time.add(t, seconds)` | `t` moved by `seconds` (negative goes back): ISO 8601 text gives ISO text back, a Unix number a number. `time.add(now(), 3600)` is an hour from now |
 | `uuid()` | A random UUID (version 4) |
@@ -666,7 +666,7 @@ error has none). (`error` stays Lua's own function.) Elsewhere `err` is `nil`.
 ## Failing on purpose
 
 A script that finds something wrong fails its step with an error of its
-own with `fail(type, message, status)`, as a [Fail](pipelines.md#the-fail-plugin)
+own with `fail(type, message, status)`, as a [Fail](plugin-fail.md)
 step does, without a choice and a Fail step after it:
 
 ```lua
@@ -697,7 +697,7 @@ apply.
 ## Calling another pipeline from a script
 
 `pipeline.call("name")` runs another pipeline of the tenant, named or by
-id, as a [Call pipeline](pipelines.md#the-call-pipeline-plugin) step would: its
+id, as a [Call pipeline](plugin-call.md) step would: its
 Before, own Implementation steps and After, on the side the script's
 step stands on.
 It runs on the exchange as the step started it, plus what earlier calls
@@ -715,7 +715,7 @@ return req.headers["x-tax"]
 ```
 
 A table as the second argument passes inputs, which the called pipeline
-reads as [its inputs](pipelines.md#inputs-and-the-result), and the call returns the
+reads as [its inputs](plugin-call.md#inputs-and-the-result), and the call returns the
 called pipeline's result (a table when it is JSON):
 
 ```lua
@@ -727,7 +727,7 @@ A called pipeline with no result returns `true`, so `if
 pipeline.call("tax") then … end` works either way. In a called pipeline
 a script reads its inputs from the global `input` (`input.item_number`,
 `nil` when the caller did not pass it; empty outside a call). A called
-pipeline that [declares its parameters](pipelines.md#declared-parameters) checks the
+pipeline that [declares its parameters](plugin-call.md#declared-parameters) checks the
 table as it does a Call step's inputs: defaults filled, values
 converted, and a missing required one or a name it does not declare
 raised as an `input_error`. The table is checked only when the call
