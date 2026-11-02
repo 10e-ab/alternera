@@ -117,19 +117,21 @@ defmodule AlterneraProxy.Proxy.RecordingOutage do
   @spec database_up() :: :up | :already_up
   def database_up do
     # A read first: every insert that lands comes through here, and the
-    # common case writes nothing. The counts are taken while the flag still
-    # stands, so a new outage cannot begin before they are, and none of its
-    # own rows are swept into this report; the flag, the outage's start,
-    # is then taken and cleared in one step.
+    # common case writes nothing. The flag, the outage's start, is then
+    # taken and cleared in one step, and only the flusher that took it
+    # takes the counts: two recovering at once would otherwise each take,
+    # and the one that lost the exchange would drop what it took. A row shed
+    # by a new outage that begins between the exchange and the take goes
+    # into this report, a small loss beside a report dropped whole.
     if :atomics.get(flag(), 1) == 0 do
       :already_up
     else
-      shed = take_shed()
-      recover(:atomics.exchange(flag(), 1, 0), shed)
+      case :atomics.exchange(flag(), 1, 0) do
+        0 -> :already_up
+        since -> recover(since, take_shed())
+      end
     end
   end
-
-  defp recover(0, _shed), do: :already_up
 
   defp recover(since, shed) do
     duration_ms = System.monotonic_time(:millisecond) - since
