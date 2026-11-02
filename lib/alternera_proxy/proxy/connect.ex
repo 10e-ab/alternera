@@ -29,6 +29,7 @@ defmodule AlterneraProxy.Proxy.Connect do
   alias AlterneraProxy.Proxy.Streaming.Forwarder
   alias AlterneraProxy.Proxy.Streaming.H1Grammar
   alias AlterneraProxy.Proxy.Streaming.PathSelector
+  alias AlterneraProxy.Proxy.TlsBodyDrain
   alias AlterneraProxy.Proxy.TlsHandshakeParser
   alias AlterneraProxy.Proxy.TlsInfoExtractor
   alias AlterneraProxy.RateLimiting.RateLimitChecker
@@ -42,7 +43,7 @@ defmodule AlterneraProxy.Proxy.Connect do
   # These defaults match config.exs :proxy_defaults and are only used as
   # last-resort fallbacks when no config is present (e.g. in tests).
   # In production, values come from Defaults which reads :proxy_defaults.
-  # A request body at or past this size is not read off the socket (see
+  # A request body at or past this size is drained, not read (see
   # read_ssl_body/2).
   defp streaming_threshold do
     :persistent_term.get(
@@ -2624,21 +2625,21 @@ defmodule AlterneraProxy.Proxy.Connect do
 
     content_length = get_content_length(headers)
 
+    body_timeout = ProxyHelpers.get_inbound_timeout(:body_timeout_ms, 60_000)
+
     # A mock answers without the request body, so a chunked or large one is
-    # left unread rather than held in memory.
+    # drained rather than held in memory.
     cond do
-      transfer_encoding == "chunked" ->
-        Logger.info("Client using chunked transfer encoding (SSL), not reading the body")
-        {:ok, ""}
+      is_binary(transfer_encoding) and H1Grammar.chunked_final?(transfer_encoding) ->
+        with :ok <- TlsBodyDrain.drain_chunked(ssl_socket, body_timeout), do: {:ok, ""}
 
       is_integer(content_length) and content_length >= streaming_threshold() ->
-        Logger.info("Large SSL request body (#{content_length} bytes), not reading it")
-        {:ok, ""}
+        with :ok <- TlsBodyDrain.drain_length(ssl_socket, content_length, body_timeout),
+             do: {:ok, ""}
 
       is_integer(content_length) and content_length > 0 ->
         # Buffer small bodies (< streaming threshold) in memory
         :ssl.setopts(ssl_socket, [{:packet, :raw}])
-        body_timeout = ProxyHelpers.get_inbound_timeout(:body_timeout_ms, 60_000)
         :ssl.recv(ssl_socket, content_length, body_timeout)
 
       true ->
