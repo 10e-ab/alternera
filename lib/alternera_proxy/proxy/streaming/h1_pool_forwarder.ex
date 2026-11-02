@@ -3328,6 +3328,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       {:failed, tracked} -> {:unchanged, put_engine_outcome(parsed, tracked, [])}
       :error -> {:unchanged, parsed}
     end
+  rescue
+    e -> engine_error(parsed, e, __STACKTRACE__)
   end
 
   # The rules again, once the body was read for them: `match_body` is
@@ -3345,6 +3347,20 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       {:failed, tracked} -> {:unchanged, put_engine_outcome(parsed, tracked, [])}
       :error -> {:unchanged, parsed}
     end
+  rescue
+    e -> engine_error(parsed, e, __STACKTRACE__)
+  end
+
+  # A raise while the request is built for the engine or its decision
+  # applied, outside the task: logged, and the request goes on unchanged,
+  # as a raise anywhere in the decision did when it ran inline.
+  defp engine_error(parsed, exception, stacktrace) do
+    Logger.warning(
+      "[H1PoolForwarder] Pipelines.Engine error: " <>
+        Exception.format(:error, exception, stacktrace)
+    )
+
+    {:unchanged, parsed}
   end
 
   # The request the decision runs on. It names this process as the
