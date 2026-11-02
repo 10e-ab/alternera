@@ -8,10 +8,15 @@ verified: "0.1.0"
 
 A **Respond** step answers the exchange itself:
 
-```json
-{"plugin": "respond", "settings": {"status": 200,
-  "headers": [{"name": "X-Source", "value": "${var.source}"}],
-  "body": "{\"status\":\"UP\"}", "content_type": "application/json"}}
+```yaml
+- plugin: respond
+  configuration:
+    status: 200
+    headers:
+      - name: X-Source
+        value: ${var.source}
+    body: "{\"status\":\"UP\"}"
+    content_type: application/json
 ```
 
 - In Before, or among the Implementation's own steps, the upstream is

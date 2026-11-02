@@ -761,16 +761,21 @@ Assertion** prefills from the linked exchange: the request body, else
 the method, on the request side; the response body on the response
 side. A disabled assertion or group is skipped; an empty group passes.
 
-```json
-{
-  "combinator": "and",
-  "assertions": [
-    {"type": "status_code", "operator": "one_of", "value": [200, 201]},
-    {"type": "response_header", "operator": "equals",
-     "header_name": "content-type", "value": "application/json"},
-    {"type": "response_time", "operator": "less_than", "value": 500}
-  ]
-}
+```yaml
+combinator: and
+assertions:
+  - type: status_code
+    operator: one_of
+    value:
+      - 200
+      - 201
+  - type: response_header
+    operator: equals
+    header_name: content-type
+    value: application/json
+  - type: response_time
+    operator: less_than
+    value: 500
 ```
 
 

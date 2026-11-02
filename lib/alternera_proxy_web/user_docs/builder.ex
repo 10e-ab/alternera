@@ -13,13 +13,15 @@ defmodule AlterneraProxyWeb.UserDocs.Builder do
   """
 
   alias AlterneraProxy.Licensing
-  alias AlterneraProxyWeb.UserDocs.{Html, Page, ShellLexer}
+  alias AlterneraProxyWeb.UserDocs.{Html, Page, ShellLexer, YamlLexer}
   alias Makeup.Lexers.{ElixirLexer, JsonLexer}
 
   @lexers %{
     "elixir" => ElixirLexer,
     "iex" => ElixirLexer,
     "json" => JsonLexer,
+    "yaml" => YamlLexer,
+    "yml" => YamlLexer,
     "bash" => ShellLexer,
     "sh" => ShellLexer,
     "shell" => ShellLexer

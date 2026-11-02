@@ -64,8 +64,11 @@ mechanism and reasons, no marketing.
 - Link to the screen the prose describes with an `app:` link; see
   [Links into the application](#links-into-the-application). No images:
   the builder refuses an `![…]`.
-- Code fences tagged `elixir`, `iex`, `json`, `bash`, `sh` or `shell` are
-  highlighted; others render plain. At most one ```` ```mermaid ```` block per page, and only
+- Code fences tagged `elixir`, `iex`, `json`, `yaml`, `yml`, `bash`, `sh` or
+  `shell` are highlighted; others render plain. A pipeline, a step or a part
+  of one is shown as YAML, as the Text layout and an export write it: a step's
+  settings are its `configuration`. JSON is for what travels as JSON, such as
+  a body or an API response. At most one ```` ```mermaid ```` block per page, and only
   `sequenceDiagram`, `flowchart`, `graph`, `stateDiagram` or
   `stateDiagram-v2` — the browser bundle is budgeted for those
   (`scripts/check_docs_bundle_size.sh`).

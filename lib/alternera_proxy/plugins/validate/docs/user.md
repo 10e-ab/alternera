@@ -10,8 +10,13 @@ A **Validate** step checks the body of its side's message, the
 request in Before and the response in After, against a JSON
 Schema (draft 4, 6 or 7):
 
-```json
-{"plugin": "validate", "settings": {"schema": {"type": "object", "required": ["texts"]}}}
+```yaml
+- plugin: validate
+  configuration:
+    schema:
+      type: object
+      required:
+        - texts
 ```
 
 The body is left as it is. When it does not match, or is not JSON, the
@@ -60,14 +65,23 @@ A body that could not be checked (not JSON, not held) is a mismatch with
 one error saying why, its path empty. The errors name where the body
 failed and what the schema asked for, never a value from the body.
 
-```json
-{"plugin": "validate", "settings": {
-  "schema": {"type": "object", "required": ["texts"]},
-  "on_invalid": "continue",
-  "targets": [
-    {"output": "valid", "to": {"in": "vars", "name": "order_valid"}},
-    {"output": "errors", "to": {"in": "vars", "name": "order_errors"}}
-  ]}}
+```yaml
+- plugin: validate
+  configuration:
+    schema:
+      type: object
+      required:
+        - texts
+    on_invalid: continue
+    targets:
+      - output: valid
+        to:
+          in: vars
+          name: order_valid
+      - output: errors
+        to:
+          in: vars
+          name: order_errors
 ```
 
 The steps after it see both. A [Choice](pipelines.md#choice-and-try) after it waits

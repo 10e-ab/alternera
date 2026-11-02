@@ -11,13 +11,26 @@ parameter, a body or a field in one, a variable, or the response status.
 The value comes from another place or from the row itself, so a step can
 copy, hard-code and combine values without a step per value:
 
-```json
-{"plugin": "set", "settings": {"values": [
-  {"to": {"in": "request_body", "path": "user.id"},
-   "from": {"in": "request_headers", "name": "X-User-Id"},
-   "default": "anonymous"},
-  {"to": {"in": "request_headers", "name": "X-Env"}, "value": "staging"},
-  {"to": {"in": "vars", "name": "limits"}, "value": {"per_minute": 60}}]}}
+```yaml
+- plugin: set
+  configuration:
+    values:
+      - to:
+          in: request_body
+          path: user.id
+        from:
+          in: request_headers
+          name: X-User-Id
+        default: anonymous
+      - to:
+          in: request_headers
+          name: X-Env
+        value: staging
+      - to:
+          in: vars
+          name: limits
+        value:
+          per_minute: 60
 ```
 
 **To** and **From** are [locations](pipelines.md#sources-targets-and-variables) its

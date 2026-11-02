@@ -9,8 +9,10 @@ verified: "0.1.0"
 A **Call pipeline** step runs another pipeline of the tenant on the
 current exchange:
 
-```json
-{"plugin": "call", "settings": {"pipeline_id": "0192f0c4-…"}}
+```yaml
+- plugin: call
+  configuration:
+    pipeline_id: "0192f0c4-…"
 ```
 
 It runs the called pipeline's Before, its Implementation's own steps and
@@ -63,12 +65,22 @@ before a delete is tried ([Using MCP](mcp.md#building-a-pipeline-from-a-program)
 A Call step can pass **inputs** and gets the called pipeline's
 **result** back:
 
-```json
-{"plugin": "call", "settings": {
-  "pipeline_id": "0192f0c4-…",
-  "inputs": [{"name": "item_number", "value": "${path.id}"},
-             {"name": "who", "from": {"in": "request_headers", "name": "X-User"}}],
-  "targets": [{"output": "body", "to": {"in": "vars", "name": "part"}}]}}
+```yaml
+- plugin: call
+  configuration:
+    pipeline_id: "0192f0c4-…"
+    inputs:
+      - name: item_number
+        value: ${path.id}
+      - name: who
+        from:
+          in: request_headers
+          name: X-User
+    targets:
+      - output: body
+        to:
+          in: vars
+          name: part
 ```
 
 Each input has a name and either a `value`, a template, or `from`, a
@@ -103,8 +115,11 @@ and its To rows (`targets`) write it where they say; with no rows it is
 only kept. Among an Implementation's own steps a row to the response
 body makes the result the response:
 
-```json
-"targets": [{"output": "body", "to": {"in": "response_body"}}]
+```yaml
+targets:
+  - output: body
+    to:
+      in: response_body
 ```
 
 An endpoint can therefore be one Call step, and the After of the
@@ -139,12 +154,17 @@ parameters. A kind is named for who fills it; `call` and `wrapper`, the
 names these kinds had before, are refused when a pipeline is saved or
 imported.
 
-```json
-"parameters": [
-  {"name": "name", "required": true, "description": "the name to greet"},
-  {"name": "lang", "default": "en", "description": "sv, de or en"},
-  {"name": "limit", "type": "number", "default": 10}
-]
+```yaml
+parameters:
+  - name: name
+    required: true
+    description: the name to greet
+  - name: lang
+    default: en
+    description: sv, de or en
+  - name: limit
+    type: number
+    default: 10
 ```
 
 The type is `text` (the default), `number`, `boolean` or `json`. A

@@ -133,25 +133,42 @@ write one; the container's record says the write was skipped.
 
 A rate looked up once a minute, answered from the cache:
 
-```json
-{"type": "cache", "id": "rate", "key": "${query}", "ttl": 60,
- "steps": [
-   {"id": "fetch", "plugin": "request", "settings": {
-     "url": "https://rates.example.com/latest?${query}",
-     "proxy_user_id": "<proxy user id>",
-     "targets": [{"output": "body", "to": {"in": "vars", "name": "rate"}}]}}
- ]}
+```yaml
+- type: cache
+  id: rate
+  key: ${query}
+  ttl: 60
+  steps:
+    - id: fetch
+      plugin: request
+      configuration:
+        url: https://rates.example.com/latest?${query}
+        proxy_user_id: "<proxy user id>"
+        targets:
+          - output: body
+            to:
+              in: vars
+              name: rate
 ```
 
 A whole answer kept per customer, with a Respond inside:
 
-```json
-{"type": "cache", "id": "profile", "key": "${header.X-Customer}", "ttl": 300,
- "steps": [
-   {"id": "lookup", "plugin": "request", "settings": {"url": "https://crm.example.com/c/${var.customer}",
-     "proxy_user_id": "<proxy user id>"}},
-   {"id": "answer", "plugin": "respond", "settings": {"status": 200, "body": "${steps.lookup.body}"}}
- ]}
+```yaml
+- type: cache
+  id: profile
+  key: ${header.X-Customer}
+  ttl: 300
+  steps:
+    - id: lookup
+      plugin: request
+      configuration:
+        url: https://crm.example.com/c/${var.customer}
+        proxy_user_id: "<proxy user id>"
+    - id: answer
+      plugin: respond
+      configuration:
+        status: 200
+        body: ${steps.lookup.body}
 ```
 
 ### The response cache
@@ -254,9 +271,14 @@ id. **Inputs** give the parts of its key that this request does not
 have, by the key's own names: for a container with the default key, a
 `PUT /customers/7` can drop the cached `GET` of the same origin with
 
-```json
-{"plugin": "store", "settings": {"operation": "invalidate", "cache": "customer",
-  "inputs": {"method": "GET", "query": ""}}}
+```yaml
+- plugin: store
+  configuration:
+    operation: invalidate
+    cache: customer
+    inputs:
+      method: GET
+      query: ""
 ```
 
 Parts not given come from the request as it is. The step's `deleted`
@@ -379,17 +401,36 @@ pattern and the conditions are left out. A Request step's
 Counts the requests each client sends in an hour and tells the upstream
 the count in a header. Ten requests at once leave the counter ten higher.
 
-```json
-{"before": [
-   {"id": "count", "plugin": "store", "settings": {
-     "operation": "update", "store": "counters", "key": "hits:${client_ip}",
-     "mode": "increment", "by": 1, "create_if_missing": true, "initial": 0, "ttl": 3600,
-     "targets": [{"output": "value", "to": {"in": "vars", "name": "hits"}}]}},
-   {"id": "tell", "plugin": "rewrite", "settings": {"rewrites": [
-     {"type": "headers", "set": {"X-Request-Count": "${var.hits}"}}]}}],
- "implementation": [{"id": "continue", "plugin": "continue"}],
- "after": [],
- "on_error": []}
+```yaml
+before:
+  - id: count
+    plugin: store
+    configuration:
+      operation: update
+      store: counters
+      key: hits:${client_ip}
+      mode: increment
+      by: 1
+      create_if_missing: true
+      initial: 0
+      ttl: 3600
+      targets:
+        - output: value
+          to:
+            in: vars
+            name: hits
+  - id: tell
+    plugin: rewrite
+    configuration:
+      rewrites:
+        - type: headers
+          set:
+            X-Request-Count: ${var.hits}
+implementation:
+  - id: continue
+    plugin: continue
+after: []
+on_error: []
 ```
 
 The TTL is set when the key is created; later increments keep its
@@ -404,30 +445,72 @@ minutes and sends it with every request. A request that finds no token
 fetches one; the others read it. Mark `tokens` as **Secret** on the
 Stores tab so the token stays out of the records.
 
-```json
-{"before": [
-   {"type": "try", "id": "token",
-    "steps": [
-      {"id": "read", "plugin": "store", "settings": {
-        "operation": "get", "store": "tokens", "key": "partner",
-        "targets": [{"output": "value", "to": {"in": "vars", "name": "token"}}]}}],
-    "catches": [{"errors": ["store_key_not_found"], "then": "continue",
-      "steps": [
-        {"id": "login", "plugin": "request", "settings": {
-          "method": "POST", "url": "https://auth.partner.example/oauth/token",
-          "proxy_user_id": "<proxy user id>",
-          "targets": [{"output": "body", "to": {"in": "vars", "name": "login"}}]}},
-        {"id": "keep", "plugin": "store", "settings": {
-          "operation": "put", "store": "tokens", "key": "partner", "ttl": 3000,
-          "from": {"in": "vars", "name": "login", "path": "access_token"}}},
-        {"id": "use", "plugin": "store", "settings": {
-          "operation": "get", "store": "tokens", "key": "partner",
-          "targets": [{"output": "value", "to": {"in": "vars", "name": "token"}}]}}]}]},
-   {"id": "auth", "plugin": "rewrite", "settings": {"rewrites": [
-     {"type": "headers", "set": {"Authorization": "Bearer ${var.token}"}}]}}],
- "implementation": [{"id": "continue", "plugin": "continue"}],
- "after": [],
- "on_error": []}
+```yaml
+before:
+  - type: try
+    id: token
+    steps:
+      - id: read
+        plugin: store
+        configuration:
+          operation: get
+          store: tokens
+          key: partner
+          targets:
+            - output: value
+              to:
+                in: vars
+                name: token
+    catches:
+      - errors:
+          - store_key_not_found
+        then: continue
+        steps:
+          - id: login
+            plugin: request
+            configuration:
+              method: POST
+              url: https://auth.partner.example/oauth/token
+              proxy_user_id: "<proxy user id>"
+              targets:
+                - output: body
+                  to:
+                    in: vars
+                    name: login
+          - id: keep
+            plugin: store
+            configuration:
+              operation: put
+              store: tokens
+              key: partner
+              ttl: 3000
+              from:
+                in: vars
+                name: login
+                path: access_token
+          - id: use
+            plugin: store
+            configuration:
+              operation: get
+              store: tokens
+              key: partner
+              targets:
+                - output: value
+                  to:
+                    in: vars
+                    name: token
+  - id: auth
+    plugin: rewrite
+    configuration:
+      rewrites:
+        - type: headers
+          set:
+            Authorization: Bearer ${var.token}
+implementation:
+  - id: continue
+    plugin: continue
+after: []
+on_error: []
 ```
 
 Requests that arrive together while the token is missing each fetch
@@ -441,27 +524,48 @@ Answers `GET /customers/<id>` from a lookup kept for five minutes, and
 drops that entry when the same customer is changed with a `PUT`, so the
 next GET looks the customer up again.
 
-```json
-{"before": [
-   {"type": "choice", "id": "by-method",
-    "branches": [
-      {"when": [{"type": "method", "operator": "equals", "value": "GET"}],
-       "steps": [
-         {"type": "cache", "id": "customer", "key": "${path}", "ttl": 300,
-          "steps": [
-            {"id": "lookup", "plugin": "request", "settings": {
-              "method": "GET", "url": "https://crm.example.com/api${path}",
-              "proxy_user_id": "<proxy user id>"}},
-            {"id": "answer", "plugin": "respond", "settings": {
-              "status": 200, "content_type": "application/json",
-              "body": "${steps.lookup.body}"}}]}]},
-      {"when": [{"type": "method", "operator": "equals", "value": "PUT"}],
-       "steps": [
-         {"id": "forget", "plugin": "store", "settings": {
-           "operation": "invalidate", "cache": "customer"}}]}]}],
- "implementation": [{"id": "continue", "plugin": "continue"}],
- "after": [],
- "on_error": []}
+```yaml
+before:
+  - type: choice
+    id: by-method
+    branches:
+      - when:
+          - type: method
+            operator: equals
+            value: GET
+        steps:
+          - type: cache
+            id: customer
+            key: ${path}
+            ttl: 300
+            steps:
+              - id: lookup
+                plugin: request
+                configuration:
+                  method: GET
+                  url: https://crm.example.com/api${path}
+                  proxy_user_id: "<proxy user id>"
+              - id: answer
+                plugin: respond
+                configuration:
+                  status: 200
+                  content_type: application/json
+                  body: ${steps.lookup.body}
+      - when:
+          - type: method
+            operator: equals
+            value: PUT
+        steps:
+          - id: forget
+            plugin: store
+            configuration:
+              operation: invalidate
+              cache: customer
+implementation:
+  - id: continue
+    plugin: continue
+after: []
+on_error: []
 ```
 
 The key is only `${path}`, so the GET and the PUT of one customer
@@ -476,17 +580,34 @@ response in After, hit or miss: the internal `Server` header goes, a
 `Cache-Control` for the client is set, and the JSON field `internal` is
 removed from the body.
 
-```json
-{"before": [],
- "implementation": [
-   {"type": "cache", "id": "responses", "ttl": 60, "response": {"status_header": true},
-    "steps": [{"id": "upstream", "plugin": "upstream"}]}],
- "after": [
-   {"id": "headers", "plugin": "rewrite", "settings": {"rewrites": [
-     {"type": "headers", "remove": ["Server"], "set": {"Cache-Control": "public, max-age=60"}}]}},
-   {"id": "strip", "plugin": "transform", "settings": {"actions": [
-     {"action": "json_remove", "field": "internal"}]}}],
- "on_error": []}
+```yaml
+before: []
+implementation:
+  - type: cache
+    id: responses
+    ttl: 60
+    response:
+      status_header: true
+    steps:
+      - id: upstream
+        plugin: upstream
+after:
+  - id: headers
+    plugin: rewrite
+    configuration:
+      rewrites:
+        - type: headers
+          remove:
+            - Server
+          set:
+            Cache-Control: public, max-age=60
+  - id: strip
+    plugin: transform
+    configuration:
+      actions:
+        - action: json_remove
+          field: internal
+on_error: []
 ```
 
 The stored copy is the upstream's response as it came, `Server` header

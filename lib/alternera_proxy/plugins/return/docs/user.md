@@ -8,9 +8,16 @@ verified: "0.1.0"
 
 A **Return** step ends a called pipeline's steps with a result:
 
-```json
-{"plugin": "return", "settings": {"from": {"in": "steps", "id": "canonical", "output": "body"}}}
-{"plugin": "return", "settings": {"value": "part ${input.item_number}"}}
+```yaml
+- plugin: return
+  configuration:
+    from:
+      in: steps
+      id: canonical
+      output: body
+- plugin: return
+  configuration:
+    value: part ${input.item_number}
 ```
 
 `from` reads a [source](pipelines.md#sources-targets-and-variables), `value` is a

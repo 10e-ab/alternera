@@ -69,12 +69,27 @@ A pipeline is stored as its match — **Host Pattern**, conditions,
 and its `on_error`. Each step names its plugin by the plugin id, holds
 that plugin's settings, has a step id and may have a description:
 
-```json
-{"before": [{"id": "rewrite-1", "description": "Tag staging traffic", "plugin": "rewrite", "settings": {"rewrites": [{"type": "headers", "add": {"X-Env": "staging"}}]}}],
- "implementation": [{"id": "continue", "plugin": "continue"}],
- "after": [],
- "on_error": []}
+```yaml
+before:
+  - id: rewrite-1
+    description: Tag staging traffic
+    plugin: rewrite
+    configuration:
+      rewrites:
+        - type: headers
+          add:
+            X-Env: staging
+implementation:
+  - id: continue
+    plugin: continue
+after: []
+on_error: []
 ```
+
+The examples in this guide are YAML, as the **Text** layout and an export
+write a pipeline. The [JSON:API](api.md) and the [MCP tools](mcp.md) take
+the same pipeline as JSON, with a step's `configuration` under the key
+`settings`.
 
 The steps of a section run in list order, and each sees the message as
 the steps before it left it. A pipeline whose Implementation is only a
@@ -364,11 +379,11 @@ error**:
 Continue and Upstream are the two **pivot** steps; neither has
 settings:
 
-- **Continue** (`{"plugin": "continue"}`) runs the next matched pipeline,
+- **Continue** (`plugin: continue`) runs the next matched pipeline,
   then whatever is behind it: the upstream, or the proxy's own 404 on a
   [site with no upstream](reverse-proxy.md#a-site-with-no-upstream).
   After runs on the response that comes back.
-- **Upstream** (`{"plugin": "upstream"}`) calls the site's upstream now,
+- **Upstream** (`plugin: upstream`) calls the site's upstream now,
   with the request as Before left it, and After runs on its response.
   Inner pipelines do not run: the matched pipelines end at this one. A
   save refuses it when the pipeline's host reaches only sites with no
@@ -521,11 +536,22 @@ body step before it fails first. A section with a choice that waits holds its bo
 rather than streaming it. In On error a choice never waits: On error
 runs in the one phase of the error.
 
-```json
-{"type": "choice", "id": "choice-1",
- "branches": [{"when": [{"type": "header", "name": "X-Tier", "operator": "equals", "value": "gold"}],
-               "steps": [{"plugin": "rewrite", "settings": {"rewrites": [{"type": "rewrite_host", "target_host": "gold.internal"}]}}]}],
- "otherwise": []}
+```yaml
+- type: choice
+  id: choice-1
+  branches:
+    - when:
+        - type: header
+          name: X-Tier
+          operator: equals
+          value: gold
+      steps:
+        - plugin: rewrite
+          configuration:
+            rewrites:
+              - type: rewrite_host
+                target_host: gold.internal
+  otherwise: []
 ```
 
 A **try** runs its steps and catches their failures. Each **catch** has
@@ -542,11 +568,24 @@ Transform source and as `err` in a Script. A
 failure inside a catch goes to the enclosing try, never to a sibling
 catch. A catch may answer with a [Respond](plugin-respond.md) step.
 
-```json
-{"type": "try", "id": "try-1",
- "steps": [{"plugin": "script", "settings": {"source": "return json.encode(json.decode(req.body))"}}],
- "catches": [{"errors": ["script_error"], "then": "continue",
-              "steps": [{"plugin": "rewrite", "settings": {"rewrites": [{"type": "headers", "set": {"X-Body-Invalid": "1"}}]}}]}]}
+```yaml
+- type: try
+  id: try-1
+  steps:
+    - plugin: script
+      configuration:
+        source: return json.encode(json.decode(req.body))
+  catches:
+    - errors:
+        - script_error
+      then: continue
+      steps:
+        - plugin: rewrite
+          configuration:
+            rewrites:
+              - type: headers
+                set:
+                  X-Body-Invalid: "1"
 ```
 
 A choice is refused on save without a branch, a branch without a
@@ -802,8 +841,12 @@ only where what the service said may reach the client.
 error send the answer the client would get anyway, or a changed one,
 without building it again. This Respond sends it as it is:
 
-```json
-{"plugin": "respond", "settings": {"status": "${error.answer.status}", "content_type": "${error.answer.content_type}", "body": "${error.answer.body}"}}
+```yaml
+- plugin: respond
+  configuration:
+    status: ${error.answer.status}
+    content_type: ${error.answer.content_type}
+    body: ${error.answer.body}
 ```
 
 A Script can decode `err.answer.body`, add to it (a field of your own
@@ -1327,8 +1370,10 @@ A Path Pattern condition with the **Template** operator matches a path
 made of literal segments and named parameters, and hands the parameters
 to the pipeline's steps:
 
-```json
-{"type": "path", "operator": "template", "pattern": "/orders/{id}/lines/{line}"}
+```yaml
+- type: path
+  operator: template
+  pattern: /orders/{id}/lines/{line}
 ```
 
 | Template | Path | Match | Values |
@@ -1421,20 +1466,36 @@ nothing for it.
 The last-resort pipeline's Implementation, with a priority after every
 endpoint pipeline (900):
 
-```json
-[
-  {"plugin": "script", "settings": {
-    "language": "lua",
-    "source": "if #req.allowed_methods > 0 then\n  return table.concat(req.allowed_methods, \", \")\nend",
-    "target": {"in": "vars", "name": "allow"}}},
-  {"type": "choice",
-   "branches": [{"when": [{"type": "var", "name": "allow", "operator": "exists"}],
-                 "steps": [{"plugin": "respond", "settings": {
-                   "status": 405,
-                   "headers": [{"name": "Allow", "value": "${var.allow}"}],
-                   "body": "method not allowed"}}]}],
-   "otherwise": [{"plugin": "respond", "settings": {"status": 404, "body": "not found"}}]}
-]
+```yaml
+- plugin: script
+  configuration:
+    language: lua
+    source: |-
+      if #req.allowed_methods > 0 then
+        return table.concat(req.allowed_methods, ", ")
+      end
+    target:
+      in: vars
+      name: allow
+- type: choice
+  branches:
+    - when:
+        - type: var
+          name: allow
+          operator: exists
+      steps:
+        - plugin: respond
+          configuration:
+            status: 405
+            headers:
+              - name: Allow
+                value: ${var.allow}
+            body: method not allowed
+  otherwise:
+    - plugin: respond
+      configuration:
+        status: 404
+        body: not found
 ```
 
 The script keeps the list in the variable `allow` only when it is not
@@ -1509,10 +1570,22 @@ and a bin per row. A pipeline may
 hold any number of either, on either side, in any order with its other
 steps.
 
-```json
-{"before": [{"plugin": "transform", "settings": {"actions": [{"action": "json_remove", "field": "password"}]}}],
- "implementation": [{"plugin": "continue"}],
- "after": [{"plugin": "rewrite", "settings": {"rewrites": [{"type": "headers", "remove": ["Server"]}]}}]}
+```yaml
+before:
+  - plugin: transform
+    configuration:
+      actions:
+        - action: json_remove
+          field: password
+implementation:
+  - plugin: continue
+after:
+  - plugin: rewrite
+    configuration:
+      rewrites:
+        - type: headers
+          remove:
+            - Server
 ```
 
 A step stores no `direction`; one that names one is refused ("settings
@@ -1641,10 +1714,15 @@ and query names or body paths as suggestions). Both start as the
 section's whole body, which is the step that changes the body; a step
 that keeps them is stored without them, as before:
 
-```json
-{"plugin": "transform", "settings": {
-  "source": {"in": "request_headers", "name": "X-User-Id"},
-  "target": {"in": "request_body", "path": "user.id"}}}
+```yaml
+- plugin: transform
+  configuration:
+    source:
+      in: request_headers
+      name: X-User-Id
+    target:
+      in: request_body
+      path: user.id
 ```
 
 Without actions the value is copied. With actions they run on the value
@@ -2092,12 +2170,16 @@ typo in a name passes silently. Instead the wrapper declares an
 **inner parameter**, a [parameter](plugin-call.md#declared-parameters) of kind
 `inner` (**From the inner pipelines**), and the endpoint fills it:
 
-```json
-"parameters": [
-  {"name": "health", "kind": "inner", "required": true, "type": "json",
-   "description": "the dependency checks this API made"},
-  {"name": "path", "kind": "inner", "default": "/"}
-]
+```yaml
+parameters:
+  - name: health
+    kind: inner
+    required: true
+    type: json
+    description: the dependency checks this API made
+  - name: path
+    kind: inner
+    default: /
 ```
 
 An inner parameter has a name, required or optional, a type, a default
@@ -2106,8 +2188,12 @@ a pipeline whose Implementation is a Continue has inner parameters. The
 pipeline inside writes one with a To row to the target **Outer pipeline
 parameter**, named for where the value goes:
 
-```json
-"targets": [{"output": "body", "to": {"in": "outer", "name": "health"}}]
+```yaml
+targets:
+  - output: body
+    to:
+      in: outer
+      name: health
 ```
 
 The target was called `wrapper` (**Wrapper parameter**) before; that
@@ -2186,11 +2272,11 @@ call read without each passing it on. The pipeline that owns a name
 declares it (`context`), one entry per name with a type and a
 description:
 
-```json
-"context": [
-  {"name": "request_id", "type": "text",
-   "description": "X-Correlation-ID, else the proxy's request id"}
-]
+```yaml
+context:
+  - name: request_id
+    type: text
+    description: "X-Correlation-ID, else the proxy's request id"
 ```
 
 The name follows the rule for a parameter's, the type is `text` (the
@@ -2202,8 +2288,12 @@ The owner writes a value once, with a To row (or a step's target) to
 the place **Context**, from a Before step that works on the request
 head:
 
-```json
-"targets": [{"output": "body", "to": {"in": "context", "name": "request_id"}}]
+```yaml
+targets:
+  - output: body
+    to:
+      in: context
+      name: request_id
 ```
 
 The value is converted to the declared type and holds at most what a

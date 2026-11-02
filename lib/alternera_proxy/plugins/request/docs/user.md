@@ -9,19 +9,31 @@ verified: "0.1.0"
 A **Request** step calls an HTTP or HTTPS service and writes its
 response into the exchange:
 
-```json
-{"plugin": "request", "settings": {
-  "method": "POST",
-  "url": "https://api.example.com/v2/translate?lang=${var.lang}",
-  "headers": [{"name": "Accept", "value": "application/json"}],
-  "source": {"in": "request_body"},
-  "targets": [
-    {"output": "body", "to": {"in": "vars", "name": "translation"}},
-    {"output": "status", "to": {"in": "vars", "name": "translation_status"}},
-    {"output": "headers", "key": "content-language",
-     "to": {"in": "vars", "name": "translation_language"}}
-  ],
-  "proxy_user_id": "0192f0c4-…"}}
+```yaml
+- plugin: request
+  configuration:
+    method: POST
+    url: https://api.example.com/v2/translate?lang=${var.lang}
+    headers:
+      - name: Accept
+        value: application/json
+    source:
+      in: request_body
+    targets:
+      - output: body
+        to:
+          in: vars
+          name: translation
+      - output: status
+        to:
+          in: vars
+          name: translation_status
+      - output: headers
+        key: content-language
+        to:
+          in: vars
+          name: translation_language
+    proxy_user_id: "0192f0c4-…"
 ```
 
 The URL's scheme, host and port are fixed in the step; its path and
@@ -229,12 +241,19 @@ only a later step reads (a health check, say) therefore needs no row.
 Among the Implementation's [own steps](pipelines.md#an-implementation-of-its-own),
 To rows make the call's response the response the pipeline makes:
 
-```json
-"targets": [
-  {"output": "body", "to": {"in": "response_body"}},
-  {"output": "status", "to": {"in": "response_status"}},
-  {"output": "headers", "key": "content-type", "to": {"in": "response_headers", "name": "Content-Type"}}
-]
+```yaml
+targets:
+  - output: body
+    to:
+      in: response_body
+  - output: status
+    to:
+      in: response_status
+  - output: headers
+    key: content-type
+    to:
+      in: response_headers
+      name: Content-Type
 ```
 
 Copy only the headers you mean to: `Server`, `Alt-Svc` and the like

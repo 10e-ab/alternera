@@ -13,9 +13,11 @@ filtering, reshaping by data, values built from several headers, and
 edits to a body that is not JSON at all (XML, text, a form, CSV).
 Add one to a pipeline from [**Pipelines**](app:/pipelines).
 
-```json
-{"plugin": "script", "settings": {"language": "lua",
-  "source": "return string.upper(res.body)"}}
+```yaml
+- plugin: script
+  configuration:
+    language: lua
+    source: return string.upper(res.body)
 ```
 
 `language` is `lua`, the only language today. The source is a Lua 5.3
@@ -50,8 +52,8 @@ with a message saying so. Switching the mode keeps a source that fits
 the new one; otherwise the source is replaced by a generated one for the
 mode (from the exchange, as **Generate from** with **step input** does),
 and the switch asks first when the script is your own. **Generate from**
-writes for the mode that is chosen. A new step starts in Full body; switch to Stream to stream it. In settings the mode is
-`"mode": "stream"` or `"full_body"`; a step saved without one is Stream
+writes for the mode that is chosen. A new step starts in Full body; switch to Stream to stream it. In the text the mode is
+`mode: stream` or `mode: full_body`; a step saved without one is Stream
 when its source defines `each`, Full body otherwise.
 
 A short summary of what a script reads and returns sits under **Help**
@@ -159,12 +161,21 @@ outputs.priority = order.total > 1000
 return res.body
 ```
 
-```json
-"targets": [
-  {"output": "body", "to": {"in": "response_body"}},
-  {"output": "outputs", "key": "order_id", "to": {"in": "vars", "name": "order_id"}},
-  {"output": "outputs", "key": "priority", "to": {"in": "vars", "name": "priority"}}
-]
+```yaml
+targets:
+  - output: body
+    to:
+      in: response_body
+  - output: outputs
+    key: order_id
+    to:
+      in: vars
+      name: order_id
+  - output: outputs
+    key: priority
+    to:
+      in: vars
+      name: priority
 ```
 
 A **Result** row is where the returned value goes, at most one; an
@@ -176,7 +187,7 @@ a table becoming an object or an array; a function or another value JSON
 cannot hold fails the step. A name the script did not set writes
 nothing. A list with Output rows and no Result row throws the returned
 value away, so such a step holds no body for it and runs on the head.
-Removing every row leaves an empty list, stored as `"targets": []`,
+Removing every row leaves an empty list, stored as `targets: []`,
 and the editor says under **To** that the step writes nothing: it only
 keeps what it returned and set in `outputs` for the steps after it
 ([step outputs](pipelines.md#step-outputs), `steps.<id>.body` and

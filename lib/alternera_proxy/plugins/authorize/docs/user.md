@@ -18,9 +18,12 @@ Authorize step is kept but never applied (see
 It stands in Before only, and has no settings. A pipeline with the
 **Host Pattern** `api.example.com`:
 
-```json
-{"before": [{"plugin": "authorize", "settings": {}}],
- "implementation": [{"plugin": "continue"}]}
+```yaml
+before:
+  - plugin: authorize
+    configuration: {}
+implementation:
+  - plugin: continue
 ```
 
 With an enabled profile for `api.example.com`, a client's

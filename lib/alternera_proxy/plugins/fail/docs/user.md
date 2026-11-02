@@ -9,8 +9,12 @@ verified: "0.1.0"
 A **Fail** step fails on purpose, for a [try](pipelines.md#choice-and-try) or
 [On error](pipelines.md#on-error) to handle:
 
-```json
-{"plugin": "fail", "settings": {"type": "not_found", "message": "no route for ${path}", "status": 404}}
+```yaml
+- plugin: fail
+  configuration:
+    type: not_found
+    message: no route for ${path}
+    status: 404
 ```
 
 **Error type** is a slug of your choosing (`failed` when left out),
@@ -23,8 +27,13 @@ level: write the message for the client, and never put an internal
 reason in it. **Error target**, optional, a template of at most 256
 bytes, names what in the request the error is about:
 
-```json
-{"plugin": "fail", "settings": {"type": "bad_request", "status": 400, "message": "q is required", "error_target": "q"}}
+```yaml
+- plugin: fail
+  configuration:
+    type: bad_request
+    status: 400
+    message: q is required
+    error_target: q
 ```
 
 It is the answer's `target` and `${error.target}` in a catch or On
