@@ -63,7 +63,10 @@ defmodule AlterneraProxy.Proxy.RecordingOutage do
   @doc "When the outage began, in `System.monotonic_time(:millisecond)`, or nil."
   @spec since() :: integer() | nil
   def since do
-    if down?(), do: :atomics.get(flag(), 2), else: nil
+    case {down?(), :atomics.get(flag(), 2)} do
+      {true, since} when since != 0 -> since
+      _up_or_unset -> nil
+    end
   end
 
   @doc """
@@ -72,10 +75,10 @@ defmodule AlterneraProxy.Proxy.RecordingOutage do
   """
   @spec database_down(Exception.t()) :: :down | :already_down
   def database_down(exception) do
-    # The time goes in before the flag flips: a reader that sees the flag
-    # sees a time. Flushers that lose the exchange wrote a time a moment
-    # later, which is as good.
-    :atomics.put(flag(), 2, System.monotonic_time(:millisecond))
+    # The time goes in before the flag flips, so a reader that sees the flag
+    # sees a time, and only when it is unset, so the retries that fail
+    # through the outage leave the time it began (`database_up/0` clears it).
+    _ = :atomics.compare_exchange(flag(), 2, 0, System.monotonic_time(:millisecond))
 
     case :atomics.compare_exchange(flag(), 1, 0, 1) do
       :ok ->
@@ -101,7 +104,9 @@ defmodule AlterneraProxy.Proxy.RecordingOutage do
   def database_up do
     case :atomics.compare_exchange(flag(), 1, 1, 0) do
       :ok ->
-        duration_ms = System.monotonic_time(:millisecond) - :atomics.get(flag(), 2)
+        # The time is taken and cleared in one step, for the next outage.
+        since = :atomics.exchange(flag(), 2, 0)
+        duration_ms = if since == 0, do: 0, else: System.monotonic_time(:millisecond) - since
         shed = take_shed()
         Logger.info("[RecordingOutage] the recording database is back after #{duration_ms}ms")
         :telemetry.execute(@up_event, %{duration_ms: duration_ms, shed: total(shed)}, %{})

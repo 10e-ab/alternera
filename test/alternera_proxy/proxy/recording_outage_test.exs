@@ -37,6 +37,12 @@ defmodule AlterneraProxy.Proxy.RecordingOutageTest do
     assert is_integer(RecordingOutage.since())
     assert RecordingOutage.database_down(@away) == :already_down
 
+    # Every failed flush through the outage reports it; the start stays.
+    since = RecordingOutage.since()
+    Process.sleep(5)
+    assert RecordingOutage.database_down(@away) == :already_down
+    assert RecordingOutage.since() == since
+
     assert RecordingOutage.database_up() == :up
     refute RecordingOutage.down?()
     assert RecordingOutage.database_up() == :already_up
