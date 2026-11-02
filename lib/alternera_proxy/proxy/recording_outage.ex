@@ -72,10 +72,13 @@ defmodule AlterneraProxy.Proxy.RecordingOutage do
   """
   @spec database_down(Exception.t()) :: :down | :already_down
   def database_down(exception) do
+    # The time goes in before the flag flips: a reader that sees the flag
+    # sees a time. Flushers that lose the exchange wrote a time a moment
+    # later, which is as good.
+    :atomics.put(flag(), 2, System.monotonic_time(:millisecond))
+
     case :atomics.compare_exchange(flag(), 1, 0, 1) do
       :ok ->
-        :atomics.put(flag(), 2, System.monotonic_time(:millisecond))
-
         Logger.error(
           "[RecordingOutage] the recording database is unreachable " <>
             "(#{Exception.message(exception)}); the buffers hold their rows for " <>
@@ -141,11 +144,14 @@ defmodule AlterneraProxy.Proxy.RecordingOutage do
     ArgumentError -> %{}
   end
 
-  # The counts, and the table empty again for the next outage.
+  # The counts, and the table empty again for the next outage. Each row is
+  # taken in one step (`:ets.take/2`), so a count a producer bumps between
+  # the listing and the take is taken with it, not deleted unreported.
   defp take_shed do
-    shed = shed_counts()
-    Enum.each(shed, fn {key, _count} -> :ets.delete(@shed_table, key) end)
-    shed
+    @shed_table
+    |> :ets.tab2list()
+    |> Enum.flat_map(fn {key, _count} -> :ets.take(@shed_table, key) end)
+    |> Map.new()
   rescue
     ArgumentError -> %{}
   end
