@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.Proxy.Streaming.RecordingResponseDecompressionTest do
   @moduledoc """
   The streaming `Recording` path must decompress the response body AT CAPTURE
-  (before truncation), mirroring the SSL `StreamingBodyCollector`. Otherwise a
+  (before truncation). Otherwise a
   large compressed body truncated to the inline threshold is stored as an
   un-inflatable gzip prefix and renders as raw binary in the monitor.
 

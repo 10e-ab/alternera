@@ -225,9 +225,8 @@ defmodule AlterneraProxy.Integration.PartitionCleanupTest do
     end
 
     # The legacy tree is ONE directory for the whole period, so today cannot be
-    # held back within it the way the date tree does. StreamingBodyCollector
-    # (CONNECT and legacy H1) writes there for the current period and may hold
-    # a file open — and truncate is offered for exactly that period.
+    # held back within it the way the date tree does, and truncate is offered
+    # for exactly that period.
     test "leaves the current period's directory alone", %{tenant: tenant} do
       {year, week} = current_week()
       week_dir = create_week_files(tenant.id, year, week)
@@ -247,7 +246,7 @@ defmodule AlterneraProxy.Integration.PartitionCleanupTest do
 
   describe "file cleanup covers the tree the recorders actually write" do
     # The regression these cover: cleanup only ever deleted the period tree
-    # (`{tenant}/http/{period}/`) written by StreamingBodyCollector, while every
+    # (`{tenant}/http/{period}/`), while every
     # body spilled by the streaming path goes to the date tree
     # (`tenants/{tenant}/{YYYY}/{MM}/{DD}/`). Retention reported success and
     # left the bytes on disk forever.

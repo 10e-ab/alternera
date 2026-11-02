@@ -814,7 +814,10 @@ time, so it is never held in memory as a whole, and the file keeps the
 redacted bytes. Three things follow on a tenant with body redaction
 patterns. Such a body that is compressed is not kept: it cannot be
 redacted without inflating it, and the exchange says its body could not
-be captured. The same goes for one the redaction could not finish, such as
+be captured. A smaller compressed body that cannot be inflated is not kept
+either: one cut at a size limit, one that decodes past 32 MiB, or a corrupt
+one. On such a tenant a compressed body is inflated for redaction even when
+response decompression is off. The same goes for one the redaction could not finish, such as
 one with a single matched value of more than 8 MiB. And a match of about
 1 MiB or more that needs a closing character, such as a very long quoted
 JSON value, can be missed. A body after the

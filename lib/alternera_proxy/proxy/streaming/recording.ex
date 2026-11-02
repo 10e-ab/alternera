@@ -161,8 +161,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
               #     request_content_type: binary() | nil,
               #     response_content_type: binary() | nil}
               body_storage_config: nil,
-              # Streaming response-body decompressor + flag. Mirrors the SSL
-              # `StreamingBodyCollector`: decompress each response chunk BEFORE
+              # Streaming response-body decompressor + flag: decompress each response chunk BEFORE
               # the tee so a truncated large body is stored as readable DECODED
               # bytes (a JSON prefix) instead of an un-inflatable gzip prefix.
               # Initialized in `capture_response_headers/2` when the upstream
@@ -480,8 +479,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
 
   # Store the DECODED response body (not the compressed wire bytes) when the
   # upstream sent a supported `content-encoding` and the tenant has response
-  # decompression enabled — parity with the SSL `StreamingBodyCollector`, which
-  # decompresses before storage/truncation. The streaming codecs/bridges
+  # decompression enabled. The streaming codecs/bridges
   # otherwise stored the raw bytes, so a truncated compressed body ended up as
   # an un-inflatable gzip prefix in the monitor. Idempotent.
   #
@@ -733,8 +731,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
 
   # A `:truncate`-mode tee that has already overflowed only accounts size from
   # here on — the decoded bytes would be thrown away. Stop inflating (bounds
-  # zip-bomb CPU, mirrors the collector's `truncated_at_inline_threshold` early
-  # exit) but keep the wire tally and the already-set `response_decompressed?`:
+  # zip-bomb CPU, an early exit) but keep the wire tally and the already-set `response_decompressed?`:
   # the tee content is still the pure decoded prefix.
   defp do_capture_response_data(
          %Accumulator{
@@ -2108,15 +2105,14 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
   defp needs_recorder_pipeline?(_storage, redact?, true), do: redact?
 
   # A TRUNCATED still-compressed capture must NOT be rerouted through the
-  # recorder pipeline: gunzipping a truncated gzip/br/zstd prefix is
-  # guaranteed to fail, after which the recorder stores the raw prefix with
-  # `is_truncated: false` and a `size` claiming the full body — a row that
-  # lies about completeness. Keep the honest pre-baked BodyTee map (which
-  # carries `is_truncated: true`). We also can't redact a body we can't
-  # decompress, so this holds regardless of redaction settings.
-  defp needs_recorder_pipeline?(%{is_truncated: true, content_encoding: ce}, _redact?, false)
+  # recorder pipeline just to inflate it: gunzipping a truncated gzip/br/zstd
+  # prefix is guaranteed to fail, after which the recorder would store the raw
+  # prefix. Keep the honest pre-baked BodyTee map (which carries
+  # `is_truncated: true`). Under body patterns it does go back: it cannot be
+  # redacted, so the recorder does not keep it.
+  defp needs_recorder_pipeline?(%{is_truncated: true, content_encoding: ce}, redact?, false)
        when is_binary(ce) and ce in ["gzip", "x-gzip", "deflate", "br", "zstd"],
-       do: false
+       do: redact?
 
   defp needs_recorder_pipeline?(%{content_encoding: ce}, _redact?, false)
        when is_binary(ce) and ce in ["gzip", "x-gzip", "deflate", "br", "zstd"],

@@ -26,7 +26,6 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
   alias AlterneraProxy.DataRedactor
   alias AlterneraProxy.HeaderUtils
   alias AlterneraProxy.Proxy.ExchangeBuffer
-  alias AlterneraProxy.Proxy.HttpProxyServer
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.Interceptors.TestHook
   alias AlterneraProxy.Proxy.RecordingRetry
@@ -929,7 +928,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
 
   defp store_request_body(prepared_request, record_id, tenant_id, tenant) do
     # Mirror the response-side `body_storage` short-circuit (see
-    # handle_response_body_storage/2). Byte-faithful paths build the
+    # store_response_body/6). Byte-faithful paths build the
     # storage_result themselves via BodyTee — file spills are already on
     # disk at the canonical path, truncated inline bodies already carry
     # the is_truncated flag — so we use the prebuilt result verbatim
@@ -993,50 +992,6 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
   defp do_store_request_body("", prepared_request, _record_id, _tenant_id, _tenant),
     do: empty_storage_with_original_size(prepared_request)
 
-  # Handle new 8-element streaming tuple format
-  # {:stream, size_or_chunked, socket, collector, result_pid, read_timeout_ms, initial_bytes_read, buffer}
-  defp do_store_request_body(
-         {:stream, _, _, _, _, _, _, _} = streaming_tuple,
-         prepared_request,
-         record_id,
-         tenant_id,
-         tenant
-       ) do
-    {body_or_storage, original_body_size} =
-      HttpProxyServer.prepare_body_for_recording(streaming_tuple)
-
-    store_streaming_request_body(
-      body_or_storage,
-      original_body_size,
-      prepared_request,
-      record_id,
-      tenant_id,
-      tenant
-    )
-  end
-
-  # Handle old 6-element streaming tuple format for backwards compatibility
-  # {:stream, size_or_chunked, socket, collector, result_pid, read_timeout_ms}
-  defp do_store_request_body(
-         {:stream, _, _, _, _, _} = streaming_tuple,
-         prepared_request,
-         record_id,
-         tenant_id,
-         tenant
-       ) do
-    {body_or_storage, original_body_size} =
-      HttpProxyServer.prepare_body_for_recording(streaming_tuple)
-
-    store_streaming_request_body(
-      body_or_storage,
-      original_body_size,
-      prepared_request,
-      record_id,
-      tenant_id,
-      tenant
-    )
-  end
-
   defp do_store_request_body(body, prepared_request, record_id, tenant_id, tenant)
        when is_binary(body) do
     original_body_size = Map.get(prepared_request, :original_body_size)
@@ -1054,36 +1009,6 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
   defp do_store_request_body(_, _prepared_request, _record_id, _tenant_id, _tenant),
     do: create_empty_storage_result()
 
-  defp store_streaming_request_body(
-         %{file_path: _} = storage_result,
-         _original_body_size,
-         _prepared_request,
-         _record_id,
-         _tenant_id,
-         _tenant
-       ) do
-    storage_result
-  end
-
-  defp store_streaming_request_body(
-         body,
-         original_body_size,
-         prepared_request,
-         record_id,
-         tenant_id,
-         tenant
-       )
-       when is_binary(body) do
-    store_binary_request_body(
-      body,
-      original_body_size,
-      prepared_request,
-      record_id,
-      tenant_id,
-      tenant
-    )
-  end
-
   defp store_binary_request_body(
          body,
          original_body_size,
@@ -1092,45 +1017,73 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
          tenant_id,
          tenant
        ) do
-    decompression_enabled = get_decompression_enabled(tenant)
+    redaction = redaction(prepared_request)
 
     {decompressed_body, was_decompressed} =
-      BodyStorage.decompress_response_body(body, prepared_request.headers,
-        enable_decompression: decompression_enabled
-      )
+      decompress_body(body, prepared_request.headers, tenant, redaction, :request)
 
-    redacted_body =
-      DataRedactor.redact_body(
-        decompressed_body,
-        Map.get(prepared_request, :redaction) || tenant_id,
-        :request
-      )
+    if withheld_compressed?(was_decompressed, prepared_request.headers, redaction, :request) do
+      capture_failed_storage_result(original_body_size)
+    else
+      redacted_body = DataRedactor.redact_body(decompressed_body, redaction, :request)
 
-    content_type =
-      ContentTypeDetector.detect_content_type(prepared_request.headers, redacted_body)
+      content_type =
+        ContentTypeDetector.detect_content_type(prepared_request.headers, redacted_body)
 
-    case BodyStorage.store_body(
-           redacted_body,
-           content_type,
-           record_id,
-           tenant_id,
-           prepared_request.headers,
-           prepared_request.url,
-           tenant,
-           was_decompressed,
-           original_body_size,
-           # Streaming `Recording` sets this when the bytes it handed us are a
-           # PREFIX cut at the inline threshold. Without it the row claims a
-           # complete body of `original_body_size`.
-           Map.get(prepared_request, :body_truncated, false)
-         ) do
-      {:ok, result} ->
-        result
+      case BodyStorage.store_body(
+             redacted_body,
+             content_type,
+             record_id,
+             tenant_id,
+             prepared_request.headers,
+             prepared_request.url,
+             tenant,
+             was_decompressed,
+             original_body_size,
+             # Streaming `Recording` sets this when the bytes it handed us are a
+             # PREFIX cut at the inline threshold. Without it the row claims a
+             # complete body of `original_body_size`.
+             Map.get(prepared_request, :body_truncated, false)
+           ) do
+        {:ok, result} ->
+          result
 
-      {:error, error} ->
-        Logger.error("Failed to store request body for record #{record_id}: #{inspect(error)}")
-        capture_failed_storage_result(original_body_size)
+        {:error, error} ->
+          Logger.error("Failed to store request body for record #{record_id}: #{inspect(error)}")
+          capture_failed_storage_result(original_body_size)
+      end
     end
+  end
+
+  # Body patterns override `enable_response_decompression`: they match nothing
+  # in compressed bytes, so a body under them is inflated either way.
+  defp decompress_body(body, headers, tenant, redaction, side) do
+    BodyStorage.decompress_response_body(body, headers,
+      enable_decompression:
+        get_decompression_enabled(tenant) or
+          DataRedactor.Scope.active?(DataRedactor.scope(redaction), side)
+    )
+  end
+
+  # Bytes still compressed here could not be inflated: a truncated prefix, a
+  # body past the decode ceiling, a corrupt one or a coding we do not read.
+  # Patterns match nothing in them while the values stay recoverable, so
+  # under patterns they are not stored.
+  defp withheld_compressed?(true, _headers, _redaction, _side), do: false
+
+  defp withheld_compressed?(false, headers, redaction, side) do
+    withheld? =
+      BodyStorage.content_encoded?(headers) and
+        DataRedactor.Scope.active?(DataRedactor.scope(redaction), side)
+
+    if withheld? do
+      Logger.error(
+        "[HttpExchangeRecorder] a compressed #{side} body could not be inflated for " <>
+          "redaction — not keeping it, marking body capture_failed"
+      )
+    end
+
+    withheld?
   end
 
   defp store_response_body(response, record_id, tenant_id, url, tenant, redaction) do
@@ -1183,7 +1136,7 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
         storage_info
 
       _ ->
-        handle_response_body_storage(response, storage_context)
+        store_regular_response_body(response.body, storage_context)
     end
   end
 
@@ -1315,41 +1268,6 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
     end
   end
 
-  defp handle_response_body_storage(response, storage_context) do
-    # Check for raw collector first (from H2StreamWriter path - finalize in async Task)
-    case Map.get(response, :response_collector) do
-      nil ->
-        # No raw collector - check for pre-finalized body_capture_result
-        handle_body_capture_result(response, storage_context)
-
-      collector ->
-        # Finalize collector here (in async Task, not in GenServer)
-        case AlterneraProxy.StreamingBodyCollector.finalize(collector) do
-          {:ok, storage_result} when is_map(storage_result) -> storage_result
-          {:error, _reason} -> store_regular_response_body(response.body, storage_context)
-        end
-    end
-  end
-
-  defp handle_body_capture_result(response, storage_context) do
-    case Map.get(response, :body_capture_result) do
-      nil ->
-        store_regular_response_body(response.body, storage_context)
-
-      # Handle {:ok, result} tuple from body capture
-      {:ok, storage_result} when is_map(storage_result) ->
-        storage_result
-
-      # Handle plain map result
-      storage_result when is_map(storage_result) ->
-        storage_result
-
-      # Fallback for unexpected formats
-      _ ->
-        store_regular_response_body(response.body, storage_context)
-    end
-  end
-
   # Mirror of `empty_storage_with_original_size/1` for the request side.
   # Streaming paths discard response bytes via `BodyTee :discard`; the
   # `Streaming.Recording` codec stashes the real size on
@@ -1392,40 +1310,52 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
         # bug we're fixing. Trust the flag and record was_decompressed: true.
         {body, true}
       else
-        decompression_enabled = get_decompression_enabled(storage_context.tenant)
-
-        BodyStorage.decompress_response_body(body, storage_context.normalized_headers,
-          enable_decompression: decompression_enabled
+        decompress_body(
+          body,
+          storage_context.normalized_headers,
+          storage_context.tenant,
+          storage_context.redaction,
+          :response
         )
       end
 
-    redacted_body =
-      DataRedactor.redact_body(decompressed_body, storage_context.redaction, :response)
+    if withheld_compressed?(
+         was_decompressed,
+         storage_context.normalized_headers,
+         storage_context.redaction,
+         :response
+       ) do
+      capture_failed_storage_result(original_body_size)
+    else
+      redacted_body =
+        DataRedactor.redact_body(decompressed_body, storage_context.redaction, :response)
 
-    content_type = ContentTypeDetector.detect_content_type(storage_context.headers, redacted_body)
+      content_type =
+        ContentTypeDetector.detect_content_type(storage_context.headers, redacted_body)
 
-    case BodyStorage.store_body(
-           redacted_body,
-           content_type,
-           storage_context.record_id,
-           storage_context.tenant_id,
-           storage_context.headers,
-           storage_context.url,
-           storage_context.tenant,
-           was_decompressed,
-           # Pass original compressed size for accurate reporting
-           original_body_size,
-           Map.get(storage_context, :response_body_truncated, false)
-         ) do
-      {:ok, result} ->
-        result
+      case BodyStorage.store_body(
+             redacted_body,
+             content_type,
+             storage_context.record_id,
+             storage_context.tenant_id,
+             storage_context.headers,
+             storage_context.url,
+             storage_context.tenant,
+             was_decompressed,
+             # Pass original compressed size for accurate reporting
+             original_body_size,
+             Map.get(storage_context, :response_body_truncated, false)
+           ) do
+        {:ok, result} ->
+          result
 
-      {:error, error} ->
-        Logger.error(
-          "Failed to store response body for record #{storage_context.record_id}: #{inspect(error)}"
-        )
+        {:error, error} ->
+          Logger.error(
+            "Failed to store response body for record #{storage_context.record_id}: #{inspect(error)}"
+          )
 
-        capture_failed_storage_result(original_body_size)
+          capture_failed_storage_result(original_body_size)
+      end
     end
   end
 
@@ -1833,19 +1763,6 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
 
   # Handle deferred bodies (not yet read)
   defp body_preview({:deferred, _buffer}), do: "[Body pending - deferred read]"
-
-  # Handle streaming bodies - 6-element tuple format
-  defp body_preview({:stream, size, _socket, _collector, _pid, _read_timeout}),
-    do: "[Streaming body: #{size} bytes]"
-
-  # Handle streaming bodies - 8-element tuple format (with initial_bytes_read and buffer)
-  defp body_preview(
-         {:stream, size, _socket, _collector, _pid, _read_timeout, _initial_bytes_read, _buffer}
-       ),
-       do: "[Streaming body: #{size} bytes]"
-
-  defp body_preview({:ok, {:stream, size, _socket, _collector, _pid, _read_timeout}}),
-    do: "[Streaming body: #{size} bytes]"
 
   # Full body is fetched on-demand when rows are expanded
   defp body_preview(body) when is_binary(body) do
