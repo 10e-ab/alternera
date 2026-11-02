@@ -436,9 +436,8 @@ decide it there.
 
 Forwarding is independent of the tee in every mode. Files live in a date
 tree, `{storage_dir}/tenants/{tenant_id}/[ws/]{YYYY}/{MM}/{DD}/`, and the
-row references the path. An older period tree written by
-`StreamingBodyCollector` is still swept by retention so existing
-installations reclaim it. The storage root is `BODY_STORAGE_DIR`, or the
+row references the path. An older period tree, which nothing writes any
+more, is still swept by retention so existing installations reclaim it. The storage root is `BODY_STORAGE_DIR`, or the
 application's `priv` directory when unset.
 
 The threshold itself is read from `:persistent_term`, cached there by
@@ -705,9 +704,17 @@ When it goes back, what happens depends on the tee's result:
   below. A compressed one cannot be redacted, since its bytes are not the
   body's and inflating it has no bound, so the staged file is deleted and
   the body recorded as `capture_failed`;
-* a truncated *compressed* prefix is kept as-is at any size, patterns or
-  not, unredacted: it cannot be inflated, so it can neither be searched
-  nor redacted.
+* a truncated *compressed* prefix without body patterns is kept as-is at
+  any size: it cannot be inflated, so it cannot be searched. With patterns
+  it goes back to the recorder, which does not keep it.
+
+Body patterns match nothing in compressed bytes, so the recorder inflates a
+body under them whatever `enable_response_decompression` says. Bytes it still
+cannot inflate are not stored, and the body is recorded as `capture_failed`
+(`withheld_compressed?/4`): a truncated prefix, a body that decodes past
+`max_decompressed_body_bytes`, a corrupt one, or a coding it does not read,
+including one labelled compressed that is not. A body with no patterns for
+its side is stored compressed in those cases, as before.
 
 `DataRedactor.StagedFile.redact/2` redacts a file in passes of 1 MiB,
 writing to `<file>.redacting` beside it with the same mode and renaming

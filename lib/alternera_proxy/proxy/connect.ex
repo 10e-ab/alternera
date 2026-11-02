@@ -42,106 +42,13 @@ defmodule AlterneraProxy.Proxy.Connect do
   # These defaults match config.exs :proxy_defaults and are only used as
   # last-resort fallbacks when no config is present (e.g. in tests).
   # In production, values come from Defaults which reads :proxy_defaults.
-  # Streaming threshold: only stream request bodies >= configured threshold
-  # Smaller bodies are buffered in memory to ensure redaction works
-  # Larger bodies use streaming for memory efficiency (redaction limited for file-stored bodies)
-  # Chunked encoding is always streamed regardless of size
-  # Trade-off: Performance/stability prioritized over complete redaction for large payloads
+  # A request body at or past this size is not read off the socket (see
+  # read_ssl_body/2).
   defp streaming_threshold do
     :persistent_term.get(
       {AlterneraProxy.Proxy.HttpProxyServer, :streaming_threshold},
       Defaults.body_inline_threshold_bytes()
     )
-  end
-
-  defp start_streaming_with_collector(
-         socket,
-         size_or_chunked,
-         headers,
-         tenant_id,
-         request_host,
-         buffer \\ ""
-       ) do
-    Logger.debug(
-      "[STREAMING] Starting streaming with body capture - size: #{inspect(size_or_chunked)}"
-    )
-
-    # Generate unique record ID for this collection
-    record_id = Uniq.UUID.uuid7()
-
-    # Get content type from headers
-    content_type = get_content_type(headers)
-
-    # Get tenant's large payload domain configuration
-    save_large_payload_domains = get_tenant_large_payload_domains(tenant_id)
-
-    # Get tenant's decompression setting
-    decompression_enabled = AlterneraProxy.Settings.get_enable_response_decompression(tenant_id)
-
-    # Get tenant's read timeout for per-chunk streaming (activity-based timeout)
-    read_timeout_ms = AlterneraProxy.Settings.get_pool_config(tenant_id).read_timeout_ms
-
-    # Start collector with domain filtering configuration
-    collector_opts = [
-      content_type: content_type,
-      tenant_id: tenant_id,
-      request_host: request_host,
-      save_large_payload_domains: save_large_payload_domains,
-      decompression_enabled: decompression_enabled
-    ]
-
-    collector_opts =
-      case size_or_chunked do
-        size when is_integer(size) ->
-          Keyword.put(collector_opts, :content_length, size)
-
-        _ ->
-          collector_opts
-      end
-
-    collector = AlterneraProxy.StreamingBodyCollector.start_collection(record_id, collector_opts)
-    Logger.debug("[STREAMING] Body collector started with domain filtering")
-
-    # If buffer contains pre-read data, add it to the collector now
-    # This ensures the bytes are counted in original_size for proper is_truncated calculation
-    # NOTE: For chunked encoding, the buffer contains raw chunked framing (size\r\ndata\r\n).
-    # Don't add it to the collector here — the tee stream function will add decoded chunks.
-    {collector, initial_bytes_read} =
-      if byte_size(buffer) > 0 and size_or_chunked != :chunked do
-        case AlterneraProxy.StreamingBodyCollector.add_chunk(collector, buffer) do
-          {:ok, updated_collector} ->
-            Logger.debug("[STREAMING] Added #{byte_size(buffer)} buffer bytes to collector")
-            {updated_collector, byte_size(buffer)}
-
-          {:stop_collecting, _reason, partial_collector} ->
-            Logger.warning("[STREAMING] Collection stopped while adding buffer")
-            {partial_collector, byte_size(buffer)}
-
-          {:error, _reason} ->
-            {collector, 0}
-        end
-      else
-        {collector, 0}
-      end
-
-    # Create Agent to hold storage result after streaming completes
-    {:ok, result_pid} = Agent.start_link(fn -> nil end)
-    Logger.debug("[STREAMING] Result Agent started")
-
-    # Return streaming marker with collector, result holder, read timeout, and initial bytes read
-    # The generator function will be created later by create_body_stream_function()
-    # when the body is actually needed for the upstream request
-    {:ok,
-     {:stream, size_or_chunked, socket, collector, result_pid, read_timeout_ms,
-      initial_bytes_read, buffer}}
-  end
-
-  defp get_content_type(headers) do
-    Enum.find_value(headers, "application/octet-stream", fn {key, value} ->
-      if String.downcase(key) == "content-type" do
-        value
-      end
-    end)
   end
 
   defp get_content_length(headers) do
@@ -153,12 +60,6 @@ defmodule AlterneraProxy.Proxy.Connect do
         end
       end
     end)
-  end
-
-  defp get_tenant_large_payload_domains(nil), do: []
-
-  defp get_tenant_large_payload_domains(tenant_id) do
-    AlterneraProxy.Settings.get_save_large_payload_to_file_domains(tenant_id)
   end
 
   def handle_connect_request(socket, request_data, _connection_id) do
@@ -1849,9 +1750,7 @@ defmodule AlterneraProxy.Proxy.Connect do
          mock_mock_id,
          auth_info
        ) do
-    tenant_id = Map.get(auth_info, :tenant_id)
-
-    case parse_ssl_request(ssl_socket, client_ip, tenant_id, host) do
+    case parse_ssl_request(ssl_socket, client_ip) do
       {:ok, request_data} ->
         Logger.info(
           "🎭 MOCKED HTTPS REQUEST: #{request_data.method} #{inspect(request_data.uri)} (using mock ID: #{mock_mock_id})"
@@ -2435,20 +2334,12 @@ defmodule AlterneraProxy.Proxy.Connect do
   # Parse SSL request from socket
   # IMPORTANT: Socket must be in :http_bin packet mode before calling this function
   # to ensure paths and headers are returned as binaries (not charlists)
-  defp parse_ssl_request(ssl_socket, client_ip, tenant_id, request_host) do
+  defp parse_ssl_request(ssl_socket, client_ip) do
     initial_timeout = ProxyHelpers.get_inbound_timeout(:initial_request_timeout_ms, 30_000)
 
     case :ssl.recv(ssl_socket, 0, initial_timeout) do
       {:ok, {:http_request, method, uri, version}} ->
-        parse_valid_http_request(
-          ssl_socket,
-          method,
-          uri,
-          version,
-          client_ip,
-          tenant_id,
-          request_host
-        )
+        parse_valid_http_request(ssl_socket, method, uri, version, client_ip)
 
       {:ok, {:http_header, _, _, _, _}} ->
         handle_header_instead_of_request(ssl_socket, client_ip)
@@ -2473,19 +2364,11 @@ defmodule AlterneraProxy.Proxy.Connect do
     end
   end
 
-  defp parse_valid_http_request(
-         ssl_socket,
-         method,
-         uri,
-         version,
-         client_ip,
-         tenant_id,
-         request_host
-       ) do
+  defp parse_valid_http_request(ssl_socket, method, uri, version, client_ip) do
     :ssl.setopts(ssl_socket, [{:packet, :httph_bin}])
 
     with {:ok, headers} <- read_ssl_headers(ssl_socket),
-         {:ok, body} <- read_ssl_body(ssl_socket, headers, tenant_id, request_host) do
+         {:ok, body} <- read_ssl_body(ssl_socket, headers) do
       {:ok,
        %{
          method: to_string(method),
@@ -2705,7 +2588,12 @@ defmodule AlterneraProxy.Proxy.Connect do
     end
   end
 
-  defp read_ssl_body(ssl_socket, headers, tenant_id, request_host) do
+  defp read_ssl_body(ssl_socket, headers) do
+    send_continue_if_expected(ssl_socket, headers)
+    read_ssl_body_bytes(ssl_socket, headers)
+  end
+
+  defp send_continue_if_expected(ssl_socket, headers) do
     # Check if client expects 100-continue
     expects_continue =
       Enum.any?(headers, fn {key, value} ->
@@ -2723,7 +2611,9 @@ defmodule AlterneraProxy.Proxy.Connect do
           throw({:continue_send_failed, reason})
       end
     end
+  end
 
+  defp read_ssl_body_bytes(ssl_socket, headers) do
     # Check for chunked transfer encoding
     transfer_encoding =
       Enum.find_value(headers, fn {key, value} ->
@@ -2734,36 +2624,25 @@ defmodule AlterneraProxy.Proxy.Connect do
 
     content_length = get_content_length(headers)
 
-    # If Transfer-Encoding: chunked is present, use streaming with body capture
-    if transfer_encoding == "chunked" do
-      Logger.info("Client using chunked transfer encoding (SSL), enabling streaming with capture")
-
-      start_streaming_with_collector(ssl_socket, :chunked, headers, tenant_id, request_host)
-    else
-      # Regular content-length based reading
-      if is_integer(content_length) and content_length > 0 do
-        if content_length >= streaming_threshold() do
-          # Stream large bodies (>= streaming threshold) with body capture
-          Logger.info(
-            "Large SSL request body detected (#{content_length} bytes), using streaming with capture"
-          )
-
-          start_streaming_with_collector(
-            ssl_socket,
-            content_length,
-            headers,
-            tenant_id,
-            request_host
-          )
-        else
-          # Buffer small bodies (< streaming threshold) in memory
-          :ssl.setopts(ssl_socket, [{:packet, :raw}])
-          body_timeout = ProxyHelpers.get_inbound_timeout(:body_timeout_ms, 60_000)
-          :ssl.recv(ssl_socket, content_length, body_timeout)
-        end
-      else
+    # A mock answers without the request body, so a chunked or large one is
+    # left unread rather than held in memory.
+    cond do
+      transfer_encoding == "chunked" ->
+        Logger.info("Client using chunked transfer encoding (SSL), not reading the body")
         {:ok, ""}
-      end
+
+      is_integer(content_length) and content_length >= streaming_threshold() ->
+        Logger.info("Large SSL request body (#{content_length} bytes), not reading it")
+        {:ok, ""}
+
+      is_integer(content_length) and content_length > 0 ->
+        # Buffer small bodies (< streaming threshold) in memory
+        :ssl.setopts(ssl_socket, [{:packet, :raw}])
+        body_timeout = ProxyHelpers.get_inbound_timeout(:body_timeout_ms, 60_000)
+        :ssl.recv(ssl_socket, content_length, body_timeout)
+
+      true ->
+        {:ok, ""}
     end
   end
 

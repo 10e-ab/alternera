@@ -2464,68 +2464,6 @@ defmodule AlterneraProxy.Proxy.HttpProxyServer do
     end
   end
 
-  # Convert streaming body marker to storage result for recording
-  # Format: {:stream, size, socket, collector, result_pid, read_timeout_ms, ...} - streaming with capture
-  # Returns {body_or_storage_result, original_size} tuple
-  # PUBLIC: Called from HttpExchangeRecorder after streaming completes
-  def prepare_body_for_recording(
-        {:stream, size_or_chunked, _socket, _collector, result_pid, _read_timeout_ms,
-         _initial_bytes_read, _buffer}
-      ) do
-    do_prepare_body_for_recording(size_or_chunked, result_pid)
-  end
-
-  # Backwards compatibility for old 6-element tuple format
-  def prepare_body_for_recording(
-        {:stream, size_or_chunked, _socket, _collector, result_pid, _read_timeout_ms}
-      ) do
-    do_prepare_body_for_recording(size_or_chunked, result_pid)
-  end
-
-  # Fallback for non-streaming bodies (binary, nil, etc.)
-  def prepare_body_for_recording(body), do: {body, nil}
-
-  defp do_prepare_body_for_recording(size_or_chunked, result_pid) do
-    Logger.debug(
-      "[BODY CAPTURE] Retrieving body capture result from Agent - size: #{inspect(size_or_chunked)}"
-    )
-
-    # Retrieve storage result from Agent (set by streaming generator at EOF)
-    storage_result =
-      try do
-        result = Agent.get(result_pid, & &1)
-        Logger.debug("[BODY CAPTURE] Retrieved result from Agent: #{inspect(result)}")
-        result
-      rescue
-        error ->
-          Logger.error("Failed to retrieve streaming body result from Agent: #{inspect(error)}")
-          nil
-      end
-
-    # Clean up Agent if still alive
-    try do
-      Agent.stop(result_pid)
-    rescue
-      _ -> :ok
-    end
-
-    case storage_result do
-      nil ->
-        # Streaming failed or was aborted - this should not happen
-        Logger.error(
-          "Body capture failed for streaming upload (size: #{inspect(size_or_chunked)})"
-        )
-
-        size = if is_integer(size_or_chunked), do: size_or_chunked, else: 0
-        # Return empty body with error logged
-        {"", size}
-
-      %{} = result ->
-        # Successfully captured body content
-        {result, Map.get(result, :size, 0)}
-    end
-  end
-
   defp process_request(socket, request_data, connection_id) do
     # Start timing from the very beginning of request processing (before auth)
     # This is used for request_complete telemetry to capture full proxy overhead

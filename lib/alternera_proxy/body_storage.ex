@@ -158,6 +158,12 @@ defmodule AlterneraProxy.BodyStorage do
     {body, false}
   end
 
+  @doc "Whether `headers` name a content coding other than `identity`."
+  @spec content_encoded?(term()) :: boolean()
+  def content_encoded?(headers) do
+    AlterneraProxy.Compression.normalize_encoding(get_content_encoding(headers)) != "identity"
+  end
+
   @doc """
   Stores body content with headers and URL for better file naming.
   Tenant ID is required for proper folder organization.
@@ -359,8 +365,8 @@ defmodule AlterneraProxy.BodyStorage do
   @doc """
   Cleanup all recorded-traffic body files for a specific tenant.
 
-  Covers both layouts: the date tree (`tenants/<id>/`) and the period tree
-  written by `StreamingBodyCollector` (`<id>/http/`, `<id>/websocket/`).
+  Covers both layouts: the date tree (`tenants/<id>/`) and the older period
+  tree (`<id>/http/`, `<id>/websocket/`).
 
   A tenant's MOCK bodies also live under `<id>/`, one level above the period
   tree, and are deliberately left alone — they are configuration owned by

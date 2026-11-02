@@ -55,7 +55,7 @@ defmodule AlterneraProxy.Proxy.Streaming.RecordingLargeBodyRedactionTest do
     |> Recording.capture_response_data(body)
   end
 
-  defp request_acc(tenant_id, body) do
+  defp request_acc(tenant_id, body, request_headers \\ [], on_overflow \\ :spill_to_file) do
     Recording.start_stream(
       request_headers: [
         {":method", "POST"},
@@ -63,8 +63,9 @@ defmodule AlterneraProxy.Proxy.Streaming.RecordingLargeBodyRedactionTest do
         {":authority", "upstream.test"},
         {":path", "/large"},
         {"content-type", "text/plain"}
+        | request_headers
       ],
-      on_overflow: :spill_to_file,
+      on_overflow: on_overflow,
       threshold: @threshold,
       tenant_id: tenant_id,
       url: "https://upstream.test/large"
@@ -97,6 +98,16 @@ defmodule AlterneraProxy.Proxy.Streaming.RecordingLargeBodyRedactionTest do
       other ->
         flunk("no row: #{inspect(other)}")
     end
+  end
+
+  defp stored_text(record_id) do
+    {:ok, %{rows: [[text]]}} =
+      TrafficRepo.query(
+        "SELECT response_text_body FROM http_exchanges WHERE id = $1",
+        [Ecto.UUID.dump!(record_id)]
+      )
+
+    text
   end
 
   defp large_text, do: String.duplicate("padding ", 200) <> "secret=hunter2 " <> "the end"
@@ -158,5 +169,60 @@ defmodule AlterneraProxy.Proxy.Streaming.RecordingLargeBodyRedactionTest do
 
     assert ["capture_failed", nil, _size] = wait_for_row(view.id, "response")
     refute File.exists?(path)
+  end
+
+  test "does not keep a compressed body that inflates past the ceiling", %{tenant: tenant} do
+    body = :zlib.gzip(String.duplicate("secret=hunter2 ", 1_000))
+    assert byte_size(body) <= @threshold * 8
+
+    acc = response_acc(tenant.id, body, [{"content-encoding", "gzip"}])
+
+    assert {:ok, view} = emit(acc, tenant.id)
+    assert ["capture_failed", nil, _size] = wait_for_row(view.id, "response")
+  end
+
+  test "does not keep a corrupt compressed body", %{tenant: tenant} do
+    acc = response_acc(tenant.id, "secret=hunter2", [{"content-encoding", "gzip"}])
+
+    assert {:ok, view} = emit(acc, tenant.id)
+    assert ["capture_failed", nil, _size] = wait_for_row(view.id, "response")
+  end
+
+  test "keeps an uninflatable compressed body when its side has no patterns" do
+    tenant = create_tenant(%{redaction_enabled: false})
+    SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+    acc = response_acc(tenant.id, "not really gzip", [{"content-encoding", "gzip"}])
+
+    assert {:ok, view} = emit(acc, tenant.id)
+    assert ["inline" <> _, _path, _size] = wait_for_row(view.id, "response")
+    assert stored_text(view.id) == "not really gzip"
+  end
+
+  test "redacts a compressed body with response decompression off" do
+    tenant =
+      create_tenant(%{
+        redaction_enabled: true,
+        redact_body_patterns: ["secret=\\w+"],
+        enable_response_decompression: false
+      })
+
+    SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+    acc = response_acc(tenant.id, :zlib.gzip("secret=hunter2"), [{"content-encoding", "gzip"}])
+
+    assert {:ok, view} = emit(acc, tenant.id)
+    assert ["inline" <> _, _path, _size] = wait_for_row(view.id, "response")
+    assert stored_text(view.id) == "secret=[REDACTED]"
+  end
+
+  test "does not keep a truncated compressed request prefix", %{tenant: tenant} do
+    body = :zlib.gzip(:crypto.strong_rand_bytes(1_000) <> "secret=hunter2")
+
+    acc = request_acc(tenant.id, body, [{"content-encoding", "gzip"}], :truncate)
+    assert acc.request_body_tee.truncated?
+
+    assert {:ok, view} = emit(acc, tenant.id)
+    assert ["capture_failed", nil, _size] = wait_for_row(view.id, "request")
   end
 end

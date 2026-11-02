@@ -40,7 +40,7 @@ defmodule AlterneraProxy.Proxy.TrafficQuery do
   Read from the tenant row rather than from `SettingsCache`: the cache map
   does not carry `partition_interval` (a lookup there silently returns the
   `:week` fallback for every tenant), and adding it would change where
-  `StreamingBodyCollector` writes body files — a separate, pre-existing bug
+  the old period tree's files are looked for — a separate, pre-existing bug
   with a data-migration cost of its own.
   """
   @spec default_lookback_start(String.t() | nil, DateTime.t()) :: DateTime.t()

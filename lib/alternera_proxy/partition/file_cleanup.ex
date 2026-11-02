@@ -12,9 +12,8 @@ defmodule AlterneraProxy.Partition.FileCleanup do
       every body written by the streaming path lands.
 
     * the **period tree** — `{storage_dir}/{tenant_id}/{subdir}/{period}/{record_id}/body.{ext}`,
-      written by `StreamingBodyCollector` (the CONNECT path and
-      `HttpExchangeRecorder`). Still swept so existing installs reclaim their
-      old files.
+      which nothing writes any more. Still swept so existing installs reclaim
+      their old files.
 
   Only the period tree used to be deleted here, so every body the streaming
   path spilled survived retention forever — silently, since a missing
@@ -134,10 +133,8 @@ defmodule AlterneraProxy.Partition.FileCleanup do
 
   # Period tree: a single directory for the WHOLE period, so there is no
   # per-day granularity to hold today back with — the only safe move is to
-  # leave a period that has not ended alone. StreamingBodyCollector (still
-  # live for CONNECT and legacy H1) writes into the current period's
-  # directory and may have a file open in it right now, and truncate is
-  # offered for exactly that period. Nothing leaks by waiting: retention and
+  # leave a period that has not ended alone, and truncate is offered for
+  # exactly that period. Nothing leaks by waiting: retention and
   # manual drop only ever act on elapsed periods, and an elapsed directory
   # can no longer gain a writer.
   defp delete_period_tree_files(table_type, tenant_id, %Period{} = period) do
