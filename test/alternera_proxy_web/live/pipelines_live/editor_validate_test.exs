@@ -86,7 +86,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorValidateTest do
     add_step(view)
 
     assert has_element?(view, "label[for='#{@card}-schema']", "JSON Schema")
-    refute has_element?(view, "##{@card}-timeout")
+    # Every step has a Timeout since its timeout is enforced for every plugin.
+    assert has_element?(view, "##{@card}-timeout")
 
     type_schema(view, ~s({"type": "object", "required": ["texts"]}))
     refute has_element?(view, "##{@card}-schema-error")
