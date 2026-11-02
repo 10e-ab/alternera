@@ -429,6 +429,32 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
       assert [%{permission_mode: "acceptEdits"}] = Conversations.list_mine(ctx.admin)
     end
 
+    test "a mode picked before the backend changed to one without modes is dropped quietly",
+         ctx do
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+
+      view
+      |> form("#assistant-permission-mode-form", %{"permission_mode" => "acceptEdits"})
+      |> render_change()
+
+      put_openai_backend()
+      on_exit(fn -> stop_servers() end)
+
+      # The sent message clears the notice, so the warning is what shows it.
+      Logger.put_module_level(AlterneraProxyWeb.Components.AssistantSidebar, :warning)
+      on_exit(fn -> Logger.delete_module_level(AlterneraProxyWeb.Components.AssistantSidebar) end)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          send_message(view, "hi")
+          eventually(view, "#assistant-conversation-heading", "hi")
+        end)
+
+      assert [%{backend: "openai_api", permission_mode: nil}] = Conversations.list_mine(ctx.admin)
+      refute log =~ "picked permission mode"
+    end
+
     test "Clear context draws the separator and resets the context share", ctx do
       conversation_with_server(ctx, "simple_text")
       {:ok, view, _html} = live(ctx.conn, ~p"/search")

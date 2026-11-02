@@ -422,27 +422,32 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
   end
 
   # A permission mode picked before the conversation existed, like the
-  # model above.
+  # model above. The backend may have changed since the pick; one without
+  # modes has no picker, so there is nothing to apply or to tell the user.
   defp apply_next_permission_mode(socket, nil), do: socket
   defp apply_next_permission_mode(%{assigns: %{server: nil}} = socket, _mode), do: socket
 
   defp apply_next_permission_mode(socket, mode) do
-    %{server: server, current_user: user} = socket.assigns
+    %{server: server, current_user: user, conversation: conversation} = socket.assigns
 
-    case ConversationServer.set_permission_mode(server, user, mode) do
-      :ok ->
-        socket
+    if Backends.permission_modes(conversation.backend) == [] do
+      socket
+    else
+      case ConversationServer.set_permission_mode(server, user, mode) do
+        :ok ->
+          socket
 
-      {:error, reason} ->
-        Logger.warning(
-          "[Assistant] picked permission mode #{inspect(mode)} not applied: #{inspect(reason)}"
-        )
+        {:error, reason} ->
+          Logger.warning(
+            "[Assistant] picked permission mode #{inspect(mode)} not applied: #{inspect(reason)}"
+          )
 
-        assign(
-          socket,
-          :notice,
-          {:error, "The permission mode could not be set; the default is used."}
-        )
+          assign(
+            socket,
+            :notice,
+            {:error, "The permission mode could not be set; the default is used."}
+          )
+      end
     end
   end
 
