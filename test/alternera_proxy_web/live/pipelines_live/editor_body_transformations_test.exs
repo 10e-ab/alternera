@@ -190,12 +190,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       for side <- ~w(request response) do
         picker = "##{card(side)}-add-#{side}"
         assert view |> element("#{picker} option[value='']") |> render() =~ "Add action..."
-        assert view |> element("#{picker} option[value='json_set']") |> render() =~ "JSON set"
 
-        for action <- ~w(replace append prepend regex_replace json_set json_remove json_merge) do
+        for action <- ~w(replace append prepend regex_replace json_remove json_merge) do
           assert has_element?(view, "#{picker} option[value='#{action}']")
         end
 
+        # A Set step sets a value now; a stored json_set still shows.
+        refute has_element?(view, "#{picker} option[value='json_set']")
         refute has_element?(view, "#{picker} option[value='body']")
         refute has_element?(view, "#{picker} option[value='headers']")
       end
@@ -238,16 +239,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       assert stored(pipeline, tenant, "request") == []
     end
 
-    test "JSON set, remove and merge save the fields their action reads", %{
+    test "JSON remove and merge save the fields their action reads", %{
       conn: conn,
       tenant: tenant
     } do
       pipeline = create_pipeline(tenant, %{})
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
-
-      set = add_body_transformation(view, "request", "json_set")
-      type_into(view, "request", set, "field", "user.name")
-      type_into(view, "request", set, "value", ~s("Ada"))
 
       remove = add_body_transformation(view, "response", "json_remove")
       type_into(view, "response", remove, "field", "user.password")
@@ -256,14 +253,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorBodyTransformationsTest do
       type_into(view, "response", merge, "value", ~s({"debug": true}))
 
       save(view, pipeline)
-
-      assert stored(pipeline, tenant, "request") == [
-               %{
-                 "action" => "json_set",
-                 "field" => "user.name",
-                 "value" => ~s("Ada")
-               }
-             ]
 
       # Rows keep the order they were added in.
       assert stored(pipeline, tenant, "response") == [

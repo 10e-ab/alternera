@@ -1,0 +1,418 @@
+defmodule AlterneraProxy.Plugins.SetTest do
+  @moduledoc """
+  A Set step: rows that each write one place, from another place or from a
+  value of their own, in order, in the phase its rows need.
+  """
+  use ExUnit.Case, async: true
+
+  import ExUnit.CaptureLog
+
+  alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Pipelines.Runner.Result
+  alias AlterneraProxy.Pipelines.SecretParts
+  alias AlterneraProxy.Pipelines.VarRefs
+  alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugins.Set
+
+  defp header(name), do: %{"in" => "request_headers", "name" => name}
+  defp var(name), do: %{"in" => "vars", "name" => name}
+  defp body_field(path), do: %{"in" => "request_body", "path" => path}
+
+  defp pipeline(section, rows) do
+    Map.merge(
+      %{id: "p", name: "t", tenant_id: nil},
+      Runner.prepare(%{
+        section => [%{"plugin" => "set", "settings" => %{"values" => rows}}]
+      })
+    )
+  end
+
+  defp init(direction, rows), do: Set.init(%{"direction" => direction, "values" => rows})
+
+  defp opts(direction, rows) do
+    {:ok, opts} = init(direction, rows)
+    opts
+  end
+
+  @request %{headers: %{"X-User-Id" => "42"}, query_string: "page=2", url: "http://h/p?page=2"}
+
+  describe "init/1" do
+    test "takes a from row and a value row" do
+      assert {:ok, %{rows: [_, _]}} =
+               init("request", [
+                 %{"to" => var("id"), "from" => header("X-User-Id"), "default" => "none"},
+                 %{"to" => header("X-Env"), "value" => "staging"}
+               ])
+    end
+
+    test "a row has from or value, and only a from has a default" do
+      assert {:error, ["Set value 1: it takes from or value, not both"]} =
+               init("request", [
+                 %{"to" => var("a"), "from" => header("A"), "value" => "x"}
+               ])
+
+      assert {:error, ["Set value 1: it needs from (a place) or value"]} =
+               init("request", [%{"to" => var("a")}])
+
+      assert {:error, ["Set value 2: only a from takes a default"]} =
+               init("request", [
+                 %{"to" => var("a"), "value" => "x"},
+                 %{"to" => var("b"), "value" => "x", "default" => "y"}
+               ])
+    end
+
+    test "null is no value" do
+      assert {:error, ["Set value 1: the value is null, which is no value"]} =
+               init("request", [%{"to" => var("a"), "value" => nil}])
+    end
+
+    test "a row needs a place, and the direction bounds it" do
+      assert {:error, ["Set value 1: it says nowhere to write (to)"]} =
+               init("request", [%{"value" => "x"}])
+
+      assert {:error, ["Set value 1: a response step cannot write the request header X-A" <> _]} =
+               init("response", [%{"to" => header("X-A"), "value" => "x"}])
+
+      assert {:error, ["Set value 1: a request step cannot read the response body" <> _]} =
+               init("request", [%{"to" => var("a"), "from" => %{"in" => "response_body"}}])
+    end
+
+    test "a header goes to a whole variable" do
+      assert {:error, ["Set value 1: a header goes to a whole variable" <> _]} =
+               init("request", [
+                 %{
+                   "to" => %{"in" => "vars", "name" => "a", "path" => "b"},
+                   "from" => header("Authorization")
+                 }
+               ])
+    end
+
+    test "refuses what a body phase cannot write, naming the row" do
+      assert {:error, ["Set value 2: the query parameter page cannot be written" <> _]} =
+               init("request", [
+                 %{"to" => body_field("a"), "value" => "x"},
+                 %{"to" => %{"in" => "query", "name" => "page"}, "value" => "1"}
+               ])
+
+      assert {:error, ["Set value 1: the response status cannot be written" <> _]} =
+               init("response", [
+                 %{"to" => %{"in" => "response_status"}, "value" => 201},
+                 %{"to" => %{"in" => "response_body", "path" => "a"}, "value" => "x"}
+               ])
+    end
+
+    test "the query and the status go on without a body row" do
+      assert {:ok, _} =
+               init("request", [%{"to" => %{"in" => "query", "name" => "p"}, "value" => "1"}])
+
+      assert {:ok, _} =
+               init("response", [%{"to" => %{"in" => "response_status"}, "value" => 201}])
+    end
+
+    test "unknown keys and a shape that is not a list are refused" do
+      assert {:error, ["unknown Set setting(s): nope"]} =
+               Set.init(%{"direction" => "request", "nope" => 1})
+
+      assert {:error, ["the values of a Set step are a list"]} = init("request", %{})
+
+      assert {:error, ["Set value 1: unknown setting(s) nope"]} =
+               init("request", [%{"to" => var("a"), "value" => "x", "nope" => 1}])
+    end
+
+    test "a limit on the rows and on a value" do
+      rows = List.duplicate(%{"to" => var("a"), "value" => "x"}, 65)
+      assert {:error, ["a Set step holds at most 64 values"]} = init("request", rows)
+
+      big = String.duplicate("x", 65_537)
+
+      assert {:error, ["Set value 1: the value is over 65536 bytes"]} =
+               init("request", [%{"to" => var("a"), "value" => big}])
+    end
+  end
+
+  describe "phases" do
+    test "no rows asks for no phase" do
+      assert Set.requirements(opts("request", [])) == []
+    end
+
+    test "a step off the body runs in the head phase" do
+      assert Set.requirements(opts("request", [%{"to" => header("A"), "value" => "x"}])) ==
+               [:request]
+    end
+
+    test "one row on the body moves the step to the body phase" do
+      rows = [
+        %{"to" => header("A"), "value" => "x"},
+        %{"to" => var("b"), "from" => body_field("b")}
+      ]
+
+      assert Set.requirements(opts("request", rows)) == [:request_body]
+    end
+
+    test "writing only variables off the body is neutral" do
+      assert Set.neutral?(opts("request", [%{"to" => var("a"), "value" => "x"}]))
+      refute Set.neutral?(opts("request", [%{"to" => header("A"), "value" => "x"}]))
+      refute Set.neutral?(opts("request", [%{"to" => var("a"), "from" => body_field("a")}]))
+    end
+
+    test "a neutral step that reads a step output follows, by a location or a template" do
+      steps = %{"in" => "steps", "id" => "a", "output" => "body"}
+
+      assert Set.follows?(opts("request", [%{"to" => var("a"), "from" => steps}]))
+      assert Set.follows?(opts("request", [%{"to" => var("a"), "value" => "${steps.a.body}"}]))
+
+      assert Set.follows?(
+               opts("request", [
+                 %{"to" => var("a"), "from" => header("A"), "default" => "${steps.a.body}"}
+               ])
+             )
+
+      refute Set.follows?(opts("request", [%{"to" => var("a"), "value" => "x"}]))
+    end
+
+    test "an answer step that makes the response from a step output follows" do
+      steps = %{"in" => "steps", "id" => "a", "output" => "body"}
+
+      assert Set.follows?(
+               opts("answer", [%{"to" => %{"in" => "response_body"}, "from" => steps}])
+             )
+    end
+
+    test "a response step reading the request body keeps it" do
+      rows = [%{"to" => %{"in" => "response_headers", "name" => "X"}, "from" => body_field("a")}]
+      opts = opts("response", rows)
+
+      assert Set.keeps_request_body?(opts)
+      assert Set.requirements(opts) == [:response]
+    end
+  end
+
+  describe "running" do
+    test "a header, a variable and a query parameter in the head phase" do
+      p =
+        pipeline(:on_receive, [
+          %{"to" => header("X-Env"), "value" => "staging"},
+          %{"to" => var("user"), "from" => header("X-User-Id")},
+          %{"to" => %{"in" => "query", "name" => "page"}, "value" => "3"}
+        ])
+
+      %Result{status: :cont, message: request, outcomes: [outcome]} =
+        Runner.run_request(p, @request)
+
+      assert request.headers["X-Env"] == "staging"
+      assert request.query_string == "page=3"
+      assert request.pipeline_vars["user"] == "42"
+      assert outcome.outcome == :applied
+    end
+
+    test "a head write and a body write from one step, in the body phase" do
+      p =
+        pipeline(:on_receive, [
+          %{"to" => header("X-Env"), "value" => "staging"},
+          %{"to" => body_field("user.id"), "from" => header("X-User-Id")}
+        ])
+
+      ex = Runner.exchange(@request)
+
+      %Result{body: body, exchange: exchange} =
+        Runner.run_body([p], :request_body, ~s({"a":1}), "application/json", ex)
+
+      assert Jason.decode!(body) == %{"a" => 1, "user" => %{"id" => "42"}}
+      assert exchange.request.headers["X-Env"] == "staging"
+    end
+
+    test "a JSON value keeps its type in a body field and a variable" do
+      p = pipeline(:on_receive, [%{"to" => body_field("n"), "value" => %{"a" => [1, true]}}])
+
+      %Result{body: body} =
+        Runner.run_body([p], :request_body, "{}", nil, Runner.exchange(@request))
+
+      assert Jason.decode!(body) == %{"n" => %{"a" => [1, true]}}
+    end
+
+    test "rows run in order, each seeing what the ones before wrote" do
+      p =
+        pipeline(:on_receive, [
+          %{"to" => var("id"), "from" => header("X-User-Id")},
+          %{"to" => var("label"), "value" => "user-${var.id}"},
+          %{"to" => header("X-Label"), "from" => var("label")}
+        ])
+
+      %Result{message: request} = Runner.run_request(p, @request)
+
+      assert request.headers["X-Label"] == "user-42"
+    end
+
+    test "a later row wins over an earlier one" do
+      p =
+        pipeline(:on_receive, [
+          %{"to" => header("X-A"), "value" => "one"},
+          %{"to" => header("X-A"), "value" => "two"}
+        ])
+
+      %Result{message: request} = Runner.run_request(p, @request)
+
+      assert request.headers["X-A"] == "two"
+    end
+
+    test "a default stands in for what is not there" do
+      p =
+        pipeline(:on_receive, [
+          %{"to" => header("X-A"), "from" => header("X-Nope"), "default" => "fallback"}
+        ])
+
+      %Result{message: request} = Runner.run_request(p, @request)
+
+      assert request.headers["X-A"] == "fallback"
+    end
+
+    test "a row with nothing to read is skipped and the others go on" do
+      p =
+        pipeline(:on_receive, [
+          %{"to" => header("X-A"), "from" => header("X-Nope")},
+          %{"to" => header("X-B"), "value" => "b"}
+        ])
+
+      %Result{message: request, outcomes: [outcome]} = Runner.run_request(p, @request)
+
+      refute Map.has_key?(request.headers, "X-A")
+      assert request.headers["X-B"] == "b"
+      assert outcome.outcome == :applied
+      assert outcome.summary.skipped == ["the request header X-Nope is not there"]
+      assert outcome.summary.set == ["request header X-B"]
+    end
+
+    test "a variable written from a header is marked as that header" do
+      p = pipeline(:on_receive, [%{"to" => var("user"), "from" => header("X-User-Id")}])
+
+      %Result{outcomes: [outcome]} = Runner.run_request(p, @request)
+
+      assert outcome.summary.header_vars == %{"user" => "x-user-id"}
+    end
+
+    test "a step whose rows were all skipped is skipped" do
+      p = pipeline(:on_receive, [%{"to" => header("X-A"), "from" => header("X-Nope")}])
+
+      %Result{outcomes: [outcome]} = Runner.run_request(p, @request)
+
+      assert outcome.outcome == :skipped
+    end
+
+    test "a body path into a body that is not JSON skips the row" do
+      p =
+        pipeline(:on_receive, [
+          %{"to" => var("a"), "from" => body_field("a")},
+          %{"to" => header("X-B"), "value" => "b"}
+        ])
+
+      %Result{exchange: exchange, outcomes: [[outcome]]} =
+        Runner.run_body([p], :request_body, "not json", nil, Runner.exchange(@request))
+
+      assert exchange.request.headers["X-B"] == "b"
+      assert [reason] = outcome.summary.skipped
+      assert reason =~ "the body is not JSON"
+    end
+
+    test "a write that fails fails the step and leaves nothing written" do
+      p =
+        pipeline(:on_receive, [
+          %{"to" => var("a"), "value" => "x"},
+          %{"to" => header("X-Bad"), "value" => "line\nbreak"},
+          %{"to" => var("b"), "value" => "y"}
+        ])
+
+      capture_log(fn ->
+        assert %Result{status: :error, outcomes: [%{outcome: :failed}]} =
+                 Runner.run_request(p, @request)
+      end)
+    end
+
+    test "a variable over the floor but within the tenant's cap passes the step's own copy" do
+      big = String.duplicate("x", 70_000)
+
+      {:ok, opts} =
+        Set.init(%{
+          "direction" => "request",
+          "values" => [
+            %{"to" => var("big"), "from" => header("X-Big")},
+            %{"to" => header("X-Next"), "value" => "after"}
+          ]
+        })
+
+      view = %{
+        Location.empty_view()
+        | request: %{headers: %{"X-Big" => big}}
+      }
+
+      assert {:cont, _message, %{writes: [_, _]}} = Set.request(%{}, opts, %{view: view})
+    end
+  end
+
+  describe "analysis" do
+    test "a to is a write and a from is a read" do
+      sections = %{
+        "before" => [
+          %{
+            "plugin" => "set",
+            "settings" => %{"values" => [%{"to" => var("out"), "from" => var("in")}]}
+          }
+        ]
+      }
+
+      assert VarRefs.writes(sections) == ["out"]
+      assert VarRefs.reads(sections) == ["in"]
+    end
+
+    test "a template in a value is a read, and a step's output too" do
+      sections = %{
+        "before" => [
+          %{
+            "plugin" => "set",
+            "settings" => %{
+              "values" => [%{"to" => var("out"), "value" => "${var.in} ${steps.a.body}"}]
+            }
+          }
+        ]
+      }
+
+      assert VarRefs.reads(sections) == ["in"]
+      assert %{reads: ["a.body"]} = VarRefs.step_reads(sections)
+    end
+
+    test "secret parts are the places the rows write" do
+      settings = %{
+        "values" => [
+          %{"to" => header("A"), "value" => "{{secret.KEY}}"},
+          %{"to" => var("b"), "value" => "x"},
+          %{"to" => %{"in" => "response_status"}, "value" => 200}
+        ]
+      }
+
+      secret = %{plain: [], secret: ["KEY"]}
+
+      assert %{writes: [:request_headers, :variables]} =
+               SecretParts.of("set", settings, "request", secret)
+    end
+
+    test "templates are the text values and defaults, secrets allowed" do
+      assert Set.templates(%{
+               "values" => [
+                 %{"to" => var("a"), "value" => "{{secret.KEY}}"},
+                 %{"to" => var("b"), "from" => header("B"), "default" => "${var.c}"},
+                 %{"to" => var("c"), "value" => %{"json" => "{{NOT}}"}}
+               ]
+             }) == [{"{{secret.KEY}}", :secret}, {"${var.c}", :secret}]
+    end
+  end
+
+  test "describes a step" do
+    assert Set.describe(%{"values" => [%{"to" => header("X-A"), "value" => "x"}]}) ==
+             "Set the request header X-A to x"
+
+    assert Set.describe(%{"values" => [%{"to" => var("a"), "from" => header("X-A")}]}) ==
+             "Set the variable a from the request header X-A"
+
+    assert Set.describe(%{"values" => [%{}, %{}]}) == "Set 2 values"
+    assert Set.describe(%{}) == "Sets nothing"
+  end
+end

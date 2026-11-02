@@ -1467,11 +1467,51 @@ is refused unless its host pattern names one host: **Any host** or a
 `*.example.com` suffix could match every request and have every body
 read.
 
+## The Set plugin
+
+A **Set** step sets values. Each row writes one place: a header, a query
+parameter, a body or a field in one, a variable, or the response status.
+The value comes from another place or from the row itself, so a step can
+copy, hard-code and combine values without a step per value:
+
+```json
+{"plugin": "set", "settings": {"values": [
+  {"to": {"in": "request_body", "path": "user.id"},
+   "from": {"in": "request_headers", "name": "X-User-Id"},
+   "default": "anonymous"},
+  {"to": {"in": "request_headers", "name": "X-Env"}, "value": "staging"},
+  {"to": {"in": "vars", "name": "limits"}, "value": {"per_minute": 60}}]}}
+```
+
+**To** and **From** are [locations](#sources-targets-and-variables) its
+section allows. A row's value is **Text**, a template that takes
+`${var.name}`, `${steps.id.output}`, `{{NAME}}` and `{{secret.NAME}}`, or
+**JSON**, written as it is. A **From** row may have an **If missing**
+value, for when there is nothing to read.
+
+Rows run in order, and each sees what the rows before it wrote. A row
+with nothing to read and no **If missing** is skipped and named on the
+step's record; the other rows go on. A step whose rows were all skipped
+is skipped. A write that fails fails the step, and none of its rows take
+effect.
+
+A step with a row on its section's own body runs on the body, all its
+rows with it, as a Transform does: the proxy holds the body, and the
+pipeline's **Over the limit** decides what happens to the whole step when
+it cannot. By then the request line and the
+status line have been settled, so such a step cannot write a query
+parameter or the response status: the editor refuses it on save, and
+those rows belong in a step of their own.
+
+A header copied to a variable is treated as that header wherever the
+variable is recorded or shown, so it goes to a whole variable, not a
+path inside one.
+
 ## The Rewrite and Transform plugins
 
 A **Rewrite** step changes the head of a message, a **Transform** step
-its body, or any other place of the exchange it is pointed at
-([From and To](#from-and-to)). Each works on the side its
+its body. To copy a value or set a fixed one, use a
+[Set](#the-set-plugin) step. Each works on the side its
 [section](#the-sections) gives it: in Before on the request before it
 is forwarded, in After on the response before it is returned. Moving
 the step from one to the other switches it. A Rewrite step holds a list
@@ -1604,7 +1644,9 @@ applied to the header list as it arrives so duplicate headers such as
 
 ### From and To
 
-A Transform step reads one value from its **From** and writes the
+A new Transform step changes its section's body, and has neither of
+these. A step that was saved with them keeps them, and keeps working: it
+reads one value from its **From** and writes the
 result of its actions to its **To**, two
 [locations](#sources-targets-and-variables) its section allows
 (a kind, and a name or a JSON path, with the recorded exchange's header

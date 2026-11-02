@@ -118,6 +118,27 @@ defmodule AlterneraProxy.Proxy.Streaming.H2TransformSourceTargetTest do
     assert body == ~s({"a":1,"user":{"id":"42"}})
   end
 
+  test "a Set step's head and body writes both go upstream", ctx do
+    create_pipeline(ctx.tenant, [
+      {:on_receive,
+       %{
+         "plugin" => "set",
+         "settings" => %{
+           "values" => [
+             %{"to" => header("request", "x-env"), "value" => "staging"},
+             %{"to" => body("request", "user.id"), "from" => header("request", "x-user-id")}
+           ]
+         }
+       }}
+    ])
+
+    post(ctx, ~s({"a":1}), [{"x-user-id", "42"}])
+
+    {headers, body} = upstream()
+    assert body == ~s({"a":1,"user":{"id":"42"}})
+    assert value(headers, "x-env") == "staging"
+  end
+
   test "a request body field into a request header that goes upstream", ctx do
     create_pipeline(ctx.tenant, [
       transform("request", body("request", "order.id"), header("request", "X-Order"))

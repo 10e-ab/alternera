@@ -45,6 +45,7 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
   @shipped [
     AlterneraProxy.Plugins.Rewrite,
     AlterneraProxy.Plugins.Transform,
+    AlterneraProxy.Plugins.Set,
     AlterneraProxy.Plugins.Script,
     AlterneraProxy.Plugins.Configuration,
     AlterneraProxy.Plugins.Authorize,

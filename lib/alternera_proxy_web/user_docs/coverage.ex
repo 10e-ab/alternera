@@ -718,6 +718,7 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
     "respond" => @in_pipelines_page,
     "return" => @in_pipelines_page,
     "rewrite" => @in_pipelines_page,
+    "set" => @in_pipelines_page,
     "store" => @in_pipelines_page,
     "transform" => @in_pipelines_page,
     "upstream" => @in_pipelines_page,

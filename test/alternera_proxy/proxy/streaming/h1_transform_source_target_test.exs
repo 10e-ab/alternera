@@ -196,6 +196,33 @@ defmodule AlterneraProxy.Proxy.Streaming.H1TransformSourceTargetTest do
     assert head =~ ~r/\r\ncontent-length: #{byte_size(body)}/i
   end
 
+  test "a Set step's head and body writes both go upstream", %{tenant: tenant} do
+    create_pipeline(tenant, [
+      {:on_receive,
+       %{
+         "plugin" => "set",
+         "settings" => %{
+           "values" => [
+             %{"to" => header("request", "X-Env"), "value" => "staging"},
+             %{"to" => body("request", "user.id"), "from" => header("request", "X-User-Id")}
+           ]
+         }
+       }}
+    ])
+
+    exchange(
+      tenant,
+      "POST /orders HTTP/1.1\r\nHost: {upstream}\r\nX-User-Id: 42\r\n" <>
+        "Content-Type: application/json\r\nContent-Length: 7\r\nConnection: close\r\n\r\n" <>
+        ~s({"a":1}),
+      ok_response("ok")
+    )
+
+    {head, body} = upstream_request()
+    assert body == ~s({"a":1,"user":{"id":"42"}})
+    assert head =~ ~r/\r\nx-env: staging/i
+  end
+
   test "a request body field into a request header that goes upstream", %{tenant: tenant} do
     create_pipeline(tenant, [
       transform("request", body("request", "order.id"), header("request", "X-Order"))
