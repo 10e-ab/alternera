@@ -276,7 +276,7 @@ user: it can read what that user can read, its home folder included, and
 it sees the machine's proxy settings, including any user name and password
 written into a proxy address. Read the card's command before you allow it.
 
-On the Claude Code backend, the **Permission mode** picker in the
+On the coding agent backend, the **Permission mode** picker in the
 conversation's heading sets how much the agent may do without asking, from
 the next turn on:
 
