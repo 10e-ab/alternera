@@ -46,6 +46,117 @@ defmodule AlterneraProxy.Pipelines.RunnerStepOutputFollowTest do
     |> Map.fetch!(:needs)
   end
 
+  describe "a step that reads a variable keeps its place in the list" do
+    defp var_choice do
+      %{
+        "id" => "pick",
+        "type" => "choice",
+        "branches" => [
+          %{
+            "when" => [
+              %{"type" => "var", "name" => "who", "operator" => "equals", "value" => "a"}
+            ],
+            "steps" => [
+              script("picked", ~s|return "branch"|, %{
+                "target" => %{"in" => "vars", "name" => "seen"}
+              })
+            ]
+          }
+        ]
+      }
+    end
+
+    test "after a choice that waits for the body it runs after the choice, on a GET too" do
+      p =
+        pipeline("P", %{
+          implementation: [
+            script("who", ~s|return "a"|, %{"target" => %{"in" => "vars", "name" => "who"}}),
+            keep_only("shout", "return string.upper(req.body)"),
+            var_choice(),
+            script("answer", ~s|return "seen " .. tostring(vars.seen)|)
+          ]
+        })
+
+      assert needs(p, "answer") == [:request_body]
+
+      get = %{@request | method: "GET"}
+      {request, applied, false} = Runner.cascade_step(p, get)
+      assert Runner.runs_unheld?([applied], :request_body, bodiless: true)
+
+      result =
+        Runner.run_body([applied], :request_body, "", nil, Runner.exchange(request),
+          unheld: "no body",
+          bodiless: true
+        )
+
+      assert %{status: :respond, answer: %{body: "seen branch"}} = Runner.stop(result.exchange)
+    end
+
+    test "a variable the head wrote keeps its reader on the head, after a body step too" do
+      p =
+        pipeline("P", %{
+          implementation: [
+            script("who", ~s|return "a"|, %{"target" => %{"in" => "vars", "name" => "who"}}),
+            keep_only("shout", "return string.upper(req.body)"),
+            script("reader", ~s|return vars.who|, %{
+              "target" => %{"in" => "vars", "name" => "copy"}
+            })
+          ]
+        })
+
+      assert needs(p, "reader") == [:request]
+    end
+
+    test "a variable a body step wrote brings its reader after that step" do
+      p =
+        pipeline("P", %{
+          implementation: [
+            script("shout", "return string.upper(req.body)", %{
+              "target" => %{"in" => "vars", "name" => "loud"}
+            }),
+            script("reader", ~s|return vars.loud|, %{
+              "target" => %{"in" => "vars", "name" => "copy"}
+            })
+          ]
+        })
+
+      assert needs(p, "reader") == [:request_body]
+    end
+
+    test "a Set that reads a variable a body step wrote runs after that step" do
+      set_from = fn id, row ->
+        %{"id" => id, "plugin" => "set", "settings" => %{"values" => [row]}}
+      end
+
+      to = %{"in" => "vars", "name" => "copy"}
+
+      p =
+        pipeline("P", %{
+          implementation: [
+            script("late", ~s|return req.body|, %{"target" => %{"in" => "vars", "name" => "late"}}),
+            set_from.("from", %{"from" => %{"in" => "vars", "name" => "late"}, "to" => to}),
+            set_from.("value", %{"value" => "${var.late}", "to" => to}),
+            script("answer", ~s|return vars.copy|)
+          ]
+        })
+
+      assert needs(p, "from") == [:request_body]
+      assert needs(p, "value") == [:request_body]
+    end
+
+    test "with no body step before it, it stays on the head" do
+      p =
+        pipeline("P", %{
+          implementation: [
+            script("who", ~s|return "a"|, %{"target" => %{"in" => "vars", "name" => "who"}}),
+            script("answer", ~s|return vars.who|)
+          ]
+        })
+
+      assert needs(p, "answer") == [:request]
+    end
+  end
+
   describe "a step that writes the response follows the body step it reads" do
     test "it runs in the request body phase, after that step, and makes the answer" do
       p =

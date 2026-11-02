@@ -603,8 +603,8 @@ defmodule AlterneraProxy.Plugins.Request do
       Enum.all?(rows(opts), &match?(%{to: %{in: :vars}}, &1))
   end
 
-  # A call that reads a step output (its source, a template in its URL or
-  # a header) runs after the body step before it
+  # A call that reads a step output or a variable (its source, a template in
+  # its URL or a header) runs after the body step before it
   # (`AlterneraProxy.Plugin`'s `follows?/1`) when it sends no body of the
   # exchange and writes only variables, or, in an Implementation of own
   # steps, the response it makes, which is sent only when the request side
@@ -618,10 +618,13 @@ defmodule AlterneraProxy.Plugins.Request do
   end
 
   defp reads_steps?(opts) do
-    match?(%{source: %{in: :steps}}, opts) or
-      String.contains?(opts.path, "${steps.") or
-      Enum.any?(opts.headers, fn {_name, value} -> String.contains?(value, "${steps.") end)
+    match?(%{source: %{in: kind}} when kind in [:steps, :vars], opts) or
+      reads_earlier_step?(opts.path) or
+      Enum.any?(opts.headers, fn {_name, value} -> reads_earlier_step?(value) end)
   end
+
+  defp reads_earlier_step?(template),
+    do: String.contains?(template, "${steps.") or String.contains?(template, "${var.")
 
   @impl true
   def exchange?(_opts), do: true

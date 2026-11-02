@@ -219,7 +219,7 @@ defmodule AlterneraProxy.Plugins.ForEach do
       Enum.all?(opts.targets, &match?(%{to: %{in: :vars}}, &1))
   end
 
-  # One that reads a step output runs after the body step before it
+  # One that reads a step output or a variable runs after the body step before it
   # (`AlterneraProxy.Plugin`'s `follows?/1`), as a Request step does.
   @impl true
   def follows?(%{direction: direction} = opts) do
@@ -231,8 +231,8 @@ defmodule AlterneraProxy.Plugins.ForEach do
 
   defp reads_steps?(opts) do
     Enum.any?([opts.each | opts.inputs], fn
-      %{from: %{in: :steps}} -> true
-      %{value: value} -> String.contains?(value, "${steps.")
+      %{from: %{in: kind}} when kind in [:steps, :vars] -> true
+      %{value: value} -> String.contains?(value, "${steps.") or String.contains?(value, "${var.")
       _other -> false
     end)
   end

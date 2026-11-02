@@ -1049,6 +1049,14 @@ output may write only variables, or the response of an Implementation
 of own steps". Write the value to a variable instead, or have the step
 read the body itself.
 
+A step that reads a variable written in the body phase, by a body step
+or inside a [choice that waits](#choice-and-try), follows the same rule:
+a Request that sends `${var.token}`, a Transform or Set from that variable, or a
+Script that reads it runs after the step that wrote it, on a request with
+no body too. A variable written on the head changes nothing: its reader
+stays on the head. A step that cannot follow, such as a Rewrite, still
+runs on the head and reads the variable unset.
+
 ### Tenant variables and secrets [pro]
 
 A step can use the tenant's own

@@ -259,24 +259,26 @@ defmodule AlterneraProxy.Plugins.Set do
   def neutral?(%{direction: direction, rows: rows} = opts),
     do: rows != [] and requirements(opts) == [direction] and Enum.all?(rows, &(&1.to.in == :vars))
 
-  # A head step that reads a step output runs after the body step before
-  # it. An Implementation's own steps may also write the response they
+  # A head step that reads a step output or a variable runs after the body
+  # step before it. An Implementation's own steps may also write the response they
   # make, which is sent only when the request side ends.
   @impl true
   def follows?(%{direction: direction, rows: rows} = opts) do
-    Enum.any?(rows, &reads_step?/1) and
+    Enum.any?(rows, &reads_earlier_step?/1) and
       (neutral?(opts) or
          (requirements(opts) == [direction] and opts.answer? and
             Enum.all?(rows, &Location.answer_write?(&1.to))))
   end
 
-  defp reads_step?(%{from: %{in: :steps}}), do: true
+  defp reads_earlier_step?(%{from: %{in: kind}}) when kind in [:steps, :vars], do: true
 
-  defp reads_step?(%{value: value, default: default}),
-    do: Enum.any?([value, default], &step_template?/1)
+  defp reads_earlier_step?(%{value: value, default: default}),
+    do: Enum.any?([value, default], &earlier_template?/1)
 
-  defp step_template?({:template, text}), do: String.contains?(text, "${steps.")
-  defp step_template?(_literal), do: false
+  defp earlier_template?({:template, text}),
+    do: String.contains?(text, "${steps.") or String.contains?(text, "${var.")
+
+  defp earlier_template?(_literal), do: false
 
   @impl true
   def keeps_request_body?(%{direction: :response, rows: rows}),

@@ -5352,7 +5352,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp call_unheld(step, context, frame, reason) do
     cond do
-      phase_free?(step) ->
+      # A step that follows reads no body: it is in this phase only to run
+      # after the steps before it, so it runs when there is no body too.
+      phase_free?(step) or Map.get(step, :follows?) == true ->
         call_held_body(step, context, frame)
 
       body_required?(step) and Map.get(frame, :bodiless?) != true ->
@@ -5426,7 +5428,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
   Whether the body phase `phase` of `pipelines` must run although the codec
   holds no body (`run_body/6`'s `unheld:`): a step of the side runs in
   that phase and either requires the body (`requires_body?/2`) or answers or
-  fails wherever the walk reaches it (Respond, Fail). With `bodiless: true`
+  fails wherever the walk reaches it (Respond, Fail) or follows the steps
+  before it (`follows?/1`). With `bodiless: true`
   (the message has no body by the protocol) only the latter count. On the
   request side it must also run when the innermost pipeline's flow has no
   pivot and a step of it runs there: the phase makes its answer (or fails
@@ -5441,7 +5444,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
     Enum.any?(pipelines, fn pipeline ->
       Enum.any?(section_steps(pipeline, phase), fn step ->
         asks_for?(step, phase) and
-          (Map.get(step, :any_phase?) == true or (not bodiless? and body_required?(step)))
+          (Map.get(step, :any_phase?) == true or Map.get(step, :follows?) == true or
+             (not bodiless? and body_required?(step)))
       end) or waiting_choice?(pipeline, phase) or caching_body?(pipeline, phase)
     end) or (phase == :request_body and answers_in_body?(pipelines))
   end
