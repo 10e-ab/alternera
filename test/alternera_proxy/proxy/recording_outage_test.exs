@@ -43,7 +43,23 @@ defmodule AlterneraProxy.Proxy.RecordingOutageTest do
     assert RecordingOutage.database_down(@away) == :already_down
     assert RecordingOutage.since() == since
 
+    # The duration is the monotonic time since the start, whatever the
+    # clock's sign (negative on a fresh node).
+    test = self()
+    handler = "recording-outage-up-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach(
+      handler,
+      [:alternera_proxy, :recording_outage, :up],
+      fn _event, measurements, _metadata, _config -> send(test, {:up, measurements}) end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+
     assert RecordingOutage.database_up() == :up
+    assert_receive {:up, %{duration_ms: duration_ms}}
+    assert duration_ms >= 5 and duration_ms < 5_000
     refute RecordingOutage.down?()
     assert RecordingOutage.database_up() == :already_up
   end

@@ -91,8 +91,13 @@ defmodule AlterneraProxy.Proxy.RecordingOutage do
     # the outage sees its start, and the exchange sets it only when the
     # database was up, so the retries that fail through the outage leave
     # the time it began.
-    # A monotonic clock may read 0, which would read as up.
-    now = max(System.monotonic_time(:millisecond), 1)
+    # The monotonic clock is any integer, negative on a fresh node; only an
+    # exact 0 would read as up, and it moves by a millisecond.
+    now =
+      case System.monotonic_time(:millisecond) do
+        0 -> 1
+        now -> now
+      end
 
     case :atomics.compare_exchange(flag(), 1, 0, now) do
       :ok ->
