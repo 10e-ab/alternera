@@ -49,6 +49,7 @@ defmodule AlterneraProxy.Pipelines.StepWatchdog do
 
   @table :alternera_pipelines_step_watchdog
   @enabled_key {__MODULE__, :enabled}
+  @warned_key {__MODULE__, :warned}
   @sweep_ms 10_000
   @verdict_ttl_ms 60_000
 
@@ -74,9 +75,10 @@ defmodule AlterneraProxy.Pipelines.StepWatchdog do
   @spec table() :: atom()
   def table, do: @table
 
+  # One per node, under its module name: `arm/3` aims every timer at it.
   @doc false
   def start_link(opts \\ []) do
-    GenServer.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
+    GenServer.start_link(__MODULE__, opts, name: __MODULE__)
   end
 
   @doc """
@@ -158,12 +160,22 @@ defmodule AlterneraProxy.Pipelines.StepWatchdog do
     ArgumentError -> nil
   end
 
+  # A missing table means the watchdog is down (restarting): logged once
+  # per process, not once per step, so a restart loop cannot flood the log
+  # from every connection.
   defp insert(row) do
     :ets.insert(@table, row)
     :ok
   rescue
     ArgumentError ->
-      Logger.warning("Pipelines.StepWatchdog is not running: the step's timeout is not enforced")
+      unless Process.get(@warned_key) do
+        Process.put(@warned_key, true)
+
+        Logger.warning(
+          "Pipelines.StepWatchdog is not running: step timeouts are not enforced in this process"
+        )
+      end
+
       :error
   end
 

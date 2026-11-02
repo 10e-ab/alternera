@@ -65,6 +65,7 @@ defmodule AlterneraProxy.Proxy.Streaming.PhaseTask do
     case Task.Supervisor.start_child(AlterneraProxy.TaskSupervisor, task) do
       {:ok, pid} ->
         monitor = Process.monitor(pid)
+        bound = bound_ms()
 
         receive do
           {:pipeline_task, ^token, result} ->
@@ -74,11 +75,11 @@ defmodule AlterneraProxy.Proxy.Streaming.PhaseTask do
           {:DOWN, ^monitor, :process, ^pid, reason} ->
             {:died, pid, reason}
         after
-          bound_ms() ->
+          bound ->
             Process.exit(pid, :kill)
             Process.demonitor(monitor, [:flush])
             flush(token)
-            Logger.error("#{label} ran past #{bound_ms()}ms and was stopped; answering 502")
+            Logger.error("#{label} ran past #{bound}ms and was stopped; answering 502")
             :bound
         end
 
