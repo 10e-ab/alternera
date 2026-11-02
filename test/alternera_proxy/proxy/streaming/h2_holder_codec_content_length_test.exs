@@ -33,7 +33,6 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodecContentLengthTest do
 
   # RFC 9113 §7
   @protocol_error 0x1
-  @cancel 0x8
 
   @ok_response [
     {:headers, [{":status", "200"}, {"content-length", "2"}], false},
