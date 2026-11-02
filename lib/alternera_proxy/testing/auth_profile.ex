@@ -273,15 +273,6 @@ defmodule AlterneraProxy.Testing.AuthProfile do
       change fn changeset, _context ->
         encrypt_argument(changeset, :refresh_token, :encrypted_refresh_token)
       end
-
-      change after_transaction(fn
-               _changeset, {:ok, record}, _context ->
-                 invalidate_caches(record)
-                 {:ok, record}
-
-               _changeset, {:error, error}, _context ->
-                 {:error, error}
-             end)
     end
   end
 
@@ -593,10 +584,11 @@ defmodule AlterneraProxy.Testing.AuthProfile do
 
   # Drop cached tokens and the matcher's enabled-profile list for this tenant
   # whenever a profile is created, updated, retokened, or destroyed (FR-015).
+  # Both caches are per node, so `AuthTokenCache` tells the others too.
   defp invalidate_caches(record) do
     AuthTokenCache.invalidate_profile(record.id)
     AuthHostMatcher.invalidate(record.tenant_id)
-    :ok
+    AuthTokenCache.broadcast_changed(record.tenant_id, record.id)
   end
 
   # Exact host or `*.suffix`, without a port.

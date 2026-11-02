@@ -18,6 +18,12 @@ defmodule AlterneraProxy.Testing.AuthTokenCache do
   Tokens are never persisted; a restart re-acquires on first use. Editing,
   disabling, or deleting a profile invalidates its cached tokens via
   `invalidate_profile/1`.
+
+  This cache and `AuthHostMatcher`'s are per node, so a change also goes out
+  on `"auth_profiles:changes"`, and every node's GenServer drops its copies.
+  A node that missed the message, across a partition, catches up on the
+  five-minute sweep, which drops what no expiry would ever end: the matcher's
+  profile lists and the tokens with no expiry.
   """
 
   use GenServer
@@ -25,6 +31,7 @@ defmodule AlterneraProxy.Testing.AuthTokenCache do
   require Logger
 
   alias AlterneraProxy.Testing.AuthHeaderWriter
+  alias AlterneraProxy.Testing.AuthHostMatcher
   alias AlterneraProxy.Testing.AuthProfile
   alias AlterneraProxy.Testing.AuthTokenFetcher
 
@@ -40,6 +47,8 @@ defmodule AlterneraProxy.Testing.AuthTokenCache do
   @force_cooldown_seconds 5
   # Refresh does an HTTP round-trip through the proxy; allow generous headroom.
   @call_timeout 35_000
+  @topic "auth_profiles:changes"
+  @sweep_ms :timer.minutes(5)
 
   @type token :: %{token: String.t(), header_prefix: String.t()}
   @type error :: %{type: :auth_token_fetch_failed, detail: String.t()}
@@ -199,6 +208,38 @@ defmodule AlterneraProxy.Testing.AuthTokenCache do
     :ok
   end
 
+  @doc """
+  Tells the other nodes a profile changed: they drop its tokens and the
+  tenant's profile list. Called by `AuthProfile` once the change has committed.
+  """
+  @spec broadcast_changed(String.t(), String.t()) :: :ok
+  def broadcast_changed(tenant_id, profile_id) do
+    broadcast({:auth_profile_changed, tenant_id, profile_id})
+  end
+
+  @doc """
+  Tells the other nodes a refresh token rotated: they drop the tenant's
+  profile list and keep their access tokens.
+  """
+  @spec broadcast_rotated(String.t()) :: :ok
+  def broadcast_rotated(tenant_id) do
+    broadcast({:auth_profile_rotated, tenant_id})
+  end
+
+  # A broadcast that fails leaves the other nodes stale until the sweep; the
+  # write itself stands.
+  defp broadcast(message) do
+    Phoenix.PubSub.broadcast_from(AlterneraProxy.PubSub, self(), @topic, message)
+    :ok
+  rescue
+    error ->
+      Logger.error(
+        "[AuthTokenCache] Could not broadcast #{inspect(message)}: #{Exception.message(error)}"
+      )
+
+      :ok
+  end
+
   ## ── GenServer ──────────────────────────────────────────────────────────
 
   @impl true
@@ -210,6 +251,8 @@ defmodule AlterneraProxy.Testing.AuthTokenCache do
       :ets.new(@table, [:named_table, :set, :public, read_concurrency: true])
     end
 
+    Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, @topic)
+    Process.send_after(self(), :sweep, @sweep_ms)
     {:ok, %{}}
   end
 
@@ -249,8 +292,26 @@ defmodule AlterneraProxy.Testing.AuthTokenCache do
     end
   end
 
-  # Fetch task finished: store the result and answer everyone parked on it.
   @impl true
+  def handle_info({:auth_profile_changed, tenant_id, profile_id}, state) do
+    invalidate_profile(profile_id)
+    AuthHostMatcher.invalidate(tenant_id)
+    {:noreply, state}
+  end
+
+  def handle_info({:auth_profile_rotated, tenant_id}, state) do
+    AuthHostMatcher.invalidate(tenant_id)
+    {:noreply, state}
+  end
+
+  def handle_info(:sweep, state) do
+    AuthHostMatcher.invalidate_all()
+    drop_tokens_without_expiry()
+    Process.send_after(self(), :sweep, @sweep_ms)
+    {:noreply, state}
+  end
+
+  # Fetch task finished: store the result and answer everyone parked on it.
   def handle_info({ref, result}, state) when is_reference(ref) do
     Process.demonitor(ref, [:flush])
 
@@ -458,6 +519,10 @@ defmodule AlterneraProxy.Testing.AuthTokenCache do
     end
 
     :ok
+  end
+
+  defp drop_tokens_without_expiry do
+    :ets.select_delete(@table, [{{:_, %{expires_at: nil}}, [], [true]}])
   end
 
   defp ets_lookup(key) do

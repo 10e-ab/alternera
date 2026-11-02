@@ -24,6 +24,16 @@ defmodule AlterneraProxy.Testing.AuthTokenFetcher do
   (`Plugins.Request`); the Authorize step passes a request to its profile's
   token URL through (`Plugins.Authorize`).
 
+  ## Refresh tokens across nodes
+
+  A rotating partner's refresh token works once, and some revoke the whole
+  family when a spent one comes back. So a refresh-token fetch runs inside a
+  transaction holding a per-profile advisory lock, from reading the token to
+  saving its successor: a node that was waiting then reads the token the other
+  one just saved. The profile it was handed may be stale, so it reads the row
+  itself. The transaction keeps a pool connection for the length of the fetch,
+  which for this grant is rare and short.
+
   ## Errors
 
   All failures normalize to `{:error, %{type: :auth_token_fetch_failed,
@@ -41,13 +51,18 @@ defmodule AlterneraProxy.Testing.AuthTokenFetcher do
   require Logger
 
   alias AlterneraProxy.Proxy.InternalHttpClient
+  alias AlterneraProxy.Repo
+  alias AlterneraProxy.Testing.AuthHostMatcher
   alias AlterneraProxy.Testing.AuthProfile
+  alias AlterneraProxy.Testing.AuthTokenCache
   alias AlterneraProxy.Testing.VariableSubstitutor
   alias AlterneraProxy.VariablePlaceholders
 
   @default_lifetime_s 300
   @error_type :auth_token_fetch_failed
   @telemetry [:alternera_proxy, :auth_profile, :token_fetch]
+  # Outlives the 30 s a waiting node gives the lock plus a fetch of its own.
+  @refresh_transaction_ms 70_000
 
   @type ok :: %{token: String.t(), expires_at: DateTime.t() | nil, header_prefix: String.t()}
   @type error :: %{type: :auth_token_fetch_failed, detail: String.t()}
@@ -107,7 +122,84 @@ defmodule AlterneraProxy.Testing.AuthTokenFetcher do
     end
   end
 
+  defp do_fetch(
+         %AuthProfile{grant_type: :oauth2_refresh_token} = profile,
+         tenant_id,
+         environment_id,
+         trace_id
+       ) do
+    Repo.transaction(
+      fn ->
+        Repo.query!("SET LOCAL lock_timeout = '30s'")
+        Repo.query!("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [profile.id])
+
+        with {:ok, current} <- current_profile(profile, tenant_id),
+             {:ok, token} <- request_token(current, tenant_id, environment_id, trace_id) do
+          {token, rotated?(current, tenant_id)}
+        else
+          {:error, error} -> Repo.rollback(error)
+        end
+      end,
+      timeout: @refresh_transaction_ms
+    )
+    |> case do
+      {:ok, {token, rotated?}} ->
+        if rotated?, do: refresh_rotated(profile, tenant_id)
+        {:ok, token}
+
+      {:error, %{type: @error_type} = error} ->
+        {:error, error}
+
+      {:error, reason} ->
+        refresh_failed(profile, reason)
+    end
+  rescue
+    error in Postgrex.Error ->
+      refresh_failed(profile, error)
+  end
+
   defp do_fetch(%AuthProfile{} = profile, tenant_id, environment_id, trace_id) do
+    request_token(profile, tenant_id, environment_id, trace_id)
+  end
+
+  defp rotated?(%AuthProfile{} = before, tenant_id) do
+    case current_profile(before, tenant_id) do
+      {:ok, saved} -> saved.encrypted_refresh_token != before.encrypted_refresh_token
+      {:error, _} -> false
+    end
+  end
+
+  # Runs once the rotation has committed, so that what a node reads next is the
+  # new row. A rotation changes the refresh token and nothing a cached access
+  # token depends on, so the other nodes keep theirs: each would otherwise
+  # refresh, rotate and send the rest of the cluster round again.
+  defp refresh_rotated(profile, tenant_id) do
+    AuthTokenCache.invalidate_profile(profile.id)
+    AuthHostMatcher.invalidate(tenant_id)
+    AuthTokenCache.broadcast_rotated(tenant_id)
+  end
+
+  defp refresh_failed(profile, reason) do
+    Logger.error(
+      "[AuthTokenFetcher] Refresh for profile #{profile.id} failed: #{inspect(reason)}"
+    )
+
+    {:error, err("token refresh could not take the profile's lock or save its result")}
+  end
+
+  defp current_profile(profile, tenant_id) do
+    case Ash.get(AuthProfile, profile.id, tenant: tenant_id, authorize?: false) do
+      {:ok, current} ->
+        {:ok, current}
+
+      {:error, error} ->
+        Logger.error("[AuthTokenFetcher] Could not read profile #{profile.id}: #{inspect(error)}")
+
+        {:error, err("auth profile could not be read")}
+    end
+  end
+
+  defp request_token(%AuthProfile{} = profile, tenant_id, environment_id, trace_id) do
     variables = VariableSubstitutor.load_variables(tenant_id, environment_id)
 
     with {:ok, token_url} <- resolve(profile.token_url, variables, "token_url"),

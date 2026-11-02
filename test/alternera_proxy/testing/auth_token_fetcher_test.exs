@@ -199,6 +199,100 @@ defmodule AlterneraProxy.Testing.AuthTokenFetcherTest do
       assert {:ok, "rt-rotated"} = AuthProfile.get_decrypted_refresh_token(reloaded)
     end
 
+    test "a stale profile still presents the stored refresh token", %{tenant_id: tenant_id} do
+      stale =
+        create_profile(tenant_id, %{
+          grant_type: :oauth2_refresh_token,
+          token_url: "http://idp.example.com/token",
+          client_id: "demo",
+          refresh_token: "rt-spent"
+        })
+
+      {:ok, _} =
+        stale
+        |> Ash.Changeset.for_update(:rotate_refresh_token, %{refresh_token: "rt-current"},
+          tenant: tenant_id,
+          authorize?: false
+        )
+        |> Ash.update(authorize?: false)
+
+      Stub.stub(fn req ->
+        assert URI.decode_query(IO.iodata_to_binary(req.body))["refresh_token"] == "rt-current"
+        Stub.json(200, %{"access_token" => "at", "expires_in" => 3600})
+      end)
+
+      assert {:ok, %{token: "at"}} = AuthTokenFetcher.fetch(stale, tenant_id, nil)
+    end
+
+    test "the cluster hears of a rotation, and only of a rotation", %{tenant_id: tenant_id} do
+      profile =
+        create_profile(tenant_id, %{
+          grant_type: :oauth2_refresh_token,
+          token_url: "http://idp.example.com/token",
+          client_id: "demo",
+          refresh_token: "rt-first"
+        })
+
+      Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, "auth_profiles:changes")
+
+      fetch = fn ->
+        Task.await(Task.async(fn -> AuthTokenFetcher.fetch(profile, tenant_id, nil) end))
+      end
+
+      Stub.stub(fn _req -> Stub.json(%{"access_token" => "at", "expires_in" => 3600}) end)
+      assert {:ok, _} = fetch.()
+      refute_received {:auth_profile_rotated, ^tenant_id}
+
+      Stub.stub(fn _req ->
+        Stub.json(%{"access_token" => "at", "expires_in" => 3600, "refresh_token" => "rt-second"})
+      end)
+
+      assert {:ok, _} = fetch.()
+      assert_received {:auth_profile_rotated, ^tenant_id}
+    end
+
+    test "concurrent fetches on one profile never present a token twice", %{
+      tenant_id: tenant_id
+    } do
+      profile =
+        create_profile(tenant_id, %{
+          grant_type: :oauth2_refresh_token,
+          token_url: "http://idp.example.com/token",
+          client_id: "demo",
+          refresh_token: "rt-0"
+        })
+
+      {:ok, seen} = Agent.start_link(fn -> [] end)
+
+      Stub.stub(fn req ->
+        presented = URI.decode_query(IO.iodata_to_binary(req.body))["refresh_token"]
+
+        number =
+          Agent.get_and_update(seen, fn tokens ->
+            {length(tokens) + 1, [presented | tokens]}
+          end)
+
+        Process.sleep(20)
+
+        Stub.json(200, %{
+          "access_token" => "at-#{number}",
+          "refresh_token" => "rt-#{number}",
+          "expires_in" => 3600
+        })
+      end)
+
+      1..4
+      |> Enum.map(fn _ ->
+        Task.async(fn -> AuthTokenFetcher.fetch(profile, tenant_id, nil) end)
+      end)
+      |> Task.await_many(10_000)
+      |> Enum.each(&assert {:ok, _} = &1)
+
+      presented = Agent.get(seen, & &1)
+      assert length(presented) == 4
+      assert presented == Enum.uniq(presented)
+    end
+
     test "does not rewrite the refresh token when the IdP returns the same one", %{
       tenant_id: tenant_id
     } do
