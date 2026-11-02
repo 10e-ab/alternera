@@ -4,9 +4,13 @@ Recordings are never dropped under load. If recording cannot keep up, the
 answer is backpressure that slows traffic, for every protocol, never a cap
 that sheds rows. A loss path that backpressure cannot prevent, such as a
 failed insert or a crash, is a bug: retry until durable, be loud, never
-delete silently. There is no exception for a database outage: a dead
-Postgres is handled the same way as a slow one, traffic stalls until it
-returns, and nothing is dropped anywhere for any reason.
+delete silently. The proxy makes no exception for a database outage: a
+dead Postgres is handled the same way as a slow one, traffic stalls until
+it returns, and nothing is dropped anywhere for any reason. A tenant may
+make that exception for itself (2026-11-02, below): its
+`database_outage_policy` can pass traffic unrecorded, or refuse it,
+while the database is away and a buffer is at its mark, and what that
+sheds is counted and reported, never silent.
 
 This file is the decision record behind that policy. The mechanism as it
 runs today is described in the recording chapter of the internals guide
@@ -35,7 +39,9 @@ The structural fix is L3 below.
   watermark, not by shedding.
 - Relay latency is coupled to recording throughput by design. When
   recording saturates, traffic slows.
-- No Postgres-outage exception, see above.
+- No Postgres-outage exception in the proxy, see above; a tenant's own
+  `database_outage_policy` is the one place traffic and recording part,
+  by that tenant's choice, and it counts what it sheds.
 - Failure recordings always record (`ctx.failure?` bypasses the
   tenant-configured gates).
 - A recording error must never corrupt forwarding. Blocking is acceptable;
@@ -112,7 +118,8 @@ session, read from the same counters table.
 
 ## L4. Backpressure at a watermark
 
-Built for `WebSocketMessageBuffer`, parked for the other three buffers.
+Built for `WebSocketMessageBuffer`; `ExchangeBuffer` and the execution
+buffer followed on 2026-11-02 (below); parked for the other two.
 The design:
 
 - Watermarks are queue depth in rows, global per buffer, operator-tunable.
@@ -153,7 +160,45 @@ never held, and the overload tier is held at half of its measured peak.
 They have not been confirmed by a load-test run with the watermark in
 place.
 
-**Measure-first** still holds for the other buffers. After L1 and L3, load
+**The exchange and execution buffers** got the same watermark on
+2026-11-02, from the pipeline architecture review rather than from a
+deployment: a database outage grew both at the ingest rate with no bound
+at all, and the mechanism was already built. It is shared as
+`Proxy.RecordingWatermark`. `ExchangeBuffer` holds the connection process
+before it starts the recording task (holding the task would hold the
+row's memory as the table does), at 100,000 and 50,000 rows, lower marks
+than the message buffer's because an exchange row carries its headers
+and two body previews, with the same per-tenant share.
+`Pipelines.ExecutionBuffer` holds whoever calls `enqueue/1`, in practice
+the exchange buffer's flusher, at 200,000 and 100,000 rows with no share:
+its hold reaches the clients through the exchange buffer. Neither mark
+has been confirmed by a load-test run.
+
+**A database outage, per tenant** (2026-11-02). The watermark turned an
+outage from unbounded memory growth into a hard stall of every recording
+connection, which is the policy above, and not what every tenant wants:
+a compliance tenant records for the audit and wants the stall, a tenant
+using the proxy for routing or mocking wants its traffic through and
+does not mind a gap in the monitor. So the choice is the tenant's,
+`database_outage_policy`, with `hold` the default so the policy stands
+unless a tenant opts out. `pass` lets the traffic through and sheds its
+recording; `refuse` answers 503 with `Retry-After` at the door instead of
+hanging, because a halt that hangs is the worst of both: the client times
+out anyway and every held connection pins a socket and a process here.
+Three things make it honest. It applies only where the hold would apply,
+above a buffer's high mark while `Proxy.RecordingOutage` says the
+database is away, so a short outage costs a `pass` tenant nothing and
+the never-drop path stays the default below the marks. What is shed is
+counted per tenant and kind and raised as a notification when the
+database returns, so a gap in the monitor is never a mystery. And the
+setting is readable while the database is away, which took fixing
+`SettingsCache` first: a failed load used to come back as an empty tenant
+list and empty the cache at the first refresh of an outage. Spilling the
+buffers to local disk during an outage, which would give every tenant
+both halves, was weighed and left for a deployment that asks for it.
+
+**Measure-first** still holds for `WebSocketSessionBuffer` and
+`TestExecutionBuffer`. After L1 and L3, load
 tests at every tier landed every row, so their watermark machinery is
 built only if a real deployment shows the queues growing. The tripwire is
 `Telemetry.RecordingBufferDepth`: a one-second sampler over all four

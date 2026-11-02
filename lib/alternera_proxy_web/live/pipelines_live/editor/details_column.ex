@@ -376,24 +376,33 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
         <%!-- Labels Section --%>
         <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
           <div class="flex items-center justify-between mb-3">
-            <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+            <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">
               Labels
-            </h4>
+            </h3>
             <span class="text-xs text-gray-500 dark:text-gray-300">
               Key-value pairs to organize and filter pipelines
             </span>
           </div>
 
           <div class="space-y-2">
+            <%!-- The id counts rather than names the label: a key is free
+                 text, and an id may hold no space. --%>
             <div
-              :for={{key, value} <- Enum.sort(Map.get(@pipeline, :labels, %{}))}
+              :for={
+                {{key, value}, index} <-
+                  Enum.with_index(Enum.sort(Map.get(@pipeline, :labels, %{})))
+              }
               class="relative flex items-center gap-2 p-2 bg-gray-50 dark:bg-gray-800 rounded"
             >
-              <span class="text-sm font-medium text-gray-700 dark:text-gray-300 min-w-0 flex-shrink-0">
+              <label
+                for={"#{@dom_prefix}pipeline-label-value-#{index}"}
+                class="text-sm font-medium text-gray-700 dark:text-gray-300 min-w-0 flex-shrink-0"
+              >
                 {key}:
-              </span>
+              </label>
               <input
                 type="text"
+                id={"#{@dom_prefix}pipeline-label-value-#{index}"}
                 name={"label_value_#{key}"}
                 value={value}
                 data-editing-node="labels"
@@ -522,9 +531,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
            lays its Match Conditions out the same way. --%>
         <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
           <div class="flex items-center justify-between mb-3">
-            <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+            <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">
               Match Conditions
-            </h4>
+            </h3>
             <ConditionEditor.picker
               id={@dom_prefix <> "pipeline-add-condition-picker"}
               types={@condition_types}

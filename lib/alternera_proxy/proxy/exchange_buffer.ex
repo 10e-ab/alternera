@@ -16,6 +16,23 @@ defmodule AlterneraProxy.Proxy.ExchangeBuffer do
   transient DB error keeps the rows for the next pass. The buffer table is owned
   by `RecordingBufferTables`, so parked rows survive a crash of this process.
 
+  ## The watermark
+
+  The table is bounded by holding its producers, not by shedding rows
+  (`Proxy.RecordingWatermark`, the message buffer's design). The producer
+  is the connection process about to hand an exchange to the recorder
+  (`HttpExchangeRecorder.build_and_record_async/4` and
+  `record_exchange_async/4` call `hold_producer/1` before they start the
+  recording task): above `high_water_rows` it waits until a drain pass has
+  brought the table down to `low_water_rows`, so its connection stops
+  reading and the client slows to the rate the database takes rows at.
+  The recording task itself is never held: a held task would hold its
+  row's memory just as the table does. The room between the marks is
+  divided per tenant, by the count of buffered rows per tenant kept
+  beside the rows (`:exchange_buffer_tenant_rows`). A database outage
+  therefore costs memory up to the high mark and traffic after it, for
+  the exchanges that are recorded; nothing is dropped.
+
   ## Configuration
   - `flush_interval`: ms between drain passes when idle (default: 100)
   - `flush_batch_size`: rows per `insert_all` round-trip (default: 100)
@@ -23,6 +40,11 @@ defmodule AlterneraProxy.Proxy.ExchangeBuffer do
   - `max_rows_per_tick`: rows drained per pass before yielding (default: 5000)
   - `watchdog_interval`: ms between checks that the drain passes still run
     (default: 5000)
+  - `high_water_rows`: depth above which producers are held (default: 100000)
+  - `low_water_rows`: depth at which they are let go (default: 50000)
+
+  The two marks are read from `config :alternera_proxy, :exchange_buffer`
+  each time they are used.
 
   ## The watchdog
 
@@ -43,11 +65,18 @@ defmodule AlterneraProxy.Proxy.ExchangeBuffer do
   alias AlterneraProxy.Proxy.HttpExchangeRecorder
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.RecordingBufferTables
+  alias AlterneraProxy.Proxy.RecordingOutage
   alias AlterneraProxy.Proxy.RecordingRetry
+  alias AlterneraProxy.Proxy.RecordingWatermark
+  alias AlterneraProxy.Settings
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.StreamBuffer
 
   @buffer_table :exchange_buffer
+
+  # Buffered rows per tenant: `{tenant_id, count}`, counted up as a row is
+  # queued and down by the flusher as it leaves the buffer table.
+  @tenant_rows_table :exchange_buffer_tenant_rows
 
   # When a drain pass makes no progress but rows remain (transient DB error),
   # back off this long before retrying instead of hot-spinning.
@@ -64,6 +93,32 @@ defmodule AlterneraProxy.Proxy.ExchangeBuffer do
   defp default_max_rows_per_tick, do: Defaults.exchange_buffer(:max_rows_per_tick, 5_000)
 
   @default_watchdog_interval_ms 5_000
+
+  # The watermark, in rows. An exchange row carries its headers and up to
+  # the inline threshold of each body as a preview, so a row is larger than
+  # a message row and the marks sit lower than the message buffer's: the
+  # measured insert rate (`load_test/TUNING.md`) drains the high mark in a
+  # few seconds.
+  defp high_water_rows, do: Defaults.exchange_buffer(:high_water_rows, 100_000)
+
+  defp low_water_rows do
+    min(Defaults.exchange_buffer(:low_water_rows, 50_000), high_water_rows())
+  end
+
+  # This buffer as the shared watermark sees it (`RecordingWatermark`).
+  defp watermark do
+    %{
+      flusher: __MODULE__,
+      table: @buffer_table,
+      tenant_rows: @tenant_rows_table,
+      high_water: &high_water_rows/0,
+      low_water: &low_water_rows/0,
+      policy: &Settings.get_database_outage_policy/1,
+      kind: :exchanges,
+      event: [:alternera_proxy, :exchange_buffer, :backpressure],
+      label: "[ExchangeBuffer]"
+    }
+  end
 
   # Client API
 
@@ -105,6 +160,33 @@ defmodule AlterneraProxy.Proxy.ExchangeBuffer do
     buffer_insert(db_record, exchange, opts)
   end
 
+  @doc """
+  Holds the calling process, a connection process about to hand an
+  exchange of `tenant_id` to the recorder, while the buffer is past its
+  watermark (the moduledoc). Returns at once below it, at the cost of one
+  `:ets.info/2`; a missing table or flusher holds nobody. `:shed` when the
+  database is away and the tenant's `database_outage_policy` does not
+  hold (`RecordingWatermark.hold/2`): the exchange is then not recorded.
+  """
+  @spec hold_producer(String.t() | nil) :: :ok | :shed
+  def hold_producer(tenant_id), do: RecordingWatermark.hold(watermark(), tenant_id)
+
+  @doc """
+  Whether a request of `tenant_id` is refused at its door right now: the
+  database is away, the tenant's `database_outage_policy` is `:refuse`,
+  and the buffer is where `hold_producer/1` would hold the tenant. The
+  codecs ask before a request is matched or dialled and answer 503
+  (`Proxy.RecordingOutage`). Costs one atomics read while the database
+  is reachable.
+  """
+  @spec refusing?(String.t() | nil) :: boolean()
+  def refusing?(nil), do: false
+
+  def refusing?(tenant_id) do
+    RecordingOutage.down?() and Settings.get_database_outage_policy(tenant_id) == :refuse and
+      RecordingWatermark.reason_to_hold(watermark(), tenant_id) != nil
+  end
+
   @doc "Synchronous alias — buffers the row and returns immediately."
   def record_exchange(db_record, exchange, opts \\ []) do
     case buffer_insert(db_record, exchange, opts) do
@@ -133,6 +215,8 @@ defmodule AlterneraProxy.Proxy.ExchangeBuffer do
     [
       # Buffer table: {id, {db_record, exchange, opts, monotonic_ms}}
       {@buffer_table,
+       [:named_table, :public, :set, {:write_concurrency, true}, {:read_concurrency, true}]},
+      {@tenant_rows_table,
        [:named_table, :public, :set, {:write_concurrency, true}, {:read_concurrency, true}]}
     ]
   end
@@ -169,7 +253,8 @@ defmodule AlterneraProxy.Proxy.ExchangeBuffer do
       config: config,
       flush_timer: schedule_flush(0),
       flushes: 0,
-      last_tick_mono: System.monotonic_time(:millisecond)
+      last_tick_mono: System.monotonic_time(:millisecond),
+      waiters: []
     }
 
     {:ok, state}
@@ -178,7 +263,17 @@ defmodule AlterneraProxy.Proxy.ExchangeBuffer do
   @impl true
   def handle_call(:flush, _from, state) do
     {total, state} = drain_until_stalled(state, 0)
-    {:reply, {:ok, total}, state}
+    {:reply, {:ok, total}, release_waiters(state)}
+  end
+
+  # A producer that is held (`RecordingWatermark.await/5`): answered here
+  # when its reason no longer holds, otherwise by `release_waiters/1` after
+  # the drain pass that ends it.
+  def handle_call({:await_capacity, tenant, reason}, from, state) do
+    case RecordingWatermark.await(watermark(), waiters(state), from, tenant, reason) do
+      {:reply, :ok, waiters} -> {:reply, :ok, Map.put(state, :waiters, waiters)}
+      {:noreply, waiters} -> {:noreply, Map.put(state, :waiters, waiters)}
+    end
   end
 
   @impl true
@@ -188,6 +283,7 @@ defmodule AlterneraProxy.Proxy.ExchangeBuffer do
     stats = %{
       buffer_size: :ets.info(@buffer_table, :size),
       flushes: state.flushes,
+      held_producers: length(waiters(state)),
       buffering: true,
       current_rate: 0.0,
       threshold: 0
@@ -200,6 +296,8 @@ defmodule AlterneraProxy.Proxy.ExchangeBuffer do
   def handle_info(:flush_tick, state) do
     max_rows = Map.get(state.config, :max_rows_per_tick, default_max_rows_per_tick())
     {drained, state} = drain(state, max_rows)
+    RecordingWatermark.resync_tenant_rows(watermark())
+    state = release_waiters(state)
 
     emit_buffer_telemetry()
     # :ets.info/2 returns the atom :undefined if the table is missing, and
@@ -265,6 +363,7 @@ defmodule AlterneraProxy.Proxy.ExchangeBuffer do
       {db_record.id, {db_record, exchange, opts, System.monotonic_time(:millisecond)}}
     )
 
+    RecordingWatermark.count_tenant_row(watermark(), Map.get(exchange, :tenant_id), 1)
     :ok
   rescue
     # The table can vanish between `available?/0` and this insert (its owner,
@@ -391,7 +490,7 @@ defmodule AlterneraProxy.Proxy.ExchangeBuffer do
     case insert_result do
       {:ok, _inserted} ->
         Enum.each(batch, fn {id, {_db_record, exchange, opts, _ts}} ->
-          :ets.delete(@buffer_table, id)
+          delete_row(id, exchange)
           handle_post_insert(exchange, opts, Map.get(executions, id))
         end)
 
@@ -416,13 +515,30 @@ defmodule AlterneraProxy.Proxy.ExchangeBuffer do
       log_prefix: "[ExchangeBuffer]",
       durable: fn id ->
         {_db_record, exchange, opts, _ts} = Map.fetch!(by_id, id)
-        :ets.delete(@buffer_table, id)
+        delete_row(id, exchange)
         handle_post_insert(exchange, opts, nil)
       end,
-      discard: fn id -> :ets.delete(@buffer_table, id) end,
+      discard: fn id ->
+        {_db_record, exchange, _opts, _ts} = Map.fetch!(by_id, id)
+        delete_row(id, exchange)
+      end,
       telemetry: &emit_error_telemetry/1
     }
   end
+
+  # A row that has left the buffer table.
+  defp delete_row(id, exchange) do
+    :ets.delete(@buffer_table, id)
+    RecordingWatermark.count_tenant_row(watermark(), Map.get(exchange, :tenant_id), -1)
+    :ok
+  end
+
+  # `Map.get`, as `reschedule/2` reads its field: a flusher whose state
+  # predates `waiters` (a code reload under a running node) must not crash.
+  defp waiters(state), do: Map.get(state, :waiters, [])
+
+  defp release_waiters(state),
+    do: Map.put(state, :waiters, RecordingWatermark.release(watermark(), waiters(state)))
 
   defp retry_rows(batch) do
     Enum.map(batch, fn {id, {db_record, _exchange, _opts, ts}} -> {id, db_record, ts} end)

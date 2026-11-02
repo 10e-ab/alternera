@@ -1,4 +1,9 @@
 defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
+  # The 503 a tenant whose `database_outage_policy` is `:refuse` answers
+  # while the recording database is away (`forward_parsed_request/2`).
+  @outage_refusal_body "Service unavailable - the proxy's recording database is unreachable and " <>
+                         "this tenant refuses traffic until it returns, retry shortly"
+
   @moduledoc """
   Pool-backed HTTP/1.1 forwarder. Closes FR-017a end-to-end by routing
   inbound HTTP/1.1 requests through `H1ConnectionPool` for upstream
@@ -47,6 +52,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   alias AlterneraProxy.Proxy.CertificateErrorRecorder
   alias AlterneraProxy.Proxy.ConnectionRecorder
   alias AlterneraProxy.Proxy.ConnectionTracker
+  alias AlterneraProxy.Proxy.ExchangeBuffer
   alias AlterneraProxy.Proxy.ExchangeMetadata
   alias AlterneraProxy.Proxy.ForwardCall
   alias AlterneraProxy.Proxy.ForwardedTarget
@@ -58,6 +64,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   alias AlterneraProxy.Proxy.OriginalResponse
   alias AlterneraProxy.Proxy.PassthroughStatsCollector
   alias AlterneraProxy.Proxy.ProxyHelpers
+  alias AlterneraProxy.Proxy.RecordingOutage
   alias AlterneraProxy.Proxy.ReverseHeaders
   alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.Proxy.StreamBudget
@@ -615,7 +622,23 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
+  # A tenant that refuses traffic while the recording database is away
+  # and the exchange buffer is above its mark (`ExchangeBuffer.refusing?/1`,
+  # `Proxy.RecordingOutage`) gets a 503 with Retry-After before anything is
+  # matched or dialled, and the connection closes with the body unread.
+  # Not recorded: the row would be shed at the same mark; the refusal is
+  # counted against the tenant instead.
   defp forward_parsed_request(state, parsed) do
+    if ExchangeBuffer.refusing?(state.tenant_id) do
+      RecordingOutage.count_shed(state.tenant_id, :refused)
+      send_error(state, 503, @outage_refusal_body)
+      {:ok, :close, state}
+    else
+      forward_admitted_request(state, parsed)
+    end
+  end
+
+  defp forward_admitted_request(state, parsed) do
     # RFC 7231 §5.1.1: `Expect: 100-continue` makes the client
     # wait for an interim 100 before sending the body. We handle
     # this inline at the proxy boundary so the upstream doesn't
@@ -1835,6 +1858,16 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     ]
   end
 
+  # A spool nothing but the recording reads (a streamed body as sent) stops
+  # at the tenant's recording limit (`BodySpool.recording_limit/1`): the
+  # recorder keeps a body's start past it, so the rest would be written for
+  # nothing. A spool the steps read is never capped.
+  defp recorded_spool_opts(state, parsed, side, headers \\ nil) do
+    state
+    |> spool_opts(parsed, side, headers)
+    |> Keyword.put(:max_size, BodySpool.recording_limit(state.tenant_id))
+  end
+
   defp apply_request_rewrite(state, parsed, entity, pipelines, hold) do
     encoding = request_header(parsed, "content-encoding")
     content_type = request_header(parsed, "content-type")
@@ -2088,11 +2121,13 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # One held in a file (a step changed only the content type of a spooled
   # body) goes as its handle: the recording links it before the exchange's
   # held files are released (`Streaming.Recording`).
-  defp put_rewritten_meta(parsed, side, {:inline, body}, content_type),
-    do: put_rewritten_meta(parsed, side, body, content_type)
+  defp put_rewritten_meta(parsed, side, body, content_type, size \\ nil)
 
-  defp put_rewritten_meta(parsed, side, body, content_type),
-    do: update_meta(parsed, &BodyRewrite.put_rewritten(&1, side, body, content_type))
+  defp put_rewritten_meta(parsed, side, {:inline, body}, content_type, size),
+    do: put_rewritten_meta(parsed, side, body, content_type, size)
+
+  defp put_rewritten_meta(parsed, side, body, content_type, size),
+    do: update_meta(parsed, &BodyRewrite.put_rewritten(&1, side, body, content_type, size))
 
   defp record_request_body_outcome(parsed, outcome),
     do: record_body_outcome(parsed, :request, outcome)
@@ -8581,7 +8616,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
   defp streamed_request_spool(state, parsed) do
     if recording_possible?(state),
-      do: BodySpool.open(spool_opts(state, parsed, "streamed-request"))
+      do: BodySpool.open(recorded_spool_opts(state, parsed, "streamed-request"))
   end
 
   # Complete the InspectionBuffer `prebuffer_for_match/2` fed: the decoded
@@ -9261,7 +9296,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     acc =
       Recording.put_response_sent_headers(
         acc,
-        buffered_sent_headers(parsed, head_headers, status, {:as_is, nil})
+        buffered_sent_headers(parsed, head_headers, status, {:as_is, nil}, [])
       )
 
     out_spool = streamed_spool(state, parsed, headers)
@@ -9352,7 +9387,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
     with {:ok, last, summaries} <- streamed_finish(fold.filters),
          {:ok, out_spool} <- send_streamed(state, fold.out, last),
-         :ok <- send_inbound(state, "0\r\n\r\n") do
+         :ok <- send_inbound(state, chunked_terminator(conn.response_trailers)) do
       acc = Recording.finish_cache_fill(acc)
       type = plan.content_type || header_value(resp_headers, "content-type")
       {parsed, rewritten} = record_streamed(parsed, {plan, summaries, out_spool}, :response, type)
@@ -9427,7 +9462,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # when the exchange can be recorded.
   defp streamed_spool(state, parsed, headers) do
     if recording_possible?(state),
-      do: BodySpool.open(spool_opts(state, parsed, "streamed-response", headers))
+      do: BodySpool.open(recorded_spool_opts(state, parsed, "streamed-response", headers))
   end
 
   # One piece out to the client, chunk-framed, and into the spool.
@@ -9469,8 +9504,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       |> record_body_outcome(side, {:streamed, outcomes})
       |> put_exchange(plan.exchange)
 
-    case out_spool && BodySpool.to_body(out_spool) do
-      {:ok, body} -> {put_rewritten_meta(parsed, side, body, content_type), body}
+    case out_spool && BodySpool.to_recorded_body(out_spool) do
+      {:ok, body, size} -> {put_rewritten_meta(parsed, side, body, content_type, size), body}
       _none -> {parsed, nil}
     end
   end
@@ -9678,7 +9713,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     {parsed, terminator} =
       if http10_client?(parsed),
         do: {%{parsed | keep_alive?: false}, []},
-        else: {parsed, "0\r\n\r\n"}
+        else: {parsed, chunked_terminator(conn.response_trailers)}
 
     case send_inbound(state, terminator) do
       :ok ->
@@ -9785,16 +9820,22 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         _ -> sent_body
       end
 
-    # The head goes out with the framing `buffered_payload/4` writes and the
+    # The upstream's trailers go on after the body, as the plain relay and
+    # the HTTP/2 codec pass them: a rewritten body is then framed chunked
+    # rather than by its length. An HTTP/1.0 client, which cannot take
+    # chunked, gets the length and no trailers (`buffered_payload/5`).
+    trailers = if http10_client?(parsed), do: [], else: conn.response_trailers
+
+    # The head goes out with the framing `buffered_payload/5` writes and the
     # `Connection` decided here, not the upstream's; the recording carries
     # the ones sent.
     acc =
       Recording.put_response_sent_headers(
         acc,
-        buffered_sent_headers(parsed, head_headers, status, sent_body)
+        buffered_sent_headers(parsed, head_headers, status, sent_body, trailers)
       )
 
-    payload = buffered_payload(parsed, status, head_headers, sent_body)
+    payload = buffered_payload(parsed, status, head_headers, sent_body, trailers)
 
     case send_payload(state, payload) do
       :ok ->
@@ -9827,11 +9868,13 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp apply_response_head_changes(parsed, acc, eval, headers), do: {parsed, acc, eval, headers}
 
   # A rewritten body goes out with its Content-Length, one as forwarded
-  # re-framed as chunked (see `recv_spy_buffered_body/6`).
+  # re-framed as chunked (see `recv_spy_buffered_body/6`); with trailers
+  # to send after it, a rewritten body is chunked too, since only chunked
+  # framing can carry them, and they follow the last chunk.
   #
   # A body held in a file is `{:stream, head, chunks}`: the head, then the
   # file 64 KiB at a time, read as it is sent.
-  defp buffered_payload(parsed, status, head_headers, {:rewritten, new_body}) do
+  defp buffered_payload(parsed, status, head_headers, {:rewritten, new_body}, []) do
     head =
       build_buffered_response_head(parsed, status, head_headers,
         content_length: body_bytes(new_body)
@@ -9843,17 +9886,33 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp buffered_payload(parsed, status, head_headers, {:as_is, {:file, _path, _size} = body}) do
+  defp buffered_payload(parsed, status, head_headers, {:rewritten, new_body}, trailers),
+    do: buffered_payload(parsed, status, head_headers, {:as_is, new_body}, trailers)
+
+  defp buffered_payload(
+         parsed,
+         status,
+         head_headers,
+         {:as_is, {:file, _path, _size} = body},
+         trailers
+       ) do
     head = build_buffered_response_head(parsed, status, head_headers)
     chunks = body |> Body.stream() |> Stream.map(&chunk_frame/1)
-    {:stream, head, Stream.concat(chunks, ["0\r\n\r\n"])}
+    {:stream, head, Stream.concat(chunks, [chunked_terminator(trailers)])}
   end
 
-  defp buffered_payload(parsed, status, head_headers, {:as_is, body}) do
+  defp buffered_payload(parsed, status, head_headers, {:as_is, body}, trailers) do
     body = payload_bytes(body)
     head = build_buffered_response_head(parsed, status, head_headers)
-    [head] ++ if(byte_size(body) > 0, do: [chunk_frame(body)], else: []) ++ ["0\r\n\r\n"]
+
+    [head] ++
+      if(byte_size(body) > 0, do: [chunk_frame(body)], else: []) ++
+      [chunked_terminator(trailers)]
   end
+
+  # The last chunk and the trailer section, when the upstream sent one.
+  defp chunked_terminator([]), do: "0\r\n\r\n"
+  defp chunked_terminator(trailers), do: ["0\r\n", trailer_block(trailers), "\r\n"]
 
   defp payload_bytes({:inline, body}), do: body
   defp payload_bytes(body) when is_binary(body), do: body
@@ -9872,13 +9931,13 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # The headers `build_buffered_response_head/4` writes itself, named as it
   # writes them, for the recording: the `Connection` it decides and the
   # framing `buffered_payload/4` sends the body with.
-  defp buffered_sent_headers(parsed, headers, status, sent_body) do
+  defp buffered_sent_headers(parsed, headers, status, sent_body, trailers) do
     framing =
       case sent_body do
-        {:rewritten, new_body} ->
+        {:rewritten, new_body} when trailers == [] ->
           {"Content-Length", Integer.to_string(body_bytes(new_body))}
 
-        {:as_is, _body} ->
+        _chunked ->
           {"Transfer-Encoding", "chunked"}
       end
 

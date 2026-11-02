@@ -981,7 +981,7 @@ defmodule AlterneraProxy.Mcp do
     tool :update_tenant_recording, AlterneraProxy.Mcp.SettingsTools, :update_tenant_recording do
       description """
       Update recording mode and host settings.
-      Fields: recording_mode, recorded_hosts, ignored_hosts,
+      Fields: recording_mode, database_outage_policy, recorded_hosts, ignored_hosts,
       save_large_payload_to_file_domains, websocket_close_on_recording_stop,
       pipeline_calls_send_traceparent.
       """

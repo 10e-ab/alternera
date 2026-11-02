@@ -350,9 +350,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
     >
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="min-w-0">
-          <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">
+          <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">
             Preview against the recorded exchange
-          </h4>
+          </h3>
           <p
             :if={match?({:ok, _}, @preview)}
             id={@dom_prefix <> "pipeline-preview-exchange"}
@@ -616,9 +616,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
             :if={Map.has_key?(@groups, group)}
             id={"#{@dom_prefix}pipeline-preview-inputs-#{group}"}
           >
-            <h5 class="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-300">
+            <h3 class="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-300">
               {title}
-            </h5>
+            </h3>
             <p class="text-xs text-gray-500 dark:text-gray-400">{note}</p>
             <div class="mt-1 space-y-1">
               <div
@@ -715,54 +715,54 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
             The pipelines outside this one ran their request side before it, from the outermost inward. As recorded on this exchange, with the versions that ran then.
           </p>
           <div class="space-y-1">
-            <details
-              :for={pipeline <- @way_in}
-              id={"#{@dom_prefix}pipeline-preview-way-in-#{pipeline.id}"}
-              phx-mounted={JS.ignore_attributes(["open"])}
-              class="rounded border border-gray-200 dark:border-gray-700 px-2 py-1"
-            >
-              <summary class="cursor-pointer select-none text-xs text-gray-700 dark:text-gray-300">
-                <%!-- The modal stack: Close of the editor this opens comes
-                     back here (data-return-to-current, assets/js/hooks/
-                     live_link_urls.js). A patch: the page stays mounted. Floated
-                     first so the summary keeps its disclosure marker and the row
-                     wraps under it on a narrow pane; a link in a summary does not
-                     toggle the fold. --%>
-                <.link
-                  patch={wrapper_edit_path(pipeline.id, @exchange_id)}
-                  data-workbench-open={
-                    PipelineExecutionComponents.pipeline_workbench_key(pipeline.id, @exchange_id)
-                  }
-                  id={"#{@dom_prefix}pipeline-preview-way-in-#{pipeline.id}-open"}
-                  data-return-to-current
-                  title="Edit pipeline"
-                  aria-label={"Edit #{pipeline.name || pipeline.id}"}
-                  class="float-right ml-2 inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
-                >
-                  <.icon name="hero-pencil" class="h-3.5 w-3.5" /> Edit
-                </.link>
-                <span class="font-semibold">{pipeline.name || pipeline.id}</span>
-                <PipelineExecutionComponents.outcome_counts
-                  id={"#{@dom_prefix}pipeline-preview-way-in-#{pipeline.id}-counts"}
-                  steps={pipeline.steps}
-                />
-                <span class="ml-1 font-mono text-gray-500 dark:text-gray-400">
-                  {step_names(pipeline.steps)}
-                </span>
-              </summary>
-              <div class="mt-2 space-y-1">
-                <p :if={pipeline.steps == []} class="text-xs text-gray-500 dark:text-gray-400">
-                  No request step ran.
-                </p>
-                <PipelineExecutionComponents.step_outcomes
-                  :if={pipeline.steps != []}
-                  id={"#{@dom_prefix}pipeline-preview-way-in-#{pipeline.id}-steps"}
-                  steps={pipeline.steps}
-                  vars_scope={@scope}
-                  controls_for={[]}
-                />
-              </div>
-            </details>
+            <div :for={pipeline <- @way_in} class="relative">
+              <details
+                id={"#{@dom_prefix}pipeline-preview-way-in-#{pipeline.id}"}
+                phx-mounted={JS.ignore_attributes(["open"])}
+                class="rounded border border-gray-200 dark:border-gray-700 px-2 py-1"
+              >
+                <summary class="cursor-pointer select-none pr-14 text-xs text-gray-700 dark:text-gray-300">
+                  <span class="font-semibold">{pipeline.name || pipeline.id}</span>
+                  <PipelineExecutionComponents.outcome_counts
+                    id={"#{@dom_prefix}pipeline-preview-way-in-#{pipeline.id}-counts"}
+                    steps={pipeline.steps}
+                  />
+                  <span class="ml-1 font-mono text-gray-500 dark:text-gray-400">
+                    {step_names(pipeline.steps)}
+                  </span>
+                </summary>
+                <div class="mt-2 space-y-1">
+                  <p :if={pipeline.steps == []} class="text-xs text-gray-500 dark:text-gray-400">
+                    No request step ran.
+                  </p>
+                  <PipelineExecutionComponents.step_outcomes
+                    :if={pipeline.steps != []}
+                    id={"#{@dom_prefix}pipeline-preview-way-in-#{pipeline.id}-steps"}
+                    steps={pipeline.steps}
+                    vars_scope={@scope}
+                    controls_for={[]}
+                  />
+                </div>
+              </details>
+              <%!-- The modal stack: Close of the editor this opens comes
+                   back here (data-return-to-current, assets/js/hooks/
+                   live_link_urls.js). A patch: the page stays mounted. Beside
+                   the summary, not in it: a control in a summary is not
+                   reachable as itself by a screen reader. --%>
+              <.link
+                patch={wrapper_edit_path(pipeline.id, @exchange_id)}
+                data-workbench-open={
+                  PipelineExecutionComponents.pipeline_workbench_key(pipeline.id, @exchange_id)
+                }
+                id={"#{@dom_prefix}pipeline-preview-way-in-#{pipeline.id}-open"}
+                data-return-to-current
+                title="Edit pipeline"
+                aria-label={"Edit #{pipeline.name || pipeline.id}"}
+                class="absolute right-2 top-1 inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+              >
+                <.icon name="hero-pencil" class="h-3.5 w-3.5" /> Edit
+              </.link>
+            </div>
           </div>
         </div>
       </.section>
@@ -778,9 +778,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
     ~H"""
     <div id={@dom_prefix <> "pipeline-preview-parameters"}>
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <h5 class="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-300">
+        <h3 class="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-300">
           Parameters
-        </h5>
+        </h3>
         <label
           for={@dom_prefix <> "pipeline-preview-as-call"}
           class="inline-flex items-center gap-1.5 text-xs text-gray-700 dark:text-gray-300"
@@ -881,9 +881,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
     ~H"""
     <div id={@dom_prefix <> "pipeline-preview-context"}>
       <div class="flex flex-wrap items-center justify-between gap-2">
-        <h5 class="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-300">
+        <h3 class="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-300">
           Context
-        </h5>
+        </h3>
         <button
           type="button"
           id={@dom_prefix <> "pipeline-preview-context-add"}
@@ -1357,70 +1357,70 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
               outcomes={@steps}
             />
             <div class="space-y-1">
-              <details
-                :for={pipeline <- @pipelines}
-                id={"#{@dom_prefix}pipeline-preview-way-out-#{pipeline.id}"}
-                phx-mounted={JS.ignore_attributes(["open"])}
-                class="rounded border border-gray-200 dark:border-gray-700 px-2 py-1"
-              >
-                <summary class="cursor-pointer select-none text-xs text-gray-700 dark:text-gray-300">
-                  <%!-- The modal stack: Close of the editor this opens comes
-                       back here (data-return-to-current, assets/js/hooks/
-                       live_link_urls.js). A patch: the page stays mounted. Floated
-                       first so the summary keeps its disclosure marker and the row
-                       wraps under it on a narrow pane; a link in a summary does not
-                       toggle the fold. --%>
-                  <.link
-                    patch={wrapper_edit_path(pipeline.id, @exchange_id)}
-                    data-workbench-open={
-                      PipelineExecutionComponents.pipeline_workbench_key(pipeline.id, @exchange_id)
-                    }
-                    id={"#{@dom_prefix}pipeline-preview-way-out-#{pipeline.id}-open"}
-                    data-return-to-current
-                    title="Edit pipeline"
-                    aria-label={"Edit #{pipeline.name || pipeline.id}"}
-                    class="float-right ml-2 inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
-                  >
-                    <.icon name="hero-pencil" class="h-3.5 w-3.5" /> Edit
-                  </.link>
-                  <span class="font-semibold">{pipeline.name || pipeline.id}</span>
-                  <span
-                    :if={pipeline[:draft?]}
-                    id={"#{@dom_prefix}pipeline-preview-way-out-#{pipeline.id}-draft"}
-                    class="alternera-pill alternera-pill-gray ml-1"
-                  >
-                    unsaved draft
-                  </span>
-                  <PipelineExecutionComponents.outcome_counts
-                    id={"#{@dom_prefix}pipeline-preview-way-out-#{pipeline.id}-counts"}
-                    steps={pipeline.outcomes ++ pipeline.body_outcomes}
-                  />
-                  <span class="ml-1 font-mono text-gray-500 dark:text-gray-400">
-                    {way_out_step_names(pipeline)}
-                  </span>
-                </summary>
-                <div class="mt-2 space-y-1">
-                  <p
-                    :if={pipeline.outcomes == [] and pipeline.body_outcomes == []}
-                    class="text-xs text-gray-500 dark:text-gray-400"
-                  >
-                    No response step ran.
-                  </p>
-                  <PipelineExecutionComponents.step_outcomes
-                    :if={pipeline.outcomes ++ pipeline.body_outcomes != []}
-                    id={"#{@dom_prefix}pipeline-preview-way-out-#{pipeline.id}-steps"}
-                    steps={pipeline.outcomes ++ pipeline.body_outcomes}
-                    proxy_user_names={@proxy_user_names}
-                    settings_tenant_id={@tenant_id}
-                    controls_for={[]}
-                  />
-                </div>
-              </details>
+              <div :for={pipeline <- @pipelines} class="relative">
+                <details
+                  id={"#{@dom_prefix}pipeline-preview-way-out-#{pipeline.id}"}
+                  phx-mounted={JS.ignore_attributes(["open"])}
+                  class="rounded border border-gray-200 dark:border-gray-700 px-2 py-1"
+                >
+                  <summary class="cursor-pointer select-none pr-14 text-xs text-gray-700 dark:text-gray-300">
+                    <span class="font-semibold">{pipeline.name || pipeline.id}</span>
+                    <span
+                      :if={pipeline[:draft?]}
+                      id={"#{@dom_prefix}pipeline-preview-way-out-#{pipeline.id}-draft"}
+                      class="alternera-pill alternera-pill-gray ml-1"
+                    >
+                      unsaved draft
+                    </span>
+                    <PipelineExecutionComponents.outcome_counts
+                      id={"#{@dom_prefix}pipeline-preview-way-out-#{pipeline.id}-counts"}
+                      steps={pipeline.outcomes ++ pipeline.body_outcomes}
+                    />
+                    <span class="ml-1 font-mono text-gray-500 dark:text-gray-400">
+                      {way_out_step_names(pipeline)}
+                    </span>
+                  </summary>
+                  <div class="mt-2 space-y-1">
+                    <p
+                      :if={pipeline.outcomes == [] and pipeline.body_outcomes == []}
+                      class="text-xs text-gray-500 dark:text-gray-400"
+                    >
+                      No response step ran.
+                    </p>
+                    <PipelineExecutionComponents.step_outcomes
+                      :if={pipeline.outcomes ++ pipeline.body_outcomes != []}
+                      id={"#{@dom_prefix}pipeline-preview-way-out-#{pipeline.id}-steps"}
+                      steps={pipeline.outcomes ++ pipeline.body_outcomes}
+                      proxy_user_names={@proxy_user_names}
+                      settings_tenant_id={@tenant_id}
+                      controls_for={[]}
+                    />
+                  </div>
+                </details>
+                <%!-- The modal stack: Close of the editor this opens comes
+                     back here (data-return-to-current, assets/js/hooks/
+                     live_link_urls.js). A patch: the page stays mounted. Beside
+                     the summary, not in it: a control in a summary is not
+                     reachable as itself by a screen reader. --%>
+                <.link
+                  patch={wrapper_edit_path(pipeline.id, @exchange_id)}
+                  data-workbench-open={
+                    PipelineExecutionComponents.pipeline_workbench_key(pipeline.id, @exchange_id)
+                  }
+                  id={"#{@dom_prefix}pipeline-preview-way-out-#{pipeline.id}-open"}
+                  data-return-to-current
+                  title="Edit pipeline"
+                  aria-label={"Edit #{pipeline.name || pipeline.id}"}
+                  class="absolute right-2 top-1 inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
+                >
+                  <.icon name="hero-pencil" class="h-3.5 w-3.5" /> Edit
+                </.link>
+              </div>
             </div>
             <div id={@dom_prefix <> "pipeline-preview-way-out-response"} class="space-y-2">
-              <h5 class="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-300">
+              <h4 class="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-300">
                 What the client gets
-              </h5>
+              </h4>
               <BeforeAfterComponents.line_diff
                 id={@dom_prefix <> "pipeline-preview-way-out-status"}
                 label="Status"
@@ -1552,9 +1552,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
           :for={{kind, title, rows} <- @groups}
           id={"#{@dom_prefix}pipeline-preview-outputs-#{kind}"}
         >
-          <h5 class="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-300">
+          <h4 class="text-xs font-semibold uppercase tracking-wide text-gray-600 dark:text-gray-300">
             {title}
-          </h5>
+          </h4>
           <div class={[
             "mt-1 grid gap-x-2 gap-y-0.5 items-start text-xs font-mono text-gray-700 dark:text-gray-300",
             if(@recorded?,

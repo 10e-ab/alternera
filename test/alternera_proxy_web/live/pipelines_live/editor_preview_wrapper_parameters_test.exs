@@ -243,13 +243,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
     assert has_element?(view, "#{row}:not([open]) summary", "health-header")
     assert has_element?(view, "#{row} #pipeline-preview-way-out-#{ctx.wrapper.id}-steps")
 
-    # The summary row's Edit stacks that editor over this one, without
-    # unfolding the row.
+    # The row's Edit stacks that editor over this one, without unfolding
+    # the row: it sits beside the fold, not in its summary.
     assert has_element?(
              view,
-             "#{row} > summary > a#pipeline-preview-way-out-#{ctx.wrapper.id}-open[data-return-to-current]",
+             "#{row} + a#pipeline-preview-way-out-#{ctx.wrapper.id}-open[data-return-to-current]",
              "Edit"
            )
+
+    refute has_element?(view, "#{row} summary a")
 
     # It previews the wrapper against the exchange previewed here.
     assert has_element?(
@@ -274,10 +276,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewWrapperParametersTest do
              ctx.wrapper.name
            )
 
-    # The summary row's Edit stacks that editor over this one.
+    # The row's Edit, beside its summary, stacks that editor over this one.
     assert has_element?(
              view,
-             "details#pipeline-preview-way-in-#{ctx.wrapper.id} > summary > a#pipeline-preview-way-in-#{ctx.wrapper.id}-open[data-return-to-current][href*='exchange=#{ctx.exchange.id}']",
+             "details#pipeline-preview-way-in-#{ctx.wrapper.id} + a#pipeline-preview-way-in-#{ctx.wrapper.id}-open[data-return-to-current][href*='exchange=#{ctx.exchange.id}']",
              "Edit"
            )
 

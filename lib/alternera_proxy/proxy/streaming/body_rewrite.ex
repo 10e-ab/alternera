@@ -1128,11 +1128,21 @@ defmodule AlterneraProxy.Proxy.Streaming.BodyRewrite do
   @doc """
   Keeps a rewritten body, decoded, in the pipeline meta the recorder reads
   (`rewritten_bodies`), so the exchange can show the body before and after
-  the pipelines. `Streaming.Recording` hands it to the recorder.
+  the pipelines. `Streaming.Recording` hands it to the recorder. `size`
+  is the whole body's when `body` is only its start (a streamed body's
+  as-sent spool cut at the recording limit, `BodySpool.to_recorded_body/1`),
+  and the recorder then stores it as a body over the limit.
   """
-  @spec put_rewritten(map(), :request | :response, binary(), String.t() | nil) :: map()
-  def put_rewritten(%ExchangeMetadata{} = meta, side, body, content_type) do
+  @spec put_rewritten(
+          map(),
+          :request | :response,
+          binary() | Body.t(),
+          String.t() | nil,
+          non_neg_integer() | nil
+        ) :: map()
+  def put_rewritten(%ExchangeMetadata{} = meta, side, body, content_type, size \\ nil) do
     entry = %{body: body, content_type: content_type}
+    entry = if is_integer(size), do: Map.put(entry, :size, size), else: entry
     %{meta | rewritten_bodies: Map.put(meta.rewritten_bodies, side, entry)}
   end
 

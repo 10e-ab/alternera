@@ -1438,6 +1438,60 @@
               </div>
             </div>
 
+            <div id="tenant-settings-database-outage-policy">
+              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+                Database outage
+              </label>
+              <div class="space-y-2">
+                <label class="flex items-center cursor-pointer">
+                  <input
+                    type="radio"
+                    id="tenant-settings-database-outage-policy-hold"
+                    name="form[database_outage_policy]"
+                    value="hold"
+                    checked={@form_data["database_outage_policy"] == "hold"}
+                    class="alternera-radio"
+                  />
+                  <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                    <span class="font-medium">Hold traffic</span>
+                    - Traffic waits until the recording database is back; nothing goes unrecorded (default)
+                  </span>
+                </label>
+                <label class="flex items-center cursor-pointer">
+                  <input
+                    type="radio"
+                    id="tenant-settings-database-outage-policy-pass"
+                    name="form[database_outage_policy]"
+                    value="pass"
+                    checked={@form_data["database_outage_policy"] == "pass"}
+                    class="alternera-radio"
+                  />
+                  <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                    <span class="font-medium">Pass traffic unrecorded</span>
+                    - Traffic goes through and its recordings are shed and counted; a notification says how many when the database returns
+                  </span>
+                </label>
+                <label class="flex items-center cursor-pointer">
+                  <input
+                    type="radio"
+                    id="tenant-settings-database-outage-policy-refuse"
+                    name="form[database_outage_policy]"
+                    value="refuse"
+                    checked={@form_data["database_outage_policy"] == "refuse"}
+                    class="alternera-radio"
+                  />
+                  <span class="ml-2 text-sm text-gray-700 dark:text-gray-300">
+                    <span class="font-medium">Refuse traffic</span>
+                    - Requests get a 503 with Retry-After until the database is back; nothing is recorded or stalled
+                  </span>
+                </label>
+              </div>
+              <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+                Applies only while the recording database is unreachable and a recording buffer
+                is above its high mark; below it the three choices behave the same.
+              </p>
+            </div>
+
             <div :if={@form_data["recording_mode"] == "record_all"}>
               <label
                 for="tenant-settings-ignored-hosts"
@@ -1778,6 +1832,22 @@
                 do: "Record Selected",
                 else: "Record All"}
             </.alternera_badge>
+          </:item>
+          <:item label="Database outage">
+            <span id="tenant-settings-database-outage-policy-summary">
+              <%= case @tenant.database_outage_policy || :hold do %>
+                <% :pass -> %>
+                  <.alternera_badge color="yellow" variant="small">
+                    Pass traffic unrecorded
+                  </.alternera_badge>
+                <% :refuse -> %>
+                  <.alternera_badge color="orange" variant="small">
+                    Refuse traffic (503)
+                  </.alternera_badge>
+                <% _hold -> %>
+                  <.alternera_badge color="gray" variant="small">Hold traffic</.alternera_badge>
+              <% end %>
+            </span>
           </:item>
           <:item label={
             if @tenant.recording_mode == :record_selected,

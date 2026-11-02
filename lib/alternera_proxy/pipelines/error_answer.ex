@@ -94,19 +94,25 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
   sets, when it can carry the answer's body (not 1xx, 204, 205 or 304); for
   `http_status`, an upstream 4xx as it is and anything else 502; for
   `body_too_large`, 413 for a request body and 502 for a response body;
-  502 otherwise.
+  for `pipelines_unavailable`, 503 (the proxy could not read the tenant's
+  pipelines, and the client may retry); 502 otherwise.
   """
   @spec status(Error.t()) :: 100..599
   def status(%Error{status: status} = error) when is_integer(status) do
-    cond do
-      on_purpose?(error) and status in 200..599 and status not in [204, 205, 304] -> status
-      error.type == "http_status" and status in 400..499 -> status
-      error.type == "body_too_large" and status in [413, 502] -> status
-      true -> 502
-    end
+    if keeps_status?(error, status), do: status, else: 502
   end
 
   def status(%Error{}), do: 502
+
+  # Whether the error's own status is the answer's (the doc of `status/1`).
+  defp keeps_status?(%Error{on_purpose: true}, status)
+       when status in 200..599 and status not in [204, 205, 304],
+       do: true
+
+  defp keeps_status?(%Error{type: "http_status"}, status), do: status in 400..499
+  defp keeps_status?(%Error{type: "body_too_large"}, status), do: status in [413, 502]
+  defp keeps_status?(%Error{type: "pipelines_unavailable"}, status), do: status == 503
+  defp keeps_status?(%Error{}, _status), do: false
 
   @doc """
   The fixed English sentence for an error of `type` at level `:none`,
@@ -122,6 +128,7 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
   def sentence("deadline", _status), do: "The pipeline ran out of time."
   def sentence("script_error", _status), do: "A pipeline script failed."
   def sentence("crashed", _status), do: "A pipeline step failed unexpectedly."
+  def sentence("pipelines_unavailable", _status), do: "The pipelines could not be read."
   def sentence("memory_limit", _status), do: "A pipeline step ran out of memory."
   def sentence("body_too_large", _status), do: "The body is too large for the pipeline."
   def sentence("body_unavailable", _status), do: "The pipeline could not read the body."

@@ -30,7 +30,10 @@ defmodule AlterneraProxy.Proxy.RewrittenBodies do
 
   * A body larger than the tenant's `body_max_size_bytes` (0 is no limit)
     keeps its start, as below, with `"reason" => "over_size_limit"`, whatever
-    its host: the original over the limit keeps its start too.
+    its host: the original over the limit keeps its start too. An entry
+    whose `size` is over its body's holds only the start already (a
+    streamed body's as-sent spool, cut at that limit as it was written):
+    it is stored the same way, with that whole size.
   * A body within the inline threshold is kept whole: inline when it is
     text, otherwise as a file.
   * A larger body for a host on the tenant's
@@ -74,7 +77,7 @@ defmodule AlterneraProxy.Proxy.RewrittenBodies do
 
     scope = DataRedactor.scope(Keyword.get(opts, :redaction) || tenant_id)
 
-    Map.new(bodies, fn {side, %{body: body, content_type: content_type}} ->
+    Map.new(bodies, fn {side, %{body: body, content_type: content_type} = entry} ->
       file_id = "#{record_id}-rewritten-#{side}"
 
       where = %{
@@ -86,16 +89,16 @@ defmodule AlterneraProxy.Proxy.RewrittenBodies do
         side: body_side(side)
       }
 
-      {to_string(side), store_body(Body.wrap(body), content_type, where)}
+      {to_string(side), store_body(Body.wrap(body), content_type, where, Map.get(entry, :size))}
     end)
   end
 
-  defp store_body(held, content_type, where) do
-    size = Body.size(held)
+  defp store_body(held, content_type, where, whole_size) do
+    size = max(Body.size(held), whole_size || 0)
     limit = max_body_size(where.tenant_id)
 
     cond do
-      limit > 0 and size > limit ->
+      (limit > 0 and size > limit) or size > Body.size(held) ->
         Logger.warning(
           "A rewritten body of #{size} bytes is over the #{limit}-byte recording limit; " <>
             "keeping its start"

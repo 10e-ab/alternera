@@ -114,6 +114,7 @@ defmodule AlterneraProxy.Pipelines.LenientStepLoadingTest do
       # Test logging is off (`config/test.exs`); this module's warnings are
       # what is asserted.
       raise_module_level(Runner, :warning)
+      raise_module_level(Runner.Prepare, :warning)
 
       log =
         capture_log(fn ->

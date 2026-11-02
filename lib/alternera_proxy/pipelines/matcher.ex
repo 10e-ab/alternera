@@ -97,10 +97,10 @@ defmodule AlterneraProxy.Pipelines.Matcher do
   pipeline (`Pipelines.Private`) matches no request.
   """
   def matches?(pipeline, request) do
-    host_match = not Private.private?(pipeline) and host_matches?(pipeline, request)
-    conditions_match = conditions_match?(pipeline, request)
-
-    host_match && conditions_match
+    # The host decides first: a pipeline whose host fails is not matched,
+    # and its conditions, which may read the request's body, are not evaluated.
+    not Private.private?(pipeline) and host_matches?(pipeline, request) and
+      conditions_match?(pipeline, request)
   end
 
   @doc """

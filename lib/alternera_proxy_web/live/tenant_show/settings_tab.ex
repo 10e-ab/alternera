@@ -753,6 +753,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
   defp proxy_recording_form_data(tenant) do
     %{
       "recording_mode" => to_string(tenant.recording_mode || :record_all),
+      "database_outage_policy" => to_string(tenant.database_outage_policy),
       "ignored_hosts" => Enum.join(tenant.ignored_hosts || [], "\n"),
       "recorded_hosts" => Enum.join(tenant.recorded_hosts || [], "\n"),
       "websocket_close_on_recording_stop" =>
@@ -905,6 +906,9 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
   defp build_section_update_params("proxy", params) do
     base = %{
       recording_mode: safe_to_existing_atom(params["recording_mode"]),
+      # A form saved before the radios existed sends nothing; the attribute
+      # refuses nil, so the default stands in.
+      database_outage_policy: safe_to_existing_atom(params["database_outage_policy"]) || :hold,
       ignored_hosts: parse_list_field(params["ignored_hosts"]),
       recorded_hosts: parse_list_field(params["recorded_hosts"]),
       # An unticked box submits nothing, which reads as off.

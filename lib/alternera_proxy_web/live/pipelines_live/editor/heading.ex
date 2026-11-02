@@ -65,14 +65,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Heading do
   def heading(assigns) do
     ~H"""
     <div id={@dom_prefix <> "pipeline-editor-heading"} class={heading_row_class()}>
-      <h3 class="text-lg font-bold text-gray-900 dark:text-white">
+      <%!-- An h2: under the page's h1, or beside the Workbench dialog's h2,
+           it skips no level. --%>
+      <h2 class="text-lg font-bold text-gray-900 dark:text-white">
         {cond do
           @read_only -> "Pipeline"
           @pipeline.id -> "Edit Pipeline"
           true -> "Create New Pipeline"
         end}
         <.help_link topic={:pipeline_editor} />
-      </h3>
+      </h2>
       <Panels.pipeline_enabled_switch
         form={@form}
         read_only={@read_only}

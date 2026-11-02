@@ -15,6 +15,8 @@ defmodule AlterneraProxy.SSL.UpstreamCaCertificate do
     # verified under; the notifier retires the tenant's pools.
     notifiers: [AlterneraProxy.SSL.Notifiers.RetireUpstreamPools]
 
+  alias AlterneraProxy.SSL.CertificateVerifier
+
   postgres do
     table "upstream_ca_certificates"
     repo AlterneraProxy.Repo
@@ -81,8 +83,11 @@ defmodule AlterneraProxy.SSL.UpstreamCaCertificate do
       ]
 
       change AlterneraProxy.SSL.UpstreamCaCertificate.Changes.NormalizePinnedHost
+      change &invalidate_verifier_cache/2
     end
 
+    # The name and the description are not what the verifier caches (the
+    # certificate and its pinned host), so an update leaves the cache alone.
     update :update do
       primary? true
       accept [:name, :description]
@@ -90,6 +95,9 @@ defmodule AlterneraProxy.SSL.UpstreamCaCertificate do
 
     destroy :destroy do
       primary? true
+      # The cache hook is a function change, which has no atomic form.
+      require_atomic? false
+      change &invalidate_verifier_cache/2
     end
   end
 
@@ -221,5 +229,20 @@ defmodule AlterneraProxy.SSL.UpstreamCaCertificate do
       allow_nil? false
       attribute_writable? true
     end
+  end
+
+  # The verifier caches a tenant's certificates per dial
+  # (`CertificateVerifier.load_custom_ca_certs/1`): a write drops the
+  # tenant's row once the transaction is through, so a concurrent dial
+  # cannot refill it from uncommitted data.
+  defp invalidate_verifier_cache(changeset, _context) do
+    Ash.Changeset.after_transaction(changeset, fn
+      _changeset, {:ok, record} = result ->
+        CertificateVerifier.invalidate_ca_cache(record.tenant_id)
+        result
+
+      _changeset, result ->
+        result
+    end)
   end
 end

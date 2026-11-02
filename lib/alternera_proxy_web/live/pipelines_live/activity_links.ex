@@ -167,7 +167,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityLinks do
               navigate={"/search?exchange_id=#{exchange_id}"}
               data-workbench-open={"exchange:#{exchange_id}"}
               data-no-expand
-              class="inline-flex items-center text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+              class="inline-flex items-center text-blue-600 underline underline-offset-2 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
             >
               View exchange <.icon name="hero-arrow-top-right-on-square" class="w-3.5 h-3.5 ml-1" />
             </.link>
@@ -206,7 +206,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityLinks do
                   navigate={"/search?exchange_id=#{match.exchange_id}"}
                   data-workbench-open={"exchange:#{match.exchange_id}"}
                   data-no-expand
-                  class="inline-flex items-center text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+                  class="inline-flex items-center text-blue-600 underline underline-offset-2 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
                 >
                   View exchange
                   <.icon name="hero-arrow-top-right-on-square" class="w-3.5 h-3.5 ml-1" />

@@ -31,6 +31,7 @@ defmodule AlterneraProxy.ExportImport.SettingsRoundTripTest do
     redact_body_patterns: ["password=\\w+"],
     # recording
     recording_mode: :record_selected,
+    database_outage_policy: :pass,
     recorded_hosts: ["api.example.com"],
     ignored_hosts: ["cdn.example.com"],
     save_large_payload_to_file_domains: ["files.example.com"],

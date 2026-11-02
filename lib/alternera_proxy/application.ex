@@ -46,6 +46,7 @@ defmodule AlterneraProxy.Application do
   alias AlterneraProxy.Proxy.ConnectionTracker
   alias AlterneraProxy.Proxy.Interceptors
   alias AlterneraProxy.Proxy.ProxyHelpers
+  alias AlterneraProxy.Proxy.RecordingOutage
   alias AlterneraProxy.Proxy.RecordingTasks
   alias AlterneraProxy.Proxy.SecureIngress
   alias AlterneraProxy.Proxy.SiteCache
@@ -53,6 +54,7 @@ defmodule AlterneraProxy.Application do
   alias AlterneraProxy.Proxy.WebSocketSessionCleanup
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.SSL.CertificateManager
+  alias AlterneraProxy.SSL.CertificateVerifier
   alias AlterneraProxy.SSL.EndpointCertificateProvisioner
   alias AlterneraProxy.StreamBuffer.ClusterRelay
   alias AlterneraProxy.Telemetry.MetricsAccumulator
@@ -114,6 +116,12 @@ defmodule AlterneraProxy.Application do
 
     # Initialize host-bound authorization profile matcher cache
     AuthHostMatcher.init_cache()
+
+    # The upstream custom CA certificates each tenant's TLS dials verify with
+    CertificateVerifier.init_cache()
+
+    # The flag the recording buffers set while the database is away
+    RecordingOutage.init()
 
     # Initialize test compilation status cache
     TestsStorage.init_cache()

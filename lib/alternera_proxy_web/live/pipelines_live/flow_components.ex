@@ -876,6 +876,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   """
   attr :edge, :string, default: "list"
 
+  # A focusable separator needs a value: these are placeholders until
+  # `FlowCanvas` mounts and sets them to the panel's width in pixels.
   def resize_handle(assigns) do
     ~H"""
     <div
@@ -884,6 +886,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       role="separator"
       aria-orientation="vertical"
       aria-label="Resize the side panel"
+      aria-valuemin="0"
+      aria-valuemax="100"
+      aria-valuenow="50"
       title="Drag to resize, double-click for the default width"
       tabindex="0"
     >
@@ -1549,13 +1554,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <div class="alternera-flow-seq">
         <%= for {section, index} <- Enum.with_index(@frame.flow.sections) do %>
           <div :if={index > 0} class="alternera-flow-arrow" aria-hidden="true"></div>
-          <.flow_section section={section} scope={@frame.scope} inner={@inner} ctx={@ctx} />
+          <.flow_section
+            section={section}
+            scope={@frame.scope}
+            owner={owner(@frame)}
+            inner={@inner}
+            ctx={@ctx}
+          />
         <% end %>
       </div>
       <.flow_section
         :if={@frame.flow.on_error.nodes != []}
         section={@frame.flow.on_error}
         scope={@frame.scope}
+        owner={owner(@frame)}
         inner={[]}
         ctx={@ctx}
       />
@@ -1563,8 +1575,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     """
   end
 
+  # A wrapper's or a callee's sections are named after their pipeline too,
+  # so a screen reader's list of regions does not hold three of each.
+  defp owner(%{target?: true}), do: nil
+  defp owner(%{pipeline: %{name: name}}), do: name
+  defp owner(_frame), do: nil
+
   attr :section, :map, required: true
   attr :scope, :string, default: nil, doc: "the frame's scope among wrappers; nil for none"
+  attr :owner, :string, default: nil, doc: "the frame's pipeline name; nil for this pipeline"
   attr :inner, :list, required: true
   attr :ctx, :map, required: true
 
@@ -1573,7 +1592,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     <section
       id={"#{@ctx.id}-section-#{if @scope, do: "#{@scope}-"}#{@section.key}"}
       class={["alternera-flow-section", @section.key == :on_error && "alternera-flow-section-error"]}
-      aria-label={@section.label}
+      aria-label={if(@owner, do: "#{@owner}: #{@section.label}", else: @section.label)}
     >
       <header class="alternera-flow-section-label">
         {@section.label}
@@ -1758,17 +1777,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   end
 
   # A Call step whose callee exists: the callee's name is a link to its
-  # flow (a Workbench tab, else the page), so the node is a focusable box
+  # flow (a Workbench tab, else the page), so the node is a plain box
   # rather than a button, which may hold no link. `FlowCanvas` picks it on
-  # a click outside the link, or Enter or Space.
+  # a click outside the link; the step's name is a button of its own, the
+  # keyboard's and a screen reader's way in, whose click bubbles to the box.
   defp flow_node(%{node: %{kind: :step, calls: id}, ctx: %{called: called}} = assigns)
        when is_binary(id) and is_map_key(called, id) do
     assigns = assign(assigns, :callee, called[id])
 
     ~H"""
     <div
-      role="button"
-      tabindex="0"
       id={"#{@ctx.id}-node-#{@node.path}"}
       data-flow-node={@node.path}
       data-flow-draggable={draggable?(@node, @ctx) && "true"}
@@ -1795,8 +1813,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         class="self-start"
       />
       <.outcome_pill outcome={outcome(@node, @ctx)} call_us={call_us(@node, @ctx)} />
-      <span class="alternera-flow-node-name">{@node.name}</span>
-      <span class="alternera-flow-node-id">{@node.id}</span>
+      <button
+        type="button"
+        data-flow-node-pick
+        class="flex max-w-full cursor-pointer flex-col items-start gap-0.5 rounded text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
+      >
+        <span class="alternera-flow-node-name">{@node.name}</span>
+        <span class="alternera-flow-node-id">{@node.id}</span>
+      </button>
       <span class="alternera-flow-node-summary">
         Calls
         <.link
@@ -2998,6 +3022,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       data-flow-result
       role="region"
       aria-label="What this step changed on the preview's exchange"
+      tabindex="0"
     >
       <span class="alternera-flow-node-result-head">
         <.icon name="hero-eye" class="h-3.5 w-3.5 flex-none text-gray-500 dark:text-gray-400" />

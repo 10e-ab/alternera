@@ -837,6 +837,7 @@ function create({
   onChange,
   onCaret,
   labelledBy,
+  label,
   language,
   schema,
   onSuggest,
@@ -876,7 +877,14 @@ function create({
         base,
         themeConf.of(themeExtension(isDark)),
         readOnlyConf.of(readOnlyExtension(readOnly)),
-        EditorView.contentAttributes.of(labelledBy ? { "aria-labelledby": labelledBy } : {}),
+        // The editable area's name: a visible label's id, or, with none on the
+        // page, the name its stand-in textarea had. An explicit tab stop keeps
+        // the text reachable, and its scroller scrollable, from the keyboard
+        // when it is read-only and so not editable.
+        EditorView.contentAttributes.of({
+          tabindex: "0",
+          ...(labelledBy ? { "aria-labelledby": labelledBy } : label ? { "aria-label": label } : {}),
+        }),
 
         remoteCarets,
         remoteCaretTheme,

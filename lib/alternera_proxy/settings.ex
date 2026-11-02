@@ -316,6 +316,23 @@ defmodule AlterneraProxy.Settings do
   end
 
   @doc """
+  What a tenant's traffic does when the recording database is away and
+  a recording buffer is above its high mark (`Proxy.RecordingOutage`):
+  `:hold` (the default) holds it as under any load, `:pass` passes it
+  unrecorded, `:refuse` refuses it with a 503. `:hold` for a `nil` tenant,
+  a settings-cache miss or a value the cache does not know.
+  """
+  @spec get_database_outage_policy(String.t() | nil) :: :hold | :pass | :refuse
+  def get_database_outage_policy(nil), do: :hold
+
+  def get_database_outage_policy(tenant_id) do
+    case SettingsCache.get_setting(tenant_id, :database_outage_policy, :hold) do
+      policy when policy in [:hold, :pass, :refuse] -> policy
+      _unknown -> :hold
+    end
+  end
+
+  @doc """
   The `pipeline_error_detail` of a tenant: what the answer to a pipeline
   failure no try and no On error answered tells the client
   (`Pipelines.ErrorAnswer`). `:none` for a `nil` tenant, a cache miss or

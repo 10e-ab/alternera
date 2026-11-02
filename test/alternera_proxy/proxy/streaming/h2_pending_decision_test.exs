@@ -1,0 +1,163 @@
+defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
+  @moduledoc """
+  The HTTP/2 codec runs a stream's request-phase pipeline decision in a
+  task of its own and keeps serving the connection's other streams while
+  it waits (`H2HolderCodec.start_decision/5`): a stream whose pipeline
+  sleeps does not hold the next stream behind it. DATA the client sends
+  meanwhile is queued and reaches the upstream once the decision lands; a
+  client reset while the decision is pending is honoured and the late
+  outcome ignored; a decision past its wall-clock bound is stopped and the
+  stream answered 502, the connection living on.
+
+  async: false — the rows are written by the application's recorder
+  buffers, which reach the test's sandbox only in shared mode.
+  """
+  use ExUnit.Case, async: false
+
+  import AlterneraProxy.H2TestClient
+  import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
+
+  alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Pipelines.Runner
+
+  @sleep_ms 400
+
+  defmodule Sleeper do
+    use AlterneraProxy.Plugin,
+      id: "h2_pending_sleeper",
+      name: "Sleeper",
+      description: "Sleeps in the request phase.",
+      feature: nil
+
+    def init(_settings), do: {:ok, %{}}
+    def requirements(_opts), do: [:request]
+
+    def request(request, _opts, _context) do
+      Process.sleep(400)
+      {:ok, request, %{}}
+    end
+
+    def editor, do: __MODULE__
+    def describe(_settings), do: "sleeper"
+  end
+
+  defmodule EchoPlug do
+    @behaviour Plug
+
+    @impl Plug
+    def init(opts), do: opts
+
+    @impl Plug
+    def call(conn, _opts) do
+      {:ok, body, conn} = Plug.Conn.read_body(conn)
+
+      conn
+      |> Plug.Conn.put_resp_content_type("text/plain")
+      |> Plug.Conn.send_resp(200, "echo:" <> body)
+    end
+  end
+
+  setup do
+    AlterneraProxy.TestHelpers.checkout_proxy_repos!()
+    tenant = AlterneraProxy.TestHelpers.create_tenant()
+    slow_pipeline(tenant)
+    {:ok, tenant: tenant, authority: "127.0.0.1:#{start_bandit({EchoPlug, []})}"}
+  end
+
+  # A stored pipeline matching `/slow` whose cached request side ends with
+  # `Sleeper`. The plugin registry is a compile-time list, so a stored step
+  # cannot name a test plugin; the engine's cache entry is rewritten with
+  # the prepared step `Runner.prepare_with/6` makes for a registered one.
+  defp slow_pipeline(tenant) do
+    pipeline =
+      insert_pipeline(%{
+        tenant_id: tenant.id,
+        name: "slow",
+        host_pattern: "127.0.0.1",
+        enabled: true,
+        priority: 10,
+        continue: true,
+        conditions: [%{"type" => "path", "operator" => "equals", "pattern" => "/slow"}],
+        request_transformations: [%{"type" => "headers", "add" => %{"x-slow" => "yes"}}]
+      })
+
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(tenant.id)
+    Pipelines.Evaluator.invalidate_eval_mode_cache(tenant.id)
+    _ = Pipelines.Engine.get_stats()
+    :ets.delete(:pipelines_cache, {tenant.id, :pipelines})
+
+    {:ok, _request, _applied} =
+      Pipelines.Engine.apply_pipelines(
+        %{
+          method: "GET",
+          host: "127.0.0.1",
+          path: "/slow",
+          url: "http://127.0.0.1/slow",
+          headers: %{},
+          tenant_id: tenant.id
+        },
+        tenant.id
+      )
+
+    cached = Pipelines.Engine.cached_pipelines(tenant.id)
+    assert is_list(cached)
+    identity = %{tenant_id: tenant.id, pipeline_id: pipeline.id, pipeline_name: "slow"}
+
+    cached =
+      Enum.map(cached, fn %{flow: flow} = entry ->
+        path = "flow/#{length(flow.request)}"
+        sleeper = Runner.prepare_with(Sleeper, %{}, path, identity, nil, policy: :continue)
+        %{entry | flow: %{flow | request: flow.request ++ [sleeper]}}
+      end)
+
+    :ets.insert(:pipelines_cache, {{tenant.id, :pipelines}, cached})
+    pipeline
+  end
+
+  test "a stream whose decision waits does not hold the next stream", ctx do
+    conn = connect(ctx.tenant.id)
+    conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
+    conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
+
+    # Stream 3's response is the first content frame: stream 1 is still
+    # deciding. Then stream 1's arrives.
+    {conn, "200", "echo:", _headers} = read_response(conn, 3)
+    {_conn, "200", "echo:", _headers} = read_response(conn, 1)
+  end
+
+  test "DATA sent while the decision is pending reaches the upstream", ctx do
+    conn = connect(ctx.tenant.id)
+    body = String.duplicate("payload ", 1_000)
+    conn = send_request(conn, 1, post_headers(ctx.authority, "/slow"), body)
+
+    {_conn, "200", echoed, _headers} = read_response(conn, 1)
+    assert echoed == "echo:" <> body
+  end
+
+  test "a client reset while the decision is pending is honoured", ctx do
+    conn = connect(ctx.tenant.id)
+    conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
+    # RST_STREAM(CANCEL) on stream 1 while its decision sleeps.
+    :ok = :gen_tcp.send(conn.sock, encode_frame(0x3, 0, 1, <<0x8::32>>))
+
+    conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
+    {conn, "200", "echo:", _headers} = read_response(conn, 3)
+
+    # The late outcome is ignored and the connection serves on.
+    Process.sleep(@sleep_ms + 100)
+    conn = send_request(conn, 5, get_headers(ctx.authority, "/fast"))
+    {_conn, "200", "echo:", _headers} = read_response(conn, 5)
+  end
+
+  test "a decision past its bound is stopped and the stream answered 502", ctx do
+    Application.put_env(:alternera_proxy, :pipeline_decision_timeout_ms, 100)
+    on_exit(fn -> Application.delete_env(:alternera_proxy, :pipeline_decision_timeout_ms) end)
+
+    conn = connect(ctx.tenant.id)
+    conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
+    {conn, "502", _body, _headers} = read_response(conn, 1)
+
+    conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
+    {_conn, "200", "echo:", _headers} = read_response(conn, 3)
+  end
+end

@@ -108,8 +108,10 @@ defmodule AlterneraProxy.Pipelines.RunnerTest do
 
   setup do
     Licensing.put_test_override(:features, %{configuration_plugin: true})
-    # config/test.exs silences the logger; the failure logs are part of the contract.
+    # config/test.exs silences the logger; the failure logs are part of the contract
+    # (preparing logs from `Runner.Prepare`, the walk from `Runner`).
     raise_module_level(Runner, :warning)
+    raise_module_level(Runner.Prepare, :warning)
     on_exit(fn -> Licensing.delete_test_override(:features) end)
 
     :ok

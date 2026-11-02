@@ -279,6 +279,22 @@ instead of being truncated at that size. A pipeline's
 the list for the exchanges it matches (**Large bodies**), and can turn
 recording off for them (**Record exchange**).
 
+**Database outage**, the radio group under **Recording Mode** on the
+**Proxy Settings** card, decides what the tenant's traffic does while
+the recording database is unreachable and a recording buffer is above
+its high mark; below the high mark nothing differs between the three
+choices. **Hold traffic** (the default) holds the traffic until the
+database returns, so nothing goes unrecorded. **Pass traffic
+unrecorded** lets the traffic through unrecorded, counts what was shed
+and raises a notification saying how many when the database returns.
+**Refuse traffic** passes nothing: requests are refused with a 503 and a
+`Retry-After` before any upstream is dialled, so clients see a quick
+refusal instead of a stall; what is already in flight is shed as under
+**Pass traffic unrecorded**. The card shows the choice as **Database
+outage**. Over the API and the MCP tool `update_tenant_recording` the
+field is `database_outage_policy` with the values `hold`, `pass` and
+`refuse`; the default is `hold`.
+
 **Close a WebSocket session when its recording stops**, the checkbox
 below the host list on the **Proxy Settings** card (off by default),
 decides what happens to a WebSocket session when its recording stops: a

@@ -69,7 +69,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
 
       <div :if={@tenant} class="alternera-card p-4 flex items-center justify-between gap-4">
         <div>
-          <div class="text-sm font-medium text-gray-900 dark:text-gray-100">Release control</div>
+          <div
+            id="pipelines-releases-control-label"
+            class="text-sm font-medium text-gray-900 dark:text-gray-100"
+          >
+            Release control
+          </div>
           <p class="text-xs text-gray-500 dark:text-gray-300">
             {if @tenant.release_control,
               do: "Saves wait for a release to be activated.",
@@ -78,6 +83,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
         </div>
         <.switch_button
           id="pipelines-releases-control"
+          aria-labelledby="pipelines-releases-control-label"
           checked={@tenant.release_control}
           disabled={!@can_write}
           phx-click="toggle_control"
@@ -106,7 +112,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
             <table class="alternera-table alternera-table-plain text-sm">
               <thead>
                 <tr>
-                  <th class="w-8"></th>
+                  <th class="w-8"><span class="sr-only">Include</span></th>
                   <th>Pipeline</th>
                   <th>Released</th>
                   <th>Saved</th>
@@ -321,7 +327,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
               <th>Status</th>
               <th>When</th>
               <th>Pipelines</th>
-              <th></th>
+              <th><span class="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody>

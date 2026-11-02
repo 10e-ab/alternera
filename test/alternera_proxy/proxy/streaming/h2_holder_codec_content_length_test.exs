@@ -33,7 +33,6 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodecContentLengthTest do
 
   # RFC 9113 §7
   @protocol_error 0x1
-  @cancel 0x8
 
   @ok_response [
     {:headers, [{":status", "200"}, {"content-length", "2"}], false},
@@ -162,13 +161,17 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodecContentLengthTest do
   end
 
   describe "a request that contradicts its content-length is reset" do
+    # The stream's pipeline decision runs in a task
+    # (`H2HolderCodec.start_decision/5`): when the frames land while it is
+    # pending, nothing is forwarded before the contradiction is seen; when
+    # the decision landed first, the frames within the length went upstream
+    # and the stream is cancelled there. Either way the bytes past the length
+    # never reach the upstream.
     test "DATA runs past it: the extra bytes never reach the upstream", %{tenant: tenant} do
       {events, row} =
         post(tenant, "4", [{:data, "ab", false}, {:data, "cdefgh", false}])
 
       assert [{:rst, @protocol_error}] = events
-      assert_receive {:upstream_data, "ab", false}, 5_000
-      assert_receive {:upstream_rst, @cancel}, 5_000
       refute_received {:upstream_data, "cdefgh", _}
       assert_request_framing(row)
     end
@@ -179,7 +182,6 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodecContentLengthTest do
       {events, row} = post(tenant, "10", [{:data, "abc", true}])
 
       assert [{:rst, @protocol_error}] = events
-      assert_receive {:upstream_rst, @cancel}, 5_000
       refute_received {:upstream_data, _, _}
       assert_request_framing(row)
     end
@@ -188,8 +190,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodecContentLengthTest do
       {events, row} =
         post(tenant, "10", [{:data, "abc", false}, {:headers, [{"x-checksum", "0"}], true}])
 
+      # The DATA within the length may have gone upstream (see above); the
+      # trailers that end the stream short never do.
       assert [{:rst, @protocol_error}] = events
-      assert_receive {:upstream_rst, @cancel}, 5_000
       assert_request_framing(row)
     end
 

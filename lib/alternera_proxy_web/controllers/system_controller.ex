@@ -554,6 +554,7 @@ defmodule AlterneraProxyWeb.SystemController do
       "inbound_protocol_preference",
       "outbound_protocol_preference",
       "recording_mode",
+      "database_outage_policy",
       "retry_policy",
       "ssl_verification_mode",
       "protocol_bridging",

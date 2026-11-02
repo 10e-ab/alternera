@@ -63,9 +63,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   alias AlterneraProxy.Proxy.Streaming.Bridge.{H2ToH1Translator, HeaderTranslator}
 
   alias AlterneraProxy.Plugin.Body
+  alias AlterneraProxy.Proxy.ExchangeBuffer
   alias AlterneraProxy.Proxy.HeldBytesBudget
   alias AlterneraProxy.Proxy.OriginalRequest
   alias AlterneraProxy.Proxy.OriginalResponse
+  alias AlterneraProxy.Proxy.RecordingOutage
   alias AlterneraProxy.Proxy.ReverseHeaders
   alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.Proxy.StreamBudget
@@ -73,6 +75,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   alias AlterneraProxy.Proxy.TraceContext
   alias AlterneraProxy.Proxy.UpstreamFailure
   alias AlterneraProxy.Settings.Defaults
+  alias AlterneraProxy.SettingsCache
 
   @h2_refused_stream 0x7
   # NO_ERROR on RST_STREAM: "stop sending the rest of the request, the early
@@ -85,6 +88,16 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # Retry-After for the synthesized 503 on bridge `:pool_full` — pool pressure
   # clears on the StreamBudget tick / pool drain cadence (seconds).
   @bridge_retry_after_seconds 2
+
+  # The most streams of one connection whose request-phase decision may be
+  # pending in a task at once (`start_decision/5`); past it a stream is
+  # decided inline, as every stream was before 2026-11-02.
+  @max_pending_decisions 32
+
+  # The 503 a tenant whose `database_outage_policy` is `:refuse` answers
+  # while the recording database is away (`dispatch_valid_stream/5`).
+  @outage_refusal_body "Service unavailable - the proxy's recording database is unreachable and " <>
+                         "this tenant refuses traffic until it returns, retry shortly"
 
   @rfc_default_window 65_535
   @h2_protocol_error 0x1
@@ -858,6 +871,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       {:h2_stream, ref, event} ->
         {:cont, handle_holder_stream_event(state, ref, event)}
 
+      {:pipeline_decision, sid, token, outcome} ->
+        {:cont, decision_result(state, sid, token, outcome)}
+
+      {:decision_timeout, sid, token} ->
+        {:cont, decision_timeout(state, sid, token)}
+
       {:auth_renewal, sid, token, result} ->
         {:cont, renewal_result(state, sid, token, result)}
 
@@ -1039,6 +1058,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       # teardown (RST / GOAWAY / idle timeout / codec catch) — otherwise the
       # zlib port leaks for every deferred stream open at close.
       release_inspection_buffer(stream)
+      stop_pending_decision(stream)
       release_held_claims(stream)
       release_held_bodies(stream)
 
@@ -1244,11 +1264,58 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
+  # A tenant that refuses traffic while the recording database is away
+  # and the exchange buffer is above its mark (`ExchangeBuffer.refusing?/1`,
+  # `Proxy.RecordingOutage`): a 503 with Retry-After on the stream before
+  # anything is matched or dialled, then RST_STREAM(NO_ERROR) when the
+  # client is still sending its body (RFC 7540 §8.1), as
+  # `refuse_bridge_capacity/3` does. Nothing of the stream was stashed yet,
+  # and nothing is recorded: the row would be shed at the same mark; the
+  # refusal is counted against the tenant instead.
   defp dispatch_valid_stream(state, sid, decoded, end_stream?, arrival) do
-    # T010: pipeline engine first. The engine may mutate headers or
-    # pass through. On mutation we continue with the rewritten headers
-    # (used both for TestExecutor matching and for upstream forwarding).
-    case run_pipeline_engine(state, decoded, end_stream?, stream_ids(arrival)) do
+    if ExchangeBuffer.refusing?(state.tenant_id) do
+      RecordingOutage.count_shed(state.tenant_id, :refused)
+
+      state =
+        send_bridge_refused(state, sid, 503, @outage_refusal_body, [
+          {"retry-after", Integer.to_string(@bridge_retry_after_seconds)}
+        ])
+
+      if end_stream?, do: state, else: send_inbound_rst(state, sid, @h2_no_error)
+    else
+      dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival)
+    end
+  end
+
+  # T010: pipeline engine first. The engine may mutate headers or pass
+  # through. On mutation we continue with the rewritten headers (used both
+  # for TestExecutor matching and for upstream forwarding).
+  #
+  # The decision runs in a task of its own (`start_decision/5`): this loop
+  # serves every stream of the connection, and a decision that waits (a
+  # Request step's call, a step over a large body, a cache flight) held
+  # every other stream behind it until 2026-11-02. The stream is tracked
+  # while it waits (`pending_decision` on its entry), its DATA queued under
+  # its own flow-control window, and the decision continues here when the
+  # task answers (`decision_result/4`), where the inline path continued. A
+  # connection with no tenant has no pipelines to run, and one with
+  # `@max_pending_decisions` streams already waiting decides inline.
+  defp dispatch_admitted_stream(%{tenant_id: nil} = state, sid, decoded, end_stream?, arrival),
+    do: decide_inline(state, sid, decoded, end_stream?, arrival)
+
+  defp dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival) do
+    if pending_decisions(state) < @max_pending_decisions,
+      do: start_decision(state, sid, decoded, end_stream?, arrival),
+      else: decide_inline(state, sid, decoded, end_stream?, arrival)
+  end
+
+  defp decide_inline(state, sid, decoded, end_stream?, arrival) do
+    outcome = run_pipeline_engine(state, decoded, end_stream?, stream_ids(arrival))
+    continue_decided(state, sid, decoded, end_stream?, arrival, outcome)
+  end
+
+  defp continue_decided(state, sid, decoded, end_stream?, arrival, outcome) do
+    case outcome do
       {:transformed, new_decoded, metadata} ->
         state = stash_pending_meta(state, sid, metadata, nil, decoded, arrival)
         dispatch_after_pipelines(state, sid, new_decoded, end_stream?)
@@ -1262,6 +1329,280 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         dispatch_pipelines_body(state, sid, decoded)
     end
   end
+
+  ## ── the pending decision ──────────────────────────────────────────────
+  #
+  # The stream's entry while its decision runs in a task: `handle: nil`,
+  # so a client reset releases it as a mock's is released; `claimed?:
+  # false`, no stream-budget claim yet; `rec`, the request's head and ids
+  # (`pending_recording/3`), so a stream released before the decision (a
+  # reset, a body that contradicts its length, the decision's bound) still
+  # records a row, as every released stream does (the task's outcome is
+  # ignored by its token then). `pending_decision` holds the task, the frame the decision
+  # was built from and the DATA, trailers and stream window credits that
+  # arrived meanwhile, in reverse, with the bytes the stream's window is
+  # withheld for.
+
+  defp pending_decisions(state),
+    do: Enum.count(state.streams, fn {_sid, entry} -> is_map_key(entry, :pending_decision) end)
+
+  # The wall-clock bound on one decision: the longest timeout a step may
+  # set (`Runner.max_timeout_ms/0`), with a margin, unless the installation
+  # sets one (`config :alternera_proxy, :pipeline_decision_timeout_ms`). A step's own
+  # `timeout_ms` and the pipeline's deadline bound the steps within it.
+  defp decision_bound_ms do
+    Application.get_env(:alternera_proxy, :pipeline_decision_timeout_ms) ||
+      PipelineHook.max_step_timeout_ms() + 1_000
+  end
+
+  defp start_decision(state, sid, decoded, end_stream?, arrival) do
+    ids = stream_ids(arrival)
+    request = pipeline_request_for(state, decoded, end_stream?, ids)
+    tenant_id = state.tenant_id
+    opts = pipeline_opts(state)
+    token = make_ref()
+    codec = self()
+    # A test's own settings-cache and engine instances, and the log
+    # metadata the lines of this connection carry.
+    pdict = SettingsCache.instance_pdict_entries() ++ PipelineHook.decision_pdict_entries()
+    metadata = Logger.metadata()
+
+    decide = fn ->
+      Enum.each(pdict, fn {key, value} -> Process.put(key, value) end)
+      Logger.metadata(metadata)
+      outcome = decide_outcome(request, tenant_id, end_stream?, opts, decoded)
+      send(codec, {:pipeline_decision, sid, token, outcome})
+    end
+
+    case Task.Supervisor.start_child(AlterneraProxy.TaskSupervisor, decide) do
+      {:ok, pid} ->
+        timer = Process.send_after(self(), {:decision_timeout, sid, token}, decision_bound_ms())
+
+        entry = %{
+          handle: nil,
+          ref: nil,
+          claimed?: false,
+          mock_served?: false,
+          deferred?: false,
+          rec: pending_recording(state, decoded, arrival),
+          metadata: nil,
+          spy_info: nil,
+          pending_decision: %{
+            token: token,
+            pid: pid,
+            timer: timer,
+            decoded: decoded,
+            end_stream?: end_stream?,
+            arrival: arrival,
+            queue: [],
+            bytes: 0
+          }
+        }
+
+        %{state | streams: Map.put(state.streams, sid, entry)}
+
+      {:error, reason} ->
+        Logger.error(
+          "[H2HolderCodec] could not start the pipeline decision of stream #{sid}: " <>
+            inspect(reason) <> "; deciding inline"
+        )
+
+        decide_inline(state, sid, decoded, end_stream?, arrival)
+    end
+  end
+
+  # What a stream released while its decision is pending records: the
+  # request's head and ids, as a holder's recording starts. Nothing of a
+  # queued body is captured; the entry the decision makes opens a recording
+  # of its own under the same id, and this one is dropped with the entry.
+  defp pending_recording(state, decoded, arrival) do
+    Recording.start_stream(
+      request_headers: decoded,
+      record_id: arrival.record_id,
+      trace_id: Map.get(arrival, :trace_id),
+      url: build_request_url_from_headers(decoded, state.upstream_scheme),
+      on_overflow: :truncate,
+      threshold: BodyStorage.inline_threshold(),
+      tenant_id: state.tenant_id,
+      request_content_type: h2_header_value(decoded, "content-type"),
+      started_at: arrival.arrived_at,
+      started_mono: arrival.arrived_mono
+    )
+  end
+
+  # The task answered. A token that is not the entry's is a decision of a
+  # stream already released (reset, or timed out): nothing to continue.
+  defp decision_result(state, sid, token, outcome) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{pending_decision: %{token: ^token} = pending}} ->
+        Process.cancel_timer(pending.timer)
+        state = %{state | streams: Map.delete(state.streams, sid)}
+
+        state =
+          continue_decided(
+            state,
+            sid,
+            pending.decoded,
+            pending.end_stream?,
+            pending.arrival,
+            outcome
+          )
+
+        replay_pending(state, sid, pending)
+
+      _stale ->
+        state
+    end
+  end
+
+  # The decision ran past its bound: the task is killed, the stream answered
+  # 502 and released, recording the request with the failure.
+  defp decision_timeout(state, sid, token) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{pending_decision: %{token: ^token} = pending}} ->
+        Process.exit(pending.pid, :kill)
+
+        Logger.error(
+          "[H2HolderCodec] the pipeline decision of stream #{sid} (exchange " <>
+            "#{pending.arrival.record_id}) ran past #{decision_bound_ms()}ms and was " <>
+            "stopped; answering 502"
+        )
+
+        body = "the pipelines did not decide the request in time\r\n"
+        state = send_bridge_refused(state, sid, 502, body)
+
+        state =
+          if MapSet.member?(state.inbound_done_sids, sid),
+            do: state,
+            else: send_inbound_rst(state, sid, @h2_no_error)
+
+        release_stream(state, sid, termination: {:proxy_error, :pipeline_failed})
+
+      _stale ->
+        state
+    end
+  end
+
+  # What arrived for the stream while its decision was pending, in order,
+  # through the paths a fresh frame takes once the entry the decision made
+  # is in place (`dispatch_inbound_data/4`; the trailers as
+  # `handle_inbound_trailers/4` routes them). The stream's window credit
+  # was withheld for the queued bytes (`credit_tracked_data_flow/5`): a
+  # stream that credits as its upstream consumes (a holder, a streamed
+  # request to one) gets it back that way, since replaying through its arm
+  # holds the bytes again; any other is credited now. A stream the
+  # decision ended (an answer, a refusal) takes nothing more: the bytes
+  # were credited to the connection on receipt, and the stream is gone.
+  defp replay_pending(state, sid, pending) do
+    state = credit_pending_bytes(state, sid, pending.bytes)
+
+    Enum.reduce_while(Enum.reverse(pending.queue), state, fn item, state ->
+      if state.open? and Map.has_key?(state.streams, sid),
+        do: {:cont, replay_item(state, sid, item)},
+        else: {:halt, state}
+    end)
+  end
+
+  defp replay_item(state, sid, {:data, payload, end_stream?}) do
+    state
+    |> dispatch_inbound_data(sid, end_stream?, payload)
+    |> mark_inbound_done(sid, end_stream?)
+  end
+
+  defp replay_item(state, sid, {:window_update, increment}),
+    do: apply_stream_window_update(state, sid, increment)
+
+  defp replay_item(state, sid, {:trailers, decoded}) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{deferred?: true}} -> dispatch_deferred_end_stream(state, sid, decoded)
+      {:ok, entry} -> forward_inbound_trailers(state, sid, entry, decoded)
+      :error -> state
+    end
+  end
+
+  defp apply_stream_window_update(state, sid, increment) do
+    case H2FlowControl.apply_window_update(state.flow, sid, increment) do
+      {:ok, new_flow} ->
+        drain_pending_for_stream(%{state | flow: new_flow}, sid)
+
+      {:error, reason} ->
+        # RFC 7540 §6.9.1: a bad stream-level WINDOW_UPDATE is a STREAM error —
+        # RST_STREAM(FLOW_CONTROL_ERROR) + release rather than swallowing it.
+        Logger.warning(
+          "[H2HolderCodec] stream #{sid} WINDOW_UPDATE error: #{inspect(reason)}; RST_STREAM(FLOW_CONTROL_ERROR)"
+        )
+
+        state = send_inbound_rst(state, sid, @h2_flow_control_error)
+        # The upstream half may still be open mid-response — reset the
+        # holder stream (slot + unacked-recv credit) or kill the bridge
+        # translator (H1 worker checkout) before dropping the entry.
+        state = abort_upstream_side(state, sid, h2_cancel())
+        release_stream(state, sid, termination: {:proxy_refused, :protocol_error})
+    end
+  end
+
+  defp credit_pending_bytes(state, _sid, 0), do: state
+
+  defp credit_pending_bytes(state, sid, bytes) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, entry} ->
+        if credits_as_consumed?(entry) do
+          state
+        else
+          state = %{state | flow: H2FlowControl.credit_held(state.flow, sid, bytes)}
+          maybe_send_window_update(state, sid)
+        end
+
+      :error ->
+        state
+    end
+  end
+
+  # A holder stream, or a streamed request to one, credits the stream as
+  # the holder sends (`{:data_sent, n}`), holding each byte it forwards
+  # (`hold_stream_credit/2`); a bridge is credited as its translator acks,
+  # which is clamped to what was recorded unacked, so its queued bytes are
+  # credited here.
+  defp credits_as_consumed?(entry) do
+    is_nil(Map.get(entry, :bridge_translator)) and
+      (forwards_to_holder?(entry) or Map.has_key?(entry, :request_filters))
+  end
+
+  # A DATA frame for a stream whose decision is pending: queued, with its
+  # bytes; the window credit for them waits (`credit_tracked_data_flow/5`).
+  defp handle_pending_data(state, sid, entry, payload, end_stream?) do
+    pending = entry.pending_decision
+
+    pending = %{
+      pending
+      | queue: [{:data, payload, end_stream?} | pending.queue],
+        bytes: pending.bytes + byte_size(payload)
+    }
+
+    %{state | streams: Map.put(state.streams, sid, %{entry | pending_decision: pending})}
+  end
+
+  defp queue_pending_window(state, sid, entry, increment) do
+    pending = entry.pending_decision
+    pending = %{pending | queue: [{:window_update, increment} | pending.queue]}
+    %{state | streams: Map.put(state.streams, sid, %{entry | pending_decision: pending})}
+  end
+
+  defp queue_pending_trailers(state, sid, entry, decoded) do
+    pending = entry.pending_decision
+    pending = %{pending | queue: [{:trailers, decoded} | pending.queue]}
+    %{state | streams: Map.put(state.streams, sid, %{entry | pending_decision: pending})}
+  end
+
+  # The task of a stream released before it answered: killed, its timer
+  # cancelled; a late answer is ignored by its token.
+  defp stop_pending_decision(%{pending_decision: %{pid: pid, timer: timer}}) do
+    Process.cancel_timer(timer)
+    Process.exit(pid, :kill)
+    :ok
+  end
+
+  defp stop_pending_decision(_entry), do: :ok
 
   # A rule's body condition decides. Hold the stream for its body when it can
   # be held, and apply the rules at END_STREAM (`dispatch_deferred_end_stream/3`);
@@ -1719,7 +2060,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   defp start_streamed_request(state, sid, entry, decoded, plan, recorded_type, first, filters) do
     spool =
       if entry.rec,
-        do: BodySpool.open(spool_opts(state, sid, "streamed-request", decoded))
+        do: BodySpool.open(recorded_spool_opts(state, sid, "streamed-request", decoded))
 
     # The body goes through the steps' filters, not the hot path: a 401 to
     # it is not renewed for.
@@ -1819,15 +2160,15 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     state = send_streamed_request_piece(state, sid, out <> last, true)
     spool = get_in(state.streams, [sid, :streamed_request_spool])
     outcomes = PipelineHook.stream_outcomes(plan.outcomes, summaries)
-    body = spool && BodySpool.to_body(spool)
+    body = spool && BodySpool.to_recorded_body(spool)
 
     update_stream_entry(state, sid, fn entry ->
       metadata = BodyRewrite.record_on(entry.metadata, :request, {:streamed, outcomes})
 
       {metadata, held} =
         case body do
-          {:ok, body} ->
-            {BodyRewrite.put_rewritten(metadata, :request, body, plan.recorded_type),
+          {:ok, body, size} ->
+            {BodyRewrite.put_rewritten(metadata, :request, body, plan.recorded_type, size),
              hold_body(Map.get(entry, :held_bodies, []), body)}
 
           _none ->
@@ -2026,6 +2367,16 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       url: "#{h2_header_value(headers, ":authority")}#{h2_header_value(headers, ":path")}",
       content_type: h2_header_value(headers, "content-type")
     ]
+  end
+
+  # A spool nothing but the recording reads (a streamed body as sent) stops
+  # at the tenant's recording limit (`BodySpool.recording_limit/1`): the
+  # recorder keeps a body's start past it, so the rest would be written for
+  # nothing. A spool the steps read is never capped.
+  defp recorded_spool_opts(state, sid, side, headers) do
+    state
+    |> spool_opts(sid, side, headers)
+    |> Keyword.put(:max_size, BodySpool.recording_limit(state.tenant_id))
   end
 
   defp release_if_file({:file, _path, _size} = body), do: Body.release(body)
@@ -2262,13 +2613,15 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  defp put_rewritten_response_meta(state, sid, {:inline, body}, content_type),
-    do: put_rewritten_response_meta(state, sid, body, content_type)
+  defp put_rewritten_response_meta(state, sid, body, content_type, size \\ nil)
 
-  defp put_rewritten_response_meta(state, sid, body, content_type) do
+  defp put_rewritten_response_meta(state, sid, {:inline, body}, content_type, size),
+    do: put_rewritten_response_meta(state, sid, body, content_type, size)
+
+  defp put_rewritten_response_meta(state, sid, body, content_type, size) do
     case Map.get(state.streams, sid) do
       %{metadata: %{} = metadata} = entry ->
-        metadata = BodyRewrite.put_rewritten(metadata, :response, body, content_type)
+        metadata = BodyRewrite.put_rewritten(metadata, :response, body, content_type, size)
         %{state | streams: Map.put(state.streams, sid, %{entry | metadata: metadata})}
 
       _ ->
@@ -3370,20 +3723,29 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   defp run_pipeline_engine(state, decoded_headers, end_stream?, ids) do
     pipeline_request = pipeline_request_for(state, decoded_headers, end_stream?, ids)
 
-    case PipelineHook.decide(
-           pipeline_request,
-           state.tenant_id,
-           not end_stream?,
-           pipeline_opts(state)
-         ) do
+    decide_outcome(
+      pipeline_request,
+      state.tenant_id,
+      end_stream?,
+      pipeline_opts(state),
+      decoded_headers
+    )
+  end
+
+  # The engine's decision for a request, as `continue_decided/6` takes it.
+  # Shared by the inline path and the decision task (`start_decision/5`),
+  # so a raise, a throw or an exit of the engine is the same outcome in
+  # both: logged, and the request goes on unchanged.
+  defp decide_outcome(pipeline_request, tenant_id, end_stream?, opts, decoded_headers) do
+    case PipelineHook.decide(pipeline_request, tenant_id, not end_stream?, opts) do
       {:head, decision} -> pipeline_outcome(decision, decoded_headers, pipeline_request)
       :read_body -> :read_body
     end
-  rescue
-    e ->
+  catch
+    kind, reason ->
       Logger.warning(
         "[H2HolderCodec] Pipelines.Engine error: " <>
-          Exception.format(:error, e, __STACKTRACE__)
+          Exception.format(kind, reason, __STACKTRACE__)
       )
 
       {:unchanged, empty_metadata()}
@@ -3428,6 +3790,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     |> build_pipeline_request(decoded_headers)
     |> put_has_body(decoded_headers, end_stream?)
     |> Map.put(:id, ids.record_id)
+    # The decision may run in a task (`start_decision/5`): a cache flight
+    # it leads is led in this process's name (`Runner.flight_owner/1`).
+    |> Map.put(:pipeline_owner, self())
     |> Map.put(:secret_token, ids.secret_token)
     # The trace, when it is not the stream's own id: a Request step's call
     # inherits it, with the flags and `tracestate` it arrived with.
@@ -4007,7 +4372,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     recorded_type = plan.content_type || h2_header_value(decoded, "content-type")
 
     spool =
-      if rec?, do: BodySpool.open(spool_opts(state, sid, "streamed-response", decoded))
+      if rec?,
+        do: BodySpool.open(recorded_spool_opts(state, sid, "streamed-response", decoded))
 
     state
     |> record_response_content_type(sid, decoded, typed, plan.content_type)
@@ -4100,14 +4466,14 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   defp put_streamed_response_body(state, _sid, nil, _type), do: state
 
   defp put_streamed_response_body(state, sid, spool, type) do
-    case BodySpool.to_body(spool) do
-      {:ok, body} ->
+    case BodySpool.to_recorded_body(spool) do
+      {:ok, body, size} ->
         state
         |> update_stream_entry(
           sid,
           &Map.update(&1, :held_bodies, hold_body([], body), fn held -> hold_body(held, body) end)
         )
-        |> put_rewritten_response_meta(sid, body, type)
+        |> put_rewritten_response_meta(sid, body, type, size)
 
       {:error, :spool_failed} ->
         state
@@ -6229,23 +6595,16 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   defp handle_inbound_frame({:window_update, sid, increment}, state) do
-    case H2FlowControl.apply_window_update(state.flow, sid, increment) do
-      {:ok, new_flow} ->
-        drain_pending_for_stream(%{state | flow: new_flow}, sid)
+    case Map.fetch(state.streams, sid) do
+      # The stream's send window is made when the decision promotes it
+      # (`initial_window_size`): a credit the client sends before then is
+      # queued and applied after (`replay_pending/3`), or it was lost and a
+      # response larger than the window stalled.
+      {:ok, %{pending_decision: _pending} = entry} ->
+        queue_pending_window(state, sid, entry, increment)
 
-      {:error, reason} ->
-        # RFC 7540 §6.9.1: a bad stream-level WINDOW_UPDATE is a STREAM error —
-        # RST_STREAM(FLOW_CONTROL_ERROR) + release rather than swallowing it.
-        Logger.warning(
-          "[H2HolderCodec] stream #{sid} WINDOW_UPDATE error: #{inspect(reason)}; RST_STREAM(FLOW_CONTROL_ERROR)"
-        )
-
-        state = send_inbound_rst(state, sid, @h2_flow_control_error)
-        # The upstream half may still be open mid-response — reset the
-        # holder stream (slot + unacked-recv credit) or kill the bridge
-        # translator (H1 worker checkout) before dropping the entry.
-        state = abort_upstream_side(state, sid, h2_cancel())
-        release_stream(state, sid, termination: {:proxy_refused, :protocol_error})
+      _tracked ->
+        apply_stream_window_update(state, sid, increment)
     end
   end
 
@@ -6489,6 +6848,16 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # ── handle_inbound_frame HEADERS/DATA branch helpers ────────────────────
   defp dispatch_inbound_data(state, sid, end_stream?, payload) do
     case Map.fetch(state.streams, sid) do
+      {:ok, %{pending_decision: _pending} = entry} ->
+        handle_pending_data(state, sid, entry, payload, end_stream?)
+
+      entry ->
+        dispatch_tracked_data(state, sid, end_stream?, payload, entry)
+    end
+  end
+
+  defp dispatch_tracked_data(state, sid, end_stream?, payload, entry) do
+    case entry do
       {:ok, %{mock_served?: true} = entry} ->
         # Mock already served on this stream — discard the request body
         # but keep acking flow control (above) so the client can finish.
@@ -6623,6 +6992,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
             state = send_inbound_rst(state, sid, @h2_protocol_error)
             state = abort_upstream_side(state, sid, h2_cancel())
             release_stream(state, sid, termination: {:proxy_refused, :protocol_error})
+
+          is_map_key(entry, :pending_decision) ->
+            queue_pending_trailers(state, sid, entry, decoded)
 
           Map.get(entry, :deferred?, false) ->
             dispatch_deferred_end_stream(state, sid, decoded)
@@ -6954,6 +7326,14 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
   defp credit_tracked_data_flow(state, sid, entry, flow_size, payload_size) do
     cond do
+      # A stream whose decision is pending queues the bytes
+      # (`handle_pending_data/5`): the connection is credited at once, the
+      # stream once the queue is replayed (`replay_pending/3`), so what one
+      # stream can queue is its receive window.
+      is_map_key(entry, :pending_decision) ->
+        flow = H2FlowControl.record_recv_held(state.flow, sid, flow_size, payload_size)
+        maybe_send_window_update(%{state | flow: flow}, 0)
+
       bridge_stream?(state, sid) ->
         # H2->H1 request backpressure (W2): shrink the recv window but DO NOT
         # credit WINDOW_UPDATE yet. `H2ToH1Translator` acks each chunk after it
@@ -11528,6 +11908,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         PipelineHook.abandon_response_fills(stream_exchange(state, sid))
         opts = with_answered_failure(opts, stream)
         stop_head_timer(stream)
+        stop_pending_decision(stream)
         release_held_claims(stream)
         state = drop_source(state, sid)
 

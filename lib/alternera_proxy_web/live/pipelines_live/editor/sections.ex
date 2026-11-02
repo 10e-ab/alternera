@@ -362,7 +362,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
       data-pipeline-id={@pipeline_id}
     >
       <div class={[Layout.column_header_class(), "mb-4"]} data-editor-header>
-        <h4 class="text-sm font-medium text-gray-700 dark:text-gray-300">Steps</h4>
+        <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">Steps</h3>
         <Layout.column_collapse
           column="pipeline"
           class="ml-auto"
@@ -493,7 +493,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
                 <.disclosure_chevron open={name not in @collapsed_sections} size={:sm} />
               </button>
               <div id={"#{@dom_prefix}pipeline-section-#{name}-head"} class="min-w-0 flex-1 basis-56">
-                <h4 class={[
+                <h3 class={[
                   "text-sm font-semibold flex h-5 min-w-0 items-center gap-1.5",
                   section_style(name, :title)
                 ]}>
@@ -517,7 +517,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
                     region={{:section, name}}
                     ctx={@ctx}
                   />
-                </h4>
+                </h3>
                 <p class="text-xs text-gray-600 dark:text-gray-300">{section_note(name)}</p>
               </div>
               <%!-- The section's picker lives here, in the header that stays

@@ -148,3 +148,26 @@ defmodule AlterneraProxy.Testing.AuthHostMatcherTest do
     end
   end
 end
+
+defmodule AlterneraProxy.Testing.AuthHostMatcherFailedReadTest do
+  @moduledoc """
+  A read of the enabled profiles that fails is not cached: no profile
+  applies to that request and the next one asks again. Until 2026-11-02
+  the empty index was cached and stood until the tenant's next profile
+  write.
+  """
+  use AlterneraProxy.DataCase, async: true
+
+  alias AlterneraProxy.Testing.AuthHostMatcher
+
+  # An id the query rejects: the read fails rather than returning no rows,
+  # which is what a database error looks like from here.
+  @unreadable_tenant "not-a-uuid"
+
+  test "a failed read matches nothing and caches nothing" do
+    AuthHostMatcher.init_cache()
+
+    assert :nomatch = AuthHostMatcher.match_url(@unreadable_tenant, "https://api.example.com/")
+    assert :ets.lookup(:auth_host_matcher_cache, @unreadable_tenant) == []
+  end
+end

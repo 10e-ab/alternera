@@ -383,6 +383,9 @@ defmodule AlterneraProxy.SettingsCache do
     skip_initial_load = Keyword.get(opts, :skip_initial_load, false)
     # Always true outside tests; see start_test_instance/2.
     certificate_lookup = Keyword.get(opts, :certificate_lookup, true)
+    # What loads every tenant's settings: the database, or in a test of the
+    # cache's behaviour under a failed load, a function the test controls.
+    loader = Keyword.get(opts, :loader, &load_tenant_settings/1)
 
     # Set by start_test_instance/1 only; see the note there.
     case Keyword.get(opts, :callers) do
@@ -414,7 +417,7 @@ defmodule AlterneraProxy.SettingsCache do
       if skip_initial_load do
         0
       else
-        case safe_load_tenant_settings(certificate_lookup) do
+        case safe_load_tenant_settings(loader, certificate_lookup) do
           {:ok, tenant_settings} ->
             populate_ets(table, tenant_settings)
             schedule_refresh()
@@ -437,7 +440,13 @@ defmodule AlterneraProxy.SettingsCache do
     )
 
     # GenServer state tracks table name and tenant count
-    {:ok, %{table: table, tenant_count: tenant_count, certificate_lookup: certificate_lookup}}
+    {:ok,
+     %{
+       table: table,
+       tenant_count: tenant_count,
+       certificate_lookup: certificate_lookup,
+       loader: loader
+     }}
   end
 
   @impl true
@@ -490,7 +499,7 @@ defmodule AlterneraProxy.SettingsCache do
 
   @impl true
   def handle_info(:scheduled_refresh, %{table: table} = state) do
-    case safe_load_tenant_settings(state.certificate_lookup) do
+    case safe_load_tenant_settings(loader(state), state.certificate_lookup) do
       {:ok, tenant_settings} ->
         populate_ets(table, tenant_settings)
         schedule_refresh()
@@ -613,6 +622,11 @@ defmodule AlterneraProxy.SettingsCache do
 
   # Private Functions
 
+  # `{:ok, settings_by_tenant}`, or `{:error, reason}` when the read failed.
+  # A failed read is NOT an empty tenant list: `populate_ets/2` deletes
+  # every cached tenant the list does not name, so returning `%{}` here
+  # emptied the whole cache at the first refresh of a database outage
+  # (found 2026-11-02), and every reader fell back to its default.
   defp load_tenant_settings(certificate_lookup) do
     query = Tenant
 
@@ -626,11 +640,11 @@ defmodule AlterneraProxy.SettingsCache do
           end)
 
         Logger.info("Loaded settings for #{length(tenants)} tenants")
-        result
+        {:ok, result}
 
-      error ->
-        Logger.error("Failed to load tenant settings: #{inspect(error)}")
-        %{}
+      {:error, reason} ->
+        Logger.error("Failed to load tenant settings: #{inspect(reason)}")
+        {:error, reason}
     end
   end
 
@@ -669,6 +683,9 @@ defmodule AlterneraProxy.SettingsCache do
       save_large_payload_to_file_domains: tenant.save_large_payload_to_file_domains || [],
       websocket_close_on_recording_stop: tenant.websocket_close_on_recording_stop == true,
       pipeline_calls_send_traceparent: tenant.pipeline_calls_send_traceparent == true,
+      # Read at the recording buffers' watermark while the database is
+      # away (`Proxy.RecordingWatermark`, `Proxy.RecordingOutage`).
+      database_outage_policy: tenant.database_outage_policy || :hold,
       enable_response_decompression: tenant.enable_response_decompression != false
     }
   end
@@ -899,7 +916,7 @@ defmodule AlterneraProxy.SettingsCache do
   # (`refresh_sync/0`); a failed load keeps the current cache, which the
   # periodic reload retries.
   defp reload_from_database(%{table: table} = state) do
-    case safe_load_tenant_settings(state.certificate_lookup) do
+    case safe_load_tenant_settings(loader(state), state.certificate_lookup) do
       {:ok, tenant_settings} ->
         populate_ets(table, tenant_settings)
 
@@ -916,8 +933,15 @@ defmodule AlterneraProxy.SettingsCache do
 
   # A DB outage during load must degrade (stale cache + retry), not crash
   # this process — it is a rest_for_one dependency of the listener.
-  defp safe_load_tenant_settings(certificate_lookup) do
-    {:ok, load_tenant_settings(certificate_lookup)}
+  # `Map.get`: a state that predates `loader` (a code reload under a
+  # running node) loads from the database as before.
+  defp loader(state), do: Map.get(state, :loader, &load_tenant_settings/1)
+
+  defp safe_load_tenant_settings(loader, certificate_lookup) do
+    case loader.(certificate_lookup) do
+      {:ok, tenant_settings} -> {:ok, tenant_settings}
+      {:error, _reason} -> :error
+    end
   rescue
     error ->
       Logger.error("Settings cache load failed (keeping current cache): #{inspect(error)}")

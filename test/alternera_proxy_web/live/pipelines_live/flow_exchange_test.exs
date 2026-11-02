@@ -408,8 +408,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeTest do
                callee.name
              )
 
-      # The node itself is still picked as before.
-      assert has_element?(view, ~s([data-flow-node="implementation/0"][role="button"]))
+      # The node itself is still picked as before: a plain box, as it holds
+      # a link, whose name is the button that picks it, the link outside it.
+      node = ~s([data-flow-node="implementation/0"])
+      refute has_element?(view, node <> "[role]")
+      assert has_element?(view, node <> " > button[data-flow-node-pick]")
+      refute has_element?(view, node <> " button[data-flow-node-pick] a")
+
+      assert has_element?(
+               view,
+               node <>
+                 " > .alternera-flow-node-summary > a[id='pipeline-flow-callee-implementation/0']"
+             )
+
       render_hook(view, "select_node", %{"path" => "implementation/0"})
       assert has_element?(view, "#pipeline-flow-details", "Calls")
     end

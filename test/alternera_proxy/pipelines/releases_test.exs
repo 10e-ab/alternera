@@ -568,6 +568,36 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
                )
     end
 
+    test "a node that served no list refuses the request rather than running none", ctx do
+      turn_on!(ctx)
+      update!(ctx.pipeline, %{priority: 7}, ctx)
+      forget_versions(ctx.pipeline)
+      assert :error = Releases.live_pipelines(ctx.tenant.id)
+      Engine.clear_cache(ctx.tenant.id)
+      :ets.delete(:pipelines_cache, served_key(ctx))
+
+      # Pipeline calls read an empty list there; a request is refused.
+      assert Engine.tenant_pipelines(ctx.tenant.id) == []
+
+      request = %{
+        method: "GET",
+        host: "api.example.com",
+        path: "/v1",
+        url: "http://api.example.com/v1",
+        headers: %{"Accept" => "*/*"},
+        query_string: "",
+        tenant_id: ctx.tenant.id
+      }
+
+      assert {:unchanged, tracked, []} = Engine.apply_with_decision(request, ctx.tenant.id)
+
+      assert %{
+               status: :error,
+               error: %{type: "pipelines_unavailable", status: 503},
+               fail_closed_answer: %{status: 503}
+             } = tracked.pipeline_result
+    end
+
     test "an unreadable revision keeps the list last served, not none", ctx do
       create!(ctx.tenant, ctx.user, "Other", %{priority: 200})
       turn_on!(ctx)

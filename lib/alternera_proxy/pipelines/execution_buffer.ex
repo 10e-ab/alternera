@@ -33,12 +33,23 @@ defmodule AlterneraProxy.Pipelines.ExecutionBuffer do
   It starts before `ExchangeBuffer`, so it stops after it: the executions
   `ExchangeBuffer` queues while it drains at shutdown are still written.
 
+  The table is bounded by holding its producers at a watermark
+  (`Proxy.RecordingWatermark`, the two node-wide marks and no tenant
+  share): `enqueue/1` queues its records and then waits, above
+  `high_water_rows`, until a drain pass has brought the table down to
+  `low_water_rows`. The producer is `ExchangeBuffer`'s flusher, in the
+  drain pass that made the exchange rows durable, so a held producer is
+  an exchange buffer that stops draining, grows to its own high mark and
+  holds the connection processes in turn: the chain ends at the clients.
+
   ## Configuration (`config :alternera_proxy, :pipeline_execution_buffer`)
   - `flush_interval_ms`: ms between drain passes when idle (default: 100)
   - `flush_batch_size`: rows per `insert_all` (default: 100)
   - `flush_concurrency`: concurrent inserts per pass (default: 4)
   - `max_rows_per_tick`: rows drained per pass before yielding (default: 5000)
   - `watchdog_interval`: ms between checks that the passes still run (default: 5000)
+  - `high_water_rows`: depth above which producers are held (default: 200000)
+  - `low_water_rows`: depth at which they are let go (default: 100000)
   """
 
   use GenServer
@@ -47,6 +58,7 @@ defmodule AlterneraProxy.Pipelines.ExecutionBuffer do
   alias AlterneraProxy.Pipelines.Engine
   alias AlterneraProxy.Proxy.RecordingBufferTables
   alias AlterneraProxy.Proxy.RecordingRetry
+  alias AlterneraProxy.Proxy.RecordingWatermark
   alias AlterneraProxy.StreamBuffer
 
   @buffer_table :pipeline_execution_buffer
@@ -57,6 +69,29 @@ defmodule AlterneraProxy.Pipelines.ExecutionBuffer do
     :alternera_proxy
     |> Application.get_env(:pipeline_execution_buffer, [])
     |> Keyword.get(key, value)
+  end
+
+  # The watermark, in rows: an execution row is small, and there is one per
+  # pipeline an exchange applied, so the marks are the message buffer's.
+  defp high_water_rows, do: default(:high_water_rows, 200_000)
+  defp low_water_rows, do: min(default(:low_water_rows, 100_000), high_water_rows())
+
+  # This buffer as the shared watermark sees it (`RecordingWatermark`).
+  defp watermark do
+    %{
+      flusher: __MODULE__,
+      table: @buffer_table,
+      tenant_rows: nil,
+      high_water: &high_water_rows/0,
+      low_water: &low_water_rows/0,
+      # Executions carry no tenant at the watermark: held under every
+      # policy. The exchange their rows belong to was already let through
+      # or shed at the exchange buffer's.
+      policy: fn _tenant -> :hold end,
+      kind: :executions,
+      event: [:alternera_proxy, :pipeline_execution_buffer, :backpressure],
+      label: "[ExecutionBuffer]"
+    }
   end
 
   # Client API
@@ -78,14 +113,17 @@ defmodule AlterneraProxy.Pipelines.ExecutionBuffer do
   end
 
   @doc """
-  Queues built execution records (`Engine.build_execution_records/3`).
-  `:error` when the table is gone: the caller owes them a direct insert.
+  Queues built execution records (`Engine.build_execution_records/3`), and
+  holds the caller while the table is past its watermark (the moduledoc):
+  the records are queued before the wait, so nothing is shed. `:error`
+  when the table is gone: the caller owes them a direct insert.
   """
   @spec enqueue([map()]) :: :ok | :error
   def enqueue(records) when is_list(records) do
     at = DateTime.utc_now()
     mono = System.monotonic_time(:millisecond)
     :ets.insert(@buffer_table, Enum.map(records, &{&1.id, {&1, at, mono}}))
+    RecordingWatermark.hold(watermark(), nil)
     :ok
   rescue
     # The table gone (its owner sits outside this process's supervision), or
@@ -146,22 +184,41 @@ defmodule AlterneraProxy.Pipelines.ExecutionBuffer do
        config: config,
        flush_timer: schedule_flush(0),
        flushes: 0,
-       last_tick_mono: System.monotonic_time(:millisecond)
+       last_tick_mono: System.monotonic_time(:millisecond),
+       waiters: []
      }}
   end
 
   @impl true
   def handle_call(:flush, _from, state) do
     {total, state} = drain_until_stalled(state, 0)
-    {:reply, {:ok, total}, state}
+    {:reply, {:ok, total}, release_waiters(state)}
   end
 
-  def handle_call(:stats, _from, state),
-    do: {:reply, %{buffer_size: buffered_count(), flushes: state.flushes}, state}
+  def handle_call(:stats, _from, state) do
+    stats = %{
+      buffer_size: buffered_count(),
+      flushes: state.flushes,
+      held_producers: length(waiters(state))
+    }
+
+    {:reply, stats, state}
+  end
+
+  # A producer that is held (`RecordingWatermark.await/5`): answered here
+  # when its reason no longer holds, otherwise by `release_waiters/1` after
+  # the drain pass that ends it.
+  def handle_call({:await_capacity, tenant, reason}, from, state) do
+    case RecordingWatermark.await(watermark(), waiters(state), from, tenant, reason) do
+      {:reply, :ok, waiters} -> {:reply, :ok, Map.put(state, :waiters, waiters)}
+      {:noreply, waiters} -> {:noreply, Map.put(state, :waiters, waiters)}
+    end
+  end
 
   @impl true
   def handle_info(:flush_tick, state) do
     {drained, state} = drain(state, state.config.max_rows_per_tick)
+    state = release_waiters(state)
     remaining = buffered_count()
 
     delay =
@@ -333,6 +390,13 @@ defmodule AlterneraProxy.Pipelines.ExecutionBuffer do
       _missing -> 0
     end
   end
+
+  # `Map.get`: a flusher whose state predates `waiters` (a code reload
+  # under a running node) must not crash.
+  defp waiters(state), do: Map.get(state, :waiters, [])
+
+  defp release_waiters(state),
+    do: Map.put(state, :waiters, RecordingWatermark.release(watermark(), waiters(state)))
 
   defp emit_insert_telemetry(count, duration_us) do
     :telemetry.execute(
