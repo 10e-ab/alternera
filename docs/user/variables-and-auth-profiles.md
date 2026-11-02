@@ -264,9 +264,12 @@ Tokens are kept in memory per profile and environment:
   status; **Fetch token now** bypasses that, subject to its own
   five-second cooldown;
 - a refresh-token grant that returns a new refresh token stores it on
-  the profile;
-- editing, disabling or deleting a profile drops its tokens, and a
-  restart clears them all.
+  the profile, and instances take turns at this grant, each reading the
+  stored token first, so a refresh token that works only once is never
+  sent twice;
+- editing, disabling or deleting a profile drops its tokens on every
+  instance, and a restart clears them all. An instance that missed the
+  change, cut off from the others, catches up within five minutes.
 
 The tab's status column and **Fetch token now** work without an
 environment, and so do a [replay](replay.md#what-you-can-edit) and a

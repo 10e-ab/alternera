@@ -270,7 +270,7 @@ defmodule AlterneraProxy.Plugin do
   step with `step_output_too_large` when one is over the variable cap.
 
   `follows?/1` (optional, false when absent) says a step reads a step
-  output, never its own body, and writes only exchange-level data
+  output or a variable, never its own body, and writes only exchange-level data
   (variables) or, in an Implementation of own steps, the response it
   makes, which is sent only when the request side ends: placed after a
   body step it runs in the body phase, right after it, so it sees what

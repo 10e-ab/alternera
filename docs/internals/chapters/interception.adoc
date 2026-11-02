@@ -1254,7 +1254,17 @@ does not name `sdk:`.
   would otherwise wait on its own fetch in `AuthTokenCache` until the
   internal client's timeout. Any other request gets the token in its headers with
   `Testing.AuthTokenCache.authorize/5` (environment `nil`, so the
-  profile's `{{NAME}}` resolve from global variables). It returns the
+  profile's `{{NAME}}` resolve from global variables). The matcher's list
+  and the token cache are per node, so `AuthProfile` broadcasts a committed
+  change on `auth_profiles:changes` and `AuthTokenCache` drops the copies on
+  every node: the tokens and the list on a change, the list alone on a
+  rotated refresh token, so that one rotation does not start another; the
+  fetcher sends that second message after the commit. Its
+  five-minute sweep drops the lists and the tokens with no expiry, for a node
+  that missed a message. A refresh-token fetch holds a per-profile advisory
+  lock from reading the row to saving its successor, in a transaction with
+  a 30-second `lock_timeout`, so two nodes never present one token. The
+  authorize call returns the
   `Authorization` key, in the case the headers carry it, as a
   `redact_headers` directive, the one a Configuration step's list
   produces, so the recording redacts the header whether or not the
@@ -1492,15 +1502,20 @@ then runs in the body phase, after that step. A phase-neutral step
 the top level, even after a body step, so a later Rewrite still reads
 what it wrote, unless it follows. `prepare_loaded/6` asks `follows?/1`
 of every step that is not any-phase, neutral or not: Transform answers
-true for a neutral step whose source is a step output; Script and
-Request for one that reads a step output (<<step-outputs>>) and is
-neutral, or, in an Implementation of own steps (prepared with
+true for a neutral step whose source is a step output or a variable;
+Script and Request for one that reads a step output (<<step-outputs>>)
+or a variable and is neutral, or, in an Implementation of own steps (prepared with
 `answer?: true`), needs only its request head (`requirements/1`, no
 body) and writes only variables and the response, which goes out only
 when the request side ends. `prepare_loaded/6` places such a step as an
 any-phase one (`any_phase_needs/5`), in the body phase after a body
-step, so it runs right after the step whose output it reads. A head
-step that reads the output of an earlier body step of its side and does
+step, so it runs right after the step whose output it reads. A step
+whose only link to the steps before it is a variable follows when that
+variable is written late, by a body-phase step or inside a choice that
+waits (`reads_late?/2`, from `VarRefs`); one that reads a variable the
+head wrote keeps its head phase. A step in the body phase that follows
+reads no body, so `call_unheld/4` runs it on a request without one and
+`runs_unheld?/3` asks for the phase. A head step that reads the output of an earlier body step of its side and does
 not follow would run before that step and read nothing: `FlowCheck`
 (`early_read_errors/2`, from the runner's own `prepare/2` of the
 sections) refuses it at save. Otherwise a neutral step

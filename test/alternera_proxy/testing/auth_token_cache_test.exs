@@ -11,6 +11,7 @@ defmodule AlterneraProxy.Testing.AuthTokenCacheTest do
   use AlterneraProxy.DataCase, async: false
 
   alias AlterneraProxy.Test.StubInternalHttpClient, as: Stub
+  alias AlterneraProxy.Testing.AuthHostMatcher
   alias AlterneraProxy.Testing.AuthProfile
   alias AlterneraProxy.Testing.AuthTokenCache
 
@@ -205,6 +206,81 @@ defmodule AlterneraProxy.Testing.AuthTokenCacheTest do
     assert {:ok, %{token: ^token}} = AuthTokenCache.fetch_now(tenant_id, profile, nil)
 
     assert Agent.get(hits, & &1) == 1
+  end
+
+  describe "a change on another node" do
+    defp from_another_node(message) do
+      Phoenix.PubSub.broadcast(AlterneraProxy.PubSub, "auth_profiles:changes", message)
+      :sys.get_state(AuthTokenCache)
+    end
+
+    defp matcher_cached?(tenant_id) do
+      :ets.lookup(:auth_host_matcher_cache, tenant_id) != []
+    end
+
+    test "a changed profile loses its tokens and its tenant's list", %{
+      tenant_id: tenant_id,
+      profile: profile,
+      hits: hits
+    } do
+      install_stub(hits, ok_response(3600))
+      assert {:ok, _} = AuthTokenCache.ensure_token(tenant_id, profile, nil)
+      AuthHostMatcher.match_url(tenant_id, "https://idp.example.com/")
+      assert matcher_cached?(tenant_id)
+
+      from_another_node({:auth_profile_changed, tenant_id, profile.id})
+
+      assert AuthTokenCache.status(tenant_id, profile.id, nil).state == :none
+      refute matcher_cached?(tenant_id)
+    end
+
+    test "a rotated profile loses its list and keeps its tokens", %{
+      tenant_id: tenant_id,
+      profile: profile,
+      hits: hits
+    } do
+      install_stub(hits, ok_response(3600))
+      assert {:ok, _} = AuthTokenCache.ensure_token(tenant_id, profile, nil)
+      AuthHostMatcher.match_url(tenant_id, "https://idp.example.com/")
+
+      from_another_node({:auth_profile_rotated, tenant_id})
+
+      assert AuthTokenCache.status(tenant_id, profile.id, nil).state == :valid
+      refute matcher_cached?(tenant_id)
+    end
+
+    test "the sweep drops lists and tokens with no expiry, not expiring ones", %{
+      tenant_id: tenant_id,
+      profile: profile,
+      hits: hits
+    } do
+      install_stub(hits, ok_response(3600))
+      assert {:ok, _} = AuthTokenCache.ensure_token(tenant_id, profile, nil)
+      AuthHostMatcher.match_url(tenant_id, "https://idp.example.com/")
+
+      static =
+        AuthProfile
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            name: "S-#{System.unique_integer([:positive])}",
+            host_pattern: "static.example.com",
+            grant_type: :static_token,
+            static_token: "forever"
+          },
+          tenant: tenant_id
+        )
+        |> Ash.create!(tenant: tenant_id, authorize?: false)
+
+      assert {:ok, _} = AuthTokenCache.ensure_token(tenant_id, static, nil)
+
+      send(AuthTokenCache, :sweep)
+      :sys.get_state(AuthTokenCache)
+
+      assert AuthTokenCache.status(tenant_id, static.id, nil).state == :none
+      assert AuthTokenCache.status(tenant_id, profile.id, nil).state == :valid
+      refute matcher_cached?(tenant_id)
+    end
   end
 
   test "invalidate_profile/1 clears cached tokens", %{

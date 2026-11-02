@@ -230,10 +230,11 @@ defmodule AlterneraProxy.Plugins.Transform do
 
   def neutral?(_opts), do: false
 
-  # A phase-neutral Transform that reads a step output runs after the body
-  # step before it (`AlterneraProxy.Plugin`'s `follows?/1`).
+  # A phase-neutral Transform that reads a step output or a variable runs
+  # after the body step before it (`AlterneraProxy.Plugin`'s `follows?/1`).
   @impl true
-  def follows?(opts), do: neutral?(opts) and match?(%{source: %{in: :steps}}, opts)
+  def follows?(opts),
+    do: neutral?(opts) and match?(%{source: %{in: kind}} when kind in [:steps, :vars], opts)
 
   @impl true
   def exchange?(opts), do: not in_place?(opts)

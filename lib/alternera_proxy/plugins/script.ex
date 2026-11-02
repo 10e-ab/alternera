@@ -195,7 +195,7 @@ defmodule AlterneraProxy.Plugins.Script do
 
   def neutral?(_opts), do: false
 
-  # A script that reads a step output runs after the body step before it
+  # A script that reads a step output or a late variable runs after the body step before it
   # (`AlterneraProxy.Plugin`'s `follows?/1`) when it reads no body and
   # writes only variables, or, in an Implementation of own steps, the
   # response it makes, which is sent only when the request side ends.
@@ -212,7 +212,7 @@ defmodule AlterneraProxy.Plugins.Script do
 
   defp reads_steps?(opts) do
     Map.get(reads(opts), :steps_unknown) == true or
-      Enum.any?(reads(opts).fields, &String.starts_with?(&1, "steps."))
+      Enum.any?(reads(opts).fields, &(&1 == "vars" or String.starts_with?(&1, "steps.")))
   end
 
   defp vars_only?(nil), do: true

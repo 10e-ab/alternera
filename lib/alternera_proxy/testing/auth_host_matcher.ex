@@ -12,8 +12,8 @@ defmodule AlterneraProxy.Testing.AuthHostMatcher do
 
   A per-tenant `HostPattern.Index` of the enabled profiles is cached in ETS
   (same pattern as `VariableSubstitutor`) to keep the send-time lookup off
-  the database. The cache is dropped via `invalidate/1` whenever a profile
-  changes.
+  the database. The cache is per node and dropped via `invalidate/1` whenever
+  a profile changes, here and, through `AuthTokenCache`, on the other nodes.
   """
 
   alias AlterneraProxy.HostPattern
@@ -130,6 +130,20 @@ defmodule AlterneraProxy.Testing.AuthHostMatcher do
     case :ets.info(@cache_table) do
       :undefined -> :ok
       _ -> :ets.delete(@cache_table, tenant_id)
+    end
+
+    :ok
+  end
+
+  @doc """
+  Drops every tenant's list: `AuthTokenCache`'s sweep, for a node that missed
+  a change.
+  """
+  @spec invalidate_all() :: :ok
+  def invalidate_all do
+    case :ets.info(@cache_table) do
+      :undefined -> :ok
+      _ -> :ets.delete_all_objects(@cache_table)
     end
 
     :ok

@@ -53,6 +53,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   alias AlterneraProxy.Pipelines.StepAnalysis
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.TenantVars
+  alias AlterneraProxy.Pipelines.VarRefs
   alias AlterneraProxy.Plugin.StepOutputs
 
   @phases [:request, :response, :request_body, :response_body]
@@ -462,11 +463,11 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
     ctx = %{section: :flow, side: side, direction: direction, identity: identity}
     name = Atom.to_string(section)
 
-    {prepared, _body_seen?} =
+    {prepared, _passed} =
       nodes
       |> Enum.with_index()
-      |> Enum.map_reduce(false, fn {node, index}, body_seen? ->
-        prepare_node(node, Node.child_path(name, nil, index), ctx, body_seen?)
+      |> Enum.map_reduce(nothing_passed(), fn {node, index}, passed ->
+        prepare_node(node, Node.child_path(name, nil, index), ctx, passed)
       end)
 
     prepared
@@ -494,7 +495,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
       true ->
         [inner] = node_get(node, "steps")
         ctx = %{section: :flow, side: :response, direction: "response", identity: identity}
-        {try_node, _} = prepare_try(node, path, ctx, false)
+        {try_node, _} = prepare_try(node, path, ctx, nothing_passed())
         inner_path = Node.child_path(path, "try", 0)
 
         {step, step_path, cache} =
@@ -649,30 +650,30 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
     side = if direction == "response", do: :response, else: :request
     ctx = %{section: section, side: side, direction: direction, identity: identity}
 
-    {prepared, _body_seen?} = prepare_list(nodes, Atom.to_string(section), nil, ctx, false)
+    {prepared, _passed} = prepare_list(nodes, Atom.to_string(section), nil, ctx, nothing_passed())
     prepared
   end
 
-  defp prepare_list(nodes, parent, segment, ctx, body_seen?) when is_list(nodes) do
+  defp prepare_list(nodes, parent, segment, ctx, passed) when is_list(nodes) do
     nodes
     |> Enum.with_index()
-    |> Enum.map_reduce(body_seen?, fn {node, index}, body_seen? ->
-      prepare_node(node, Node.child_path(parent, segment, index), ctx, body_seen?)
+    |> Enum.map_reduce(passed, fn {node, index}, passed ->
+      prepare_node(node, Node.child_path(parent, segment, index), ctx, passed)
     end)
   end
 
-  defp prepare_list(_other, _parent, _segment, _ctx, body_seen?), do: {[], body_seen?}
+  defp prepare_list(_other, _parent, _segment, _ctx, passed), do: {[], passed}
 
-  defp prepare_node(node, path, ctx, body_seen?) when is_map(node) do
+  defp prepare_node(node, path, ctx, passed) when is_map(node) do
     case Node.type(node) do
-      :step -> prepare_tree_step(node, path, ctx, body_seen?)
-      :choice -> prepare_choice(node, path, ctx, body_seen?)
-      :try -> prepare_try(node, path, ctx, body_seen?)
-      :cache -> prepare_cache(node, path, ctx, body_seen?)
+      :step -> prepare_tree_step(node, path, ctx, passed)
+      :choice -> prepare_choice(node, path, ctx, passed)
+      :try -> prepare_try(node, path, ctx, passed)
+      :cache -> prepare_cache(node, path, ctx, passed)
     end
   end
 
-  defp prepare_node(other, path, ctx, body_seen?) do
+  defp prepare_node(other, path, ctx, passed) do
     Logger.warning("Pipeline step is not an object: #{inspect(other)}")
 
     step =
@@ -680,7 +681,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
       |> unavailable(nil, nil, nil, ["step is not an object"])
       |> Map.merge(%{path: path, section: ctx.section, side: ctx.side})
 
-    {step, body_seen?}
+    {step, passed}
   end
 
   # A choice after a body step waits for the body (`waits?`): the head
@@ -689,24 +690,24 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   # the body phase. Its branches are prepared knowing it (`ctx.waiting`),
   # so a step that only runs on the head is marked `stranded`. On error
   # runs in the one phase of the error: its choices never wait.
-  defp prepare_choice(node, path, ctx, body_seen?) do
-    waits? = body_seen? and ctx.section != :on_error
+  defp prepare_choice(node, path, ctx, passed) do
+    waits? = passed.body_seen? and ctx.section != :on_error
     ctx = if waits?, do: Map.put(ctx, :waiting, true), else: ctx
 
-    {branches, body_seen?} =
+    {branches, passed} =
       node
       |> node_get("branches")
       |> List.wrap()
       |> Enum.with_index()
-      |> Enum.map_reduce(body_seen?, fn {branch, index}, seen ->
+      |> Enum.map_reduce(passed, fn {branch, index}, seen ->
         {steps, seen} =
           prepare_list(node_get(branch, "steps"), path, "branch:#{index}", ctx, seen)
 
         {%{when: List.wrap(node_get(branch, "when")), steps: steps}, seen}
       end)
 
-    {otherwise, body_seen?} =
-      prepare_list(node_get(node, "otherwise"), path, "otherwise", ctx, body_seen?)
+    {otherwise, passed} =
+      prepare_list(node_get(node, "otherwise"), path, "otherwise", ctx, passed)
 
     {%{
        type: :choice,
@@ -718,7 +719,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
        waits?: waits?,
        branches: branches,
        otherwise: otherwise
-     }, body_seen?}
+     }, passed}
   end
 
   # The steps an inline For each holds, prepared as a pipeline of their own
@@ -739,7 +740,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
           identity: identity
       }
 
-      {nodes, _body_seen?} = prepare_list(steps, path, "each", inner, false)
+      {nodes, _passed} = prepare_list(steps, path, "each", inner, nothing_passed())
 
       callee =
         %{
@@ -763,15 +764,15 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
 
   defp with_inline_callee(step, _node, _path, _ctx), do: step
 
-  defp prepare_try(node, path, ctx, body_seen?) do
-    {steps, body_seen?} = prepare_list(node_get(node, "steps"), path, "try", ctx, body_seen?)
+  defp prepare_try(node, path, ctx, passed) do
+    {steps, passed} = prepare_list(node_get(node, "steps"), path, "try", ctx, passed)
 
-    {catches, body_seen?} =
+    {catches, passed} =
       node
       |> node_get("catches")
       |> List.wrap()
       |> Enum.with_index()
-      |> Enum.map_reduce(body_seen?, fn {handler, index}, seen ->
+      |> Enum.map_reduce(passed, fn {handler, index}, seen ->
         {handler_steps, seen} =
           prepare_list(node_get(handler, "steps"), path, "catch:#{index}", ctx, seen)
 
@@ -796,7 +797,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
        disabled: Node.disabled?(node),
        steps: steps,
        catches: catches
-     }, body_seen?}
+     }, passed}
   end
 
   # A cache container (spec 062 S2). Its steps are prepared as a try's
@@ -804,11 +805,11 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   # there: the fill ends in that phase, and the body is held for it. A key
   # that reads the body makes it wait for the body as a choice does
   # (`waits?`): decided in the body phase, its head-only steps stranded.
-  defp prepare_cache(node, path, ctx, body_seen?) do
+  defp prepare_cache(node, path, ctx, passed) do
     key = node_get(node, "key") || CacheKey.default()
     waits? = CacheKey.reads_body?(key) and ctx.section != :on_error
     inner = if waits?, do: Map.merge(ctx, %{waiting: true, waiting_in: :cache}), else: ctx
-    {steps, body_seen?} = prepare_list(node_get(node, "steps"), path, "cache", inner, body_seen?)
+    {steps, passed} = prepare_list(node_get(node, "steps"), path, "cache", inner, passed)
     {_head, body} = direction_phases(ctx.direction)
 
     body_phase =
@@ -836,7 +837,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
        dry_run?: Map.get(ctx.identity, :dry_run?) == true,
        body_phase: body_phase,
        steps: steps
-     }, body_seen?}
+     }, passed}
   end
 
   defp integer_setting(value) when is_integer(value) and value >= 0, do: value
@@ -867,14 +868,14 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
 
   defp node_get(_other, _key), do: nil
 
-  defp prepare_tree_step(node, path, ctx, body_seen?) do
+  defp prepare_tree_step(node, path, ctx, passed) do
     plugin_id = node["plugin"] || node[:plugin]
     settings = node["settings"] || node[:settings] || %{}
     step_id = Step.id(node)
 
     base =
       if Step.enabled?(node) do
-        prepare_enabled(plugin_id, settings, path, ctx, step_id, body_seen?)
+        prepare_enabled(plugin_id, settings, path, Map.put(ctx, :node, node), step_id, passed)
       else
         disabled(plugin_id, step_id)
       end
@@ -893,7 +894,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
       |> with_inline_callee(node, path, ctx)
       |> stranded(ctx)
 
-    {step, body_seen? or body_phase?(step, ctx.direction)}
+    {step, passed_step(passed, step, node, ctx)}
   end
 
   @stranded_reason "the choice it is in waits for the body, and this step runs on the head"
@@ -918,6 +919,38 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
 
   defp stranded(step, _ctx), do: step
 
+  # What a section's walk has passed so far: whether a step of the body phase
+  # is among it, and the variables written where a head step cannot see them,
+  # by a step of the body phase or in a choice that waits. A Call counts as a
+  # body step but writes on the head, where it runs when its callee does.
+  defp nothing_passed, do: %{body_seen?: false, late_vars: MapSet.new()}
+
+  defp passed_step(passed, step, node, ctx) do
+    body? = body_phase?(step, ctx.direction)
+    late? = Map.get(ctx, :waiting) == true or (body? and Map.get(step, :plugin) != "call")
+
+    %{
+      body_seen?: passed.body_seen? or body?,
+      late_vars:
+        if(late?,
+          do: MapSet.union(passed.late_vars, MapSet.new(VarRefs.writes([node]))),
+          else: passed.late_vars
+        )
+    }
+  end
+
+  # A step that can follow does so for a step output it reads, or for a
+  # variable written late. One that reads only what the head wrote stays on
+  # the head, so a later head step can still read what it writes.
+  defp reads_late?(%{node: node}, passed) do
+    %{reads: outputs, any?: any?} = VarRefs.step_reads([node])
+
+    any? or outputs != [] or
+      not MapSet.disjoint?(MapSet.new(VarRefs.reads([node])), passed.late_vars)
+  end
+
+  defp reads_late?(_ctx, _passed), do: true
+
   defp body_phase?(step, direction) when direction in ["request", "answer"],
     do: :request_body in Map.get(step, :needs, [])
 
@@ -941,10 +974,10 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
     end
   end
 
-  defp prepare_enabled(plugin_id, settings, path, ctx, step_id, body_seen?) do
+  defp prepare_enabled(plugin_id, settings, path, ctx, step_id, passed) do
     case PluginRegistry.fetch(plugin_id) do
       {:ok, module} ->
-        prepare_in(module, settings, path, ctx, step_id, body_seen?)
+        prepare_in(module, settings, path, ctx, step_id, passed)
 
       :error ->
         prepare_log(ctx.identity, :warning, fn ->
@@ -1005,7 +1038,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
     ctx = %{section: section, side: side, direction: direction, identity: identity}
 
     module
-    |> prepare_loaded(settings, path, ctx, step_id, false)
+    |> prepare_loaded(settings, path, ctx, step_id, nothing_passed())
     |> Map.merge(%{
       path: path,
       section: section,
@@ -1018,18 +1051,18 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   defp path_section("on_error" <> _rest), do: :on_error
   defp path_section(_path), do: :flow
 
-  defp prepare_in(module, settings, path, ctx, step_id, body_seen?) do
+  defp prepare_in(module, settings, path, ctx, step_id, passed) do
     settings =
       if directional?(module) and ctx.direction,
         do: Map.put(settings, "direction", ctx.direction),
         else: Map.delete(settings, "direction")
 
-    prepare_loaded(module, settings, path, ctx, step_id, body_seen?)
+    prepare_loaded(module, settings, path, ctx, step_id, passed)
   end
 
   defp directional?(module), do: Map.get(module.__plugin__(), :directional, false) == true
 
-  defp prepare_loaded(module, settings, path, ctx, step_id, body_seen?) do
+  defp prepare_loaded(module, settings, path, ctx, step_id, passed) do
     meta = module.__plugin__()
     id = meta.id
     feature = meta.feature
@@ -1042,13 +1075,15 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
           exported = Enum.filter(@phases, &function_exported?(module, &1, 3))
           any_phase? = optional_flag(module, :any_phase?, opts)
           neutral? = not any_phase? and optional_flag(module, :neutral?, opts)
-          follows? = not any_phase? and optional_flag(module, :follows?, opts)
+
+          follows? =
+            not any_phase? and optional_flag(module, :follows?, opts) and reads_late?(ctx, passed)
 
           needs =
             module.requirements(opts)
             |> Enum.filter(&(&1 in exported))
             |> within_direction(ctx.direction)
-            |> any_phase_needs(any_phase? or follows?, exported, ctx.direction, body_seen?)
+            |> any_phase_needs(any_phase? or follows?, exported, ctx.direction, passed.body_seen?)
             |> neutral_needs(neutral?, exported, ctx)
 
           # An any-phase step (Respond, Fail) may run in either phase of its
@@ -1137,7 +1172,8 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   # An any-phase step answers or fails where the walk reaches it. After a
   # step that needs the body it runs in the body phase, so it sees what the
   # body steps before it did; otherwise in the head phase. A step that
-  # follows (`follows?/1`: it reads a step output, reads no body, and writes
+  # follows (`follows?/1`: it reads a step output or a variable written late
+  # (`reads_late?/2`), reads no body, and writes
   # only variables or the response its Implementation makes) is placed the
   # same way, so it runs right after the body step before it and reads what
   # that step left. A head step that reads a body step's output and cannot
