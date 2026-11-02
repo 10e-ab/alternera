@@ -113,6 +113,21 @@ defmodule AlterneraProxy.Proxy.TlsBodyDrainTest do
     Task.shutdown(sender, :brutal_kill)
   end
 
+  test "a trickle cannot outlast the deadline", %{server: server, client: client} do
+    dripper =
+      Task.async(fn ->
+        Enum.each(1..200, fn _ ->
+          :ssl.send(client, :binary.copy("x", 70_000))
+          Process.sleep(10)
+        end)
+      end)
+
+    assert {:error, :drain_deadline} =
+             TlsBodyDrain.drain_length(server, 100_000_000, @timeout, 100)
+
+    Task.shutdown(dripper, :brutal_kill)
+  end
+
   test "reports a connection that closes mid-body", %{server: server, client: client} do
     :ok = :ssl.send(client, "short")
     :ok = :ssl.close(client)
