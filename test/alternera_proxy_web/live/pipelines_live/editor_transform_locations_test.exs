@@ -1,7 +1,8 @@
 defmodule AlterneraProxyWeb.PipelinesLive.EditorTransformLocationsTest do
   @moduledoc """
   A Transform step's From and To in the editor (`TransformEditor`'s
-  location pickers): they show the section's side's whole body by
+  location pickers): only a step with a stored location has them, and it
+  keeps them while it is open. They show the section's side's whole body by
   default, offer only the kinds that side allows, store a picked location as
   `source` / `target`, drop one that is the default, and a save refuses a
   location the direction does not allow.
@@ -51,6 +52,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTransformLocationsTest do
     |> Ash.create!(tenant: tenant.id)
   end
 
+  # A step with a location, as the only ones that show From and To: the
+  # default, whole body, so that the pickers start as a step without one.
+  defp stored_location(direction) do
+    %{
+      "direction" => direction,
+      "actions" => [],
+      "source" => %{"in" => "#{direction}_body"}
+    }
+  end
+
   defp stored(pipeline, tenant) do
     %{"settings" => settings} =
       Pipeline
@@ -96,11 +107,86 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTransformLocationsTest do
     |> List.flatten()
   end
 
-  test "From and To default to the whole body and offer the direction's kinds", %{
+  test "a step with no location has no From or To; one with a target keeps them", %{
     conn: conn,
     tenant: tenant
   } do
     pipeline = create_pipeline(tenant, %{"direction" => "request", "actions" => []})
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+    refute has_element?(view, "#pipeline-step-before-0-locations")
+    refute has_element?(view, "#pipeline-step-before-0-loc-source-in")
+    assert has_element?(view, "#pipeline-step-before-0-content-type")
+
+    stored =
+      create_pipeline(tenant, %{
+        "direction" => "request",
+        "actions" => [],
+        "target" => %{"in" => "vars", "name" => "id"}
+      })
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{stored.id}/edit")
+    assert has_element?(view, "#pipeline-step-before-0-locations")
+    assert has_element?(view, "#pipeline-step-before-0-loc-target-address[value='id']")
+  end
+
+  test "From and To stay while the only location is picked back to the default", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    pipeline =
+      create_pipeline(tenant, %{
+        "direction" => "request",
+        "actions" => [],
+        "target" => %{"in" => "request_headers", "name" => "X-Id"}
+      })
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+    pick(view, "target", "request_body", "")
+    assert has_element?(view, "#pipeline-step-before-0-locations")
+
+    save(view, pipeline)
+    refute Map.has_key?(stored(pipeline, tenant), "target")
+
+    # Opened again, the step has no location left.
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+    refute has_element?(view, "#pipeline-step-before-0-locations")
+  end
+
+  test "a stored json_set still shows and edits, though it is not offered", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    pipeline =
+      create_pipeline(tenant, %{
+        "direction" => "request",
+        "actions" => [%{"action" => "json_set", "field" => "a", "value" => "1"}]
+      })
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+    refute has_element?(view, "#pipeline-step-before-0-add-request option[value='json_set']")
+    assert view |> element("#pipeline-step-before-0-request-0") |> render() =~ "JSON set"
+
+    value = "pipeline-step-before-0-request-0-value"
+    assert has_element?(view, "##{value}")
+
+    view
+    |> element("##{value}")
+    |> render_change(%{"_target" => [value], value => "2"})
+
+    save(view, pipeline)
+
+    assert [%{"action" => "json_set", "field" => "a", "value" => "2"}] =
+             stored(pipeline, tenant)["actions"]
+  end
+
+  test "From and To default to the whole body and offer the direction's kinds", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    pipeline = create_pipeline(tenant, stored_location("request"))
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
     assert has_element?(
@@ -126,7 +212,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTransformLocationsTest do
     conn: conn,
     tenant: tenant
   } do
-    pipeline = create_pipeline(tenant, %{"direction" => "request", "actions" => []})
+    pipeline = create_pipeline(tenant, stored_location("request"))
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
     pick(view, "source", "request_headers", "X-User-Id")
@@ -150,7 +236,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTransformLocationsTest do
     conn: conn,
     tenant: tenant
   } do
-    pipeline = create_pipeline(tenant, %{"direction" => "request", "actions" => []})
+    pipeline = create_pipeline(tenant, stored_location("request"))
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
     pick(view, "source", "vars", "order")
@@ -197,7 +283,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTransformLocationsTest do
     conn: conn,
     tenant: tenant
   } do
-    pipeline = create_pipeline(tenant, %{"direction" => "response", "actions" => []})
+    pipeline = create_pipeline(tenant, stored_location("response"))
     {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
     # A step in After, on the response side.

@@ -52,7 +52,17 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     also be given as a one-row "targets": [{"output": "body", "to": <location>}];
     no actions copies the value; an action has no "type". A value that
     is not a string goes through the actions as JSON. A source with
-    nothing there skips the step.
+    nothing there skips the step. To copy a value or set a fixed one,
+    use a set step.
+    """,
+    "set" => """
+    settings: {"values": [{"to": <location>, "from": <location>, "default": <value>}
+                          | {"to": <location>, "value": <value>}...]}
+    each row writes one place, in order, seeing what earlier rows wrote;
+    a value or default is text (a template) or any JSON, written as it is.
+    A row with nothing to read and no default is skipped. A row on the
+    section's own body runs the whole step on the body, where the query
+    and the response status cannot be written: put those in their own step.
     """,
     "script" => """
     settings: {"language": "lua", "source": "<Lua>", "target": <location>,

@@ -183,12 +183,15 @@ defmodule AlterneraProxyWeb.UserDocsGeneratedTest do
 
       for plugin <- plugins do
         meta = plugin.__plugin__()
-        # The row whose first cell is the id: a settings table may name the
-        # id as a value (`continue` is a plugin and an `on_invalid` value).
+        # The row whose first cell is the id and that lists its phases: a
+        # settings table may name the id as a value (`continue` is a plugin
+        # and an `on_invalid` value) or a field (`set` is a plugin and a
+        # header rewrite's field).
         row =
           Enum.find(
             rows(page.html),
-            &(&1 =~ ~r/^<tr><td[^>]*>#{Regex.escape(code(meta.id))}<\/td>/)
+            &(&1 =~ ~r/^<tr><td[^>]*>#{Regex.escape(code(meta.id))}<\/td>/ and
+                &1 =~ Enum.join(Generated.Plugins.phases(plugin), ", "))
           )
 
         assert row, "no row for #{meta.id}"

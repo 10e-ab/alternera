@@ -310,7 +310,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
       # A response Transform step: the response body's paths.
       add_step(view, "transform", 1, "response")
 
-      add_transformation(view, 0, "response", "json_set")
+      add_transformation(view, 0, "response", "json_remove")
 
       assert has_element?(
                view,
@@ -805,7 +805,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewTest do
       # Nor JSON path completions: there is no body to read them from. The
       # stored Rewrite step is step 0; a Transform step goes after it.
       add_step(view, "transform")
-      add_transformation(view, 1, "request", "json_set")
+      add_transformation(view, 1, "request", "json_remove")
 
       assert has_element?(view, "#pipeline-step-before-1-request-0-field")
       refute has_element?(view, "#pipeline-step-before-1-request-0-field[phx-hook]")

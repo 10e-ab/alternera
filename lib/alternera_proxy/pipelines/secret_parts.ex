@@ -47,7 +47,7 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
   # The plugins this module has a rule for. A plugin missing here writes
   # every part (fail-safe), and `SecretPartsTest` fails until someone
   # decides its parts.
-  @known ~w(rewrite transform script map validate request respond fail configuration authorize call for_each return continue upstream store)
+  @known ~w(rewrite transform set script map validate request respond fail configuration authorize call for_each return continue upstream store)
 
   @doc "The plugin ids this module has a rule of their own for."
   @spec known_plugins() :: [String.t()]
@@ -181,6 +181,15 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
       end
 
     Enum.uniq(List.flatten(own) ++ row_parts(settings) ++ [:variables])
+  end
+
+  # Each row names the place it writes (`Plugins.Set`).
+  defp writes("set", settings, _direction) do
+    for %{"to" => %{"in" => kind}} <- List.wrap(Map.get(settings, "values")),
+        part = Map.get(@location_parts, kind),
+        part != nil,
+        uniq: true,
+        do: part
   end
 
   defp writes(id, settings, _direction) when id in ["validate", "request", "store"],

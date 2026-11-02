@@ -55,9 +55,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TransformEditor do
   the step's error message. Moving it back makes the rows valid again. A
   Transform step's actions work on both sides and are never flagged.
 
-  A Transform step also has a source and a target (`Plugin.Location`):
-  over the list, **From** and **To** (`LocationPicker`), reported
-  through `location`.
+  A stored Transform step may have a source and a target
+  (`Plugin.Location`): over the list, **From** and **To**
+  (`LocationPicker`), reported through `location`. They show only on a step
+  that has one (`:locations?`), and stay for as long as the editor is open,
+  since the picker drops a location that is the default: a value moved from
+  one place to another is a Set step's now. Likewise `json_set` is no
+  longer offered, and a stored one shows and edits like any other action.
 
   Under the list, one note says what a body transformation costs, or that
   the tenant has body transformations off.
@@ -84,6 +88,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TransformEditor do
     {"json_rename", "JSON rename", ["field", "to"]},
     {"json_merge", "JSON merge", ["value"]}
   ]
+
+  # Actions a stored step keeps but a new row cannot be: `Plugins.Set` does
+  # this job now.
+  @stored_only_actions ["json_set"]
+
+  # What makes a step show From and To.
+  @location_keys ~w(source target targets)
 
   # The last segment of a text field's input name, and the transformation
   # field it writes.
@@ -119,8 +130,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TransformEditor do
       |> assign(:side, side_for(assigns[:settings] || socket.assigns[:settings]))
       |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])
 
-    {:ok, socket}
+    {:ok, assign(socket, :locations?, locations?(socket))}
   end
+
+  # Once shown, From and To stay: picking the default takes the key out of
+  # the settings, and the fields must not vanish under the cursor.
+  defp locations?(%{assigns: %{locations?: true}}), do: true
+
+  defp locations?(%{assigns: %{settings: %{} = settings}}),
+    do: Enum.any?(@location_keys, &Map.has_key?(settings, &1))
+
+  defp locations?(_socket), do: false
 
   # The side the step works on. A step without a valid direction (refused
   # on save) is shown as a request step until one is picked.
@@ -590,8 +610,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TransformEditor do
 
   defp types("rewrite", "response"), do: [{"Header Manipulation", "headers"}]
 
-  defp types("transform", _side),
-    do: Enum.map(@body_actions, fn {action, label, _fields} -> {label, action} end)
+  defp types("transform", _side) do
+    for {action, label, _fields} <- @body_actions,
+        action not in @stored_only_actions,
+        do: {label, action}
+  end
 
   defp types(plugin, _side) do
     Logger.error("TransformEditor mounted for plugin #{inspect(plugin)}; it offers no types")
@@ -687,7 +710,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TransformEditor do
             </select>
           </div>
 
-          <LocationPicker.grid :if={@plugin == "transform"} id={"#{@prefix}-locations"}>
+          <LocationPicker.grid
+            :if={@plugin == "transform" and @locations?}
+            id={"#{@prefix}-locations"}
+          >
             <LocationPicker.picker
               prefix={@prefix}
               role="source"

@@ -242,7 +242,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepsTest do
 
       assert has_element?(
                view,
-               "#pipeline-step-before-0-add-request option[value='json_set']"
+               "#pipeline-step-before-0-add-request option[value='json_remove']"
              )
 
       refute has_element?(view, "#pipeline-step-before-0-add-request option[value='headers']")

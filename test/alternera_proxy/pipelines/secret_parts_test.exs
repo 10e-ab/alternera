@@ -121,6 +121,11 @@ defmodule AlterneraProxy.Pipelines.SecretPartsTest do
       "transform" => %{
         "actions" => [%{"action" => "json_set", "field" => "t", "value" => "{{secret.TOKEN}}"}]
       },
+      "set" => %{
+        "values" => [
+          %{"to" => %{"in" => "vars", "name" => "t"}, "value" => "{{secret.TOKEN}}"}
+        ]
+      },
       "script" => %{"source" => ~s[return tenant.secret("TOKEN")]},
       "map" => %{},
       "validate" => %{},

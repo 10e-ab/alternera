@@ -310,8 +310,9 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
   (`Plugin.Location.allowed/3`), and a row of its To list's as
   `Request: To row 2 (…): …` (`Plugin.Targets`; a Validate's or a
   Script's row after `Validate: ` or `Script: `), a target shown at its
-  row by `TargetList`. The pipeline editor leaves these out of
-  the step's error box, since the picker shows them at its row.
+  row by `TargetList`, and a Set step's row as `Set value 2: …`, which
+  `Plugins.Set.Editor` shows at the row. The pipeline editor leaves these
+  out of the step's error box, since the picker shows them at its row.
   """
   @spec role_of_error(String.t()) :: String.t() | nil
   def role_of_error(message) when is_binary(message) do
@@ -330,7 +331,8 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
         "Request: target",
         "Request: To row",
         "Validate: To row",
-        "Script: To row"
+        "Script: To row",
+        "Set value "
       ]) ->
         "target"
 
