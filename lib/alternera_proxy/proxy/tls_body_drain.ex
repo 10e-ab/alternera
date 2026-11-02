@@ -47,10 +47,21 @@ defmodule AlterneraProxy.Proxy.TlsBodyDrain do
       if size == 0 do
         drain_trailers(socket, timeout)
       else
-        with :ok <- drain_length(socket, size + byte_size("\r\n"), timeout) do
+        with :ok <- drain_length(socket, size, timeout),
+             :ok <- read_chunk_end(socket, timeout) do
           drain_chunks(socket, timeout)
         end
       end
+    end
+  end
+
+  # Past a chunk that does not end where its size says, the framing is lost
+  # and whatever follows would be read as the next request.
+  defp read_chunk_end(socket, timeout) do
+    case :ssl.recv(socket, byte_size("\r\n"), timeout) do
+      {:ok, "\r\n"} -> :ok
+      {:ok, _bytes} -> {:error, :invalid_chunk_end}
+      {:error, _reason} = error -> error
     end
   end
 

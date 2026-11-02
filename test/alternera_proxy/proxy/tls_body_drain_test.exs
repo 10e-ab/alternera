@@ -97,6 +97,15 @@ defmodule AlterneraProxy.Proxy.TlsBodyDrainTest do
     assert {:error, :invalid_chunk_size} = TlsBodyDrain.drain_chunked(server, @timeout)
   end
 
+  test "refuses a chunk that does not end where its size says", %{
+    server: server,
+    client: client
+  } do
+    :ok = :ssl.send(client, "3\r\nhello\r\n")
+
+    assert {:error, :invalid_chunk_end} = TlsBodyDrain.drain_chunked(server, @timeout)
+  end
+
   test "refuses a chunk line with no end", %{server: server, client: client} do
     sender = send_async(client, :binary.copy("a", 20_000))
 
