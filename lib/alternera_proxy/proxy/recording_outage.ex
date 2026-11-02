@@ -56,16 +56,28 @@ defmodule AlterneraProxy.Proxy.RecordingOutage do
     [{@shed_table, [:named_table, :public, :set, {:write_concurrency, true}]}]
   end
 
+  @doc """
+  Creates the flag. Called from `Application.start/2`, before any buffer
+  flushes; a standalone start without it makes the flag on first use.
+  """
+  @spec init() :: :ok
+  def init do
+    if :persistent_term.get(@flag_key, nil) == nil,
+      do: :persistent_term.put(@flag_key, :atomics.new(1, signed: true))
+
+    :ok
+  end
+
   @doc "Whether the recording database is away, as the buffers last saw it."
   @spec down?() :: boolean()
-  def down?, do: :atomics.get(flag(), 1) == 1
+  def down?, do: :atomics.get(flag(), 1) != 0
 
   @doc "When the outage began, in `System.monotonic_time(:millisecond)`, or nil."
   @spec since() :: integer() | nil
   def since do
-    case {down?(), :atomics.get(flag(), 2)} do
-      {true, since} when since != 0 -> since
-      _up_or_unset -> nil
+    case :atomics.get(flag(), 1) do
+      0 -> nil
+      since -> since
     end
   end
 
@@ -75,12 +87,11 @@ defmodule AlterneraProxy.Proxy.RecordingOutage do
   """
   @spec database_down(Exception.t()) :: :down | :already_down
   def database_down(exception) do
-    # The time goes in before the flag flips, so a reader that sees the flag
-    # sees a time, and only when it is unset, so the retries that fail
-    # through the outage leave the time it began (`database_up/0` clears it).
-    _ = :atomics.compare_exchange(flag(), 2, 0, System.monotonic_time(:millisecond))
-
-    case :atomics.compare_exchange(flag(), 1, 0, 1) do
+    # The flag is the time the outage began: one word, so a reader that sees
+    # the outage sees its start, and the exchange sets it only when the
+    # database was up, so the retries that fail through the outage leave
+    # the time it began.
+    case :atomics.compare_exchange(flag(), 1, 0, System.monotonic_time(:millisecond)) do
       :ok ->
         Logger.error(
           "[RecordingOutage] the recording database is unreachable " <>
@@ -102,19 +113,18 @@ defmodule AlterneraProxy.Proxy.RecordingOutage do
   """
   @spec database_up() :: :up | :already_up
   def database_up do
-    case :atomics.compare_exchange(flag(), 1, 1, 0) do
-      :ok ->
-        # The time is taken and cleared in one step, for the next outage.
-        since = :atomics.exchange(flag(), 2, 0)
-        duration_ms = if since == 0, do: 0, else: System.monotonic_time(:millisecond) - since
+    # The flag, the outage's start, is taken and cleared in one step.
+    case :atomics.exchange(flag(), 1, 0) do
+      0 ->
+        :already_up
+
+      since ->
+        duration_ms = System.monotonic_time(:millisecond) - since
         shed = take_shed()
         Logger.info("[RecordingOutage] the recording database is back after #{duration_ms}ms")
         :telemetry.execute(@up_event, %{duration_ms: duration_ms, shed: total(shed)}, %{})
         report_shed(shed, duration_ms)
         :up
-
-      _up_already ->
-        :already_up
     end
   end
 
@@ -240,13 +250,13 @@ defmodule AlterneraProxy.Proxy.RecordingOutage do
   defp plural(1), do: ""
   defp plural(_n), do: "s"
 
-  # Two words: the flag (0 up, 1 down) and when it went down. Made on first
-  # use; two first users race to put it, and the one `persistent_term`
-  # keeps is the one everyone reads from then on.
+  # One word: 0 while the database is up, else the monotonic millisecond
+  # the outage began. Made at application start (`init/0`); made here only
+  # by a standalone start without one.
   defp flag do
     case :persistent_term.get(@flag_key, nil) do
       nil ->
-        :persistent_term.put(@flag_key, :atomics.new(2, signed: true))
+        init()
         :persistent_term.get(@flag_key)
 
       ref ->
