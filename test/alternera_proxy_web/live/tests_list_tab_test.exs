@@ -141,6 +141,51 @@ defmodule AlterneraProxyWeb.TestsListTabTest do
     end
   end
 
+  # The rows are mouse-only divs; a button in each is what the keyboard and a
+  # screen reader reach. LiveViewTest runs no JavaScript, so what is checked
+  # here is the markup the button needs: that it is there, says whether the
+  # row is open, and stays out of the command palette, which lists the row.
+  describe "expanding a row from the keyboard" do
+    test "a table row's chevron is a button that says whether the row is open", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      test_record = create_test_record(tenant)
+      {:ok, view, _html} = live(conn, "/tests?tests_view=table")
+
+      toggle =
+        ~s([data-row-id="#{test_record.id}"] .main-row-content > button.expand-chevron-slot[data-palette-exclude])
+
+      assert has_element?(view, toggle <> ~s([aria-expanded="false"]), "Details")
+
+      expand_test_row(view, test_record.id)
+      assert has_element?(view, toggle <> ~s([aria-expanded="true"]))
+
+      collapse_test_row(view, test_record.id)
+      assert has_element?(view, toggle <> ~s([aria-expanded="false"]))
+    end
+
+    test "a tree row's button is named after the test, with no verb", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      test_record = create_test_record(tenant, %{labels: %{"env" => "staging"}})
+      {:ok, view, _html} = live(conn, "/tests?tests_view=labels&tests_group_by=env")
+      view |> element("#tree-group-toggle-0") |> render_click()
+
+      toggle =
+        ~s([phx-value-test-id="#{test_record.id}"] > div > button[data-palette-exclude][aria-label="Test: #{test_record.name}"])
+
+      assert has_element?(view, toggle <> ~s([aria-expanded="false"]))
+
+      view
+      |> element(~s([phx-click="toggle_tree_expand"][phx-value-test-id="#{test_record.id}"]))
+      |> render_click()
+
+      assert has_element?(view, toggle <> ~s([aria-expanded="true"]))
+    end
+  end
+
   describe "tree/labels view - expand test row" do
     test "expanding test in tree view and showing executions", %{conn: conn, tenant: tenant} do
       test_record =

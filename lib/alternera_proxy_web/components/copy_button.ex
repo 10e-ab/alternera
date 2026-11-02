@@ -81,14 +81,19 @@ defmodule AlterneraProxyWeb.Components.CopyButton do
   """
   attr :id, :string, required: true
   attr :title, :string, default: "Copy command"
+  attr :label, :string, default: "Code", doc: "the block's accessible name"
   attr :rest, :global
   slot :inner_block, required: true
 
   def code_block(assigns) do
     ~H"""
     <div class="relative" {@rest}>
+      <%!-- It scrolls sideways, so it is a named tab stop: see ScrollText. --%>
       <pre
         id={"#{@id}-code"}
+        tabindex="0"
+        role="region"
+        aria-label={@label}
         class="p-3 pr-10 bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg text-xs text-gray-800 dark:text-gray-200 font-mono overflow-x-auto leading-relaxed"
       >{render_slot(@inner_block)}</pre>
       <.copy_button

@@ -6811,11 +6811,14 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
             Binary content — no preview available. Use Download to inspect it.
           </div>
 
-          <pre
+          <.scroll_pre
             :if={is_nil(@body_file.error) and @body_file.preview}
             id={@dom_prefix <> "test_response_body_preview"}
-            class="px-3 py-2 m-0 font-mono text-xs max-h-72 overflow-auto whitespace-pre-wrap break-all text-gray-800 dark:text-gray-200"
-          >{body_file_preview(@body_file, @masking)}</pre>
+            label="Response body preview"
+            class="px-3 py-2 m-0 font-mono text-xs max-h-72 whitespace-pre-wrap break-all text-gray-800 dark:text-gray-200"
+          >
+            {body_file_preview(@body_file, @masking)}
+          </.scroll_pre>
 
           <div
             :if={@body_file.truncated?}
@@ -7158,12 +7161,29 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
         <span class="text-gray-500 dark:text-gray-400">{name}:</span> {value}
       </li>
     </ul>
-    <pre
+    <.scroll_pre
       id={@dom_prefix <> "test-response-script-preview-body"}
-      class="m-0 px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-md font-mono text-xs max-h-72 overflow-auto whitespace-pre-wrap break-all text-gray-800 dark:text-gray-200"
-    >{body_preview_text(@response.body)}</pre>
+      label="Response body preview"
+      class="m-0 px-3 py-2 border border-gray-200 dark:border-gray-700 rounded-md font-mono text-xs max-h-72 whitespace-pre-wrap break-all text-gray-800 dark:text-gray-200"
+    >
+      {body_preview_text(@response.body)}
+    </.scroll_pre>
     """
   end
+
+  # The enable checkbox sits in front of the name input, so it has no label of
+  # its own; name it after the header once there is a name.
+  # The name may be anything a stored test holds: only a non-empty string
+  # is spelled out.
+  defp response_header_toggle_label(name) when is_binary(name) and name != "",
+    do: "Send header " <> name
+
+  defp response_header_toggle_label(_name), do: "Send this header"
+
+  defp auto_managed_header_label(name) when is_binary(name) and name != "",
+    do: "Auto-managed header #{name}, cannot be enabled"
+
+  defp auto_managed_header_label(_name), do: "Auto-managed header, cannot be enabled"
 
   defp body_preview_text({:text, text}), do: text
   defp body_preview_text({:file, size}), do: "Stored file body (#{size} bytes), not loaded"
@@ -7615,6 +7635,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
                   type="checkbox"
                   checked={false}
                   disabled
+                  aria-label={auto_managed_header_label(Map.get(header, "name", ""))}
                   class="alternera-check cursor-not-allowed"
                 />
                 <.icon
@@ -7629,6 +7650,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
                 phx-click="toggle_response_header"
                 phx-value-key={key}
                 phx-target={@myself}
+                aria-label={response_header_toggle_label(Map.get(header, "name", ""))}
                 class="alternera-check cursor-pointer"
               />
             <% end %>

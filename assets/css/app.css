@@ -266,8 +266,10 @@
     @apply bg-green-600 text-white shadow-sm hover:bg-green-700 focus-visible:ring-green-500;
   }
 
+  /* amber-700, not -600: white on amber-600 is 3.2:1, under the 4.5:1 of
+   * small text. */
   .alternera-btn-warning {
-    @apply bg-amber-600 text-white shadow-sm hover:bg-amber-700 focus-visible:ring-amber-500;
+    @apply bg-amber-700 text-white shadow-sm hover:bg-amber-800 focus-visible:ring-amber-500;
   }
 
   .alternera-btn-outline {
@@ -424,7 +426,10 @@
    * that picks a colour for a status returns just `alternera-pill-green`. About 300
    * pills and helpers wrote out their own recipe, in four dark-mode styles;
    * the dark one now is a translucent tint with a light text, which keeps a
-   * pill quiet on a gray-800 card. The monitor table's filled `.alternera-tbadge`
+   * pill quiet on a gray-800 card. The text is the -300 shade in every
+   * colour: on a lighter row behind the pill (an expanded or hovered gray-700
+   * row) red-400 and blue-400 fell under 4.5:1, and one shade for all keeps
+   * the colours level with each other. The monitor table's filled `.alternera-tbadge`
    * is a different, deliberately loud look and stays its own. */
   .alternera-pill {
     @apply inline-flex items-center whitespace-nowrap rounded px-2 py-0.5 text-xs font-medium;
@@ -435,20 +440,20 @@
   }
 
   .alternera-pill-gray { @apply bg-gray-100 text-gray-800 dark:bg-gray-700/50 dark:text-gray-300; }
-  .alternera-pill-blue { @apply bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-400; }
-  .alternera-pill-sky { @apply bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-400; }
+  .alternera-pill-blue { @apply bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300; }
+  .alternera-pill-sky { @apply bg-sky-100 text-sky-800 dark:bg-sky-900/30 dark:text-sky-300; }
   .alternera-pill-indigo { @apply bg-indigo-100 text-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-300; }
-  .alternera-pill-purple { @apply bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-400; }
-  .alternera-pill-fuchsia { @apply bg-fuchsia-100 text-fuchsia-800 dark:bg-fuchsia-900/30 dark:text-fuchsia-400; }
-  .alternera-pill-pink { @apply bg-pink-100 text-pink-800 dark:bg-pink-900/30 dark:text-pink-400; }
-  .alternera-pill-red { @apply bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-400; }
-  .alternera-pill-orange { @apply bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-400; }
-  .alternera-pill-amber { @apply bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-400; }
-  .alternera-pill-yellow { @apply bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-400; }
-  .alternera-pill-green { @apply bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-400; }
-  .alternera-pill-emerald { @apply bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400; }
-  .alternera-pill-cyan { @apply bg-cyan-100 text-cyan-800 dark:bg-cyan-900/30 dark:text-cyan-400; }
-  .alternera-pill-teal { @apply bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-400; }
+  .alternera-pill-purple { @apply bg-purple-100 text-purple-800 dark:bg-purple-900/30 dark:text-purple-300; }
+  .alternera-pill-fuchsia { @apply bg-fuchsia-100 text-fuchsia-800 dark:bg-fuchsia-900/30 dark:text-fuchsia-300; }
+  .alternera-pill-pink { @apply bg-pink-100 text-pink-800 dark:bg-pink-900/30 dark:text-pink-300; }
+  .alternera-pill-red { @apply bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300; }
+  .alternera-pill-orange { @apply bg-orange-100 text-orange-800 dark:bg-orange-900/30 dark:text-orange-300; }
+  .alternera-pill-amber { @apply bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300; }
+  .alternera-pill-yellow { @apply bg-yellow-100 text-yellow-800 dark:bg-yellow-900/30 dark:text-yellow-300; }
+  .alternera-pill-green { @apply bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300; }
+  .alternera-pill-emerald { @apply bg-emerald-100 text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-300; }
+  .alternera-pill-cyan { @apply bg-cyan-100 text-cyan-800 dark:bg-cyan-900/30 dark:text-cyan-300; }
+  .alternera-pill-teal { @apply bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-300; }
 
   /* A card: the white (dark: gray-800) box with a border, a light shadow and
    * rounded corners that holds a section, a table or a panel. About a hundred

@@ -3179,7 +3179,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       item_id={@item.id}
       name={@item.name}
       expand_label={@item.name}
-      aria_label={"Expand pipeline: #{@item.name}"}
+      aria_label={"Pipeline: #{@item.name}"}
       enabled={@item.enabled}
       description={@item.description}
       change_mark={@state[:change_mark]}

@@ -4567,7 +4567,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
       item_id={@item.id}
       name={@item.name || "Unnamed Test"}
       expand_label={@item.name}
-      aria_label={"Expand test: #{@item.name}"}
+      aria_label={"Test: #{@item.name || "Unnamed Test"}"}
       enabled={@item.enabled}
       description={@item.description}
       change_mark={@state[:change_mark]}

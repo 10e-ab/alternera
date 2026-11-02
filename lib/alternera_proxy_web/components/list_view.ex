@@ -148,7 +148,11 @@ defmodule AlterneraProxyWeb.Components.ListView do
   attr :item_id, :any, required: true
   attr :name, :string, required: true, doc: "the name shown"
   attr :expand_label, :string, required: true, doc: "the palette's name for the row"
-  attr :aria_label, :string, required: true
+
+  attr :aria_label, :string,
+    required: true,
+    doc: "the expand button's name: the row's, with no verb, as aria-expanded says open or shut"
+
   attr :enabled, :boolean, required: true
   attr :description, :string, default: nil
   attr :change_mark, :any, default: nil
@@ -174,11 +178,21 @@ defmodule AlterneraProxyWeb.Components.ListView do
       data-row-id={@path}
       data-expanded={@expanded && "true"}
       data-expand-label={@expand_label}
-      aria-label={@aria_label}
       {@rest}
     >
       <div class="flex items-center gap-2 min-w-0 grow shrink basis-full sm:basis-0">
-        <.disclosure_chevron open={@expanded} size={:sm} class="text-gray-400" />
+        <%!-- The row is a mouse-only div; this button makes it expandable
+             from the keyboard, its click bubbling to the row's phx-click. The
+             palette already offers the row itself, hence data-palette-exclude. --%>
+        <button
+          type="button"
+          aria-expanded={to_string(@expanded)}
+          aria-label={@aria_label}
+          data-palette-exclude
+          class="alternera-icon-btn p-0"
+        >
+          <.disclosure_chevron open={@expanded} size={:sm} class="text-gray-400" />
+        </button>
         <span class={[
           "w-2 h-2 rounded-full flex-shrink-0",
           @enabled && "bg-green-500",

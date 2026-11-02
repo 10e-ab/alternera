@@ -345,16 +345,35 @@ defmodule AlterneraProxyWeb.Components.AlterneraExpandableTable do
                            that rotates smoothly via CSS. For server-side
                            expansion the rotation is driven by is_expanded;
                            for client-side it's driven by the .row-expanded
-                           class toggled by the RowExpander hook. --%>
-                      <div class="expand-chevron-slot flex-shrink-0 pl-2 -mr-2 flex items-center">
+                           class toggled by the RowExpander hook.
+
+                           The slot is a button so the row can be expanded from
+                           the keyboard: the row itself is a mouse-only div. Its
+                           click bubbles to .main-row-content, so the phx-click
+                           above and both hooks handle it as a click on the row.
+                           aria-expanded is the only per-row dynamic it adds; the
+                           hooks flip it client-side when they toggle the row,
+                           and name it after the row when it takes focus. The
+                           palette offers the row itself, hence
+                           data-palette-exclude. --%>
+                      <button
+                        type="button"
+                        aria-expanded={to_string(is_expanded)}
+                        data-palette-exclude
+                        class="expand-chevron-slot alternera-icon-btn flex-shrink-0 py-0 pl-2 pr-0 -mr-2"
+                      >
                         <%!-- Written out rather than <.icon>, which builds
                              class={[@name, @class]} at runtime. That makes it a
                              dynamic, and with change tracking off inside a
                              stream this identical string was re-sent for every
                              row of every table in the app. As a literal it is a
                              template static, shared across the whole diff. --%>
-                        <span class="hero-chevron-right expand-chevron w-3.5 h-3.5 text-gray-400 transition-transform duration-150" />
-                      </div>
+                        <span
+                          class="hero-chevron-right expand-chevron w-3.5 h-3.5 text-gray-400 transition-transform duration-150"
+                          aria-hidden="true"
+                        />
+                        <span class="sr-only">Details</span>
+                      </button>
                       <div
                         :for={col <- @col}
                         data-col-id={slugify_col_id(col.label)}

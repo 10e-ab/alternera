@@ -6,6 +6,7 @@
  */
 
 import { addTabShortcutHints } from "./keyboard_shortcuts";
+import { rowLabel } from "../row_label";
 
 // Returns true if every character in `query` appears in `target` in order.
 function fuzzyMatch(query, target) {
@@ -263,7 +264,6 @@ export function commandPaletteData() {
         .filter((el) => {
           if (paletteEl && paletteEl.contains(el)) return false;
           if (isExcluded(el)) return false;
-
           if (el.closest("[data-actions-menu]")) return !!this._getButtonLabel(el);
 
           // data-palette-action marks explicitly palette-managed buttons that
@@ -330,25 +330,12 @@ export function commandPaletteData() {
           const rowWrapper = el.closest("[data-row-id]");
           const isExpanded = rowWrapper?.dataset.expanded === "true";
 
-          let rowLabel = `Row ${i + 1}`;
-          if (el.dataset.expandLabel) {
-            rowLabel = el.dataset.expandLabel;
-          } else {
-            const firstCell = el.querySelector("[data-col-id]");
-            if (firstCell) {
-              const clone = firstCell.cloneNode(true);
-              clone
-                .querySelectorAll("input, .sr-only, [aria-hidden='true']")
-                .forEach((n) => n.remove());
-              const text = clone.textContent.replace(/\s+/g, " ").trim();
-              if (text && text.length > 0 && text.length < 80) rowLabel = text;
-            }
-          }
+          const label = rowLabel(el) || `Row ${i + 1}`;
 
           return {
             id: `focus_expand_${i}`,
             el,
-            label: `${isExpanded ? "Collapse" : "Expand"}: ${rowLabel}`,
+            label: `${isExpanded ? "Collapse" : "Expand"}: ${label}`,
             section: this._getSectionForEl(el),
             kind: isExpanded ? "collapse" : "expand",
             inputType: "row",
@@ -363,7 +350,7 @@ export function commandPaletteData() {
           return isVisible(el);
         })
         .map((el, i) => {
-          let rowLabel = `Row ${i + 1}`;
+          let label = `Row ${i + 1}`;
           const firstCell = el.querySelector("[data-col-id]");
           if (firstCell) {
             const clone = firstCell.cloneNode(true);
@@ -371,13 +358,13 @@ export function commandPaletteData() {
               .querySelectorAll("input, .sr-only, [aria-hidden='true']")
               .forEach((n) => n.remove());
             const text = clone.textContent.replace(/\s+/g, " ").trim();
-            if (text && text.length > 0 && text.length < 80) rowLabel = text;
+            if (text && text.length > 0 && text.length < 80) label = text;
           }
 
           return {
             id: `focus_row_${i}`,
             el,
-            label: rowLabel,
+            label,
             section: this._getSectionForEl(el),
             kind: "row",
             inputType: "row",

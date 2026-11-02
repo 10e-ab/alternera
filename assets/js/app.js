@@ -23,6 +23,7 @@ import { LiveSocket } from "phoenix_live_view";
 import { hooks as colocatedHooks } from "phoenix-colocated/alternera_proxy";
 // The plugin packages' colocated hooks (generated: `mix alternera.plugin_assets`).
 import { pluginHooks } from "./plugin_hooks";
+import { rowLabel } from "./row_label";
 import TimelineChart from "./hooks/timeline_chart";
 import UnsavedGuard from "./hooks/unsaved_guard";
 import FitPeriodLabel from "./hooks/fit_period_label";
@@ -1061,6 +1062,25 @@ const BodyDisplay = {
   }
 };
 
+// The chevron slot is an expandable row's keyboard-reachable button.
+const setRowAriaExpanded = (mainRowContent, expanded) => {
+  const toggle = mainRowContent.querySelector(":scope > .expand-chevron-slot");
+  if (toggle) toggle.setAttribute("aria-expanded", expanded ? "true" : "false");
+};
+
+// The chevron button is named after its row as it takes focus, so a screen
+// reader tabbing down a table hears which row each one opens. Naming it in
+// the markup would put the label in every streamed row's diff a second time;
+// the static "Details" inside it stands until then.
+const nameRowToggleOnFocus = (container) => {
+  container.addEventListener("focusin", (e) => {
+    const toggle = e.target.closest(".expand-chevron-slot");
+    if (!toggle || toggle.hasAttribute("aria-label")) return;
+    const label = rowLabel(toggle.closest(".main-row-content"));
+    if (label) toggle.setAttribute("aria-label", `Details: ${label}`);
+  });
+};
+
 // Hook to handle row expansion in the monitoring view
 // Works with both table-based (tr) and div-based row structures
 // The client-side half of server-controlled row expansion, delegated from the
@@ -1072,6 +1092,7 @@ const BodyDisplay = {
 // exchange. Only the push needs the server, so only the push stayed in markup.
 const ServerRowExpander = {
   mounted() {
+    nameRowToggleOnFocus(this.el);
     this.el.addEventListener("click", (e) => {
       // Same exclusions as RowExpander: opt-out elements and the details pane.
       if (e.target.closest("[data-no-expand]")) return;
@@ -1086,13 +1107,17 @@ const ServerRowExpander = {
       // rp:before-toggle must fire BEFORE row-expanded flips — the window
       // listener reads the pre-toggle state to decide whether it is a collapse.
       row.dispatchEvent(new CustomEvent("rp:before-toggle", { bubbles: true }));
-      row.classList.toggle("row-expanded");
+      const expanded = row.classList.toggle("row-expanded");
+      // The server's patch sets aria-expanded too; flipping it here keeps the
+      // chevron button truthful during the round trip.
+      setRowAriaExpanded(mainRowContent, expanded);
     });
   }
 };
 
 const RowExpander = {
   mounted() {
+    nameRowToggleOnFocus(this.el);
     // Handle click events on rows
     this.el.addEventListener("click", (e) => {
       // Ignore clicks on elements with data-no-expand attribute
@@ -1129,6 +1154,7 @@ const RowExpander = {
         // adding the old utilities here would put a second, higher-layer copy
         // of them on the row and make the two drift apart.
         row.classList.add("row-expanded");
+        setRowAriaExpanded(mainRowContent, true);
 
         // Auto-prettify JSON content when expanding
         const formatButtons = detailsDiv.querySelectorAll('button[phx-click="prettify_body"]');
@@ -1142,6 +1168,7 @@ const RowExpander = {
       } else {
         detailsDiv.style.display = "none";
         row.classList.remove("row-expanded");
+        setRowAriaExpanded(mainRowContent, false);
 
         // Notify server that we collapsed a row (for auto-pause)
         this.pushEvent("client_collapsed_row", {id: rowId});
