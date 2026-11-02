@@ -276,6 +276,23 @@ user: it can read what that user can read, its home folder included, and
 it sees the machine's proxy settings, including any user name and password
 written into a proxy address. Read the card's command before you allow it.
 
+On the coding agent backend, the **Permission mode** picker in the
+conversation's heading sets how much the agent may do without asking, from
+the next turn on:
+
+| Mode             | What the agent does                                                    |
+|------------------|------------------------------------------------------------------------|
+| **Ask**          | asks before every write and command; the default                       |
+| **Accept edits** | edits files in the folders without asking, and asks for the rest       |
+| **Plan**         | looks and plans, changes nothing, and shows you the plan on a card; **Allow** lets it carry the plan out. Until then it also asks before the proxy's read tools |
+| **Auto**         | decides for itself which file tools and commands are safe, and refuses the ones it finds risky |
+
+These modes are the agent's own, so its documentation has the details.
+Without a folder the agent has no file or command tools, and the modes
+change little. **Auto** may not be available for every sign-in or model; the
+turn then stops with a message and you can pick another mode. Whatever the
+mode, the proxy's tools listed below that wait for your answer still do.
+
 Most of the proxy's own tools ask nothing first: at your role, the agent
 may read anything its level allows, edit a pipeline's shared draft and
 suggest verdicts in the [test review](tests.md#reviewing-together),

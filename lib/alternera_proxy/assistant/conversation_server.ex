@@ -201,6 +201,15 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   def set_effort(server, user, effort),
     do: GenServer.call(server, {:set_effort, user.id, effort})
 
+  @doc """
+  Sets the permission mode the conversation's next turns run in: one its
+  backend offers (`Backends.permission_modes/1`), or nil for the default.
+  Allowed during a turn; it applies from the next one.
+  """
+  @spec set_permission_mode(pid(), struct(), String.t() | nil) :: :ok | {:error, term()}
+  def set_permission_mode(server, user, mode),
+    do: GenServer.call(server, {:set_permission_mode, user.id, mode})
+
   @doc "Stops the running turn, if any."
   @spec stop_turn(pid()) :: :ok
   def stop_turn(server), do: GenServer.cast(server, :stop_turn)
@@ -490,6 +499,44 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
           {:error, error} ->
             Logger.error(
               "Assistant conversation #{state.conversation.id}: reasoning not stored: #{inspect(error)}"
+            )
+
+            {:reply, {:error, error}, state}
+        end
+    end
+  end
+
+  def handle_call({:set_permission_mode, user_id, mode}, _from, state) do
+    mode = if mode in [nil, ""], do: nil, else: mode
+    backend = state.conversation.backend
+
+    cond do
+      user_id != state.conversation.user_id ->
+        Logger.error(
+          "Assistant conversation #{state.conversation.id}: permission mode change by user #{user_id}, not its owner"
+        )
+
+        {:reply, {:error, :not_owner}, state}
+
+      mode != nil and Backends.effective_permission_mode(backend, mode) == nil ->
+        Logger.warning(
+          "Assistant conversation #{state.conversation.id}: permission mode #{inspect(mode)} is not offered for #{backend}"
+        )
+
+        {:reply, {:error, :permission_mode_not_offered}, state}
+
+      true ->
+        case Conversation.set_permission_mode(state.conversation, %{permission_mode: mode},
+               actor: SystemActor.new()
+             ) do
+          {:ok, conversation} ->
+            state = %{state | conversation: conversation}
+            broadcast(state, {:conversation_changed, conversation})
+            {:reply, :ok, state}
+
+          {:error, error} ->
+            Logger.error(
+              "Assistant conversation #{state.conversation.id}: permission mode not stored: #{inspect(error)}"
             )
 
             {:reply, {:error, error}, state}
@@ -975,7 +1022,9 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
       working_dir: working_dir,
       extra_dirs: extra_dirs,
       system_prompt: PageContext.api_system_prompt(opts),
-      model: Backends.effective_model("claude_code", state.conversation.model)
+      model: Backends.effective_model("claude_code", state.conversation.model),
+      permission_mode:
+        Backends.effective_permission_mode("claude_code", state.conversation.permission_mode)
     }
 
     with :ok <- File.mkdir_p(Paths.scratch_dir()),
@@ -1181,7 +1230,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
 
   defp error_text({:permission_mode, mode}),
     do:
-      "The agent started in permission mode #{inspect(mode)}, which does not ask before it acts, so the turn was stopped."
+      "The agent started in permission mode #{inspect(mode)}, not the one this conversation picked, so the turn was stopped."
 
   defp error_text({:mcp_failed, _server, status}),
     do: "The agent could not reach the proxy's tools (#{status}), so the turn was stopped."
@@ -1363,6 +1412,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
         "Edit" -> %{old: input["old_string"], new: input["new_string"]}
         "MultiEdit" -> %{edits: input["edits"]}
         "Write" -> %{content: input["content"]}
+        "ExitPlanMode" -> %{content: input["plan"]}
         _ -> nil
       end
 
@@ -1420,6 +1470,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   defp builtin_title("Write"), do: "Write a file"
   defp builtin_title("NotebookEdit"), do: "Edit a notebook"
   defp builtin_title("WebFetch"), do: "Fetch a web page"
+  defp builtin_title("ExitPlanMode"), do: "Carry out this plan"
   defp builtin_title(tool) when is_binary(tool), do: "Use " <> tool
   defp builtin_title(_tool), do: "Use a tool"
 

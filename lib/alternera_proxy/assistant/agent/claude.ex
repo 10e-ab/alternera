@@ -14,8 +14,17 @@ defmodule AlterneraProxy.Assistant.Agent.Claude do
     child's stdin and keep reading stdout). It is never positional:
     `--tools`, `--add-dir` and `--allowedTools` take several values and
     would swallow it.
-  * **`--permission-mode manual`** is always passed, because the machine's
-    own settings may default to a mode that approves on its own.
+  * **`--permission-mode` is always passed**, because the machine's own
+    settings may default to a mode that approves on its own: `manual`, or
+    the mode the conversation picked (`modes/0`). What a mode does is the
+    CLI's; the proxy names it and adds nothing. `bypassPermissions` and
+    `dontAsk` are not offered.
+  * **`--settings` lists `ToolScope.needs_card/0` as `ask` rules**
+    (`settings/0`). Leaving a tool out of `--allowedTools` is enough in
+    `manual` and `acceptEdits`, but in `auto` the CLI's own classifier runs
+    it without asking (spike, 2.1.316: `delete_pipeline` ran with no
+    card). An `ask` rule holds in every mode, so these tools reach the
+    permission tool whichever mode the conversation is in.
   * **The proxy's tools are pre-allowed by name** (`--allowedTools`, see
     `allowed_tools/0`). In `manual` mode the CLI asks before MCP tools as
     well; the proxy's tools are gated by the conversation key's role, the
@@ -76,6 +85,16 @@ defmodule AlterneraProxy.Assistant.Agent.Claude do
 
   @wrapper ~s(exec "$0" "$@" < "$ASSISTANT_STDIN" 2>> "$ASSISTANT_STDERR")
 
+  @default_mode "manual"
+  # The CLI's `--permission-mode` values a conversation may pick, in the
+  # order the sidebar shows them.
+  @modes [
+    {"manual", "Ask"},
+    {"acceptEdits", "Accept edits"},
+    {"plan", "Plan"},
+    {"auto", "Auto"}
+  ]
+
   @type input :: %{
           required(:executable) => String.t(),
           required(:session_id) => String.t(),
@@ -89,7 +108,8 @@ defmodule AlterneraProxy.Assistant.Agent.Claude do
           optional(:working_dir) => String.t() | nil,
           optional(:extra_dirs) => [String.t()],
           optional(:system_prompt) => String.t() | nil,
-          optional(:model) => String.t() | nil
+          optional(:model) => String.t() | nil,
+          optional(:permission_mode) => String.t() | nil
         }
 
   @type spec :: %{
@@ -98,8 +118,17 @@ defmodule AlterneraProxy.Assistant.Agent.Claude do
           env: [{charlist(), charlist() | false}],
           cwd: String.t(),
           files: [{String.t(), iodata()}],
-          stderr_path: String.t()
+          stderr_path: String.t(),
+          permission_mode: String.t()
         }
+
+  @doc "The permission modes a conversation may pick, as `{value, label}` in order."
+  @spec modes() :: [{String.t(), String.t()}]
+  def modes, do: @modes
+
+  @doc "The permission mode a turn runs in when the conversation picked none."
+  @spec default_mode() :: String.t()
+  def default_mode, do: @default_mode
 
   @doc "The permission tool's name as the agent sees it."
   @spec permission_tool() :: String.t()
@@ -122,7 +151,8 @@ defmodule AlterneraProxy.Assistant.Agent.Claude do
         {input.stdin_path, stdin_line(input.message)},
         {mcp_config_path(input), mcp_config(input.mcp_url, input.key)}
       ],
-      stderr_path: input.stderr_path
+      stderr_path: input.stderr_path,
+      permission_mode: permission_mode(input)
     }
   end
 
@@ -152,7 +182,9 @@ defmodule AlterneraProxy.Assistant.Agent.Claude do
       model_args(input[:model]) ++
       [
         "--permission-mode",
-        "manual",
+        permission_mode(input),
+        "--settings",
+        settings(),
         "--permission-prompts",
         "host",
         "--permission-prompt-tool",
@@ -170,6 +202,13 @@ defmodule AlterneraProxy.Assistant.Agent.Claude do
   defp model_args(model) when is_binary(model) and model != "", do: ["--model", model]
   defp model_args(_model), do: []
 
+  # Anything but an offered mode runs as the default: the guard against a
+  # value that reached the input some other way.
+  defp permission_mode(input) do
+    mode = input[:permission_mode]
+    if List.keymember?(@modes, mode, 0), do: mode, else: @default_mode
+  end
+
   @doc """
   The `--allowedTools` value: the permission tool and every proxy tool that
   runs without a card (`ToolScope.pre_approved/0`), comma-separated. A
@@ -180,6 +219,17 @@ defmodule AlterneraProxy.Assistant.Agent.Claude do
   def allowed_tools do
     [@permission_tool | Enum.map(ToolScope.pre_approved(), &"mcp__#{@server}__#{&1}")]
     |> Enum.join(",")
+  end
+
+  @doc """
+  The `--settings` JSON: an `ask` rule for every proxy tool that needs a card
+  (`ToolScope.needs_card/0`), which keeps the card in every permission mode.
+  """
+  @spec settings() :: String.t()
+  def settings do
+    Jason.encode!(%{
+      "permissions" => %{"ask" => Enum.map(ToolScope.needs_card(), &"mcp__#{@server}__#{&1}")}
+    })
   end
 
   @doc "The `--mcp-config` JSON naming the proxy's endpoint and the conversation key."

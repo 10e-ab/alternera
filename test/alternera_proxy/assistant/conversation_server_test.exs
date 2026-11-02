@@ -155,6 +155,21 @@ defmodule AlterneraProxy.Assistant.ConversationServerTest do
     refute "--model" in argv
   end
 
+  test "a picked permission mode reaches the next turn's agent", ctx do
+    server = open(ctx, "auto_mode")
+
+    assert {:error, :permission_mode_not_offered} =
+             ConversationServer.set_permission_mode(server, ctx.admin, "bypassPermissions")
+
+    assert :ok = ConversationServer.set_permission_mode(server, ctx.admin, "auto")
+    assert_receive {:assistant, _, {:conversation_changed, %{permission_mode: "auto"}}}
+
+    :ok = ConversationServer.send_message(server, "one", ctx.admin)
+    assert_receive {:assistant_argv, argv}, 5_000
+    await_turn()
+    assert Enum.at(argv, Enum.find_index(argv, &(&1 == "--permission-mode")) + 1) == "auto"
+  end
+
   test "clearing the context starts a fresh agent session and marks the transcript", ctx do
     server = open(ctx, "simple_text")
 
@@ -618,6 +633,27 @@ defmodule AlterneraProxy.Assistant.ConversationServerTest do
 
     assert {:ok, :allowed} = Task.await(ask.(Ecto.UUID.generate()))
     refute_received {:assistant, _, {:permission_requested, _}}
+  end
+
+  test "leaving plan mode shows the plan on its card", ctx do
+    open(ctx, "simple_text")
+
+    ask =
+      Task.async(fn ->
+        Permissions.ask(ctx.conversation.id, %{
+          tool_name: "ExitPlanMode",
+          input: %{"plan" => "1. Add the route\n2. Test it"},
+          tool_use_id: nil,
+          user_id: ctx.admin.id
+        })
+      end)
+
+    assert_receive {:assistant, _, {:permission_requested, card}}, 5_000
+    assert card.title == "Carry out this plan"
+    assert card.change == %{content: "1. Add the route\n2. Test it"}
+
+    :ok = Permissions.answer(ctx.conversation.id, card.req_id, :allow, ctx.admin)
+    assert {:ok, :allowed} = Task.await(ask)
   end
 
   test "a delete asks for a card first; a deny keeps it from running", ctx do
