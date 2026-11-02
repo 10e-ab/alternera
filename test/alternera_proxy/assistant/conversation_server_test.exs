@@ -635,6 +635,27 @@ defmodule AlterneraProxy.Assistant.ConversationServerTest do
     refute_received {:assistant, _, {:permission_requested, _}}
   end
 
+  test "leaving plan mode shows the plan on its card", ctx do
+    open(ctx, "simple_text")
+
+    ask =
+      Task.async(fn ->
+        Permissions.ask(ctx.conversation.id, %{
+          tool_name: "ExitPlanMode",
+          input: %{"plan" => "1. Add the route\n2. Test it"},
+          tool_use_id: nil,
+          user_id: ctx.admin.id
+        })
+      end)
+
+    assert_receive {:assistant, _, {:permission_requested, card}}, 5_000
+    assert card.title == "Carry out this plan"
+    assert card.change == %{content: "1. Add the route\n2. Test it"}
+
+    :ok = Permissions.answer(ctx.conversation.id, card.req_id, :allow, ctx.admin)
+    assert {:ok, :allowed} = Task.await(ask)
+  end
+
   test "a delete asks for a card first; a deny keeps it from running", ctx do
     server = open(ctx, "delete_call")
     :ok = ConversationServer.send_message(server, "delete it", ctx.admin)
