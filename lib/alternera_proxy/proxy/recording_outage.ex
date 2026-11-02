@@ -91,7 +91,10 @@ defmodule AlterneraProxy.Proxy.RecordingOutage do
     # the outage sees its start, and the exchange sets it only when the
     # database was up, so the retries that fail through the outage leave
     # the time it began.
-    case :atomics.compare_exchange(flag(), 1, 0, System.monotonic_time(:millisecond)) do
+    # A monotonic clock may read 0, which would read as up.
+    now = max(System.monotonic_time(:millisecond), 1)
+
+    case :atomics.compare_exchange(flag(), 1, 0, now) do
       :ok ->
         Logger.error(
           "[RecordingOutage] the recording database is unreachable " <>
@@ -113,19 +116,27 @@ defmodule AlterneraProxy.Proxy.RecordingOutage do
   """
   @spec database_up() :: :up | :already_up
   def database_up do
-    # The flag, the outage's start, is taken and cleared in one step.
-    case :atomics.exchange(flag(), 1, 0) do
-      0 ->
-        :already_up
-
-      since ->
-        duration_ms = System.monotonic_time(:millisecond) - since
-        shed = take_shed()
-        Logger.info("[RecordingOutage] the recording database is back after #{duration_ms}ms")
-        :telemetry.execute(@up_event, %{duration_ms: duration_ms, shed: total(shed)}, %{})
-        report_shed(shed, duration_ms)
-        :up
+    # A read first: every insert that lands comes through here, and the
+    # common case writes nothing. The counts are taken while the flag still
+    # stands, so a new outage cannot begin before they are, and none of its
+    # own rows are swept into this report; the flag, the outage's start,
+    # is then taken and cleared in one step.
+    if :atomics.get(flag(), 1) == 0 do
+      :already_up
+    else
+      shed = take_shed()
+      recover(:atomics.exchange(flag(), 1, 0), shed)
     end
+  end
+
+  defp recover(0, _shed), do: :already_up
+
+  defp recover(since, shed) do
+    duration_ms = System.monotonic_time(:millisecond) - since
+    Logger.info("[RecordingOutage] the recording database is back after #{duration_ms}ms")
+    :telemetry.execute(@up_event, %{duration_ms: duration_ms, shed: total(shed)}, %{})
+    report_shed(shed, duration_ms)
+    :up
   end
 
   @doc """
