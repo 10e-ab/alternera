@@ -51,6 +51,7 @@ defmodule AlterneraProxy.Assistant.Conversation do
     define :set_agent_session
     define :set_model
     define :set_effort
+    define :set_permission_mode
     define :switch_tenant
     define :count_turn
     define :mine
@@ -99,6 +100,12 @@ defmodule AlterneraProxy.Assistant.Conversation do
       description "Choose the reasoning level the conversation's API backend uses from the next turn; nil means the installation's default."
       require_atomic? false
       accept [:effort]
+    end
+
+    update :set_permission_mode do
+      description "Choose the permission mode the conversation's coding agent runs in from the next turn; nil means the default, which asks."
+      require_atomic? false
+      accept [:permission_mode]
     end
 
     update :switch_tenant do
@@ -176,6 +183,13 @@ defmodule AlterneraProxy.Assistant.Conversation do
       public? true
 
       description "The reasoning level this conversation's API backend uses, chosen in the sidebar; nil means the installation's default. It may change between turns."
+    end
+
+    attribute :permission_mode, :string do
+      allow_nil? true
+      public? true
+
+      description "The permission mode this conversation's coding agent runs in, chosen in the sidebar; nil means the default, which asks. It may change between turns."
     end
 
     attribute :agent_session_id, :string do

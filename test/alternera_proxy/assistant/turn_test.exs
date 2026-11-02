@@ -3,6 +3,7 @@ defmodule AlterneraProxy.Assistant.TurnTest do
   use ExUnit.Case, async: false
 
   alias AlterneraProxy.Assistant.Agent.Claude
+  alias AlterneraProxy.Assistant.ToolScope
   alias AlterneraProxy.Assistant.Turn
   alias AlterneraProxy.FakeAgent
 
@@ -95,6 +96,23 @@ defmodule AlterneraProxy.Assistant.TurnTest do
     refute Enum.any?(events, &match?({:result, _}, &1))
   end
 
+  test "an agent in the mode the conversation picked runs on", %{dir: dir} do
+    turn = start_turn(dir, "auto_mode", input: %{permission_mode: "auto"})
+
+    assert {events, {:done, _info}} = collect(turn)
+    assert Enum.any?(events, &match?({:result, _}, &1))
+  end
+
+  test "an agent in another mode than the one picked is stopped", %{dir: dir} do
+    turn =
+      start_turn(dir, "auto_mode",
+        input: %{permission_mode: "acceptEdits"},
+        sleep_before_result: 30
+      )
+
+    assert {_events, {:error, {:permission_mode, "auto"}}} = collect(turn)
+  end
+
   test "no result line: the exit status and the stderr tail", %{dir: dir} do
     File.mkdir_p!(Path.join(dir, "logs"))
     File.write!(Path.join(dir, "logs/conversation.stderr.log"), "an earlier turn's line\n")
@@ -185,6 +203,32 @@ defmodule AlterneraProxy.Assistant.TurnTest do
       refute "mcp__alternera_proxy__update_tenant_basic" in tools
       refute "mcp__alternera_proxy" in tools
       assert "mcp__alternera_proxy__assistant_permission" in argv
+    end
+
+    test "a picked mode reaches the CLI; one that is not offered runs as the default", %{
+      dir: dir
+    } do
+      mode = fn picked ->
+        argv = Claude.argv(input(dir, %{permission_mode: picked}))
+        Enum.at(argv, Enum.find_index(argv, &(&1 == "--permission-mode")) + 1)
+      end
+
+      for {value, _label} <- Claude.modes(), do: assert(mode.(value) == value)
+      assert mode.(nil) == "manual"
+      assert mode.("bypassPermissions") == "manual"
+    end
+
+    # `auto` runs a tool that is merely left out of --allowedTools without
+    # asking; only an `ask` rule keeps the card there.
+    test "every tool that needs a card is an ask rule, in every mode", %{dir: dir} do
+      for {mode, _label} <- Claude.modes() do
+        argv = Claude.argv(input(dir, %{permission_mode: mode}))
+        settings = Enum.at(argv, Enum.find_index(argv, &(&1 == "--settings")) + 1)
+        %{"permissions" => %{"ask" => ask}} = Jason.decode!(settings)
+
+        assert Enum.sort(ask) ==
+                 Enum.sort(Enum.map(ToolScope.needs_card(), &"mcp__alternera_proxy__#{&1}"))
+      end
     end
 
     test "later turns resume; a folder brings the built-in tools and the extra folders", %{

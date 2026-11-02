@@ -33,6 +33,7 @@ defmodule AlterneraProxy.Assistant.Backends do
   require Logger
 
   alias AlterneraProxy.Assistant.Agent.AnthropicApi
+  alias AlterneraProxy.Assistant.Agent.Claude
   alias AlterneraProxy.Assistant.Agent.OpenaiApi
   alias AlterneraProxy.Assistant.Availability
   alias AlterneraProxy.Assistant.ContextWindow
@@ -133,6 +134,24 @@ defmodule AlterneraProxy.Assistant.Backends do
     ],
     "openai_api" => [{"none", "Off"}, {"low", "Low"}, {"medium", "Medium"}, {"high", "High"}]
   }
+
+  @doc """
+  The permission modes a conversation on `id` may pick, as `{value, label}`
+  in order, the first being the default. Empty for an API backend, which
+  the proxy runs itself: its tool loop has no modes.
+  """
+  @spec permission_modes(String.t()) :: [{String.t(), String.t()}]
+  def permission_modes("claude_code"), do: Claude.modes()
+  def permission_modes(_id), do: []
+
+  @doc """
+  The permission mode a turn of a conversation on `id` runs in: the
+  conversation's pick when the backend offers it, else nil (the default).
+  """
+  @spec effective_permission_mode(String.t(), String.t() | nil) :: String.t() | nil
+  def effective_permission_mode(id, mode) do
+    if is_binary(mode) and List.keymember?(permission_modes(id), mode, 0), do: mode, else: nil
+  end
 
   @doc """
   The reasoning levels a conversation on `id` may pick, as `{value, label}`

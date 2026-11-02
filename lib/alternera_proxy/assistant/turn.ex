@@ -17,8 +17,9 @@ defmodule AlterneraProxy.Assistant.Turn do
     - `{:mcp_failed, server, status}` — our MCP server did not connect;
       the agent is killed at once, since it would run without the proxy's
       tools and its permission tool;
-    - `{:permission_mode, mode}` — the agent's init line reports a mode that
-      does not ask (it ignored `--permission-mode manual`); killed at once;
+    - `{:permission_mode, mode}` — the agent's init line reports another
+      mode than the turn was started in (it ignored `--permission-mode`);
+      killed at once;
     - `:unknown_session` — `--resume` named a session the agent no longer
       has;
     - `{:no_result, exit_status, stderr_tail}` — the agent exited without
@@ -59,9 +60,9 @@ defmodule AlterneraProxy.Assistant.Turn do
   @batch_ms 150
   @ceiling_ms 30 * 60_000
   @grace_ms 5_000
-  # The permission modes the agent may run in: `--permission-mode manual`
-  # reports itself as "default" on the init line (spike, 2.1.302).
-  @asking_modes ["default", "manual"]
+  # `--permission-mode manual` reports itself as "default" on the init line
+  # (spike, 2.1.302).
+  @default_modes ["default", "manual"]
   # How long the agent may take to exit after its result line before its
   # process group is ended (a child it started can hold stdout open, and the
   # Port reports the exit only once stdout closes).
@@ -301,15 +302,21 @@ defmodule AlterneraProxy.Assistant.Turn do
         Logger.error("Assistant #{state.label}: MCP server #{server} is #{status} in the agent")
         %{state | outcome: {:error, event}}
 
-      {:init, %{permission_mode: mode}} = event when mode not in @asking_modes ->
-        # The CLI ignored --permission-mode manual (a renamed value, a new
-        # version): it would run tools without asking. Stop before it acts.
-        Logger.error(
-          "Assistant #{state.label}: the agent runs in permission mode #{inspect(mode)}, not one that asks; stopping it"
-        )
+      {:init, %{permission_mode: mode}} = event ->
+        if expected_mode?(mode, state.spec) do
+          send(state.owner, {:turn_event, self(), event})
+          state
+        else
+          # The CLI ignored --permission-mode (a renamed value, a new version,
+          # a mode this login cannot use): it would run tools under other
+          # rules than the conversation shows. Stop before it acts.
+          Logger.error(
+            "Assistant #{state.label}: the agent runs in permission mode #{inspect(mode)}, not #{inspect(requested_mode(state.spec))}; stopping it"
+          )
 
-        send(state.owner, {:turn_event, self(), event})
-        %{state | outcome: {:error, {:permission_mode, mode}}}
+          send(state.owner, {:turn_event, self(), event})
+          %{state | outcome: {:error, {:permission_mode, mode}}}
+        end
 
       {:result, result} = event ->
         state = flush_text(state)
@@ -428,6 +435,15 @@ defmodule AlterneraProxy.Assistant.Turn do
     {complete, [rest]} = data |> String.split("\n") |> Enum.split(-1)
     {complete, rest}
   end
+
+  defp expected_mode?(reported, spec) do
+    case requested_mode(spec) do
+      "manual" -> reported in @default_modes
+      mode -> reported == mode
+    end
+  end
+
+  defp requested_mode(spec), do: Map.get(spec, :permission_mode, "manual")
 
   defp file_size(path) do
     case File.stat(path) do

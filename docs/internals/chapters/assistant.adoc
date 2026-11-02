@@ -138,11 +138,27 @@ with `scripts/assistant_spike.sh`:
   clears it on purpose, with an API backend's history files, and appends a
   `:context_cleared` row that the sidebar draws as a separator; the
   transcript above it stays.
-* `--permission-mode manual`, always: the machine's own settings may
-  default to a mode that approves by itself. The init line reports the
-  mode the agent actually runs in (`manual` shows as `default`); any other
-  mode, as from a CLI that ignored the flag, kills the turn at once
-  (`{:permission_mode, mode}`).
+* `--permission-mode`, always: the machine's own settings may default to
+  a mode that approves by itself. It is `manual`, or what the conversation
+  picked in the sidebar: `Conversation.permission_mode` through
+  `ConversationServer.set_permission_mode/3`, one of `Agent.Claude.modes/0`
+  (`manual`, `acceptEdits`, `plan`, `auto`; allowed during a turn, applied
+  from the next one). What a mode does is the CLI's; the proxy adds no
+  logic of its own. `bypassPermissions` and `dontAsk` are not offered, and
+  an API backend has no modes (`Backends.permission_modes/1`). The init line
+  reports the mode the agent actually runs in (`manual` shows as
+  `default`); any other mode than the requested one, as from a CLI that
+  ignored the flag, kills the turn at once (`{:permission_mode, mode}`).
+  In `plan` the agent's `ExitPlanMode` reaches the permission tool, so the
+  plan arrives as a card; the plan applies to the turn, and the next turn
+  starts in the conversation's mode again.
+* `--settings` with `Agent.Claude.settings/0`: an `ask` rule for every
+  tool in `ToolScope.needs_card/0`. Leaving those tools out of
+  `--allowedTools` is enough in `manual` and `acceptEdits`, but in `auto`
+  the CLI's classifier decides what is not listed and ran a delete with no
+  card (spike, 2.1.316). An `ask` rule holds in every mode, so these tools
+  reach the permission tool whatever the conversation's mode. In `auto` the
+  classifier still decides built-in tools and the user's other MCP servers.
 * `--permission-prompt-tool mcp__alternera_proxy__assistant_permission`
   and `--allowedTools` listing, comma-separated, the permission tool and
   every proxy tool in `ToolScope.pre_approved/0` (`Agent.Claude.allowed_tools/0`).
@@ -171,7 +187,8 @@ with `scripts/assistant_spike.sh`:
   session's join, focus, leave and `propose_review_verdict` (a person takes
   a proposal in their own review, <<web-application>>); each shows
   as a card after it ran. The permission tool must not itself need permission.
-  Built-in tools and the user's other MCP servers still ask. The system
+  Built-in tools and the user's other MCP servers still ask, unless the
+  conversation's mode says otherwise (above). The system
   prompt (`PageContext`) also tells the agent not to save a draft on its
   own: it asks in the conversation, and calls `commit_editing_session`
   only after the user says to save, so the card confirms a save the user

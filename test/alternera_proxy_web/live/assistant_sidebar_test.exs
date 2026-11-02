@@ -362,6 +362,73 @@ defmodule AlterneraProxyWeb.AssistantSidebarTest do
       assert [%{backend: "openai_api", effort: "low"}] = Conversations.list_mine(ctx.admin)
     end
 
+    test "the permission mode picker lists the modes and saves the pick on the conversation",
+         ctx do
+      {conversation, _server} = conversation_with_server(ctx, "simple_text")
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+      eventually(view, "#assistant-permission-mode option[value='plan']")
+
+      for {value, label} <- [
+            {"manual", "Ask"},
+            {"acceptEdits", "Accept edits"},
+            {"plan", "Plan"},
+            {"auto", "Auto"}
+          ] do
+        assert has_element?(view, "#assistant-permission-mode option[value='#{value}']", label)
+      end
+
+      assert has_element?(view, "#assistant-permission-mode option[value='manual'][selected]")
+
+      view
+      |> form("#assistant-permission-mode-form", %{"permission_mode" => "plan"})
+      |> render_change()
+
+      assert_receive {:assistant, _, {:conversation_changed, %{permission_mode: "plan"}}}, 5_000
+
+      assert Ash.get!(Conversation, conversation.id, authorize?: false).permission_mode == "plan"
+    end
+
+    test "an API backend has no permission mode picker", ctx do
+      put_openai_backend()
+
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+      assert has_element?(view, "#assistant-new-heading #assistant-effort")
+      refute has_element?(view, "#assistant-permission-mode")
+
+      {:ok, conversation} =
+        Conversation.start(%{tenant_id: ctx.tenant.id, backend: "openai_api"}, actor: ctx.admin)
+
+      {:ok, _server} = Conversations.open(conversation.id, turn_opts: [batch_ms: 20])
+      on_exit(fn -> stop_servers() end)
+
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+      eventually(view, "#assistant-conversation-heading #assistant-effort")
+      refute has_element?(view, "#assistant-permission-mode")
+    end
+
+    test "a permission mode picked before the first message is the new conversation's", ctx do
+      {:ok, view, _html} = live(ctx.conn, ~p"/search")
+      render_async(view, 5_000)
+
+      assert has_element?(
+               view,
+               "#assistant-new-heading #assistant-permission-mode option[value='acceptEdits']"
+             )
+
+      view
+      |> form("#assistant-permission-mode-form", %{"permission_mode" => "acceptEdits"})
+      |> render_change()
+
+      send_message(view, "hi")
+
+      on_exit(fn -> stop_servers() end)
+      eventually(view, "#assistant-conversation-heading", "hi")
+      assert [%{permission_mode: "acceptEdits"}] = Conversations.list_mine(ctx.admin)
+    end
+
     test "Clear context draws the separator and resets the context share", ctx do
       conversation_with_server(ctx, "simple_text")
       {:ok, view, _html} = live(ctx.conn, ~p"/search")

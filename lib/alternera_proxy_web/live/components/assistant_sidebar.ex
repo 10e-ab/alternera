@@ -80,6 +80,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
     |> assign(:queue, %{items: [], held?: false})
     |> assign(:next_model, nil)
     |> assign(:next_effort, nil)
+    |> assign(:next_permission_mode, nil)
     |> assign(:notice, nil)
   end
 
@@ -338,7 +339,12 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
   # which the server refuses when that tenant does not let the user in.
   defp ensure_conversation(%{assigns: %{conversation: nil}} = socket, _page_context) do
     user = socket.assigns.current_user
-    %{next_model: next_model, next_effort: next_effort} = socket.assigns
+
+    %{
+      next_model: next_model,
+      next_effort: next_effort,
+      next_permission_mode: next_permission_mode
+    } = socket.assigns
 
     case Conversations.start(user, user.current_tenant_id) do
       {:ok, conversation} ->
@@ -348,6 +354,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
           |> show(conversation)
           |> apply_next_model(next_model)
           |> apply_next_effort(next_effort)
+          |> apply_next_permission_mode(next_permission_mode)
 
         if socket.assigns.server, do: {:ok, socket}, else: {:error, :not_opened, socket}
 
@@ -410,6 +417,31 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
           socket,
           :notice,
           {:error, "The reasoning level could not be set; the default is used."}
+        )
+    end
+  end
+
+  # A permission mode picked before the conversation existed, like the
+  # model above.
+  defp apply_next_permission_mode(socket, nil), do: socket
+  defp apply_next_permission_mode(%{assigns: %{server: nil}} = socket, _mode), do: socket
+
+  defp apply_next_permission_mode(socket, mode) do
+    %{server: server, current_user: user} = socket.assigns
+
+    case ConversationServer.set_permission_mode(server, user, mode) do
+      :ok ->
+        socket
+
+      {:error, reason} ->
+        Logger.warning(
+          "[Assistant] picked permission mode #{inspect(mode)} not applied: #{inspect(reason)}"
+        )
+
+        assign(
+          socket,
+          :notice,
+          {:error, "The permission mode could not be set; the default is used."}
         )
     end
   end
@@ -543,6 +575,33 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
         {:error, reason} ->
           Logger.warning("[Assistant] reasoning level not changed: #{inspect(reason)}")
           assign(socket, :notice, {:error, "The reasoning level could not be changed."})
+
+        nil ->
+          socket
+      end
+
+    {:noreply, socket}
+  end
+
+  # Like the model: kept until the first message starts the conversation.
+  def handle_event(
+        "set_permission_mode",
+        %{"permission_mode" => mode},
+        %{assigns: %{conversation: nil}} = socket
+      ),
+      do: {:noreply, assign(socket, :next_permission_mode, if(mode == "", do: nil, else: mode))}
+
+  def handle_event("set_permission_mode", %{"permission_mode" => mode}, socket) do
+    %{server: server, current_user: user} = socket.assigns
+
+    socket =
+      case server && ConversationServer.set_permission_mode(server, user, mode) do
+        :ok ->
+          socket
+
+        {:error, reason} ->
+          Logger.warning("[Assistant] permission mode not changed: #{inspect(reason)}")
+          assign(socket, :notice, {:error, "The permission mode could not be changed."})
 
         nil ->
           socket
@@ -719,7 +778,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
               {Backends.label(@conversation.backend)}
             </span>
           </div>
-          <div class="mt-1 flex items-center gap-3 min-w-0">
+          <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
             <span
               :if={context_usage(@messages)}
               id="assistant-context"
@@ -738,6 +797,11 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
               backend={@conversation.backend}
               source={@backend_source}
               value={@conversation.effort}
+              myself={@myself}
+            />
+            <.mode_picker
+              backend={@conversation.backend}
+              value={@conversation.permission_mode}
               myself={@myself}
             />
             <.alternera_button
@@ -829,6 +893,7 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
               value={@next_effort}
               myself={@myself}
             />
+            <.mode_picker backend={@backend} value={@next_permission_mode} myself={@myself} />
           </div>
           <p
             :if={@conversation == nil}
@@ -1015,6 +1080,37 @@ defmodule AlterneraProxyWeb.Components.AssistantSidebar do
       {"", "Default (#{Backends.default_effort_label(backend, source)})"}
       | Backends.efforts(backend)
     ]
+
+  attr :backend, :string, required: true
+  attr :value, :string, default: nil
+  attr :myself, :any, required: true
+
+  # The permission mode a conversation's turns run in: shown for a backend
+  # that has modes (the coding agent; the API backends have none to pick).
+  # What a mode does is the CLI's; the first option is the default, so there
+  # is no separate "Default" entry.
+  defp mode_picker(assigns) do
+    ~H"""
+    <.form
+      :if={Backends.permission_modes(@backend) != []}
+      for={%{}}
+      id="assistant-permission-mode-form"
+      phx-change="set_permission_mode"
+      phx-target={@myself}
+      class="shrink-0 [&_label]:sr-only"
+    >
+      <.alternera_select
+        id="assistant-permission-mode"
+        name="permission_mode"
+        label="Permission mode"
+        value={@value || "manual"}
+        options={Backends.permission_modes(@backend)}
+        title="How much the agent may do without asking, from the next turn. The proxy's deletes, settings and saves ask in every mode."
+        class="py-0.5 text-xs"
+      />
+    </.form>
+    """
+  end
 
   # How full the context was at the end of the latest turn that reported it,
   # nothing once the context was cleared since (`ConversationServer` records it on the `:result` row; a row read back
