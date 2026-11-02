@@ -672,7 +672,12 @@ two decisions.
 First, a *test header* on the `CONNECT` (`TestMatcher.check_test_header/1`)
 sends the tunnel to the mocked island, where the proxy terminates TLS with
 a certificate for the host and answers from the test instead of dialling
-anything.
+anything. The answer needs no request body, but its bytes are still on the
+socket and would be read as the next request, so a chunked body or one of
+the streaming threshold or more is discarded as it arrives
+(`TlsBodyDrain`), never held in memory. A drain has 5 minutes in all, since
+the sender decides how long a body runs; past that the request fails and
+the connection closes. A smaller body is read and dropped.
 
 Second, `should_intercept_connect?/3` decides between interception and a
 blind tunnel. The rule is short and its order matters:
