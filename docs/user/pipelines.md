@@ -3956,7 +3956,9 @@ this pipeline reads after its Continue, and **Variables**, what the
 pipelines after this one start with. A row this pipeline's own steps set
 or changed is marked **set here**; the others came in with the
 [inputs](#inputs-from-other-pipelines) and went through unchanged. Values
-are masked as a step's variables are.
+are masked as a step's variables are. A value that is a JSON object or
+array, or well-formed XML, is formatted and coloured in a box of its own,
+with a copy button, as a body is.
 
 Beside each value, **Recorded** is what the exchange ended with when it
 went through: the last variables any pipeline recorded on it, every
@@ -4715,7 +4717,9 @@ shown here; the **Configuration** tab has them.
 - **Response**: the whole test's expectations, each with its latest result.
 - **No node** (close the node): the test's name, labels, whether it is
   enabled, its **Store seed** and **Ignore** tabs, the **Last run**,
-  **History** and **Check staleness**.
+  **History** and **Check staleness**. A failed run lists each expectation
+  and why it failed; **Expected and actual** unfolds the two values, a JSON
+  or XML one formatted in a box with a copy button.
 
 **Edit**, in the footer, edits the test. The Tests tab never edits the
 pipeline: going to it stops the pipeline's editing, keeping its draft, and in

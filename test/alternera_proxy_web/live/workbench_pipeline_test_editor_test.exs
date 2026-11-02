@@ -199,6 +199,8 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineTestEditorTest do
     click(view, "#p0-pte-run")
     assert outcome(view) == "failed"
     assert has_element?(view, "#p0-pte-result-failures", "status code")
+    assert has_element?(view, "#p0-pte-result-failure-0-why.text-orange-700")
+    assert has_element?(view, "details#p0-pte-result-failure-0-values:not([open])", "Actual")
     [_, held, total] = Regex.run(~r/(\d+) of (\d+) assertions held/, counts_text(view))
     assert String.to_integer(held) < String.to_integer(total)
 

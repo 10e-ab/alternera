@@ -61,7 +61,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewOutputsMaskingTest do
       %{
         "path" => "before/0",
         "outcome" => "applied",
-        "vars" => %{"token" => @secret},
+        "vars" => %{
+          "token" => @secret,
+          "event" => ~s({"id":"evt_1"}),
+          "doc" => "<a><b>1</b></a>",
+          "plain" => "[not json]"
+        },
         "summary" => %{"header_vars" => %{"token" => "authorization"}}
       }
     ])
@@ -120,5 +125,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewOutputsMaskingTest do
            )
 
     refute render(element(view, "#pipeline-preview")) =~ "tok-from-header"
+  end
+
+  test "a JSON or XML value is shown formatted in the body viewer", ctx do
+    user = MaskingFixtures.member(ctx.tenant, "log_viewer")
+    {:ok, view, _html} = live(log_in_user(ctx.conn, user), "/pipelines/#{ctx.wrapper.id}/edit")
+
+    assert has_element?(
+             view,
+             "pre#pipeline-preview-output-var-event-recorded[data-is-json='true']",
+             ~s("id": "evt_1")
+           )
+
+    assert has_element?(
+             view,
+             "pre#pipeline-preview-output-var-doc-recorded[data-is-xml='true']",
+             "<b>1</b>"
+           )
+
+    # Bracketed, not JSON: it stays a line of text.
+    refute has_element?(view, "pre#pipeline-preview-output-var-plain-recorded")
+
+    assert has_element?(
+             view,
+             "#pipeline-preview-output-var-plain span[data-column='recorded']",
+             "[not json]"
+           )
   end
 end

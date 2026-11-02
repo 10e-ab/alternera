@@ -5964,6 +5964,10 @@ names who set each input in `start` and `inner` (`by`, `writers/3`): the
 pipeline of the write the value ended with, in today's order. The panel
 draws Values and On the way out in one box, "Outputs to other
 pipelines", styled as the Inputs box, each outer pipeline a folded row.
+A value in Values that decodes to a non-empty JSON object or array, or
+that `XmlFormatter.xml_content?/2` accepts, goes through
+`BeforeAfterComponents.body_pane/1` on a row of its own; the rest stay a
+line of text, a mask token such as `[REDACTED]` among them.
 The Inputs box mirrors it: Values (the groups and Parameters) and On the
 way in, `PreviewInputs`' `way_in`, the outer executions' request-head
 step entries (`entry_phase/1`), outermost first, as recorded; the

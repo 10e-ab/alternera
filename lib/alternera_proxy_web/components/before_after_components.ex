@@ -723,6 +723,27 @@ defmodule AlterneraProxyWeb.Components.BeforeAfterComponents do
   defp viewer_body_type(:request), do: "probe"
   defp viewer_body_type(:response), do: "response"
 
+  @doc """
+  The content type of a text worth `body_pane/1`: a JSON object or array
+  with something in it, or well-formed XML. Nil for anything else, a mask
+  token such as `[REDACTED]` among them, which stays a line of text.
+  """
+  @spec structured_content_type(String.t()) :: String.t() | nil
+  def structured_content_type(text) when is_binary(text) do
+    cond do
+      json_collection?(text) -> "application/json"
+      XmlFormatter.xml_content?("", text) -> "application/xml"
+      true -> nil
+    end
+  end
+
+  defp json_collection?(text) do
+    case Jason.decode(text) do
+      {:ok, value} when is_map(value) or is_list(value) -> value not in [%{}, []]
+      _not_a_collection -> false
+    end
+  end
+
   @doc "A value as one line of text."
   def format_value(value) when is_binary(value), do: value
   def format_value(value) when is_list(value), do: Enum.map_join(value, ", ", &format_value/1)

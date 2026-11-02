@@ -88,6 +88,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
   require Logger
 
   import Phoenix.LiveView, only: [start_async: 3, send_update_after: 3]
+  import AlterneraProxyWeb.AlterneraCoreComponents, only: [alternera_detail_list: 1]
   import AlterneraProxyWeb.Components.Callout, only: [callout: 1]
   import AlterneraProxyWeb.Components.Disclosure, only: [disclosure_chevron: 1]
   import AlterneraProxyWeb.Components.EnabledSwitch, only: [switch_button: 1]
@@ -103,6 +104,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
   alias AlterneraProxy.Testing.PipelineTest
   alias AlterneraProxy.Testing.PipelineTests
   alias AlterneraProxy.Workers.TestStalenessChecker
+  alias AlterneraProxyWeb.Components.BeforeAfterComponents
   alias AlterneraProxyWeb.Components.SavePipelineTest
   alias AlterneraProxyWeb.NotificationHelpers
   alias AlterneraProxyWeb.ObservatoryLive.StatusColours
@@ -111,6 +113,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
   alias AlterneraProxyWeb.PipelinesLive.TestStatus
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.TestWriteAccess
+  alias Phoenix.LiveView.JS
 
   @events ~w(toggle_tests tests_run_all tests_run tests_accept tests_delete save_pipeline_test
     tests_run_saved tests_toggle_history tests_show_version tests_toggle_auto
@@ -1544,7 +1547,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
 
   @doc """
   What a run's result says beyond its pill: a failure's table of the
-  expectations that did not hold (type, expected, actual, why), the
+  expectations that did not hold (type and why, with the expected and
+  actual values folded under the why), the
   sentence `describe/1` gives for any other outcome but a pass. The values
   are recorded traffic, shown as the mask token when `masked`. The
   pipeline test editor (`Workbench.PipelineTestEditorItem`) adds a cell of
@@ -1562,8 +1566,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
       <thead>
         <tr>
           <th>Expectation</th>
-          <th>Expected</th>
-          <th>Actual</th>
           <th>Why</th>
           <th :if={@failure_actions != []}><span class="sr-only">Actions</span></th>
         </tr>
@@ -1574,19 +1576,47 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
           id={"#{@dom_id}-failure-#{index}"}
         >
           <td>{humanize(failure[:type])}</td>
-          <td class="font-mono break-all">
-            {if @masked, do: DataMasker.mask_value(), else: shown(failure[:expected])}
-          </td>
-          <td class="font-mono break-all">
-            {if @masked, do: DataMasker.mask_value(), else: shown(failure[:actual])}
-          </td>
-          <td>
-            {if @masked,
-              do: "The values are recorded traffic, masked for you.",
-              else: failure[:reason] && to_string(failure[:reason])}
-            <span :if={not @masked and failure[:paths] not in [nil, []]} class="block">
-              Differs at <span class="font-mono">{Enum.join(failure[:paths], ", ")}</span>
-            </span>
+          <td class="min-w-0">
+            <p
+              id={"#{@dom_id}-failure-#{index}-why"}
+              class={[
+                "font-medium",
+                !@masked && "text-orange-700 dark:text-orange-300"
+              ]}
+            >
+              {if @masked,
+                do: "The values are recorded traffic, masked for you.",
+                else: failure[:reason] && to_string(failure[:reason])}
+              <span
+                :if={not @masked and failure[:paths] not in [nil, []]}
+                class="block font-normal"
+              >
+                Differs at <span class="font-mono">{Enum.join(failure[:paths], ", ")}</span>
+              </span>
+            </p>
+            <details
+              id={"#{@dom_id}-failure-#{index}-values"}
+              phx-mounted={JS.ignore_attributes(["open"])}
+              class="mt-1"
+            >
+              <summary class="cursor-pointer select-none text-gray-500 dark:text-gray-300">
+                Expected and actual
+              </summary>
+              <div class="mt-1 space-y-2">
+                <.failure_value
+                  id={"#{@dom_id}-failure-#{index}-expected"}
+                  label="Expected"
+                  value={failure[:expected]}
+                  masked={@masked}
+                />
+                <.failure_value
+                  id={"#{@dom_id}-failure-#{index}-actual"}
+                  label="Actual"
+                  value={failure[:actual]}
+                  masked={@masked}
+                />
+              </div>
+            </details>
           </td>
           <td :if={@failure_actions != []}>
             {render_slot(@failure_actions, failure)}
@@ -1606,6 +1636,56 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
     </p>
     """
   end
+
+  attr :id, :string, required: true
+  attr :label, :string, required: true
+  attr :value, :any, required: true
+  attr :masked, :boolean, required: true
+
+  # An expected or actual value: JSON or XML whole in the body viewer, with
+  # its formatting and copy button; anything else a line cut for the table.
+  defp failure_value(%{masked: false} = assigns) do
+    text = payload_text(assigns.value)
+
+    assigns =
+      assign(assigns,
+        text: text,
+        content_type: text && BeforeAfterComponents.structured_content_type(text)
+      )
+
+    ~H"""
+    <BeforeAfterComponents.body_pane
+      :if={@content_type}
+      id={@id}
+      side={:response}
+      caption={@label}
+      body={@text}
+      content_type={@content_type}
+    />
+    <.alternera_detail_list :if={!@content_type} layout="inline" size="xs" label_width="w-16">
+      <:item label={@label} class="min-w-0 font-mono break-all">{shown(@value)}</:item>
+    </.alternera_detail_list>
+    """
+  end
+
+  defp failure_value(assigns) do
+    ~H"""
+    <.alternera_detail_list layout="inline" size="xs" label_width="w-16">
+      <:item label={@label} class="min-w-0 font-mono break-all">{DataMasker.mask_value()}</:item>
+    </.alternera_detail_list>
+    """
+  end
+
+  defp payload_text(value) when is_binary(value), do: value
+
+  defp payload_text(value) when is_map(value) or is_list(value) do
+    case Jason.encode(value) do
+      {:ok, text} -> text
+      {:error, _reason} -> nil
+    end
+  end
+
+  defp payload_text(_value), do: nil
 
   # ── wording ────────────────────────────────────────────────────────────
 

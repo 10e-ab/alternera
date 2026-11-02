@@ -1587,7 +1587,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
               data-differs={to_string(row.differs?)}
               class="contents"
             >
-              <span class="break-all">
+              <span class={["break-all", row.structured? && "col-span-full"]}>
                 {row.label}
                 <span
                   :if={row.written?}
@@ -1602,26 +1602,70 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
                   differs
                 </span>
               </span>
-              <span
-                data-column="preview"
-                class={[
-                  "break-all whitespace-pre-wrap",
-                  is_nil(row.preview) && "font-sans italic text-gray-400 dark:text-gray-500"
-                ]}
-              >{row.preview || "not set"}</span>
-              <span
-                :if={@recorded?}
-                data-column="recorded"
-                class={[
-                  "break-all whitespace-pre-wrap",
-                  is_nil(row.recorded) && "font-sans italic text-gray-400 dark:text-gray-500"
-                ]}
-              >{row.recorded || recorded_note(row.recorded_state)}</span>
+              <div class={[
+                if(row.structured?,
+                  do: "col-span-full grid gap-2 mb-2 font-sans",
+                  else: "contents"
+                ),
+                row.structured? && @recorded? && "grid-cols-2"
+              ]}>
+                <.output_value
+                  id={"#{@dom_prefix}pipeline-preview-output-#{kind}-#{row.name}-preview"}
+                  column="preview"
+                  caption={if(@recorded?, do: "This preview", else: "Value")}
+                  text={row.preview}
+                  content_type={row.preview_type}
+                  missing="not set"
+                />
+                <.output_value
+                  :if={@recorded?}
+                  id={"#{@dom_prefix}pipeline-preview-output-#{kind}-#{row.name}-recorded"}
+                  column="recorded"
+                  caption="Recorded"
+                  text={row.recorded}
+                  content_type={row.recorded_type}
+                  missing={recorded_note(row.recorded_state)}
+                />
+              </div>
             </div>
           </div>
         </div>
       </div>
     </.section>
+    """
+  end
+
+  attr :id, :string, required: true
+  attr :column, :string, required: true
+  attr :caption, :string, required: true
+  attr :text, :string, default: nil
+  attr :content_type, :string, default: nil
+  attr :missing, :string, required: true
+
+  # A value as plain text, or in the body viewer when it is JSON or XML.
+  defp output_value(%{content_type: nil} = assigns) do
+    ~H"""
+    <span
+      data-column={@column}
+      class={[
+        "break-all whitespace-pre-wrap",
+        is_nil(@text) && "font-sans italic text-gray-400 dark:text-gray-500"
+      ]}
+    >{@text || @missing}</span>
+    """
+  end
+
+  defp output_value(assigns) do
+    ~H"""
+    <div data-column={@column} class="min-w-0">
+      <BeforeAfterComponents.body_pane
+        id={@id}
+        side={:response}
+        caption={@caption}
+        body={@text}
+        content_type={@content_type}
+      />
+    </div>
     """
   end
 
@@ -1644,6 +1688,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
   defp output_row(name, prefix, values, written, record, recorded?) do
     preview = preview_value(values, name)
     recorded_text = recorded_text(record)
+    preview_type = structured_type(preview)
+    recorded_type = structured_type(recorded_text)
 
     %{
       name: name || "all",
@@ -1651,6 +1697,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
       preview: preview,
       recorded: recorded_text,
       recorded_state: record && record.state,
+      preview_type: preview_type,
+      recorded_type: recorded_type,
+      structured?: not is_nil(preview_type || recorded_type),
       written?: name in written,
       # Against a recording at all, a value only one side has differs
       # too; one the record cut or redacted cannot be compared.
@@ -1669,6 +1718,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
 
   defp recorded_text(%{state: :ok, text: text}), do: text
   defp recorded_text(_record), do: nil
+
+  defp structured_type(nil), do: nil
+  defp structured_type(text), do: BeforeAfterComponents.structured_content_type(text)
 
   # Two shown values hold the same value: the same text, or the same JSON
   # (a script's object keeps its keys in the order written, the record
