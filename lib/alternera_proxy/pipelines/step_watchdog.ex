@@ -196,7 +196,11 @@ defmodule AlterneraProxy.Pipelines.StepWatchdog do
   def handle_info({:overdue, ref}, state) do
     case :ets.take(@table, ref) do
       [{^ref, pid, verdict}] ->
+        # The verdict first, so the owner's `:DOWN` finds it; the kill
+        # before the log line, so a slow logger never delays a kill or
+        # the timers queued behind it in this one process.
         :ets.insert(@table, {{:verdict, pid}, verdict, System.monotonic_time(:millisecond)})
+        Process.exit(pid, :kill)
 
         Logger.error(
           "Pipeline step #{inspect(verdict.step_id)} (#{verdict.plugin}) of pipeline " <>
@@ -204,8 +208,6 @@ defmodule AlterneraProxy.Pipelines.StepWatchdog do
             "#{verdict.time_left_ms} ms in #{verdict.phase} and was stopped" <>
             if(verdict.exchange_id, do: " (exchange #{verdict.exchange_id})", else: "")
         )
-
-        Process.exit(pid, :kill)
 
       [] ->
         :ok
