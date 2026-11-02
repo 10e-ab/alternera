@@ -2579,10 +2579,12 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     :saved_output,
     :call,
     :header_vars,
+    :writes_response,
     "fingerprint",
     "saved_output",
     "call",
-    "header_vars"
+    "header_vars",
+    "writes_response"
   ]
 
   defp without_internal(%{} = summary), do: Map.drop(summary, @internal_summary_keys)

@@ -76,7 +76,8 @@ defmodule AlterneraProxy.Pipelines.Preview do
   runs dry; one with a saved output (the pipeline map's `:step_outputs`)
   writes the saved writes, so the steps after it can be previewed, and its
   outcome's summary carries `saved_output` (when, from where, stale or
-  not). A step that raises is caught by the runner as on live traffic. The result holds raw values, and what
+  not). An Implementation of own steps that only such a step would have
+  answered goes on with the recorded response. A step that raises is caught by the runner as on live traffic. The result holds raw values, and what
   changed is judged on them (`:changed` on the request and response,
   `:changed?` on a body). `mask/2` then prepares it for display with the
   shared masking code (`DataMasker.shown_headers/3`, `shown_url/3`,
@@ -355,7 +356,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
         source,
         request,
         forwarded,
-        Keyword.put(opts, :answer_only, answer_only?(exchange, opts))
+        Keyword.put(opts, :answer_only, answer_only?(exchange, opts) and not would_write?(shared))
       )
 
     {source, upstream, upstream_played} =
@@ -439,7 +440,10 @@ defmodule AlterneraProxy.Pipelines.Preview do
     %{
       tenant_id: tenant_id,
       played: played,
-      upstream: not_called(upstream, prepared),
+      upstream:
+        upstream
+        |> not_called(prepared)
+        |> recorded_answer(source == :recorded and would_write?(shared)),
       pivot: pivot_state(pipeline),
       match: match(pipeline, request),
       request: %{
@@ -1303,6 +1307,11 @@ defmodule AlterneraProxy.Pipelines.Preview do
     end)
   end
 
+  # A step's dry run would have written the response
+  # (`Runner.building_answer/2`'s `:would_write`): the request never comes
+  # to the upstream call, so an answer-only site's 404 is not its answer.
+  defp would_write?(shared), do: match?(%{building: %{would_write?: true}}, shared)
+
   defp not_found?(%Ash.Error.Query.NotFound{}), do: true
   defp not_found?(%{errors: errors}) when is_list(errors), do: Enum.any?(errors, &not_found?/1)
   defp not_found?(_error), do: false
@@ -1874,6 +1883,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
       case Runner.building_answer(result.exchange.building, prepared) do
         {:ok, summary} -> %{result | status: :respond, answer: summary.answer}
         {:error, error} -> %{result | status: :error, error: error}
+        :would_write -> result
       end
     else
       result
@@ -2042,6 +2052,11 @@ defmodule AlterneraProxy.Pipelines.Preview do
       do: %{upstream | state: "not_called", playable?: false},
       else: upstream
   end
+
+  # The steps' dry run left the answer unknown (`would_write?/1`): what the
+  # preview shows is the recording, which the upstream node says.
+  defp recorded_answer(%{} = upstream, true), do: Map.put(upstream, :recorded_answer?, true)
+  defp recorded_answer(upstream, _answer), do: upstream
 
   # -- the response head -------------------------------------------------------
 

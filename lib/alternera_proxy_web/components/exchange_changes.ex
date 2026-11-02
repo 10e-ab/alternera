@@ -820,6 +820,7 @@ defmodule AlterneraProxyWeb.Components.ExchangeChanges do
         |> steps()
         |> Enum.map(&step_body_outcome(&1, side))
         |> Enum.reject(&is_nil/1)
+        |> without_applied(pipeline_level)
 
       Enum.map(pipeline_level ++ step_level, fn outcome ->
         %{
@@ -830,6 +831,21 @@ defmodule AlterneraProxyWeb.Components.ExchangeChanges do
       end)
     end)
   end
+
+  # A step that ran in the body phase is `applied` whatever it did to the
+  # body (a Request may only read it). The pipeline's outcome says what
+  # became of the body: `unchanged`, and no step of it rewrote anything.
+  defp without_applied(step_level, [outcome]) do
+    if to_string(detail(outcome, :status)) == "unchanged",
+      do:
+        Enum.reject(
+          step_level,
+          &(to_string(detail(&1, :status) || detail(&1, :outcome)) == "applied")
+        ),
+      else: step_level
+  end
+
+  defp without_applied(step_level, []), do: step_level
 
   @doc false
   # A step's own body outcome on `side`, when the recording keeps one: the

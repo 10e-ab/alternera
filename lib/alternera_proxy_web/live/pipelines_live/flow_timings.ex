@@ -24,6 +24,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimings do
           calls: %{String.t() => non_neg_integer()},
           rows: [{String.t(), non_neg_integer(), String.t()}],
           status: pos_integer() | nil,
+          recorded_answer?: boolean(),
           method: String.t() | nil,
           requested_at: DateTime.t() | nil,
           user: String.t() | nil,
@@ -42,6 +43,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimings do
       calls: calls(FlowState.recorded_steps(state)),
       rows: rows(exchange),
       status: status(preview, exchange),
+      recorded_answer?: recorded_answer?(preview),
       method: method(preview, exchange),
       requested_at: exchange && Map.get(exchange, :requested_at),
       user: exchange && user_name(Map.get(exchange, :proxy_user)),
@@ -64,6 +66,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimings do
 
   defp status(_preview, %{} = exchange), do: int(Map.get(exchange, :status_code))
   defp status(_preview, _none), do: nil
+
+  # The status is the recording's though the pipeline makes its own answer:
+  # a step's dry run would have written it (`Preview`'s `recorded_answer?`).
+  defp recorded_answer?(%{dry: {:ok, %{upstream: %{recorded_answer?: true}}}}), do: true
+  defp recorded_answer?(_preview), do: false
 
   # The method the client sent: the exchange's, else the dry run's
   # request as it came in.

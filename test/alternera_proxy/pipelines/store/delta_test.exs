@@ -46,6 +46,37 @@ defmodule AlterneraProxy.Pipelines.Store.DeltaTest do
     assert replayed.msg.headers == %{"Authorization" => "b", "X-New" => "n"}
   end
 
+  test "a step's dry run that would write the response carries over" do
+    building = %{
+      pipeline_id: "p",
+      status: nil,
+      headers: %{},
+      body: nil,
+      step_id: nil,
+      written?: false,
+      would_write?: false
+    }
+
+    with_building = fn building ->
+      frame(:request, %{
+        msg: request(%{}),
+        ex: %{
+          vars: %{},
+          request: nil,
+          response: nil,
+          steps: %{},
+          building: building,
+          secrets: []
+        }
+      })
+    end
+
+    before = with_building.(building)
+    after_frame = with_building.(%{building | would_write?: true})
+
+    assert round_trip(before, after_frame, before).ex.building.would_write?
+  end
+
   test "a set keeps the target's spelling of an existing header" do
     before = frame(:request, %{msg: request(%{"x-rate" => "0"})})
     after_frame = frame(:request, %{msg: request(%{"x-rate" => "1"})})

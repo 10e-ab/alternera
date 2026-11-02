@@ -108,6 +108,118 @@ defmodule AlterneraProxy.Pipelines.PreviewFlowTest do
     assert %{status: :error, error: %{type: "no_response"}} = result.request_stop
   end
 
+  describe "a Request that writes the response, run dry" do
+    defp carrier,
+      do: %{
+        "id" => "carrier",
+        "plugin" => "request",
+        "settings" => %{
+          "method" => "GET",
+          "url" => "https://backend.example/rates",
+          "proxy_user_id" => "0192f0c4-0000-7000-8000-000000000001",
+          "targets" => [%{"output" => "status", "to" => %{"in" => "response_status"}}]
+        }
+      }
+
+    test "does not fail no_response: the preview goes on with the recording" do
+      result = run(pipeline([carrier()]))
+
+      assert result.request_stop == nil
+      assert result.response.after.status == 200
+      assert result.upstream.state == "not_called"
+      assert result.upstream.recorded_answer?
+    end
+
+    test "written to the response body, in a Try, the Catch does not run" do
+      step =
+        carrier()
+        |> put_in(["settings", "source"], %{"in" => "request_body"})
+        |> put_in(["settings", "method"], "POST")
+        |> put_in(["settings", "targets"], [
+          %{"output" => "body", "to" => %{"in" => "response_body"}}
+        ])
+
+      try = %{
+        "id" => "try-carrier",
+        "type" => "try",
+        "steps" => [step],
+        "catches" => [
+          %{
+            "errors" => ["*"],
+            "steps" => [
+              %{"id" => "fallback", "plugin" => "respond", "settings" => %{"status" => 200}}
+            ]
+          }
+        ]
+      }
+
+      posted =
+        Map.merge(exchange(), %{
+          method: "POST",
+          request_headers: %{"content-type" => "application/json"},
+          request_text_body: ~s({"postal_code":"11122"})
+        })
+
+      result =
+        Preview.run(pipeline([try]), posted, body_transformations_enabled: true, body_cap: 10_000)
+
+      assert result.request_stop == nil
+      assert result.response.after.status == 200
+    end
+
+    test "an answer-only site keeps the recording: the request reaches no upstream" do
+      posted_exchange =
+        Map.merge(exchange(), %{
+          method: "POST",
+          request_headers: %{"content-type" => "application/json"},
+          request_text_body: ~s({"postal_code":"11122"})
+        })
+
+      answer_only = fn flow ->
+        Preview.run(pipeline(flow), posted_exchange,
+          body_transformations_enabled: true,
+          body_cap: 10_000,
+          answer_only: true
+        )
+      end
+
+      assert answer_only.([carrier()]).response.after.status == 200
+
+      posted = carrier() |> put_in(["settings", "source"], %{"in" => "request_body"})
+
+      assert answer_only.([posted]).response.after.status == 200
+    end
+
+    test "After runs on the recording" do
+      result =
+        run(
+          pipeline([], %{
+            before: [],
+            implementation: [carrier()],
+            after: [set_response_header("down", "x-down")]
+          })
+        )
+
+      assert result.request_stop == nil
+      assert result.response.after.headers["x-down"] == "1"
+    end
+
+    test "an answer of the steps' own is not marked recorded" do
+      refute run(pipeline([produce("make", "made here")])).upstream[:recorded_answer?]
+    end
+
+    test "a row that writes a variable leaves no_response standing" do
+      step =
+        put_in(carrier()["settings"]["targets"], [
+          %{"output" => "status", "to" => %{"in" => "vars", "name" => "got"}}
+        ])
+
+      result = run(pipeline([step]))
+
+      assert %{status: :error, error: %{type: "no_response"}} = result.request_stop
+    end
+  end
+
   test "a saved call replays into the step's current targets" do
     step = %{
       "id" => "google",

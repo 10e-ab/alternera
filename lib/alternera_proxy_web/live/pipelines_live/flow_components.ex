@@ -2257,6 +2257,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         id={"#{@ctx.id}-response-status"}
         status_code={@ctx.timings.status}
       />
+      <.alternera_badge
+        :if={(@side == "response" and @ctx.timings) && @ctx.timings.recorded_answer?}
+        id={"#{@ctx.id}-response-recorded"}
+        color="gray"
+        variant="small"
+        title="A dry run calls nothing: this is the response the exchange recorded."
+      >
+        recorded
+      </.alternera_badge>
       <%!-- Tests: the test's method, in place of the previewed exchange's,
            and how its run ended. --%>
       <.alternera_badge
@@ -3265,8 +3274,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       end
 
     # The Upstream or Continue is no step a dry run reports (it uses the
-    # recorded response): it never fades.
-    not node.pivot? and MapSet.member?(scopes, scope) and not Map.has_key?(map, node.path)
+    # recorded response): it never fades. Nor does a Try or a branch with a
+    # step inside it that ran: it reports no outcome of its own, and its
+    # fade would take that step down with it.
+    not node.pivot? and MapSet.member?(scopes, scope) and not Map.has_key?(map, node.path) and
+      not ran_inside?(node, map)
+  end
+
+  defp ran_inside?(%{path: path}, map) do
+    inside = path <> "/"
+    Enum.any?(map, fn {key, _outcome} -> String.starts_with?(key, inside) end)
   end
 
   attr :outcome, :map, default: nil

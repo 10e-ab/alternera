@@ -2619,6 +2619,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
     do:
       "This site has no upstream: live traffic gets the proxy's 404 Not Found, and After does not run."
 
+  defp upstream_summary(%{recorded_answer?: true}),
+    do:
+      "A step would make this response; a dry run calls nothing, so the steps below run on the recorded response"
+
   defp upstream_summary(%{state: "not_called"}),
     do: "No upstream call: the Implementation's own steps make the response"
 

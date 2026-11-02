@@ -3719,7 +3719,10 @@ hold them too. A badge on the card and on the step's row in the
 preview says what the preview uses for the step:
 
 - **Dry run · writes nothing**: no output is kept; the step only says
-  what it would call.
+  what it would call. When its To rows would have made the response of
+  an [implementation of its own](#an-implementation-of-its-own), the
+  preview goes on with the recorded response, and the flow's Response
+  end says **recorded** beside the status.
 - **Using output of a run**: the output of the last **Run**.
 - **Using recorded call**: the output of the call the step made on live
   traffic (**Use the recorded call**, below), or, with nothing kept, of

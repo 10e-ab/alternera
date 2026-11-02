@@ -858,11 +858,19 @@ defmodule AlterneraProxy.Plugins.Request do
         would_call: "#{opts.method} #{url}",
         as_proxy_user_id: opts.proxy_user_id,
         targets: Enum.map(rows(opts), &describe_row/1),
+        writes_response: writes_response?(rows(opts)),
         fingerprint: fingerprint,
         call: call
       },
       opts
     )
+  end
+
+  # Whether a row writes the response: the call that would fill it is not
+  # made, so a flow that answers with it must not read as having no answer
+  # (`Runner.building_answer/2`).
+  defp writes_response?(rows) do
+    Enum.any?(rows, &(&1.to.in in [:response_status, :response_headers, :response_body]))
   end
 
   # The variables the step's header rows write, for the header's own

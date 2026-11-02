@@ -307,7 +307,7 @@ defmodule AlterneraProxy.Pipelines.Store.Delta do
   defp apply_building(frame, building) do
     case Map.get(frame.ex, :building) do
       %{} = current ->
-        own = Map.take(building, [:status, :headers, :body, :step_id, :written?])
+        own = Map.take(building, [:status, :headers, :body, :step_id, :written?, :would_write?])
         %{frame | ex: Map.put(frame.ex, :building, Map.merge(current, own))}
 
       _none ->

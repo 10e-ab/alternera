@@ -191,6 +191,85 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExchangeTest do
   # Configuration previews on the exchange: nothing to switch to.
   defp preview(_view, _id \\ "pipeline-flow"), do: :ok
 
+  test "a Try fades with a step of it that ran only when nothing in it ran", %{
+    conn: conn,
+    tenant: tenant,
+    exchange: exchange
+  } do
+    pipeline =
+      create_pipeline(tenant, %{
+        name: "Rates #{System.unique_integer([:positive])}",
+        implementation: [
+          %{
+            "type" => "try",
+            "id" => "try-carrier",
+            "steps" => [
+              %{
+                "id" => "stamp",
+                "plugin" => "rewrite",
+                "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"x-a" => "1"}}]}
+              }
+            ],
+            "catches" => [
+              %{
+                "errors" => ["*"],
+                "then" => "continue",
+                "steps" => [
+                  %{"id" => "fallback", "plugin" => "respond", "settings" => %{"status" => 200}}
+                ]
+              }
+            ]
+          }
+        ]
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?exchange=#{exchange.id}")
+
+    assert has_element?(view, "[id='pipeline-flow-node-implementation/0']")
+
+    refute has_element?(
+             view,
+             "[id='pipeline-flow-node-implementation/0'].alternera-flow-node-idle"
+           )
+
+    assert has_element?(
+             view,
+             "[id^='pipeline-flow-node-implementation/0/'].alternera-flow-node-idle"
+           )
+  end
+
+  test "a response only a dry-run step would make says it is the recorded one", %{
+    conn: conn,
+    tenant: tenant,
+    exchange: exchange
+  } do
+    pipeline =
+      create_pipeline(tenant, %{
+        name: "Rates #{System.unique_integer([:positive])}",
+        implementation: [
+          %{
+            "id" => "carrier",
+            "plugin" => "request",
+            "settings" => %{
+              "method" => "GET",
+              "url" => "https://carrier.example/rates",
+              "proxy_user_id" => create_proxy_user(tenant, %{pipelines_may_act_as: true}).id,
+              "targets" => [%{"output" => "status", "to" => %{"in" => "response_status"}}]
+            }
+          }
+        ]
+      })
+
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow?exchange=#{exchange.id}")
+
+    assert has_element?(view, "#pipeline-flow-response-recorded", "recorded")
+
+    plain = create_pipeline(tenant, %{name: "Plain #{System.unique_integer([:positive])}"})
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{plain}/flow?exchange=#{exchange.id}")
+
+    refute has_element?(view, "#pipeline-flow-response-recorded")
+  end
+
   describe "a called pipeline opened from its caller" do
     test "is dry-run as the call runs it, with the inputs the call passed", %{
       conn: conn,

@@ -1814,7 +1814,11 @@ it is recorded (`note_building/3`). When the request side ends,
 `check_answer/1` (status 200 when none was written, the content type from
 its `Content-Type` header), with `pipeline_id` the pipeline and `step_id`
 that step; nothing written is an `Error` `no_response`, which goes to
-On error. That happens in `finish_cascade/2`, or in the request body
+On error. On a dry run a Request whose rows write the response sends
+nothing, so it notes `would_write?` instead (`writes_response` in its
+`would_call` summary, `note_would_write/2`): with nothing written,
+`building_answer/2` returns `:would_write`, neither answer nor failure,
+and a preview goes on with the recorded response. That happens in `finish_cascade/2`, or in the request body
 phase's tail (`request_body_tail/2`) when a step of the pipeline's
 request side reads the request body: `plan_body/4` then holds the body, and `runs_unheld?/3`
 makes the codec run the phase on a request without one. The stop is served

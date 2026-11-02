@@ -282,7 +282,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
   response (status, headers, body), the pipeline, and the last step that
   wrote it. It becomes the answer when the request side ends
   (`finish_cascade/2`, or the request body phase when a step of it reads
-  the body); nothing written, and the flow fails `no_response`.
+  the body); nothing written, and the flow fails `no_response`, unless a
+  step's dry run said it would write it (`would_write?`).
   """
   @type building :: %{
           pipeline_id: String.t() | nil,
@@ -290,7 +291,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
           headers: map(),
           body: binary() | nil,
           step_id: String.t() | nil,
-          written?: boolean()
+          written?: boolean(),
+          would_write?: boolean()
         }
 
   @typedoc """
@@ -1048,7 +1050,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
       headers: %{},
       body: nil,
       step_id: nil,
-      written?: false
+      written?: false,
+      would_write?: false
     }
 
   defp finish(result, :cont, _value), do: result
@@ -1215,6 +1218,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
         case building_answer(exchange(request).building, last) do
           {:ok, summary} -> {Map.put(request, :pipeline_result, summary), applied}
           {:error, error} -> fail_cascade(request, applied, error)
+          :would_write -> {request, applied}
         end
 
       match?(%{kind: :upstream}, pivot(last)) and Map.get(request, :no_upstream?) == true ->
@@ -1273,9 +1277,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
   The answer an Implementation of own steps made (`t:building/0`): `{:ok, stop}`
   with the status its steps wrote (200 when none), their headers and
   body; `{:error, error}` with `no_response` when they wrote nothing, or
-  `invalid_result` when what they wrote is no answer (`check_answer/1`).
+  `invalid_result` when what they wrote is no answer (`check_answer/1`);
+  `:would_write` on a dry run, when nothing was written but a step would
+  have (`would_write?`): what it would write is not known, so no answer
+  and no failure can be told, and a preview goes on with the recording.
   """
-  @spec building_answer(building() | nil, map()) :: {:ok, map()} | {:error, Error.t()}
+  @spec building_answer(building() | nil, map()) ::
+          {:ok, map()} | {:error, Error.t()} | :would_write
   def building_answer(%{written?: true} = building, pipeline) do
     answer = %{
       status: building.status || 200,
@@ -1318,6 +1326,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
          )}
     end
   end
+
+  def building_answer(%{would_write?: true}, _pipeline), do: :would_write
 
   def building_answer(_none, pipeline) do
     no_response(pipeline)
@@ -1973,6 +1983,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
         {:error, error} ->
           %{acc | status: :error, value: error, failing: index}
+
+        :would_write ->
+          acc
       end
     else
       acc
@@ -4907,6 +4920,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
     case Map.get(extras, :writes, []) do
       [] ->
+        frame = note_would_write(frame, summary)
         {:applied, %{frame | msg: new_message}, outcome(step, frame, :applied, summary, nil)}
 
       writes ->
@@ -5180,6 +5194,18 @@ defmodule AlterneraProxy.Pipelines.Runner do
       frame
     end
   end
+
+  # A step that ran dry and says it would write the response (the
+  # `writes_response` of a Request's `would_call` summary).
+  defp note_would_write(frame, %{writes_response: true}) do
+    if building_frame?(frame) do
+      %{frame | ex: %{frame.ex | building: %{frame.ex.building | would_write?: true}}}
+    else
+      frame
+    end
+  end
+
+  defp note_would_write(frame, _summary), do: frame
 
   # Planning a streamed body (`plan_body/4`): a step that streams adds its
   # filter, the first that holds marks the plan held, and every step after
@@ -5489,6 +5515,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
     case result do
       {:ok, new_body, %{} = summary} when Body.is_body(new_body) ->
+        frame = note_would_write(frame, summary)
+
         {:applied, %{frame | body: Body.wrap(new_body)},
          outcome(step, frame, :applied, summary, nil)}
         |> keep_values(step, body_output(%{}, step, new_body))
@@ -5558,10 +5586,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
     end
   end
 
-  defp body_writes(step, frame, new_body, new_type, [], summary),
-    do:
-      {:ok, %{frame | body: new_body, content_type: new_type},
-       outcome(step, frame, :applied, summary, nil)}
+  defp body_writes(step, frame, new_body, new_type, [], summary) do
+    frame = note_would_write(frame, summary)
+
+    {:ok, %{frame | body: new_body, content_type: new_type},
+     outcome(step, frame, :applied, summary, nil)}
+  end
 
   defp body_writes(step, frame, new_body, new_type, writes, summary) do
     case write_all(with_limits(body_view(frame, new_body), frame), writes, frame) do

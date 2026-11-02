@@ -360,6 +360,27 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionsModalChangesTest do
     assert text(doc, "#pipeline-changes-response-body-not-shown") =~ "was not kept"
   end
 
+  describe "a step that ran in the body phase without rewriting the body" do
+    setup do
+      %{step: %{"plugin" => "request", "response_body" => %{"outcome" => "applied"}}}
+    end
+
+    test "is no rewrite when the pipeline says the body is unchanged", %{step: step} do
+      doc =
+        render_modal(exchange(), [
+          execution("e1", [step], %{"body" => %{"response" => %{"status" => "unchanged"}}})
+        ])
+
+      assert count(doc, "#pipeline-changes-response-body-not-shown") == 0
+    end
+
+    test "still reads as one on a recording with no pipeline outcome", %{step: step} do
+      doc = render_modal(exchange(), [execution("e1", [step])])
+
+      assert text(doc, "#pipeline-changes-response-body-not-shown") =~ "was not kept"
+    end
+  end
+
   test "an exchange without an original head still shows the URL the executions recorded" do
     steps = [%{"plugin" => "rewrite", "outcome" => "applied", "summary" => %{}}]
 
