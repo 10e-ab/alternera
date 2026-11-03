@@ -169,7 +169,13 @@ defmodule AlterneraProxy.Proxy.JwksCache do
         {:noreply, put_in(state.fetching[issuer], {ref, [from | waiters]})}
 
       _ ->
-        task = Task.async(fn -> {issuer, do_fetch(issuer)} end)
+        # Not linked: a fetch that crashes arrives as `:DOWN` and fails that
+        # issuer's waiters, not this process and its table.
+        task =
+          Task.Supervisor.async_nolink(AlterneraProxy.TaskSupervisor, fn ->
+            {issuer, do_fetch(issuer)}
+          end)
+
         {:noreply, put_in(state.fetching[issuer], {task.ref, [from]})}
     end
   end
