@@ -6,10 +6,15 @@ defmodule AlterneraProxy.Proxy.Streaming.PhaseTask do
   phase that hangs ends at the bound (`bound_ms/0`) with an answer instead
   of a held socket (`docs/STEP_TIMEOUT_ENFORCEMENT.md`).
 
-  Both codecs use it where they run a phase and wait: the HTTP/1.1
-  forwarder for the request decision and every response-side phase, the
-  HTTP/2 codec for the response-side phases, which run in its loop. (The
-  HTTP/2 request decision is a task the loop does not wait for,
+  The HTTP/1.1 forwarder runs the request decision and every
+  response-side phase through `phase/3` and waits: its connection process
+  serves one exchange. The HTTP/2 codec serves every stream of a
+  connection, so it waits only for a held request body's steps and when
+  `H2HolderCodec`'s cap on phases pending is reached; otherwise it starts
+  a response-side phase with `start/1` and goes on serving the other
+  streams, and turns what comes back (the task's `{:pipeline_task, token,
+  result}`, its `:DOWN`, or the bound passing) into the same answer with
+  `settle/3`. (The HTTP/2 request decision is a task of its own,
   `H2HolderCodec.start_decision/5`.) The task copies a test's own
   settings-cache and engine instances, the mark that lets the watchdog
   kill it (`PipelineHook.decision_pdict_entries/0`) and the caller's log
@@ -40,17 +45,19 @@ defmodule AlterneraProxy.Proxy.Streaming.PhaseTask do
       PipelineHook.max_step_timeout_ms() + 1_000
   end
 
+  @typedoc "A task `start/1` started: its pid, its monitor and the token its answer carries."
+  @type task :: %{pid: pid(), monitor: reference(), token: reference()}
+
   @doc """
-  `fun` in a task under `AlterneraProxy.TaskSupervisor`, waited for here
-  with `bound_ms/0` as the limit: `{:ok, result}`; `{:raised, kind,
-  reason, stacktrace}` when it raised, threw or exited; `{:died, pid,
-  reason}` when the task died before answering (a step's timeout killed
-  it); `:bound` when the bound passed, the task killed and the kill
-  logged under `label` (what the phase is, for the log line). A task that
-  cannot start runs `fun` in the calling process, logged.
+  `fun` in a task under `AlterneraProxy.TaskSupervisor`, not waited for:
+  the task sends `{:pipeline_task, token, result}` to the caller, where
+  `result` is `{:ok, value}` or `{:raised, kind, reason, stacktrace}`, and
+  the caller monitors it. The caller keeps the bound (`bound_ms/0`)
+  itself and kills the task when it passes. `{:error, reason}` when the
+  task could not start.
   """
-  @spec run((-> term()), String.t()) :: result()
-  def run(fun, label) do
+  @spec start((-> term())) :: {:ok, task()} | {:error, term()}
+  def start(fun) do
     pdict = SettingsCache.instance_pdict_entries() ++ PipelineHook.decision_pdict_entries()
     metadata = Logger.metadata()
     parent = self()
@@ -63,8 +70,35 @@ defmodule AlterneraProxy.Proxy.Streaming.PhaseTask do
     end
 
     case Task.Supervisor.start_child(AlterneraProxy.TaskSupervisor, task) do
-      {:ok, pid} ->
-        monitor = Process.monitor(pid)
+      {:ok, pid} -> {:ok, %{pid: pid, monitor: Process.monitor(pid), token: token}}
+      {:error, reason} -> {:error, reason}
+    end
+  end
+
+  @doc """
+  A task `start/1` started, stopped without its answer: the task killed,
+  its monitor dropped and an answer already sent discarded.
+  """
+  @spec stop(task()) :: :ok
+  def stop(%{pid: pid, monitor: monitor, token: token}) do
+    Process.exit(pid, :kill)
+    Process.demonitor(monitor, [:flush])
+    flush(token)
+  end
+
+  @doc """
+  `fun` in a task (`start/1`), waited for here with `bound_ms/0` as the
+  limit: `{:ok, result}`; `{:raised, kind, reason, stacktrace}` when it
+  raised, threw or exited; `{:died, pid, reason}` when the task died
+  before answering (a step's timeout killed it); `:bound` when the bound
+  passed, the task killed and the kill logged under `label` (what the
+  phase is, for the log line). A task that cannot start runs `fun` in the
+  calling process, logged.
+  """
+  @spec run((-> term()), String.t()) :: result()
+  def run(fun, label) do
+    case start(fun) do
+      {:ok, %{pid: pid, monitor: monitor, token: token} = task} ->
         bound = bound_ms()
 
         receive do
@@ -76,10 +110,8 @@ defmodule AlterneraProxy.Proxy.Streaming.PhaseTask do
             {:died, pid, reason}
         after
           bound ->
-            Process.exit(pid, :kill)
-            Process.demonitor(monitor, [:flush])
-            flush(token)
-            Logger.error("#{label} ran past #{bound}ms and was stopped; answering 502")
+            stop(task)
+            log_bound(label, bound)
             :bound
         end
 
@@ -94,6 +126,14 @@ defmodule AlterneraProxy.Proxy.Streaming.PhaseTask do
   end
 
   @doc """
+  Logs that the phase `label` ran past `bound` milliseconds and was
+  stopped, for a caller that keeps the bound of a `start/1` task itself.
+  """
+  @spec log_bound(String.t(), pos_integer()) :: :ok
+  def log_bound(label, bound),
+    do: Logger.error("#{label} ran past #{bound}ms and was stopped; answering 502")
+
+  @doc """
   A phase on `exchange` (the response head's steps, a held body's, On
   error for an upstream failure) through `run/2`: `{:ok, result}` is what
   `phase` returned, or re-raised here when it raised, so the caller's own
@@ -104,8 +144,17 @@ defmodule AlterneraProxy.Proxy.Streaming.PhaseTask do
   """
   @spec phase(PipelineHook.exchange() | nil, String.t(), (-> term())) ::
           {:ok, term()} | {:stopped, PipelineHook.exchange()}
-  def phase(exchange, label, phase) do
-    case run(phase, label) do
+  def phase(exchange, label, phase), do: settle(run(phase, label), exchange, label)
+
+  @doc """
+  What a phase's task came back with (`run/2`'s result, or the answer,
+  `:DOWN` or bound of a `start/1` task) as `phase/3` answers it: `{:ok,
+  result}`, re-raised when the phase raised, or `{:stopped, exchange}`.
+  """
+  @spec settle(result(), PipelineHook.exchange() | nil, String.t()) ::
+          {:ok, term()} | {:stopped, PipelineHook.exchange()}
+  def settle(result, exchange, label) do
+    case result do
       {:ok, result} ->
         {:ok, result}
 

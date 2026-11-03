@@ -11,6 +11,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
   timeout is stopped with the task (`Pipelines.StepWatchdog`) and the
   stream answered 502 at once, naming the step.
 
+  The response side runs the same way (`H2HolderCodec.start_phase/6`): a
+  stream whose response head or response body steps sleep does not hold
+  the next stream, what the upstream sends meanwhile follows the head
+  whole, and a client reset while they run is honoured.
+
   async: false — the rows are written by the application's recorder
   buffers, which reach the test's sandbox only in shared mode.
   """
@@ -34,6 +39,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
 
     def init(settings), do: {:ok, settings}
     def requirements(%{"side" => "response"}), do: [:response]
+    def requirements(%{"side" => "response_body"}), do: [:response_body]
     def requirements(_opts), do: [:request]
 
     def request(request, _opts, _context) do
@@ -44,6 +50,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
     def response(response, _opts, _context) do
       Process.sleep(400)
       {:ok, response, %{}}
+    end
+
+    def response_body(body, _opts, _context) do
+      Process.sleep(400)
+      {:ok, body, %{}}
     end
 
     def editor, do: __MODULE__
@@ -136,14 +147,16 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
   end
 
   # The cached pipeline's request side, or its response side (`side:
-  # :response`), with `Sleeper` as its last step, with `step_opts`
-  # (`Runner.prepare_with/6`); a sleeper put before is replaced.
+  # :response`, or `:response_body` for a step on the response body), with
+  # `Sleeper` as its last step, with `step_opts` (`Runner.prepare_with/6`);
+  # a sleeper put before is replaced.
   defp put_sleeper(tenant, pipeline, step_opts) do
-    {side, step_opts} = Keyword.pop(step_opts, :side, :request)
+    {phase, step_opts} = Keyword.pop(step_opts, :side, :request)
+    side = if phase == :response_body, do: :response, else: phase
     cached = Pipelines.Engine.cached_pipelines(tenant.id)
     assert is_list(cached)
     identity = %{tenant_id: tenant.id, pipeline_id: pipeline.id, pipeline_name: "slow"}
-    settings = if side == :response, do: %{"side" => "response"}, else: %{}
+    settings = if phase == :request, do: %{}, else: %{"side" => Atom.to_string(phase)}
 
     without = fn steps -> Enum.reject(steps, &(Map.get(&1, :id) == "sleeper")) end
 
@@ -268,6 +281,112 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
     conn = connect(ctx.tenant.id)
     conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
     {_conn, "200", "echo:", _headers} = read_response(conn, 1)
+  end
+
+  test "a stream whose response steps wait does not hold the next stream", ctx do
+    put_sleeper(ctx.tenant, ctx.pipeline, side: :response, policy: :continue)
+    conn = connect(ctx.tenant.id)
+    conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
+    # Stream 1's head is in its response steps before stream 3 is sent.
+    Process.sleep(100)
+    conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
+
+    {conn, "200", "echo:", _headers} = read_response(conn, 3)
+    {_conn, "200", "echo:", _headers} = read_response(conn, 1)
+  end
+
+  test "the body that arrives while the response steps wait follows the head whole", ctx do
+    put_sleeper(ctx.tenant, ctx.pipeline, side: :response, policy: :continue)
+    conn = connect(ctx.tenant.id)
+    body = String.duplicate("payload ", 50_000)
+
+    conn =
+      conn
+      |> send_request_streamed(1, post_headers(ctx.authority, "/slow"), body)
+      |> open_receive_windows(1, 1_000_000)
+
+    {_conn, "200", echoed, _headers} = read_response(conn, 1)
+    assert echoed == "echo:" <> body
+  end
+
+  # Through the H1 bridge the translator sends `:exchange_done` and exits
+  # while the head is in its steps: the event waits behind the phase, and
+  # its exit is no lost notification.
+  test "a bridge that finishes while the response steps wait is no leak", ctx do
+    tenant = AlterneraProxy.TestHelpers.create_tenant(%{allowed_outbound_protocols: [:http1]})
+    put_sleeper(tenant, slow_pipeline(tenant), side: :response, policy: :continue)
+    previous = Logger.level()
+    Logger.configure(level: :error)
+    on_exit(fn -> Logger.configure(level: previous) end)
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        conn = connect(tenant.id)
+        conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
+        {_conn, "200", "echo:", _headers} = read_response(conn, 1)
+      end)
+
+    refute log =~ "stream entry may leak"
+  end
+
+  test "a client reset while the response steps wait is honoured", ctx do
+    put_sleeper(ctx.tenant, ctx.pipeline, side: :response, policy: :continue)
+    conn = connect(ctx.tenant.id)
+    conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
+    Process.sleep(100)
+    :ok = :gen_tcp.send(conn.sock, encode_frame(0x3, 0, 1, <<0x8::32>>))
+
+    conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
+    {conn, "200", "echo:", _headers} = read_response(conn, 3)
+
+    # The steps' late answer is dropped and the connection serves on.
+    Process.sleep(@sleep_ms)
+    conn = send_request(conn, 5, get_headers(ctx.authority, "/fast"))
+    {_conn, "200", "echo:", _headers} = read_response(conn, 5)
+  end
+
+  test "steps that outlast the idle timeout keep the connection open", ctx do
+    # The decision sleeps 400 ms, then the response steps sleep 400 ms,
+    # each past the connection's 200 ms idle timeout with nothing else on it.
+    put_sleeper(ctx.tenant, ctx.pipeline, policy: :continue)
+    conn = connect(ctx.tenant.id, idle_timeout_ms: 200)
+    conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
+    {conn, "200", "echo:", _headers} = read_response(conn, 1)
+
+    put_sleeper(ctx.tenant, ctx.pipeline, side: :response, policy: :continue)
+    conn = send_request(conn, 3, get_headers(ctx.authority, "/slow"))
+    {_conn, "200", "echo:", _headers} = read_response(conn, 3)
+  end
+
+  test "a stream whose response body steps wait does not hold the next stream", ctx do
+    put_sleeper(ctx.tenant, ctx.pipeline, side: :response_body, policy: :continue)
+    conn = connect(ctx.tenant.id)
+    conn = send_request(conn, 1, post_headers(ctx.authority, "/slow"), "held")
+    Process.sleep(100)
+    conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
+
+    {conn, "200", "echo:", _headers} = read_response(conn, 3)
+    {_conn, "200", "echo:held", _headers} = read_response(conn, 1)
+  end
+
+  test "a response body step past its timeout is stopped and the response replaced", ctx do
+    watch_kills(ctx.tenant.id)
+
+    put_sleeper(ctx.tenant, ctx.pipeline,
+      side: :response_body,
+      policy: :continue,
+      timeout_ms: 50
+    )
+
+    conn = connect(ctx.tenant.id)
+    started = System.monotonic_time(:millisecond)
+    conn = send_request(conn, 1, post_headers(ctx.authority, "/slow"), "held")
+    {conn, "502", _body, _headers} = read_response(conn, 1)
+    assert System.monotonic_time(:millisecond) - started < @sleep_ms
+    assert_receive {:step_killed, %{step_id: "sleeper"}}
+
+    conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
+    {_conn, "200", "echo:", _headers} = read_response(conn, 3)
   end
 
   test "a decision past its bound is stopped and the stream answered 502", ctx do
