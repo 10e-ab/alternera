@@ -118,14 +118,23 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
 
   defp site_issuer(_reverse, iss, _tenant_id) when not is_binary(iss), do: :absent
 
+  # An issuer that cannot be read is passed over, so it fails only its own
+  # tokens: the first such error is the answer only when no other issuer of
+  # the site is the token's.
   defp site_issuer(reverse, iss, tenant_id) do
     reverse
     |> Map.get(:trusted_issuer_ids, [])
     |> Enum.reduce_while(:absent, fn id, acc ->
       case issuer(id) do
-        {:ok, %{issuer: ^iss, tenant_id: ^tenant_id} = issuer} -> {:halt, {:ok, issuer}}
-        {:ok, _other} -> {:cont, acc}
-        {:error, detail} -> {:halt, {:error, detail}}
+        {:ok, %{issuer: ^iss, tenant_id: ^tenant_id} = issuer} ->
+          {:halt, {:ok, issuer}}
+
+        {:ok, _other} ->
+          {:cont, acc}
+
+        {:error, detail} ->
+          Logger.error("[JwtSignIn] trusted issuer #{id} could not be read: #{inspect(detail)}")
+          {:cont, if(acc == :absent, do: {:error, detail}, else: acc)}
       end
     end)
     |> case do

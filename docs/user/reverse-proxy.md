@@ -333,7 +333,9 @@ A token is accepted when it is signed with one of the provider's keys
 (an RSA, elliptic-curve or Ed25519 signature; a token with no signature
 or a shared-secret one is refused), it has an expiry that has not passed
 and has started, with a minute's leeway for clocks apart, and it names
-one of the audiences. The proxy fetches the key set through the tenant's
+one of the audiences. The proxy sets no limit of its own on how long a
+token lives: one that expires in a year signs in for a year, so keep the
+provider's token lifetime short. The proxy fetches the key set through the tenant's
 own outbound traffic, so it is recorded like any other request, and uses
 it for ten minutes; a token signed with a key it does not know yet makes
 it fetch the set again, at most twice a minute, which is how a provider's
