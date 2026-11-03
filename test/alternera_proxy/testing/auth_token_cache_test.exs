@@ -281,6 +281,21 @@ defmodule AlterneraProxy.Testing.AuthTokenCacheTest do
       assert AuthTokenCache.status(tenant_id, profile.id, nil).state == :valid
       refute matcher_cached?(tenant_id)
     end
+
+    test "the sweep keeps a failed fetch's cooldown", %{
+      tenant_id: tenant_id,
+      profile: profile,
+      hits: hits
+    } do
+      install_stub(hits, fn _req -> Stub.text(500, "boom") end)
+      assert {:error, _} = AuthTokenCache.ensure_token(tenant_id, profile, nil)
+
+      send(AuthTokenCache, :sweep)
+      :sys.get_state(AuthTokenCache)
+
+      assert {:error, _} = AuthTokenCache.ensure_token(tenant_id, profile, nil)
+      assert Agent.get(hits, & &1) == 1
+    end
   end
 
   test "invalidate_profile/1 clears cached tokens", %{

@@ -521,8 +521,12 @@ defmodule AlterneraProxy.Testing.AuthTokenCache do
     :ok
   end
 
+  # Only real tokens: a failure or a forced-fetch stamp also has a nil expiry, and
+  # dropping one would end its cooldown early.
   defp drop_tokens_without_expiry do
-    :ets.select_delete(@table, [{{:_, %{expires_at: nil}}, [], [true]}])
+    :ets.select_delete(@table, [
+      {{:_, %{expires_at: nil, token: :"$1"}}, [{:"=/=", :"$1", nil}], [true]}
+    ])
   end
 
   defp ets_lookup(key) do
