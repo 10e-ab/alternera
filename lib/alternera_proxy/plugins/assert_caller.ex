@@ -40,6 +40,13 @@ defmodule AlterneraProxy.Plugins.AssertCaller do
   @max_audience_bytes 500
   @token_header ~r/^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}$/
 
+  # Headers the request needs as they are: its credentials and framing, the
+  # hop-by-hop ones a forwarder strips or acts on, and those the proxy writes
+  # itself (`Forwarded`, `X-Forwarded-*`).
+  @reserved_headers ~w(authorization proxy-authorization host content-length
+                       transfer-encoding cookie connection keep-alive
+                       proxy-connection te trailer upgrade forwarded)
+
   @impl true
   def sides, do: [:request]
 
@@ -112,7 +119,7 @@ defmodule AlterneraProxy.Plugins.AssertCaller do
       not Regex.match?(@token_header, header) ->
         {:error, "the header #{inspect(header)} is not a header name"}
 
-      String.downcase(header) in ~w(authorization host content-length transfer-encoding cookie) ->
+      reserved_header?(String.downcase(header)) ->
         {:error, "the header #{inspect(header)} is one the request needs for itself"}
 
       true ->
@@ -121,6 +128,9 @@ defmodule AlterneraProxy.Plugins.AssertCaller do
   end
 
   defp header(_other), do: {:error, "the header must be text"}
+
+  defp reserved_header?(name),
+    do: name in @reserved_headers or String.starts_with?(name, "x-forwarded-")
 
   defp anonymous(nil), do: {:ok, :fail}
   defp anonymous(""), do: {:ok, :fail}

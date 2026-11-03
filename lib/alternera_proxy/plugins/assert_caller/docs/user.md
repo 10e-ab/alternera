@@ -36,7 +36,10 @@ The settings:
   left empty. Keep it short: the upstream reads the token once, as the
   request arrives.
 - **Header**: the header the token goes in, `Alternera-Caller` when left
-  empty.
+  empty. A header the request needs as it is cannot be picked: its
+  credentials and framing (`Authorization`, `Host`, `Content-Length`,
+  `Cookie`, …), the hop-by-hop ones (`Connection`, `Upgrade`, …) and those
+  the proxy writes itself (`Forwarded`, `X-Forwarded-*`).
 - **Anonymous caller**: what a request with no signed-in caller gets.
   **Fail** (the default) fails the step with `unauthenticated` and
   `${error.status}` 401; **Skip** sends the request on without the

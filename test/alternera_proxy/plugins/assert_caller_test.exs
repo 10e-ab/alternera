@@ -71,7 +71,13 @@ defmodule AlterneraProxy.Plugins.AssertCallerTest do
 
       assert {:error, _} = AssertCaller.init(%{"audience" => "a", "lifetime_seconds" => 4})
       assert {:error, _} = AssertCaller.init(%{"audience" => "a", "lifetime_seconds" => 3601})
-      assert {:error, _} = AssertCaller.init(%{"audience" => "a", "header" => "Authorization"})
+
+      for reserved <- ~w(Authorization Proxy-Authorization Connection TE Upgrade Forwarded
+                         X-Forwarded-For) do
+        assert {:error, [message]} = AssertCaller.init(%{"audience" => "a", "header" => reserved})
+        assert message =~ "needs for itself"
+      end
+
       assert {:error, _} = AssertCaller.init(%{"audience" => "a", "header" => "bad header"})
       assert {:error, _} = AssertCaller.init(%{"audience" => "a", "anonymous" => "maybe"})
       assert {:error, [unknown]} = AssertCaller.init(%{"audience" => "a", "other" => 1})
