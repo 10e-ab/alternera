@@ -377,10 +377,52 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ResponseCacheStreamingTest do
     Task.await(task, 10_000)
 
     # Nobody leads the key any more: the next miss leads at once.
-    flight_key = {t.id, {:named, @store}, "page\n"}
+    flight_key = {t.id, {:named, @store}, "$cache/rc/page\n"}
     leader = {self(), make_ref()}
     assert :lead = Flight.join(flight_key, leader, 0)
     Flight.abandon(flight_key, leader)
+  end
+
+  # The decision runs in a task (`PhaseTask`); the connection, which
+  # outlives it, leads the flight. A miss that comes while the first
+  # response is still streaming waits for its entry instead of calling the
+  # upstream again.
+  test "a miss while the first response streams waits for its entry", %{tenant: t} do
+    pipeline!(t, %{"key" => "page"})
+    {first, rest} = String.split_at(big(), 65_536)
+    up = upstream(first, rest, gate?: true)
+
+    {client, task} = open(t, up)
+    early = recv_at_least(client, 60_000)
+    assert_receive {:upstream_waiting, upstream}
+
+    {waiter, waiter_task} = open(t, up)
+    flight_key = {t.id, {:named, @store}, "$cache/rc/page\n"}
+
+    assert wait_for_waiters(flight_key) == 1,
+           "the second miss did not wait on the first one's flight"
+
+    send(upstream, :go)
+    miss = parse(early <> drain(client))
+    Task.await(task, 10_000)
+    hit = parse(drain(waiter))
+    Task.await(waiter_task, 10_000)
+
+    assert miss.body == big()
+    assert hit.body == big()
+    assert hit.head =~ "Age:"
+    assert calls(up) == 1
+  end
+
+  defp wait_for_waiters(flight_key, attempts \\ 40) do
+    case Flight.waiters(flight_key) do
+      0 when attempts > 0 ->
+        Process.sleep(50)
+        wait_for_waiters(flight_key, attempts - 1)
+
+      count ->
+        count
+    end
   end
 
   # -- the streamed path (a Map step in After streams the array) ---------------
