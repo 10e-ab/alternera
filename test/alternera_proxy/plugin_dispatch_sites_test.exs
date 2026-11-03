@@ -42,7 +42,9 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
     "lib/alternera_proxy_web/live/pipelines_live/editor/events.ex" => 1,
     "lib/alternera_proxy_web/live/pipelines_live/editor/step_bodies.ex" => 3,
     "lib/alternera_proxy_web/live/pipelines_live/editor_tree.ex" => 3,
-    "lib/alternera_proxy_web/live/pipelines_live/flow_components.ex" => 1,
+    # The Request call title, and the Request step's own outbound timings
+    # (60006a122): only a Request step records an outbound call.
+    "lib/alternera_proxy_web/live/pipelines_live/flow_components.ex" => 2,
     "lib/alternera_proxy_web/live/pipelines_live/flow_graph.ex" => 1,
     "lib/alternera_proxy_web/live/pipelines_live/flow_runs.ex" => 1,
     "lib/alternera_proxy_web/live/pipelines_live/flow_test_editing.ex" => 1,
