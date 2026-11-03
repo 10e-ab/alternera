@@ -34,9 +34,10 @@ defmodule AlterneraProxy.Plugins.Set do
   summary, and so is one whose `from` cannot be read; the other rows go on.
   A step whose rows were all skipped is skipped.
 
-  A header copied to a variable keeps its masking: the summary marks the
-  variable (`header_vars`, `Pipelines.StepVars`), and it must be a whole
-  variable, as for a To row (`Plugin.Targets`).
+  A header copied to a variable, a context name or an outer pipeline
+  parameter keeps its masking: the summary marks it (`header_vars`,
+  `Location.mark_key/1`, `Pipelines.StepVars`), and a variable must be a
+  whole one, as for a To row (`Plugin.Targets`).
 
   ## Phases
 
@@ -355,13 +356,15 @@ defmodule AlterneraProxy.Plugins.Set do
     end
   end
 
-  # The variables a header row writes, marked so the recording and the
-  # masking treat them as that header (`Pipelines.StepVars`).
+  # The variables, context names and outer pipeline parameters a header
+  # row writes, marked so the recording and the masking treat them as that
+  # header (`Pipelines.StepVars`).
   defp header_marks(rows) do
-    for %{to: %{in: :vars, name: variable}, from: %{in: kind, name: name}} <- rows,
+    for %{to: %{in: target} = to, from: %{in: kind, name: name}} <- rows,
         kind in [:request_headers, :response_headers],
+        target in [:vars, :context, :outer],
         into: %{},
-        do: {variable, if(name, do: String.downcase(name), else: "*")}
+        do: {Location.mark_key(to), if(name, do: String.downcase(name), else: "*")}
   end
 
   defp value(%{from: nil, value: value}, view), do: {:ok, resolved(value, view)}

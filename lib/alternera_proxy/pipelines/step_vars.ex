@@ -16,8 +16,11 @@ defmodule AlterneraProxy.Pipelines.StepVars do
   is a header) is a header as well: the step's
   summary marks it (`header_vars`, variable name to the header's
   lower-case name, `"*"` for all of them), and the header's own rules
-  apply to its value too, key by key for all of them
-  (`header_marks/1`). The marks are collected across everything a record
+  apply to its value too, key by key in every object at any depth for all
+  of them (`header_marks/1`). A context name is marked as
+  `context.<name>` and an outer pipeline parameter as `outer.<name>`
+  (`Location.mark_key/1`, `context_marks/1`, `outer_marks/1`). A step's outputs carry marks
+  of their own (`header_outputs`, `output_marks/1`). The marks are collected across everything a record
   or a view holds, since a variable outlives the step and the pipeline
   that wrote it.
 
@@ -38,6 +41,7 @@ defmodule AlterneraProxy.Pipelines.StepVars do
   @phases [:response, :request_body, :response_body]
   @secret_mark "$secret"
   @secret_value "[secret store value]"
+  @outer_key AlterneraProxy.Plugin.Location.outer_key()
 
   @doc "The mark a Store step puts on a variable it wrote from a secret store."
   @spec secret_mark() :: String.t()
@@ -141,9 +145,9 @@ defmodule AlterneraProxy.Pipelines.StepVars do
   defp redact_inputs(entry, _tenant_id, _marks), do: entry
 
   # The context a step wrote (spec 063 C13): values like variables,
-  # redacted alike.
+  # redacted alike, by the context names' own marks.
   defp redact_context(%{context: %{} = context} = entry, tenant_id, marks),
-    do: %{entry | context: redact_vars_map(context, tenant_id, marks)}
+    do: %{entry | context: redact_vars_map(context, tenant_id, context_marks(marks))}
 
   defp redact_context(entry, _tenant_id, _marks), do: entry
 
@@ -153,8 +157,11 @@ defmodule AlterneraProxy.Pipelines.StepVars do
   # the other outputs are values, not headers, whatever they are called.
   defp redact_outputs(%{outputs: %{} = outputs} = entry, tenant_id) do
     outputs =
-      outputs
-      |> secret_outputs(entry)
+      entry
+      |> output_marks()
+      |> Enum.reduce(secret_outputs(outputs, entry), fn {name, mark}, acc ->
+        update_present_value(acc, name, &redact_marked(&1, mark, tenant_id))
+      end)
       |> update_present_value("headers", &redact_output_headers(&1, tenant_id))
       |> update_present_value("body", &redact_output_body(&1, tenant_id))
 
@@ -162,6 +169,25 @@ defmodule AlterneraProxy.Pipelines.StepVars do
   end
 
   defp redact_outputs(entry, _tenant_id), do: entry
+
+  @doc """
+  The marks a step's summary puts on its outputs (`header_outputs`, output
+  name to the header's lower-case name or `"*"`, as `header_vars` marks
+  variables): a Transform whose source is a header leaves that header in
+  its `body` output.
+  """
+  @spec output_marks(term()) :: %{String.t() => String.t()}
+  def output_marks(%{} = entry) do
+    summary = Map.get(entry, :summary) || Map.get(entry, "summary")
+
+    case is_map(summary) &&
+           (Map.get(summary, :header_outputs) || Map.get(summary, "header_outputs")) do
+      %{} = marks -> Map.new(marks, fn {name, mark} -> {to_string(name), to_string(mark)} end)
+      _none -> %{}
+    end
+  end
+
+  def output_marks(_entry), do: %{}
 
   defp secret_outputs(outputs, %{summary: %{secret_outputs: true}}),
     do: update_present_value(outputs, "value", fn _value -> @secret_value end)
@@ -250,17 +276,47 @@ defmodule AlterneraProxy.Pipelines.StepVars do
   @spec redact_vars_map(map(), AlterneraProxy.DataRedactor.scope(), map()) :: map()
   def redact_vars_map(vars, tenant_id, marks \\ %{}) do
     vars
-    |> Map.new(fn {name, value} ->
-      {name, redact_marked(value, Map.get(marks, to_string(name)), tenant_id)}
+    |> Map.new(fn
+      {@outer_key, %{} = outer} ->
+        {@outer_key, redact_vars_map(outer, tenant_id, outer_marks(marks))}
+
+      {name, value} ->
+        {name, redact_marked(value, Map.get(marks, to_string(name)), tenant_id)}
     end)
     |> DataRedactor.redact_headers(tenant_id)
+  end
+
+  @doc """
+  The marks on the inner parameters of the pipelines around this one
+  (`{"in": "outer"}`, `Location.mark_key/1`), keyed by the parameter's
+  own name.
+  """
+  @spec outer_marks(map()) :: map()
+  def outer_marks(marks) do
+    for {"outer." <> name, mark} <- marks, into: %{}, do: {name, mark}
+  end
+
+  @doc """
+  The marks on the context names (`{"in": "context"}`,
+  `Location.mark_key/1`), keyed by the context name: apart from the
+  variables', so a variable and a context name of one name written from two
+  headers each keep their own.
+  """
+  @spec context_marks(map()) :: map()
+  def context_marks(marks) do
+    for {"context." <> name, mark} <- marks, into: %{}, do: {name, mark}
   end
 
   defp redact_marked(value, nil, _tenant_id), do: value
   defp redact_marked(_value, @secret_mark, _tenant_id), do: @secret_value
 
-  defp redact_marked(%{} = value, "*", tenant_id),
-    do: DataRedactor.redact_headers(value, tenant_id)
+  # All the headers, as a whole variable or at a path inside one: every
+  # object in it is redacted key by key, at any depth.
+  defp redact_marked(%{} = value, "*", tenant_id) do
+    value
+    |> Map.new(fn {name, inner} -> {name, redact_marked(inner, "*", tenant_id)} end)
+    |> DataRedactor.redact_headers(tenant_id)
+  end
 
   defp redact_marked(value, header, tenant_id) when is_binary(header) and header != "*",
     do: Map.fetch!(DataRedactor.redact_headers(%{header => value}, tenant_id), header)
@@ -297,17 +353,31 @@ defmodule AlterneraProxy.Pipelines.StepVars do
   defp shown_marked(value, nil, _tenant_id, _scope), do: text(value)
   defp shown_marked(_value, @secret_mark, _tenant_id, _scope), do: @secret_value
 
-  defp shown_marked(%{} = value, "*", tenant_id, scope) do
-    value
-    |> Map.new(fn {name, header} -> {to_string(name), text(header)} end)
-    |> DataMasker.shown_headers(tenant_id, scope)
-    |> text()
-  end
+  defp shown_marked(%{} = value, "*", tenant_id, scope),
+    do: value |> shown_all(tenant_id, scope) |> text()
 
   defp shown_marked(value, header, tenant_id, scope) when is_binary(header) and header != "*",
     do: Map.fetch!(DataMasker.shown_headers(%{header => text(value)}, tenant_id, scope), header)
 
   defp shown_marked(value, _mark, _tenant_id, _scope), do: text(value)
+
+  # All the headers, masked key by key in every object at any depth; a
+  # header's value as text, an object inside as an object.
+  defp shown_all(value, tenant_id, scope) do
+    {objects, values} = Enum.split_with(value, fn {_name, inner} -> plain_map?(inner) end)
+
+    values
+    |> Map.new(fn {name, header} -> {to_string(name), text(header)} end)
+    |> DataMasker.shown_headers(tenant_id, scope)
+    |> Map.merge(
+      Map.new(objects, fn {name, inner} ->
+        {to_string(name), shown_all(inner, tenant_id, scope)}
+      end)
+    )
+  end
+
+  defp plain_map?(%{} = value), do: not cut?(value)
+  defp plain_map?(_value), do: false
 
   # The variable floor (`Location.max_var_bytes/0`): a value any tenant may
   # hold is recorded whole; only a body-sized one is cut. Decided 2026-10-09.

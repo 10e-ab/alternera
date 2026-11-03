@@ -2394,9 +2394,10 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         end),
       context:
         step
-        |> shown_named(:context, "context", assigns.vars_scope, marks)
+        # Shown as `context.<name>`, the key its mark has (`Location.mark_key/1`).
+        |> shown_named(:context, "context", assigns.vars_scope, StepVars.context_marks(marks))
         |> Enum.map(fn {name, _text} = entry ->
-          folded_var(entry, Map.get(marks, String.replace_prefix(name, "context.", "")))
+          folded_var(entry, Map.get(marks, name))
         end),
       outputs:
         step
@@ -2579,11 +2580,13 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     :saved_output,
     :call,
     :header_vars,
+    :header_outputs,
     :writes_response,
     "fingerprint",
     "saved_output",
     "call",
     "header_vars",
+    "header_outputs",
     "writes_response"
   ]
 
@@ -2718,16 +2721,16 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   # The step's outputs (`Plugin.StepOutputs`) after its last phase that
   # left them, sorted by name, as text: each a value, masked under `scope`
   # as a variable is (`StepVars.shown/4`), and the `headers` output's
-  # entries each as the header it is.
+  # entries each as the header it is, and an output the step's summary
+  # marks as a header (`StepVars.output_marks/1`) as that header.
   defp shown_outputs(step, scope) do
-    outputs =
+    phase =
       [step | Enum.map([:request_body, :response, :response_body], &detail(step, &1))]
-      |> Enum.filter(&is_map/1)
-      |> Enum.map(&detail(&1, :outputs))
-      |> Enum.filter(&(is_map(&1) and map_size(&1) > 0))
+      |> Enum.filter(&left_outputs?/1)
       |> List.last()
 
-    marks = @output_marks
+    outputs = phase && detail(phase, :outputs)
+    marks = Map.merge(@output_marks, StepVars.output_marks(phase))
 
     case outputs do
       nil ->
@@ -2741,6 +2744,15 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         outputs |> StepVars.shown(tenant_id, scope, marks) |> Enum.sort()
     end
   end
+
+  defp left_outputs?(%{} = phase) do
+    case detail(phase, :outputs) do
+      %{} = outputs -> map_size(outputs) > 0
+      _none -> false
+    end
+  end
+
+  defp left_outputs?(_phase), do: false
 
   # A shown variable, folded when its text is a JSON object or array (a
   # decoded body) or XML that `XmlFormatter` pretty-prints, and shown through
