@@ -1900,6 +1900,10 @@ pipeline's own failure takes and recorded as one. The outcomes of the
 steps before it are lost with the process. A task that died with no
 verdict (the VM's heap kill, an exit from outside) fails the request
 closed as `crashed` the same way (`decision_failed/3`, `phase_failed/3`).
+A served exchange's kill is also counted for the Metrics tab: reading a
+verdict, `ProxyHook` emits `[:alternera_proxy, :pipelines, :step,
+:killed]`, and a step that stopped at its timeout itself is counted from
+its recorded outcome (<<observability>>).
 
 Where the phases run, so that a kill never takes a client's connection:
 on HTTP/2 the request-phase decision is a task the codec does not wait

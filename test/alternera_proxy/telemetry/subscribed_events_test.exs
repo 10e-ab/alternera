@@ -81,11 +81,13 @@ defmodule AlterneraProxy.Telemetry.SubscribedEventsTest do
   ]
 
   # ── Pipeline cost: what the pipelines cost an exchange they applied to
-  # (`Streaming.Recording`) and each execution row written
-  # (`Pipelines.Engine.execution_written/1`).
+  # (`Streaming.Recording`), each execution row written
+  # (`Pipelines.Engine.execution_written/1`) and each step of a served
+  # exchange the watchdog killed (`Pipelines.ProxyHook`).
   @pipeline_cost [
     [:alternera_proxy, :pipelines, :exchange],
-    [:alternera_proxy, :pipelines, :execution, :written]
+    [:alternera_proxy, :pipelines, :execution, :written],
+    [:alternera_proxy, :pipelines, :step, :killed]
   ]
 
   @contract_events @group_a ++ @group_b ++ @group_c ++ @pipeline_cost

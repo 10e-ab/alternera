@@ -277,6 +277,39 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
     }
   end
 
+  @later_phases [:request, :request_body, :response, :response_body]
+
+  @doc """
+  The steps of `pipelines` whose own timeout ended them, as their execution
+  data records it: one `%{step_id, plugin, phase}` per outcome of type
+  `timeout`, an entry's or a later phase's sub-entry's (the step id and
+  plugin are the entry's, the phase the outcome's). Such a step stopped at
+  its timeout itself (a Script's sandbox, a Request step's task, a called
+  pipeline's steps) or finished past it and had its result discarded.
+
+  A step the watchdog killed is not here: its outcome went with the killed
+  process (`Pipelines.StepWatchdog`). Nor is a `deadline`, the pipeline's
+  budget running out, or a called pipeline's own steps (`calls`), which
+  are that pipeline's.
+  """
+  @spec timeouts([map()]) :: [
+          %{step_id: String.t() | nil, plugin: String.t() | nil, phase: atom()}
+        ]
+  def timeouts(pipelines) when is_list(pipelines) do
+    for %{execution_data: %{summary: %{steps: steps}}} <- pipelines,
+        %{} = entry <- steps,
+        outcome <- [
+          entry | for(key <- @later_phases, %{} = later <- [Map.get(entry, key)], do: later)
+        ],
+        Map.get(outcome, :error_type) == "timeout" do
+      %{
+        step_id: Map.get(entry, :id),
+        plugin: Map.get(entry, :plugin),
+        phase: Map.get(outcome, :phase)
+      }
+    end
+  end
+
   @doc "`costs/1`'s `time`: the steps' own time in µs by phase."
   @spec step_time([map()]) :: %{atom() => non_neg_integer()}
   def step_time(pipelines) when is_list(pipelines), do: costs(pipelines).time

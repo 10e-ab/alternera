@@ -54,8 +54,12 @@ defmodule AlterneraProxy.Pipelines.ProxyHook do
   @impl true
   def stopped_decision(pid, request) do
     case StepWatchdog.verdict(pid) do
-      nil -> :none
-      verdict -> {:ok, failed_request(request, Runner.killed_step_stop(verdict, request))}
+      nil ->
+        :none
+
+      verdict ->
+        emit_killed(verdict, request)
+        {:ok, failed_request(request, Runner.killed_step_stop(verdict, request))}
     end
   end
 
@@ -67,9 +71,32 @@ defmodule AlterneraProxy.Pipelines.ProxyHook do
   @impl true
   def stopped_phase(pid, exchange) do
     case StepWatchdog.verdict(pid) do
-      nil -> :none
-      verdict -> {:ok, failed_exchange(exchange, &Runner.killed_step_stop(verdict, &1))}
+      nil ->
+        :none
+
+      verdict ->
+        emit_killed(verdict, exchange && Map.get(exchange, :request))
+        {:ok, failed_exchange(exchange, &Runner.killed_step_stop(verdict, &1))}
     end
+  end
+
+  # `[:alternera_proxy, :pipelines, :step, :killed]`: a step of a served
+  # exchange the watchdog killed, for the Metrics tab's step timeouts
+  # (`Telemetry.PerformanceMetrics`). Its outcome went with the killed
+  # process, so the exchange's own event (`Streaming.Recording`) cannot
+  # count it the way it counts a step that stopped itself.
+  defp emit_killed(verdict, request) do
+    :telemetry.execute(
+      [:alternera_proxy, :pipelines, :step, :killed],
+      %{count: 1},
+      %{
+        tenant_id: request && Map.get(request, :tenant_id),
+        pipeline_id: verdict.pipeline_id,
+        step_id: verdict.step_id,
+        plugin: verdict.plugin,
+        phase: verdict.phase
+      }
+    )
   end
 
   @impl true
@@ -134,6 +161,8 @@ defmodule AlterneraProxy.Pipelines.ProxyHook do
   defdelegate by_handler(applied, handled), to: StepOutcomes
   @impl true
   defdelegate costs(pipelines), to: StepOutcomes
+  @impl true
+  defdelegate step_timeouts(pipelines), to: StepOutcomes, as: :timeouts
 
   @impl true
   defdelegate response_fills(exchange), to: Runner

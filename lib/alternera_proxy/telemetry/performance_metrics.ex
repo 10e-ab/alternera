@@ -150,11 +150,13 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
   ]
 
   # Pipeline cost — per served exchange a pipeline
-  # applied to (`Streaming.Recording`), and per execution row written
-  # (`Pipelines.Engine.execution_written/1`).
+  # applied to (`Streaming.Recording`), per execution row written
+  # (`Pipelines.Engine.execution_written/1`), and per step of a served
+  # exchange the watchdog killed (`Pipelines.ProxyHook`).
   @pipeline_cost_events [
     [:alternera_proxy, :pipelines, :exchange],
-    [:alternera_proxy, :pipelines, :execution, :written]
+    [:alternera_proxy, :pipelines, :execution, :written],
+    [:alternera_proxy, :pipelines, :step, :killed]
   ]
 
   @subscribed_events @group_a_events ++
@@ -386,6 +388,14 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
   the worst minute's, since a percentile of the merged population cannot be
   rebuilt from per-minute ones.
 
+  `step_timeouts` lists its steps that ran past their timeouts, one map per
+  step, plugin, phase and `stopped_by` (`"killed"`: the watchdog killed the
+  process running it; `"stopped"`: the step stopped at its timeout itself,
+  or finished past it and its result was discarded) with its `count`, most
+  first; `timeouts` is their total, `timeouts_killed` and
+  `timeouts_stopped` its split. A killed step's exchange is not in
+  `matched`: its pipeline's outcomes went with the killed process.
+
   Options as `get_metrics_for_tenant/2`: `:from` (required), `:to`,
   `:include_current` (this node's live window, default true) and `:node`.
   Returns `[]` when metrics are off.
@@ -435,6 +445,42 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
       reductions_avg: weighted_avg(rows, :reductions_avg, :matched),
       reductions_p95: max_field(rows, :reductions_p95)
     }
+    |> put_step_timeouts(rows)
+  end
+
+  # The step timeouts of a pipeline's rows summed per step, plugin, phase
+  # and how it was stopped, most first, with the total (`timeouts`) and its
+  # split (`timeouts_killed`, `timeouts_stopped`). A row written before
+  # step timeouts were counted has none.
+  defp put_step_timeouts(aggregate, rows) do
+    step_timeouts =
+      rows
+      |> Enum.flat_map(&(Map.get(&1, :step_timeouts) || []))
+      |> Enum.group_by(&{&1["step_id"], &1["plugin"], &1["phase"], &1["stopped_by"]})
+      |> Enum.map(fn {{step_id, plugin, phase, stopped_by}, group} ->
+        %{
+          step_id: step_id,
+          plugin: plugin,
+          phase: phase,
+          stopped_by: stopped_by,
+          count: Enum.reduce(group, 0, &(&1["count"] + &2))
+        }
+      end)
+      |> Enum.sort_by(&{-&1.count, &1.step_id || "", &1.phase || "", &1.stopped_by})
+
+    count = fn stopped_by ->
+      step_timeouts
+      |> Enum.filter(&(&1.stopped_by == stopped_by))
+      |> Enum.map(& &1.count)
+      |> Enum.sum()
+    end
+
+    Map.merge(aggregate, %{
+      step_timeouts: step_timeouts,
+      timeouts: Enum.reduce(step_timeouts, 0, &(&1.count + &2)),
+      timeouts_killed: count.("killed"),
+      timeouts_stopped: count.("stopped")
+    })
   end
 
   defp load_pipeline_snapshots(tenant_id, from_time, to_time, node) do
@@ -1349,7 +1395,8 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
 
   # One pipeline's minute (`PipelineMetricSnapshot`): exchanges it applied
   # to and how many of its executions failed and were written, with its
-  # steps' own time per side and their reductions.
+  # steps' own time per side, their reductions, and its steps that ran
+  # past their timeouts (`{step_id, plugin, phase, stopped_by} => count`).
   defp new_pipeline_window do
     %{
       matched: 0,
@@ -1357,7 +1404,8 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
       executions_written: 0,
       request: %{},
       response: %{},
-      reductions: %{}
+      reductions: %{},
+      step_timeouts: %{}
     }
   end
 
@@ -2028,8 +2076,26 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
       response_avg: response.avg,
       response_p95: response.p95,
       reductions_avg: reductions.avg,
-      reductions_p95: reductions.p95
+      reductions_p95: reductions.p95,
+      step_timeouts: step_timeout_rows(window.step_timeouts)
     }
+  end
+
+  # The window's step timeouts as the snapshot stores them: one row per
+  # step, plugin, phase and how it was stopped, with string keys, as a row
+  # read back from the database has them.
+  defp step_timeout_rows(step_timeouts) do
+    step_timeouts
+    |> Enum.map(fn {{step_id, plugin, phase, stopped_by}, count} ->
+      %{
+        "step_id" => step_id,
+        "plugin" => plugin,
+        "phase" => phase && to_string(phase),
+        "stopped_by" => to_string(stopped_by),
+        "count" => count
+      }
+    end)
+    |> Enum.sort_by(&{&1["step_id"], &1["phase"], &1["stopped_by"]})
   end
 
   defp tenant_snapshot_attrs(window, snapshot_at, interval_seconds) do
@@ -3432,6 +3498,15 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
         MetricsAccumulator.histogram(scope, :request, request_us, shard)
         MetricsAccumulator.histogram(scope, :response, response_us, shard)
         MetricsAccumulator.histogram(scope, :reductions, Map.get(cost, :reductions, 0), shard)
+
+        for %{step_id: step_id, plugin: plugin, phase: phase} <- Map.get(cost, :timeouts, []) do
+          MetricsAccumulator.count(
+            scope,
+            step_timeout(step_id, plugin, phase, :stopped),
+            1,
+            shard
+          )
+        end
       end
     end)
   end
@@ -3455,6 +3530,23 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
       case meta[:pipeline_id] do
         pipeline_id when is_binary(pipeline_id) ->
           MetricsAccumulator.count({tenant_id, pipeline_id}, :executions_written, n)
+
+        _none ->
+          :ok
+      end
+    end)
+  end
+
+  # A killed step's outcome went with its process, so the exchange event
+  # above never lists it: the codec that served the failure reports it.
+  defp accumulate([:alternera_proxy, :pipelines, :step, :killed], _m, meta) do
+    with_tenant(meta, fn tenant_id ->
+      case meta[:pipeline_id] do
+        pipeline_id when is_binary(pipeline_id) ->
+          MetricsAccumulator.count(
+            {tenant_id, pipeline_id},
+            step_timeout(meta[:step_id], meta[:plugin], meta[:phase], :killed)
+          )
 
         _none ->
           :ok
@@ -3517,6 +3609,12 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
     :ok
   end
 
+  # A pipeline window's step-timeout counter: one per step, plugin, phase
+  # and how the step was stopped (`:killed` by the watchdog, `:stopped` at
+  # its timeout by itself), folded into the window's `step_timeouts` map.
+  defp step_timeout(step_id, plugin, phase, stopped_by),
+    do: {:step_timeout, step_id, plugin, phase, stopped_by}
+
   # ------------------------------------------------------------------
   # Folding the accumulator into the windows.
   #
@@ -3545,7 +3643,16 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetrics do
   end
 
   defp absorb_scope(window, %{counts: counts, rps: rps, histograms: histograms}) do
-    window = Enum.reduce(counts, window, fn {key, n}, w -> Map.update!(w, key, &(&1 + n)) end)
+    window =
+      Enum.reduce(counts, window, fn
+        {{:step_timeout, step_id, plugin, phase, stopped_by}, n}, w ->
+          Map.update!(w, :step_timeouts, fn timeouts ->
+            Map.update(timeouts, {step_id, plugin, phase, stopped_by}, n, &(&1 + n))
+          end)
+
+        {key, n}, w ->
+          Map.update!(w, key, &(&1 + n))
+      end)
 
     # Histograms are taken by each drain, so each absorb ADDS what came in
     # since the last one, bucket by bucket.

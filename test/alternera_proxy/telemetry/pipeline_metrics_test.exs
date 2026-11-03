@@ -22,6 +22,7 @@ defmodule AlterneraProxy.Telemetry.PipelineMetricsTest do
 
   @exchange [:alternera_proxy, :pipelines, :exchange]
   @written [:alternera_proxy, :pipelines, :execution, :written]
+  @killed [:alternera_proxy, :pipelines, :step, :killed]
 
   setup do
     PerformanceMetrics.enable()
@@ -282,6 +283,122 @@ defmodule AlterneraProxy.Telemetry.PipelineMetricsTest do
 
       assert PerformanceMetrics.get_pipeline_metrics(ctx.tenant.id, range() ++ [node: "x@y"]) ==
                []
+    end
+  end
+
+  describe "step timeouts" do
+    defp killed(tenant_id, pipeline_id, step_id, phase) do
+      :telemetry.execute(@killed, %{count: 1}, %{
+        tenant_id: tenant_id,
+        pipeline_id: pipeline_id,
+        step_id: step_id,
+        plugin: "validate",
+        phase: phase
+      })
+    end
+
+    defp timed_out(id, step_id, phase),
+      do:
+        Map.put(cost(id, 1, 1, true), :timeouts, [
+          %{step_id: step_id, plugin: "script", phase: phase}
+        ])
+
+    test "a flush writes each pipeline's steps past their timeouts, killed or stopped", ctx do
+      exchange(ctx.tenant.id, {1, 1, 1}, [timed_out(ctx.a, "slow-script", :request)])
+      exchange(ctx.tenant.id, {1, 1, 1}, [timed_out(ctx.a, "slow-script", :request)])
+      killed(ctx.tenant.id, ctx.a, "check-body", :response_body)
+      # A pipeline whose only trace is a kill: its outcomes went with the
+      # killed process, so it matched nothing, and still gets its row.
+      killed(ctx.tenant.id, ctx.b, "check-body", :request)
+      # No pipeline, or no tenant: nothing to count it under.
+      :telemetry.execute(@killed, %{count: 1}, %{tenant_id: ctx.tenant.id, pipeline_id: nil})
+      :telemetry.execute(@killed, %{count: 1}, %{tenant_id: nil, pipeline_id: ctx.a})
+
+      flush!()
+
+      rows = pipeline_rows(ctx.tenant.id)
+      assert map_size(rows) == 2
+
+      assert Enum.sort_by(rows[ctx.a].step_timeouts, & &1["stopped_by"]) == [
+               %{
+                 "step_id" => "check-body",
+                 "plugin" => "validate",
+                 "phase" => "response_body",
+                 "stopped_by" => "killed",
+                 "count" => 1
+               },
+               %{
+                 "step_id" => "slow-script",
+                 "plugin" => "script",
+                 "phase" => "request",
+                 "stopped_by" => "stopped",
+                 "count" => 2
+               }
+             ]
+
+      assert %{matched: 0, step_timeouts: [%{"stopped_by" => "killed", "count" => 1}]} =
+               rows[ctx.b]
+    end
+
+    test "a range read sums them per step with the live minute, most first", ctx do
+      PipelineMetricSnapshot
+      |> Ash.Changeset.for_create(:create, %{
+        pipeline_id: ctx.a,
+        node: "node@a",
+        snapshot_at: DateTime.utc_now(),
+        matched: 3,
+        step_timeouts: [
+          %{
+            "step_id" => "check-body",
+            "plugin" => "validate",
+            "phase" => "request",
+            "stopped_by" => "killed",
+            "count" => 2
+          }
+        ]
+      })
+      |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
+
+      killed(ctx.tenant.id, ctx.a, "check-body", :request)
+      exchange(ctx.tenant.id, {1, 1, 1}, [timed_out(ctx.a, "slow-script", :response)])
+
+      assert [agg] = PerformanceMetrics.get_pipeline_metrics(ctx.tenant.id, range())
+
+      assert %{timeouts: 4, timeouts_killed: 3, timeouts_stopped: 1} = agg
+
+      assert agg.step_timeouts == [
+               %{
+                 step_id: "check-body",
+                 plugin: "validate",
+                 phase: "request",
+                 stopped_by: "killed",
+                 count: 3
+               },
+               %{
+                 step_id: "slow-script",
+                 plugin: "script",
+                 phase: "response",
+                 stopped_by: "stopped",
+                 count: 1
+               }
+             ]
+    end
+
+    test "a row written before step timeouts were counted reads none", ctx do
+      PipelineMetricSnapshot
+      |> Ash.Changeset.for_create(:create, %{
+        pipeline_id: ctx.a,
+        node: "node@a",
+        snapshot_at: DateTime.utc_now(),
+        matched: 1
+      })
+      |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
+
+      assert [%{timeouts: 0, timeouts_killed: 0, timeouts_stopped: 0, step_timeouts: []}] =
+               PerformanceMetrics.get_pipeline_metrics(
+                 ctx.tenant.id,
+                 range() ++ [include_current: false]
+               )
     end
   end
 

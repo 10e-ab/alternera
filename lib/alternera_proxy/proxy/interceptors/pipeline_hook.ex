@@ -65,6 +65,7 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
   @callback record_stop([map()], map() | nil) :: [map()]
   @callback by_handler([map()], map()) :: map()
   @callback costs([map()]) :: map()
+  @callback step_timeouts([map()]) :: [map()]
 
   # The response cache's copy of the bytes passing through.
   @callback response_fills(exchange() | nil) :: [term()]
@@ -210,6 +211,7 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
   def record_stop(pipelines, stop), do: impl().record_stop(pipelines, stop)
   def by_handler(applied, handled), do: impl().by_handler(applied, handled)
   def costs(pipelines), do: impl().costs(pipelines)
+  def step_timeouts(pipelines), do: impl().step_timeouts(pipelines)
 
   def response_fills(exchange), do: impl().response_fills(exchange)
   def abandon_response_fills(exchange), do: impl().abandon_response_fills(exchange)

@@ -110,6 +110,28 @@ defmodule AlterneraProxy.Proxy.Streaming.H1StepTimeoutTest do
     :ets.insert(:pipelines_cache, {{tenant.id, :pipelines}, cached})
   end
 
+  # The kill a served exchange reports for the Metrics tab
+  # (`[:alternera_proxy, :pipelines, :step, :killed]`), this test's tenant's
+  # alone, as `{:step_killed, metadata}`.
+  defp watch_kills(tenant_id) do
+    id = {__MODULE__, make_ref()}
+
+    :telemetry.attach(
+      id,
+      [:alternera_proxy, :pipelines, :step, :killed],
+      &__MODULE__.forward_kill/4,
+      {self(), tenant_id}
+    )
+
+    on_exit(fn -> :telemetry.detach(id) end)
+  end
+
+  @doc false
+  def forward_kill(_event, _measurements, %{tenant_id: tenant_id} = meta, {pid, tenant_id}),
+    do: send(pid, {:step_killed, meta})
+
+  def forward_kill(_event, _measurements, _meta, _config), do: :ok
+
   defp start_upstream do
     {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
     {:ok, port} = :inet.port(listener)
@@ -193,18 +215,26 @@ defmodule AlterneraProxy.Proxy.Streaming.H1StepTimeoutTest do
   end
 
   test "a step that keeps its time decides in the task as it did inline", ctx do
+    watch_kills(ctx.tenant.id)
     put_sleeper(ctx.tenant, ctx.pipeline, policy: :continue)
     assert {"HTTP/1.1 200 OK", "upstream", _took} = get(ctx.tenant, "/slow")
     assert_receive {:upstream_request, head}, 2_000
     assert head =~ "x-slow: yes"
+    refute_received {:step_killed, _meta}
   end
 
   test "a step past its timeout is stopped with the task and the request answered", ctx do
+    watch_kills(ctx.tenant.id)
     put_sleeper(ctx.tenant, ctx.pipeline, policy: :continue, timeout_ms: 50)
     {status_line, _body, took_ms} = get(ctx.tenant, "/slow")
     assert status_line =~ "502"
     assert took_ms < @sleep_ms
     refute_receive {:upstream_request, _head}, 100
+
+    pipeline_id = ctx.pipeline.id
+
+    assert_receive {:step_killed,
+                    %{step_id: "sleeper", phase: :request, pipeline_id: ^pipeline_id}}
   end
 
   test "a response step that keeps its time runs in its task", ctx do
@@ -213,11 +243,13 @@ defmodule AlterneraProxy.Proxy.Streaming.H1StepTimeoutTest do
   end
 
   test "a response step past its timeout is stopped and the response replaced", ctx do
+    watch_kills(ctx.tenant.id)
     put_sleeper(ctx.tenant, ctx.pipeline, side: :response, policy: :continue, timeout_ms: 50)
     {status_line, _body, took_ms} = get(ctx.tenant, "/slow")
     assert status_line =~ "502"
     assert took_ms < @sleep_ms
     # The upstream was called: the kill came in the response phase.
     assert_receive {:upstream_request, _head}, 2_000
+    assert_receive {:step_killed, %{step_id: "sleeper", phase: :response}}
   end
 end

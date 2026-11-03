@@ -290,6 +290,49 @@ defmodule AlterneraProxy.Pipelines.StepOutcomesTest do
     end
   end
 
+  describe "timeouts/1" do
+    test "lists each outcome a step's timeout ended, a later phase's under the step's id" do
+      steps = [
+        %{
+          id: "slow",
+          plugin: "script",
+          path: "on_receive/0",
+          phase: :request,
+          error_type: "timeout"
+        },
+        %{
+          id: "check",
+          plugin: "validate",
+          path: "on_send/0",
+          phase: :response,
+          outcome: :applied,
+          response_body: %{phase: :response_body, error_type: "timeout"},
+          # A called pipeline's steps are that pipeline's.
+          calls: [%{id: "inner", plugin: "script", phase: :request, error_type: "timeout"}]
+        },
+        # The pipeline's budget, not the step's timeout.
+        %{
+          id: "late",
+          plugin: "script",
+          path: "on_receive/1",
+          phase: :request,
+          error_type: "deadline"
+        },
+        %{id: "ok", plugin: "set", path: "on_receive/2", phase: :request, outcome: :applied}
+      ]
+
+      assert StepOutcomes.timeouts([pipeline("p", steps), %{id: "no data"}]) == [
+               %{step_id: "slow", plugin: "script", phase: :request},
+               %{step_id: "check", plugin: "validate", phase: :response_body}
+             ]
+    end
+
+    test "none without outcomes" do
+      assert StepOutcomes.timeouts([]) == []
+      assert StepOutcomes.timeouts([pipeline("p", [])]) == []
+    end
+  end
+
   test "summary/1 keeps the step's time" do
     outcome = %{
       path: "on_receive/0",

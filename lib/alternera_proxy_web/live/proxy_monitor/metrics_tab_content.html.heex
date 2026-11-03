@@ -636,9 +636,12 @@
           </div>
 
           <div :if={@pipeline_rows != []}>
+            <%!-- The fixed columns take about 92rem; the minimum keeps about 10rem for
+                 the pipeline's name, and the table scrolls inside its card below that. --%>
             <.alternera_simple_table
               id="pipelines-metrics-table"
               rows={@pipelines_view.rows}
+              min_width="min-w-[102rem]"
               row_id={& &1.pipeline_id}
               empty_message="No pipelines match your search"
               sort_field={@pipelines_sort_field}
@@ -675,6 +678,17 @@
                 class="w-32 flex justify-end"
               >
                 <span class="tabular-nums">{format_number(row.failed)}</span>
+              </:col>
+              <:col
+                :let={row}
+                label="Timeouts"
+                field={:timeouts}
+                sortable={true}
+                class="w-32 flex justify-end"
+              >
+                <span class="tabular-nums" title={__MODULE__.pipeline_timeouts_title(row)}>
+                  {format_number(Map.get(row, :timeouts) || 0)}
+                </span>
               </:col>
               <:col
                 :let={row}
@@ -772,6 +786,58 @@
               page_event="change_pipelines_page"
               target={@myself}
             />
+
+            <div :if={@step_timeouts_view.rows != []} id="metrics-step-timeouts" class="mt-6">
+              <div class="mb-2">
+                <h4 class="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                  Step timeouts
+                </h4>
+                <p class="text-xs text-gray-500 dark:text-gray-300">
+                  Steps that ran past their timeout in this window. Killed: the watchdog killed the
+                  process running the step and the request failed with a timeout. Stopped at its
+                  timeout: the step ended itself at its time, and its error policy decided what
+                  came next.
+                </p>
+              </div>
+              <div class="overflow-x-auto">
+                <table
+                  id="metrics-step-timeouts-table"
+                  class="alternera-table alternera-table-compact text-sm"
+                >
+                  <thead>
+                    <tr>
+                      <th>Pipeline</th>
+                      <th>Step</th>
+                      <th>Plugin</th>
+                      <th>Phase</th>
+                      <th>Stopped</th>
+                      <th class="text-right">Count</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr
+                      :for={entry <- @step_timeouts_view.rows}
+                      id={entry.dom_id}
+                      data-stopped-by={entry.stopped_by}
+                    >
+                      <td title={entry.pipeline_id}>{entry.pipeline_name}</td>
+                      <td class="font-mono">{entry.step_id || "—"}</td>
+                      <td>{entry.plugin || "—"}</td>
+                      <td>{__MODULE__.step_timeout_phase_label(entry.phase)}</td>
+                      <td>{__MODULE__.step_timeout_stopped_label(entry.stopped_by)}</td>
+                      <td class="text-right tabular-nums">{format_number(entry.count)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p
+                :if={@step_timeouts_view.more > 0}
+                id="metrics-step-timeouts-more"
+                class="mt-2 text-xs text-gray-500 dark:text-gray-300"
+              >
+                and {format_number(@step_timeouts_view.more)} more
+              </p>
+            </div>
           </div>
         </div>
       </div>
