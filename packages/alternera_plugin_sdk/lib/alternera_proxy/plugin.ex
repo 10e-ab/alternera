@@ -66,8 +66,12 @@ defmodule AlterneraProxy.Plugin do
   raises an unavailable step, a body step over its heap limit a
   `memory_limit`, and a step that runs past `time_left_ms` is stopped: an
   inline step with the process that runs the decision, which then answers
-  the request as a `timeout` failure naming the step — but not a hostile
-  plugin: a streaming filter has no timeout, and one
+  the request as a `timeout` failure naming the step. That stop is a
+  `:kill`: no `after` or `rescue` in the step runs, and a process the
+  step linked to itself without trapping exits dies with it, so a step
+  that opens something outside the exchange should hold it in a process
+  it monitors, as Script's sandbox and Request's call do — but not a
+  hostile plugin: a streaming filter has no timeout, and one
   that returns outside its contract ends the forwarder's process. Whoever
   lists a module under `:alternera_proxy, :plugins` vouches for it the way
   they vouch for a dependency in `mix.exs`. A plugin's licensing is the
