@@ -673,7 +673,7 @@ Option A, with these decisions taken while building:
   with the upstream window withheld, the renewal hold and the spy
   buffer interleaved with it) that buys concurrency across streams
   during a response phase, which the loop did not have before either.
-  It stays a follow-up: "the HTTP/2 response phases out of the loop".
+  It stayed a follow-up, built on 2026-11-03 (below).
   An On error stopped at a step's timeout answers nothing, and the
   proxy's own answer to the upstream failure stands.
 - **The editor** shows Timeout (ms) on every step; `stoppable?/1` now
@@ -721,3 +721,56 @@ cost of the decision task under load.
   stop itself in each section. It asserts the 502 with `timeout` naming
   the step, the recorded outcome, and the step's line in the live
   node's metrics.
+
+## The HTTP/2 response phases out of the loop (2026-11-03)
+
+The follow-up named above. The HTTP/2 codec starts the response head's
+steps, a buffered response body's steps and On error after promotion in
+a task it does not wait for (`H2HolderCodec.start_phase/6`, on
+`Streaming.PhaseTask.start/1`, which now splits `run/2` into a start, a
+stop and `settle/3`), and keeps serving the connection's other streams.
+The stream's entry carries `pending_phase` (the task, a timer at
+`PhaseTask.bound_ms/0`, what to do with the answer), and the stream's
+upstream events queue behind it in order and are replayed through the
+gates they were taken at when the task answers, dies or passes the
+bound. Decisions taken while building:
+
+- **Where events queue.** A holder's events queue before their length is
+  counted (`handle_holder_stream_event/3`), so a malformed response is
+  found in the order it was before; a bridge translator's at
+  `handle_translator_event/3`; the events a token renewal lets go at
+  `dispatch_to_inbound/3`. The request side's acknowledgements
+  (`data_sent`, the translator's `ack_recv`) and flow signals pass.
+- **A holder that closes** while a stream's phase is pending closes the
+  stream after what the upstream sent before it (`after_phase/3`), so
+  the client gets the head and then the reset, as before. Found by
+  `h2_response_cache_streaming_test.exs`, which reset before the head.
+- **Flow control.** Queued DATA is not acknowledged to the holder, so
+  the stream's receive window (at most 4 MiB) bounds the queue with no
+  new accounting; a bridge translator is paused counting the queue with
+  the send queue.
+- **The cap.** `@max_pending_phases` (32) per connection; past it a
+  phase is waited for as before, so the fallback is still enforced (the
+  request side's fallback past 32 decisions is inline and is not).
+- **No task where no step runs.** A matched pipeline with no response
+  step (`PipelineHook.needs_phase?/2`) runs the head through
+  `ResponsePipelineTransforms.apply_recorded/4` in the loop, which
+  starts no task; PR #582 started one for every response with a matched
+  pipeline.
+- **The idle timeout** no longer closes a connection while a decision, a
+  mock or a phase is pending in its task: a loop that waits receives
+  nothing, and the 30 s default would have closed a connection whose
+  only stream was in a slow step. The request decision had the same gap
+  since PR #576.
+- **Still waited for:** a held request body's steps, the two On error
+  calls outside `after_promotion_failure/6` (an upstream stream that
+  could not be opened, which has no stream entry to queue on yet, and a
+  bridge pool at capacity, answered 503 by its own path), and every
+  phase past the cap.
+
+Tests: `h2_pending_decision_test.exs` gained the response-side cases (a
+stream whose head or body steps wait does not hold the next one, the
+body queued meanwhile follows whole, a reset while they wait, a body
+step killed at its timeout, steps past the idle timeout); the three
+concurrency cases fail with the cap set to 0, which forces the old
+waiting path.

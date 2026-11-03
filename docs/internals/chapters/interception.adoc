@@ -161,7 +161,47 @@ streams already pending decides inline too. The decision task names the
 codec as the exchange's owner (`pipeline_owner` on the request,
 `Runner.flight_owner/1`), so a cache flight it leads is led under the
 codec's pid, which outlives the task and releases it with the stream.
-The response side still runs in the loop. Both send an auto-mock CREATE/UPDATE/DELETE request to the
+
+[[h2-pending-phase]]
+The response side runs the same way since 2026-11-03: the response head's
+steps (`response_head_through_steps/4`), a buffered response body's steps
+(`rewrite_buffered_response/6`) and On error for an upstream failure
+after promotion (`after_promotion_failure/6`) start a task through
+`Streaming.PhaseTask.start/1` (`start_phase/6`) and the loop goes on. The
+stream's entry carries `pending_phase`: the task, a timer at the decision
+bound (`{:pipeline_task, token, :bound}`) and what to do with the answer, a
+function of the state and the answer as `PhaseTask.settle/3` gives it,
+which goes on where the loop used to go on after waiting. A matched
+pipeline with no response step to run (`PipelineHook.needs_phase?/2`)
+starts no task for the head. While the phase is pending, the stream's
+upstream events queue behind it in order: a holder's at
+`handle_holder_stream_event/3`, before their length is counted, a bridge
+translator's at `handle_translator_event/3`, the events a token renewal
+lets go at `dispatch_to_inbound/3`, and a holder's close of the stream
+(`holder_closed_stream/3`) as the last of them; the trailers that follow a
+buffered body and the hold's claim go in the same queue
+(`after_phase/3`). The request side's acknowledgements and flow signals
+are not queued. When the task answers (`{:pipeline_task, token,
+result}`), dies (`:DOWN` in `phase_monitors`) or passes the bound (the
+task stopped and the exchange failed closed with `timeout`), the codec
+goes on and replays the queue through the gates it was taken at, so a
+phase the replay starts queues the rest again
+(`replay_phase_queue/3`). Queued DATA is not acknowledged to the holder
+(`ack_upstream_recv/3` runs as bytes reach the client), so the holder's
+receive window for the stream (`H2Connector.initial_stream_recv_window/0`,
+at most 4 MiB) bounds the queue; a bridge stream pauses its translator past
+`@bridge_pause_high_water` counting the queue with its send queue
+(`signal_phase_flow/2`). A client reset, GOAWAY or close stops the task
+and drops its answer (`stop_pending_phase/2`). With
+`@max_pending_phases` (32) phases pending on the connection, a phase runs
+in a task the loop waits for (`PhaseTask.phase/3`), as every one did
+before; so do a held request body's steps and the two On error calls
+outside `after_promotion_failure/6` (an upstream stream that could not be
+opened, which has no stream entry yet, and a bridge pool at capacity). The connection's idle timeout does not close it
+while a decision, a mock or a phase is pending in its task: each sends
+nothing until it answers, and the decision bound ends its wait.
+
+Both send an auto-mock CREATE/UPDATE/DELETE request to the
 upstream before matching anything, so the hook sees the real response
 rather than re-recording an existing mock's own answer; the predicate is
 shared, `TestMatcher.auto_mock_mutation?/1`, and H2 evaluates it on the
@@ -1912,9 +1952,11 @@ the connection process starts the decision in a task and waits for it
 (`H1PoolForwarder.decide_in_task/2`), since it has one request in flight
 and nothing to serve meanwhile. The response-side phases (the response
 head's steps, a held request or response body's steps, On error for an
-upstream failure) run in a task the codec waits for on both doors
-(`Streaming.PhaseTask.phase/3`: on HTTP/2 in the connection's loop, which
-other streams wait behind as they did when the phase ran inline). An On
+upstream failure) run in a task too: on HTTP/1.1 one the connection
+process waits for (`Streaming.PhaseTask.phase/3`), on HTTP/2 one the
+codec does not wait for, with the stream's upstream events queued behind
+it (<<h2-pending-phase>>), except a held request body's steps and the
+cases that section lists, which the loop waits for. An On
 error stopped at a step's timeout answers nothing, and the proxy's own
 answer to the upstream failure stands. Every such task is bounded by the
 decision bound (`PhaseTask.bound_ms/0`:
