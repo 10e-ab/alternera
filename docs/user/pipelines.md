@@ -555,6 +555,10 @@ Steps with the same **name** share their count with each other and with
 containers of that name, so a partner reached through a whole exchange
 and through a Request step elsewhere sees one limit.
 
+A third step pairs with a Close the same way: the
+[Response cache step](caching-and-store.md#the-response-cache-step),
+whose hit answers and skips to After below its Close.
+
 ```yaml
 before:
   - plugin: circuit_breaker
@@ -610,6 +614,7 @@ its time. Each failure has a **type**:
 | `http_status` | a Request step whose call answered a status it does not count as success |
 | `invalid_request` | a Request step whose call was refused before sending (a line break in a header, a `..` segment or userinfo in the URL) |
 | `throttled`, `circuit_open` | a call or an exchange that a [throttle or circuit breaker](#throttle-and-circuit-breaker) refused; nothing was sent (status 429 for `throttled`, 503 for `circuit_open`, each with `Retry-After`) |
+| `cache_miss` | a [Response cache step](caching-and-store.md#the-response-cache-step) with **On miss** set to **Fail** that found no stored response; nothing was sent (status 504) |
 | `forward_pipeline_failed` | a Request step whose call a forward-side pipeline failed |
 | `auth_failed` | an [Authorize](plugin-authorize.md) step, or a Request step with [Authorize](plugin-request.md#authorizing-the-call-with-an-auth-profile), that found no enabled auth profile for the URL or could not get its token; nothing was sent |
 | `unresolved_variable` | a step whose [tenant variable](#tenant-variables-and-secrets) reference has no value, names a variable of the other kind, or would send a secret to the client |

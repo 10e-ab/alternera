@@ -71,7 +71,19 @@ defmodule AlterneraProxy.Pipelines.Runner.Result do
       own: own?(result),
       below: below(result)
     }
+    |> put_answered_by(result)
   end
+
+  # A Response cache step's hit answers as the cache (`answered_by:
+  # "cache"`), as a container's does (`Runner`'s `looked_up/3`).
+  defp put_answered_by(summary, %__MODULE__{status: :respond, outcomes: outcomes}) do
+    case outcomes |> Enum.reverse() |> Enum.find(&(Map.get(&1, :outcome) == :responded)) do
+      %{summary: %{cache: %{status: "hit"}}} -> Map.put(summary, :answered_by, "cache")
+      _other -> summary
+    end
+  end
+
+  defp put_answered_by(summary, _result), do: summary
 
   # The Close a refused Throttle or Circuit breaker step skipped to
   # (`Runner.skipped_to/1`).

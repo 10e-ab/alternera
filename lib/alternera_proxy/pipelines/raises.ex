@@ -207,6 +207,7 @@ defmodule AlterneraProxy.Pipelines.Raises do
   # The client's status when nothing answers (`ErrorAnswer.status/1`).
   defp status("throttled", _node), do: "429"
   defp status("circuit_open", _node), do: "503"
+  defp status("cache_miss", _node), do: "504"
   defp status("http_status", _node), do: "upstream 4xx, else 502"
 
   defp status(type, node) do

@@ -92,7 +92,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   alias AlterneraProxy.Plugin.StepOutputs
 
   # The steps that open the rest of the exchange in Before, each with its Close in After.
-  @openers ~w(throttle circuit_breaker)
+  @openers ~w(throttle circuit_breaker response_cache)
   @match_types ~w(path method header headers query protocol port client_ip proxy_user caller_group
                   caller_scope url boolean)
   @var_operators ~w(equals not_equals exists not_empty contains regex)
@@ -342,7 +342,8 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
     unknown =
       for of <- Enum.uniq(closed), of not in opener_ids do
-        {:after, "Close #{of}: no Throttle or Circuit breaker step #{of} in Before"}
+        {:after,
+         "Close #{of}: no Throttle, Circuit breaker or Response cache step #{of} in Before"}
       end
 
     twice =
@@ -367,15 +368,28 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     unknown ++ twice ++ missing ++ order
   end
 
-  # A breaker after a throttle refuses only once a turn was waited for.
+  # A breaker after a throttle refuses only once a turn was waited for; a
+  # response cache after either makes its hits wait or be refused too.
   defp exchange_guard_warnings(normalized) do
     ids = normalized |> openers() |> Enum.map(&{Map.get(&1, "plugin"), Map.get(&1, "id")})
 
-    for {{"throttle", throttle}, index} <- Enum.with_index(ids),
-        {"circuit_breaker", breaker} <- Enum.drop(ids, index + 1) do
-      "before #{breaker}: this breaker stands after the throttle #{throttle}, so while it is open " <>
-        "a request still waits for a turn before it is refused; put the breaker first"
-    end
+    breakers =
+      for {{"throttle", throttle}, index} <- Enum.with_index(ids),
+          {"circuit_breaker", breaker} <- Enum.drop(ids, index + 1) do
+        "before #{breaker}: this breaker stands after the throttle #{throttle}, so while it is open " <>
+          "a request still waits for a turn before it is refused; put the breaker first"
+      end
+
+    caches =
+      for {{guard, guard_id}, index} <- Enum.with_index(ids),
+          guard in ["throttle", "circuit_breaker"],
+          {"response_cache", cache} <- Enum.drop(ids, index + 1) do
+        "before #{cache}: this response cache stands after the #{opener_name(guard)} #{guard_id}, " <>
+          "so a request it could answer from the cache still #{if guard == "throttle", do: "waits for a turn", else: "is refused while the circuit is open"}; " <>
+          "put the cache first"
+      end
+
+    breakers ++ caches
   end
 
   # A cache key reading a variable no step before the container writes:
@@ -390,17 +404,25 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     |> Enum.with_index()
     |> Enum.flat_map(fn
       {{%{"type" => "cache"} = node, path}, index} ->
-        written = flat |> Enum.take(index) |> Enum.map(&elem(&1, 0)) |> VarRefs.writes()
+        unwritten_key_vars(flat, index, Map.get(node, "key"), "cache #{Node.id(node) || path}")
 
-        for name <- CacheKey.vars(Map.get(node, "key")), name not in written do
-          "cache #{Node.id(node) || path}: its key reads var.#{name}, which no step before it " <>
-            "writes; when no other pipeline sets it, the key does not resolve and the cache is " <>
-            "bypassed"
-        end
+      {{%{"plugin" => "response_cache"} = node, path}, index} ->
+        key = get_in(node, ["settings", "key"])
+        unwritten_key_vars(flat, index, key, "response cache #{Node.id(node) || path}")
 
       _other ->
         []
     end)
+  end
+
+  defp unwritten_key_vars(flat, index, key, label) do
+    written = flat |> Enum.take(index) |> Enum.map(&elem(&1, 0)) |> VarRefs.writes()
+
+    for name <- CacheKey.vars(key), name not in written do
+      "#{label}: its key reads var.#{name}, which no step before it " <>
+        "writes; when no other pipeline sets it, the key does not resolve and the cache is " <>
+        "bypassed"
+    end
   end
 
   # The errors of where steps run, from one preparation of the sections by
@@ -408,8 +430,45 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   defp phase_errors(normalized) when is_map(normalized) do
     sections = Map.take(normalized, ~w(before implementation after))
     prepared = Runner.prepare(sections)
-    stranded_errors(prepared) ++ early_read_errors(sections, prepared)
+
+    stranded_errors(prepared) ++
+      early_read_errors(sections, prepared) ++ cache_close_body_errors(sections, prepared)
   end
+
+  # A Response cache step's Close keeps the response as it reached it: the
+  # head at the Close, and the body as the upstream sent it, which the door
+  # tees, or as the request side made it. A step above the Close that works
+  # on the body would change what the client gets but not what is kept, and
+  # a hit, which runs only the steps below the Close, would lose it.
+  defp cache_close_body_errors(sections, prepared) do
+    caches =
+      for node <-
+            Map.get(sections, "before", []) |> Node.flatten("before") |> Enum.map(&elem(&1, 0)),
+          is_map(node) and Map.get(node, "plugin") == "response_cache",
+          do: Map.get(node, "id")
+
+    closes = closes(sections)
+
+    for {close, close_index} <- Enum.with_index(Map.get(sections, "after", [])),
+        close in closes,
+        of = closed_id(close),
+        of in caches,
+        step <- Node.steps_in(prepared.flow.response),
+        :response_body in Map.get(step, :needs, []),
+        after_index(step.path) < close_index do
+      {:after,
+       "after step #{Map.get(step, :id) || step.path}: it works on the response body above the " <>
+         "Close of the response cache #{of}, which keeps the body as the response arrived; " <>
+         "move the step below the Close"}
+    end
+  end
+
+  defp after_index("after/" <> rest) do
+    {index, _rest} = Integer.parse(rest)
+    index
+  end
+
+  defp after_index(_path), do: -1
 
   # A choice after a body step waits for the body (`Runner`): a step in it
   # that only runs on the head would never run (`stranded`).
@@ -586,7 +645,10 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     flat = Enum.flat_map(Flow.keys(), &Node.flatten(Flow.get(lists, &1), &1))
 
     caches =
-      for {%{} = node, _path} <- flat, Node.type(node) == :cache, id = Node.id(node), do: id
+      for {%{} = node, _path} <- flat,
+          Node.type(node) == :cache or Map.get(node, "plugin") == "response_cache",
+          id = Node.id(node),
+          do: id
 
     for {%{"plugin" => "store", "settings" => %{"operation" => "invalidate"} = settings} = step,
          path} <- flat,
@@ -597,7 +659,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
       {section,
        "#{section} step #{Node.id(step) || path}: invalidates cache #{cache}, which is not a " <>
-         "cache container of this pipeline"}
+         "cache container or Response cache step of this pipeline"}
     end
   end
 
@@ -1788,6 +1850,9 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
       not is_binary(Map.get(step, "id")) ->
         [err(ctx, step, path, "a #{name} step needs an id: its Close names it")]
 
+      id == "response_cache" ->
+        response_cache_errors(step, path, ctx)
+
       # Going on past a refusal would call the partner anyway: what a
       # refused request does is the step's on_refusal.
       Map.get(step, "on_error", "fail") != "fail" ->
@@ -1815,6 +1880,55 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
   defp opener_name("throttle"), do: "Throttle"
   defp opener_name("circuit_breaker"), do: "Circuit breaker"
+  defp opener_name("response_cache"), do: "Response cache"
+
+  # A Response cache step's settings are a container's around Upstream
+  # (`check_cache/3`), checked the same way: its key is resolved before
+  # the request body arrives, its `skip_lookup_when` reads the request and
+  # its `store_when` the response as it reaches the Close.
+  defp response_cache_errors(step, path, ctx) do
+    settings = Map.get(step, "settings") || %{}
+    key = Map.get(settings, "key")
+
+    messages =
+      [
+        if(Map.get(step, "on_error", "fail") != "fail",
+          do:
+            "a Response cache step fails on a miss only with on_miss \"fail\"; it takes no other on_error"
+        ),
+        if(Map.has_key?(settings, "key"), do: CacheKey.error(key)),
+        if(CacheKey.reads_body?(key),
+          do:
+            "a Response cache step's key cannot read the body: it is looked up on the request head"
+        ),
+        bounded(
+          settings,
+          "ttl",
+          0,
+          @max_ttl_seconds,
+          "ttl must be a whole number of seconds, 0 to #{@max_ttl_seconds}"
+        ),
+        bounded(settings, "wait_ms", 0, @max_wait_ms, "wait_ms must be 0 to #{@max_wait_ms}"),
+        case Map.get(settings, "store") do
+          nil ->
+            nil
+
+          name ->
+            unless Store.valid_name?(name),
+              do: "store must be a store name: up to 64 letters, digits, _ . or -"
+        end,
+        response_rules_error(Map.get(settings, "response")),
+        limits_error(Map.get(settings, "limits"))
+      ]
+      |> Enum.reject(&is_nil/1)
+      |> Enum.map(&err(ctx, step, path, &1))
+
+    conditions = Map.merge(step, Map.take(settings, ["skip_lookup_when", "store_when"]))
+
+    messages ++
+      cache_conditions(conditions, "skip_lookup_when", path, %{ctx | side: :request}) ++
+      cache_conditions(conditions, "store_when", path, %{ctx | side: :response})
+  end
 
   @side_labels %{
     request: "Before (or Implementation's own steps)",

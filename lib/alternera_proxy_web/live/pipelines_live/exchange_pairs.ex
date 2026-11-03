@@ -31,6 +31,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
   alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.Pipelines.FlowCheck
   alias AlterneraProxy.Pipelines.Node
+  alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
 
   @close "close"
@@ -75,7 +76,33 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
   @spec close_does(String.t() | nil) :: String.t()
   def close_does("throttle"), do: "gives the turn back"
   def close_does("circuit_breaker"), do: "counts the response status"
+  def close_does("response_cache"), do: "keeps the response"
   def close_does(_other), do: "closes what it opened"
+
+  @doc """
+  The name of an opener's plugin (`"Throttle"`, `"Response cache"`), or
+  nil for none or a plugin not installed.
+  """
+  @spec opener_name(term()) :: String.t() | nil
+  def opener_name(nil), do: nil
+
+  def opener_name(plugin) do
+    case PluginRegistry.fetch(to_string(plugin)) do
+      {:ok, module} -> module.__plugin__().name
+      :error -> nil
+    end
+  end
+
+  @doc "The openers' names as one phrase: `Throttle, Circuit breaker or Response cache`."
+  @spec opener_names() :: String.t()
+  def opener_names do
+    names = Enum.map(opener_plugins(), &(opener_name(&1) || &1))
+
+    case Enum.split(names, -1) do
+      {[], [last]} -> last
+      {first, [last]} -> Enum.join(first, ", ") <> " or " <> last
+    end
+  end
 
   @doc """
   What an opener does when it refuses, from its settings' `on_refusal`
@@ -93,11 +120,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
   def on_refusal(_settings), do: "fail"
 
   @doc """
-  What the Close of a step of `kind` adds when that step skips to After
-  on a refusal (`on_refusal/1`): where the refused exchanges land; nil
-  when the step fails instead.
+  What the Close of a step of `kind` adds about the exchanges that skip
+  to it: a Response cache's hits always do (`Plugins.ResponseCache`); a
+  Throttle's or Circuit breaker's refusals when that step skips to After
+  (`on_refusal/1`). Nil when the step fails instead.
   """
   @spec close_lands(String.t() | nil, String.t()) :: String.t() | nil
+  def close_lands("response_cache", _on_refusal),
+    do: "Hits skip to here: the steps below it run on the stored response."
+
   def close_lands(kind, "skip_to_after"),
     do: "Refused exchanges skip to here: the steps below it run on the #{refusal_status(kind)}."
 
@@ -106,7 +137,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
   @doc """
   Whether a step's On failure select is offered: not on a step that opens
   the rest of the exchange while it fails on failure (`nil` or `"fail"`),
-  where On refusal stands in for it and "go on" would get past the limit.
+  where On refusal (a Response cache's On miss) stands in for it and "go
+  on" would get past the limit.
   A step that already holds another value keeps the select, so the value
   the save refuses can be put back.
   """
@@ -171,7 +203,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
 
       Enum.any?(new.misplaced, &(&1 not in old.misplaced)) ->
         {:error,
-         "A Throttle or Circuit breaker step for the rest of the exchange stands in Before, " <>
+         "A #{opener_names()} step for the rest of the exchange stands in Before, " <>
            "not inside a For each or a cache."}
 
       Enum.filter(old_closes, &(&1 in new_closes)) != Enum.filter(new_closes, &(&1 in old_closes)) ->

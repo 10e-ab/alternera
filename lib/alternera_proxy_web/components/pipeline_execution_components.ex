@@ -38,6 +38,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias AlterneraProxyWeb.Components.BeforeAfterComponents
+  alias AlterneraProxyWeb.Components.CacheOutcome
   alias AlterneraProxyWeb.Components.ExchangeChanges
   alias AlterneraProxyWeb.Components.HttpExchangeComponents
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
@@ -2350,6 +2351,9 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
           do: detail(recorded, :summary)
 
     called = called_pipeline(plugin, summary)
+    # A Response cache step's lookup, or its Close's keep, said as a cache
+    # container's outcome is (`CacheOutcome.step/3`).
+    cached = CacheOutcome.step(plugin, outcome, summary)
 
     %{
       position: position,
@@ -2358,7 +2362,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       depth: depth(detail(step, :path)),
       section: to_string(detail(step, :section) || section_of(detail(step, :path)) || ""),
       side: step_side(step),
-      note: container_note(outcome, step),
+      note: if(cached, do: cached.note, else: container_note(outcome, step)),
       error_type: detail(step, :error_type),
       calls: calls,
       time: step_row_time(time_us, calls),
@@ -2366,9 +2370,14 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
       phase: detail(step, :phase),
       step_id: step_id(detail(step, :id)),
       description: step_description(assigns.descriptions, detail(step, :id)),
-      outcome: step_badge(outcome, Enum.reject([response | bodies], &is_nil/1)),
+      outcome:
+        if(cached,
+          do: cached.outcome,
+          else: step_badge(outcome, Enum.reject([response | bodies], &is_nil/1))
+        ),
       summary:
         summary
+        |> without_cache(cached)
         |> without_own_time(time_us)
         |> without_would_call()
         |> without_internal()
@@ -2589,6 +2598,10 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
     "header_outputs",
     "writes_response"
   ]
+
+  # The note says what the cache did, so the summary does not.
+  defp without_cache(%{} = summary, %{}), do: Map.drop(summary, [:cache, "cache"])
+  defp without_cache(summary, _cached), do: summary
 
   defp without_internal(%{} = summary), do: Map.drop(summary, @internal_summary_keys)
   defp without_internal(summary), do: summary
@@ -3309,44 +3322,11 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   end
 
   # A cache container: how old the entry it replayed was, why it was
-  # bypassed, that a dry run skipped the write.
-  defp container_note(outcome, step) when outcome in ["hit", "miss", "bypass"] do
-    cache = detail(step, :cache) || %{}
-
-    [
-      case {outcome, detail(cache, :age_s)} do
-        {"hit", age} when is_integer(age) -> "#{age} s old"
-        _other -> nil
-      end,
-      detail(cache, :reason) && cache_reason(detail(cache, :reason)),
-      detail(cache, :skipped_write) && "not stored (dry run)",
-      detail(cache, :key) && "key #{String.slice(to_string(detail(cache, :key)), 0, 120)}"
-    ]
-    |> Enum.reject(&is_nil/1)
-    |> case do
-      [] -> nil
-      parts -> Enum.join(parts, "; ")
-    end
-  end
+  # bypassed, that a dry run skipped the write (`CacheOutcome.note/2`).
+  defp container_note(outcome, step) when outcome in ["hit", "miss", "bypass"],
+    do: CacheOutcome.note(outcome, detail(step, :cache) || %{})
 
   defp container_note(_outcome, _step), do: nil
-
-  @cache_reasons %{
-    "key_unresolved" => "the key did not resolve",
-    "skip_lookup" => "skip_lookup_when held: the entry was refreshed",
-    "store_when_false" => "store_when did not hold",
-    "error" => "a step failed",
-    "body_unheld" => "the body was not held",
-    "too_large" => "the entry was over the limits",
-    "wait_timeout" => "waited for another fill too long",
-    "aborted" => "the fill it waited for was given up",
-    "dry_run" => "a dry run looks up only",
-    "head" => "a HEAD is answered from an entry but never stores one",
-    "secret" => "a step wrote a secret reference",
-    "unavailable" => "no tenant or pipeline to keep it under"
-  }
-
-  defp cache_reason(reason), do: Map.get(@cache_reasons, to_string(reason), to_string(reason))
 
   # How deep a node sits: the positions in its path after the first.
   defp depth(path) when is_binary(path) do

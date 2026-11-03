@@ -860,7 +860,9 @@ defmodule AlterneraProxy.Pipelines.GuardsTest do
       assert inspect(errors) =~ "Throttle t: its Close is missing from After"
 
       assert {:error, errors} = check_sections(%{"after" => [closing("t")]})
-      assert inspect(errors) =~ "Close t: no Throttle or Circuit breaker step t in Before"
+
+      assert inspect(errors) =~
+               "Close t: no Throttle, Circuit breaker or Response cache step t in Before"
 
       assert {:error, errors} =
                check_sections(%{

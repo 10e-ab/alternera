@@ -6,8 +6,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CloseEditor do
   step's id (`PipelinesLive.ExchangePairs`). The editor says what it
   closes and that its place in After decides which After steps run inside.
 
-  When its step skips to After on a refusal (`on_refusal`, from `pair`),
-  it says that the refused exchanges land below it.
+  It names its step by its plugin (`pair`'s `kind`): a Throttle gives its
+  turn back here, a Circuit breaker counts the response status, a Response
+  cache keeps the response. When exchanges skip to After below it (a
+  Response cache's hits always, a guard's refusals with `on_refusal`, from
+  `pair`), it says that they land below it (`ExchangePairs.close_lands/2`).
 
   Assigns from the pipeline editor: `id`, `prefix`, `settings` and
   `pair` (`ExchangePairs.sections_pairs/1`); it ignores the others.
@@ -26,8 +29,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CloseEditor do
 
   @impl true
   def render(assigns) do
+    kind = kind(assigns[:pair])
+
     assigns =
-      assign(assigns, of: of(assigns[:settings]), lands: lands(assigns[:pair]))
+      assign(assigns,
+        of: of(assigns[:settings]),
+        lands: lands(assigns[:pair]),
+        opener: ExchangePairs.opener_name(kind),
+        does: kind && ExchangePairs.close_does(kind)
+      )
 
     ~H"""
     <div
@@ -36,8 +46,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CloseEditor do
       class="text-sm text-gray-600 dark:text-gray-300 space-y-1"
     >
       <p>
-        Closes <span class="font-mono">{@of || "?"}</span>, the Throttle or Circuit breaker step in Before
-        it was added with: a Throttle gives its turn back here, a Circuit breaker counts the response status.
+        Closes <span class="font-mono">{@of || "?"}</span>, the {@opener || "opening"} step in Before
+        it was added with<span :if={@does}>: here it {@does}</span>.
       </p>
       <p :if={@lands} id={"#{@prefix}-close-lands"}>
         {@lands}
@@ -59,7 +69,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CloseEditor do
 
   defp of(_settings), do: nil
 
-  # Where the exchanges its step refuses land, when it skips to After.
+  defp kind(%{} = pair), do: Map.get(pair, :kind)
+  defp kind(_pair), do: nil
+
+  # Where the exchanges its step skips to After land, when it does.
   defp lands(%{} = pair),
     do: ExchangePairs.close_lands(Map.get(pair, :kind), Map.get(pair, :on_refusal))
 

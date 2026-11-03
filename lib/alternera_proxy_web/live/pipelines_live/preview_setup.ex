@@ -285,10 +285,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewSetup do
   `values` given (`Preview`'s `:inputs`: the recorded ones with what the
   flow view's Inputs typed over them, its context and call,
   `FlowInputs.run_values/3`) and `sample` (nil runs the whole body).
+  `extra` goes to `Preview.run/3` as it is: the flow's `ignore_cache:`.
   """
-  @spec run_with(map(), t(), term(), String.t(), map(), map() | nil) :: PreviewPanel.state()
-  def run_with(pipeline, setup, user, tenant_id, values, sample) do
-    opts = opts(setup.inputs, values, setup.recorded_outputs, sample)
+  @spec run_with(map(), t(), term(), String.t(), map(), map() | nil, keyword()) ::
+          PreviewPanel.state()
+  def run_with(pipeline, setup, user, tenant_id, values, sample, extra \\ []) do
+    opts = opts(setup.inputs, values, setup.recorded_outputs, sample) ++ extra
     # Each step's outcome shows what it changed (`Preview`'s `:trace_steps`).
     PreviewPanel.run(pipeline, setup.exchange, user, tenant_id, [{:trace_steps, true} | opts])
   end

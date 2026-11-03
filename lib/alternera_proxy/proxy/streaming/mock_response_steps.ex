@@ -74,6 +74,10 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseSteps do
         Keyword.get(opts, :status)
       )
 
+    # A Response cache step's Close kept this answer: it is stored with
+    # the body as it reached the Close, before the body steps.
+    exchange = PipelineHook.store_local_fills(exchange, body)
+
     meta =
       meta
       |> update_pipelines(&PipelineHook.record_outcomes(&1, :response, outcomes))

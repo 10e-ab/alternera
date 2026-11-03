@@ -534,6 +534,38 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             edited
           </.alternera_badge>
         </.alternera_button>
+        <%!-- A pipeline with a response cache: the dry run reads its
+             entries (it never writes one); the switch runs it as if none
+             were stored, Clear empties the saved pipeline's on this
+             instance (`FlowState.clear_response_caches/1`). --%>
+        <%= if @state.details_tab not in [:tests, :history] and
+                 @state.preview not in [nil, :none] and FlowState.response_caches?(@state) do %>
+          <label
+            id={"#{@id}-ignore-cache-label"}
+            class="inline-flex items-center gap-2 text-sm text-gray-700 dark:text-gray-200"
+            title="Run the preview as if no response were cached: every lookup misses and reads nothing"
+          >
+            <.switch_button
+              id={"#{@id}-ignore-cache"}
+              checked={FlowState.ignore_cache?(@state)}
+              phx-click="flow_ignore_cache"
+              phx-target={@target || "##{@id}"}
+              aria-label="Ignore cached entries in the preview"
+            /> Ignore cached entries
+          </label>
+          <button
+            :if={@state.can_write? and FlowState.saved_response_caches?(@state)}
+            type="button"
+            id={"#{@id}-clear-caches"}
+            phx-click="flow_clear_caches"
+            phx-target={@target || "##{@id}"}
+            data-confirm="Clear the cached responses of the saved pipeline on this instance? Requests miss until the cache fills again; a store the cache shares by name is cleared whole."
+            title="Empty the saved pipeline's response caches on this instance"
+            class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
+          >
+            <.icon name="hero-trash" class="w-3.5 h-3.5 mr-1" /> Clear cached responses
+          </button>
+        <% end %>
         <span class="flex-1"></span>
         <%!-- A private pipeline is never wrapped: nothing to say. --%>
         <%= if @state.wrappers == [] and not FlowState.private?(@state) do %>
@@ -2818,7 +2850,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         </p>
         <p :if={@node.pair} id={"#{@id}-details-pair"} class="text-gray-700 dark:text-gray-200">
           <.alternera_badge color="indigo" class="font-mono">{@node.pair.id}</.alternera_badge>
-          {pair_text(@node.pair, @flow.flow)}
+          {pair_text(@node, @flow.flow)}
         </p>
         <.alternera_detail_list :if={@node.calls} layout="rows" size="xs">
           <:item label="Calls">
@@ -3556,10 +3588,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   defp pair_title(%{role: :close, id: id}), do: "Closes #{id}, the step in Before it pairs with"
 
-  defp pair_text(%{role: :opener}, _graph),
+  defp pair_text(%{pair: %{role: :opener}, plugin: "response_cache"}, _graph),
+    do:
+      "A hit skips to After below its Close; on a miss the After steps above the Close run inside."
+
+  defp pair_text(%{pair: %{role: :opener}}, _graph),
     do: "Holds until its Close in After: the After steps above the Close run inside."
 
-  defp pair_text(%{role: :close, id: id}, graph) do
+  defp pair_text(%{pair: %{role: :close, id: id}}, graph) do
     {kind, settings} =
       case FlowGraph.find_by_id(graph, id) do
         %{plugin: plugin} = opener -> {plugin, Map.get(opener, :settings)}

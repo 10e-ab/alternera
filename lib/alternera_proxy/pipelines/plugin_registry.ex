@@ -57,6 +57,7 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
     AlterneraProxy.Plugins.Return,
     AlterneraProxy.Plugins.Throttle,
     AlterneraProxy.Plugins.CircuitBreaker,
+    AlterneraProxy.Plugins.ResponseCache,
     AlterneraProxy.Plugins.Close,
     AlterneraProxy.Plugins.Validate,
     AlterneraProxy.Plugins.Store,

@@ -324,11 +324,21 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     (default) or "skip_to_after". A step in before only, with an id,
     paired with a "close" step in after. It takes no on_error but fail.
     """,
+    "response_cache" => """
+    settings: a response cache container's keys (key, ttl, store, wait_ms,
+    skip_lookup_when, store_when, limits, response) without type and
+    steps, plus "on_miss": "run" (default) or "fail" (fails "cache_miss",
+    504). A step in before only, with an id, paired with a "close" step in
+    after: a hit skips to after below the Close, a miss runs on and the
+    Close keeps the response (see the response cache step above). It
+    takes no on_error but fail.
+    """,
     "close" => """
-    settings: {"of": "<the id of a throttle or circuit_breaker step in before>"}.
+    settings: {"of": "<the id of a throttle, circuit_breaker or response_cache step in before>"}.
     At the top level of after only, one per such step, in the reverse order
     of their steps. Gives the turn back / counts the status the
-    Implementation answered; a refused step set to skip_to_after lands
+    Implementation answered / keeps the response as it reached it; a
+    refused step set to skip_to_after, and a response cache's hit, land
     below it.
     """,
     "return" => """
@@ -621,7 +631,26 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     "invalidate", "cache": "<cache id>", "inputs": {"path":
     "/rates/${var.cur}"}} removes the entry the
     container would use with those parts in place of the request's (of a
-    response cache, the entry of every Accept-Encoding).
+    response cache, the entry of every Accept-Encoding); "cache" may name
+    a response_cache step too.
+    To cache whatever the rest of the exchange answers (the upstream,
+    continue, or the pipeline's own steps), use a step in before:
+    {"plugin": "response_cache", "id": "<required>", "settings": {<a
+    response cache container's keys, without type and steps>, "on_miss":
+    "run" | "fail"}}, paired with {"plugin": "close", "id": "<id>-close",
+    "settings": {"of": "<its id>"}} at the top level of after, as for a
+    throttle step below. A hit answers with the stored response (Age,
+    answered_by cache) and skips the implementation and the after steps
+    above its Close; the after steps below the Close run on it. A miss runs
+    on, and the Close keeps the response as it reached the Close (the
+    head as the after steps above it left it; store_when and the response
+    rules read that head). No after step that works on the response body
+    may stand above the Close (the save refuses it); its key may not read
+    the body. Misses of a key at once wait at the step up to wait_ms, and
+    a filled entry answers them as a hit. "on_miss": "fail" fails
+    "cache_miss" (504 when nothing catches it) instead of running on, and
+    waits for no fill. Put it before a throttle or circuit_breaker step
+    (the save warns otherwise). A dry run reads entries and never stores.
     {"type": "throttle", "name": "<shared name>", "calls": 25, "per_ms": 5000,
      "max_concurrent": 5, "max_wait_ms": 10000, "steps": [<node>...]}
     makes the outbound calls of the Request steps inside it, in this

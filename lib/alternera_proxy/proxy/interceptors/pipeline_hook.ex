@@ -70,6 +70,7 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
   # The response cache's copy of the bytes passing through.
   @callback response_fills(exchange() | nil) :: [term()]
   @callback abandon_response_fills(exchange() | nil) :: term()
+  @callback store_local_fills(exchange() | nil, term()) :: exchange() | nil
   @callback open_fill(nonempty_list(), map()) :: fill()
   @callback feed_fill(struct(), iodata()) :: struct()
   @callback fill_trailers(struct(), list()) :: struct()
@@ -215,6 +216,7 @@ defmodule AlterneraProxy.Proxy.Interceptors.PipelineHook do
 
   def response_fills(exchange), do: impl().response_fills(exchange)
   def abandon_response_fills(exchange), do: impl().abandon_response_fills(exchange)
+  def store_local_fills(exchange, body), do: impl().store_local_fills(exchange, body)
 
   def open_fill([], _head), do: nil
   def open_fill(fills, head), do: impl().open_fill(fills, head)

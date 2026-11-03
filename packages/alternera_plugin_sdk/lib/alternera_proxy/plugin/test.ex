@@ -103,8 +103,10 @@ defmodule AlterneraProxy.Plugin.Test do
 
   def head_result?({:skip, reason}) when is_binary(reason) or is_atom(reason), do: true
 
-  # The Throttle and Circuit breaker steps' and their Close's (`t:AlterneraProxy.Plugin.exchange_guard_result/0`).
+  # The Throttle, Circuit breaker and Response cache steps' and their
+  # Close's (`t:AlterneraProxy.Plugin.exchange_guard_result/0`).
   def head_result?({:hold, passes}) when is_list(passes), do: true
+  def head_result?({:look_up_response, %{}}), do: true
   def head_result?({:release, of}) when is_binary(of), do: true
 
   def head_result?({:skip_to_after, type, message, %{} = extra}),
