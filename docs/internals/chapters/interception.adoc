@@ -3084,11 +3084,14 @@ a Transform wrote from a header: `StepVars.header_marks/1`
 collects every `header_vars` mark in what it is given, and the
 redaction and the masking apply the marked header's rules to the value
 too, key by key in every object at any depth for `"*"`. A mark's key is
-`Location.mark_key/1` of what was written: a variable's or a context
-name's own name (the two share marks, as they share header rules by
-name), and `outer.<name>` for an outer pipeline parameter, which the
-record holds under `Location.outer_key/0` and `StepVars.outer_marks/1`
-hands to the views that show it. A step's outputs carry marks of their
+`Location.mark_key/1` of what was written: a variable's own name,
+`context.<name>` for a context name and `outer.<name>` for an outer
+pipeline parameter, none of which a variable name can be, so a variable
+and a context name of one name keep their own marks.
+`StepVars.context_marks/1` hands a context name's marks to the record
+and the views of the context, and `StepVars.outer_marks/1` an outer
+parameter's to the values the record holds under `Location.outer_key/0`
+and the views that show them. A step's outputs carry marks of their
 own (`header_outputs` in its summary, `StepVars.output_marks/1`): a
 Transform whose source is a header marks its `body` output. The engine collects the marks across all the
 executions of the exchange before it builds any record, since a

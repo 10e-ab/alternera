@@ -234,7 +234,7 @@ One branch and one PR.
 A variable holding a header is masked as that header, but only if the step's
 summary marks it (`header_vars`, `Pipelines.StepVars`). So a Set row from a header
 to a variable, a context name or an outer pipeline parameter marks it
-(`Location.mark_key/1`), and refuses a path inside a variable, as a To row does
+(`Location.mark_key/1`, each kind under a key of its own), and refuses a path inside a variable, as a To row does
 (`Plugin.Targets`). A Transform copying a header marks its target the same way,
 and its `body` output too (`header_outputs`). It may write a path inside the
 variable, for stored steps' sake, and then the mark covers the whole variable;

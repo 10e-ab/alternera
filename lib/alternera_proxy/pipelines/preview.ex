@@ -1405,7 +1405,11 @@ defmodule AlterneraProxy.Pipelines.Preview do
     end)
     |> Map.update(:passed, nil, &mask_passed(&1, tenant_id, scope))
     |> Map.update(:variables, nil, &mask_variables(&1, tenant_id, scope, marks))
-    |> Map.update(:given_context, %{}, &StepVars.shown(&1, tenant_id, scope, marks))
+    |> Map.update(
+      :given_context,
+      %{},
+      &StepVars.shown(&1, tenant_id, scope, StepVars.context_marks(marks))
+    )
     |> Map.update(:way_out, nil, &mask_way_out(&1, tenant_id, scope, marks))
     |> Map.update!(:bodies, fn bodies ->
       Map.new(bodies, fn
@@ -2986,7 +2990,10 @@ defmodule AlterneraProxy.Pipelines.Preview do
   defp mask_context(%{context: %{} = context} = outcome, tenant_id, scope, marks),
     do:
       mask_inputs(
-        %{outcome | context: StepVars.shown(context, tenant_id, scope, marks)},
+        %{
+          outcome
+          | context: StepVars.shown(context, tenant_id, scope, StepVars.context_marks(marks))
+        },
         tenant_id,
         scope,
         marks

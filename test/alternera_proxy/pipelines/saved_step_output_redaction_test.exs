@@ -292,7 +292,9 @@ defmodule AlterneraProxy.Pipelines.SavedStepOutputRedactionTest do
               {%{in: :context, name: "auth"}, "Bearer t0ken"},
               {%{in: :outer, name: "auth"}, "Bearer t0ken"}
             ],
-            %{header_vars: %{"auth" => "authorization", "outer.auth" => "authorization"}}
+            %{
+              header_vars: %{"context.auth" => "authorization", "outer.auth" => "authorization"}
+            }
           ),
           %{tenant_id: tenant.id}
         )

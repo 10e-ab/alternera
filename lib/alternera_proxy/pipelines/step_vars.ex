@@ -17,9 +17,9 @@ defmodule AlterneraProxy.Pipelines.StepVars do
   summary marks it (`header_vars`, variable name to the header's
   lower-case name, `"*"` for all of them), and the header's own rules
   apply to its value too, key by key in every object at any depth for all
-  of them (`header_marks/1`). A context name is marked by its name, as a
-  variable is, and an outer pipeline parameter as `outer.<name>`
-  (`Location.mark_key/1`, `outer_marks/1`). A step's outputs carry marks
+  of them (`header_marks/1`). A context name is marked as
+  `context.<name>` and an outer pipeline parameter as `outer.<name>`
+  (`Location.mark_key/1`, `context_marks/1`, `outer_marks/1`). A step's outputs carry marks
   of their own (`header_outputs`, `output_marks/1`). The marks are collected across everything a record
   or a view holds, since a variable outlives the step and the pipeline
   that wrote it.
@@ -145,9 +145,9 @@ defmodule AlterneraProxy.Pipelines.StepVars do
   defp redact_inputs(entry, _tenant_id, _marks), do: entry
 
   # The context a step wrote (spec 063 C13): values like variables,
-  # redacted alike.
+  # redacted alike, by the context names' own marks.
   defp redact_context(%{context: %{} = context} = entry, tenant_id, marks),
-    do: %{entry | context: redact_vars_map(context, tenant_id, marks)}
+    do: %{entry | context: redact_vars_map(context, tenant_id, context_marks(marks))}
 
   defp redact_context(entry, _tenant_id, _marks), do: entry
 
@@ -294,6 +294,17 @@ defmodule AlterneraProxy.Pipelines.StepVars do
   @spec outer_marks(map()) :: map()
   def outer_marks(marks) do
     for {"outer." <> name, mark} <- marks, into: %{}, do: {name, mark}
+  end
+
+  @doc """
+  The marks on the context names (`{"in": "context"}`,
+  `Location.mark_key/1`), keyed by the context name: apart from the
+  variables', so a variable and a context name of one name written from two
+  headers each keep their own.
+  """
+  @spec context_marks(map()) :: map()
+  def context_marks(marks) do
+    for {"context." <> name, mark} <- marks, into: %{}, do: {name, mark}
   end
 
   defp redact_marked(value, nil, _tenant_id), do: value

@@ -259,6 +259,23 @@ defmodule AlterneraProxy.Pipelines.StepVarsTest do
       end
     end
 
+    test "recorded: a variable and a context name of one name keep their own headers' marks",
+         ctx do
+      summary = %{
+        steps: [
+          %{
+            summary: %{header_vars: %{"copy" => "secret", "context.copy" => "etag"}},
+            vars: %{"copy" => "s3cr3t"},
+            context: %{"copy" => "v1"}
+          }
+        ]
+      }
+
+      %{steps: [entry]} = StepVars.redact_summary(summary, ctx.tenant.id)
+      assert entry.vars["copy"] == DataRedactor.redacted_value()
+      assert entry.context["copy"] == "v1"
+    end
+
     test "recorded: a header copied to an outer pipeline parameter is redacted as that header",
          ctx do
       outer = %{"in" => "outer", "name" => "copy"}

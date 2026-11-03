@@ -2394,9 +2394,10 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
         end),
       context:
         step
-        |> shown_named(:context, "context", assigns.vars_scope, marks)
+        # Shown as `context.<name>`, the key its mark has (`Location.mark_key/1`).
+        |> shown_named(:context, "context", assigns.vars_scope, StepVars.context_marks(marks))
         |> Enum.map(fn {name, _text} = entry ->
-          folded_var(entry, Map.get(marks, String.replace_prefix(name, "context.", "")))
+          folded_var(entry, Map.get(marks, name))
         end),
       outputs:
         step
