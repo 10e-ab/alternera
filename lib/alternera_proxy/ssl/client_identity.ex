@@ -16,6 +16,7 @@ defmodule AlterneraProxy.SSL.ClientIdentity do
   """
 
   require AlterneraProxy.SSL.X509
+  require Logger
 
   alias AlterneraProxy.SSL.X509
 
@@ -47,6 +48,11 @@ defmodule AlterneraProxy.SSL.ClientIdentity do
         }
 
       :error ->
+        Logger.warning(
+          "[SSL.ClientIdentity] a verified client certificate could not be decoded; " <>
+            "the request carries no client_cert"
+        )
+
         nil
     end
   end

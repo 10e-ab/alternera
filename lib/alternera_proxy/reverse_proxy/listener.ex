@@ -366,85 +366,15 @@ defmodule AlterneraProxy.ReverseProxy.Listener do
   end
 
   defp continue_handshake(hello_socket, entry, sni, token, started_us) do
-    case site_cert_options(entry) do
-      {:ok, cert_opts} ->
-        continue_opts =
-          cert_opts ++
-            [
-              alpn_preferred_protocols: ["h2", "http/1.1"],
-              # OTP defaults minus static ECDH — see TLSConfig.server_cipher_suites/0.
-              ciphers: TLSConfig.server_cipher_suites(),
-              # OTP's TLS 1.3 defaults minus the SHA-1 legacy schemes, so a
-              # TLS 1.2 client offering nothing better is refused rather than
-              # answered with an `RSA+SHA1` ServerKeyExchange (F34). Pinning
-              # the TLS *1.2* default list here instead is the trap: it has no
-              # TLS 1.3 scheme, so ECDSA/Ed25519 site certificates then fail.
-              signature_algs: TLSConfig.server_signature_algs()
-              # NOTE: no `signature_algs_cert` here. OTP consults that list
-              # when it picks the HANDSHAKE signature too, so setting it to
-              # the full list puts `RSA+SHA224` and `RSA+SHA1` back on the
-              # table (measured live 2026-08-27, F34). This door never
-              # requests a client certificate, so it has nothing to keep the
-              # list permissive for — and a SHA-1-signed SITE certificate is
-              # still served either way (also measured).
-            ] ++ client_certificate_options(entry)
-
-        case :ssl.handshake_continue(hello_socket, continue_opts, @handshake_timeout_ms) do
-          {:ok, ssl_socket} ->
-            # TLS handshake complete — release the transient handshake token
-            # before dispatching into the long-lived codec (the connection is
-            # capped from here by ConnectionTracker/max_total_connections).
-            # Synchronous, so the token can no longer be reclaimed (and the
-            # socket closed) once the connection starts serving.
-            ConnectionAdmission.complete_handshake(token)
-
-            alpn =
-              case :ssl.negotiated_protocol(ssl_socket) do
-                {:ok, protocol} -> protocol
-                {:error, _} -> nil
-              end
-
-            tls_meta = %{
-              sni_hostname: SiteCache.Matcher.normalize(sni),
-              alpn_protocol: alpn,
-              client_cert: client_identity(ssl_socket, entry)
-            }
-
-            emit_reverse(
-              :handshake,
-              %{duration: System.monotonic_time(:microsecond) - started_us},
-              %{
-                sni: tls_meta.sni_hostname,
-                site_id: entry.site_id,
-                tenant_id: entry.tenant_id,
-                alpn: alpn
-              }
-            )
-
-            case alpn do
-              "h2" -> Ingress.handle_h2(ssl_socket, entry, tls_meta)
-              _ -> Ingress.handle_h1_tls(ssl_socket, entry, tls_meta)
-            end
-
-          {:error, reason} ->
-            Logger.warning(
-              "[ReverseProxy.Listener] TLS handshake failed for SNI site " <>
-                "#{entry.hostname}: #{inspect(reason)}"
-            )
-
-            emit_reverse(:handshake_refused, %{count: 1}, %{
-              reason: :handshake_failed,
-              site_id: entry.site_id,
-              tenant_id: entry.tenant_id
-            })
-
-            safe_close(hello_socket)
-        end
-
-      {:error, _reason} ->
-        # Already logged with context by site_cert_options/1.
+    with {:ok, cert_opts} <- site_cert_options(entry),
+         {:ok, client_opts} <- client_certificate_options(entry) do
+      do_continue_handshake(hello_socket, entry, sni, token, started_us, cert_opts ++ client_opts)
+    else
+      {:error, reason} ->
+        # Already logged with context by site_cert_options/1 or
+        # client_certificate_options/1.
         emit_reverse(:handshake_refused, %{count: 1}, %{
-          reason: :cert_unavailable,
+          reason: if(reason == :client_ca_unavailable, do: reason, else: :cert_unavailable),
           site_id: entry.site_id,
           tenant_id: entry.tenant_id
         })
@@ -453,17 +383,113 @@ defmodule AlterneraProxy.ReverseProxy.Listener do
     end
   end
 
+  defp do_continue_handshake(hello_socket, entry, sni, token, started_us, site_opts) do
+    continue_opts =
+      site_opts ++
+        [
+          alpn_preferred_protocols: ["h2", "http/1.1"],
+          # OTP defaults minus static ECDH — see TLSConfig.server_cipher_suites/0.
+          ciphers: TLSConfig.server_cipher_suites(),
+          # OTP's TLS 1.3 defaults minus the SHA-1 legacy schemes, so a
+          # TLS 1.2 client offering nothing better is refused rather than
+          # answered with an `RSA+SHA1` ServerKeyExchange (F34). Pinning
+          # the TLS *1.2* default list here instead is the trap: it has no
+          # TLS 1.3 scheme, so ECDSA/Ed25519 site certificates then fail.
+          signature_algs: TLSConfig.server_signature_algs()
+          # NOTE: no `signature_algs_cert` here. OTP consults that list
+          # when it picks the HANDSHAKE signature too, so setting it to
+          # the full list puts `RSA+SHA224` and `RSA+SHA1` back on the
+          # table (measured live 2026-08-27, F34). A client certificate
+          # is therefore checked against these schemes too, and a SHA-1
+          # signed one is refused — and a SHA-1-signed SITE certificate
+          # is still served either way (also measured).
+        ]
+
+    case :ssl.handshake_continue(hello_socket, continue_opts, @handshake_timeout_ms) do
+      {:ok, ssl_socket} ->
+        # TLS handshake complete — release the transient handshake token
+        # before dispatching into the long-lived codec (the connection is
+        # capped from here by ConnectionTracker/max_total_connections).
+        # Synchronous, so the token can no longer be reclaimed (and the
+        # socket closed) once the connection starts serving.
+        ConnectionAdmission.complete_handshake(token)
+
+        alpn =
+          case :ssl.negotiated_protocol(ssl_socket) do
+            {:ok, protocol} -> protocol
+            {:error, _} -> nil
+          end
+
+        tls_meta = %{
+          sni_hostname: SiteCache.Matcher.normalize(sni),
+          alpn_protocol: alpn,
+          client_cert: client_identity(ssl_socket, entry)
+        }
+
+        emit_reverse(
+          :handshake,
+          %{duration: System.monotonic_time(:microsecond) - started_us},
+          %{
+            sni: tls_meta.sni_hostname,
+            site_id: entry.site_id,
+            tenant_id: entry.tenant_id,
+            alpn: alpn
+          }
+        )
+
+        case alpn do
+          "h2" -> Ingress.handle_h2(ssl_socket, entry, tls_meta)
+          _ -> Ingress.handle_h1_tls(ssl_socket, entry, tls_meta)
+        end
+
+      {:error, reason} ->
+        Logger.warning(
+          "[ReverseProxy.Listener] TLS handshake failed for SNI site " <>
+            "#{entry.hostname}: #{inspect(reason)}"
+        )
+
+        emit_reverse(:handshake_refused, %{count: 1}, %{
+          reason: :handshake_failed,
+          site_id: entry.site_id,
+          tenant_id: entry.tenant_id
+        })
+
+        safe_close(hello_socket)
+    end
+  end
+
   # A site that asks for a client certificate verifies the chain against its
   # client CA bundle; `fail_if_no_peer_cert` makes `:required` refuse a
   # client that sends none in the handshake, with `certificate_required`.
   # The default `verify_fun` stands, so an expired, unknown or wrongly
-  # signed certificate fails the handshake in both modes.
+  # signed certificate fails the handshake in both modes. A site with no
+  # usable bundle (the validation keeps one out, a row written another way
+  # does not) fails closed when it requires a certificate: serving it
+  # without one would let anyone in.
   defp client_certificate_options(%{client_certificate: mode, client_cas: [_ | _] = cas})
        when mode in [:optional, :required] do
-    [verify: :verify_peer, cacerts: cas, fail_if_no_peer_cert: mode == :required]
+    {:ok, [verify: :verify_peer, cacerts: cas, fail_if_no_peer_cert: mode == :required]}
   end
 
-  defp client_certificate_options(_entry), do: []
+  defp client_certificate_options(%{client_certificate: :required} = entry) do
+    Logger.error(
+      "[ReverseProxy.Listener] site #{entry.hostname} requires a client certificate " <>
+        "but has no usable client CA bundle — aborting TLS handshake"
+    )
+
+    {:error, :client_ca_unavailable}
+  end
+
+  defp client_certificate_options(%{client_certificate: :optional} = entry) do
+    Logger.warning(
+      "[ReverseProxy.Listener] site #{entry.hostname} asks for an optional client " <>
+        "certificate but has no usable client CA bundle — not asking for one"
+    )
+
+    {:ok, []}
+  end
+
+  defp client_certificate_options(_entry), do: {:ok, []}
 
   defp client_identity(ssl_socket, %{client_certificate: mode})
        when mode in [:optional, :required] do

@@ -14,6 +14,8 @@ defmodule AlterneraProxy.Integration.ReverseProxyClientCertTest do
   import AlterneraProxy.ReverseProxyTestHelpers
 
   alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Proxy.SiteCache
+  alias AlterneraProxy.Repo
   alias X509.Certificate.Extension
 
   @moduletag :integration
@@ -66,6 +68,21 @@ defmodule AlterneraProxy.Integration.ReverseProxyClientCertTest do
     test "a certificate from another CA is refused in the handshake", ctx do
       stranger = issue(new_ca("Other CA"), "/CN=stranger", [])
       assert {:error, _reason} = request(ctx, stranger)
+      assert upstream_requests(ctx.upstream) == []
+    end
+
+    @tag capture_log: true
+    test "a bundle with no certificate fails closed", ctx do
+      # A row written past the validation, as an import or a hand edit could.
+      Repo.query!(
+        "UPDATE reverse_sites SET client_ca_pem = 'not a pem' WHERE id = $1",
+        [Ecto.UUID.dump!(ctx.site.id)]
+      )
+
+      :ok = SiteCache.refresh()
+
+      assert {:error, _reason} = request(ctx, nil)
+      assert {:error, _reason} = request(ctx, ctx.client)
       assert upstream_requests(ctx.upstream) == []
     end
 

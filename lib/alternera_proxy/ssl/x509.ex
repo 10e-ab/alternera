@@ -23,6 +23,7 @@ defmodule AlterneraProxy.SSL.X509 do
   re-extracting the OTP records.
   """
 
+  require Logger
   require Record
 
   @hrl "public_key/include/public_key.hrl"
@@ -337,7 +338,12 @@ defmodule AlterneraProxy.SSL.X509 do
         []
     end
   rescue
-    _ -> []
+    error ->
+      Logger.warning(
+        "[SSL.X509] could not read a certificate's subject alt names: #{inspect(error)}"
+      )
+
+      []
   end
 
   defp alt_names(names) when is_list(names) do
