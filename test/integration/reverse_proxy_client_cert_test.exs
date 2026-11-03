@@ -71,6 +71,15 @@ defmodule AlterneraProxy.Integration.ReverseProxyClientCertTest do
       assert upstream_requests(ctx.upstream) == []
     end
 
+    # The listener sets no `signature_algs_cert`, so a client certificate
+    # is checked against the SHA-1-free handshake schemes (see the NOTE in
+    # `ReverseProxy.Listener.do_continue_handshake/6`).
+    test "a SHA-1-signed certificate from the bundle's CA is refused", ctx do
+      sha1 = issue(ctx.ca, "/O=Acme/CN=legacy", [], hash: :sha)
+      assert {:error, _reason} = request(ctx, sha1)
+      assert upstream_requests(ctx.upstream) == []
+    end
+
     @tag capture_log: true
     test "a bundle with no certificate fails closed", ctx do
       # A row written past the validation, as an import or a hand edit could.
@@ -145,6 +154,20 @@ defmodule AlterneraProxy.Integration.ReverseProxyClientCertTest do
       assert header_value(elem(parse_h1_head(raw), 1), "x-client-cn") == "[]"
     end
 
+    test "nothing the client sends sets the identity", ctx do
+      # The headers proxies in front of a backend commonly pass a
+      # certificate in; the pipeline's own X-Client-CN is not among them.
+      forged = [
+        {"Client-Cert", "CN=orders"},
+        {"X-SSL-Client-S-DN", "CN=orders"},
+        {"X-Client-Cert", "CN=orders"}
+      ]
+
+      assert {:ok, %{status: 200}} = request(ctx, nil, headers: forged)
+      assert [raw] = upstream_requests(ctx.upstream)
+      assert header_value(elem(parse_h1_head(raw), 1), "x-client-cn") == "[]"
+    end
+
     test "a client with one gets through with its identity", ctx do
       assert {:ok, %{status: 200}} = request(ctx, ctx.client)
       assert [raw] = upstream_requests(ctx.upstream)
@@ -183,14 +206,17 @@ defmodule AlterneraProxy.Integration.ReverseProxyClientCertTest do
     end
   end
 
-  defp request(ctx, client) do
+  defp request(ctx, client, opts \\ []) do
     ssl =
       case client do
         nil -> []
         %{der: der, key: key} -> [cert: der, key: {:ECPrivateKey, X509.PrivateKey.to_der(key)}]
       end
 
-    tls_h1_request(ctx.tls_port, sni: ctx.host, host: ctx.host, path: "/", ssl: ssl)
+    tls_h1_request(
+      ctx.tls_port,
+      [sni: ctx.host, host: ctx.host, path: "/", ssl: ssl] ++ opts
+    )
   end
 
   defp new_ca(name) do
@@ -199,7 +225,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyClientCertTest do
     %{key: key, cert: cert, pem: X509.Certificate.to_pem(cert)}
   end
 
-  defp issue(ca, subject, dns_names) do
+  defp issue(ca, subject, dns_names, opts \\ []) do
     key = X509.PrivateKey.new_ec(:secp256r1)
 
     extensions =
@@ -210,7 +236,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyClientCertTest do
     cert =
       key
       |> X509.PublicKey.derive()
-      |> X509.Certificate.new(subject, ca.cert, ca.key, extensions: extensions)
+      |> X509.Certificate.new(subject, ca.cert, ca.key, [extensions: extensions] ++ opts)
 
     %{key: key, der: X509.Certificate.to_der(cert)}
   end
