@@ -92,6 +92,43 @@ defmodule AlterneraProxy.ExportImport.PipelineTextTest do
       refute Map.has_key?(call, "pipeline_name")
     end
 
+    test "a Throttle step in Before and its Close in After read back as they were stored" do
+      before = [
+        %{
+          "id" => "erp-turn",
+          "plugin" => "throttle",
+          "settings" => %{"name" => "erp", "calls" => 10, "per_ms" => 5000}
+        }
+      ]
+
+      after_steps = [
+        %{
+          "id" => "mark",
+          "plugin" => "set",
+          "settings" => %{
+            "values" => [%{"to" => %{"in" => "vars", "name" => "done"}, "value" => "yes"}]
+          }
+        },
+        %{"id" => "erp-turn-close", "plugin" => "close", "settings" => %{"of" => "erp-turn"}}
+      ]
+
+      text = PipelineText.render(pipeline(%{before: before, after: after_steps}))
+      assert text =~ "plugin: throttle"
+      assert text =~ "plugin: close"
+
+      assert {:ok, fields} = PipelineText.parse(text)
+
+      assert [%{"id" => "erp-turn", "plugin" => "throttle", "settings" => settings}] =
+               fields["before"]
+
+      assert settings == %{"name" => "erp", "calls" => 10, "per_ms" => 5000}
+
+      assert [_mark, %{"id" => "erp-turn-close", "plugin" => "close", "settings" => close}] =
+               fields["after"]
+
+      assert close == %{"of" => "erp-turn"}
+    end
+
     test "private, as the export writes it: only when it is" do
       assert PipelineText.render(pipeline(%{private: true})) =~ ~r/^private: true$/m
       refute PipelineText.render(pipeline(%{private: false})) =~ "private:"

@@ -473,4 +473,9 @@ defmodule AlterneraProxy.Plugins.Set do
 
   defp described_source(%{"value" => value}) when is_binary(value), do: " to #{value}"
   defp described_source(_row), do: ""
+
+  # It fails with no type of its own: what is wrong with its settings the
+  # save refuses, and what it cannot do when it runs it skips.
+  @impl true
+  def raises(_settings), do: []
 end

@@ -250,4 +250,7 @@ defmodule AlterneraProxy.Plugins.Authorize do
 
   @impl true
   def describe(_settings), do: "Authorization from the auth profile for the request's host"
+
+  @impl true
+  def raises(_settings), do: ["auth_failed"]
 end

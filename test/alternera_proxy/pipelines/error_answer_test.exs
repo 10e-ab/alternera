@@ -419,4 +419,31 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswerTest do
       assert String.ends_with?(inner["innererror"]["code"], "…")
     end
   end
+
+  describe "a refused call" do
+    test "a throttle's answers 429 and says when to come back, in whole seconds" do
+      error =
+        Error.new("throttled", "no turn within the wait", status: 429, retry_after_ms: 59_001)
+
+      answer = ErrorAnswer.build(error, :pipeline, @id, @json)
+
+      assert answer.status == 429
+      assert {"Retry-After", "60"} in answer.headers
+    end
+
+    test "an open breaker's answers 503 with Retry-After" do
+      error = Error.new("circuit_open", "the circuit is open", status: 503, retry_after_ms: 4_000)
+      answer = ErrorAnswer.build(error, :pipeline, @id, @json)
+
+      assert answer.status == 503
+      assert {"Retry-After", "4"} in answer.headers
+    end
+
+    test "no retry time, no Retry-After; and only a throttle answers 429" do
+      refute ErrorAnswer.build(Error.new("throttled", "x", status: 429), :pipeline, @id, @json).headers
+             |> List.keymember?("Retry-After", 0)
+
+      assert ErrorAnswer.status(Error.new("circuit_open", "x", status: 429)) == 502
+    end
+  end
 end

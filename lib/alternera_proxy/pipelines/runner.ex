@@ -139,6 +139,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.ErrorAnswer
+  alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.Matcher
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Node
@@ -249,7 +250,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
   step, an Implementation of own steps or an On error answered on the
   request side: only the response sides of the pipelines outside it run
   on the answer, and its own After too when its Implementation made the
-  answer (`answered_own`); a Respond in Before skips it. `building` is the response an Implementation of own steps is making
+  answer (`answered_own`); a Respond in Before skips it. A Throttle or
+  Circuit breaker step that refused with `on_refusal: skip_to_after` makes
+  an own answer too, and its After runs from below its Close
+  (`answered_below`, the Close's path). `building` is the response an Implementation of own steps is making
   (`t:building/0`), carried from the request head to the request body
   phase. `steps` holds what each step left (`Plugin.StepOutputs`), by
   scope (`{pipeline_id, call_scope}`) and step id, for the later steps of
@@ -269,6 +273,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
           optional(:phase_us) => phase_us(),
           optional(:answered_at) => String.t() | nil,
           optional(:answered_own) => boolean(),
+          optional(:answered_below) => String.t() | nil,
           optional(:building) => building() | nil,
           optional(:steps) => %{StepOutputs.scope_key() => StepOutputs.scope()},
           optional(:path_params) => %{String.t() => %{String.t() => String.t()}},
@@ -615,6 +620,31 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp with_recorded(step, {:entry, entry}), do: Map.put(step, :saved, entry)
   defp with_recorded(step, :none), do: step
 
+  # In a preview, a Throttle or Circuit breaker step that refused the
+  # recorded exchange refuses it again (`Plugins.ExchangeGuard`): whether a
+  # turn was free is the recording's, as the upstream's answer is, and the
+  # dry run takes none to find out. `ApiActions.recorded_outputs/4` reads
+  # it off the execution as `%{"refused" => …}`.
+  defp with_recorded_refusal(context, step, frame, true) do
+    case frame.ex
+         |> Map.get(:recorded_outputs)
+         |> recorded_for(Map.get(context, :pipeline_id), step.id) do
+      %{"refused" => %{} = refusal} -> Map.put(context, :recorded_refusal, refusal)
+      _none -> context
+    end
+  end
+
+  defp with_recorded_refusal(context, _step, _frame, _dry_run?), do: context
+
+  defp recorded_for(%{} = outputs, pipeline_id, step_id) do
+    case Map.get(outputs, pipeline_id) do
+      %{} = by_step -> Map.get(by_step, step_id)
+      _none -> nil
+    end
+  end
+
+  defp recorded_for(_outputs, _pipeline_id, _step_id), do: nil
+
   defp no_stub_error(step, frame, ordinal),
     do:
       step_error(
@@ -769,6 +799,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       secrets: [],
       answered_at: nil,
       answered_own: false,
+      answered_below: nil,
       building: nil,
       steps: %{},
       path_params: %{},
@@ -849,6 +880,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
       secrets: Enum.uniq(Map.get(state, :secrets, []) ++ (Map.get(request, :secrets) || [])),
       answered_at: answered_at(Map.get(request, :pipeline_result)),
       answered_own: answered_own?(Map.get(request, :pipeline_result)),
+      answered_below: answered_below(Map.get(request, :pipeline_result)),
       building: Map.get(state, :building),
       steps: Map.get(state, :steps, %{}),
       path_params: Map.get(state, :path_params, %{}),
@@ -879,6 +911,21 @@ defmodule AlterneraProxy.Pipelines.Runner do
     do: Map.get(summary, :own, false) == true
 
   defp answered_own?(_summary), do: false
+
+  # The Close an own answer lands below (`skipped_to/1`), or nil.
+  defp answered_below(%{status: :respond, handled_by: nil} = summary),
+    do: Map.get(summary, :below)
+
+  defp answered_below(_summary), do: nil
+
+  @doc """
+  The path of the Close a step's outcome skipped to: a Throttle or Circuit
+  breaker step that refused with `on_refusal: skip_to_after` answered, and
+  its pipeline's After runs from below that Close. Nil for any other.
+  """
+  @spec skipped_to(map() | nil) :: String.t() | nil
+  def skipped_to(%{summary: %{skipped_to: path}}) when is_binary(path), do: path
+  def skipped_to(_outcome), do: nil
 
   @doc """
   The outcome that ended the exchange's steps, or nil: `%{status:
@@ -1239,6 +1286,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     handled = handle_error(candidates, error, :request, request, exchange)
     applied = record_handler(applied, handled)
     summary = with_fail_closed_type(handled.summary, request, request, nil)
+    request = release_unwound_holds(request, applied, summary)
     {Map.put(request, :pipeline_result, summary), applied}
   end
 
@@ -1932,7 +1980,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
         exchange = %{
           result.exchange
           | answered_at: summary.pipeline_id,
-            answered_own: answered_own?(summary)
+            answered_own: answered_own?(summary),
+            answered_below: answered_below(summary)
         }
 
         stop(%{result | exchange: exchange}, summary)
@@ -1956,7 +2005,14 @@ defmodule AlterneraProxy.Pipelines.Runner do
         case handled.summary do
           %{status: :respond, answer: answer} = summary ->
             result = %{result | status: :respond, answer: answer, error: acc.value}
-            exchange = %{result.exchange | answered_at: summary.handled_by, answered_own: false}
+
+            exchange = %{
+              result.exchange
+              | answered_at: summary.handled_by,
+                answered_own: false,
+                answered_below: nil
+            }
+
             stop(%{result | exchange: exchange}, summary)
 
           summary ->
@@ -2383,14 +2439,39 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp header_list(_none), do: []
 
   # A pipeline's response side walked on the unwinding's message.
+  # `arrived` is the response head as it reached the pipeline's After, before
+  # any of its steps: what a Close reports (`released/3`).
   defp walk_side(pipeline, st) do
     pipeline
     |> new_frame(st.phase, :flow, st.ex)
-    |> Map.merge(%{msg: st.msg, body: st.body, content_type: st.content_type})
+    |> Map.merge(%{msg: st.msg, body: st.body, content_type: st.content_type, arrived: st.msg})
     |> Map.merge(st.opts)
     |> enter_vars()
-    |> then(&walk(section_nodes(pipeline, st.phase), &1))
+    |> then(&walk(side_nodes(pipeline, st), &1))
   end
+
+  # The After of the pipeline whose step skipped to it (`answered_below`):
+  # the steps below that Close only.
+  defp side_nodes(pipeline, st) do
+    nodes = section_nodes(pipeline, st.phase)
+
+    case st.ex do
+      %{answered_at: id, answered_below: "after/" <> close} when is_binary(id) ->
+        if id == pipeline_id(pipeline),
+          do: Enum.filter(nodes, &(after_index(&1) > String.to_integer(close))),
+          else: nodes
+
+      _other ->
+        nodes
+    end
+  end
+
+  defp after_index(%{path: "after/" <> rest}) do
+    {index, _rest} = Integer.parse(rest)
+    index
+  end
+
+  defp after_index(_node), do: -1
 
   # A catch of the Try around the pivot, with the error readable; recorded
   # as the Try's `caught` outcome, as a catch in a walk is.
@@ -2490,6 +2571,57 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   defp record_pivot(st, _pipeline, _index), do: st
+
+  defp hold_key(pipeline_id, step_id), do: {:hold, pipeline_id, step_id}
+
+  @doc """
+  Gives back every pass a Throttle or Circuit breaker step of the exchange
+  still holds (`Plugins.ExchangeGuard`) because its Close did not run,
+  reporting `outcome` to its guards: `{:error, type}` for an upstream that
+  failed, `:not_sent` for an exchange that ended before its response came
+  back. Safe to call more than once: a held pass counts its first report
+  only (`Pipelines.Guards`).
+  """
+  @spec release_holds(map() | nil, Guards.outcome()) :: map() | nil
+  def release_holds(%{decisions: decisions} = exchange, outcome) when is_map(decisions) do
+    {held, kept} =
+      Map.split_with(decisions, &match?({{:hold, _pipeline, _step}, {:hold, _passes}}, &1))
+
+    Enum.each(held, fn {_key, {:hold, passes}} -> Guards.leave(passes, outcome) end)
+    %{exchange | decisions: kept}
+  end
+
+  def release_holds(exchange, _outcome), do: exchange
+
+  # The holds of the pipelines whose After will not run on the answer a
+  # failed request side gave: the On error that answered and those inside
+  # it, or every one when none answered (`fail_cascade/3`).
+  defp release_unwound_holds(request, applied, summary) do
+    ids = Enum.map(applied, &pipeline_id/1)
+
+    cut =
+      case Map.get(summary, :handled_by) do
+        nil -> 0
+        id -> Enum.find_index(ids, &(&1 == id)) || 0
+      end
+
+    case Map.get(request, :pipeline_state) do
+      %{decisions: decisions} = state ->
+        dropped = Enum.drop(ids, cut)
+
+        {held, kept} =
+          Map.split_with(decisions, fn
+            {{:hold, pipeline, _step}, {:hold, _passes}} -> pipeline in dropped
+            _decision -> false
+          end)
+
+        Enum.each(held, fn {_key, {:hold, passes}} -> Guards.leave(passes, :not_sent) end)
+        Map.put(request, :pipeline_state, %{state | decisions: kept})
+
+      _none ->
+        request
+    end
+  end
 
   defp absorb(st, index, frame) do
     %{
@@ -2654,7 +2786,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
       pipeline_id: pipeline && pipeline_id(pipeline),
       step_id: answering && Map.get(answering, :id),
       handled_by: nil,
-      own: own_answer?(answering)
+      own: own_answer?(answering),
+      below: skipped_to(answering)
     }
   end
 
@@ -2675,6 +2808,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # A Respond among the Implementation's own steps makes the pipeline's
   # response, like the steps around it; one in Before answers early.
   defp own_answer?(%{path: "implementation/" <> _rest}), do: true
+  defp own_answer?(%{summary: %{skipped_to: path}}) when is_binary(path), do: true
   defp own_answer?(_outcome), do: false
 
   # Each handler's outcomes go to its own pipeline's list.
@@ -2943,7 +3077,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
   def upstream_failure(pipelines, type, message, status, exchange) do
     error = Error.new(type, message, status: status)
     response = %{status: status, headers: %{}, body: <<>>}
-    exchange = Map.put(normalize_exchange(exchange), :response, response)
+
+    exchange =
+      exchange
+      |> normalize_exchange()
+      |> release_holds({:error, to_string(type)})
+      |> Map.put(:response, response)
+
     indexed = Enum.with_index(pipelines)
 
     st =
@@ -3084,6 +3224,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp visit(%{type: :choice} = node, frame), do: visit_choice(node, frame)
   defp visit(%{type: :try} = node, frame), do: visit_try(node, frame)
   defp visit(%{type: :cache} = node, frame), do: visit_cache(node, frame)
+
+  defp visit(%{type: type} = node, frame) when type in [:throttle, :circuit_breaker],
+    do: visit_guard(node, frame)
+
   defp visit(step, %{ex: %{trace_steps?: true}} = frame), do: trace_step(step, frame)
   defp visit(step, frame), do: visit_step(step, frame)
 
@@ -3277,6 +3421,23 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp restore(frame, {error, handler?}),
     do: %{frame | ex: %{frame.ex | error: error}, handler?: handler?}
+
+  # ── the Throttle and Circuit breaker containers ────────────────────────
+
+  # A guard gates no phase itself (`Pipelines.Guards`): its steps run as
+  # a try's body does, with its guard on the exchange (`ex.guards`,
+  # innermost first) for every step inside, those of the pipelines they
+  # call included, and the guards around it back after them.
+  defp visit_guard(%{disabled: true} = node, frame),
+    do: {:cont, record_container(frame, node, :disabled, %{})}
+
+  defp visit_guard(node, frame) do
+    around = Map.get(frame.ex, :guards, [])
+    result = node.steps |> walk_nodes(put_guards(frame, [node.guard | around])) |> walk_result()
+    put_result_frame(result, put_guards(result_frame(result), around))
+  end
+
+  defp put_guards(frame, guards), do: %{frame | ex: Map.put(frame.ex, :guards, guards)}
 
   # ── the cache container (spec 062 S2) ─────────────────────────────────
 
@@ -4096,10 +4257,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # after `ResponseFill.store/2` completed it, changes nothing. The doors
   # rely on that and call it on every way out.
   @spec abandon_response_fills(map() | nil) :: :ok
-  def abandon_response_fills(%{decisions: decisions}) when is_map(decisions) do
+  def abandon_response_fills(%{decisions: decisions} = exchange) when is_map(decisions) do
     for {_key, {:response_fill, %{flight: {flight_key, leader}}}} <- decisions,
         do: Flight.abandon(flight_key, leader)
 
+    # A Throttle or Circuit breaker step whose Close never ran gives its hold back too.
+    release_holds(exchange, :not_sent)
     :ok
   end
 
@@ -4284,10 +4447,14 @@ defmodule AlterneraProxy.Pipelines.Runner do
         error: frame.ex.error,
         call_pipeline: call_handler(step, frame),
         provisional?: provisional?(frame),
-        dry_run?: dry_run?
+        dry_run?: dry_run?,
+        test_run?: Map.get(frame.ex, :test_run?) == true,
+        guards: Map.get(frame.ex, :guards, []),
+        owner: flight_owner(frame)
       })
       |> with_store_scope(frame.ex)
       |> with_tenant_vars(step, frame)
+      |> with_recorded_refusal(step, frame, dry_run?)
 
     # The step reads the parts as the exchange holds them before it runs: a
     # Request step builds its call from them (`SecretParts.of_call/4`), and
@@ -4926,6 +5093,15 @@ defmodule AlterneraProxy.Pipelines.Runner do
       {:return, value} ->
         returned(step, frame, value)
 
+      {:hold, passes} when is_list(passes) and frame.phase == :request ->
+        held(step, frame, passes)
+
+      {:skip_to_after, type, message, %{} = refusal} when frame.phase == :request ->
+        skipped_to_after(step, frame, type, message, refusal)
+
+      {:release, of} when is_binary(of) and frame.phase == :response ->
+        released(step, frame, of)
+
       {:error, type, message} ->
         {:failed, plugin_error(step, frame, type, message, nil), frame}
 
@@ -4954,6 +5130,66 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
     {:return, value, %{frame | last_value: value},
      outcome(step, frame, :applied, %{returned: true}, nil)}
+  end
+
+  # A Throttle or Circuit breaker step in Before (`Plugins.ExchangeGuard`):
+  # the passes it took are held for the rest of the exchange under its
+  # pipeline and id (`hold_key/2`), until its Close (`released/3`) or the
+  # exchange ends some other way (`release_holds/2`). A dry run holds no
+  # passes, and keeps the hold all the same: its Close closes it, as on
+  # traffic.
+  defp held(step, frame, passes) do
+    frame = put_in(frame.ex.decisions[hold_key(frame.position, step.id)], {:hold, passes})
+    {:applied, frame, outcome(step, frame, :applied, %{held: length(passes)}, nil)}
+  end
+
+  # A Throttle or Circuit breaker step that refused with `on_refusal:
+  # skip_to_after`: the exchange is answered with the refusal's error
+  # answer (429 or 503, `Retry-After`, `fail_closed_answer/3`) as the
+  # pipeline's own, and its After runs from below the step's Close
+  # (`skipped_to/1`, `side_nodes/2`). With no Close to land below (a save
+  # check refuses that), the refusal fails as with `fail`.
+  defp skipped_to_after(step, frame, type, message, refusal) do
+    error = plugin_error(step, frame, type, message, refusal)
+
+    case close_path(frame.pipeline, step.id) do
+      nil ->
+        {:failed, error, frame}
+
+      path ->
+        request = frame.ex.request
+        answer = fail_closed_answer(error, request, fail_closed_type(request, request, nil))
+        summary = %{refused: type, skipped_to: path, status: answer.status}
+        {:respond, answer, frame, outcome(step, frame, :responded, summary, nil)}
+    end
+  end
+
+  defp close_path(pipeline, of) do
+    pipeline
+    |> section_nodes(:response)
+    |> Enum.find_value(fn
+      %{plugin: "close", opts: %{of: ^of}, path: path} -> path
+      _node -> nil
+    end)
+  end
+
+  # A Close step in After (`Plugins.Close`): what its step holds is given
+  # back, reported with the response head as it reached After (`arrived`,
+  # `walk_side/2`): a breaker counts what the Implementation answered, not
+  # what an After step above the Close made of it. A step that did not run
+  # holds nothing, and the Close is skipped.
+  defp released(step, frame, of) do
+    case Map.pop(frame.ex.decisions, hold_key(frame.position, of)) do
+      {{:hold, passes}, decisions} ->
+        response = Map.get(frame, :arrived) || frame.msg || %{}
+        status = Map.get(response, :status)
+        Guards.leave(passes, {:response, status, Map.get(response, :headers, %{})})
+        frame = %{frame | ex: %{frame.ex | decisions: decisions}}
+        {:applied, frame, outcome(step, frame, :applied, %{released: of, status: status}, nil)}
+
+      {nil, _decisions} ->
+        {:skip, frame, outcome(step, frame, :skipped, %{reason: "#{of} holds nothing"}, nil)}
+    end
   end
 
   defp applied_head(step, frame, new_message, extras) do
@@ -5526,7 +5762,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp waits_within?(%{type: :choice, waits?: true}), do: true
   defp waits_within?(%{type: :cache, waits?: true}), do: true
-  defp waits_within?(%{type: :cache} = node), do: Enum.any?(node.steps, &waits_within?/1)
+
+  defp waits_within?(%{type: type} = node) when type in [:cache, :throttle, :circuit_breaker],
+    do: Enum.any?(node.steps, &waits_within?/1)
 
   defp waits_within?(%{type: :choice} = node),
     do: Enum.any?(Enum.flat_map(node.branches, & &1.steps) ++ node.otherwise, &waits_within?/1)
@@ -5776,7 +6014,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
         header_vars: present(Map.get(extra, :header_vars)),
         request: present(Map.get(extra, :request)),
         response: present(Map.get(extra, :response)),
-        outbound_us: Map.get(extra, :outbound_us)
+        outbound_us: Map.get(extra, :outbound_us),
+        retry_after_ms: retry_after_ms(Map.get(extra, :retry_after_ms))
     }
   end
 
@@ -5786,6 +6025,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
     status = if is_integer(status) and status in 100..599, do: status
     step_error(step, frame, type, to_string(message), status)
   end
+
+  defp retry_after_ms(ms) when is_integer(ms) and ms > 0, do: ms
+  defp retry_after_ms(_none), do: nil
 
   defp present(%{} = map) when map_size(map) > 0, do: map
   defp present(_none), do: nil

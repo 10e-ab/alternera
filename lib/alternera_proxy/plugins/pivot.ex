@@ -12,6 +12,10 @@ defmodule AlterneraProxy.Plugins.Pivot do
   pipeline's error handling takes.
   """
 
+  @doc "What reaching the upstream can fail with (`Runner.Error.types/0`, source upstream)."
+  @spec raises() :: [String.t()]
+  def raises, do: ["connection", "tls", "timeout", "unavailable", "blocked"]
+
   @doc "The outputs of a pivot step: the response that came back up."
   @spec outputs() :: [AlterneraProxy.Plugin.output()]
   def outputs do

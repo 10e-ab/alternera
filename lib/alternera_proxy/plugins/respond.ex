@@ -348,4 +348,12 @@ defmodule AlterneraProxy.Plugins.Respond do
   end
 
   def describe(_settings), do: "Answers"
+
+  # A content type written as a template can resolve to no valid header
+  # value; anything else wrong with its settings the save refuses.
+  @impl true
+  def raises(%{"content_type" => type}) when is_binary(type),
+    do: if(type =~ "${", do: ["invalid_result"], else: [])
+
+  def raises(_settings), do: []
 end

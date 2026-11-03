@@ -121,6 +121,7 @@ defmodule AlterneraProxy.Plugins.Request do
 
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.Pipelines.ExchangeSnapshot
+  alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.SavedStepOutputs
   alias AlterneraProxy.Pipelines.SecretParts
   alias AlterneraProxy.Pipelines.WireSecrets
@@ -998,6 +999,7 @@ defmodule AlterneraProxy.Plugins.Request do
         opts
         |> Map.put(:response_cap, response_cap(opts.target, context))
         |> Map.put(:tenant_id, Map.get(context, :tenant_id))
+        |> Map.put(:guards, Map.get(context, :guards, []))
 
       {result, calls, token_us} =
         sent
@@ -1035,6 +1037,12 @@ defmodule AlterneraProxy.Plugins.Request do
             })
 
           {:error, type, message, extra}
+
+        # A call the guards refused carries its status and when to try
+        # again (`Guards.refusal/2`).
+        {:error, type, message, %{} = refusal} ->
+          {:error, type, message,
+           Map.merge(refusal, %{request: call_details(request), outbound_us: outbound_us})}
 
         # A failure without a response (`connection`, `timeout`, …) carries
         # the call it was making, and its status when it has one.
@@ -1362,7 +1370,7 @@ defmodule AlterneraProxy.Plugins.Request do
     {result, calls} = follow(request, opts, deadline, attempt, 0, calls)
 
     if attempt < opts.retry.max_attempts and retry?(result, opts.retry.on) do
-      delay = delay_ms(opts.retry, attempt)
+      delay = max(delay_ms(opts.retry, attempt), retry_after_ms(result))
 
       if remaining(deadline) > delay do
         Process.sleep(delay)
@@ -1383,11 +1391,42 @@ defmodule AlterneraProxy.Plugins.Request do
         {{:error, "timeout", "the step's time ran out before the call", 504}, calls}
 
       left ->
+        case Guards.enter(Map.get(opts, :guards, []), left) do
+          {:ok, passes} ->
+            waited_us = System.monotonic_time(:microsecond) - started
+            send_attempt(request, opts, deadline, attempt, hops, calls, passes, waited_us)
+
+          {:error, type, message, retry_in_ms} ->
+            {{:error, type, message, Guards.refusal(type, retry_in_ms)}, calls}
+        end
+    end
+  end
+
+  # One attempt, past the guards of the containers around the step
+  # (`Pipelines.Guards`): what came back is reported to them, and the
+  # time waiting for a turn is on the call's record.
+  defp send_attempt(request, opts, deadline, attempt, hops, calls, passes, waited_us) do
+    case remaining(deadline) do
+      0 ->
+        Guards.leave(passes, :not_sent)
+        {{:error, "timeout", "the step's time ran out before the call", 504}, calls}
+
+      left ->
+        started = System.monotonic_time(:microsecond)
+
         result =
           forward_call().request(Map.put(request, :timeout_ms, left), cap: opts.response_cap)
 
+        Guards.leave(passes, guard_outcome(result))
         time_us = System.monotonic_time(:microsecond) - started
-        calls = [call_record(request, result, attempt, time_us) | calls]
+        record = call_record(request, result, attempt, time_us)
+
+        record =
+          if waited_us >= 1000,
+            do: Map.put(record, :waited_ms, div(waited_us, 1000)),
+            else: record
+
+        calls = [record | calls]
 
         case result do
           {:ok, response} -> settle(response, request, opts, deadline, attempt, hops, calls)
@@ -1395,6 +1434,15 @@ defmodule AlterneraProxy.Plugins.Request do
         end
     end
   end
+
+  defp guard_outcome({:ok, response}), do: {:response, response.status, response.headers}
+  defp guard_outcome({:error, type, _message}), do: {:error, type}
+
+  # The pause a 429 or 503 asks for before the next attempt; 0 for any other.
+  defp retry_after_ms({:error, "http_status", _message, status, response}),
+    do: Guards.retry_after_ms({:response, status, response.headers}) || 0
+
+  defp retry_after_ms(_result), do: 0
 
   # A response that is not the step's result gives up its body: one the
   # call spooled to a file (`Proxy.ForwardCall`) is removed.
@@ -1689,7 +1737,8 @@ defmodule AlterneraProxy.Plugins.Request do
   # The status On error reads from `error.status` for each type.
   defp error_status("blocked"), do: 403
   defp error_status("timeout"), do: 504
-  defp error_status("unavailable"), do: 503
+  defp error_status(type) when type in ["unavailable", "circuit_open"], do: 503
+  defp error_status("throttled"), do: 429
   defp error_status(type) when type in ["connection", "tls", "forward_pipeline_failed"], do: 502
   defp error_status(_type), do: nil
 
@@ -1745,6 +1794,19 @@ defmodule AlterneraProxy.Plugins.Request do
   end
 
   def templates(_settings), do: []
+
+  # The call's own failures (`error_status/1`), its refusals before sending
+  # and, with the settings that make them possible, a status outside
+  # success_statuses, an unreadable source and an auth profile that fails.
+  @impl true
+  def raises(settings) when is_map(settings) do
+    ["connection", "tls", "timeout", "unavailable", "blocked", "http_status"] ++
+      ["invalid_request", "forward_pipeline_failed", "not_found", "depth_exceeded"] ++
+      if(Map.get(settings, "source"), do: ["invalid_source"], else: []) ++
+      if Map.get(settings, "authorize", false) in [false, nil], do: [], else: ["auth_failed"]
+  end
+
+  def raises(_settings), do: []
 
   @impl true
   def describe(settings) when is_map(settings) do

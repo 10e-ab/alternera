@@ -471,4 +471,9 @@ defmodule AlterneraProxy.Plugins.Rewrite do
   defp value(transformation, key, atom_key) do
     Map.get(transformation, key) || Map.get(transformation, atom_key)
   end
+
+  # It fails with no type of its own: what is wrong with its settings the
+  # save refuses, and what it cannot do when it runs it skips.
+  @impl true
+  def raises(_settings), do: []
 end

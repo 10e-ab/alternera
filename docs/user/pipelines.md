@@ -113,6 +113,9 @@ have a page each under **Pipeline plugins** in this guide.
 | Call pipeline | `call`          | [Runs another pipeline](plugin-call.md) on the exchange, with inputs, and gives its result | none |
 | For each      | `for_each`      | [Runs a pipeline](plugin-for_each.md) once for every element of a JSON array | none |
 | Return        | `return`        | [Ends](plugin-return.md) a called pipeline with the result its Call step gets | none |
+| Throttle      | `throttle`      | Throttles the rest of the exchange from its place in Before, until its Close in After ([below](#around-the-rest-of-the-exchange)) | none |
+| Circuit breaker | `circuit_breaker` | Guards the rest of the exchange with a circuit breaker, from its place in Before until its Close in After ([below](#around-the-rest-of-the-exchange)) | none |
+| Close         | `close`         | Ends what a Throttle or Circuit breaker step opened; added and removed with it ([below](#around-the-rest-of-the-exchange)) | none |
 | Store         | `store`         | Does one [operation](plugin-store.md) on a key of a store | none |
 | Continue      | `continue`      | An Implementation: the next matched pipeline runs, then the upstream; After runs on what comes back | none |
 | Upstream      | `upstream`      | An Implementation that calls the site's upstream now, skipping inner pipelines | none |
@@ -411,6 +414,171 @@ condition, a try without a catch and a catch whose **Then** is not
 `continue` or `propagate`. Their outcomes are recorded like a step's:
 the branch a choice took, the catch that caught.
 
+## Throttle and circuit breaker
+
+Two more containers spare the systems a pipeline calls. They hold steps
+like a try does, and act on the outbound calls of the
+[Request](plugin-request.md) steps inside them: in their own steps, at
+any depth, and in the pipelines those steps [call](plugin-call.md) or
+loop over with [For each](plugin-for_each.md). A step inside that calls
+nothing runs as it would anywhere else. Neither holds the Upstream step.
+
+A **throttle** makes those calls take turns:
+
+- **Calls** per **window** (`calls` and `per_ms`): no window of that
+  length sees more calls start, whatever window the partner counts in.
+- **At once** (`max_concurrent`): calls out at the same time.
+- **Wait** (`max_wait_ms`, 10 s by default): how long a call waits for
+  its turn. One that gets none in time, or before the step's own time
+  runs out, fails `throttled` and is never sent.
+
+A throttle needs calls per window, a cap at once, or both. Calls wait in
+the order they came. Every retry and every redirect is a call of its
+own, so a step's retries wait their turn instead of adding to a burst.
+A partner's `Retry-After` is not the throttle's: the
+[Request](plugin-request.md#statuses-errors-and-retries) step waits it
+out before its own next attempt.
+
+A **circuit breaker** stops calling a system that keeps failing:
+
+- **Failures** (`failures`, 5 by default): failed calls in a row that open
+  the circuit. **Counts as failure** (`on`) lists what fails a call:
+  `5xx`, `4xx`, `connection`, `timeout`, `unavailable` and `tls`;
+  `5xx`, `connection` and `timeout` by default. Any other answer is a
+  success and starts the count again.
+- **Open for** (`open_ms`, 30 s by default): while it is open, every call
+  fails `circuit_open` at once and nothing is sent.
+- **Trial calls** (`trial_calls`, 1 by default): when the time is up, that
+  many calls go through. A trial that succeeds closes the circuit; one
+  that fails opens it again.
+
+Containers with the same **name** share their count and their state
+across the tenant's pipelines, so every pipeline that calls a partner
+can sit inside a throttle named for it and the partner sees one limit.
+A container without a name counts its own calls. The count is kept in
+memory on each proxy instance: with two instances, each allows the full
+limit (set half of it on each), and a restart starts it again. When a
+circuit opens, half-opens or closes, the proxy logs it, a warning when
+it opens.
+
+Put the breaker outside the throttle, and a try around them to answer
+when they refuse: a catch for `circuit_open` or `throttled` can say "try
+again later" or keep the work for later. With nothing catching them,
+a throttle's refusal answers 429 and an open circuit's 503, both with a
+`Retry-After` header that tells the client when to try again: when the
+oldest call leaves a full window, when the circuit's open time ends, or
+a second when a cap at once is full and no turn frees at a known time.
+
+```yaml
+- type: try
+  id: post-invoice
+  steps:
+    - type: circuit_breaker
+      id: erp-breaker
+      name: erp
+      failures: 5
+      open_ms: 60000
+      steps:
+        - type: throttle
+          id: erp-throttle
+          name: erp
+          max_concurrent: 5
+          steps:
+            - plugin: request
+              id: post
+              configuration:
+                method: POST
+                url: https://erp.example.com/postings
+  catches:
+    - errors:
+        - circuit_open
+        - throttled
+      then: continue
+      steps:
+        - plugin: respond
+          configuration:
+            status: 503
+            body: The ERP is busy; try again later.
+```
+
+### Around the rest of the exchange
+
+The containers above guard the calls of the steps inside them. To guard
+a whole exchange instead, the partner behind the Implementation, add a
+**Throttle** or **Circuit breaker** step to Before ("Throttle: the rest
+of the exchange" in the Add step menu). It takes the same settings as
+the container, and the editor adds its **Close** to After with it.
+Everything between the two runs inside the turn: the steps after it in
+Before, the Implementation (the next pipeline, the upstream, or the
+pipeline's own steps), and the After steps above the Close.
+
+- The request waits for its turn at the Throttle step, or is refused
+  there; a Circuit breaker step refuses it while the circuit is open.
+  Steps before it in Before run outside the turn.
+- **On refusal** says what a refused request does. **Fail**, the
+  default, fails `throttled` or `circuit_open`: a try around the step or
+  On error can answer, and with nothing catching it the client gets 429
+  or 503 with `Retry-After`. **Skip to After** answers that 429 or 503
+  itself and skips to After: the Implementation and the After steps
+  above the Close are skipped, and the steps below the Close run on the
+  answer, as they run on any other. Use it when those steps shape every
+  answer the pipeline gives (headers, a log line, your own error format);
+  they can tell a refusal by its status.
+- The Close gives the turn back, and a breaker's Close counts the status
+  the Implementation answered, as it reached After: an After step that
+  rewrites the status does not hide a partner's failure, wherever it
+  stands. An upstream that fails counts as a failure.
+- An exchange that ends before the Close, such as a client that hangs
+  up or a step that answers, gives the turn back and counts as neither.
+- In a choice, only the branch that holds the step takes a turn; on
+  the other paths its Close does nothing.
+
+The step stands in Before, but not in a For each or a cache container,
+and its Close stands at the top level of After. With several of them,
+the scopes nest: the Closes stand in the reverse order of their steps,
+the one opened last closing first, and the save refuses any other
+order. Other After steps may stand between the Closes.
+
+The editor keeps each pair together: a new step's Close goes into After
+at the place that order asks for, removing the step or its Close
+removes both, renaming the step renames what its Close closes, and
+moving the step in Before reorders the Closes with it. A Close moves
+among the After steps but never past another Close, nor into a
+container. Both carry the step's id as a badge, and each card links to
+the other. The Text layout leaves the steps as typed; the save says
+what is wrong there. Put a Circuit
+breaker before a Throttle, so an open circuit refuses at once instead of
+after a wait for a turn; the save warns about the other order.
+
+Steps with the same **name** share their count with each other and with
+containers of that name, so a partner reached through a whole exchange
+and through a Request step elsewhere sees one limit.
+
+```yaml
+before:
+  - plugin: circuit_breaker
+    id: erp-breaker
+    configuration:
+      name: erp
+      failures: 5
+  - plugin: throttle
+    id: erp-turn
+    configuration:
+      name: erp
+      max_concurrent: 5
+implementation:
+  - plugin: upstream
+after:
+  - plugin: close
+    id: erp-turn-close
+    configuration:
+      of: erp-turn
+  - plugin: close
+    id: erp-breaker-close
+    configuration:
+      of: erp-breaker
+```
+
 ## When a step fails
 
 A step fails when its plugin reports an error, raises, returns what its
@@ -440,6 +608,7 @@ its time. Each failure has a **type**:
 | `connection`, `tls`, `timeout`, `unavailable`, `blocked` | an [upstream failure](#on-error), or a Request step's call |
 | `http_status` | a Request step whose call answered a status it does not count as success |
 | `invalid_request` | a Request step whose call was refused before sending (a line break in a header, a `..` segment or userinfo in the URL) |
+| `throttled`, `circuit_open` | a call or an exchange that a [throttle or circuit breaker](#throttle-and-circuit-breaker) refused; nothing was sent (status 429 for `throttled`, 503 for `circuit_open`, each with `Retry-After`) |
 | `forward_pipeline_failed` | a Request step whose call a forward-side pipeline failed |
 | `auth_failed` | an [Authorize](plugin-authorize.md) step, or a Request step with [Authorize](plugin-request.md#authorizing-the-call-with-an-auth-profile), that found no enabled auth profile for the URL or could not get its token; nothing was sent |
 | `unresolved_variable` | a step whose [tenant variable](#tenant-variables-and-secrets) reference has no value, names a variable of the other kind, or would send a secret to the client |
@@ -514,8 +683,9 @@ The status is the one a Fail step or `fail(...)` sets (a 1xx, 204, 205
 or 304, which cannot carry the answer, gives 502); for `http_status`,
 the upstream's status when it is a 4xx (404 stays 404, the client's
 problem), else 502; 413 for a request body over a
-[body limit](#body-size) and 502 for a response body over one; 503 for
-`pipelines_unavailable`; 502 for every other error. A Validate step's
+[body limit](#body-size) and 502 for a response body over one; 429 for
+`throttled` and 503 for `circuit_open`, with a `Retry-After` header; 503
+for `pipelines_unavailable`; 502 for every other error. A Validate step's
 400 reaches the client only through an On error.
 
 The tenant's **Pipeline error detail** on the
@@ -616,6 +786,30 @@ On error answers with a [Respond](plugin-respond.md) step, for example
 a `503` whose body names `${error.type}`, or `status: ${error.status}`.
 When it does not answer, its other steps still run (to set a variable,
 say) and the error goes on outward.
+
+**What can arrive.** The editor lists in On error the error types that
+can reach it from this pipeline's Before, Implementation and After:
+each type with the steps that raise it and the status the client gets
+when nothing answers (429 for `throttled`, 503 for `circuit_open`, an
+upstream 4xx as it is for `http_status`, a Fail step's own status, 502
+otherwise). The list follows the settings: a Store get with a default
+cannot miss, a Request step with authorize can fail with `auth_failed`,
+a Throttle or Circuit breaker step that skips to After on a refusal
+raises nothing, and a [Script](plugin-script.md) lists the types its
+`fail("…")` calls name. A try whose catch takes a type for sure (it
+names the type or none, has no conditions and does not propagate)
+removes it from the list; a step whose On failure goes on raises
+nothing. Steps that may fail with types their settings do not show (a
+Call, a For each that calls a pipeline, a script whose `fail` type is
+computed) are listed apart, and any step can also fail with `crashed`
+or `timeout` (`deadline` when the pipeline has one). A type that a
+branch of a Choice in On error already names is marked handled.
+
+**Add a Choice per error** adds to On error a Choice with one branch per
+listed type not handled yet, each with an **Error** condition on that
+type and no steps. When On error already holds a Choice that switches on
+error types, the button adds branches for the new types to it instead,
+and never removes one.
 
 **One handler for many pipelines.** A pipeline that matches first, with
 a Continue, wraps every pipeline after it on the same host. Put its

@@ -176,4 +176,9 @@ defmodule AlterneraProxy.Plugins.Return do
 
   def describe(%{"value" => value}) when is_binary(value), do: "Returns #{value}"
   def describe(_settings), do: "Returns"
+
+  # Reading its `from` location can fail.
+  @impl true
+  def raises(%{"from" => _from}), do: ["unavailable"]
+  def raises(_settings), do: []
 end

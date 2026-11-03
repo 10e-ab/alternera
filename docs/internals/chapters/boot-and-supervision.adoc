@@ -91,7 +91,7 @@ flowchart LR
 
     subgraph stores["2. Node-wide caches"]
         direction LR
-        CIS["SSL.ClientIdentityStore"] ~~~ PCS["SSL.ProxyClientCertStore"] ~~~ ECR["SSL.EndpointCertificate<br/>Reconciler"] ~~~ MCC["Testing.<br/>MockCompressionCache"] ~~~ MCL["Testing.<br/>MockConcurrency"] ~~~ SCR["Plugins.Script.<br/>Cache"] ~~~ SIT["Accounts.SignInThrottle"]
+        CIS["SSL.ClientIdentityStore"] ~~~ PCS["SSL.ProxyClientCertStore"] ~~~ ECR["SSL.EndpointCertificate<br/>Reconciler"] ~~~ MCC["Testing.<br/>MockCompressionCache"] ~~~ MCL["Testing.<br/>MockConcurrency"] ~~~ SCR["Plugins.Script.<br/>Cache"] ~~~ PGG["Pipelines.Guards.<br/>Registry · Supervisor"] ~~~ SIT["Accounts.SignInThrottle"]
     end
 
     subgraph proxy["3. Proxy.Supervisor"]
@@ -180,6 +180,12 @@ holds (xref:plugins.adoc#script-plugin[the Script plugin]).
 timer, and kills the process running a step that ran past its time left
 (<<pipeline-time>>). The table is the watchdog's own, so a restart loses
 the steps armed at the time to the decision bound.
+
+`Pipelines.Guards.Registry` and the `DynamicSupervisor`
+`Pipelines.Guards.Supervisor` hold the Throttle and Circuit breaker
+containers' state, one temporary process per tenant and name, started on
+the first call that needs it (<<guard-containers>>). They come before
+the proxy tree, whose Request steps reach them.
 
 `Accounts.SignInThrottle` is the last of the group. It owns
 `:sign_in_throttle`, the failed web sign-in counters the sign-in action

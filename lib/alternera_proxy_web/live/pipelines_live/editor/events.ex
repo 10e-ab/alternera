@@ -86,6 +86,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   alias AlterneraProxy.Pipelines.ContextDeclarations
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.PathLabel
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.PreviewUpstream
@@ -110,12 +111,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   alias AlterneraProxyWeb.PipelinesLive.Editor.SessionBridge
   alias AlterneraProxyWeb.PipelinesLive.Editor.TextMode
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
+  alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
+  alias AlterneraProxyWeb.PipelinesLive.GuardText
   alias AlterneraProxyWeb.PipelinesLive.NewStep
+  alias AlterneraProxyWeb.PipelinesLive.OnErrorRaises
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
   alias AlterneraProxyWeb.PipelineWriteAccess
 
   # The containers an Add step... picker adds (`container:<type>`).
-  @container_types ["choice", "try", "cache"]
+  @container_types ["choice", "try", "cache", "throttle", "circuit_breaker"]
   # A cache's settings its panel edits, as `set_cache_field` names them.
   # (`EditorTree.cache_limits/0` names the three limits.)
   # `statuses` is a response cache's rule, its text kept in `response`.
@@ -130,7 +134,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   # Each family's event names, as its clauses match them.
   @session_events ~w(editing_blur editing_confirm_resolve editing_cursor editing_discard editing_discard_ask editing_discard_cancel editing_discard_close editing_focus editing_mark_open editing_mark_seen editing_overwrite editing_start_editing editing_take_theirs toggle_activity_all toggle_change_diff)
   @fields_events ~w(add_context add_label add_parameter add_path_label context_change declare_parameters parameter_change remove_context remove_label remove_parameter save set_host_mode update_label_value update_new_label validate)
-  @steps_events ~w(add_branch add_catch add_condition add_container add_node_condition add_otherwise add_step cache_upstream drop_node fold_section move_node remove_branch remove_catch remove_condition remove_node remove_otherwise restore_folds set_branch_description set_branch_id set_cache_field set_cache_rule set_catch_errors set_catch_then set_step_description set_step_id set_step_on_error set_step_timeout toggle_otherwise_collapsed toggle_part_collapsed toggle_section_collapsed toggle_step_collapsed toggle_step_enabled uncache_upstream update_condition update_condition_field update_condition_operator)
+  @steps_events ~w(reveal_node add_error_switch add_branch add_catch add_condition add_container add_node_condition add_otherwise add_step cache_upstream drop_node fold_section move_node remove_branch remove_catch remove_condition remove_node remove_otherwise restore_folds set_branch_description set_branch_id set_cache_field set_cache_rule set_catch_errors set_guard_field set_guard_on set_catch_then set_step_description set_step_id set_step_on_error set_step_timeout toggle_otherwise_collapsed toggle_part_collapsed toggle_section_collapsed toggle_step_collapsed toggle_step_enabled uncache_upstream update_condition update_condition_field update_condition_operator)
   @run_events ~w(forget_step_output run_step use_recorded_call)
   @tests_events ~w(toggle_tests tests_run_all tests_run tests_accept tests_delete save_pipeline_test
     tests_run_saved tests_toggle_history tests_show_version tests_toggle_auto
@@ -710,6 +714,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
           |> with_typed(:timeout_ms, submitted(params, "step_timeout"))
           |> with_typed_parts(:errors, submitted(params, "catch_errors"))
           |> with_typed_cache(submitted(params, "cache_field"))
+          |> with_typed_guard(submitted(params, "guard_field"))
 
         stored =
           sections
@@ -802,6 +807,37 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   defp steps_event("add_container", params, socket) do
     Editor.log(:warning, "PipelinesLive.Editor ignored add_container: #{inspect(params)}")
     {:noreply, socket}
+  end
+
+  # On error's list's button (`OnErrorRaises`): a choice with a branch per
+  # error not handled yet at the end of On error, or those branches added
+  # to the choice there that already switches on error types.
+  defp steps_event("add_error_switch", _params, socket) do
+    sections = socket.assigns.sections
+
+    summary =
+      sections
+      |> Draft.stored_sections()
+      |> EditorTree.with_ids(Editor.previous_sections(socket.assigns))
+      |> OnErrorRaises.summary()
+
+    case OnErrorRaises.tree_change(sections, summary) do
+      {:ok, sections, key} ->
+        {:noreply,
+         socket
+         |> Editor.put_sections(sections)
+         |> Editor.unfold_section("on_error")
+         |> scroll_to_node(%{key: key})
+         |> PreviewRuntime.refresh_preview()}
+
+      :none ->
+        Editor.log(
+          :warning,
+          "PipelinesLive.Editor ignored add_error_switch: every error has its branch"
+        )
+
+        {:noreply, socket}
+    end
   end
 
   defp steps_event("toggle_section_collapsed", %{"name" => name}, socket)
@@ -951,11 +987,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     {:noreply, socket}
   end
 
+  # A pair's link on a card (`NodeCard`): the other half of the pair
+  # comes into view.
+  defp steps_event("reveal_node", %{"key" => key}, socket) when is_binary(key),
+    do: {:noreply, Editor.reveal_node(socket, key)}
+
+  defp steps_event("reveal_node", params, socket) do
+    Editor.log(:warning, "PipelinesLive.Editor ignored reveal_node: #{inspect(params)}")
+    {:noreply, socket}
+  end
+
   # Move up / move down, within the node's list.
   defp steps_event("move_node", %{"key" => key, "direction" => direction}, socket) do
     case EditorTree.shift(socket.assigns.sections, key, direction) do
       {:ok, sections} ->
-        {:noreply, socket |> Editor.put_sections(sections) |> PreviewRuntime.refresh_preview()}
+        put_paired(socket, sections, "move_node")
 
       :error ->
         Editor.log(
@@ -972,7 +1018,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   defp steps_event("drop_node", %{"key" => key, "list" => list_key, "index" => index}, socket) do
     with {at, ""} <- Integer.parse(to_string(index)),
          {:ok, sections} <- EditorTree.move(socket.assigns.sections, key, list_key, at) do
-      {:noreply, socket |> Editor.put_sections(sections) |> PreviewRuntime.refresh_preview()}
+      put_paired(socket, sections, "drop_node")
     else
       {:error, reason} ->
         Editor.log(:warning, "PipelinesLive.Editor ignored drop_node #{inspect(key)}: #{reason}")
@@ -987,8 +1033,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   defp steps_event("remove_node", %{"key" => key}, socket) do
     case EditorTree.find(socket.assigns.sections, key) do
       {:ok, _node, _list, _index} ->
-        sections = EditorTree.remove(socket.assigns.sections, key)
-        {:noreply, socket |> Editor.put_sections(sections) |> PreviewRuntime.refresh_preview()}
+        put_paired(socket, EditorTree.remove(socket.assigns.sections, key), "remove_node")
 
       :error ->
         Editor.log(:warning, "PipelinesLive.Editor ignored remove_node #{inspect(key)}")
@@ -1220,6 +1265,47 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
 
   defp steps_event("set_cache_rule", params, socket),
     do: ignore_part(socket, "set_cache_rule", params)
+
+  # A throttle's or circuit breaker's setting
+  # (`guard_field[<node key>][<field>]`), kept as typed; `EditorTree`
+  # stores it as `set_guard` keeps it.
+  defp steps_event(
+         "set_guard_field",
+         %{"_target" => ["guard_field", key, field]} = params,
+         socket
+       ) do
+    with text when is_binary(text) <- get_in(params, ["guard_field", key, field]),
+         {:ok, %{kind: kind}, _list, _index} when kind in [:throttle, :circuit_breaker] <-
+           EditorTree.find(socket.assigns.sections, key),
+         true <- field in guard_text_fields(kind) do
+      change_container(socket, key, kind, "set_guard_field", &put_guard(&1, field, text))
+    else
+      _ -> ignore_part(socket, "set_guard_field", params)
+    end
+  end
+
+  defp steps_event("set_guard_field", params, socket),
+    do: ignore_part(socket, "set_guard_field", params)
+
+  # A circuit breaker's outcome checkbox (`guard_on[<node key>][<outcome>]`,
+  # a hidden "false" before the checkbox's "true"): the outcomes it
+  # counts, in their order; none left keeps the one there was.
+  defp steps_event("set_guard_on", %{"_target" => ["guard_on", key, outcome]} = params, socket) do
+    with value when value in ["true", "false"] <- get_in(params, ["guard_on", key, outcome]),
+         true <- outcome in Guards.failure_kinds() do
+      change_container(socket, key, :circuit_breaker, "set_guard_on", fn node ->
+        counted = GuardText.failures_counted(node.guard["on"])
+        counted = if value == "true", do: [outcome | counted], else: counted -- [outcome]
+        on = Enum.filter(Guards.failure_kinds(), &(&1 in counted))
+        if on == [], do: node, else: put_guard(node, "on", on)
+      end)
+    else
+      _ -> ignore_part(socket, "set_guard_on", params)
+    end
+  end
+
+  defp steps_event("set_guard_on", params, socket),
+    do: ignore_part(socket, "set_guard_on", params)
 
   # The match's condition picker.
   defp steps_event("add_condition", %{"condition_type" => condition_type}, socket)
@@ -2118,6 +2204,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
 
       sections = EditorTree.insert(sections, place_list, index, step)
       sections = with_starter(socket, sections, step)
+      # An opener brings its Close into After (`ExchangePairs`).
+      sections =
+        case ExchangePairs.pair_sections(socket.assigns.sections, sections) do
+          {:ok, paired} ->
+            paired
+
+          {:error, message} ->
+            Editor.log(:warning, "PipelinesLive.Editor added #{id} unpaired: #{message}")
+            sections
+        end
 
       {:noreply,
        socket
@@ -2158,14 +2254,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   end
 
   # Whether a picker on `list_key` may add `plugin`: a pivot only where
-  # one may stand alone (Upstream not on an answer-only site), any other
-  # plugin of the list's side unless the list holds the pivot.
+  # one may stand alone (Upstream not on an answer-only site), a step that
+  # opens the rest of the exchange only where it may stand
+  # (`EditorTree.opener_lists/1`), never a Close (it comes with its
+  # opener), any other plugin of the list's side unless the list holds the
+  # pivot.
   defp step_allowed?(socket, sections, list_key, plugin, side) do
-    if EditorTree.pivot_plugin?(plugin),
-      do: pivot_offered?(plugin, socket.assigns.site, sections, list_key),
-      else:
+    cond do
+      EditorTree.pivot_plugin?(plugin) ->
+        pivot_offered?(plugin, socket.assigns.site, sections, list_key)
+
+      ExchangePairs.opener?(plugin.__plugin__().id) ->
+        list_key in EditorTree.opener_lists(sections)
+
+      ExchangePairs.close?(plugin.__plugin__().id) ->
+        false
+
+      true ->
         not EditorTree.pivot_list?(sections, list_key) and
           PluginRegistry.allowed_in?(plugin, Draft.plugin_side(side))
+    end
   end
 
   defp pivot_offered?(plugin, site, sections, list_key),
@@ -2228,11 +2336,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     end
   end
 
+  # The sections after an edit, with every opener and its Close kept
+  # paired (`ExchangePairs`); an edit that would break a pair is refused.
+  defp put_paired(socket, sections, event) do
+    case ExchangePairs.pair_sections(socket.assigns.sections, sections) do
+      {:ok, sections} ->
+        {:noreply, socket |> Editor.put_sections(sections) |> PreviewRuntime.refresh_preview()}
+
+      {:error, message} ->
+        Editor.log(:warning, "PipelinesLive.Editor refused #{event}: #{message}")
+        {:noreply, socket}
+    end
+  end
+
   defp change_node(socket, key, event, fun) do
     case EditorTree.find(socket.assigns.sections, key) do
       {:ok, _node, _list, _index} ->
-        sections = EditorTree.update_node(socket.assigns.sections, key, fun)
-        {:noreply, socket |> Editor.put_sections(sections) |> PreviewRuntime.refresh_preview()}
+        put_paired(socket, EditorTree.update_node(socket.assigns.sections, key, fun), event)
 
       :error ->
         Editor.log(
@@ -2340,8 +2460,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     value = get_in(params, [param, key])
 
     if is_binary(value) and match?({:ok, _, _, _}, EditorTree.find(socket.assigns.sections, key)) do
-      sections = with_typed(socket.assigns.sections, field, %{key => value})
-      {:noreply, socket |> Editor.put_sections(sections) |> PreviewRuntime.refresh_preview()}
+      put_paired(socket, with_typed(socket.assigns.sections, field, %{key => value}), param)
     else
       Editor.log(:warning, "PipelinesLive.Editor ignored a #{param} change for #{inspect(key)}")
       {:noreply, socket}
@@ -2399,6 +2518,35 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
         acc
     end)
   end
+
+  # The throttles and breakers with the settings typed into their fields,
+  # by node key.
+  defp with_typed_guard(sections, values) do
+    Enum.reduce(values, sections, fn
+      {key, %{} = fields}, acc ->
+        EditorTree.update_node(acc, key, fn
+          %{kind: kind} = node when kind in [:throttle, :circuit_breaker] ->
+            Enum.reduce(fields, node, fn
+              {field, text}, node when is_binary(text) ->
+                if field in guard_text_fields(kind), do: put_guard(node, field, text), else: node
+
+              _other, node ->
+                node
+            end)
+
+          node ->
+            node
+        end)
+
+      _other, acc ->
+        acc
+    end)
+  end
+
+  # The settings a guard's panel takes as text: its name and numbers.
+  defp guard_text_fields(kind), do: Guards.setting_keys(kind) -- ["on"]
+
+  defp put_guard(node, field, value), do: %{node | guard: Map.put(node.guard, field, value)}
 
   defp put_typed_cache_field({field, text}, node)
        when field in @cache_fields and is_binary(text),

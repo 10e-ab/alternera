@@ -124,6 +124,9 @@ defmodule AlterneraProxy.Pipelines.ContextRefs do
 
         :cache ->
           settings_reads(Map.take(node, ["key", "skip_lookup_when", "store_when"]))
+
+        guard when guard in [:throttle, :circuit_breaker] ->
+          []
       end
 
     names |> Enum.uniq() |> Enum.sort()

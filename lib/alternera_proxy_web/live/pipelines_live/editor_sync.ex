@@ -56,18 +56,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSync do
           {node, taken}
       end
 
-    case node.kind do
-      :step ->
-        case node do
-          %{steps: steps} ->
-            {steps, taken} = Enum.map_reduce(steps, taken, &node_ids/2)
-            {%{node | steps: steps}, taken}
-
-          _no_steps ->
-            {node, taken}
-        end
-
-      :choice ->
+    case node do
+      %{kind: :choice} ->
         {branches, taken} = Enum.map_reduce(node.branches, taken, &part_ids(&1, "b", &2))
 
         {otherwise, taken} =
@@ -78,15 +68,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSync do
 
         {%{node | branches: branches, otherwise: otherwise}, taken}
 
-      :try ->
+      %{kind: :try} ->
         {steps, taken} = Enum.map_reduce(node.steps, taken, &node_ids/2)
         {catches, taken} = Enum.map_reduce(node.catches, taken, &part_ids(&1, "c", &2))
         {%{node | steps: steps, catches: catches}, taken}
 
-      # A cache's conditions are set whole (`set_cache`): no editing ids.
-      :cache ->
-        {steps, taken} = Enum.map_reduce(node.steps, taken, &node_ids/2)
+      # A cache's conditions are set whole (`set_cache`): no editing ids;
+      # a throttle, a circuit breaker and an inline For each hold none.
+      %{steps: steps} ->
+        {steps, taken} = Enum.map_reduce(steps, taken, &node_ids/2)
         {%{node | steps: steps}, taken}
+
+      _step ->
+        {node, taken}
     end
   end
 

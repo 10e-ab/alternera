@@ -46,4 +46,7 @@ defmodule AlterneraProxy.Plugins.Upstream do
 
   @impl true
   def describe(_settings), do: "Upstream: the site's upstream, now"
+
+  @impl true
+  def raises(_settings), do: Pivot.raises()
 end

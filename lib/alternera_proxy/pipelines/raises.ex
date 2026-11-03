@@ -1,0 +1,260 @@
+defmodule AlterneraProxy.Pipelines.Raises do
+  @moduledoc """
+  The errors that can reach a pipeline's On error: what each step of
+  Before, Implementation and After can fail with (its plugin's optional
+  `raises/1`, `AlterneraProxy.Plugin`), less what a try around it catches,
+  for the editor's On error list and a Choice that switches over them.
+
+    * A step's types are its plugin's `raises/1` for its settings, plus
+      `unresolved_variable` when a text its `templates/1` lists references
+      a tenant variable. A plugin without `raises/1` raises types of its
+      own, unnamed (`others`), as does a step that names some only its run
+      knows (a script's computed `fail(...)` type, a called pipeline's).
+    * A Throttle container raises `throttled` and a Circuit breaker
+      container `circuit_open`, for the calls of the steps inside.
+    * A step whose `on_error` is `continue` raises nothing: it records the
+      failure and goes on.
+    * A try catches a type when one of its catches lists it (or lists
+      none) with no `when` conditions and does not propagate; a catch with
+      conditions may let it through, so the type stays in the list. What a
+      catch's own steps raise goes on outward.
+    * Disabled nodes, and what a disabled container holds, raise nothing.
+
+  `any_step/1` names the runner's types any step can fail with, which no
+  plugin lists: `crashed`, `timeout`, and `deadline` when the pipeline has
+  a `deadline_ms`. The body steps' limits (`body_too_large`,
+  `body_unavailable`, `memory_limit`) depend on the exchange, not the
+  settings, and are not listed.
+
+  The status is what the client gets when nothing answers the error
+  (`Pipelines.ErrorAnswer.status/1`), as text: a Fail step's own status, an
+  upstream 4xx for `http_status`, 429 for `throttled`, 503 for
+  `circuit_open`, else 502.
+  """
+
+  alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Node
+  alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.Runner.Error
+
+  @type source :: %{id: String.t() | nil, path: String.t(), plugin: String.t() | nil}
+  @type entry :: %{type: String.t(), status: String.t(), from: [source()]}
+
+  @sections ~w(before implementation after)
+  @proxy_types Enum.map(Error.types(), & &1.type)
+
+  @doc """
+  The error types that can reach On error, in the order the walk meets
+  them, each with the client's status and the steps that raise it; and
+  the steps that raise types they do not name (`others`).
+  """
+  @spec of(map()) :: %{types: [entry()], others: [source()]}
+  def of(pipeline) when is_map(pipeline) do
+    raised =
+      Enum.flat_map(@sections, fn section ->
+        walk(Flow.get(pipeline, String.to_existing_atom(section)), section, nil, [])
+      end)
+
+    {others, typed} = Enum.split_with(raised, &(&1.type == :others))
+
+    order = typed |> Enum.map(& &1.type) |> Enum.uniq()
+    grouped = Enum.group_by(typed, & &1.type)
+
+    types =
+      order
+      |> Enum.map(&{&1, Map.fetch!(grouped, &1)})
+      |> Enum.map(fn {type, raised} ->
+        %{
+          type: type,
+          status: raised |> Enum.map(& &1.status) |> Enum.uniq() |> Enum.join(" or "),
+          from: raised |> Enum.map(& &1.source) |> Enum.uniq()
+        }
+      end)
+
+    %{types: types, others: others |> Enum.map(& &1.source) |> Enum.uniq()}
+  end
+
+  @doc "The runner's types any step can fail with, for the summary line."
+  @spec any_step(map()) :: [String.t()]
+  def any_step(pipeline) when is_map(pipeline) do
+    deadline = Map.get(pipeline, "deadline_ms", Map.get(pipeline, :deadline_ms))
+    ["crashed", "timeout"] ++ if(is_integer(deadline), do: ["deadline"], else: [])
+  end
+
+  @doc """
+  The types On error tells apart: those a condition of a choice branch
+  there names (`error` condition on its type, `equals` or a list).
+  """
+  @spec handled(map()) :: [String.t()]
+  def handled(pipeline) when is_map(pipeline) do
+    pipeline
+    |> Flow.get(:on_error)
+    |> Node.flatten(:on_error, skip_disabled: true)
+    |> Enum.flat_map(fn {node, _path} ->
+      if Node.type(node) == :choice,
+        do: node |> get("branches") |> List.wrap() |> Enum.flat_map(&branch_types/1),
+        else: []
+    end)
+    |> Enum.uniq()
+  end
+
+  defp branch_types(branch) when is_map(branch) do
+    branch
+    |> get("when")
+    |> List.wrap()
+    |> Enum.flat_map(fn
+      %{"type" => "error"} = condition ->
+        if Map.get(condition, "name", "type") == "type",
+          do: condition |> Map.get("value") |> List.wrap() |> Enum.filter(&is_binary/1),
+          else: []
+
+      _other ->
+        []
+    end)
+  end
+
+  defp branch_types(_branch), do: []
+
+  # ── the walk ───────────────────────────────────────────────────────────
+
+  # `catching`: the types the tries around the node catch, `:all` for one
+  # that catches every type, nil for none.
+  defp walk(nodes, parent, segment, catching) when is_list(nodes) do
+    nodes
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {node, index} ->
+      path = Node.child_path(parent, segment, index)
+
+      if is_map(node) and not Node.disabled?(node),
+        do: node_raises(node, path, catching),
+        else: []
+    end)
+  end
+
+  defp walk(_nodes, _parent, _segment, _catching), do: []
+
+  defp node_raises(node, path, catching) do
+    case Node.type(node) do
+      :step ->
+        own = node |> step_types() |> Enum.reject(&caught?(&1, catching))
+        own = Enum.map(own, &raised(&1, node, path))
+        own ++ children(node, path, catching)
+
+      :try ->
+        body_catching = merge(catching, try_catches(node))
+
+        node
+        |> Node.children()
+        |> Enum.flat_map(fn
+          {"try", list} -> walk(list, path, "try", body_catching)
+          {segment, list} -> walk(list, path, segment, catching)
+        end)
+
+      guard when guard in [:throttle, :circuit_breaker] ->
+        type = if guard == :throttle, do: "throttled", else: "circuit_open"
+        own = if caught?(type, catching), do: [], else: [raised(type, node, path)]
+        own ++ children(node, path, catching)
+
+      _choice_or_cache ->
+        children(node, path, catching)
+    end
+  end
+
+  defp children(node, path, catching) do
+    node
+    |> Node.children()
+    |> Enum.flat_map(fn {segment, list} -> walk(list, path, segment, catching) end)
+  end
+
+  defp step_types(node) do
+    if get(node, "on_error") in ["continue", :continue] do
+      []
+    else
+      plugin = get(node, "plugin")
+      settings = get(node, "settings") || %{}
+
+      case PluginRegistry.fetch(plugin) do
+        {:ok, module} ->
+          declared =
+            if function_exported?(module, :raises, 1),
+              do: module.raises(settings),
+              else: [:others]
+
+          Enum.uniq(declared ++ variables(module, settings))
+
+        :error ->
+          [:others]
+      end
+    end
+  end
+
+  defp variables(module, settings) do
+    references? =
+      function_exported?(module, :templates, 1) and
+        Enum.any?(module.templates(settings), fn {text, _kind} -> text =~ "{{" end)
+
+    if references?, do: ["unresolved_variable"], else: []
+  end
+
+  defp raised(type, node, path) do
+    %{
+      type: type,
+      status: status(type, node),
+      source: %{id: Node.id(node), path: path, plugin: get(node, "plugin")}
+    }
+  end
+
+  # The client's status when nothing answers (`ErrorAnswer.status/1`).
+  defp status("throttled", _node), do: "429"
+  defp status("circuit_open", _node), do: "503"
+  defp status("http_status", _node), do: "upstream 4xx, else 502"
+
+  defp status(type, node) do
+    case {get(node, "plugin"), get(node, "settings")} do
+      {"fail", %{"status" => status}} when is_integer(status) and status in 200..599 ->
+        if status in [204, 205, 304], do: "502", else: Integer.to_string(status)
+
+      {"fail", _settings} ->
+        "502"
+
+      # A type the step names itself (a script's `fail(...)`) may carry a
+      # status of its own; the proxy's own types answer 502.
+      _other ->
+        if type in @proxy_types, do: "502", else: "its fail status, else 502"
+    end
+  end
+
+  # The types a try's catches take for sure: a catch with no conditions
+  # that does not propagate.
+  defp try_catches(node) do
+    node
+    |> get("catches")
+    |> List.wrap()
+    |> Enum.filter(fn handler ->
+      is_map(handler) and List.wrap(get(handler, "when")) == [] and
+        get(handler, "then") not in ["propagate", :propagate]
+    end)
+    |> Enum.reduce(nil, fn handler, acc ->
+      case get(handler, "errors") do
+        errors when is_list(errors) and errors != [] -> merge(acc, Enum.map(errors, &to_string/1))
+        _any -> :all
+      end
+    end)
+  end
+
+  defp merge(:all, _other), do: :all
+  defp merge(_one, :all), do: :all
+  defp merge(nil, other), do: other
+  defp merge(one, nil), do: one
+  defp merge(one, other), do: Enum.uniq(one ++ other)
+
+  defp caught?(_type, :all), do: true
+  defp caught?(:others, _catching), do: false
+  defp caught?(type, catching) when is_list(catching), do: type in catching
+  defp caught?(_type, nil), do: false
+
+  defp get(map, key) when is_map(map),
+    do: Map.get(map, key, Map.get(map, String.to_existing_atom(key)))
+
+  defp get(_other, _key), do: nil
+end

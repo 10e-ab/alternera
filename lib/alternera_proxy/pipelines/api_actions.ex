@@ -21,6 +21,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   alias AlterneraProxy.Pipelines.ExchangeExecutions
   alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.FlowCheck
   alias AlterneraProxy.Pipelines.MatchTest
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineExecution
@@ -591,6 +592,9 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
             do: recorded_in_callee(entry, pipeline, acc, read, depth),
             else: acc
 
+        detail(entry, :plugin) in FlowCheck.opener_plugins() ->
+          put_refusal(acc, pipeline, step_id, entry)
+
         saved_output?(pipeline, step_id) ->
           acc
 
@@ -604,6 +608,34 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
           end
       end
     end)
+  end
+
+  # A Throttle or Circuit breaker step that refused the exchange, failing
+  # or skipping to After: the preview refuses it again (`Runner`'s
+  # `with_recorded_refusal/4`), as the step is now set to. One that let it
+  # through needs nothing, a dry run lets it through.
+  defp put_refusal(acc, pipeline, step_id, entry) do
+    case refused_type(entry) do
+      type when is_binary(type) ->
+        refusal = %{"refused" => %{"type" => type, "message" => detail(entry, :error)}}
+        Map.update(acc, pipeline.id, %{step_id => refusal}, &Map.put(&1, step_id, refusal))
+
+      nil ->
+        acc
+    end
+  end
+
+  defp refused_type(entry) do
+    case detail(entry, :outcome) do
+      outcome when outcome in ["failed", :failed] ->
+        detail(entry, :error_type)
+
+      outcome when outcome in ["responded", :responded] ->
+        entry |> detail(:summary) |> detail(:refused)
+
+      _let_through ->
+        nil
+    end
   end
 
   defp saved_output?(pipeline, step_id),

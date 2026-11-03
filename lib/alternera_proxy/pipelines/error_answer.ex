@@ -83,11 +83,19 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
 
     %{
       status: status(error),
-      headers: [{"Content-Type", content_type}, {"Content-Language", "en"}],
+      headers: [{"Content-Type", content_type}, {"Content-Language", "en"}] ++ retry_after(error),
       body: body,
       content_type: content_type
     }
   end
+
+  # When a refused call may try again (a throttle's or a breaker's,
+  # `Pipelines.Guards.refusal/2`), in whole seconds rounded up (RFC 9110
+  # §10.2.3).
+  defp retry_after(%Error{retry_after_ms: ms}) when is_integer(ms) and ms > 0,
+    do: [{"Retry-After", Integer.to_string(div(ms + 999, 1000))}]
+
+  defp retry_after(%Error{}), do: []
 
   @doc """
   The answer's status: the `status` a Fail step or a script's `fail(...)`
@@ -111,7 +119,13 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
 
   defp keeps_status?(%Error{type: "http_status"}, status), do: status in 400..499
   defp keeps_status?(%Error{type: "body_too_large"}, status), do: status in [413, 502]
-  defp keeps_status?(%Error{type: "pipelines_unavailable"}, status), do: status == 503
+
+  defp keeps_status?(%Error{type: type}, status)
+       when type in ["pipelines_unavailable", "circuit_open"],
+       do: status == 503
+
+  defp keeps_status?(%Error{type: "throttled"}, status), do: status in [429, 503]
+
   defp keeps_status?(%Error{}, _status), do: false
 
   @doc """
@@ -157,6 +171,13 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
   def sentence("invalid_request", _status), do: "The pipeline's call could not be sent."
   def sentence("auth_failed", _status), do: "The pipeline could not authorize its call."
   def sentence("unresolved_variable", _status), do: "A pipeline variable has no value."
+
+  def sentence("throttled", _status),
+    do: "The pipeline's call was held back to spare the upstream."
+
+  def sentence("circuit_open", _status),
+    do: "The upstream keeps failing; the pipeline is not calling it for now."
+
   def sentence(_type, _status), do: nil
 
   # ── the tree ──────────────────────────────────────────────────────────

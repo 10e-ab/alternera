@@ -63,6 +63,7 @@ defmodule AlterneraProxy.Editing.Document do
   """
 
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Step
@@ -99,6 +100,10 @@ defmodule AlterneraProxy.Editing.Document do
   @doc "The fields `set_cache` may set."
   @spec cache_fields() :: [String.t()]
   def cache_fields, do: @cache_fields
+
+  @doc "The fields `set_guard` may set on a Throttle or a Circuit breaker."
+  @spec guard_fields(:throttle | :circuit_breaker) :: [String.t()]
+  def guard_fields(kind), do: Guards.setting_keys(kind)
 
   @doc "The largest operation `apply/2` accepts, in bytes of its term."
   @spec max_op_bytes() :: pos_integer()
@@ -452,6 +457,39 @@ defmodule AlterneraProxy.Editing.Document do
       {:error,
        {:invalid, "set_cache takes an id and a field in #{Enum.join(@cache_fields, ", ")}"}}
 
+  # A Throttle's or Circuit breaker's setting; the save checks the values
+  # (`Pipelines.FlowCheck`). A number typed as text becomes one, and an
+  # empty value removes the field, which then takes its default.
+  defp run(doc, "set_guard", %{"id" => id, "field" => field} = op) when is_binary(id) do
+    update_node(
+      doc,
+      id,
+      fn node ->
+        kind = Node.type(node)
+
+        cond do
+          not Node.guard?(node) ->
+            {:error, {:invalid, "#{id} is not a throttle or a circuit breaker"}}
+
+          field not in Guards.setting_keys(kind) ->
+            {:error,
+             {:invalid,
+              "set_guard on a #{kind} takes a field in #{Enum.join(Guards.setting_keys(kind), ", ")}"}}
+
+          true ->
+            case guard_value(op["value"]) do
+              nil -> {:ok, Map.delete(node, field)}
+              value -> {:ok, Map.put(node, field, value)}
+            end
+        end
+      end,
+      op
+    )
+  end
+
+  defp run(_doc, "set_guard", _op),
+    do: {:error, {:invalid, "set_guard takes an id and a field"}}
+
   defp run(doc, "add_condition", %{"owner" => owner, "condition" => condition} = op)
        when is_binary(owner) and is_map(condition) do
     {eid, doc} = take_eid(doc, condition[@eid], "cond")
@@ -783,6 +821,22 @@ defmodule AlterneraProxy.Editing.Document do
 
   defp cache_value(_field, value), do: value
 
+  defp guard_value(value) when is_binary(value) do
+    case String.trim(value) do
+      "" ->
+        nil
+
+      trimmed ->
+        case Integer.parse(trimmed) do
+          {integer, ""} -> integer
+          _ -> trimmed
+        end
+    end
+  end
+
+  defp guard_value([]), do: nil
+  defp guard_value(value), do: value
+
   # A For each set to run its own steps gets the list they go in.
   defp hold_steps(%{"plugin" => "for_each", "settings" => %{"inline" => true}} = node),
     do: Map.put_new(node, "steps", [])
@@ -954,7 +1008,7 @@ defmodule AlterneraProxy.Editing.Document do
 
         {node |> Map.put("steps", steps) |> Map.put("catches", catches), acc}
 
-      :cache ->
+      type when type in [:cache, :throttle, :circuit_breaker] ->
         {steps, acc} = fun.(List.wrap(node["steps"]), "steps", acc)
         {Map.put(node, "steps", steps), acc}
     end
@@ -1123,7 +1177,7 @@ defmodule AlterneraProxy.Editing.Document do
         :step ->
           unpark(node)
 
-        :cache ->
+        type when type in [:cache, :throttle, :circuit_breaker] ->
           node
       end
     end)

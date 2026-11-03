@@ -44,6 +44,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
 
   require Logger
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner
@@ -285,7 +286,8 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
     }
   end
 
-  defp as_result(%{type: :cache} = node), do: %{node | steps: Enum.map(node.steps, &as_result/1)}
+  defp as_result(%{type: type} = node) when type in [:cache, :throttle, :circuit_breaker],
+    do: %{node | steps: Enum.map(node.steps, &as_result/1)}
 
   defp as_result(%{plugin: "request", opts: %{} = opts} = step),
     do: %{step | opts: Map.put(opts, :keep_body?, true)} |> Map.put(:result?, true)
@@ -383,8 +385,9 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
     }
   end
 
-  defp reads_in_node(%{type: :cache} = node, refs),
-    do: %{node | steps: reads_in_nodes(node.steps, refs)}
+  defp reads_in_node(%{type: type} = node, refs)
+       when type in [:cache, :throttle, :circuit_breaker],
+       do: %{node | steps: reads_in_nodes(node.steps, refs)}
 
   defp reads_in_node(%{} = step, refs) do
     case StepOutputs.read_of(refs, Map.get(step, :id)) do
@@ -666,10 +669,20 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
 
   defp prepare_node(node, path, ctx, passed) when is_map(node) do
     case Node.type(node) do
-      :step -> prepare_tree_step(node, path, ctx, passed)
-      :choice -> prepare_choice(node, path, ctx, passed)
-      :try -> prepare_try(node, path, ctx, passed)
-      :cache -> prepare_cache(node, path, ctx, passed)
+      :step ->
+        prepare_tree_step(node, path, ctx, passed)
+
+      :choice ->
+        prepare_choice(node, path, ctx, passed)
+
+      :try ->
+        prepare_try(node, path, ctx, passed)
+
+      :cache ->
+        prepare_cache(node, path, ctx, passed)
+
+      guard when guard in [:throttle, :circuit_breaker] ->
+        prepare_guard(node, guard, path, ctx, passed)
     end
   end
 
@@ -836,6 +849,43 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
        # caches look up, and write nothing, from the first node on.
        dry_run?: Map.get(ctx.identity, :dry_run?) == true,
        body_phase: body_phase,
+       steps: steps
+     }, passed}
+  end
+
+  # A Throttle or Circuit breaker (`Pipelines.Guards`). Its steps are
+  # prepared as a try's are; the container gates no phase itself, so it
+  # never waits. `guard` is what the runner hands the steps inside: the
+  # state's tenant and name (the container's own when it names none) and
+  # its settings with their defaults.
+  defp prepare_guard(node, kind, path, ctx, passed) do
+    {steps, passed} =
+      prepare_list(node_get(node, "steps"), path, Atom.to_string(kind), ctx, passed)
+
+    identity = ctx.identity
+
+    name =
+      case node_get(node, "name") do
+        name when is_binary(name) and name != "" ->
+          name
+
+        _none ->
+          "#{Map.get(identity, :pipeline_id)}/#{Node.id(node) || path}"
+      end
+
+    {%{
+       type: kind,
+       id: Node.id(node),
+       path: path,
+       section: ctx.section,
+       side: ctx.side,
+       disabled: Node.disabled?(node),
+       guard: %{
+         kind: kind,
+         tenant_id: Map.get(identity, :tenant_id),
+         name: name,
+         settings: Guards.settings(kind, node)
+       },
        steps: steps
      }, passed}
   end

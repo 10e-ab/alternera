@@ -2,7 +2,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimings do
   @moduledoc """
   The times the flow shows beside the steps' own in Configuration and
   Executions (`FlowComponents`): how long the exchange took to answer, on the
-  Upstream step and the Response end; how long a Request step's calls took,
+  Upstream step (unless the dry run reached no upstream: a step answered,
+  or one refused the exchange) and the Response end; how long a Request step's calls took,
   as recorded on the exchange (its `summary.outbound_us`, every attempt and
   redirect, in whichever phase the step ran), with the step's own recorded
   time and each attempt in `steps`; the dry run's pipeline time, matching
@@ -36,6 +37,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimings do
 
   @type t :: %{
           response_us: non_neg_integer() | nil,
+          upstream_us: non_neg_integer() | nil,
           pipeline_us: non_neg_integer() | nil,
           calls: %{String.t() => non_neg_integer()},
           steps: %{String.t() => step_run()},
@@ -55,8 +57,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimings do
     exchange = exchange(preview)
     steps = step_runs(FlowState.recorded_steps(state))
 
+    response_us = exchange && int(Map.get(exchange, :response_time_us))
+
     %{
-      response_us: exchange && int(Map.get(exchange, :response_time_us)),
+      response_us: response_us,
+      upstream_us: if(upstream_reached?(preview), do: response_us),
       pipeline_us: pipeline_us(preview),
       calls: Map.new(steps, fn {path, run} -> {path, run.outbound_us} end),
       steps: steps,
@@ -85,6 +90,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTimings do
 
   defp status(_preview, %{} = exchange), do: int(Map.get(exchange, :status_code))
   defp status(_preview, _none), do: nil
+
+  # Whether the dry run went on to the upstream: not when a step answered
+  # or the exchange stopped on an error before it (`PreviewUpstream`'s
+  # states), as a refused Throttle step leaves it.
+  defp upstream_reached?(%{dry: {:ok, %{upstream: %{state: state}}}}),
+    do: state not in ["answered", "no_upstream", "not_called"]
+
+  defp upstream_reached?(_preview), do: true
 
   # The status is the recording's though the pipeline makes its own answer:
   # a step's dry run would have written it (`Preview`'s `recorded_answer?`).

@@ -209,4 +209,14 @@ defmodule AlterneraProxy.Plugins.Fail do
   end
 
   def describe(_settings), do: "Fails"
+
+  @impl true
+  def raises(settings) when is_map(settings) do
+    case type(Map.get(settings, "type")) do
+      {:ok, type} -> [type]
+      {:error, _message} -> []
+    end
+  end
+
+  def raises(_settings), do: ["failed"]
 end

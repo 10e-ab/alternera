@@ -342,4 +342,10 @@ defmodule AlterneraProxy.Plugins.ForEach do
   def describe(%{"pipeline_name" => name}) when is_binary(name), do: "For each: #{name}"
   def describe(%{"pipeline_id" => id}) when is_binary(id), do: "For each: pipeline #{id}"
   def describe(_settings), do: "Runs a pipeline for each element"
+
+  # A called pipeline's errors, which the settings do not show; an inline
+  # loop's steps are walked as steps of their own.
+  @impl true
+  def raises(%{"inline" => true}), do: ["input_error"]
+  def raises(_settings), do: ["not_found", "depth_exceeded", "input_error", :others]
 end

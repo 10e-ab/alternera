@@ -16,7 +16,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
     * `flow_add_label`, `flow_set_label`, `flow_remove_label`: the labels;
       `flow_add_path_label` adds the path label a new pipeline is offered.
     * `flow_add_at` (a **+** on the canvas: `list`, `index`), then
-      `flow_add_filter` and `flow_add` (`picked`) in the picker; `flow_move`
+      `flow_add_filter` and `flow_add` (`picked`) in the picker;
+      `flow_add_error_switch`: On error's Add a Choice per error
+      (`OnErrorRaises`); `flow_move`
       (`path`, `list`, `index`: a step dropped on a place, from the
       `FlowCanvas` hook), `flow_move_by` (`path`, `step` -1 or 1) and
       `flow_remove` (`path`) and `flow_toggle_enabled` (`path`, `enabled`:
@@ -80,7 +82,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
 
   @events ~w(editing_mark_seen flow_edit flow_close_stay flow_save flow_discard flow_dismiss_notice flow_noop flow_layout
              flow_set_meta flow_add_label flow_add_path_label flow_set_label flow_remove_label flow_add_at
-             flow_add_filter flow_add flow_move flow_move_by flow_remove flow_move_branch
+             flow_add_filter flow_add flow_add_error_switch flow_move flow_move_by flow_remove flow_move_branch
              flow_test_pick flow_test_edit flow_test_new flow_test_edit_close flow_test_edit_stay
              flow_test_edit_discard run_preview flow_toggle_result flow_toggle_enabled flow_set_node
              flow_history_pick flow_history_compare flow_history_text flow_history_clear
@@ -89,7 +91,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
              flow_history_page flow_tests_page
              add_parameter remove_parameter
              declare_parameters parameter_change add_context remove_context context_change
-             add_node_condition flow_container flow_set_part flow_set_cache
+             add_node_condition flow_container flow_set_part flow_set_cache flow_set_guard
              run_step use_recorded_call forget_step_output
              preview_inputs_change preview_inputs_reset preview_context_add
              preview_context_remove preview_request_change preview_request_header_add
@@ -203,6 +205,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
 
   def handle("flow_add", %{"picked" => picked}, state, user) when is_binary(picked),
     do: FlowEditing.add(state, picked, user)
+
+  def handle("flow_add_error_switch", _params, state, user),
+    do: FlowEditing.add_error_switch(state, user)
 
   def handle("flow_move", %{"path" => path, "list" => list, "index" => index}, state, user)
       when is_binary(path) and is_binary(list) do
@@ -536,8 +541,32 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
           user
         )
 
+  # A throttle's or circuit breaker's setting: the field the change came
+  # from; a breaker's outcome checkbox (`on[<outcome>]`) says which one
+  # it turns on or off.
+  def handle(
+        "flow_set_guard",
+        %{"_target" => ["on", outcome], "path" => path} = params,
+        state,
+        user
+      )
+      when is_binary(path) do
+    value = get_in(params, ["on", outcome])
+    FlowEditing.change_container(state, path, {:set_guard, "on", "#{outcome}:#{value}"}, user)
+  end
+
+  def handle("flow_set_guard", %{"_target" => [field], "path" => path} = params, state, user)
+      when is_binary(path) and field != "path",
+      do:
+        FlowEditing.change_container(
+          state,
+          path,
+          {:set_guard, field, Map.get(params, field, "")},
+          user
+        )
+
   def handle(event, params, state, _user)
-      when event in ~w(add_node_condition flow_container flow_set_part flow_set_cache) do
+      when event in ~w(add_node_condition flow_container flow_set_part flow_set_cache flow_set_guard) do
     odd(event, params, state)
   end
 

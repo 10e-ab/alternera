@@ -660,4 +660,9 @@ defmodule AlterneraProxy.Plugins.Transform do
         "#{inspect(type)} belongs in a Rewrite step; a Transform step changes the body"
     end
   end
+
+  # It fails with no type of its own: what is wrong with its settings the
+  # save refuses, and what it cannot do when it runs it skips.
+  @impl true
+  def raises(_settings), do: []
 end

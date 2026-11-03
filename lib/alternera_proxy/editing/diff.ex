@@ -378,42 +378,48 @@ defmodule AlterneraProxy.Editing.Diff do
             })
       end)
 
-    case Node.type(wanted) do
-      :step ->
-        if current["settings"] == wanted["settings"],
-          do: acc,
-          else:
-            step(acc, %{
-              "type" => "set_settings",
-              "id" => id,
-              "settings" => wanted["settings"] || %{}
-            })
+    kind_fields(acc, Node.type(wanted), id, current, wanted)
+  end
 
-      :choice ->
-        Enum.reduce(List.wrap(wanted["branches"]), acc, fn branch, acc ->
-          current_branch = find_part(acc.doc, id, "branches", branch["_eid"])
-          branch_fields(acc, id, current_branch, branch)
-        end)
+  # What a node of each kind holds besides the common fields.
+  defp kind_fields(acc, :step, id, current, wanted) do
+    if current["settings"] == wanted["settings"],
+      do: acc,
+      else:
+        step(acc, %{
+          "type" => "set_settings",
+          "id" => id,
+          "settings" => wanted["settings"] || %{}
+        })
+  end
 
-      :try ->
-        Enum.reduce(List.wrap(wanted["catches"]), acc, fn handler, acc ->
-          current_catch = find_part(acc.doc, id, "catches", handler["_eid"])
-          catch_fields(acc, id, current_catch, handler)
-        end)
+  defp kind_fields(acc, :choice, id, _current, wanted) do
+    Enum.reduce(List.wrap(wanted["branches"]), acc, fn branch, acc ->
+      current_branch = find_part(acc.doc, id, "branches", branch["_eid"])
+      branch_fields(acc, id, current_branch, branch)
+    end)
+  end
 
-      :cache ->
-        Enum.reduce(Document.cache_fields(), acc, fn field, acc ->
-          if current[field] == wanted[field],
-            do: acc,
-            else:
-              step(acc, %{
-                "type" => "set_cache",
-                "id" => id,
-                "field" => field,
-                "value" => wanted[field]
-              })
-        end)
-    end
+  defp kind_fields(acc, :try, id, _current, wanted) do
+    Enum.reduce(List.wrap(wanted["catches"]), acc, fn handler, acc ->
+      current_catch = find_part(acc.doc, id, "catches", handler["_eid"])
+      catch_fields(acc, id, current_catch, handler)
+    end)
+  end
+
+  defp kind_fields(acc, :cache, id, current, wanted),
+    do: container_fields(acc, "set_cache", Document.cache_fields(), id, current, wanted)
+
+  defp kind_fields(acc, kind, id, current, wanted) when kind in [:throttle, :circuit_breaker],
+    do: container_fields(acc, "set_guard", Document.guard_fields(kind), id, current, wanted)
+
+  # A container's own settings, one operation per field that differs.
+  defp container_fields(acc, type, fields, id, current, wanted) do
+    Enum.reduce(fields, acc, fn field, acc ->
+      if current[field] == wanted[field],
+        do: acc,
+        else: step(acc, %{"type" => type, "id" => id, "field" => field, "value" => wanted[field]})
+    end)
   end
 
   defp branch_fields(acc, _id, nil, _branch), do: acc

@@ -48,4 +48,7 @@ defmodule AlterneraProxy.Plugins.Continue do
 
   @impl true
   def describe(_settings), do: "Continue: the next pipeline, then the upstream"
+
+  @impl true
+  def raises(_settings), do: Pivot.raises()
 end

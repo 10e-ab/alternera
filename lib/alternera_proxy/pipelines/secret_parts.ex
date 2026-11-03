@@ -47,7 +47,7 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
   # The plugins this module has a rule for. A plugin missing here writes
   # every part (fail-safe), and `SecretPartsTest` fails until someone
   # decides its parts.
-  @known ~w(rewrite transform set script map validate request respond fail configuration authorize call for_each return continue upstream store)
+  @known ~w(rewrite transform set script map validate request respond fail configuration authorize call for_each return throttle circuit_breaker close continue upstream store)
 
   @doc "The plugin ids this module has a rule of their own for."
   @spec known_plugins() :: [String.t()]
@@ -118,7 +118,18 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
   # A Store step refuses a secret reference in its templates: a store
   # outlives the exchange whose token a stamp is tied to (`Plugins.Store`).
   defp secret(id, _settings, _direction, _refs, _writes)
-       when id in ["respond", "fail", "request", "return", "continue", "upstream", "store"],
+       when id in [
+              "respond",
+              "fail",
+              "request",
+              "return",
+              "throttle",
+              "circuit_breaker",
+              "close",
+              "continue",
+              "upstream",
+              "store"
+            ],
        do: []
 
   # Authorize takes no template: the token it writes is the value itself,
@@ -155,7 +166,17 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
   # ── writes ─────────────────────────────────────────────────────────────
 
   defp writes(id, _settings, _direction)
-       when id in ["respond", "fail", "configuration", "return", "continue", "upstream"],
+       when id in [
+              "respond",
+              "fail",
+              "configuration",
+              "return",
+              "throttle",
+              "circuit_breaker",
+              "close",
+              "continue",
+              "upstream"
+            ],
        do: []
 
   # Its To rows (`Plugins.Call`).

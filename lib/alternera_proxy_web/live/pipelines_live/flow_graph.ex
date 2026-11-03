@@ -10,7 +10,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
   the view uses as its DOM id and selection key. A node is
 
     * a step: `%{kind: :step, id, name, summary, description, disabled?,
-      pivot?, continue?, plugin, settings, calls, note, lanes: []}`;
+      pivot?, continue?, plugin, settings, calls, note, pair, lanes: []}`;
+      `pair` is `%{role: :opener | :close, id}` for a step that opens the
+      rest of the exchange and for its Close, `id` the opener's, which
+      both show (`ExchangePairs`), nil for any other node;
       `lanes` is empty but for a For each that holds its own steps, which
       is a step (its details open its editor) drawn with one lane;
       `continue?` marks the Continue step the next matched pipeline runs
@@ -24,16 +27,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
       `context` is what the node itself does with context
       (`ContextRefs.node_use/1`), read here, from the pipeline the flow
       is built from, so a frame's nodes carry that frame's own;
-    * a container (`:choice`, `:try`, `:cache`) with the same keys and
+    * a container (`:choice`, `:try`, `:cache`, `:throttle`,
+      `:circuit_breaker`) with the same keys and
       `lanes`, each `%{label, title, nodes, list, pivot_list?, branch}`: a
       choice's branches then Otherwise, a try's body then its catches, a
-      cache's steps. `branch` is a choice branch's place among the
+      cache's, throttle's or circuit breaker's steps. `branch` is a choice branch's place among the
       branches (nil for every other lane): the order the flow's edit mode
       moves them in.
 
   Every section and lane names the list it draws (`list`: the section's
   name, or the container's path and the lane, `"implementation/0/branch:1"`,
-  `".../otherwise"`, `".../try"`, `".../catch:0"`, `".../cache"`, `".../each"`), under
+  `".../otherwise"`, `".../try"`, `".../catch:0"`, `".../cache"`, `".../throttle"`,
+  `".../circuit_breaker"`, `".../each"`), under
   the same scope as its nodes: where the flow's edit mode adds and moves
   steps (`FlowEditing`). `pivot_list?` marks a list holding the step the
   response comes from, which holds nothing else.
@@ -48,6 +53,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepAnalysis
+  alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
+  alias AlterneraProxyWeb.PipelinesLive.GuardText
 
   @type lane :: %{
           label: String.t(),
@@ -58,7 +65,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
           branch: non_neg_integer() | nil
         }
   @type view_node :: %{
-          kind: :step | :choice | :try | :cache,
+          kind: :step | :choice | :try | :cache | :throttle | :circuit_breaker,
           path: String.t(),
           id: String.t(),
           name: String.t(),
@@ -75,6 +82,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
           script_calls: [String.t()],
           settings: map() | nil,
           note: String.t() | nil,
+          pair: %{role: :opener | :close, id: String.t()} | nil,
           context: ContextRefs.context_use(),
           lanes: [lane()]
         }
@@ -107,6 +115,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
       end
 
     sections = Enum.map(Flow.step_keys(), &section(&1, pipeline, prefix))
+
     %{sections: sections, on_error: section(:on_error, pipeline, prefix)}
   end
 
@@ -118,6 +127,86 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
   @spec all_nodes(t()) :: [view_node()]
   def all_nodes(%{sections: sections, on_error: on_error}),
     do: Enum.flat_map(sections ++ [on_error], &with_lanes(&1.nodes))
+
+  @doc """
+  The brackets the canvas draws between an opener in Before and its Close
+  in After (`pair`), one per pair whose halves both stand at the top of
+  their section in the same scope (a pipeline drawn among its wrappers
+  keeps its own pairs). `key` is the scope and the opener's id, unique on
+  the canvas; `from` and `to` are the two halves' paths. `level` counts
+  the pairs inside this one, so an outer bracket is drawn further out than
+  the ones it holds (the Closes stand in mirror order). An opener without
+  its Close draws none.
+  """
+  @spec pair_lines(t()) :: [
+          %{
+            key: String.t(),
+            id: String.t(),
+            from: String.t(),
+            to: String.t(),
+            level: non_neg_integer()
+          }
+        ]
+  def pair_lines(flow) do
+    ends =
+      flow
+      |> all_nodes()
+      |> Enum.flat_map(fn node ->
+        with %{role: role, id: id} <- Map.get(node, :pair),
+             [_, scope, section, index] <-
+               Regex.run(~r{\A(?:(.*):)?(before|after)/(\d+)\z}, node.path) do
+          [{role, section, {scope, id}, String.to_integer(index), node.path}]
+        else
+          _other -> []
+        end
+      end)
+
+    closes =
+      Enum.reduce(ends, %{}, fn
+        {:close, "after", key, index, path}, acc -> Map.put_new(acc, key, {index, path})
+        _other, acc -> acc
+      end)
+
+    pairs =
+      for {:opener, "before", {scope, id} = key, opener_index, from} <- ends,
+          {close_index, to} <- [Map.get(closes, key)] do
+        %{scope: scope, id: id, opener: opener_index, close: close_index, from: from, to: to}
+      end
+
+    pairs
+    |> Enum.group_by(& &1.scope)
+    |> Enum.flat_map(fn {_scope, scoped} -> levels(scoped) end)
+    |> Enum.sort_by(&{&1.scope, &1.opener})
+    |> Enum.map(fn pair ->
+      %{
+        key: if(pair.scope in [nil, ""], do: pair.id, else: "#{pair.scope}:#{pair.id}"),
+        id: pair.id,
+        from: pair.from,
+        to: pair.to,
+        level: pair.level
+      }
+    end)
+  end
+
+  # Inner pairs first (the shorter span: a later opener, an earlier
+  # Close): a pair goes one level past every pair inside it, and past any
+  # it crosses (Closes out of mirror order, written by hand) on the level
+  # it would share.
+  defp levels(pairs) do
+    pairs
+    |> Enum.sort_by(&(-&1.opener + &1.close))
+    |> Enum.reduce([], fn pair, placed ->
+      inside = for other <- placed, inside?(other, pair), do: other.level
+      crossing = for other <- placed, not inside?(other, pair), do: other.level
+      start = if inside == [], do: 0, else: Enum.max(inside) + 1
+      level = Enum.find(Stream.iterate(start, &(&1 + 1)), &(&1 not in crossing))
+      [Map.put(pair, :level, level) | placed]
+    end)
+  end
+
+  # Every Before step and After step lies between an opener and its Close,
+  # so two pairs always overlap: one holds the other, or they cross.
+  defp inside?(inner, outer), do: inner.opener > outer.opener and inner.close < outer.close
 
   defp with_lanes(nodes) do
     Enum.flat_map(nodes, fn node ->
@@ -237,6 +326,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
       script_calls: [],
       settings: nil,
       note: if(disabled?, do: "disabled"),
+      pair: nil,
       context: ContextRefs.node_use(node),
       lanes: []
     }
@@ -246,6 +336,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
         base
         |> Map.merge(step_fields(node, disabled?))
         |> Map.merge(%{
+          pair: pair(node),
           continue?: continue?(node, section),
           on_error: if(field(node, :on_error) == "continue", do: "continue", else: "fail"),
           timeout_ms: field(node, :timeout_ms),
@@ -264,6 +355,33 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
           summary: cache_summary(node),
           lanes: cache_lanes(node, path, base.pivot?)
         })
+
+      guard when guard in [:throttle, :circuit_breaker] ->
+        Map.merge(base, %{
+          name: GuardText.name(guard),
+          summary: GuardText.summary(guard, stringify(node)),
+          lanes: [lane("Steps", nil, field(node, :steps), "#{path}/#{guard}")]
+        })
+    end
+  end
+
+  # A step that opens the rest of the exchange, or the Close of one: the
+  # opener's id, which both carry as a badge (`ExchangePairs`).
+  defp pair(node) do
+    plugin = to_string(field(node, :plugin))
+
+    cond do
+      ExchangePairs.opener?(plugin) and is_binary(Node.id(node)) ->
+        %{role: :opener, id: Node.id(node)}
+
+      ExchangePairs.close?(plugin) ->
+        case settings(node) do
+          %{"of" => of} when is_binary(of) and of != "" -> %{role: :close, id: of}
+          _none -> nil
+        end
+
+      true ->
+        nil
     end
   end
 
@@ -467,6 +585,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
     value = to_string(value)
     if String.length(value) > max, do: String.slice(value, 0, max - 1) <> "…", else: value
   end
+
+  defp stringify(node), do: Map.new(node, fn {key, value} -> {to_string(key), value} end)
 
   defp settings(node) do
     case field(node, :settings) do

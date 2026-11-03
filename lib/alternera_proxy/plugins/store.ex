@@ -858,4 +858,30 @@ defmodule AlterneraProxy.Plugins.Store do
       do: "#{String.capitalize(to_string(op))} #{key} in store #{store}"
 
   def describe(_settings), do: "Reads or writes a store"
+
+  # By operation: a get with no default misses, a put with if_absent finds
+  # the key, an update may meet a value of the wrong type (or no key, unless
+  # it creates one); any operation may meet a bad name, key or value, a
+  # value over the limits, or a store that does not answer.
+  @impl true
+  def raises(settings) when is_map(settings) do
+    own =
+      case Map.get(settings, "operation") do
+        "get" -> if Map.has_key?(settings, "default"), do: [], else: ["store_key_not_found"]
+        "put" -> if Map.get(settings, "if_absent") == true, do: ["store_key_exists"], else: []
+        "update" -> update_raises(settings)
+        _other -> []
+      end
+
+    own ++ ["store_invalid_value", "store_value_too_large", "store_unavailable", "unavailable"]
+  end
+
+  def raises(_settings), do: []
+
+  defp update_raises(settings) do
+    missing =
+      if Map.get(settings, "create_if_missing") == true, do: [], else: ["store_key_not_found"]
+
+    missing ++ ["store_type_mismatch"]
+  end
 end

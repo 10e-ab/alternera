@@ -13,7 +13,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
     * a try (`try_body/1`): its Try list, its catches (Errors, When, steps,
       Then) and Add catch;
     * a cache (`cache_body/1`): its settings, its two condition lists and,
-      around the Upstream, its response rules, then its steps.
+      around the Upstream, its response rules, then its steps;
+    * a throttle or a circuit breaker (`guard_body/1`): its settings, then
+      its steps.
 
   A container's lists are the editor's node lists (`Sections.node_list/1`),
   so the bodies and the cards nest. Function components only: the
@@ -36,9 +38,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   alias AlterneraProxyWeb.PipelinesLive.Editor.Sections
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
+  alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
+  alias AlterneraProxyWeb.PipelinesLive.GuardText
   alias AlterneraProxyWeb.PipelinesLive.Plugins.AuthorizeEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor
+  alias AlterneraProxyWeb.PipelinesLive.Plugins.CloseEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor
+  alias AlterneraProxyWeb.PipelinesLive.Plugins.ExchangeGuardEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.FailEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.PivotEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor
@@ -165,6 +171,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
             editing_in={@editing_in}
             steps_before={Map.get(@ctx.steps_before, @node.key, [])}
             cache_ids={@ctx.cache_ids}
+            pair={Map.get(@ctx.pairs, @node.key)}
             notify={@ctx.myself}
           />
         </fieldset>
@@ -203,7 +210,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
       clients={EditingPresence.in_fields(@ctx.collab, @node_id, @advanced_fields)}
     >
       <div class="flex flex-wrap items-end gap-3">
-        <div>
+        <%!-- A Throttle or Circuit breaker step's On refusal stands in
+             for it (`ExchangePairs.on_error_offered?/2`). --%>
+        <div :if={ExchangePairs.on_error_offered?(@node.plugin, Map.get(@node, :on_error))}>
           <label
             for={"#{@dom}-on-error"}
             class="block text-xs font-medium text-gray-600 dark:text-gray-300"
@@ -766,6 +775,161 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   end
 
   @doc """
+  A throttle or a circuit breaker: what it does, its settings (one input
+  per `set_guard` field, each blank at its default, shown as the
+  placeholder; a breaker's outcomes as checkboxes), then its steps.
+  """
+  attr :node, :map, required: true
+  attr :dom, :string, required: true
+  attr :path, :string, required: true
+  attr :section, :string, required: true
+  attr :ctx, :map, required: true
+  attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
+
+  def guard_body(assigns) do
+    kind = assigns.node.kind
+    guard = assigns.node.guard
+
+    assigns =
+      assign(assigns,
+        kind: kind,
+        segment: Atom.to_string(kind),
+        guard: guard,
+        fields: GuardText.fields(kind),
+        counted: GuardText.failures_counted(guard["on"])
+      )
+
+    ~H"""
+    <div class="space-y-3">
+      <p id={"#{@dom}-guard-help"} class="text-xs text-gray-500 dark:text-gray-300">
+        {GuardText.help(@kind)}
+      </p>
+      <div id={"#{@dom}-guard-settings"} class="grid grid-cols-1 md:grid-cols-4 gap-3">
+        <%= for {field, label, input} <- @fields do %>
+          <%= case input do %>
+            <% :text -> %>
+              <.guard_field
+                node={@node}
+                dom={@dom}
+                field={field}
+                label={label}
+                value={@guard[field] || ""}
+                placeholder={GuardText.placeholder(@kind, field)}
+                mono
+                ctx={@ctx}
+              />
+            <% :number -> %>
+              <.guard_field
+                node={@node}
+                dom={@dom}
+                field={field}
+                label={label}
+                type="number"
+                min={elem(GuardText.range(field), 0)}
+                max={elem(GuardText.range(field), 1)}
+                value={@guard[field] || ""}
+                placeholder={GuardText.placeholder(@kind, field)}
+                ctx={@ctx}
+              />
+            <% :failures -> %>
+              <fieldset id={"#{@dom}-guard-#{field}"} class="md:col-span-4">
+                <legend class="block text-xs font-medium text-gray-600 dark:text-gray-300">
+                  {label}
+                </legend>
+                <div class="mt-1 flex flex-wrap items-center gap-4">
+                  <label
+                    :for={{outcome, outcome_label} <- GuardText.failure_options()}
+                    class="inline-flex items-center gap-1 text-xs text-gray-700 dark:text-gray-300"
+                  >
+                    <input
+                      type="hidden"
+                      name={"guard_on[#{@node.key}][#{outcome}]"}
+                      value="false"
+                    />
+                    <input
+                      type="checkbox"
+                      id={"#{@dom}-guard-on-#{outcome}"}
+                      name={"guard_on[#{@node.key}][#{outcome}]"}
+                      value="true"
+                      checked={outcome in @counted}
+                      disabled={@counted == [outcome]}
+                      title={@counted == [outcome] && "A breaker counts at least one outcome"}
+                      data-editing-node={Map.get(@node, :doc_id)}
+                      data-editing-field="on"
+                      phx-change="set_guard_on"
+                      phx-target={@ctx.myself}
+                      class="alternera-check"
+                    /> {outcome_label}
+                  </label>
+                </div>
+              </fieldset>
+          <% end %>
+        <% end %>
+      </div>
+      <div
+        id={"#{@dom}-#{@segment}"}
+        class="pl-3 border-l-2 border-indigo-300 dark:border-indigo-700 space-y-2"
+      >
+        <span class="text-xs font-semibold text-gray-700 dark:text-gray-200">Steps</span>
+        <Sections.node_list
+          nodes={@node.steps}
+          list_key={@node.key <> "/" <> @segment}
+          list_path={"#{@path}/#{@segment}"}
+          section={@section}
+          ctx={@ctx}
+          dom_prefix={@dom_prefix}
+        />
+      </div>
+    </div>
+    """
+  end
+
+  # One throttle or breaker setting: a plain input under its label
+  # (`guard_field[<node key>][<field>]`), sent on its own as
+  # `set_guard_field`, as a cache's `cache_field/1`.
+  attr :node, :map, required: true
+  attr :dom, :string, required: true
+  attr :field, :string, required: true
+  attr :label, :string, required: true
+  attr :value, :string, default: ""
+  attr :type, :string, default: "text"
+  attr :mono, :boolean, default: false
+  attr :ctx, :map, required: true
+  attr :rest, :global, include: ~w(placeholder min max)
+
+  defp guard_field(assigns) do
+    ~H"""
+    <div class="relative">
+      <label
+        for={"#{@dom}-guard-#{@field}"}
+        class="block text-xs font-medium text-gray-600 dark:text-gray-300"
+      >
+        {@label}
+      </label>
+      <input
+        type={@type}
+        id={"#{@dom}-guard-#{@field}"}
+        name={"guard_field[#{@node.key}][#{@field}]"}
+        value={@value}
+        data-editing-node={Map.get(@node, :doc_id)}
+        data-editing-field={@field}
+        autocomplete="off"
+        spellcheck="false"
+        phx-change="set_guard_field"
+        phx-target={@ctx.myself}
+        phx-debounce="300"
+        class={[
+          "alternera-input-sm mt-1 w-full",
+          @mono && "font-mono"
+        ]}
+        {@rest}
+      />
+      <EditingPresence.in_field collab={@ctx.collab} node={Map.get(@node, :doc_id)} field={@field} />
+    </div>
+    """
+  end
+
+  @doc """
   The steps of an inline For each, under its settings: the lane a cache
   draws around its steps (`cache_body/1`), on the side they run on.
   """
@@ -1025,7 +1189,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
 
   defp editor_module({:builtin, :authorize}), do: AuthorizeEditor
   defp editor_module({:builtin, :call}), do: CallEditor
+  defp editor_module({:builtin, :close}), do: CloseEditor
   defp editor_module({:builtin, :configuration}), do: ConfigurationEditor
+  defp editor_module({:builtin, :exchange_guard}), do: ExchangeGuardEditor
   defp editor_module({:builtin, :fail}), do: FailEditor
   defp editor_module({:builtin, :pivot}), do: PivotEditor
   defp editor_module({:builtin, :request}), do: RequestEditor

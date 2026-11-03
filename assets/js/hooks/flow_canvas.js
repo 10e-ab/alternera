@@ -73,6 +73,21 @@ import { loadSeenMarks, saveSeenMarks } from "./editing_focus";
 // data-flow-branch-of), it pushes "flow_move_branch" with the choice's
 // path and the two branches' places.
 
+// An opener's bracket to its Close ([data-flow-pair-line], drawn into
+// [data-flow-pair-svg]): the server names the two ends' paths and the
+// bracket's level, the pairs inside it; the hook measures the two cards in
+// the world's own, untransformed coordinates, so the lines pan and zoom
+// with the world. Horizontal: up from the top of the opener's card to a
+// line above its row, across, and down into the Close's. Vertical: the
+// same out of the cards' left edges, left of the column. Level 0 runs
+// closest to the row, each level further out by PAIR_STEP (the row's
+// margin leaves that room). A card not on the canvas (in a closed Call,
+// hidden) draws nothing for its pair.
+const SVG_NS = "http://www.w3.org/2000/svg";
+const PAIR_GAP = 10;
+const PAIR_STEP = 14;
+const PAIR_RADIUS = 6;
+
 const STORAGE_KEY = "pipeline-flow-orientation";
 
 // The layouts that draw the pipeline editor in place of the canvas.
@@ -480,6 +495,104 @@ export default {
     });
     this.syncUrl(editor ? layout : this.orientation);
     this.syncTab();
+    this.drawPairLines();
+  },
+
+  // See PAIR_STEP at the top.
+  drawPairLines() {
+    const world = this.world();
+    const svg = world && world.querySelector("[data-flow-pair-svg]");
+    if (!svg) return;
+    svg.replaceChildren();
+    // Hidden (Parallel, Text, a History diff): nothing to measure; the
+    // patch that shows the canvas again draws them.
+    if (!world.offsetWidth) return;
+    const origin = world.getBoundingClientRect();
+    const scale = origin.width / world.offsetWidth || 1;
+    const box = (el) => {
+      const r = el.getBoundingClientRect();
+      return {
+        left: (r.left - origin.left) / scale,
+        top: (r.top - origin.top) / scale,
+        right: (r.right - origin.left) / scale,
+        bottom: (r.bottom - origin.top) / scale,
+      };
+    };
+    const vertical = this.orientation === "vertical";
+
+    world.querySelectorAll("[data-flow-pair-line]").forEach((line) => {
+      const from = world.querySelector(`[data-flow-node="${CSS.escape(line.dataset.from)}"]`);
+      const to = world.querySelector(`[data-flow-node="${CSS.escape(line.dataset.to)}"]`);
+      if (!from || !to || !from.offsetWidth || !to.offsetWidth) return;
+      // Before and After are rows of their own: climb to the row that
+      // holds both cards.
+      let seq = from.closest(".alternera-flow-seq");
+      while (seq && !seq.contains(to)) seq = seq.parentElement?.closest(".alternera-flow-seq");
+      if (!seq) return;
+      const a = box(from);
+      const b = box(to);
+      const row = box(seq);
+      const out = PAIR_GAP + Number(line.dataset.level || 0) * PAIR_STEP;
+      const r = PAIR_RADIUS;
+      let d, label, ends;
+
+      if (vertical) {
+        const x = row.left - out;
+        const y1 = (a.top + a.bottom) / 2;
+        const y2 = (b.top + b.bottom) / 2;
+        d =
+          `M ${a.left} ${y1} H ${x + r} Q ${x} ${y1} ${x} ${y1 + r} ` +
+          `V ${y2 - r} Q ${x} ${y2} ${x + r} ${y2} H ${b.left}`;
+        label = { x, y: (y1 + y2) / 2, rotate: true };
+        ends = [
+          [a.left, y1],
+          [b.left, y2],
+        ];
+      } else {
+        const y = row.top - out;
+        const x1 = (a.left + a.right) / 2;
+        const x2 = (b.left + b.right) / 2;
+        d =
+          `M ${x1} ${a.top} V ${y + r} Q ${x1} ${y} ${x1 + r} ${y} ` +
+          `H ${x2 - r} Q ${x2} ${y} ${x2} ${y + r} V ${b.top}`;
+        label = { x: (x1 + x2) / 2, y, rotate: false };
+        ends = [
+          [x1, a.top],
+          [x2, b.top],
+        ];
+      }
+
+      const group = document.createElementNS(SVG_NS, "g");
+      group.setAttribute("data-pair-line", line.dataset.label || "");
+      const path = document.createElementNS(SVG_NS, "path");
+      path.setAttribute("class", "alternera-flow-pair-path");
+      path.setAttribute("d", d);
+      group.appendChild(path);
+      ends.forEach(([cx, cy]) => {
+        const dot = document.createElementNS(SVG_NS, "circle");
+        dot.setAttribute("class", "alternera-flow-pair-end");
+        dot.setAttribute("cx", cx);
+        dot.setAttribute("cy", cy);
+        dot.setAttribute("r", 2.5);
+        group.appendChild(dot);
+      });
+      if (line.dataset.label) {
+        const text = document.createElementNS(SVG_NS, "text");
+        text.setAttribute("class", "alternera-flow-pair-label");
+        text.setAttribute("x", label.x);
+        text.setAttribute("y", label.y);
+        text.setAttribute("text-anchor", "middle");
+        text.setAttribute("dominant-baseline", "central");
+        if (label.rotate) text.setAttribute("transform", `rotate(-90 ${label.x} ${label.y})`);
+        text.textContent = line.dataset.label;
+        group.appendChild(text);
+      }
+      svg.appendChild(group);
+      // The id rides on the line where the line is long enough to carry it.
+      const text = group.querySelector("text");
+      const span = vertical ? Math.abs(ends[1][1] - ends[0][1]) : Math.abs(ends[1][0] - ends[0][0]);
+      if (text && text.getComputedTextLength() + 2 * PAIR_STEP > span) text.remove();
+    });
   },
 
   // The layout drawn as the address's ?pipeline_layout= (see the top).
@@ -571,6 +684,7 @@ export default {
   // under the user at every pick would lose their place, so it only pans.
   // Closing the panel fits again.
   sizeChanged() {
+    this.drawPairLines();
     if (this.selected) this.reveal();
     else if (!this.moved) this.fit();
     // The widest a panel may be follows the canvas's size.

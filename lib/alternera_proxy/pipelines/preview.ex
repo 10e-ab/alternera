@@ -2012,7 +2012,9 @@ defmodule AlterneraProxy.Pipelines.Preview do
   # it when its Implementation made it (its own steps, a Respond among
   # them), not when a Respond in Before answered early, nor when an On
   # error answered, its own or an outer pipeline's (`Runner`'s
-  # `answered_at` and `answered_own`).
+  # `answered_at` and `answered_own`). A refused Throttle or Circuit
+  # breaker step that skipped to After answers as its own, its After
+  # running from below the Close (`answered_below`).
   defp answered_at(shared, %{status: :respond} = result, prepared, handled) do
     responded =
       result.outcomes
@@ -2020,14 +2022,18 @@ defmodule AlterneraProxy.Pipelines.Preview do
       |> Enum.reverse()
       |> Enum.find(&match?(%{outcome: :responded}, &1))
 
+    below = if is_nil(handled.handled_by), do: Runner.skipped_to(responded)
+
     own? =
-      is_nil(handled.handled_by) and is_nil(Runner.pivot(prepared)) and
-        (is_nil(responded) or
-           String.starts_with?(to_string(Map.get(responded, :path)), "implementation/"))
+      is_binary(below) or
+        (is_nil(handled.handled_by) and is_nil(Runner.pivot(prepared)) and
+           (is_nil(responded) or
+              String.starts_with?(to_string(Map.get(responded, :path)), "implementation/")))
 
     shared
     |> Map.put(:answered_at, Map.get(prepared, :id) || "preview")
     |> Map.put(:answered_own, own?)
+    |> Map.put(:answered_below, below)
   end
 
   defp answered_at(shared, _result, _prepared, _handled), do: shared

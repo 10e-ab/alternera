@@ -655,7 +655,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   defp containers(document) do
     for section <- Flow.names(),
         {node, _path} <- document |> Map.get(section) |> List.wrap() |> Node.flatten(section),
-        Node.type(node) in [:choice, :try, :cache],
+        Node.container?(node),
         is_binary(node["id"]),
         into: %{},
         do: {node["id"], node}

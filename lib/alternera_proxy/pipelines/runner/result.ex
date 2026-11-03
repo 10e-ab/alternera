@@ -68,9 +68,24 @@ defmodule AlterneraProxy.Pipelines.Runner.Result do
       pipeline_id: pipeline_id,
       step_id: step_id(result),
       handled_by: nil,
-      own: own?(result)
+      own: own?(result),
+      below: below(result)
     }
   end
+
+  # The Close a refused Throttle or Circuit breaker step skipped to
+  # (`Runner.skipped_to/1`).
+  defp below(%__MODULE__{status: :respond, outcomes: outcomes}),
+    do:
+      outcomes
+      |> Enum.reverse()
+      |> Enum.find(&(Map.get(&1, :outcome) == :responded))
+      |> skipped_to()
+
+  defp below(_result), do: nil
+
+  defp skipped_to(%{summary: %{skipped_to: path}}) when is_binary(path), do: path
+  defp skipped_to(_outcome), do: nil
 
   # A Respond among the Implementation's own steps made the pipeline's
   # response, so the pipeline's After runs on it (`Runner`'s
@@ -78,6 +93,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Result do
   defp own?(%__MODULE__{status: :respond, outcomes: outcomes}) do
     case Enum.find(Enum.reverse(outcomes), &(Map.get(&1, :outcome) == :responded)) do
       %{path: "implementation/" <> _rest} -> true
+      %{summary: %{skipped_to: path}} when is_binary(path) -> true
       _ -> false
     end
   end

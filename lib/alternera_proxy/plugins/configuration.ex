@@ -228,4 +228,9 @@ defmodule AlterneraProxy.Plugins.Configuration do
   end
 
   defp describe_value(key, value), do: Overrides.stored(String.to_existing_atom(key), value)
+
+  # It fails with no type of its own: what is wrong with its settings the
+  # save refuses, and what it cannot do when it runs it skips.
+  @impl true
+  def raises(_settings), do: []
 end

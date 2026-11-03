@@ -33,7 +33,7 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
   @fields ~w(name description enabled private host_pattern conditions priority deadline_ms
              body_max_bytes over_limit failure_log_level labels parameters context)
   @collections ~w(conditions labels parameters context)
-  @containers ~w(choice try cache)
+  @containers ~w(choice try cache throttle circuit_breaker)
 
   # A Script step's compile error, which names the line of its source.
   @script_line ~r/\A(.*does not compile: )line (\d+): (.*)\z/s

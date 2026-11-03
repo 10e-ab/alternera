@@ -25,12 +25,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   alias AlterneraProxy.Pipelines.ContextDeclarations
   alias AlterneraProxy.Pipelines.Declarations
+  alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PreviewInputs
   alias AlterneraProxyWeb.Components.HostPatternField
   alias AlterneraProxyWeb.Components.HttpExchangeComponents
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.Live.Shared.PipelineEditorHost
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
+  alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
   alias AlterneraProxyWeb.PipelinesLive.FlowAddPanel
   alias AlterneraProxyWeb.PipelinesLive.FlowContainerPanel
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
@@ -55,6 +58,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   alias AlterneraProxyWeb.PipelinesLive.FlowTestsPanel
   alias AlterneraProxyWeb.PipelinesLive.FlowTimings
   alias AlterneraProxyWeb.PipelinesLive.LastMatch
+  alias AlterneraProxyWeb.PipelinesLive.OnErrorRaises
   alias AlterneraProxyWeb.PipelinesLive.PreviewPanel
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
@@ -183,6 +187,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     assigns =
       assign(assigns,
         frames: wrapper_frames(assigns.state),
+        pair_lines: canvas_pair_lines(assigns.state),
         tabbed?: history_tabs?(assigns.state) or execution_tabs?(assigns.state),
         test_editing?: FlowTestEditing.open?(assigns.state),
         test_layout: FlowTestEditing.layout(assigns.state),
@@ -206,6 +211,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           called: assigns.state.called,
           script_called: assigns.state.script_called,
           outcomes: FlowState.outcomes(assigns.state),
+          plain: plain_paths(assigns.state),
           context_values: FlowState.context_values(assigns.state),
           call_inputs: FlowState.call_inputs(assigns.state),
           timings: FlowTimings.build(assigns.state),
@@ -233,6 +239,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           preview_edited?: preview_edited?(assigns.state),
           preview_method: preview_method(assigns.state),
           target: assigns.target,
+          raises: raises_summary(assigns.state),
+          raises_source_attrs: raises_source_attrs(assigns.target),
           test_result: FlowTests.shown_run(assigns.state),
           adding:
             case assigns.state.selected do
@@ -708,7 +716,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               />
               <.called_by :if={@ctx.private?} id={@id} callers={@state.callers} flow={@state} />
               <%= if @frames == [] do %>
-                <div class="alternera-flow-seq alternera-flow-main">
+                <div class="alternera-flow-seq alternera-flow-main" style={pair_room(@pair_lines)}>
                   <.terminal side="request" ctx={@ctx} />
                   <div class="alternera-flow-arrow" aria-hidden="true"></div>
                   <%= if @ctx.private? do %>
@@ -723,7 +731,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
                   <div class="alternera-flow-arrow" aria-hidden="true"></div>
                   <.terminal side="response" ctx={@ctx} />
                 </div>
-                <.flow_section section={@state.flow.on_error} inner={[]} ctx={@ctx} />
+                <.flow_section
+                  section={@state.flow.on_error}
+                  raises={@ctx.raises}
+                  inner={[]}
+                  ctx={@ctx}
+                />
               <% else %>
                 <div class="alternera-flow-seq alternera-flow-main">
                   <.terminal side="request" ctx={@ctx} />
@@ -733,6 +746,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
                   <.terminal side="response" ctx={@ctx} />
                 </div>
               <% end %>
+              <.pair_lines id={@ctx.id} lines={@pair_lines} />
             </div>
           </div>
           <.resize_handle edge="details" />
@@ -1528,6 +1542,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   attr :ctx, :map, required: true
 
   defp flow_frame(assigns) do
+    # On error's list belongs to this pipeline's own frame only.
+    assigns = assign(assigns, :raises, if(assigns.frame.target?, do: assigns.ctx.raises))
+
     ~H"""
     <div
       id={"#{@ctx.id}-frame-#{@frame.scope || "self"}"}
@@ -1552,7 +1569,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <% end %>
         <span :if={@frame.class != :call} class="alternera-flow-node-id">P{@frame.pipeline.priority}</span>
       </header>
-      <div class="alternera-flow-seq">
+      <div class="alternera-flow-seq" style={pair_room(FlowGraph.pair_lines(@frame.flow))}>
         <%= for {section, index} <- Enum.with_index(@frame.flow.sections) do %>
           <div :if={index > 0} class="alternera-flow-arrow" aria-hidden="true"></div>
           <.flow_section
@@ -1565,8 +1582,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <% end %>
       </div>
       <.flow_section
-        :if={@frame.flow.on_error.nodes != []}
+        :if={@frame.flow.on_error.nodes != [] or (@raises != nil and @raises.types != [])}
         section={@frame.flow.on_error}
+        raises={@raises}
         scope={@frame.scope}
         owner={owner(@frame)}
         inner={[]}
@@ -1574,6 +1592,66 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       />
     </div>
     """
+  end
+
+  # The brackets joining an opener in Before to its Close in After, above
+  # the row (left of it, vertical): the server names both ends and how far
+  # out each goes (`FlowGraph.pair_lines/1`), `FlowCanvas` measures the two
+  # cards and draws the lines into the svg, which no patch touches. The
+  # list stays hidden; it is the hook's input and the tests' handle.
+  attr :id, :string, required: true
+  attr :lines, :list, required: true
+
+  defp pair_lines(%{lines: []} = assigns), do: ~H""
+
+  defp pair_lines(assigns) do
+    ~H"""
+    <svg
+      id={"#{@id}-pair-lines-svg"}
+      class="alternera-flow-pair-svg"
+      phx-update="ignore"
+      data-flow-pair-svg
+      aria-hidden="true"
+    ></svg>
+    <div id={"#{@id}-pair-lines"} class="hidden" data-flow-pair-lines>
+      <span
+        :for={line <- @lines}
+        id={"#{@id}-pair-line-#{line.key}"}
+        data-flow-pair-line
+        data-from={line.from}
+        data-to={line.to}
+        data-level={line.level}
+        data-label={line.id}
+      ></span>
+    </div>
+    """
+  end
+
+  # The room a sequence leaves before itself for its pairs' brackets
+  # (`.alternera-flow-seq` reads it): one step per level.
+  defp pair_room([]), do: nil
+
+  defp pair_room(lines),
+    do: "--flow-pair-levels: #{lines |> Enum.map(& &1.level) |> Enum.max() |> Kernel.+(1)}"
+
+  # The pairs on the canvas: the pipeline's own, or each frame's when it is
+  # drawn among its wrappers.
+  defp canvas_pair_lines(state) do
+    case wrapper_frames(state) do
+      [] -> FlowGraph.pair_lines(state.flow)
+      frames -> Enum.flat_map(frames, &FlowGraph.pair_lines(&1.flow))
+    end
+  end
+
+  # On error's list (`OnErrorRaises`) of the pipeline drawn: the draft
+  # in edit mode, else the pipeline or the revision shown.
+  defp raises_summary(state), do: OnErrorRaises.summary(state.drawn_from)
+
+  # A step the list names is picked on the canvas, as a click on it does.
+  defp raises_source_attrs(target) do
+    fn source ->
+      ["phx-click": "select_node", "phx-value-path": source.path, "phx-target": target]
+    end
   end
 
   # A wrapper's or a callee's sections are named after their pipeline too,
@@ -1588,6 +1666,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   attr :inner, :list, required: true
   attr :ctx, :map, required: true
 
+  attr :raises, :map,
+    default: nil,
+    doc:
+      "On error's: the errors that can arrive there (`OnErrorRaises.summary/1`), nil for none drawn"
+
   defp flow_section(assigns) do
     ~H"""
     <section
@@ -1598,6 +1681,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       <header class="alternera-flow-section-label">
         {@section.label}
       </header>
+      <OnErrorRaises.raises_list
+        :if={@raises}
+        id={"#{@ctx.id}-on_error-raises"}
+        summary={@raises}
+        source_attrs={@ctx.raises_source_attrs}
+        switch_attrs={
+          if(@ctx.edit?, do: ["phx-click": "flow_add_error_switch", "phx-target": @ctx.target])
+        }
+        single_line
+        class="mb-2 w-[26rem] max-w-full"
+      />
       <.flow_seq
         nodes={@section.nodes}
         list={@section.list}
@@ -1641,7 +1735,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           <.flow_node node={node} inner={@inner} ctx={@ctx} />
         <% end %>
       <% end %>
-      <.drop_place :if={@slots? and @nodes != []} list={@list} index={length(@nodes)} ctx={@ctx} />
+      <.drop_place
+        :if={@slots? and @nodes != []}
+        list={@list}
+        index={length(@nodes)}
+        ctx={@ctx}
+      />
     </div>
     """
   end
@@ -1882,6 +1981,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         @ctx.called,
         @ctx.script_called
       )}</span>
+      <.alternera_badge
+        :if={@node.pair}
+        id={"#{@ctx.id}-pair-#{@node.path}"}
+        color="indigo"
+        title={pair_title(@node.pair)}
+        class="mt-1 self-start font-mono"
+      >
+        {@node.pair.id}
+      </.alternera_badge>
       <span :if={@node.note} class="alternera-pill alternera-pill-gray mt-1 self-start">{@node.note}</span>
       <.context_chips node={@node} ctx={@ctx} />
       <.node_inputs node={@node} ctx={@ctx} />
@@ -2708,6 +2816,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <p :if={@node.summary} class="text-gray-700 dark:text-gray-200">
           {summary(@node, @called, @script_called)}
         </p>
+        <p :if={@node.pair} id={"#{@id}-details-pair"} class="text-gray-700 dark:text-gray-200">
+          <.alternera_badge color="indigo" class="font-mono">{@node.pair.id}</.alternera_badge>
+          {pair_text(@node.pair, @flow.flow)}
+        </p>
         <.alternera_detail_list :if={@node.calls} layout="rows" size="xs">
           <:item label="Calls">
             <%= if name = @called[@node.calls] do %>
@@ -2746,7 +2858,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         <%!-- Edit mode: a choice's branches, a try's catches, a cache's
                settings (`FlowContainerPanel`). --%>
         <FlowContainerPanel.panel
-          :if={@node.kind in [:choice, :try, :cache] and FlowEditing.node_fields?(@flow, @node)}
+          :if={
+            @node.kind in [:choice, :try, :cache, :throttle, :circuit_breaker] and
+              FlowEditing.node_fields?(@flow, @node)
+          }
           id={@id}
           node={@node}
           flow={@flow}
@@ -2755,7 +2870,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         />
         <section :if={
           @node.lanes != [] and
-            not (@node.kind in [:choice, :try, :cache] and FlowEditing.node_fields?(@flow, @node))
+            not (@node.kind in [:choice, :try, :cache, :throttle, :circuit_breaker] and
+                   FlowEditing.node_fields?(@flow, @node))
         }>
           <h3 class="alternera-flow-details-heading">
             {if @node.kind == :choice, do: "Branches", else: "Lanes"}
@@ -2790,6 +2906,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           >
             <input type="hidden" name="path" value={@node.path} />
             <.input
+              :if={ExchangePairs.on_error_offered?(@node.plugin, @node.on_error)}
               id={"#{@id}-node-on-error"}
               type="select"
               name="on_error"
@@ -3017,7 +3134,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   # The selected step's result card, while Inline diff is on (in
   # Configuration and Executions: `FlowState.canvas_changes/1`).
   defp selected_result(%{show_result?: true, selected: %{kind: kind, path: path}} = state)
-       when kind in [:step, :choice, :try, :cache] do
+       when kind in [:step, :choice, :try, :cache, :throttle, :circuit_breaker] do
     Map.take(FlowState.canvas_changes(state), [path])
   end
 
@@ -3289,7 +3406,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   # sat idle (its pipeline ran there, it did not). Nothing in History.
   defp outcome(node, %{outcomes: {map, _scopes}}), do: Map.get(map, node.path)
 
-  defp idle?(node, %{outcomes: {map, scopes}} = _ctx) do
+  defp idle?(node, %{outcomes: {map, scopes}} = ctx) do
     scope =
       case FlowState.split_scope(node.path) do
         {nil, _local} -> ""
@@ -3301,7 +3418,45 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     # step inside it that ran: it reports no outcome of its own, and its
     # fade would take that step down with it.
     not node.pivot? and MapSet.member?(scopes, scope) and not Map.has_key?(map, node.path) and
-      not ran_inside?(node, map)
+      not ran_inside?(node, map) and not plain?(node.path, ctx[:plain] || [])
+  end
+
+  # The paths the preview never fades: the selected node and the nodes the
+  # draft adds, which no recorded exchange could have reached. A faded
+  # container fades all it holds, so the containers around them stay plain
+  # too (their other contents fade one by one), and so does what they hold.
+  defp plain_paths(state) do
+    selected =
+      case state.selected do
+        %{path: path} when is_binary(path) -> [path]
+        _other -> []
+      end
+
+    selected ++ added_paths(state)
+  end
+
+  # With a draft open, `drawn_from` is its document (`FlowState.build/3`).
+  defp added_paths(%{draft: %{}, drawn_from: %{} = document, pipeline: %{} = saved}) do
+    saved_ids =
+      for key <- Flow.keys(),
+          {node, _path} <- Node.flatten(Flow.get(saved, key), key),
+          id = Node.id(node),
+          into: MapSet.new(),
+          do: id
+
+    for key <- Flow.keys(),
+        {node, path} <- Node.flatten(Flow.get(document, key), key),
+        not MapSet.member?(saved_ids, Node.id(node)),
+        do: path
+  end
+
+  defp added_paths(_state), do: []
+
+  defp plain?(path, plain) do
+    Enum.any?(plain, fn kept ->
+      kept == path or String.starts_with?(kept, path <> "/") or
+        String.starts_with?(path, kept <> "/")
+    end)
   end
 
   defp ran_inside?(%{path: path}, map) do
@@ -3352,7 +3507,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   # step of this pipeline (not a wrapper's or a callee's).
   defp call_us(%{plugin: plugin, path: path}, %{timings: %{} = timings}) do
     case {plugin, FlowState.split_scope(path)} do
-      {"upstream", {nil, _local}} -> timings.response_us
+      {"upstream", {nil, _local}} -> timings.upstream_us
       {"request", {nil, local}} -> Map.get(timings.calls, local)
       _other -> nil
     end
@@ -3395,6 +3550,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   # A Call step stores only its callee's id, which its plugin's summary
   # repeats; the callee's name says more while it exists.
+  # An opener's and its Close's badge title and details line (`ExchangePairs`).
+  defp pair_title(%{role: :opener, id: id}),
+    do: "Opens the rest of the exchange; Close #{id} in After closes it"
+
+  defp pair_title(%{role: :close, id: id}), do: "Closes #{id}, the step in Before it pairs with"
+
+  defp pair_text(%{role: :opener}, _graph),
+    do: "Holds until its Close in After: the After steps above the Close run inside."
+
+  defp pair_text(%{role: :close, id: id}, graph) do
+    {kind, settings} =
+      case FlowGraph.find_by_id(graph, id) do
+        %{plugin: plugin} = opener -> {plugin, Map.get(opener, :settings)}
+        nil -> {nil, nil}
+      end
+
+    Enum.join(
+      [
+        "Close #{id}: #{ExchangePairs.close_does(kind)}. The After steps above it run inside, those below outside."
+        | List.wrap(ExchangePairs.close_lands(kind, ExchangePairs.on_refusal(settings)))
+      ],
+      " "
+    )
+  end
+
   defp summary(%{calls: id} = node, called, _script_called) when is_binary(id) do
     case called[id] do
       nil -> node.summary
