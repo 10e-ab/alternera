@@ -1,13 +1,15 @@
 ---
 title: Request
 section: Pipeline plugins
-order: 12
+order: 11
 summary: Pipeline plugin that calls an HTTP or HTTPS service and writes its response into the exchange.
 verified: "0.1.0"
 ---
 
 A **Request** step calls an HTTP or HTTPS service and writes its
-response into the exchange:
+response into the exchange: to look something up for the request, to
+send a copy of it elsewhere, or to answer with another service's
+response. Add one to a pipeline from [**Pipelines**](app:/pipelines).
 
 ```yaml
 - plugin: request
@@ -36,25 +38,45 @@ response into the exchange:
     proxy_user_id: "0192f0c4-…"
 ```
 
-The URL's scheme, host and port are fixed in the step; its path and
-query may hold templates (`${var.lang}`, `${path}`, `${path.id}`) and
-[tenant variables](pipelines.md#tenant-variables-and-secrets) (`{{VERSION}}`,
-`{{secret.API_KEY}}`), and so may header values. A template's value in the path or query is percent-encoded, all
-but `/`: a `#`, `?`, `&`, `=` or space in a variable is sent as data and
+## What the step sends
+
+- **Method** (`method`) and **URL** (`url`): the URL's scheme, host and
+  port are fixed in the step; its path and query may hold templates
+  (`${var.lang}`, `${path}`, `${path.id}`) and
+  [tenant variables](pipelines.md#tenant-variables-and-secrets)
+  (`{{VERSION}}`, `{{secret.API_KEY}}`).
+- **Headers** (`headers`): name and value rows; a value takes the same
+  templates and variables.
+- **Send a body** with **From** (`source`): the body sent, chosen like a
+  Transform step's [From](pipelines.md#from-and-to). A value that is not
+  text, a JSON object in a variable say, is sent as JSON. Without it the
+  call has no body.
+- **Proxy user** (`proxy_user_id`): who the call is made as; see
+  [the call goes through the forward side](#the-call-goes-through-the-forward-side).
+- **Success statuses**, **Follow redirects**, **Retry** and **Send
+  traceparent**: see [statuses, errors and retries](#statuses-errors-and-retries).
+- **Authorize with the auth profile for this URL**: see
+  [authorizing the call](#authorizing-the-call-with-an-auth-profile).
+
+A template's value in the path or query is percent-encoded, all but
+`/`: a `#`, `?`, `&`, `=` or space in a variable is sent as data and
 cannot end the path or add a query parameter. A
-[path template](pipelines.md#path-templates) value (`${path.id}`) has its `/`
-encoded too. A value with a `.` or
-`..` segment (`../admin`) fails the step with `invalid_request`, so it
-cannot reach another path of the service. **From** (`source`) is the body sent, chosen like a Transform
-step's [From](pipelines.md#from-and-to); a value that is not text, a JSON object in
-a variable say, is sent as JSON. Without one the call has no body. A
-From that is a whole body the pipeline holds on disk (over the
-[spool threshold](pipelines.md#body-size)) is sent from there, so a large body costs
-the step no memory; a From with a JSON path reads the body, at most
-16 MiB, and fails the step with `invalid_source` above that.
-**To** (`targets`) is a list: each row takes one thing the call
-returned and says where it goes. **Add target** adds a row; the first
-select offers what a Request step returns:
+[path template](pipelines.md#path-templates) value (`${path.id}`) has
+its `/` encoded too. A value with a `.` or `..` segment (`../admin`)
+fails the step with `invalid_request`, so it cannot reach another path
+of the service.
+
+A From that is a whole body the pipeline holds on disk (over the
+[spool threshold](pipelines.md#body-size)) is sent from there, so a
+large body costs the step no memory; a From with a JSON path reads the
+body, at most 16 MiB, and fails the step with `invalid_source` above
+that.
+
+## Where the response goes
+
+**To** (`targets`) is a list: each row takes one thing the call returned
+and says where it goes. **Add target** adds a row; its first select
+offers what a Request step returns:
 
 | Output        | What it is | Where it may go |
 |---------------|------------|-----------------|
@@ -65,37 +87,38 @@ select offers what a Request step returns:
 A header sent twice reads as its values joined with `, `, and a header
 the response lacks writes nothing, so the variable stays unset. No two
 rows may write the same variable or header, except into different
-[paths](pipelines.md#sources-targets-and-variables) of one variable, and at most
-one row writes a whole body. The key field suggests the header names the call
-returned when the step has run in the preview. A step stored with a
-single `target` reads as one **Response body** row, and the editor saves
-it as a list. The step's section bounds every row, as for Transform. A
-step whose From or To is its side's body runs in the body phase, so it
-runs only while the tenant has
-[body transformations](pipelines.md#body-transformations) on and the body is within
-the cap; otherwise it is skipped, as a Transform step is. A step that
-runs in the response body phase cannot write the response status any
-more: save refuses a Status row to the response status there; write the
-status to a variable instead.
+[paths](pipelines.md#sources-targets-and-variables) of one variable.
+The key field suggests the header names the call returned once the step
+has run in the preview. A step stored with a single `target` reads as
+one **Response body** row, and the editor saves it as a list.
+
+The step's section bounds every row, as for Transform. A step whose
+From or To is its side's body runs in the body phase, so it runs only
+while the tenant has
+[body transformations](pipelines.md#body-transformations) on and the
+body is within the cap; otherwise it is skipped, as a Transform step
+is. A step that runs in the response body phase cannot write the
+response status any more: save refuses a Status row to the response
+status there; write the status to a variable instead.
 
 A variable a Headers row writes is treated as that header wherever it
 is recorded or shown: the tenant's header
-[redaction](recording.md#redaction) and
-[masking](recording.md#masking) apply to its value, key by key for all
-the headers, as well as the rules for the variable's own name.
-A step that only reads the status or the headers still runs the call;
-without a Response body row the body is read and dropped.
+[redaction](recording.md#redaction) and [masking](recording.md#masking)
+apply to its value, key by key for all the headers, as well as the
+rules for the variable's own name. A step that only reads the status or
+the headers still runs the call; without a Response body row the body
+is read and dropped.
 
 The response may be up to 16 MiB (a larger one fails the step with
 `connection`). A whole-body To takes up to the pipeline's
-[body limit](pipelines.md#body-size) instead when that is larger, with no limit for
-0; a JSON path or a variable To stays at 16 MiB, since its response is
-read into memory. One whose body is over the tenant's
-[spool threshold](pipelines.md#body-size) is written to disk as it arrives, like a
-held body. A whole-body To takes it from there, so the exchange then
-carries the call's body without the proxy reading it into memory; a
-JSON path or a variable To reads it whole, and the file is removed.
-If the response cannot be written to disk, the step fails with
+[body limit](pipelines.md#body-size) instead when that is larger, with
+no limit for 0; a JSON path or a variable To stays at 16 MiB, since its
+response is read into memory. A response over the tenant's
+[spool threshold](pipelines.md#body-size) is written to disk as it
+arrives, like a held body. A whole-body To takes it from there, so the
+exchange carries the call's body without the proxy reading it into
+memory; a JSON path or a variable To reads it whole, and the file is
+removed. If the response cannot be written to disk, the step fails with
 `unavailable`.
 
 ## The call goes through the forward side
@@ -128,7 +151,7 @@ its exchange, method, URL, status, time and attempt.
 
 ## Authorizing the call with an auth profile
 
-**Authorize with the auth profile for this URL** (`"authorize": true`,
+**Authorize with the auth profile for this URL** (`authorize: true`,
 absent when off) sends the call with the token of the tenant's
 [auth profile](variables-and-auth-profiles.md#auth-profiles) for the
 call's URL, in its `Authorization` header: the profile a
@@ -190,8 +213,9 @@ row would have written: `${error.outputs.order_etag}` in a template, an
 A row that writes no variable is named after its output (`status`,
 `headers.etag`). The call and the response, its headers and body
 included, go with the error as `${error.request.…}` and
-`${error.response.…}` ([the error's details](pipelines.md#the-errors-details)), so
-an On error elsewhere can answer with what the service said. A failed
+`${error.response.…}`
+([the error's details](pipelines.md#the-errors-details)), so an On error
+elsewhere can answer with what the service said. A failed
 call keeps its type: `blocked` (an address or protocol the tenant does
 not allow), `connection`, `tls`, `timeout`, `unavailable`,
 `forward_pipeline_failed` (a forward-side pipeline failed the call),
@@ -204,16 +228,17 @@ step's On failure, a catch and On error like any step's error, with
 `${error.status}` the status the proxy would have answered (`403` for
 `blocked`, `504` for `timeout`, `503` for `unavailable`, `502` for
 `connection`, `tls` and `forward_pipeline_failed`). `not_found`,
-`depth_exceeded`, `invalid_request` and `auth_failed` have no status: `${error.status}`
-is empty for them, so an On error that answers them names its own.
+`depth_exceeded`, `invalid_request` and `auth_failed` have no status:
+`${error.status}` is empty for them, so an On error that answers them names its own.
 
-A redirect is a status like any other, unless **Follow redirects** is on:
+A redirect is a status like any other, unless **Follow redirects**
+(`follow_redirects`) is on:
 then at most five redirects to the same scheme, host and port are
 followed, each a call of its own. A `303`, and a `301` or `302` after a
 `POST`, is followed with a `GET` without a body.
 
-**Retry** re-sends the call: at most **Max attempts** (1 to 5), with
-**Delay** (0 to 10,000 ms) between attempts, growing by **Backoff**
+**Retry** (`retry`) re-sends the call: at most **Max attempts** (1 to 5), with
+**Delay (ms)** (0 to 10,000) between attempts, growing by **Backoff**
 (`none`, `linear`, `exponential`), on the outcomes **Retry on** lists
 (`5xx`, `4xx`, `connection`, `timeout`, `unavailable`, `tls`). Every
 attempt and every delay counts against the step's **Timeout**; the
@@ -222,11 +247,13 @@ as it was, body and method included, whatever the method: retry a `POST`
 only when the service tolerates receiving it twice (a `timeout` may mean
 the first one arrived).
 
-**Send traceparent** decides whether the call carries the exchange's
-trace ([traces](recording.md#traces)) as a W3C `traceparent` header:
-**As the tenant's setting** (the default) follows **Send a traceparent on
-pipeline calls** in the tenant's settings, **Always** sends it, **Never**
-does not. The call is in the exchange's trace either way; this decides
+**Send traceparent** (`trace_context`) decides whether the call carries
+the exchange's trace ([traces](recording.md#traces)) as a W3C
+`traceparent` header: **As the tenant's setting** (`tenant`, the
+default) follows an earlier Configuration step's
+`pipeline_calls_send_traceparent`, else **Send a traceparent on pipeline
+calls** in the tenant's settings; **Always** (`send`) sends it;
+**Never** (`off`) does not. The call is in the exchange's trace either way; this decides
 only whether the service hears of it. When the header is sent, the proxy
 writes `traceparent`, and `tracestate` when the client sent one; a value
 the step's own headers give them is replaced. With **Never** a
@@ -236,7 +263,8 @@ the step's own headers give them is replaced. With **Never** a
 
 A Request step with no To row makes its call and writes nothing, in
 every section: its body, status and headers are kept as its
-[outputs](pipelines.md#step-outputs) for the steps after it. A check whose answer
+[outputs](pipelines.md#step-outputs) for the steps after it. A check
+whose answer
 only a later step reads (a health check, say) therefore needs no row.
 Among the Implementation's [own steps](pipelines.md#an-implementation-of-its-own),
 To rows make the call's response the response the pipeline makes:
@@ -259,9 +287,9 @@ targets:
 Copy only the headers you mean to: `Server`, `Alt-Svc` and the like
 belong to the service, not to your API.
 
-A status outside **Success statuses** is still an `http_status` error, so
-the pipeline's [On error](pipelines.md#on-error) and those of the pipelines outside it
-see a failed call, not a response; to pass every status through as the
+A status outside **Success statuses** is still an `http_status` error,
+so the pipeline's [On error](pipelines.md#on-error) and those of the
+pipelines outside it see a failed call, not a response; to pass every status through as the
 response (a health check, say), set **Success statuses** to `100-599`.
 
 A service may compress its answer although the step asks for none. A
@@ -277,8 +305,8 @@ runs out instead of waiting for it, and the call is abandoned. While it
 waits, an HTTP/2 client's other streams on the same connection wait too.
 
 On the request side, when the tenant matches pipelines on request bodies
-([body conditions](pipelines.md#body-conditions)), the proxy first runs the
-request's pipelines on its head to decide whether to read the body. A
+([body conditions](pipelines.md#body-conditions)), the proxy first runs
+the request's pipelines on its head to decide whether to read the body. A
 Request step sends nothing in that first pass: the body is read, and
 the step runs once, in the pass that decides. A Request step in Before
 therefore always costs reading the body on such a tenant.
@@ -289,10 +317,8 @@ exchange's pipelines one level deeper, and calls nest at most 8 deep, as
 pipeline calls do; the exchange that would go deeper fails with
 `depth_exceeded` before any of its steps.
 
-The [preview](pipelines.md#previewing-against-the-recorded-exchange) sends no call
-on its own: it shows the step as **would call** the method and URL **as**
-the proxy user. To preview the steps after it, [run the
-step](pipelines.md#running-a-step-that-reaches-outside): its call is sent once and
-its output kept for later previews.
-
-Add one to a pipeline from [**Pipelines**](app:/pipelines).
+The [preview](pipelines.md#previewing-against-the-recorded-exchange)
+sends no call on its own: it shows the step as **would call** the method
+and URL **as** the proxy user. To preview the steps after it,
+[run the step](pipelines.md#running-a-step-that-reaches-outside): its
+call is sent once and its output kept for later previews.

@@ -507,7 +507,7 @@ defmodule AlterneraProxy.Search.QueryBuilder do
   ## Examples
 
       apply_url_filter(query, "example.com")
-      apply_url_filter(query, "google|microsoft")
+      apply_url_filter(query, "orders|payments")
   """
   def apply_url_filter(query, nil), do: query
   def apply_url_filter(query, ""), do: query

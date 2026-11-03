@@ -2,7 +2,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
   @moduledoc """
   The pipeline editor's Details column (`PipelinesLive.Editor`), left of
   the steps: the source exchange and last match (`ActivityLinks`), the
-  Linked Exchange box, the pipeline's own fields (name, description,
+  Connected Exchange box, the pipeline's own fields (name, description,
   priority, deadline, body limit, what over the limit does, how failures
   are logged), its labels, the Parameters and Context panels, where it
   nests, and its match conditions.

@@ -1,14 +1,16 @@
 ---
 title: Validate
 section: Pipeline plugins
-order: 15
+order: 14
 summary: Pipeline plugin that checks a JSON body against a schema.
 verified: "0.1.0"
 ---
 
-A **Validate** step checks the body of its side's message, the
-request in Before and the response in After, against a JSON
-Schema (draft 4, 6 or 7):
+A **Validate** step checks the body of its side's message, the request
+in Before and the response in After, against a JSON Schema: to refuse a
+malformed request before it reaches the upstream, or to catch an
+upstream that breaks its contract. The body is left as it is. Add one to
+a pipeline from [**Pipelines**](app:/pipelines).
 
 ```yaml
 - plugin: validate
@@ -19,30 +21,36 @@ Schema (draft 4, 6 or 7):
         - texts
 ```
 
-The body is left as it is. When it does not match, or is not JSON, the
-step fails with type `validation`, and its message says where and why
+**JSON Schema** (`schema`) is draft 4, 6 or 7, at most 256 KiB as JSON. The
+step's section gives it its side; the stored step names none.
+
+When the body does not match, or is not JSON, the step fails with type
+`validation`, and its message says where and why
 (`$.texts[1]: type must be string`) without quoting the body. The
 error's status is 400 for a request body and 502 for a response body
 (the upstream's): an [On error](pipelines.md#on-error) that answers with
-`"status": "${error.status}"` sends it, and without one the exchange
-fails closed with 502, like any failed step.
+`status: ${error.status}` sends it, and without one the exchange fails
+closed with 502, like any failed step.
+
+## When the body is not held
 
 A Validate step needs the body. When the proxy does not hold it, a
-Validate step in a pipeline whose Over the limit is Refuse fails as any
-body step does, with `body_too_large` or `body_unavailable`
-([When the body cannot be held](pipelines.md#when-the-body-cannot-be-held)); in one
-set to Bypass, where the other body steps are skipped, and for a request
-without a body, it fails with `validation` and the reason: when
-[body transformations](tenant-settings.md) are off for the tenant (the
-default), when the body is over the tenant's **Body inspection cap**
-(also when it has no declared length and crosses the cap as it arrives,
-on HTTP/1.1 and HTTP/2 alike), when the proxy's bound on held bodies or
-the disk would not take it (`held-bytes budget`, `spool failed`), when
-its coding is one the proxy cannot decode, for a request that has no
-body, for a `206` partial response and for an event stream. A
-response that has no body by the protocol (to a `HEAD`, a `204`, a
-`304`) is not checked. So turn body transformations on for a tenant
-whose pipelines validate bodies.
+Validate step in a pipeline whose **Over the limit** is Refuse fails as
+any body step does, with `body_too_large` or `body_unavailable`
+([When the body cannot be held](pipelines.md#when-the-body-cannot-be-held)).
+In one set to Bypass, where the other body steps are skipped, it fails
+with `validation` and the reason instead: when **Allow body
+transformations** is off for the tenant
+([body matching and inspection](tenant-settings.md#request-body-matching-and-inspection)),
+when the body is over the tenant's **Body inspection cap** (also when it
+has no declared length and crosses the cap as it arrives, on HTTP/1.1
+and HTTP/2 alike), when the proxy's bound on held bodies or the disk
+would not take it (`held-bytes budget`, `spool failed`), when its coding
+is one the proxy cannot decode, for a request that has no body, for a
+`206` partial response and for an event stream. A response that has no
+body by the protocol (to a `HEAD`, a `204`, a `304`) is not checked.
+**Allow body transformations** is on for a new tenant; keep it on for a
+tenant whose pipelines validate bodies.
 
 A schema's `pattern` and `patternProperties` are regular expressions run
 on the body for every request the step sees. Keep them simple: a pattern
@@ -50,11 +58,12 @@ that backtracks heavily on some input costs time on every such request.
 
 ## Acting on the result
 
-**On mismatch** says what a mismatch is. **Fail**, the default, is what
-is described above. **Continue** makes it a result: the step does not
-fail, and the walk goes on, so a [Choice](pipelines.md#choice-and-try) after it can
-decide. Under **To**, a [list](plugin-request.md) like a Request
-step's, two outputs can be written:
+**On mismatch** (`on_invalid`) says what a mismatch is. **Fail the step**, the default,
+is what is described above. **Continue** makes it a result: the step
+does not fail and the walk goes on, so a
+[Choice](pipelines.md#choice-and-try) after it can decide. Under **To**,
+a list like a [Request](plugin-request.md) step's, two outputs can be
+written:
 
 | Output | What it is |
 |--------|------------|
@@ -84,13 +93,12 @@ failed and what the schema asked for, never a value from the body.
           name: order_errors
 ```
 
-The steps after it see both. A [Choice](pipelines.md#choice-and-try) after it waits
-for the body, so a branch on **Variable** `order_valid` equals `false`
-can answer 422 with `{"errors": ${var.order_errors}}` while valid
-bodies go on; a Respond after it can answer with both, and a later
-pipeline or a response step can branch on them too. Under **Fail** the rows are
-not written, since the step fails, but their values go with the error,
-and [On error](pipelines.md#on-error) runs in the body phase the error happened in,
-so it can answer 422 with `{"errors": ${error.outputs.order_errors}}`.
-
-Add one to a pipeline from [**Pipelines**](app:/pipelines).
+The steps after it see both. A [Choice](pipelines.md#choice-and-try)
+after it waits for the body, so a branch on **Variable** `order_valid`
+equals `false` can answer 422 with `{"errors": ${var.order_errors}}`
+while valid bodies go on; a Respond after it can answer with both, and a
+later pipeline or a response step can branch on them too. Under **Fail
+the step** the rows are not written, since the step fails, but their
+values go with the error, and [On error](pipelines.md#on-error) runs in
+the body phase the error happened in, so it can answer 422 with
+`{"errors": ${error.outputs.order_errors}}`.

@@ -515,7 +515,7 @@ defmodule AlterneraProxyWeb.AdminSystemTabAssistantTest do
       assert has_element?(
                view,
                "#system-assistant-anthropic-key-env",
-               "ASSISTANT_ANTHROPIC_API_KEY"
+               "ASSISTANT_PROVIDER_API_KEY"
              )
 
       refute has_element?(view, "#system-assistant-anthropic-clear-key")

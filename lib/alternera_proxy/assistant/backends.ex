@@ -48,8 +48,8 @@ defmodule AlterneraProxy.Assistant.Backends do
 
   @labels %{
     "claude_code" => "Coding agent (local CLI)",
-    "anthropic_api" => "Anthropic API",
-    "openai_api" => "OpenAI-compatible API"
+    "anthropic_api" => "Model provider API",
+    "openai_api" => "Chat completions API"
   }
 
   @doc "Every backend id, in the order the UI lists them."
@@ -347,7 +347,7 @@ defmodule AlterneraProxy.Assistant.Backends do
     end
   end
 
-  @doc "The model an API backend uses when none is set (none for the OpenAI-compatible one)."
+  @doc "The model an API backend uses when none is set (none for the chat completions one)."
   @spec default_model(String.t()) :: String.t() | nil
   def default_model("anthropic_api"), do: AnthropicApi.default_model()
   def default_model(_id), do: nil

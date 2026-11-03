@@ -551,7 +551,7 @@ defmodule AlterneraProxyWeb.Search.Targets.HttpExchanges do
       label="URL"
       name="filters[url]"
       value={@filters["url"] || ""}
-      placeholder="google|microsoft"
+      placeholder="orders|payments"
     />
     <.alternera_filter_text_input
       label="Body"

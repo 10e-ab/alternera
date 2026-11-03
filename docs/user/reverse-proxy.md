@@ -50,8 +50,7 @@ The gates open in this order:
 ## Sites
 
 The [**Reverse Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites)
-tab (`?tenants_tab=reverse_sites`) exists while the feature is
-licensed. Without it the tab is gone and a direct link lands on
+tab exists while the feature is licensed. Without it the tab is gone and a direct link lands on
 **Configuration**; sites and server certificates already stored are
 kept but not served. It starts with the tenant's **Reverse Proxy** switch: an
 **Enabled** or **Disabled** pill, **Using n of m sites** against the
@@ -125,7 +124,7 @@ the exchange already joined that trace.
 
 **Send X-Request-Start** sends `X-Request-Start: t=` followed by the time
 the request arrived at the proxy, in microseconds since the Unix epoch.
-APM agents such as New Relic's and Datadog's read it to show how long a
+Application performance monitoring agents read it to show how long a
 request queued before the application took it. Whatever the client sent
 under that name is replaced.
 
@@ -289,11 +288,9 @@ request.
 Pipelines and mocks see the request under the site's hostname, the
 identity the client used, while the dial goes to the site's fixed
 upstream. A pipeline that rewrites the host or URL wins over the site's
-upstream, over HTTP/1.1 and HTTP/2 alike, and the address it names is
-treated like a forward-proxy target: a loopback, private or link-local
-address is refused unless whoever runs the installation has allow-listed
-the host (`SSRF_CONNECT_ALLOWLIST`). The site's own upstream is held to
-the same rule. A WebSocket always goes to the site's upstream: a pipeline
+upstream, over HTTP/1.1 and HTTP/2 alike, under the same address rule
+([which upstreams a site may front](#which-upstreams-a-site-may-front)).
+A WebSocket always goes to the site's upstream: a pipeline
 can change its handshake's headers and path, but never moves it. The
 headers that [create tests from traffic](tests.md#creating-tests-with-headers)
 do nothing on a site: its clients are whoever can reach it.
@@ -374,8 +371,8 @@ fingerprint with a copy button, oldest first, ten per page.
   line, the first also becoming the common name (an empty list is
   refused with "at least one certificate subject is required"); valid
   for **Validity (days)** — 365 by default, capped at 398 (the longest
-  lifetime Apple's platforms accept for a server certificate) and at
-  the CA's remaining lifetime, and the confirmation names the expiry
+  lifetime major browsers and operating systems accept for a server
+  certificate) and at the CA's remaining lifetime, and the confirmation names the expiry
   date that resulted. Without an active CA the button's tooltip says so
   and the dialog refuses with "tenant has no active certificate
   authority". Only clients that already trust the tenant CA accept the

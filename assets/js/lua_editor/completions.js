@@ -47,7 +47,7 @@ const MEMBERS = {
   ],
   json: [
     fn("decode", "(s)", "Parses JSON text into Lua tables (objects and arrays keep their kind)."),
-    fn("encode", "(v, opts)", "Writes a Lua value as JSON text; opts { omit_nulls = \"none\" | \"keys\" | \"elements\" | \"all\", omit_empty = true } leave nulls and empty values out."),
+    fn("encode", "(v, opts)", "Writes a Lua value as JSON text; opts { omit_nulls = \"none\" | \"objects\" | \"arrays\" | \"all\", omit_empty = true } leave nulls and empty values out."),
     val("null", "", "JSON null: a sentinel that is not nil."),
   ],
   xml: [

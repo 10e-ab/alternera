@@ -103,9 +103,7 @@ defmodule AlterneraProxy.Proxy.WebSocketSession do
     end
 
     read :api_get do
-      description "API get for a single WebSocket session, masked for a caller " <>
-                    "who may not see the tenant's recorded values unmasked " <>
-                    "(AlterneraProxy.MaskingAccess); the internal :read action stays raw"
+      description "One WebSocket session, masked for a caller who may not see recorded values unmasked."
 
       # See the equivalent action on HttpExchange for why this is here: the
       # real route always filters on `id` first, so this only guards a direct

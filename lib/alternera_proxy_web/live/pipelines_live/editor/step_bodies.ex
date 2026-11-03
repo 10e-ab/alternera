@@ -716,7 +716,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
         />
       </div>
       <p class="text-xs text-gray-500 dark:text-gray-300">
-        Key is a template; blank, the request's method, path and query. A TTL of 0 never expires. Store names a tenant store to share entries in; blank, the cache keeps entries of its own. Wait is how long a request waits for the same key's run already under way (up to 60000).
+        Key is a template; blank, the request's method, scheme, host, port, path and query. A TTL of 0 never expires. Store names a tenant store to share entries in; blank, the cache keeps entries of its own. Wait is how long a request waits for the same key's run already under way (up to 60000).
       </p>
       <.when_conditions
         dom={"#{@dom}-skip-lookup"}

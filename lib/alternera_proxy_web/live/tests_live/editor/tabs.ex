@@ -8,8 +8,10 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
 
   The range is the app's control with the pipeline's Executions behaviour,
   Today by default (`PipelinesLive.FlowExecutions`, whose window functions
-  this calls on a map holding `executions_window`). It is the editor's own:
-  the tests page's address names its Executions tab's range. A read stops
+  this calls on a map holding `executions_window`). It lives in the
+  address as the app's shared range parameters (`time_range`, `time_at`,
+  `date_from`, `date_to`): `from_address/2` reads them and a change writes
+  them back, so the tests page's Executions tab reads the same range. A read stops
   after 5 seconds and says so. `test_id` is indexed, so unlike a pipeline's
   list this one needs no scan cap.
 

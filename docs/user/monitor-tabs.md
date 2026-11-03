@@ -1,41 +1,46 @@
 ---
 title: The other monitor tabs
 section: Basics
-order: 3
+order: 4
 summary: WebSocket sessions and messages, connections, passthrough hosts, SSL errors and the metrics graphs.
 verified: "0.1.0"
 ---
 
 The [**HTTP**](app:/monitor?monitor_tab=http) tab is covered in
-[recording and the monitor](recording.md). The other tabs of the
-[**Live Monitor**](app:/monitor) page show the rest of what the proxy
-records. They share its mechanics: rows stream in live, 20 to a
-page (on clustered instances the live rows come from all of them, while
-the Passthrough and Metrics tabs' live updates come from the instance your
-browser is on; instances that are not clustered stream only their own
-rows, and the others' appear on a reload), and new rows land on page 1
-only (a banner on a later page counts
-them and offers **Go to Page 1**); **Pause** stops every tab at once;
-the **Time Range** selector (last 5 minutes to 7 days, default the last
-hour, or a **Custom Range** pre-filled with the last ten hours) bounds
-every query; text filters apply 300 ms after you stop typing and accept
-`a|b` for either; a query over five seconds is abandoned with a "query
-timed out" notice; and expanded rows, filters and the pause state live in
-the page URL so a link reproduces the view. Switching to a tab reloads it
-from the URL, so a filter typed but not yet applied is gone. The
-WebSocket Sessions, WebSocket Messages, Connections, Passthrough and SSL
-Errors tabs, and the Metrics tab's **Pools by Host** table, keep the page
-number in the URL as well: a reload or a shared link lands on the same
-page; a filter, sort or time range change, **Clear**, and opening the
-tab from another one (a connection's traffic buttons, **View Messages**)
-start over on page 1; and a page past the end shows the last page
-instead. Each tab's filters have URL keys of their own, so a filter set
-on one tab never narrows another. The tenant's **Max Scan Rows** cap (see [filtering
-exchanges](recording.md#filtering-exchanges)) applies to the WebSocket
-and SSL Errors tabs whenever a filter is active, not to Connections or
-Passthrough. Auto-pause on expanding a row applies to the HTTP and
-WebSocket Messages tabs only. `G` followed by `1` to `9` switches tabs
-from the keyboard (see
+[recording and the monitor](recording.md). This page describes the other
+tabs of the [**Live Monitor**](app:/monitor) page: what each records,
+its columns, filters and expanded rows, and what you can do from a row.
+
+The tabs work like the HTTP tab ([live updates and
+pausing](recording.md#live-updates-and-pausing),
+[filtering exchanges](recording.md#filtering-exchanges)): rows stream in
+live, 20 to a page, and new rows land on page 1 only, where a later page
+shows a **Go to Page 1** banner; **Pause** stops every tab at once; the
+**Time Range** selector bounds every query; text filters apply 300 ms
+after you stop typing and accept `a|b` for either; a query over five
+seconds is abandoned with a "query timed out" notice. Expanded rows,
+filters, the page and the pause state live in the page URL, so a link
+reproduces the view. Each tab's filters have URL keys of their own, so a
+filter set on one tab never narrows another, and switching to a tab
+reloads it from the URL, dropping a filter typed but not yet applied.
+
+Some differences from the HTTP tab:
+
+- On clustered instances the live rows come from every instance, but the
+  Passthrough and Metrics tabs' live updates come from the instance your
+  browser is on. Instances that are not clustered stream only their own
+  rows; the others' appear on a reload.
+- A filter, sort or time range change, **Clear**, and opening a tab from
+  another one (a connection's traffic buttons, **View Messages**) start
+  over on page 1. The Metrics tab's **Pools by Host** table keeps its
+  page in the URL too.
+- The tenant's **Max Scan Rows** cap applies to the WebSocket and SSL
+  Errors tabs whenever a filter is active, not to Connections or
+  Passthrough.
+- Auto-pause on expanding a row applies to the WebSocket Messages tab,
+  as to the HTTP tab, and to no other.
+
+`G` followed by `1` to `9` switches tabs from the keyboard (see
 [keyboard shortcuts](getting-started.md#keyboard-shortcuts)).
 
 ## WebSocket sessions
@@ -133,20 +138,22 @@ timestamp, sequence, direction, **Message Type**, **Opcode**, **Flags** —
 **Masked**, **Compressed**, **Fragmented** or **None** — and the
 session's URL, query parameters, headers and metadata) and the
 **Payload** with its size and the same **Prettify**, **Raw**, **Expand
-nested** and copy controls as an HTTP body. Payloads are stored inline
-up to the installation's inline threshold (64 KiB unless
-`ALTERNERA_PROXY_BODY_INLINE_THRESHOLD_BYTES` says otherwise) and the
-remainder is counted, so a large message shows a truncated prefix with
-its total size. With more than 50 rows expanded, the next live insert
-collapses them.
+nested** and copy controls as an HTTP body. Payloads are stored the way
+HTTP bodies are ([bodies](recording.md#bodies)): inline up to the
+installation's inline threshold (64 KiB unless
+`ALTERNERA_PROXY_BODY_INLINE_THRESHOLD_BYTES` says otherwise); beyond it
+in a file for a host under **Large Payload File Storage**, and otherwise
+truncated to the first 64 KiB with the rest counted, so a large message
+shows a prefix and its total size. A message over the tenant's
+**WebSocket Max Body Size** keeps only its first 64 KiB, whatever the
+host. With more than 20 rows expanded, the next live insert collapses
+them.
 
 The tenant's body masking patterns apply to a payload when it is shown,
-and its redaction patterns when it is written, exactly as for an HTTP
-body; the session's headers and query parameters shown with a message
-are masked too. See [masking](recording.md#masking). Whoever may see
-the recorded values gets an eye button, **Show value**, next to each
-masked value on this tab, the HTTP tab and the WebSocket Sessions tab
-([who sees the recorded values](recording.md#who-sees-the-recorded-values)).
+and its redaction patterns when it is written, as for an HTTP body; the
+session's headers and query parameters shown with a message are masked
+too ([masking](recording.md#masking),
+[who sees the recorded values](recording.md#who-sees-the-recorded-values)).
 
 Messages older than the live window are found on the
 [Search](app:/search?search_type=websocket_messages) page's **WebSocket
@@ -265,8 +272,9 @@ selected time range, ↑ from the client towards the host and ↓ back from
 it; a tunnel is not decrypted, so these are raw TLS bytes, handshake
 included, and a tunnel's bytes count once it closes. **Last Accessed**,
 **Host** and **Connections** sort the table, most connections first by
-default, and it pages 20 hosts at a time with numbered pages and
-"Showing X to Y of Z hosts". The sort is kept in the URL with the filters and the page.
+default, and it pages 20 hosts at a time with numbered pages and a
+"Showing N of M hosts" count. The sort is kept in the URL with the
+filters and the page.
 Filters: **Host**, **Type** (**HTTPS**, **HTTP**, **Fallback**; a host
 seen with several types matches any of them) and **Reason** (**Rate
 Limited**, **Normal**); **Clear** is enabled by any of them.
@@ -339,6 +347,12 @@ recorded exchange, and the **Instance**), a **Connection** line whose
 **Server Certificate** the peer presented as a collapsible PEM with a
 copy button and its **Certificate Chain**, when one was received.
 
+Errors older than the live window are found on the
+[Search](app:/search?search_type=ssl_errors) page's **SSL Errors** type,
+described in [searching recorded traffic](search.md#ssl-errors). When
+the **Max Scan Rows** cap shortens this tab's list, the notice above it
+links there.
+
 ### Fixing an upstream error from the row
 
 An expanded **Upstream** row carries an **Actions** menu with the three
@@ -371,12 +385,6 @@ Client-side failures almost always mean the client does not trust the
 tenant CA; see
 [trusting the tenant CA](connecting-clients.md#trusting-the-tenant-ca)
 and [troubleshooting HTTPS](troubleshooting-https.md#the-client-refuses-the-proxys-certificate).
-
-Errors older than the live window are found on the
-[Search](app:/search?search_type=ssl_errors) page's **SSL Errors** type,
-described in [searching recorded traffic](search.md#ssl-errors). When
-the **Max Scan Rows** cap shortens this tab's list, the notice above it
-links there.
 
 ## Metrics [pro]
 
@@ -443,48 +451,42 @@ The cards, top to bottom:
   samples); a **Samples** row, the **Worst minute P95**, and the
   **Authentication**, **Pipelines** and **Test Matching** stages under
   **Stage overhead** (the **Proxy Overhead** graph on
-  [the timeline](#the-timeline) plots them per minute). Request counts
-  are exact, and so are **Samples** and each average. Each percentile and
-  maximum is counted in steps of about 19% (four to a doubling of the
-  time), so it is accurate to within that step. The TLS and reverse proxy
-  handshake figures are computed from every handshake and are exact. The **Pipelines** stage is only the
-  time before the upstream call; the **Pipelines** card below has the
-  rest.
+  [the timeline](#the-timeline) plots them per minute). Request counts,
+  **Samples** and each average are exact. Each percentile and maximum is
+  counted in steps of about 19% (four to a doubling of the time), so it
+  is accurate to within that step; the TLS and reverse proxy handshake
+  figures are computed from every handshake and are exact. The
+  **Pipelines** stage is only the time before the upstream call; the
+  **Pipelines** card below has the rest.
 - **Pipelines** — what the pipelines cost the exchanges they applied
   to. **Exchanges with pipelines** counts them, with their share of all
-  requests, and **Executions written** counts the execution records
-  saved for them. **Match**, **Request** and **Response** give the
-  average, P95 and worst minute's P95 of the three parts an exchange's
-  [pipeline time](recording.md#exchange-detail) is split into: matching,
-  the request phases and the response phases, a held body's decoding and
-  encoding included. **Outbound** is the part of request and response the
-  steps spent waiting on calls outside the proxy (Request steps and token
-  fetches), averaged
-  over the same exchanges, those without a call counting 0.
-  **Reductions** is not a time: the work the steps did per exchange, as
-  the Erlang VM counts it, every phase's (a Script's own process
-  included). It does not change with the machine's load, so it is the
-  figure to compare across builds or after changing a pipeline. It is the
-  steps' share only; **Instance Health**'s reductions per request is the
-  whole node's work per request, pipelines and all.
-  **Per pipeline** lists each pipeline that applied in
-  the range: how many exchanges it **Matched**, how many of its
-  executions **Failed**, its own steps' time as **Request avg**,
-  **Request p95**, **Response avg** and **Response p95**, its steps'
-  **Reductions avg** and **Reductions p95** per exchange, and the
-  **Executions** written for it. Each p95 there is the worst minute's in
-  the range, since a percentile cannot be rebuilt across minutes. The
-  averages in this section are exact; each p95 is accurate to within
-  about 19%, as above. The
-  four times leave out the work
+  requests; **Executions written** counts the execution records saved
+  for them. **Match**, **Request** and **Response** give the average, P95
+  and worst minute's P95 of the three parts of an exchange's
+  [pipeline time](recording.md#the-pipelines-group), a held body's
+  decoding and encoding included. **Outbound** is the part of request and
+  response the steps spent waiting on calls outside the proxy (Request
+  steps and token fetches), averaged over the same exchanges, those
+  without a call counting 0. **Reductions** is not a time: the work the
+  steps did per exchange, every phase's (a Script's own process
+  included), as the Erlang VM counts it. It does not change with the
+  machine's load, so it is the figure to compare across builds or after
+  changing a pipeline; **Instance Health**'s reductions per request is
+  the whole node's work, pipelines and all.
+  **Per pipeline** lists each pipeline that applied in the range: how
+  many exchanges it **Matched**, how many of its executions **Failed**,
+  its own steps' time as **Request avg**, **Request p95**, **Response
+  avg** and **Response p95**, its steps' **Reductions avg** and
+  **Reductions p95** per exchange, and the **Executions** written for it.
+  Each p95 there is the worst minute's in the range, since a percentile
+  cannot be rebuilt across minutes. These four times leave out the work
   around the steps, which the exchange shares between its pipelines and
-  which is in the figures above them. A pipeline that has since been
-  deleted keeps the name it had, marked **(deleted)**; one deleted before
-  its name was recorded shows as **Deleted pipeline** and the start of its
-  id. The
-  table searches by name, sorts by any column (most matched first by
-  default), pages 10 pipelines at a time, and keeps the search, the sort
-  and the page in the URL.
+  which is in the figures above. A pipeline deleted since keeps the name
+  it had, marked **(deleted)**; one deleted before its name was recorded
+  shows as **Deleted pipeline** and the start of its id. The table
+  searches by name, sorts by any column (most matched first by default),
+  pages 10 pipelines at a time, and keeps the search, the sort and the
+  page in the URL.
 - **Front Doors** — handshakes and refusals at the secure ingress
   (including client-certificate and plaintext refusals and the relay
   preamble), the reverse-proxy listener (accepts, completed handshakes,

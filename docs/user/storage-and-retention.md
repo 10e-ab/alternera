@@ -6,26 +6,23 @@ summary: How much a tenant stores, how long it is kept, and how partitioned tabl
 verified: "0.1.0"
 ---
 
-Recorded traffic is the bulk of what a tenant stores. It lives in
-PostgreSQL tables partitioned per tenant and per time period, plus body
-files on disk for large payloads. Expiry drops whole partitions rather
-than deleting rows, so a busy tenant's retention costs the same as an
-idle one's. The [**Storage**](app:/tenants/{tenant}?tenants_tab=storage)
-tab on the tenant page shows the figures and holds the retention policy.
+This page shows how to read what a tenant stores, set how long it is
+kept and free space by hand. Recorded traffic lives in PostgreSQL tables
+partitioned per tenant and per time period, plus body files on disk for
+large payloads. Expiry drops whole partitions rather than deleting rows,
+so a busy tenant's retention costs the same as an idle one's.
 
-Everything on this page works without a licence except one set of
-controls: a retention period per table, a daily or monthly partition
-interval and the cleanup cadence are gated by `advanced_retention` and
-described under
-[Per-table retention, partition interval and cleanup cadence](#per-table-retention-partition-interval-and-cleanup-cadence).
-Without the gate a tenant has one retention value in weeks, weekly
-partitions and the default cadence.
+Without licensing a tenant has one retention value in weeks, weekly
+partitions and the default cleanup cadence; a retention per table, a
+daily or monthly interval and another cadence are
+[gated](#per-table-retention-partition-interval-and-cleanup-cadence).
 
 ## The storage tab
 
-The [tab](app:/tenants/{tenant}?tenants_tab=storage) opens with
-`?tenants_tab=storage`. The tenant page itself only admits the tenant's
-admins, so everything on the tab is editable by whoever can see it. Two banners can sit above the cards:
+The [**Storage**](app:/tenants/{tenant}?tenants_tab=storage) tab of the
+tenant page shows the figures and holds the retention policy. The tenant
+page only admits the tenant's admins, so everything on the tab is
+editable by whoever can see it. Two banners can sit above the cards:
 **Loading storage statistics...** while the catalogue query runs, and an
 amber **Rows in default partitions** when rows have landed in a
 tenant's catch-all partition — those rows are safe but retention never
@@ -70,8 +67,8 @@ carries a **Weekly partitions** pill (Daily or Monthly only with the
 gated partition interval) and the note
 "Estimated counts from PostgreSQL statistics"; three tiles give **Total
 Rows (est.)**, **Database Size** and **Tables with Data**, and a
-**Total** row closes the table. The table lists the ten partitioned
-tables with **Rows (est.)**, **Disk Size** and **Retention**. The
+**Total** row closes the table. The table lists every
+[partitioned table](#partitions) with **Rows (est.)**, **Disk Size** and **Retention**. The
 counts come from PostgreSQL's statistics, not `COUNT(*)`, which is why
 they carry a `~`; after a drop or truncate from this tab the tenant's
 tables are analysed so the estimate catches up. The **Requests** card at
@@ -97,13 +94,13 @@ file says so in its toast.
 Retention is a number of partition periods, and `0` keeps data forever.
 The [**Retention Policies**](app:/tenants/{tenant}?tenants_tab=storage)
 card offers one field, **Retention (weeks, 0 = keep forever)**, from 0
-to 12, and that value drives all ten tables; the read-only view shows
-**Keep forever** or "N week(s), applied to all data". The field is the
-tenant's HTTP exchanges retention, and its default comes from the
-installation: 4 weeks unless `RETENTION_DEFAULT_WEEKS` says otherwise.
-Partitions are weekly and the cleanup cadence is the default of one
-hour. A retention period per table, another partition interval and
-another cadence are [gated](#per-table-retention-partition-interval-and-cleanup-cadence).
+to 12 (the installation can move the upper bound with
+`RETENTION_MAX_WEEKS`), and that value drives every table; the
+read-only view shows **Keep forever** or "N week(s), applied to all
+data". The field is the tenant's HTTP exchanges retention, and its
+default is 4 weeks unless the installation sets
+`RETENTION_DEFAULT_WEEKS`. Partitions are weekly and the cleanup cadence
+is one hour.
 
 **Compiled versions to keep** (default 200, `0` keeps every version, no
 upper bound) is on the same card and is not gated; it also decides how
@@ -129,9 +126,12 @@ with its unit: **HTTP Exchanges**, **WebSocket Sessions & Messages**,
 **Outbound Connections**. The read-only view lists the same values.
 
 A period is counted in the partition unit. The bounds are 0–12 weeks,
-0–365 days or 0–24 months, and the installation defaults are 4 weeks
+0–365 days or 0–24 months, and the defaults are 4 weeks
 (`RETENTION_DEFAULT_WEEKS`, with a per-table
-`*_RETENTION_DEFAULT_WEEKS` override), 30 days or 1 month. Changing the
+`*_RETENTION_DEFAULT_WEEKS` override), 30 days or 1 month; the
+installation can move each (`RETENTION_MAX_DAYS`,
+`RETENTION_DEFAULT_MONTHS` and so on). The pipeline test runs and
+results follow **Test Executions**. Changing the
 interval converts the retention numbers approximately (×7 between days
 and weeks, ×30 between days and months); `0` stays `0`, and a value
 past the new bound stays past it, so review every box before saving.
@@ -160,17 +160,23 @@ table it lists the partitions whose end date is on or before today
 minus the retention, drops each one with `DROP TABLE`, and deletes the
 HTTP exchange and WebSocket message body files of the same period. A
 table whose retention is `0` is skipped, and a disabled tenant is never
-visited. Nothing else drops partitions; two things do delete rows
-one by one: passthrough statistics are rolled up hourly and pruned past
-30 days, and the maintenance worker deletes stray rows that belong to a
-tenant that no longer exists.
+visited. Nothing else drops partitions.
+
+Three jobs delete rows one by one. An hourly data cleanup, on the same
+per-tenant cadence, removes notifications acknowledged or resolved more
+than 30 days ago and compiled versions past **Compiled versions to
+keep** (what **Run Cleanup Now** adds to the partition drop).
+Passthrough statistics are rolled up hourly and pruned past 30 days. The
+maintenance worker deletes stray rows that belong to a tenant that no
+longer exists.
 
 ## Partitions
 
-Ten tables are partitioned: HTTP exchanges, WebSocket sessions,
-WebSocket messages, pipeline executions, test executions, passthrough
-stats, certificate errors, performance metrics, inbound connections and
-outbound connections. Each is partitioned first by tenant, then by time
+Twelve tables are partitioned: HTTP exchanges, WebSocket sessions,
+WebSocket messages, pipeline executions, test executions, pipeline test
+runs, pipeline test results, passthrough stats, certificate errors,
+performance metrics, inbound connections and outbound connections. Each
+is partitioned first by tenant, then by time
 period. A partition's name carries both — for example
 `http_exchanges_tenant_1a2b3c4d_2026w36` for ISO week 36 of a tenant
 whose id starts with `1a2b3c4d` (other tables use their own prefix,
@@ -200,7 +206,7 @@ flowchart LR
 
 The `get_partition_stats` MCP tool reports estimated row counts for the
 tenant's default partitions only — the rows the banner above is about,
-across all ten tables — not for the whole tables.
+across every partitioned table — not for the whole tables.
 
 ### Changing the partition interval [pro]
 

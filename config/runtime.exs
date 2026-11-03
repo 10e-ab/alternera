@@ -827,8 +827,10 @@ end
 # secrets out of the database. Never passed to a CLI agent's environment.
 if config_env() != :test do
   config :alternera_proxy, :assistant_api_keys,
-    anthropic: System.get_env("ASSISTANT_ANTHROPIC_API_KEY"),
-    openai: System.get_env("ASSISTANT_OPENAI_API_KEY")
+    anthropic:
+      System.get_env("ASSISTANT_PROVIDER_API_KEY") ||
+        System.get_env("ASSISTANT_ANTHROPIC_API_KEY"),
+    openai: System.get_env("ASSISTANT_CHAT_API_KEY") || System.get_env("ASSISTANT_OPENAI_API_KEY")
 end
 
 if config_env() == :dev do

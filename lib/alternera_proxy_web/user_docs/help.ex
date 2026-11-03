@@ -35,8 +35,8 @@ defmodule AlterneraProxyWeb.UserDocs.Help do
     pipeline_flow_step: {"pipelines", "configuration"},
     pipeline_variables: {"pipelines", "tenant-variables-and-secrets"},
     pipeline_context: {"pipelines", "context"},
-    pipeline_tests: {"pipelines", "pipeline-tests"},
-    pipeline_test_editor: {"pipelines", "editing-and-writing-tests"},
+    pipeline_tests: {"pipeline-tests", nil},
+    pipeline_test_editor: {"pipeline-tests", "editing-and-writing-tests"},
     stores: {"caching-and-store", "the-stores-tab"},
     import_export: {"import-export", nil},
     tests: {"tests", nil},
@@ -65,7 +65,7 @@ defmodule AlterneraProxyWeb.UserDocs.Help do
     pipelines_executions: {"pipelines", "executions"},
     pipeline_releases: {"pipelines", "releases"},
     # tests tabs
-    mocks_spies: {"mocks", nil},
+    mocks_spies: {"tests", "the-tests-list"},
     tests_executions: {"tests", "executions"},
     # personal settings tabs
     settings_user: {"your-account", "personal-settings"},
@@ -102,7 +102,7 @@ defmodule AlterneraProxyWeb.UserDocs.Help do
     settings_recording: {"tenant-settings", "recording"},
     settings_protocol: {"tenant-settings", "protocol"},
     settings_body_matching: {"tenant-settings", "request-body-matching-and-inspection"},
-    settings_retention: {"tenant-settings", "retention"},
+    settings_retention: {"storage-and-retention", "retention-policies"},
     settings_rate_limits: {"tenant-settings", "rate-limits"},
     settings_pool: {"tenant-settings", "connection-pool"},
     settings_storage: {"tenant-settings", "storage"},

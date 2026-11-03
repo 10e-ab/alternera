@@ -108,5 +108,15 @@ defmodule AlterneraProxyWeb.UserDocs.Generated.Markdown do
   def default_value(fun) when is_function(fun), do: "computed"
   def default_value([]), do: code("[]")
   def default_value(%{} = map) when map_size(map) == 0, do: code("%{}")
+  # Atoms read as the values the API and the YAML take, without Elixir's colon.
+  def default_value(value) when is_atom(value) and not is_boolean(value),
+    do: code(Atom.to_string(value))
+
+  def default_value(list) when is_list(list) do
+    if Enum.all?(list, &(is_atom(&1) and not is_boolean(&1) and not is_nil(&1))),
+      do: code("[" <> Enum.map_join(list, ", ", &Atom.to_string/1) <> "]"),
+      else: code(inspect(list))
+  end
+
   def default_value(value), do: code(inspect(value))
 end

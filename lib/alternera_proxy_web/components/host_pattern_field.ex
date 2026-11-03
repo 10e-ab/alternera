@@ -79,7 +79,7 @@ defmodule AlterneraProxyWeb.Components.HostPatternField do
   attr :any_host, :boolean, required: true
   attr :any_value, :string, required: true
   attr :target, :any, required: true
-  attr :label, :string, default: "Host Pattern"
+  attr :label, :string, default: "Host"
   attr :group_label, :string, required: true
   attr :required, :boolean, default: true
 

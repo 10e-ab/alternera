@@ -52,8 +52,10 @@ defmodule AlterneraProxyWeb.UserDocs.Generated.JsonApi do
   end
 
   defp resources_section(domain) do
+    # A resource two domains list (Testing.Test) renders under its own.
     resources =
       for resource <- Ash.Domain.Info.resources(domain),
+          Ash.Resource.Info.domain(resource) == domain,
           AshJsonApi.Resource in Spark.extensions(resource),
           AshJsonApi.Resource.Info.routes(resource) != [],
           not Omitted.omitted?({:json_api_resource, resource}),

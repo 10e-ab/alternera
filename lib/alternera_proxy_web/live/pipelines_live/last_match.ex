@@ -3,7 +3,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.LastMatch do
   A pipeline's last match: the newest recorded execution of the pipeline in
   the last day, read as the viewer in the tenant. `ActivityLinks` shows it
   as a link; the editor offers its exchange to the preview and to the
-  Linked Exchange box. Also the two ways the pipeline pages write such a
+  Connected Exchange box. Also the two ways the pipeline pages write such a
   time: relative (`relative_time/1`) and absolute in the viewer's timezone
   (`absolute_time/2`).
 

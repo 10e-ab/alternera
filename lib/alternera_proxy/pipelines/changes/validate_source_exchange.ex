@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.Pipelines.Changes.ValidateSourceExchange do
   @moduledoc """
   Refuses an update that links a pipeline to an exchange its tenant has not
-  recorded (the editor's Linked Exchange box, `source_exchange_id`).
+  recorded (the editor's Connected Exchange box, `source_exchange_id`).
 
   Only a change to another exchange is checked: clearing the link (nil) and
   keeping the current one are not, so a pipeline whose exchange retention

@@ -1,23 +1,23 @@
 ---
 title: Searching recorded traffic
 section: Basics
-order: 4
+order: 5
 summary: Find exchanges across the whole history with filters or a condition tree, group them, and share the search as a link.
 verified: "0.1.0"
 ---
 
 The monitor shows what is arriving now.
 [**Search History**](app:/search) (the **Search** page, `G S` from the
-keyboard) runs over everything the tenant still keeps: it has no live
-stream, every query is bounded by a time range, and the results come
-from a separate database pool with a longer statement timeout so a long
-search cannot starve the proxy. The result rows are the same as the
-monitor's: click one to expand it, and the **Actions** menu offers the
-same replay, mock and spy shortcuts described in
-[exchange detail](recording.md#exchange-detail), with two differences.
-The **Passthrough** entries appear in **Record All** mode only, where
-they add to the passthrough hosts; **Record Selected** mode shows none.
-The **Show →** links on a connection leave for the monitor's
+keyboard) finds traffic across everything the tenant still keeps, groups
+it, and shares a search as a link. It has no live stream, every query is
+bounded by a time range, and the results come from a separate database
+pool with a longer statement timeout, so a long search cannot starve the
+proxy. Result rows are the monitor's: click one to expand it
+([exchange detail](recording.md#exchange-detail)). The
+[**Actions** menu](recording.md#the-actions-menu) is the monitor's with
+two differences: the **Passthrough** items appear in **Record All** mode
+only, and there is no **Extract cert from host**. The **Show →** links
+on a connection leave for the monitor's
 [Connections](app:/monitor?monitor_tab=connections) tab.
 
 The page searches one traffic type at a time, chosen with the strip
@@ -26,10 +26,10 @@ this page describes the **HTTP** type unless a section says otherwise.
 Within a type the page has two modes, switched with the
 [**Search**](app:/search?search_tab=simple) /
 [**Advanced Search**](app:/search?search_tab=advanced) tabs in the
-filter panel, and two result views, **Table** and **Tree**. Above both
-sits the timeline chart. Switching mode, view or page, sorting and
-loading a saved search all run a query; only editing a filter, or
-switching type, waits for **Search**.
+filter panel, and two result views, **Table** and **Tree**, under the
+timeline chart. Switching mode, view or page, sorting and loading a
+saved search all run a query; editing a filter or switching type waits
+for **Search**.
 
 ## Traffic types
 
@@ -43,33 +43,31 @@ or [**SSL Errors**](app:/search?search_type=ssl_errors), in the order of
 the monitor's tabs. `G 1` to `G 6` switch from the keyboard, and the
 command palette lists all six. Switching keeps the **Time Range**, the
 tenant and the collapsed state of the chart and the panel. A type you
-have not searched yet starts from an empty page over the same range,
-and nothing runs until you press **Search**. A type you searched
-earlier comes back as you left it, without a query: its filters, mode
-and condition tree, the sort, the grouping, the expanded rows, the
-rows found so far (paging on resumes the scan where it paused), the
-count and the chart, redrawn from the buckets it was drawn from if its
-stats had finished. A **Time Range** changed on another type sits above
-those results the way an edited range always does, until you press
-**Search**. Results are kept for the types not on screen up to a fixed
-number of rows, oldest dropped first. A search still running when you
-switch is stopped and not kept.
+have not searched yet starts empty over the same range, and nothing runs
+until you press **Search**. A type you searched earlier comes back as
+you left it, without a query: its filters, mode and condition tree, the
+sort, the grouping, the expanded rows, the rows found so far (paging on
+resumes the scan where it paused), the count and the chart. A **Time
+Range** changed on another type stays pending above those results until
+you press **Search**. Results of the types not on screen are kept up to
+a fixed number of rows, oldest dropped first; a search still running
+when you switch is stopped and not kept.
 
 Leaving the page keeps them too. Coming back to
-[**Search**](app:/search) from another page, in the same browser tab,
-reopens the type you had on screen with everything it found, and the
-other types you searched are still in the strip; the results are held
-for the browser tab that made them, for half an hour after they were
-last used, and not shared with your other tabs. A reload starts the tab
-afresh, and a link that carries a type's filters (a
-[shared search](#sharing-a-search), a deep link or a **Back** step to an
-earlier search) restores the results if they were searched with exactly
-those filters and runs the search otherwise. Signing out or switching
-tenant reads none of them.
+[**Search**](app:/search) in the same browser tab reopens the type you
+had on screen with everything it found, and the other types you searched
+are still in the strip. The results are held for that browser tab only,
+for half an hour after they were last used. A reload starts afresh, and
+a link that carries a type's filters (a
+[shared search](#sharing-a-search), a deep link or a **Back** step)
+restores the results if they were searched with exactly those filters
+and runs the search otherwise. After signing out or switching tenant
+they are not restored.
 
 Each type has its own simple form, advanced fields, timeline graphs,
-tree levels and saved searches; the scan, the time range, the table
-mechanics and the sharing rules are the same for all of them.
+tree levels and saved searches (a saved search is listed and loaded only
+on its own type); the scan, the time range, the table mechanics and the
+sharing rules are the same for all of them.
 
 ### HTTP exchanges
 
@@ -166,9 +164,7 @@ equals, in, not in), **Payload Size** (equals, not equals,
 greater/less than or equal, in whole bytes), **Opcode** (equals, not
 equals, in, not in: `1` text, `2` binary, `8` close, `9` ping, `10`
 pong) and **Truncated**, **Masked**, **Compressed** and **Fragmented**
-(true or false). Saved searches of this type
-are listed only while this type is selected, and a saved search of the
-other type cannot be loaded here.
+(true or false).
 
 The timeline plots **Messages** (a count per bucket) or **Bytes** (the
 average, largest and total payload size per bucket); the legend toggles
@@ -306,8 +302,9 @@ either side of the error.
 ## Simple search
 
 [Simple search](app:/search?search_tab=simple) is a flat form, the
-monitor's filter panel without its Direction, Termination and Answered
-by fields (Direction and Termination are fields of
+monitor's filter panel without its **Direction**, **Termination**,
+**Upstream** and **On error** fields (those are the **Direction**,
+**Outcome**, **Upstream** and **On Error** conditions of
 [advanced search](app:/search?search_tab=advanced)):
 **Methods**, **URL**, **Body**, **Headers**, **Query Params**,
 **Status**, **Protocol (Server)**, **Client Protocol**, **Min Time
@@ -334,12 +331,13 @@ values is not bound by the switch, and gets an eye button, **Show
 value**, next to each masked value in the results
 ([who sees the recorded values](recording.md#who-sees-the-recorded-values)).
 
-**Time Range** offers the last 5, 15 or 30 minutes, 1, 3, 6, 12 or 24
-hours, 3 or 7 days (default the last hour) or a **Custom Range**,
-pre-filled with the last ten hours; both dates are required, From must
-precede To, and a To without seconds is rounded up to the end of that
-minute. Dates, the Timestamp column and the chart axis use your account's
-display timezone, named next to the status line.
+**Time Range** offers a rolling range from **Last 1 minute** to **Last
+30 days** (default **Last 1 hour**), **Today**, **This week** or **This
+month**, or **Custom**, pre-filled with the last ten hours; both dates
+are required, From must precede To, and a To without seconds is rounded
+up to the end of that minute. The ‹ › buttons beside it step to the
+window before or after. Dates, the Timestamp column and the chart axis
+use your account's display timezone, named next to the status line.
 
 ### The scan
 
@@ -548,7 +546,7 @@ is ignored.
 | **Trace ID**                            | equals, not equals — one trace: 32 hexadecimal digits, the id with dashes, or a whole `traceparent` value. Equals finds every exchange of the trace, the one that started it included ([traces](recording.md#traces)); a value that is none of the three matches nothing |
 | **ALPN Protocol**, **Auth Method**, **Auth IP** | contains, does not contain, equals, not equals — the negotiated ALPN token (`h2`, `http/1.1`), how the client authenticated (`ip`, `basic`, `client_cert`, `reverse_site`) and the address that IP authentication matched. The negative operators keep exchanges that have no value |
 | **Load Test Run ID**, **Load Test Scenario** | contains, does not contain, equals, not equals  |
-| **Load Test Protocol**, **Load Test Size** | equals, not equals, in, not in — the same protocol and size lists the Observatory offers |
+| **Load Test Protocol**, **Load Test Size** | equals, not equals, in, not in — the protocols and sizes the load-test runner uses |
 | **Load Test Door**, **Load Test Pipeline**, **Load Test Pipeline Mode** | equals, not equals, in, not in — the door (forward or reverse), pipeline profile and evaluation mode (interpreted or compiled) of a load run that went through pipelines. Not equals and not in keep traffic that carries no such tag |
 
 Inside a **contains** or **does not contain** value a `|` separates
@@ -578,14 +576,12 @@ or out of a runner log — finds the rest of that run's traffic without
 typing a header name.
 
 Scenarios 1–5 send their name (`Light load` through `Overload`), which
-is why **Load Test Scenario** offers contains as well as equals — the
-Observatory's own **Scenarios** column numbers them instead. Warmup
+is why **Load Test Scenario** offers contains as well as equals. Warmup
 rounds (`-w`) send `warmup` as their scenario, with the run's protocol,
 size and pipeline values, so **Load Test Scenario** equals `warmup`
-finds a run's warmup traffic and not equals `warmup` leaves it out. Size was
-sent as `x-load-test-payload` until it was renamed to match the
-Observatory's own label; **Load Test Size** matches both spellings, so
-runs recorded before the rename stay findable.
+finds a run's warmup traffic and not equals `warmup` leaves it out. Size
+was sent as `x-load-test-payload` before it was renamed; **Load Test
+Size** matches both spellings, so older runs stay findable.
 
 ### Building conditions from a row
 
@@ -630,10 +626,10 @@ it saves appears under **Load** like any other.
 ### The timeline
 
 The chart above the filters plots the current query over the selected
-range in buckets sized from the range (one second under a minute, ten
-seconds under five minutes, one minute under two hours, fifteen minutes
-under twelve hours, an hour under two days, four hours under fourteen
-days, a day beyond; the chip names it) and picks the graph from
+range in buckets sized from the range (one second up to a minute, ten
+seconds up to ten minutes, one minute under two hours, ten minutes under
+twelve hours, an hour under two days, four hours under fourteen days, a
+day beyond; the chip names it) and picks the graph from
 **Requests**, **Status Codes** (2xx to 5xx as separate series),
 **Response Time** (average, P95 and max) and **Body Size** (average and
 maximum request and response). The legend entries toggle their series.

@@ -206,7 +206,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
       refute has_element?(view, "#pipeline-flow-details-edit")
 
       assert has_element?(view, "#pipeline-flow-details", "After · response")
-      assert has_element?(view, "#pipeline-flow-details", "Fail: the nearest try, else On error")
+      assert has_element?(view, "#pipeline-flow-details", "on failure: fail")
       # The Call step's own editor.
       assert has_element?(view, "#pipeline-flow-step-editor [data-locked='false']")
 

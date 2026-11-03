@@ -1,7 +1,7 @@
 ---
 title: Authorize
 section: Pipeline plugins
-order: 20
+order: 13
 summary: Pipeline plugin that sends the request with the token of an auth profile.
 verified: "0.1.0"
 ---
@@ -11,12 +11,11 @@ An **Authorize** step sends the request with the token of the tenant's
 host it goes to, in its `Authorization` header. It is meant for your
 clients' traffic through the proxy: a client that should not hold the
 service's credentials sends its request without them, and a pipeline on
-the service's host adds them. It needs the `auth_profiles` licence
-feature: without it **Add step...** does not offer it, and a stored
-Authorize step is kept but never applied (see
-[Steps whose plugin is not available](pipelines.md#steps-whose-plugin-is-not-available)).
-It stands in Before only, and has no settings. A pipeline with the
-**Host Pattern** `api.example.com`:
+the service's host adds them. Add one to a pipeline from
+[**Pipelines**](app:/pipelines).
+
+It stands in Before only and has no settings. A pipeline whose
+**Host** is `api.example.com`:
 
 ```yaml
 before:
@@ -26,6 +25,13 @@ implementation:
   - plugin: continue
 ```
 
+The plugin is gated by the `auth_profiles` feature: without it **Add
+step...** does not offer it, and a stored Authorize step is kept but
+never applied (see
+[Steps whose plugin is not available](pipelines.md#steps-whose-plugin-is-not-available)).
+
+## Which token it sends
+
 With an enabled profile for `api.example.com`, a client's
 `GET https://api.example.com/v2/orders` through the forward proxy goes
 upstream with `Authorization: Bearer <token>`. The profile is the one a
@@ -33,10 +39,10 @@ upstream with `Authorization: Bearer <token>`. The profile is the one a
 [Which profile applies](variables-and-auth-profiles.md#which-profile-applies)
 says, from the URL as it stands at the step (after an earlier Rewrite).
 On a reverse site it is the site's upstream, not the public hostname the
-client called.
-The token is fetched once and reused until it is about to expire, and a
-profile's `{{VARS}}` resolve from global variables. An `Authorization`
-header the client sent keeps its case and only its value is replaced.
+client called. The token is fetched once and reused until it is about to
+expire, and a profile's `{{VARS}}` resolve from global variables. An
+`Authorization` header the client sent keeps its case and only its
+value is replaced.
 
 A request to the profile's own **Token URL** (the same scheme, host,
 port and path; the query aside) goes on as it came, with no token added
@@ -45,19 +51,22 @@ fetch, which goes out through the proxy and so meets the pipeline when
 the token endpoint is on the service's host. Its execution says
 `token_request: true`.
 
+The header the step writes is added to the exchange's redacted headers,
+as a [Configuration](pipelines.md#the-configuration-plugin) step's
+**Redact headers** would, so the exchange records `[REDACTED]` in place
+of the token whether or not the tenant's own redaction is on. The step's
+execution names the profile it used. The editor's preview fetches no
+token: there the header reads `(token of auth profile "<name>")`, so you
+see which profile applies without a token on the screen.
+
+## When no token can be sent
+
 When no enabled profile applies to the request, or its token cannot be
 fetched, the step fails with `auth_failed`, naming the profile or the
 URL, never the credentials, and the request is not sent without its
-token: the step's **On failure**, a try or [On error](pipelines.md#on-error) decides
-what the client gets. `${error.status}` is empty for it.
-
-The header the step writes is added to the exchange's redacted headers,
-as a [Configuration](pipelines.md#the-configuration-plugin) step's **Redact headers**
-would, so the exchange records `[REDACTED]` in place of the token
-whether or not the tenant's own redaction is on. The step's execution
-names the profile it used. The editor's preview fetches no token: there
-the header reads `(token of auth profile "<name>")`, so you see which
-profile applies without a token on the screen.
+token: the step's **On failure**, a try or
+[On error](pipelines.md#on-error) decides what the client gets.
+`${error.status}` is empty for it.
 
 ## When the service answers 401
 
@@ -102,5 +111,3 @@ over: its `401` is the client's.
 A pipeline's [Request](plugin-request.md) step whose call reaches a
 service through a pipeline with an Authorize step gets the same: the
 call is sent again with the new token before the step sees the answer.
-
-Add one to a pipeline from [**Pipelines**](app:/pipelines).

@@ -2793,11 +2793,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               id={"#{@id}-node-on-error"}
               type="select"
               name="on_error"
-              label="On error"
+              label="On failure"
               value={@node.on_error}
               options={[
-                {"Fail: the nearest try, else On error", "fail"},
-                {"Continue: record it and go on", "continue"}
+                {"on failure: fail", "fail"},
+                {"on failure: go on", "continue"}
               ]}
               control_size="sm"
               class="mt-1 block w-full"

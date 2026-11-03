@@ -330,7 +330,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
         name="key"
         label="Key"
         value={@stored["key"]}
-        placeholder="method, path and query"
+        placeholder="method, scheme, host, port, path and query"
         phx-debounce="blur"
         control_size="xs"
         class="mt-1 block w-full font-mono"
@@ -391,7 +391,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
       />
     </form>
     <p class="text-xs text-gray-500 dark:text-gray-400">
-      Key is a template; blank, the request's method, path and query. A TTL of 0 never expires. Store names a tenant store to share entries in. Wait is how long a request waits for the same key's run already under way.
+      Key is a template; blank, the request's method, scheme, host, port, path and query. A TTL of 0 never expires. Store names a tenant store to share entries in. Wait is how long a request waits for the same key's run already under way.
     </p>
     <.when_list
       dom={"#{@dom}-skip-lookup"}

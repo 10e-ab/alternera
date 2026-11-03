@@ -40,8 +40,9 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
   whose id carries `@assistant_form_version` (bumped by a save and by
   **Cancel**), a blank
   key keeps the stored one, and **Remove the stored key** is the only way
-  to clear it. A key set by the environment (`ASSISTANT_ANTHROPIC_API_KEY`,
-  `ASSISTANT_OPENAI_API_KEY`) wins over a stored one, and the card says so
+  to clear it. A key set by the environment (`ASSISTANT_PROVIDER_API_KEY`,
+  `ASSISTANT_CHAT_API_KEY`; the older `ASSISTANT_ANTHROPIC_API_KEY` and
+  `ASSISTANT_OPENAI_API_KEY` are still read) wins over a stored one, and the card says so
   instead of offering the removal.
 
   A component's own flash is dropped, so every message is a `notify_*`
@@ -75,8 +76,8 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
   # Backend id => {key form field, clear form field, its environment variable}
   @api_key_fields %{
     "anthropic_api" =>
-      {"anthropic_api_key", "clear_anthropic_api_key", "ASSISTANT_ANTHROPIC_API_KEY"},
-    "openai_api" => {"openai_api_key", "clear_openai_api_key", "ASSISTANT_OPENAI_API_KEY"}
+      {"anthropic_api_key", "clear_anthropic_api_key", "ASSISTANT_PROVIDER_API_KEY"},
+    "openai_api" => {"openai_api_key", "clear_openai_api_key", "ASSISTANT_CHAT_API_KEY"}
   }
 
   @impl true

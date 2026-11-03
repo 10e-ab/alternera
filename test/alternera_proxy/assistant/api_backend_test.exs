@@ -611,6 +611,6 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
 
     assert {:error, _reason} = ConversationServer.send_message(server, "hi", ctx.admin)
     row = await_turn()
-    assert row.text =~ "Anthropic API"
+    assert row.text =~ "Model provider API"
   end
 end

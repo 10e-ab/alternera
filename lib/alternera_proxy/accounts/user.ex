@@ -698,6 +698,9 @@ defmodule AlterneraProxy.Accounts.User do
       change set_attribute(:must_change_password, true)
       change set_attribute(:setup_pending, false)
       change AlterneraProxy.Accounts.Changes.BroadcastSessionsRevoked
+      # A cached API key would keep working for up to api_key_cache_ttl_ms; the
+      # password-change gate on /api and /mcp must hold from the next request.
+      change {AlterneraProxy.Accounts.Changes.InvalidateApiKeyCache, field: :id}
     end
 
     update :admin_set_password do
@@ -813,6 +816,9 @@ defmodule AlterneraProxy.Accounts.User do
       # `AlterneraProxyWeb.LiveUserAuth`'s must_change_password gate and the
       # router's `require_password_changed` plug — neither is admin-specific).
       change set_attribute(:must_change_password, true)
+      # A cached API key would keep working for up to api_key_cache_ttl_ms; the
+      # password-change gate on /api and /mcp must hold from the next request.
+      change {AlterneraProxy.Accounts.Changes.InvalidateApiKeyCache, field: :id}
 
       # A real, admin-chosen password supersedes any unclaimed first-run
       # setup window, same as :console_reset_password.

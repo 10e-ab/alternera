@@ -6,22 +6,25 @@ summary: The tenant CA that lets the proxy read HTTPS, the certificates it trust
 verified: "0.1.0"
 ---
 
-Four kinds of certificate belong to a tenant, on three tabs of the
-[tenant page](app:/tenants/{tenant}). The **tenant CA** signs the
-certificates the proxy shows to clients when it intercepts HTTPS.
-**Upstream CA certificates** are the authorities the proxy trusts when
-it verifies servers. **Upstream client certificates** are the
-identities the proxy presents to servers that demand mutual TLS. The
-[**SSL Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification)
-tab holds the verification mode and the upstream CAs. A fifth kind, the
-access certificate a client presents to the proxy, is covered under
+This page covers the certificates that let the proxy read HTTPS and talk
+to upstreams, on three tabs of the [tenant page](app:/tenants/{tenant}):
+
+- the tenant CA, which signs the certificates the proxy shows to
+  clients when it intercepts HTTPS (**Certificates** tab);
+- upstream CA certificates, the authorities the proxy trusts when it
+  verifies servers, and the verification mode
+  ([**SSL Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification) tab);
+- upstream client certificates, the identities the proxy presents to
+  servers that demand mutual TLS (**Client Certificates** tab).
+
+The certificate a client presents to the proxy is covered under
 [access certificates](members-and-proxy-users.md#access-certificates),
-and the server certificates of the reverse proxy under
+and the reverse proxy's own under
 [server certificates](reverse-proxy.md#server-certificates). None of
-the three tabs needs a licence. Every write on them needs the
-`tenant_admin` role, and an upstream client certificate can only be
-changed on the tenant you are currently switched to: on another
-tenant's page the controls render but the save fails with a toast.
+the three tabs is gated. Every write on them needs the `tenant_admin`
+role, and an upstream client certificate can only be changed on the
+tenant you are currently switched to: on another tenant's page the
+controls render but the save fails with a toast.
 
 ## Tenant CA
 
@@ -48,7 +51,7 @@ connection.
 ### Activating, downloading and deleting a CA
 
 The [**Certificates**](app:/tenants/{tenant}?tenants_tab=certificates)
-tab (`?tenants_tab=certificates`) lists the tenant's CAs under **SSL
+tab lists the tenant's CAs under **SSL
 Certificates** with **Name** (and description), **Type** (**Generated**
 or **Uploaded**), **Valid Until** and **Status**, newest first, ten per
 page. Exactly one can be **Active**; activating another deactivates the
@@ -211,7 +214,7 @@ upstream client certificate is such an identity — leaf, optional
 intermediate chain and private key — that the proxy presents when it
 dials a host matching one of the identity's **Host Patterns**. The
 [**Client Certificates**](app:/tenants/{tenant}?tenants_tab=client_certificates)
-tab (`?tenants_tab=client_certificates`) lists them under **Upstream
+tab lists them under **Upstream
 Client Certificates** with **Name / Status**, **Subject** and key type
 (such as `RSA 2048`), **Host Patterns**, **Expires** with a badge
 (**Valid**, **Expires in N days** under 30 days, **Expired**) and the
@@ -327,7 +330,7 @@ surfacing as a connection reset on the first request.
 
 **Certificate Verification Mode** on the
 [**SSL Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification)
-tab (`?tenants_tab=ssl_verification`) decides how the proxy checks the
+tab decides how the proxy checks the
 servers it connects to. Choosing a radio saves at once; there is no
 Save button:
 
@@ -390,15 +393,12 @@ means the client does not trust the tenant CA yet, and
 
 ### Expiry notifications
 
-A worker checks certificate expiry every four hours, with a
-twenty-hour uniqueness window so that the extra runs only fill in for
-a failed one, across the active tenant CA, every upstream CA, active
-upstream client certificates, active access certificates and, with the
-`reverse_proxy` feature, server certificates. A certificate that
-expires within 30 days raises a **Certificate Expiring** warning
-notification, within 7 days an error, and past its date **Certificate
-Expired**; each names the certificate type and links to the tab that
-holds it. The notification stays until the certificate is no longer
-in that state — replaced, deleted or deactivated — and is then
-resolved by the next run, acknowledged or not. See
+The active tenant CA, every upstream CA, the active upstream client
+certificates and the access and server certificates are checked for
+expiry every four hours. One that expires
+within 30 days raises a **Certificate Expiring** warning, within 7 days
+an error, and past its date **Certificate Expired**, linking to the tab
+that holds it; the notification is resolved once the certificate is
+replaced, deleted or deactivated. What is checked and how the
+notification behaves is described under
 [notifications](notifications.md#tenant-notifications).

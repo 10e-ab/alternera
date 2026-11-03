@@ -17,6 +17,7 @@ defmodule AlterneraProxyWeb.UserDocs.Generated.Plugins do
 
   alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxyWeb.UserDocs.Generated.Markdown
   alias AlterneraProxyWeb.UserDocs.PluginPages
 
@@ -77,6 +78,11 @@ defmodule AlterneraProxyWeb.UserDocs.Generated.Plugins do
       containers](caching-and-store.md#cache-containers)). A container is
       stored with a `type` instead of a `plugin`, and the steps it holds are
       the plugins below.
+
+      ## Locations
+
+      A field that names where a value is read or written (`from`, `to`,
+      `source`, `target` and their like) takes a location. #{Location.schema_note()}
 
       """ <> Enum.map_join(PluginRegistry.shipped(), "\n", &section/1)
   end
@@ -151,7 +157,7 @@ defmodule AlterneraProxyWeb.UserDocs.Generated.Plugins do
           type_label(field),
           if(field.required, do: "yes", else: "no"),
           values_cell(field),
-          field.description
+          location_cell(field.description)
         ]
       end
     )
@@ -185,6 +191,10 @@ defmodule AlterneraProxyWeb.UserDocs.Generated.Plugins do
   end
 
   defp only(_variant), do: ""
+
+  # A location field's shape is printed once, under Locations.
+  defp location_cell(description),
+    do: String.replace(description, Location.schema_note(), "A [location](#locations).")
 
   defp type_label(%{type: :enum}), do: "string"
   defp type_label(%{type: :map}), do: "object"

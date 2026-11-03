@@ -65,9 +65,8 @@ without it only the `license` ones. It updates live: an acknowledgement in
 one browser removes the banner in the others.
 
 The [**Notifications**](app:/tenants/{tenant}?tenants_tab=notifications)
-tab on the tenant page (`?tenants_tab=notifications`, so open to the
-same people as the page) lists all notifications for the tenant,
-"including dismissed ones" — pending rows first, then the worst
+tab of the tenant page, open to the same people as the page, lists
+every notification of the tenant, acknowledged ones included — pending rows first, then the worst
 severity, then the newest — ten per page and without filters, with
 acknowledged and recovered rows shaded; the count beside the heading is
 the pending ones. Each row shows the severity icon and badge (**Error**,
@@ -93,8 +92,8 @@ after recovery revives it.
 Any member of the tenant can acknowledge from the banner — only
 notifications of the tenant they are switched to — and a tenant
 administrator also from the
-[tab](app:/tenants/{tenant}?tenants_tab=notifications), which is part
-of the tenant page. Deleting a row on the tab removes it outright.
+[tab](app:/tenants/{tenant}?tenants_tab=notifications). Deleting a row
+on the tab removes it outright.
 
 Through MCP, `acknowledge_notification` takes the `notification_id` and
 needs a tenant-admin key; the JSON:API's `PATCH` on the notification

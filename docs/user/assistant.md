@@ -8,11 +8,12 @@ verified: "0.1.0"
 
 The assistant is a sidebar on every page where you chat with an AI agent.
 The agent works through the proxy's tools, the same ones an API key
-reaches over MCP, with your role in the tenant: it can list and explain pipelines, tests and
-settings, change a pipeline in its shared draft, and, when the tenant
-allows it, read the recorded traffic. Its answer shows as it arrives,
-formatted as it goes, and it asks you before it changes anything that
-matters.
+reaches over MCP, with your role in the tenant: it can list and explain
+pipelines, tests and settings, change a pipeline in its shared draft,
+and, when the tenant allows it, read the recorded traffic. It asks you
+before it changes anything that matters. This page covers the backends
+it runs on, who sees it, how a conversation works, what the agent may
+read and do, and how it changes pipelines.
 
 ## Backends
 
@@ -21,66 +22,43 @@ The agent runs on one of three backends:
 | Backend | What runs | Key |
 |---|---|---|
 | **Coding agent (local CLI)** | the coding agent program installed on the proxy's machine, started for each message; it can also read and change files in a working folder you set | none: it signs in with its own login on the machine |
-| **Anthropic API** | the proxy calls the Anthropic API itself; `claude-opus-5-5` unless another model is set | an Anthropic API key |
-| **OpenAI-compatible API** | the proxy calls a Chat Completions API: OpenAI, Azure OpenAI, a company gateway, or a local server such as Ollama (`http://127.0.0.1:11434/v1`) | the service's key; a server on the proxy's own machine needs none, nor does one on the host of a proxy in a container (`http://host.docker.internal:11434/v1`) |
+| **Model provider API** | the proxy calls the model API of the coding agent's provider itself, with a built-in default model unless another is set | an API key from that provider |
+| **Chat completions API** | the proxy calls a chat completions API: a hosted service, a company gateway, or a model server on the proxy's own machine (`http://127.0.0.1:11434/v1`) | the service's key; a server on the proxy's own machine needs none, nor does one on the host of a proxy in a container (`http://host.docker.internal:11434/v1`) |
 
-In the Text layout of a [pipeline](pipelines.md) or a
-[test](tests.md#the-text-layout) the assistant also suggests
-the text at the cursor (**Suggest**), in one request to your API backend
-(the one your conversations run on, else the first offered to you); the
-coding agent is not used for it. The request carries the text
-around the cursor, up to 8,000 characters before it and 3,000 after it,
-scripts and any values written in them included, so a secret typed into
-the pipeline or test goes to that backend too (a value the tenant masks
-reads masked in a test's text, and goes masked). A tenant admin can turn
-Suggest off for the whole tenant (**Suggest in the Text layouts of
-pipelines and tests** on the tenant's Assistant card), and you can turn
-it off for yourself on the Assistant card of your own
-[**Settings**](app:/settings?settings_tab=user).
-
-The installation's backends are set up by a super admin in the
-**Assistant** card of the [**System**](app:/admin?admin_tab=system) tab
-(on an installation with a single user, that card is on the tenant's
+A super admin sets up the installation's backends on the **Assistant**
+card of the [**System**](app:/admin?admin_tab=system) tab (on an
+installation with a single user, that card is on the tenant's
 [**Configuration**](app:/tenants/{tenant}?tenants_tab=settings) tab
-instead): the model, the default reasoning level (**Effort** for Anthropic,
-**Reasoning** for OpenAI-compatible), the address (OpenAI-compatible), the
-API key, and which backend is the default. A key is stored encrypted and
-never shown again; the card only says that one is stored. To keep keys
-out of the database, set `ASSISTANT_ANTHROPIC_API_KEY` or
-`ASSISTANT_OPENAI_API_KEY` in the proxy's environment instead: a key from
-the environment replaces the stored one, and the card says so.
+instead): the model, the default reasoning level (**Effort** for the
+provider API, **Reasoning** for the chat completions one), the address
+(chat completions), the API key, and the default backend. A key is
+stored encrypted and never shown again. To keep keys out of the
+database, set them in the proxy's environment instead; a key from the
+environment replaces the stored one, and the card says so.
+[The Assistant card](admin-users-and-tenants.md#assistant) describes
+each field and names the variables.
 
-A super admin may always use the installation's backends. Anyone else may
-use one only when the super admin ticks its **Share with every tenant**:
-the coding agent then runs on the proxy's machine, signed in as whoever
-signed it in there, and an API backend spends the installation's key. A
-tenant can also bring API backends of its own, with its own keys; see
-[Tenant settings](#tenant-settings).
+A super admin may always use the installation's backends. Anyone else
+may use one only when the super admin ticks its **Share with every
+tenant**: the coding agent then runs on the proxy's machine, signed in
+as whoever signed it in there, and an API backend spends the
+installation's key. A tenant can also bring API backends of its own,
+with its own keys; see [Tenant settings](#tenant-settings).
 
 Each user picks a backend in their own
 [**Settings**](app:/settings?settings_tab=user), among those offered to
 them in their current tenant; with none picked, the tenant's default is
-used, else the installation's. A
-conversation stays on the backend it started on, so a change applies to
-your next new conversation; the sidebar names the backend of the one you
-are in. Beside it, **Context** shows how full the model's memory of the
-conversation was after the last answer: a percentage when the model's
-limit is known (the Anthropic models), otherwise the number of tokens. A
-conversation near its limit answers worse. When the installation lists
-models for the backend, **Model** in the same place picks the one the
-conversation uses, already before your first message; a change applies
-from your next message, and the agent keeps the conversation so far. On
-an API backend, **Reasoning** beside it picks how much the model thinks
-before it answers, for this conversation: **Default** follows the System
-tab, **Off** (OpenAI-compatible) makes a thinking model answer at once,
-and higher levels think longer and answer slower. It also applies from
-your next message; the coding agent has no such setting. **Clear context** makes the agent
-forget the conversation so far and start afresh, while you keep the
-messages: they stay above a "Context cleared" line, and what is below it
-is all the agent knows. **New conversation** starts over in a new one
-instead. Both make the agent leave the pipeline and test drafts it had
-joined, so the editor stops listing it there and the next conversation
-joins afresh rather than beside a leftover copy of itself.
+used, else the installation's. A conversation stays on the backend it
+started on, so a change applies to your next new conversation.
+
+When the proxy runs in a container (Docker or Podman), the coding agent
+backend would start the program inside the container, not on the
+computer that hosts it, so the program, login and files on that computer
+are out of its reach. The backend is then off by default, unless the
+image ships the coding agent, and the System tab says why. Use an API
+backend instead, such as a model server on the host at
+`http://host.docker.internal:11434/v1`, or install the coding agent in
+the image and give it a login through the container's environment.
 
 ## Who sees it
 
@@ -94,13 +72,20 @@ You see the sidebar in a tenant when all of these hold:
   or one of the installation's that it shares with tenants. For a super
   admin, every backend that is switched on and ready counts. For the
   coding agent, ready means the program was found on the machine (on the
-  proxy's `PATH`, or at the path set on the System tab) and is signed in as
-  the operating-system user the proxy runs as; for an API backend, its key
-  is set (and, for the OpenAI-compatible one, a model).
+  proxy's `PATH`, or at the path set on the System tab) and is signed in
+  as the operating-system user the proxy runs as; for an API backend,
+  its key is set (and, for the chat completions one, a model).
 
-The System tab's **Assistant** card says, per backend, whether it is ready
-and what it lacks. A newly installed coding agent is found with **Detect
-again** there, or at the next start of the proxy.
+The System tab's **Assistant** card says, per backend, whether it is
+ready and what it lacks. A newly installed coding agent is found with
+**Detect again** there, or at the next start of the proxy.
+
+The switch is on by default and the coding agent backend is on unless
+switched off, so an installation whose machine has the coding agent
+installed offers the sidebar to its super admins as soon as the proxy
+starts, including after an upgrade. Other users get it only once a
+backend is shared with them or their tenant adds its own. Turn the
+switch off on the System tab to keep the assistant away everywhere.
 
 ## Tenant settings
 
@@ -110,83 +95,64 @@ A tenant administrator sets up the assistant for the tenant on the
 
 - **Offer the assistant in this tenant** turns it on or off for everyone
   in the tenant, super admins included. It is on by default.
-- **Suggest in the Text layouts of pipelines and tests** lets members ask
-  the assistant for the text at the cursor while editing a pipeline or a
-  test as text,
-  which sends the text around it to their backend. It is on by default;
-  a member can still turn it off for themselves.
-- **Who may use it** (on an installation with more than one user): **Every
-  member** (the default), **Tenant admins only**, or **Tenant admins and
-  chosen members**, who are ticked in the **Assistant** column of the
-  [**Members**](app:/tenants/{tenant}?tenants_tab=members) tab. A super
-  admin may always use it.
-- **Shared by the installation** lists the installation's backends every
-  member who may use the assistant can run on.
-- The tenant's own **Anthropic API** and **OpenAI-compatible API**, each
-  with its own switch, API key, model, the models users may pick, and
-  default reasoning level, as on the System tab. A tenant's own backend is
-  used instead of the installation's of the same kind, and its usage is
-  billed to the tenant's key. A key is stored encrypted and never shown
-  again; **Remove the stored key** removes it. **Fetch models** reads the
+- **Suggest in the Text layouts of pipelines and tests** offers members
+  [Suggest](#suggest-in-the-text-layouts). It is on by default; a member
+  can still turn it off for themselves.
+- **Who may use it** (on an installation with more than one user):
+  **Every member** (the default), **Tenant admins only**, or **Tenant
+  admins and chosen members**, who are ticked in the **Assistant**
+  column of the
+  [**Tenant Members**](app:/tenants/{tenant}?tenants_tab=members) tab. A
+  super admin may always use it.
+- **Shared by the installation** lists the installation's backends that
+  every member who may use the assistant can run on.
+- **This tenant's own API backends**: the **Model provider API** and the
+  **Chat completions API**, each with its own switch, API key, model,
+  **Models members may pick** and default reasoning level, as on the
+  System tab. A tenant's own backend is used instead of the
+  installation's of the same kind, and its usage is billed to the
+  tenant's key. A key is stored encrypted and never shown again;
+  **Remove the stored key** removes it. **Fetch models** reads the
   provider's list with the saved key, so save a new key first.
 - **Default backend** is what a new conversation in this tenant runs on
   for a user who has not picked one.
-
-On an installation with a single user there is one **Assistant** card
-on the Configuration tab: the installation's, with its switch, the
-backends and, beside the retention, what the assistant may read. The
-tenant has no switch, backends or default of its own there.
 - **What it may read of recorded traffic**: see
   [What the agent may read](#what-the-agent-may-read).
 
-The OpenAI-compatible **Base URL** is an address the proxy connects to,
-so it is checked like a reverse site's upstream: a loopback or private
-address (a model server on the proxy's own machine or network) is allowed
-only once a super admin lists it under **Allowed upstream addresses** on
-the System tab, and a link-local or cloud metadata address never is. A
-stored key is sent only to the address it was entered for: moving the base
-URL to another host asks for the key again, or for **Remove the stored
-key**. The
-proxy reaches the server over IPv4, so use a name or an IPv4 address: an
-IPv6 address is refused. A server at an allowed address may take no key.
+On an installation with a single user there is one **Assistant** card
+on the Configuration tab: the installation's, with its switch, the
+backends, the retention and what the assistant may read. The tenant has
+no switch, backends or default of its own there.
 
-The agent always acts with your own role in the tenant: a log viewer's
-agent can only read what a log viewer can.
-
-The switch is on by default and the coding agent backend is on unless
-switched off, so an installation whose machine has the coding agent
-installed offers the sidebar to its super admins as soon as the proxy
-starts, including after an upgrade from a version that did not. Other
-users get it only once a backend is shared with them or their tenant adds
-its own. Turn the switch off on the System tab to keep the assistant away
-everywhere; the agent runs
-on the proxy's machine, as the operating-system user the proxy runs as.
-
-When the proxy runs in a container (Docker or Podman), the coding agent
-backend would start the program inside the container, not on the
-computer that hosts it, so the program, login and files on that computer
-are out of its reach. The backend is then off by default, unless the
-container image ships the coding agent, and the System tab says why. Use
-an API backend instead: an Ollama on the host is at
-`http://host.docker.internal:11434/v1`. To use the coding agent, install
-it in the image and give it a login through the container's environment.
+A tenant's chat completions **Base URL** is an address the proxy
+connects to, so it is checked like a reverse site's upstream: a loopback
+or private address (a model server on the proxy's own machine or
+network) is allowed only once a super admin lists it under **Allowed
+upstream addresses** on the System tab, and a link-local or cloud
+metadata address never is. A stored key is sent only to the address it
+was entered for: moving the base URL to another host asks for the key
+again, or for **Remove the stored key**. The proxy reaches the server
+over IPv4, so use a name or an IPv4 address; an IPv6 address is
+refused. A server at an allowed address may take no key.
 
 ## A conversation
 
 Open the sidebar with the **Assistant** button in the navigation bar, or
 the one beside the close button of any dialog, such as the pipeline
 editor; it stays open across pages until you close it. On a wide screen
-an open dialog makes room for the sidebar beside it. Type a message and press
-Enter, or **Send**; Shift+Enter starts a new line. What you type stays
-in the box while you answer a card or move to another page in the same
-browser tab, until it is sent. The answer streams in; each proxy tool the agent calls appears as
-a card with the tool's name, a short summary of its input, and what it
-returned, or the error it got.
+an open dialog makes room for the sidebar beside it. Type a message and
+press Enter, or **Send**; Shift+Enter starts a new line. What you type
+stays in the box while you answer a card or move to another page in the
+same browser tab, until it is sent. The answer streams in, formatted as
+it goes; each proxy tool the agent calls appears as a card with the
+tool's name, a short summary of its input, and what it returned, or the
+error it got.
 
 - One answer at a time: a message you send while the agent is answering
-  joins the queue above the message box, and the next one starts when the
-  answer ends, with the page you sent it from. The **×** beside a queued
-  message takes it out. Up to 20 can wait.
+  (the button then reads **Queue**) joins the queue above the message
+  box, and the next one starts when the answer ends, with the page you
+  sent it from. The **×** beside a queued message takes it out. Up to 20
+  can wait.
 - **Stop** ends the current answer. What the agent produced so far stays
   in the conversation. A stopped or failed answer holds the queue: **Send
   next** releases it, as does sending another message, which goes last.
@@ -195,31 +161,56 @@ returned, or the error it got.
 - Moving to another page does not interrupt an answer; the sidebar picks
   it up on the new page.
 - The agent knows which page you are on, down to the screen's address
-  without its filters, and what is selected there (the
-  tenant, the pipeline, the test, the exchange, the item open in a test
-  review), by id only. It reads the
-  thing itself through a tool, under the rules below.
+  without its filters, and what is selected there (the tenant, the
+  pipeline, the test, the exchange, the item open in a test review), by
+  id only. It reads the thing itself through a tool, under the rules
+  below.
 
-Each conversation keeps its history, and the agent continues where it left
-off. The list in the sidebar starts a new conversation, switches to an
-earlier one, or deletes one; deleting removes its messages. Conversations
-unused for 30 days are removed by the hourly cleanup; the period is set on
-the [**System**](app:/admin?admin_tab=system) tab. The agent keeps its own
-copy of each conversation on the machine, which the proxy does not manage.
+The conversation's heading names its backend and carries these controls:
 
-A conversation works in the tenant that was current when it started. When
-you switch tenants, the conversation switches with you between answers,
-and says so.
+- **Context** shows how full the model's memory of the conversation was
+  after the last answer: a percentage when the model's limit is known,
+  otherwise the number of tokens. A conversation near its limit answers
+  worse.
+- **Model**, when the installation lists models for the backend, picks
+  the one the conversation uses, already before your first message; a
+  change applies from your next message, and the agent keeps the
+  conversation so far.
+- **Reasoning**, on an API backend, picks how much the model thinks
+  before it answers in this conversation: **Default** follows the System
+  tab, **Off** (chat completions) makes a thinking model answer at
+  once, and higher levels think longer and answer slower. It applies
+  from your next message.
+- **Permission mode**, on the coding agent; see
+  [Files and commands](#files-and-commands).
+- **Clear context** makes the agent forget the conversation so far while
+  you keep the messages: they stay above a "Context cleared" line, and
+  what is below it is all the agent knows. **New conversation** starts a
+  new one instead. Both make the agent leave the pipeline and test
+  drafts it had joined, so the next conversation joins afresh rather
+  than beside a leftover copy of itself.
+
+Each conversation keeps its history, and the agent continues where it
+left off. The list in the sidebar starts a new conversation, switches to
+an earlier one, or deletes one; deleting removes its messages.
+Conversations unused for 30 days are removed by the hourly cleanup; the
+period is set on the [**System**](app:/admin?admin_tab=system) tab. The
+coding agent also keeps its own copy of each conversation on the
+machine, which the proxy does not manage.
+
+A conversation works in the tenant that was current when it started.
+When you switch tenants, the conversation switches with you between
+answers, and says so.
 
 ## What the agent may read
 
 The agent acts at your role in the tenant, through a key of its own that
-exists only for the conversation and is never listed among your API keys.
-What it may read of the tenant's recorded traffic is the tenant's choice,
-set by a tenant administrator in **What it may read of recorded traffic**
-on the tenant's [**Assistant**](app:/tenants/{tenant}?tenants_tab=settings)
-card (on an installation with a single user, the one Assistant card
-there):
+exists only for the conversation and is never listed among your API
+keys. What it may read of the tenant's recorded traffic is the tenant's
+choice, set by a tenant administrator in **What it may read of recorded
+traffic** on the tenant's
+[**Assistant**](app:/tenants/{tenant}?tenants_tab=settings) card (on an
+installation with a single user, the one Assistant card there):
 
 | Setting               | What the agent reads                                                      |
 |-----------------------|---------------------------------------------------------------------------|
@@ -227,58 +218,59 @@ there):
 | **Traffic, masked**    | recorded traffic as a member without unmasked access sees it: masked values stay masked |
 | **Traffic, unmasked**  | recorded traffic as you may see it                                        |
 
-The agent never sees more than the person asking: at **Traffic, unmasked**
-a user who sees masked values in the monitor gets masked values in the
-sidebar too. Whatever the setting, the agent is never offered the tools
-that return a secret: fetching an auth profile's token, a proxy user's
-password, a generated private key, or an export. At every setting it may
-read this guide, and it is told to look an answer up here when you ask
-how something works.
+The agent never sees more than the person asking: at **Traffic,
+unmasked** a user who sees masked values in the monitor gets masked
+values in the sidebar too. Whatever the setting, the agent is never
+offered the tools that return a secret: fetching an auth profile's
+token, a proxy user's password, a generated private key, or an export.
+At every setting it may read this guide, and it is told to look an
+answer up here when you ask how something works.
 
 What the agent reads is sent to the model provider of the conversation's
-backend (the coding agent's own provider, Anthropic for the Anthropic API, the service at
-the configured address for the OpenAI-compatible one) under that
-provider's terms. That is why a tenant sends nothing of its traffic until
-a tenant administrator raises the setting. The setting applies whichever
-backend a user picks.
+backend (the coding agent's provider for the coding agent and the
+model provider API, the service at the configured address for the
+chat completions one) under that provider's terms. That is why a tenant
+sends nothing of its traffic until a tenant administrator raises the
+setting. The setting applies whichever backend a user picks.
 
 ## Files and commands
 
-Only the coding agent has file or command tools; on an API backend the agent
-has the proxy's tools alone, and the working folder plays no part.
+Only the coding agent has file or command tools; on an API backend the
+agent has the proxy's tools alone.
 
-By default the agent has no file or command tools, only the proxy's. A
-super admin can let it work on a project on the machine with **Works in**
-and **Extra folders** under the coding agent on the
-[**System**](app:/admin?admin_tab=system) tab's **Assistant** card (on an
-installation with a single user, the same card on the tenant's
+By default the coding agent has no file or command tools either. A
+super admin can let it work on a project on the machine with **Works
+in** and **Extra folders** under the coding agent on the
+[**System**](app:/admin?admin_tab=system) tab's **Assistant** card (on
+an installation with a single user, the same card on the tenant's
 Configuration tab). They are the installation's, not a user's, and are
-used in super admins' conversations only: anyone else's agent has the
-proxy's tools alone. The folder must exist and be readable by the proxy's
-operating-system user. (They used to be each super admin's own setting;
-the upgrade keeps the folders of the oldest super admin who had set any.) The folder's own project
-files, such as its agent instructions, apply as when you run the agent
-there yourself.
+used in super admins' conversations only. The folder must exist and be
+readable by the proxy's operating-system user. (They used to be each
+super admin's own setting; the upgrade keeps the folders of the oldest
+super admin who had set any.) The folder's own project files, such as
+its agent instructions, apply as when you run the agent there yourself.
 
-With a folder set, the agent reads inside it without asking, and every write or
-command waits for you: a card says what the agent wants to do, with the
-tool's name, the file or the command, and, for an edit, the change. **Allow** lets that one action run; **Allow in this session** also stops asking
-for that kind of action: every further use of the same proxy tool, so
-allowing one pipeline's delete allows the next ones, while a command or a
-file tool is allowed only for that exact command or file. It lasts
-until the conversation stops running or moves to another tenant, and the
-sidebar still lists each action it let through. **Deny**
-refuses it and the agent continues without it. A card that is not answered
-within ten minutes is denied, and says so.
+With a folder set, the agent reads inside it without asking, and every
+write or command waits for you: a card says what the agent wants to do,
+with the tool's name, the file or the command, and, for an edit, the
+change. **Allow** lets that one action run. **Allow in this session**
+also stops asking for that kind of action: every further use of the
+same proxy tool (allowing one pipeline's delete allows the next ones),
+or that exact command or file for a command or file tool. It lasts
+until the conversation stops running or moves to another tenant, and
+the sidebar still lists each action it let through. **Deny** refuses it
+and the agent continues without it. A card not answered within ten
+minutes is denied, and says so.
 
 A command or file tool you allow runs as the proxy's operating-system
-user: it can read what that user can read, its home folder included, and
-it sees the machine's proxy settings, including any user name and password
-written into a proxy address. Read the card's command before you allow it.
+user: it can read what that user can read, its home folder included,
+and it sees the machine's proxy settings, including any user name and
+password written into a proxy address. Read the card's command before
+you allow it.
 
-On the coding agent backend, the **Permission mode** picker in the
-conversation's heading sets how much the agent may do without asking, from
-the next turn on:
+On the coding agent, the **Permission mode** picker in the
+conversation's heading sets how much the agent may do without asking,
+from the next turn on:
 
 | Mode             | What the agent does                                                    |
 |------------------|------------------------------------------------------------------------|
@@ -289,72 +281,80 @@ the next turn on:
 
 These modes are the agent's own, so its documentation has the details.
 Without a folder the agent has no file or command tools, and the modes
-change little. **Auto** may not be available for every sign-in or model; the
-turn then stops with a message and you can pick another mode. Whatever the
-mode, the proxy's tools listed below that wait for your answer still do.
+change little. **Auto** may not be available for every sign-in or
+model; the turn then stops with a message and you can pick another mode.
+Whatever the mode, the proxy's tools listed below that wait for your
+answer still do.
 
 Most of the proxy's own tools ask nothing first: at your role, the agent
 may read anything its level allows, edit a pipeline's shared draft and
-suggest verdicts in the [test review](tests.md#reviewing-together),
-and each call shows as a card in the conversation once it has run, with
-the start of its result (a JSON result formatted and coloured, as a body
-in the monitor; untick **Show tool calls** in the conversation's heading to
-hide these cards; your choice is kept, and cards that ask for your answer
-always show). These
-wait for your answer on a card first, like a file write: saving a
-pipeline, and creating or changing a test (mock or spy) or a variable,
-or carrying out a review verdict on one (each takes effect on live
-traffic at once), running a scenario or a
-pipeline step (a real request from the proxy, whose answer the agent
-reads), every delete, every change to the tenant's settings, and every
-change to what the tenant trusts or how its traffic is routed —
-certificates and CAs (adding, uploading, generating, activating,
-deactivating, and registering a client certificate that may sign in to
-the proxy), reverse sites, the active compiled pipelines, and auth
-profiles (creating or changing one, or its token). Recorded traffic the agent reads is written by others,
-and could try to talk it into any of them. Whatever your role, it may not change
-the tenant's masking settings (the data-access level among them), import
-settings, change members, roles, user accounts or tenants, run the
-installation's own test suites, or delete recorded data ahead of the
-retention schedule, and it is never given the tools listed under
+suggest verdicts in the [test review](tests.md#reviewing-together). Each
+call shows as a card once it has run, with the start of its result (a
+JSON result formatted and coloured, as a body in the monitor); untick
+**Show tool calls** in the conversation's heading to hide these cards.
+Your choice is kept, and cards that ask for your answer always show.
+
+These tools wait for your answer on a card first, like a file write,
+because recorded traffic the agent reads is written by others and could
+try to talk it into any of them:
+
+- saving a pipeline;
+- creating or changing a test (mock or spy) or a variable, or carrying
+  out a review verdict on one (each takes effect on live traffic at
+  once);
+- running a pipeline step (a real request from the proxy, whose answer
+  the agent reads);
+- every delete, and every change to the tenant's settings;
+- every change to what the tenant trusts or how its traffic is routed:
+  certificates and CAs (adding, uploading, generating, activating,
+  deactivating, and registering a client certificate that may sign in to
+  the proxy), reverse sites, the active compiled pipelines, and auth
+  profiles (creating or changing one, or its token).
+
+Whatever your role, the agent may not change the tenant's masking
+settings (the data-access level among them), import settings, change
+members, roles, user accounts or tenants, run the installation's own
+test suites, or delete recorded data ahead of the retention schedule,
+and it is never given the tools listed under
 [What the agent may read](#what-the-agent-may-read). A tool added to the
 proxy later is not given to the assistant until it has been reviewed for
 this list.
 
 ## Links and prepared settings
 
-When the agent talks about something you can open, such as an exchange, a
-pipeline or one of its steps, a test or a group of your tenant's settings,
-it links to it, and the link opens that screen. It can also link to a list
-of exchanges on [**Search**](app:/search?search_type=http) or the
-[**HTTP**](app:/monitor?monitor_tab=http) monitor filtered by URL, status,
-method and time range, for example the failed calls to `/orders` in the
-last week; other filters you set yourself. A saved search it creates
-or reads comes with a link that opens it on **Search**. It builds such a link from what
-you ask for, so it offers one even where it may not read traffic itself:
-the list opens with your own access. When you ask how something works, it
-looks the answer up in this guide and links the section it used, which
-opens here at that heading. A link to one exchange needs its id,
-which the agent only has where it may read traffic. The page never moves by
-itself: you decide when to follow a link. Links to other places stay
-plain text: Admin, your personal settings, other tenants and other
-websites are never linked. The agent's answers show its formatting, such
-as bold text, lists, code and tables; images are shown as text and never
-loaded.
+When the agent talks about something you can open, such as an exchange,
+a pipeline or one of its steps, a test or a group of your tenant's
+settings, it links to it, and the link opens that screen. It can also
+link to a list of exchanges on
+[**Search**](app:/search?search_type=http) or the
+[**HTTP**](app:/monitor?monitor_tab=http) monitor filtered by URL,
+status, method and time range, for example the failed calls to `/orders`
+in the last week; other filters you set yourself. A saved search it
+creates or reads comes with a link that opens it on **Search**. It
+builds such a link from what you ask for, so it offers one even where it
+may not read traffic itself: the list opens with your own access. A link
+to one exchange needs its id, which the agent only has where it may read
+traffic. When you ask how something works, it links the section of this
+guide it used. The page never moves by itself: you decide when to follow
+a link. Admin, your personal settings, other tenants and other websites
+are never linked; they stay plain text. The agent's answers show its
+formatting, such as bold text, lists, code and tables; images are shown
+as text and never loaded.
 
 The agent can also prepare a change to your tenant's settings on the
-[**Configuration**](app:/tenants/{tenant}?tenants_tab=settings) tab for you to
-check, instead of saving it. The sidebar then shows a card with each
-setting it would change, from the current value to the new one, and
-**Open the form with these values**. That opens the settings group in
-edit mode with the values filled in and the changed fields outlined, and a
-notice above the settings lists the changes. Nothing is saved until you
-press the form's own **Save**; **Discard the assistant's changes** puts
-the form back as it was, and **Cancel** leaves without saving. Each card
-opens its form once; after that it shows **Opened in the form**. The agent cannot prepare the masking or redaction
-settings, which include what it may read itself. Because you save the
-form, the tenant's settings history shows the change as yours; the card
-in the conversation is the record that the agent prepared it.
+[**Configuration**](app:/tenants/{tenant}?tenants_tab=settings) tab for
+you to check, instead of saving it. The sidebar then shows a card with
+each setting it would change, from the current value to the new one,
+and **Open the form with these values**. That opens the settings group
+in edit mode with the values filled in and the changed fields outlined,
+and a notice above the settings lists the changes. Nothing is saved
+until you press the form's own **Save**; **Discard the assistant's
+changes** puts the form back as it was, and **Cancel** leaves without
+saving. Each card opens its form once; after that it shows **Opened in
+the form**. The agent cannot prepare the masking or redaction settings,
+which include what it may read itself. Because you save the form, the
+tenant's settings history shows the change as yours; the card in the
+conversation is the record that the agent prepared it.
 
 ## Changing pipelines
 
@@ -365,28 +365,46 @@ pipeline, to change one you are not on, or to refactor several, it saves
 through the pipeline tools instead, and the sidebar asks you to allow
 each save.
 
-In a draft, it then checks the change with one preview of the draft, and fixes and
-previews again only when a step it changed did not apply or failed. It
-does not save on its own: when the change works it shows you the changed
-step (a script in full), says what the preview showed and asks whether
-to save, and saves only once you say so (the sidebar then asks you to
-allow the save as well). You can also save the
-draft yourself in the editor. A new pipeline you have open in the editor
-works the same way before it is first saved: the agent joins its draft,
-and when the draft is saved the editor moves on to the stored pipeline. People who have the pipeline open in the editor see
-its changes arrive, under the name "Assistant for" followed by yours. This
-holds in every layout: Parallel marks the card or field, Horizontal and
-Vertical the step on the canvas (open the step for the before and after and
-**Seen**), and Text tints the line with a flag beside it (click a "changed"
-flag when you have seen it).
-Nothing it changes in a draft reaches traffic until the draft is saved.
-Before it saves, the agent can run the draft against a recorded exchange
-as the editor's preview does; at **Configuration only** it sees only
-whether the pipeline matched and what each step did, not the exchange's
-values.
-The editor's draft panel is where you review what it did. The agent says
-in the sidebar what it saved. While your sidebar is open, the editor does
-not pop up a notification for each change your own assistant makes, since
-the sidebar already shows the agent working; the changed fields still light up and stay
-marked. Other agents' changes, and other people's assistants', still
-raise their notification.
+In a draft, it checks the change with one preview of the draft, and
+fixes and previews again only when a step it changed did not apply or
+failed. It does not save on its own: when the change works it shows you
+the changed step (a script in full), says what the preview showed and
+asks whether to save, and saves only once you say so (the sidebar then
+asks you to allow the save as well). You can also save the draft
+yourself in the editor. A new pipeline you have open in the editor works
+the same way before it is first saved: the agent joins its draft, and
+when the draft is saved the editor moves on to the stored pipeline.
+
+People who have the pipeline open in the editor see its changes arrive,
+under the name "Assistant for" followed by yours, in every layout:
+Parallel marks the card or field, Horizontal and Vertical the step on
+the canvas (open the step for the before and after and **Seen**), and
+Text tints the line with a flag beside it (click a "changed" flag when
+you have seen it). Nothing it changes in a draft reaches traffic until
+the draft is saved. Before it saves, the agent can run the draft against
+a recorded exchange as the editor's preview does; at **Configuration
+only** it sees only whether the pipeline matched and what each step
+did, not the exchange's values.
+
+The editor's draft panel is where you review what it did, and the agent
+says in the sidebar what it saved. While your sidebar is open, the
+editor does not pop up a notification for each change your own
+assistant makes, since the sidebar already shows the agent working; the
+changed fields still light up and stay marked. Changes by other agents
+and by other people's assistants still raise their notification.
+
+## Suggest in the Text layouts
+
+In the Text layout of a [pipeline](pipelines.md) or a
+[test](tests.md#the-text-layout) the assistant also suggests the text at
+the cursor (**Suggest**), in one request to your API backend (the one
+your conversations run on, else the first offered to you); the coding
+agent is not used for it. The request carries the text around the
+cursor, up to 8,000 characters before it and 3,000 after it, scripts and
+any values written in them included, so a secret typed into the
+pipeline or test goes to that backend too (a value the tenant masks
+reads masked in a test's text, and goes masked). A tenant admin can turn
+Suggest off for the whole tenant (**Suggest in the Text layouts of
+pipelines and tests** on the tenant's Assistant card), and you can turn
+it off for yourself on the Assistant card of your own
+[**Settings**](app:/settings?settings_tab=user).

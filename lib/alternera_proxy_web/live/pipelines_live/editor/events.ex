@@ -1584,7 +1584,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     {:noreply, socket}
   end
 
-  # The Linked Exchange box, as the Mock/Spy editor's: the pasted id, then
+  # The Connected Exchange box, as the Mock/Spy editor's: the pasted id, then
   # Update links it once it names an exchange the user can read in the
   # tenant; Clear removes the link. Both change the editor's state; Save
   # writes it.
@@ -1654,7 +1654,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     end
   end
 
-  # "Link it" under the Linked Exchange box: links the exchange the editor
+  # "Link it" under the Connected Exchange box: links the exchange the editor
   # was opened from, as Update links a pasted id.
   defp preview_event("link_opened_exchange", _params, socket) do
     case PreviewRuntime.opened_exchange_id(socket.assigns) do

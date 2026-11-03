@@ -212,6 +212,8 @@ defmodule AlterneraProxyWeb.TenantShow.StorageTab do
                        :certificate_errors,
                        :performance_metrics,
                        :test_executions,
+                       :pipeline_test_runs,
+                       :pipeline_test_results,
                        :inbound_connections,
                        :outbound_connections
                      ])

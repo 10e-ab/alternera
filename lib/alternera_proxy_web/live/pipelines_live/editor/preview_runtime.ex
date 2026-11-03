@@ -32,7 +32,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime do
   offered; the Preview column says so in a line
   (`pipeline-preview-opened-unavailable`). One that is the linked exchange
   is not offered twice. While it differs from the linked exchange, the
-  Linked Exchange box offers it under the box ("Opened from exchange …
+  Connected Exchange box offers it under the box ("Opened from exchange …
   Link it", `link_opened_exchange`), which links it as Update does. The last match
   is read once, when the editor connects, and kept until Refresh with
   "Last match" selected. The preview runs when the editor opens and after

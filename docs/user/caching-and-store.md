@@ -8,35 +8,141 @@ verified: "0.1.0"
 
 A pipeline step sees one exchange. The store is where a pipeline keeps a
 value for later requests: a counter, a "seen this before" marker, a
-token another pipeline fetched, a lookup table built once. It is a set
-of named key-value stores that belong to the tenant: every pipeline and
-every script of the tenant reads and writes the same stores.
+token another pipeline fetched, a lookup table built once. The cache
+container builds on it to run a slow lookup, or the upstream call
+itself, once and replay the result. This page explains both, their
+limits, and how to watch them on the Stores tab.
 
 ## Stores
 
-A store is a name, 1 to 64 of the characters `A-Z a-z 0-9 _ . -`. It
-needs no setting up: the first write to a name creates it, with the
-tenant's defaults (see [Store and cache](tenant-settings.md#store-and-cache)).
-To give a store its own settings before anything writes to it, create it
-with **New store** on the [Stores tab](#the-stores-tab).
+A store is one of the tenant's named key-value stores; every pipeline
+and every script of the tenant reads and writes the same stores. A name
+is 1 to 64 of the characters `A-Z a-z 0-9 _ . -`. A store needs no
+setting up: the first write to a name creates it with the tenant's
+defaults ([Store and cache](tenant-settings.md#store-and-cache)). To give
+a store its own settings before anything writes to it, create it with
+**New store** on the [Stores tab](#the-stores-tab).
+
 Keys are text; a key over 1024 bytes is stored under its SHA-256, so
 keys built from long URLs never fail. Keys that start with `$cache/`
 hold [cache containers'](#cache-containers) entries: a Store step or a
-script can read, list and delete them, and a put or an update of one
-fails with `store_invalid_value`. Values are plain data: text,
-numbers, true and false, null, lists and objects.
+script can read, list and delete them, but a put or an update of one
+fails with `store_invalid_value`. Values are plain data: text, numbers,
+true and false, null, lists and objects.
 
 Every entry has a lifetime. Without one it gets the store's default
 (300 seconds unless the tenant or the store says otherwise); a lifetime
-of 0 never expires. An entry is gone from the moment its lifetime ends.
+of 0 never expires. An entry is gone the moment its lifetime ends.
+Entries live in memory on the proxy instance that wrote them, and a
+restart empties every store; see
+[several proxy instances](#several-proxy-instances).
 
-Entries live in memory on the proxy instance that wrote them. See
-[Several proxy instances](#several-proxy-instances) for what that means
-when more than one instance serves the tenant, and note that a restart
-empties every store.
+Pipelines reach a store with the [Store](plugin-store.md) step, whose
+page lists the operations (get, put, update, delete, list, invalidate),
+their outputs and errors. Scripts use the
+[Lua store functions](#lua-store-functions).
 
-Pipelines reach a store with the [Store](plugin-store.md) pipeline
-plugin, and scripts with the [Lua store functions](#lua-store-functions).
+## Lua store functions
+
+A Script step has the same operations in Lua's own style:
+
+```lua
+local token = store.get("tokens", "partner")             -- nil when missing
+local mode = store.get("config", "mode", "strict")         -- a default when missing
+
+store.put("seen", req.path, {at = now("unix")}, {ttl = 60})
+local ok, err = store.put("locks", "job-1", true, {if_absent = true})
+-- ok is false and err "store_key_exists" when the key is there
+
+local n = store.update("counters", "hits", {mode = "increment", by = 1, create_if_missing = true})
+local profile = store.update("profiles", id, {mode = "merge", value = {plan = "pro"}})
+local deleted = store.delete("seen", req.path)             -- true or false
+
+local users, more = store.list("profiles", {prefix = "user:", limit = 50})
+for _, entry in ipairs(users) do
+  -- entry.key, entry.value, entry.age (seconds since written)
+end
+-- more is true when more entries matched than the limit took
+```
+
+A miss is `nil` and a failed condition returns `false` and the error's
+name, so the script can handle them inline. A failure the script cannot
+handle (a value over the limits, a bad name, a type mismatch) stops the
+script, and the step fails with the store's error type, which a try
+catches by name. Each call counts towards the script's time limit, and
+reading a value larger than the script may hold fails with
+`store_value_too_large`. In a dry run the writes return what they would
+have returned and write nothing.
+
+## Limits and eviction
+
+Each store has a lifetime for new entries, a maximum number of entries,
+a largest value and a memory budget. The tenant's settings give the
+defaults and two caps no store can exceed, the tenant's total memory and
+total entries ([Store and cache](tenant-settings.md#store-and-cache)). A
+store's own values are set on the
+[**Stores**](app:/pipelines?pipelines_tab=stores) tab of the Pipelines
+page.
+
+When a write would take a store or the tenant over a limit, the proxy
+first removes the entries read least recently, then writes; the Stores
+tab counts each removal as an eviction. A single value larger than the
+whole budget is refused with `store_value_too_large`.
+
+## Secret stores
+
+A store marked **Secret** on the
+[**Stores**](app:/pipelines?pipelines_tab=stores) tab keeps its values
+out of every record. A Store step that reads from it still hands the
+value to the steps after it, but the pipeline execution records the
+variables it wrote, and its `value` output, as `[secret store value]`,
+whatever the tenant's redaction rules. The Stores tab and the MCP tools
+show only that a key exists and its size.
+
+A value a Script step reads from a secret store with `store.get` is not
+marked: a script that handles a secret should write it to a variable
+whose name the tenant's header redaction covers.
+
+## The Stores tab
+
+The [**Stores**](app:/pipelines?pipelines_tab=stores) tab of the
+Pipelines page lists the tenant's stores on the instance that serves the
+page: entries, memory, evictions, hits and misses per store, and the
+tenant's totals.
+
+Opening a named store lists its keys and looks a key up (a secret
+store's value is never shown). A tenant admin can also delete a key,
+clear the store, and set its lifetime, limits, description and
+**Secret** flag. **New store** creates a store by name with any of those
+settings (a blank one keeps the tenant's default); it opens empty, and a
+name that already exists is refused rather than overwritten. The
+settings are kept in the database and shared by every instance; the
+entries are not.
+
+Cache containers with entries of their own are listed apart, by the
+pipeline's name (a link to its editor; hover for the full id), the
+pipeline's version and the container's id, with their bypasses and the
+bytes their bodies take on disk. A pipeline deleted since shows its last
+name with "(deleted)", and one whose name is not known shows its id.
+These containers are shown, not opened or cleared; a save that changes
+the pipeline's steps empties them.
+
+The MCP tools `list_stores`, `list_store_keys`, `get_store_entry`,
+`delete_store_entry`, `clear_store` and `update_store_config` do the
+same for an assistant or a script ([MCP](mcp.md)).
+
+## Several proxy instances
+
+When several proxy instances share one database behind a load balancer,
+each keeps its own entries. The same key can hold different values on
+two instances, a delete reaches only the instance that ran it, and a
+counter counts per instance. Use the store for what may be per instance:
+caches, rate-style counters, markers that only need to hold most of the
+time. Keep what must be the same everywhere in a variable or in a system
+the pipeline calls.
+
+A cache container behaves the same way: each instance fills its own
+entries, and requests wait only for a fill on their own instance.
 
 ## Cache containers
 
@@ -47,7 +153,7 @@ Request step's call is not made, a slow script is not run. Use it around
 a lookup that gives the same answer for a while: an exchange rate, a
 customer's plan, a token.
 
-What a hit does again is what the steps changed, as changes:
+What a hit repeats is what the steps changed, as changes:
 
 * the headers they set, added or removed, by name. A header the steps
   did not touch stays as this request sent it, so a hit never carries
@@ -65,15 +171,15 @@ request runs the steps again.
 
 ### Settings
 
-| Setting | What it does |
+| Setting (YAML key) | What it does |
 |---|---|
-| Key | A template naming what makes two requests the same. Default `${method} ${scheme} ${host} ${port} ${path}?${query}`, for example `GET https api.example.com 443 /rates?`: the whole origin is in it, so a pipeline that matches several hosts, ports or schemes never gives one what its steps did for another. |
-| TTL | How long an entry is kept, in seconds; 0 keeps it until it is evicted. Default: the store's lifetime. |
-| Store | Empty: the entries are the container's own. A store name: they live in that tenant-wide store, where its limits apply, under `$cache/<container id>/<key>`. A container with the same id in another pipeline shares them; a container with another id, a Store step and a script never read or overwrite them. |
-| Skip lookup when | Conditions. When they hold, the steps run as on a miss and the entry is written again: a way to refresh it, for example on `Cache-Control: no-cache`. |
-| Store when | Conditions checked after the steps. When they do not hold, nothing is kept. |
-| Wait | How long a request that misses waits for another request already filling the same entry, in milliseconds (0 to 60000; default from the tenant settings, 5000). |
-| Limits | The largest number of entries, value and memory for the container's own entries. A response cache also takes `max_body_bytes` and `spill_threshold_bytes` (in the pipeline's JSON). |
+| **Key** (`key`) | A template naming what makes two requests the same. Default `${method} ${scheme} ${host} ${port} ${path}?${query}`, for example `GET https api.example.com 443 /rates?`: the whole origin is in it, so a pipeline that matches several hosts, ports or schemes never gives one what its steps did for another. |
+| **TTL (seconds)** (`ttl`) | How long an entry is kept; 0 keeps it until it is evicted. Default: the store's lifetime. |
+| **Store** (`store`) | Empty: the entries are the container's own. A store name: they live in that tenant-wide store, where its limits apply, under `$cache/<container id>/<key>`. A container with the same id in another pipeline shares them; a container with another id, a Store step and a script never read or overwrite them. |
+| **Skip the lookup when** (`skip_lookup_when`) | Conditions. When they hold, the steps run as on a miss and the entry is written again: a way to refresh it, for example on `Cache-Control: no-cache`. |
+| **Keep only when** (`store_when`) | Conditions checked after the steps. When they do not hold, nothing is kept. |
+| **Wait (ms)** (`wait_ms`) | How long a request that misses waits for another request already filling the same entry, 0 to 60000; default from the tenant settings, 5000. |
+| **Max entries**, **Max value (bytes)**, **Max total (bytes)** (`limits`) | Limits for the container's own entries. A response cache also takes `limits.max_body_bytes` and `limits.spill_threshold_bytes` in the pipeline's definition. |
 
 The key can use `${method}`, `${path}`, `${query}`, `${host}` (without
 the port), `${port}` (80 or 443 when the request names none), `${scheme}`
@@ -86,19 +192,19 @@ kept. The save warns when the key reads a variable no step before the
 container writes. A key that reads `${body}` makes the container wait
 for the request body, like a choice after a body step.
 
+Leave out of the key nothing that changes the answer. A cache whose key
+is only `${path}` around a Request step that sends the caller's token
+gives every caller the first caller's answer.
+
 Two requests that differ never share a key. In a value, every character
 the key's own text holds, and `%`, is written as `%XX`: with the key
 `${header.a}:${header.b}`, the values `x:y` and `z` make `x%3Ay:z`,
 while `x` and `y:z` make `x:y%3Az`. The parts of a key need text between
 them, so `${header.a}${header.b}` is refused on save. A key whose values
 hold none of those characters, like the default's
-`GET https api.example.com 443 /rates?`, reads
-as it is in the record, and in the Stores tab after
-`$cache/<container id>/` when the container uses a named store.
-
-Leave out of the key nothing that changes the answer. A cache whose key
-is only `${path}` around a Request step that sends the caller's token
-gives every caller the first caller's answer.
+`GET https api.example.com 443 /rates?`, reads as it is in the record,
+and on the Stores tab after `$cache/<container id>/` when the container
+uses a named store.
 
 ### Outputs
 
@@ -113,9 +219,8 @@ read a body the proxy could not hold), `too_large`, `wait_timeout`,
 
 When requests for the same key arrive together, the first fills the
 entry and the others wait for it, at most **Wait** and never past the
-pipeline's deadline. They then replay its entry. A request that waits
-too long, or whose filler fails, runs the steps itself and keeps
-nothing.
+pipeline's deadline, then replay its entry. A request that waits too
+long, or whose filler fails, runs the steps itself and keeps nothing.
 
 ### Its own entries and saving the pipeline
 
@@ -182,30 +287,30 @@ response** puts a new cache container around the Upstream step where it
 stands (inside the try, when it is alone in one), with every setting at
 its default, and the cache's card then shows its **Response rules**.
 **Remove the cache** on that card takes the cache away and leaves the
-Upstream step as it was. Both are changes to the draft like any other:
-they show under **Changes in this draft**, and **Discard draft** undoes
-them.
+Upstream step as it was. Both are draft changes like any other: they
+show under **Changes in this draft**, and **Discard draft** undoes them.
 
 * A **GET** or **HEAD** whose key holds a stored response is answered
-  from it: the status, the headers and the body the upstream sent, with
-  an `Age` header saying how old it is. The upstream is not called, and
-  the recorded exchange says it was answered from the cache.
+  from it: the status, headers and body the upstream sent, with an `Age`
+  header saying how old it is. The upstream is not called, and the
+  recorded exchange says it was answered from the cache.
 * Before and After run on every request, hit or miss. The stored
   response is the upstream's as it came, before After changed it; After
   shapes it again for each request.
-* On a miss the upstream's response is kept when all of these hold
-  (the first three can be changed on the container):
-  * its status is one of 200, 203, 204, 301, 404 and 410;
-  * it has no `Set-Cookie` header (with **Allow Set-Cookie** on, the
-    stored cookie goes to every request with the same key: turn it on
-    only for a cookie that is the same for everyone, or put what tells
-    clients apart in the key);
-  * the request had no `Authorization` header;
+* On a miss the upstream's response is kept when all of these hold (the
+  first three are **Response rules** on the container):
+  * its status is one of 200, 203, 204, 301, 404 and 410 (`statuses`);
+  * it has no `Set-Cookie` header, unless **Allow Set-Cookie** is on:
+    the stored cookie then goes to every request with the same key, so
+    turn it on only for a cookie that is the same for everyone, or put
+    what tells clients apart in the key;
+  * the request had no `Authorization` header, unless **Cache authorized
+    requests** is on, with the same caution;
   * it is not a 206 Partial Content or an event stream;
-  * its body ends within the cache's body limit (default 50 MB).
+  * its body ends within the cache's body limit (default 50 MiB).
 * Without a key of its own, the response cache keys on the default,
-  `${method} ${scheme} ${host} ${port} ${path}?${query}`: a pipeline that
-  matches several hosts, ports or schemes never answers one with
+  `${method} ${scheme} ${host} ${port} ${path}?${query}`, so a pipeline
+  that matches several hosts, ports or schemes never answers one with
   another's response. A key you set is used as it is.
 * The request's `Accept-Encoding` is part of the key, so a compressed
   body never reaches a client that did not ask for it. The default key
@@ -215,11 +320,11 @@ them.
 * **Add X-Cache-Status** says on the response what the cache did:
   `x-cache-status: hit` (answered from an entry), `miss` (looked up, not
   found, and kept), or `bypass` (the upstream was called but nothing was
-  looked up or kept: a request with `Authorization`, a key that does not
-  resolve, a refresh by **Skip lookup when**, or a response the rules
-  above refuse, such as a 500 or one with `Set-Cookie`). A method the
-  cache never keeps, such as a POST, gets no header. The name is written
-  in lower case, as every header a pipeline adds is.
+  looked up or kept: an authorized request, a key that does not resolve,
+  a refresh by **Skip the lookup when**, or a response the rules refuse,
+  such as a 500 or one with `Set-Cookie`). A method the cache never
+  keeps, such as a POST, gets no header. The name is written in lower
+  case, as every header a pipeline adds is.
 * The cache keeps entries for its own lifetime and never serves an
   expired entry.
 
@@ -229,34 +334,32 @@ not read `Cache-Control`, `Vary` or `Expires`. A response marked
 the key leaves out (`Vary: Cookie`, `Vary: Accept-Language`), is still
 kept and served to every request with the same key. Put such a header in
 the key (`${header.Accept-Language}`), keep responses that must not be
-shared out of the cache, or exclude them with a **Store when** condition
-on the response (`response_header` `cache-control` contains `private`).
-
-Whatever the response cache does not keep reaches the client unchanged.
+shared out of the cache, or exclude them with a **Keep only when**
+condition on the response (`response_header` `cache-control` contains
+`private`). Whatever the response cache does not keep reaches the client
+unchanged.
 
 **Large and streamed bodies.** Turning the cache on does not make the
 proxy hold a response: the body goes to the client piece by piece as it
-arrives, as it would without the cache, and the cache keeps a copy
-beside it. A copy larger than the spill threshold (the container's
-`limits.spill_threshold_bytes`, else the tenant's **Spill to file
-above** on the
+arrives, and the cache keeps a copy beside it. A copy larger than the
+spill threshold (the container's `limits.spill_threshold_bytes`, else
+the tenant's **Spill to file above** on the
 [**Configuration**](app:/tenants/{tenant}?tenants_tab=settings) tab,
 256 KiB) is kept in a file under the tenant's storage directory instead
 of in memory; files, like entries, last only until the proxy restarts.
 The copy is kept only when the body ended cleanly within the body limit:
 the tenant's **Largest cached body** (50 MiB), or the container's
-`limits.max_body_bytes` when that is smaller. A body that passes the limit still reaches the
-client whole, and its copy is dropped at once. When the client goes
-away, the upstream breaks off or a body step fails, nothing is kept;
-the cache's statistics count a bypass.
+`limits.max_body_bytes` when that is smaller. A body over the limit
+still reaches the client whole, and its copy is dropped at once. When
+the client goes away, the upstream breaks off or a body step fails,
+nothing is kept, and the cache's statistics count a bypass.
 
 A hit sends the stored body as a stream, at the pace the client reads
-it, followed by the trailers the upstream sent after it. The stored
-copy is always the upstream's body: body steps in After run on every
-hit as on the miss, on the same terms (a body larger than the tenant's
-body inspection limit goes through steps that stream; steps that need
-the whole body run without it). On a hit those streaming steps run
-over the whole stored body before the first byte goes out.
+it, followed by the trailers the upstream sent. Body steps in After run
+on every hit as on the miss, on the same terms (a body larger than the
+tenant's body inspection limit goes through steps that stream; steps
+that need the whole body run without it). On a hit those streaming steps
+run over the whole stored body before the first byte goes out.
 
 Requests that miss while the first one is still fetching wait for its
 entry, whole, up to the container's **Wait**; they do not join its
@@ -289,104 +392,6 @@ A response cache keeps one entry per `Accept-Encoding` under the same
 key. Invalidating it removes all of them, so a client that asks for gzip
 and one that asks for nothing both reach the upstream again.
 
-## Lua store functions
-
-A Script step has the same operations in Lua, in Lua's own style:
-
-```lua
-local token = store.get("tokens", "partner")             -- nil when missing
-local mode = store.get("config", "mode", "strict")         -- a default when missing
-
-store.put("seen", req.path, {at = os.time()}, {ttl = 60})
-local ok, err = store.put("locks", "job-1", true, {if_absent = true})
--- ok is false and err "store_key_exists" when the key is there
-
-local n = store.update("counters", "hits", {mode = "increment", by = 1, create_if_missing = true})
-local profile = store.update("profiles", id, {mode = "merge", value = {plan = "pro"}})
-local deleted = store.delete("seen", req.path)             -- true or false
-
-local users, more = store.list("profiles", {prefix = "user:", limit = 50})
-for _, entry in ipairs(users) do
-  -- entry.key, entry.value, entry.age (seconds since written)
-end
--- more is true when more entries matched than the limit took
-```
-
-A miss is `nil` and a failed condition returns `false` and the error's
-name, so the script can handle them inline. A failure the script cannot
-handle (a value over the limits, a bad name, a type mismatch) stops the
-script, and the step fails with the store's error type, which a try
-catches by name. Each call counts towards the script's time limit, and a
-value read that is larger than the script may hold fails with
-`store_value_too_large`. In a dry run the writes return what they would
-have returned and write nothing.
-
-## Limits and eviction
-
-Each store has a lifetime for new entries, a maximum number of entries,
-a largest value and a memory budget. The tenant's settings give the
-defaults and two caps no store can exceed: the tenant's total memory and
-total entries ([Store and cache](tenant-settings.md#store-and-cache)). A
-store's own values are set on the
-[**Stores**](app:/pipelines?pipelines_tab=stores) tab of the Pipelines
-page.
-
-When a write would take a store or the tenant over a limit, the proxy
-first removes the entries read least recently, then writes. The Stores
-tab counts each removal as an eviction. A single value larger than the whole
-budget is refused with `store_value_too_large`.
-
-## Secret stores
-
-A store marked **Secret** on the
-[**Stores**](app:/pipelines?pipelines_tab=stores) tab keeps its values
-out of every record. A Store step that reads from it still hands
-the value to the steps after it, but the pipeline execution records the
-variables it wrote, and its `value` output, as `[secret store value]`,
-whatever the tenant's redaction rules. The Stores tab and the MCP tools
-show only that a key exists and its size.
-
-A value a Script step reads from a secret store with `store.get` is not
-marked: a script that keeps a secret should write it to a variable whose
-name the tenant's header redaction covers.
-
-## The Stores tab
-
-The [**Stores**](app:/pipelines?pipelines_tab=stores) tab of the
-Pipelines page lists the tenant's stores on the instance that serves the
-page: entries, memory, evictions, hits and misses per store, and the
-tenant's totals. Cache containers with entries of their own are listed
-apart, by the pipeline's name (a link to its editor; the full id shows
-when you hover it), the pipeline's version and the container's id, with
-their bypasses and the bytes their bodies take on disk. A pipeline
-deleted since shows the name it last had with "(deleted)", and one whose
-name is not known shows its id. These containers are shown,
-not opened or cleared (a save that changes the pipeline's steps empties
-them). For a named store an admin can look
-up a key, delete one, clear the store, and set its lifetime, limits,
-description and **Secret** flag. **New store** creates a store by name,
-with any of those settings (blank ones keep the tenant's defaults); it
-opens empty, and a name that already exists is refused rather than
-overwritten. The settings are kept in the database and shared by every
-instance; the entries are not.
-
-The MCP tools `list_stores`, `list_store_keys`, `get_store_entry`,
-`delete_store_entry`, `clear_store` and `update_store_config` do the same
-for an assistant or a script ([MCP](mcp.md)).
-
-## Several proxy instances
-
-When several proxy instances share one database behind a load balancer,
-each keeps its own entries. The same key can hold different values on
-two instances, a delete reaches only the instance that ran it, and a
-counter counts per instance. Use the store for what may be per instance:
-caches, rate-style counters, markers that only need to hold most of the
-time. Keep what must be the same everywhere in a variable or in a system
-the pipeline calls.
-
-A cache container behaves the same way: each instance fills its own
-entries, and requests wait only for a fill on their own instance.
-
 ## Complete examples
 
 Each example gives a pipeline's sections in their stored form, as the
@@ -394,7 +399,7 @@ MCP tools, the JSON:API and an import take them (see
 [Pipelines and steps](pipelines.md#pipelines-and-steps)); the host
 pattern and the conditions are left out. A Request step's
 `proxy_user_id` names the proxy user its call is made as (see
-[The Request plugin](plugin-request.md)).
+[the Request plugin](plugin-request.md)).
 
 ### A counter
 
@@ -470,7 +475,7 @@ before:
             plugin: request
             configuration:
               method: POST
-              url: https://auth.partner.example/oauth/token
+              url: https://auth.partner.example.com/oauth/token
               proxy_user_id: "<proxy user id>"
               targets:
                 - output: body
@@ -569,9 +574,9 @@ on_error: []
 ```
 
 The key is only `${path}`, so the GET and the PUT of one customer
-resolve the same key and the invalidate needs no **Inputs**. A key that
-holds `${method}` would take `"inputs": {"method": "GET"}`. The PUT goes
-on to the upstream.
+resolve the same key and the invalidate needs no **Inputs**; a key that
+holds `${method}` would take `inputs: {method: GET}`. The PUT goes on to
+the upstream.
 
 ### A response cache with After
 
