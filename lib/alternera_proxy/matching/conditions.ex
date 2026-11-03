@@ -75,6 +75,7 @@ defmodule AlterneraProxy.Matching.Conditions do
   | | | any other (`matches` too) | equal |
   | `proxy_user` | `value` | operator ignored | `request_proxy_user_id/1` equals a non-empty value |
   | `caller_group` | `value` | operator ignored | a non-empty value is one of `request_caller_groups/1` |
+  | `caller_scope` | `value` | operator ignored | a non-empty value is one of `request_caller_scopes/1` |
   | `boolean` | `field`, `value` | operator ignored | `ssl`, `has_request_body`, `has_query_params` (unknown field ⇒ false) equals the parsed value |
   | `request_body` | `value` | `contains`, `equals`, `regex` | `AlterneraProxy.Matching.Body` |
   | `request_body_json` | `json_path`, `expected_value` | `json_path` | `AlterneraProxy.Matching.Body` |
@@ -93,7 +94,7 @@ defmodule AlterneraProxy.Matching.Conditions do
   @body_types ~w(request_body request_body_json request_body_xml)
 
   @types ~w(method path url host header query protocol port client_ip proxy_user caller_group
-             boolean) ++ @body_types
+             caller_scope boolean) ++ @body_types
 
   @doc "The condition types (`headers` is also read, as `header`, and `scheme` as `protocol`)."
   @spec types() :: [String.t()]
@@ -103,8 +104,8 @@ defmodule AlterneraProxy.Matching.Conditions do
   # through `canonical_operator/2`). Any other operator falls through to
   # the type's default reading (equality), so a condition carrying one
   # never does what its author meant: `Pipelines.Condition` refuses it on
-  # a write. `method`, `protocol`, `port`, `proxy_user`, `caller_group` and
-  # `boolean` ignore
+  # a write. `method`, `protocol`, `port`, `proxy_user`, `caller_group`,
+  # `caller_scope` and `boolean` ignore
   # the operator; only `equals` says what they do. A type not listed here
   # (the JSON and XML body types, the legacy aliases) is not checked.
   @operators %{
@@ -120,6 +121,7 @@ defmodule AlterneraProxy.Matching.Conditions do
     "port" => ~w(equals),
     "proxy_user" => ~w(equals),
     "caller_group" => ~w(equals),
+    "caller_scope" => ~w(equals),
     "boolean" => ~w(equals),
     "request_body" => ~w(contains equals regex)
   }
@@ -229,6 +231,21 @@ defmodule AlterneraProxy.Matching.Conditions do
   def request_caller_groups(request) do
     case request[:auth_info] do
       %{groups: groups} when is_list(groups) -> groups
+      _ -> []
+    end
+  end
+
+  @doc """
+  The scopes of the token a request signed in with at a reverse site, `[]`
+  when it carries none. `Proxy.JwtSignIn` puts them into `auth_info` from
+  the token's scope claim (`Proxy.ReverseSignIn` at both reverse codecs),
+  so no stamping is needed where pipelines run; a request signed in any
+  other way, an anonymous one and a preview have none.
+  """
+  @spec request_caller_scopes(map()) :: [String.t()]
+  def request_caller_scopes(request) do
+    case request[:auth_info] do
+      %{scopes: scopes} when is_list(scopes) -> scopes
       _ -> []
     end
   end
@@ -536,6 +553,22 @@ defmodule AlterneraProxy.Matching.Conditions do
 
     if is_binary(expected) and expected != "" and expected in groups do
       {:match, %{caller_group: %{expected: expected, actual: groups}}}
+    else
+      :no_match
+    end
+  end
+
+  # -- caller_scope -----------------------------------------------------------
+
+  # Scopes compare exactly, case included, as `Pipelines.Access` compares
+  # them. A request that signed in with no token carries none and matches no
+  # caller_scope condition; a negated one matches it.
+  defp evaluate_type(%{"type" => "caller_scope"} = condition, request) do
+    expected = Map.get(condition, "value")
+    scopes = request_caller_scopes(request)
+
+    if is_binary(expected) and expected != "" and expected in scopes do
+      {:match, %{caller_scope: %{expected: expected, actual: scopes}}}
     else
       :no_match
     end

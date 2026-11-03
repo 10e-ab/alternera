@@ -531,6 +531,7 @@ defmodule AlterneraProxy.ReverseProxy.Ingress do
             sign_in_methods: Map.get(entry, :sign_in_methods, [:api_key]),
             api_key_header: Map.get(entry, :api_key_header),
             trusted_issuer_ids: Map.get(entry, :trusted_issuer_ids, []),
+            pass_token_upstream: Map.get(entry, :pass_token_upstream, false),
             # The certificate the client presented in the TLS handshake, DER,
             # asked for only at a site that accepts one (`Listener`).
             client_certificate_der: Map.get(meta, :client_certificate_der),

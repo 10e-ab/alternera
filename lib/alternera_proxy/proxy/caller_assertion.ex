@@ -1,0 +1,307 @@
+defmodule AlterneraProxy.Proxy.CallerAssertion do
+  @moduledoc """
+  Signs the caller assertion an Assert caller step sends upstream: a short
+  JWT, signed with the tenant's key (`Accounts.CallerSigningKey`), that
+  tells an upstream who the original caller is without handing it the
+  caller's own credential.
+
+  The token's `iss` is the tenant's issuer URL, `issuer/1`, on the web
+  endpoint's public URL; the upstream fetches the public keys from
+  `key_set_url/1` (`issuer/1` plus `/jwks.json`) and checks `iss`, `aud`
+  and `exp` as for any JWT. The claims (`claims/4`):
+
+    * `sub`: the caller's proxy user id, or, for a token caller mapped to
+      no proxy user, its token's subject;
+    * `auth_method`: how the caller signed in (`api_key`, `jwt`,
+      `client_certificate`, or the forward door's method);
+    * `proxy_user_id`, when the caller is a proxy user;
+    * `token_iss` and `token_sub`, when it signed in with a token: the
+      issuer that vouched for it and the subject it named;
+    * `groups` and `scope` (space-separated), when it has any;
+    * `iat`, `nbf`, `exp` and a random `jti`.
+
+  The tenant's signing key is read once and cached in the ETS table
+  `:proxy_caller_signing_keys` for `client_api_key_cache_ttl_ms`; a tenant
+  with no key gets one on its first assertion (ES256). `rotate/1` retires
+  the key and creates the next; the retired one stays in the key set for
+  `retired_key_ttl_s/0`, so a node still signing with it until its cache
+  entry expires, and an upstream holding a cached key set, both keep
+  working. A failed read or write is logged and fails the step.
+  """
+
+  require Logger
+  require Ash.Query
+
+  alias AlterneraProxy.Accounts.CallerSigningKey
+  alias AlterneraProxy.EndpointConfig
+  alias AlterneraProxy.Settings.Defaults
+  alias AlterneraProxy.Vault
+
+  @table :proxy_caller_signing_keys
+  @algorithm "ES256"
+  @curve "P-256"
+  @retired_key_ttl_s 86_400
+  @system_actor %{system: true}
+
+  @doc "Creates the cache table if it does not exist. Called with `Authenticator.init_cache/0`."
+  @spec init_cache() :: :ok
+  def init_cache do
+    if :ets.whereis(@table) == :undefined do
+      :ets.new(@table, [:set, :public, :named_table, {:read_concurrency, true}])
+    end
+
+    :ok
+  end
+
+  @doc "How long a retired key stays in the published key set, in seconds."
+  @spec retired_key_ttl_s() :: pos_integer()
+  def retired_key_ttl_s, do: @retired_key_ttl_s
+
+  @doc "The tenant's issuer: the `iss` of the assertions it signs."
+  @spec issuer(String.t()) :: String.t()
+  def issuer(tenant_id), do: EndpointConfig.url([".well-known", "alternera", tenant_id])
+
+  @doc "Where the tenant's public keys are published."
+  @spec key_set_url(String.t()) :: String.t()
+  def key_set_url(tenant_id), do: issuer(tenant_id) <> "/jwks.json"
+
+  @doc """
+  The assertion's claims for the caller `auth_info` describes, for
+  `audience`, valid for `lifetime_s` seconds. `nil` for an anonymous caller:
+  one with neither a proxy user nor a token subject.
+  """
+  @spec claims(map() | nil, String.t(), String.t(), pos_integer()) :: map() | nil
+  def claims(auth_info, tenant_id, audience, lifetime_s) do
+    auth_info = auth_info || %{}
+    proxy_user_id = Map.get(auth_info, :proxy_user_id)
+    subject = Map.get(auth_info, :subject)
+
+    case proxy_user_id || subject do
+      nil ->
+        nil
+
+      sub ->
+        now = System.system_time(:second)
+
+        %{
+          "iss" => issuer(tenant_id),
+          "aud" => audience,
+          "sub" => sub,
+          "iat" => now,
+          "nbf" => now,
+          "exp" => now + lifetime_s,
+          "jti" => Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false),
+          "auth_method" => to_string(Map.get(auth_info, :method) || "unknown")
+        }
+        |> put_present("proxy_user_id", proxy_user_id)
+        |> put_present("token_iss", token_issuer(auth_info))
+        |> put_present("token_sub", subject)
+        |> put_present("groups", non_empty(Map.get(auth_info, :groups)))
+        |> put_present("scope", scope(Map.get(auth_info, :scopes)))
+    end
+  end
+
+  # The issuer that vouched for a token caller, by its `iss`.
+  defp token_issuer(%{method: :jwt, token_iss: iss}) when is_binary(iss), do: iss
+  defp token_issuer(_auth_info), do: nil
+
+  defp put_present(claims, _key, nil), do: claims
+  defp put_present(claims, key, value), do: Map.put(claims, key, value)
+
+  defp non_empty([_ | _] = list), do: list
+  defp non_empty(_other), do: nil
+
+  defp scope([_ | _] = scopes), do: Enum.join(scopes, " ")
+  defp scope(_other), do: nil
+
+  @doc "Signs `claims` with the tenant's key, creating the key on first use."
+  @spec sign(String.t(), map()) :: {:ok, String.t()} | {:error, String.t()}
+  def sign(tenant_id, claims) do
+    with {:ok, %{kid: kid, jwk: jwk}} <- signing_key(tenant_id) do
+      header = %{"alg" => @algorithm, "kid" => kid, "typ" => "JWT"}
+      {_meta, token} = jwk |> JOSE.JWT.sign(header, claims) |> JOSE.JWS.compact()
+      {:ok, token}
+    end
+  end
+
+  @doc """
+  The tenant's published key set: the key that signs and the keys retired
+  within `retired_key_ttl_s/0`. Empty for a tenant that has never signed.
+  """
+  @spec key_set(String.t()) :: {:ok, map()} | {:error, String.t()}
+  def key_set(tenant_id) do
+    cutoff = DateTime.add(DateTime.utc_now(), -@retired_key_ttl_s, :second)
+
+    CallerSigningKey
+    |> Ash.Query.filter(tenant_id == ^tenant_id and (is_nil(retired_at) or retired_at > ^cutoff))
+    |> Ash.Query.sort(inserted_at: :desc)
+    |> Ash.read(actor: @system_actor)
+    |> case do
+      {:ok, keys} ->
+        {:ok, %{"keys" => Enum.map(keys, & &1.public_jwk)}}
+
+      {:error, error} ->
+        Logger.error(
+          "[CallerAssertion] could not read the key set of tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        {:error, "the key set could not be read"}
+    end
+  end
+
+  @doc """
+  The key that signs for the tenant, or `nil` when the tenant has none yet.
+  """
+  @spec current_key(String.t()) :: {:ok, CallerSigningKey.t() | nil} | {:error, String.t()}
+  def current_key(tenant_id) do
+    case read_active(tenant_id) do
+      {:ok, key} ->
+        {:ok, key}
+
+      {:error, error} ->
+        Logger.error(
+          "[CallerAssertion] could not read the signing key of tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        {:error, "the signing key could not be read"}
+    end
+  end
+
+  @doc """
+  Retires the tenant's signing key, if it has one, and creates the next.
+  The cache on this node is dropped at once; other nodes pick the new key
+  up when their entry expires.
+  """
+  @spec rotate(String.t()) :: {:ok, CallerSigningKey.t()} | {:error, String.t()}
+  def rotate(tenant_id) do
+    result =
+      with {:ok, current} <- read_active(tenant_id),
+           :ok <- retire(current) do
+        create_key(tenant_id)
+      end
+
+    forget(tenant_id)
+
+    case result do
+      {:ok, key} ->
+        {:ok, key}
+
+      {:error, error} ->
+        Logger.error(
+          "[CallerAssertion] could not rotate the signing key of tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        {:error, "the signing key could not be rotated"}
+    end
+  end
+
+  @doc "Drops the tenant's cached signing key on this node."
+  @spec forget(String.t()) :: :ok
+  def forget(tenant_id) do
+    if :ets.whereis(@table) != :undefined, do: :ets.delete(@table, tenant_id)
+    :ok
+  end
+
+  @doc "Drops every cached signing key on this node."
+  @spec clear() :: :ok
+  def clear do
+    if :ets.whereis(@table) != :undefined, do: :ets.delete_all_objects(@table)
+    :ok
+  end
+
+  defp signing_key(tenant_id) do
+    now = System.monotonic_time(:millisecond)
+
+    case :ets.lookup(@table, tenant_id) do
+      [{^tenant_id, entry, expires}] when expires > now ->
+        {:ok, entry}
+
+      _ ->
+        load_signing_key(tenant_id, now)
+    end
+  end
+
+  defp load_signing_key(tenant_id, now) do
+    with {:ok, key} <- active_or_new(tenant_id),
+         {:ok, jwk} <- private_jwk(key) do
+      entry = %{kid: key.kid, jwk: jwk}
+      :ets.insert(@table, {tenant_id, entry, now + Defaults.client_api_key_cache_ttl_ms()})
+      {:ok, entry}
+    else
+      {:error, error} ->
+        Logger.error(
+          "[CallerAssertion] no signing key for tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        {:error, "the tenant's signing key could not be read"}
+    end
+  end
+
+  # Another node, or another request on this one, may create the tenant's
+  # first key at the same time; the partial unique index lets one through,
+  # and the other reads it.
+  defp active_or_new(tenant_id) do
+    case read_active(tenant_id) do
+      {:ok, nil} ->
+        case create_key(tenant_id) do
+          {:ok, key} -> {:ok, key}
+          {:error, _conflict} -> read_existing(tenant_id)
+        end
+
+      other ->
+        other
+    end
+  end
+
+  defp read_existing(tenant_id) do
+    case read_active(tenant_id) do
+      {:ok, nil} -> {:error, "the signing key could not be created"}
+      other -> other
+    end
+  end
+
+  defp read_active(tenant_id) do
+    CallerSigningKey
+    |> Ash.Query.filter(tenant_id == ^tenant_id and is_nil(retired_at))
+    |> Ash.read_one(actor: @system_actor)
+  end
+
+  defp retire(nil), do: :ok
+
+  defp retire(key) do
+    case key |> Ash.Changeset.for_update(:retire, %{}, actor: @system_actor) |> Ash.update() do
+      {:ok, _retired} -> :ok
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  defp create_key(tenant_id) do
+    jwk = JOSE.JWK.generate_key({:ec, @curve})
+    kid = Base.url_encode64(:crypto.strong_rand_bytes(12), padding: false)
+    {_meta, private} = JOSE.JWK.to_map(jwk)
+    {_meta, public} = jwk |> JOSE.JWK.to_public() |> JOSE.JWK.to_map()
+
+    public = Map.merge(public, %{"kid" => kid, "alg" => @algorithm, "use" => "sig"})
+
+    CallerSigningKey
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: tenant_id,
+        kid: kid,
+        algorithm: @algorithm,
+        public_jwk: public,
+        encrypted_private_key: Vault.encrypt!(Jason.encode!(private))
+      },
+      actor: @system_actor
+    )
+    |> Ash.create()
+  end
+
+  defp private_jwk(key) do
+    with {:ok, json} <- Vault.safe_decrypt(key.encrypted_private_key),
+         {:ok, map} <- Jason.decode(json) do
+      {:ok, JOSE.JWK.from_map(map)}
+    end
+  end
+end

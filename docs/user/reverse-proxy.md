@@ -264,7 +264,13 @@ a token unexpired, signed by the issuer and for one of its audiences, a
 certificate registered, on and within its validity), its proxy user is
 active and may sign in at this site, and the tenant is enabled. The
 request then goes on without the header the key or token came in: no
-pipeline, recording or upstream sees it. Its pipelines see the caller, so
+pipeline, recording or upstream sees it. **Pass the token on to the
+upstream**, under the token method, keeps a token that signed in in its
+`Authorization` header, for an upstream that checks the same token
+itself; pipelines and the recording then see it as any `Authorization`
+header, under the tenant's redaction settings. An API key is never passed
+on. To tell an upstream who the caller is without passing a credential,
+use an [Assert caller](plugin-assert_caller.md) step. Its pipelines see the caller, so
 a [Caller Group](pipelines.md#conditions) condition matches the caller's
 groups, a pipeline's
 [access settings](pipelines.md#who-may-run-a-pipeline) refuse a caller
@@ -290,8 +296,8 @@ licence lapses, and its credentials keep signing in: a protected API does
 not open by itself. Changing the policy then needs the licence, except
 going back to Open. Over the MCP tools the fields are `sign_in` (`open`,
 `optional`, `required`), `sign_in_methods` (`api_key`, `jwt`,
-`client_certificate`), `api_key_header` and `trusted_issuer_ids` on
-`create_reverse_site` and `update_reverse_site`.
+`client_certificate`), `api_key_header`, `trusted_issuer_ids` and
+`pass_token_upstream` on `create_reverse_site` and `update_reverse_site`.
 
 A change to a key, a token subject, a trusted issuer or a proxy user
 applies to the next request on the node that made it, and on the other

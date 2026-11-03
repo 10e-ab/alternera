@@ -418,6 +418,11 @@
               name="site_form[api_key_header]"
               value={@site_form["api_key_header"]}
             />
+            <input
+              type="hidden"
+              name="site_form[pass_token_upstream]"
+              value={@site_form["pass_token_upstream"]}
+            />
           <% else %>
             <fieldset id="reverse-site-sign-in-methods" class="space-y-1 border-0 p-0 m-0 min-w-0">
               <legend class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -498,6 +503,15 @@
                   </.alternera_badge>
                 </label>
               </fieldset>
+              <%!-- Unticked posts the hidden "false". --%>
+              <input type="hidden" name="site_form[pass_token_upstream]" value="false" />
+              <.alternera_checkbox
+                id="reverse-site-pass-token-upstream"
+                label="Pass the token on to the upstream"
+                name="site_form[pass_token_upstream]"
+                checked={@site_form["pass_token_upstream"] == "true"}
+                help="For an upstream that checks the same token itself. Off: the proxy removes it before pipelines and the upstream see the request."
+              />
             <% else %>
               <input
                 :for={id <- List.wrap(@site_form["trusted_issuer_ids"])}
@@ -505,6 +519,11 @@
                 type="hidden"
                 name="site_form[trusted_issuer_ids][]"
                 value={id}
+              />
+              <input
+                type="hidden"
+                name="site_form[pass_token_upstream]"
+                value={@site_form["pass_token_upstream"]}
               />
             <% end %>
 
@@ -532,6 +551,14 @@
           {sign_in_help(to_string(@editing_site.sign_in))}
           <span id="reverse-site-sign-in-unlicensed-methods">
             Callers sign in with: {sign_in_methods_label(@editing_site.sign_in_methods)}.
+          </span>
+          <span
+            :if={
+              @editing_site.pass_token_upstream && :jwt in (@editing_site.sign_in_methods || [])
+            }
+            id="reverse-site-sign-in-unlicensed-pass-token"
+          >
+            Tokens go on to the upstream.
           </span>
           This policy stays in force; changing it needs the client auth licence.
         </.callout>

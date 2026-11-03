@@ -369,6 +369,8 @@ defmodule AlterneraProxyWeb.Router do
         :create_trusted_issuer,
         :update_trusted_issuer,
         :delete_trusted_issuer,
+        :get_caller_assertion_keys,
+        :rotate_caller_signing_key,
         # Admin tools - Tenant Members
         :list_tenant_members,
         :add_tenant_member,
@@ -547,6 +549,12 @@ defmodule AlterneraProxyWeb.Router do
   # config/prod.exs so a plain-HTTP probe is not answered with a 301.
   scope "/", AlterneraProxyWeb do
     get "/up", UpController, :show
+  end
+
+  # A tenant's caller-assertion keys, fetched by upstreams with no session
+  # and any Accept, so outside every pipeline (CallerKeysController).
+  scope "/.well-known/alternera", AlterneraProxyWeb do
+    get "/:tenant_id/jwks.json", CallerKeysController, :show
   end
 
   # Webhook routes: the `:api` pipeline requires an API key (or session

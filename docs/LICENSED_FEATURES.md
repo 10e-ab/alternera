@@ -117,7 +117,7 @@ Every feature falls into one of three categories:
 | `advanced_retention` | Config surface | Per-table retention, non-week partition intervals, cleanup-cadence tuning | Free: one weekly retention value (0–12, 0 = keep forever) for **all** tables + fixed 1h cleanup; the worker drives every table from it |
 | `configuration_plugin` | Config surface + runtime | The Configuration plugin: a pipeline step that sets `retry_policy`, `timeout_ms` or `protocol_preference` for the requests the pipeline matches; adding or changing such a step, and running it | Pipelines match and run their Rewrite and Transform steps as before; the Add step picker omits Configuration; stored Configuration steps (from a licensed period or the API) are kept, shown read-only, and skipped as `:unlicensed`; import drops them with a warning |
 | `masking_access` | Config surface + read path | The `view_unmasked` flag on a membership and on an API key, and the tenant setting `allow_filter_on_masked_data` | Masking works as before and administrators see recorded values; stored flags are kept but ignored; the search setting is ignored and every search matches stored values |
-| `client_auth` | Config surface + runtime | Groups on proxy users and the `caller_group` pipeline condition that matches them (`Proxy.CallerGroups`); API keys, trusted issuers and token subjects, where a proxy user may sign in, proxy users with no forward methods, the sign-in policy and methods of reverse sites, and access blocks on pipelines (data-layer policies, proxy-users and reverse-sites tabs, pipeline editor, MCP) | No groups, keys, issuers, subjects, sites, sign-in policy or access block can be set; stored ones can be cleared, keys and issuers turned off and deleted. Every caller has no groups, so a stored `caller_group` condition matches nothing. A stored sign-in policy, existing keys and stored access blocks keep working: a lapse does not open a protected API |
+| `client_auth` | Config surface + runtime | Groups on proxy users and the `caller_group` pipeline condition that matches them (`Proxy.CallerGroups`), and the `caller_scope` condition on a token's scopes; API keys, trusted issuers and token subjects, where a proxy user may sign in, proxy users with no forward methods, the sign-in policy and methods of reverse sites, and access blocks on pipelines (data-layer policies, proxy-users and reverse-sites tabs, pipeline editor, MCP) | No groups, keys, issuers, subjects, sites, sign-in policy or access block can be set; stored ones can be cleared, keys and issuers turned off and deleted. Every caller has no groups, so a stored `caller_group` condition matches nothing. A stored sign-in policy, existing keys and stored access blocks keep working: a lapse does not open a protected API |
 | `assistant` | Free (in `@free_features`) | The assistant sidebar, its System card, the conversation key and the assistant MCP tools (`Assistant.Availability.licensed?/0`) | Free: a super admin chats with the assistant once a backend is set up on the System tab |
 
 ## Per-feature detail
@@ -279,7 +279,8 @@ hidden.
 Client authentication (`docs/API_GATEWAY_AUTH_DESIGN.md`):
 - `ProxyUser.groups`, names a tenant gives its proxy users, and the
   `caller_group` pipeline condition that holds when the request's proxy user
-  is in a named group;
+  is in a named group, and the `caller_scope` condition that holds when the
+  token the request signed in with carries a named scope;
 - API keys (`Accounts.ProxyUserApiKey`) a proxy user signs in with at a
   reverse site, the sites it may sign in at (`ProxyUser.all_reverse_sites`,
   `ProxyUser.reverse_site_ids`), and a proxy user with no forward-proxy
@@ -296,21 +297,30 @@ Client authentication (`docs/API_GATEWAY_AUTH_DESIGN.md`):
   `Pipeline.access_proxy_users`, `Pipeline.access_scopes`), checked by
   `Pipelines.Access` when the pipeline is picked: a caller it does not allow
   gets 403 `forbidden`.
+- the Assert caller pipeline step (`Plugins.AssertCaller`), which tells an
+  upstream who the caller is in a JWT the tenant signs
+  (`Proxy.CallerAssertion`), and a reverse site that passes a token that
+  signed in on to the upstream (`ReverseSite.pass_token_upstream`).
 
 **Free tier:** proxy users and reverse sites work as before. Setting non-empty
 groups, sites, all sites, no forward methods, a sign-in policy other than open,
-sign-in methods, a key header or trusted issuers on a site is forbidden, and
+sign-in methods, a key header, trusted issuers or passing tokens on on a
+site is forbidden, and
 so are creating a key, an issuer or a subject mapping, changing what an issuer
 trusts and setting a pipeline's access block; clearing stored values stays
 allowed, and keys and issuers can still be turned off and deleted, so a lapsed
 install is not locked into them. At run time every caller has no groups, so a
 stored `caller_group` condition matches nothing (and a negated one everything)
 from the next request on, and a token caller with no proxy user has none
-either. A stored sign-in policy keeps applying and existing credentials keep
+either. A stored `caller_scope` condition keeps reading the scopes of the
+tokens that still sign in. A stored sign-in policy keeps applying and existing credentials keep
 signing in: a lapse must not open an API that asked callers to sign
 in. A stored access block keeps applying for the same reason; with no groups,
 one by groups refuses every caller until it is cleared. The condition editor
-does not offer the type; a stored one still renders.
+offers neither caller type; a stored one still renders. A stored Assert caller step
+is kept but not applied, as any step of an unlicensed plugin; the tenant's
+signing key stays published and can still be rotated, so an exposed key can
+always be replaced.
 
 **Enforcement:**
 - `lib/alternera_proxy/accounts/proxy_user.ex` — policy on `:groups`,
@@ -323,8 +333,11 @@ does not offer the type; a stored one still renders.
 - `lib/alternera_proxy/accounts/proxy_user_jwt_subject.ex` — `forbid_unless
   :client_auth` on create; destroy is free
 - `lib/alternera_proxy/proxy/reverse_site.ex` — policy on `:sign_in`,
-  `:sign_in_methods`, `:api_key_header` and `:trusted_issuer_ids` via
-  `ChangingAnyAttribute`
+  `:sign_in_methods`, `:api_key_header`, `:trusted_issuer_ids` and
+  `:pass_token_upstream` via `ChangingAnyAttribute`
+- `lib/alternera_proxy/plugins/assert_caller.ex` — `feature: :client_auth`,
+  so the runner does not call it and the editor does not offer it without
+  the feature
 - `lib/alternera_proxy/pipelines/pipeline.ex` — policy on `:access_groups`,
   `:access_proxy_users` and `:access_scopes` via `ChangingAnyAttribute` (the MCP pipeline tools
   run with the actor, so the policy applies there too)
@@ -335,7 +348,7 @@ does not offer the type; a stored one still renders.
   without the feature, as `Proxy.JwtSignIn` does for an unmapped caller's
   token groups
 - `lib/alternera_proxy_web/components/condition_editor.ex` —
-  `caller_group_offered?/0`
+  `caller_offered?/0`
 - `lib/alternera_proxy_web/live/tenant_show/proxy_users_tab.ex` — the groups
   field
 

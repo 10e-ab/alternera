@@ -21,6 +21,11 @@ defmodule AlterneraProxy.Proxy.ReverseSignIn do
   | `:optional` | goes on, anonymous | signed in, credential removed | 401 |
   | `:required` | 401 | signed in, credential removed | 401 |
 
+  The credential that signed in is removed, except a token at a site with
+  `pass_token_upstream`, which goes on for an upstream that checks it
+  itself; a client certificate belongs to the connection and has nothing
+  to remove.
+
   A credential that is presented and fails is refused, never taken for
   anonymous, whatever else the request presents. Two that sign in as
   different callers are refused as well. A credential of a method the site
@@ -60,8 +65,8 @@ defmodule AlterneraProxy.Proxy.ReverseSignIn do
   The sign-in answer for a request with `headers` (lower-case names) at the
   reverse site `reverse` (the codec's `reverse` context: `site_id`,
   `sign_in`, `sign_in_methods`, `api_key_header`, `trusted_issuer_ids`,
-  `client_certificate_der`), of tenant `tenant_id`. A request that is not on a
-  reverse site (`reverse` nil) is `:open`.
+  `pass_token_upstream`, `client_certificate_der`), of tenant `tenant_id`. A
+  request that is not on a reverse site (`reverse` nil) is `:open`.
   """
   @spec check(map() | nil, [{String.t(), String.t()}], String.t() | nil) :: result()
   def check(nil, _headers, _tenant_id), do: :open
@@ -116,7 +121,7 @@ defmodule AlterneraProxy.Proxy.ReverseSignIn do
 
   defp attempt(:jwt, reverse, headers, tenant_id) do
     case JwtSignIn.check(reverse, bearer(headers), tenant_id) do
-      {:ok, identity} -> {:ok, identity, ["authorization"]}
+      {:ok, identity} -> {:ok, identity, token_drop(reverse)}
       other -> other
     end
   end
@@ -127,6 +132,11 @@ defmodule AlterneraProxy.Proxy.ReverseSignIn do
       _ -> :absent
     end
   end
+
+  # A site that passes tokens on keeps the header for the upstream, which
+  # checks the same token itself; otherwise it goes, as an API key does.
+  defp token_drop(%{pass_token_upstream: true}), do: []
+  defp token_drop(_reverse), do: ["authorization"]
 
   defp certificate(der, site_id, tenant_id) do
     case ProxyClientCertStore.match_at_reverse_site(der, site_id) do

@@ -54,6 +54,7 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
           required(:display_name) => String.t(),
           required(:tenant_id) => String.t(),
           required(:trusted_issuer_id) => String.t(),
+          required(:token_iss) => String.t(),
           required(:subject) => String.t(),
           required(:scopes) => [String.t()],
           optional(:groups) => [String.t()]
@@ -207,6 +208,7 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
            display_name: subject,
            tenant_id: issuer.tenant_id,
            trusted_issuer_id: issuer.id,
+           token_iss: issuer.issuer,
            subject: subject,
            scopes: scopes,
            groups: claim_groups(issuer, claims)
@@ -224,6 +226,7 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
              display_name: user.display_name,
              tenant_id: issuer.tenant_id,
              trusted_issuer_id: issuer.id,
+             token_iss: issuer.issuer,
              subject: subject,
              scopes: scopes
            }}

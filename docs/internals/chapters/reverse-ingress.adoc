@@ -725,19 +725,58 @@ carry `all_reverse_sites` and `reverse_site_ids`, refreshed with the store
 on every write to a proxy user. A plain HTTP request carries no
 certificate.
 
+==== Telling the upstream who the caller is
+
+The `assert_caller` step (`Plugins.AssertCaller`, a plugin of the
+`client_auth` feature, request side) writes a JWT that
+`Proxy.CallerAssertion` signs with the tenant's key into the header it
+names, `alternera-caller` by default, after removing every spelling of
+that header the client sent. The claims are `iss`
+(`CallerAssertion.issuer/1`: the web endpoint's public URL,
+`EndpointConfig.url/1`, plus `/.well-known/alternera/<tenant_id>`), `aud`
+(the step's `audience`), `sub` (`proxy_user_id`, else the token's
+`subject`), `auth_method`, `proxy_user_id`, `token_iss` and `token_sub`
+for a JWT caller, `groups` and `scope` when non-empty, `iat`, `nbf`, `exp`
+(`lifetime_seconds` later, 60 by default, 5 to 3600) and a random `jti`.
+A request with neither a proxy user nor a subject is anonymous: the step
+fails with `unauthenticated` and status 401, or with `anonymous: skip`
+goes on without the header. The header goes into the exchange's
+`redact_headers` directive. A preview (`dry_run?`) writes a description
+instead of a token and makes no key.
+
+The key is an `Accounts.CallerSigningKey`: one per tenant with no
+`retired_at` (a partial unique index), ES256 on P-256, its private JWK
+encrypted with `AlterneraProxy.Vault`. The first assertion of a tenant
+creates it; two creating at once meet the index and the loser reads the
+winner's. `CallerAssertion` caches the decrypted key per tenant in the ETS
+table `:proxy_caller_signing_keys` for `client_api_key_cache_ttl_ms`.
+`CallerAssertion.rotate/1` retires the key and creates the next, dropping
+this node's entry; another node signs with the old key until its entry
+expires. `GET /.well-known/alternera/:tenant_id/jwks.json`
+(`AlterneraProxyWeb.CallerKeysController`, outside every router pipeline,
+as `/up` is) publishes the public JWKs of the signing key and of the keys
+retired within `CallerAssertion.retired_key_ttl_s/0`, a day, with
+`Cache-Control: public, max-age=300`. A tenant with no key and an id that
+names no tenant both get `{"keys": []}`; an id that is no UUID gets 404.
+
 ==== In the codecs
 
 A request that signs in carries the connection's `auth_info` (`method:
 :reverse_site`) merged with the identity: `method` (`:api_key`, `:jwt` or
 `:client_certificate`), `proxy_user_id` (nil for an unmapped JWT caller),
 `display_name`, `tenant_id`, and for a key `api_key_id`, for a JWT
-`trusted_issuer_id`, `subject`, `scopes` and, unmapped, `groups`. The
+`trusted_issuer_id`, `token_iss`, `subject`, `scopes` and, unmapped,
+`groups`. The
 pipelines see it, so `Proxy.CallerGroups` stamps the user's groups for
-`caller_group` conditions and `Pipelines.Access` reads groups and scopes
+`caller_group` conditions, `caller_scope` conditions read the scopes and
+`Pipelines.Access` reads groups and scopes
 (<<pipeline-access>>); the mock and test matchers see it; and the
 recording carries `auth_method` and the user. The headers the credentials
 were in are removed from the head first, so no step, recording or upstream
-sees them.
+sees them, except `Authorization` at a site with `pass_token_upstream`
+when a JWT signed in: it goes on, for an upstream that checks the same
+token, and the steps and the recording see it as any `Authorization`
+header, under the tenant's redaction. An API key is always removed.
 
 * `H1PoolForwarder.forward_admitted_request/2` resets `auth_info` to the
   connection's (`connection_auth_info`) for every request, then checks. A

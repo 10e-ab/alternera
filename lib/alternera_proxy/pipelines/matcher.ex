@@ -254,6 +254,12 @@ defmodule AlterneraProxy.Pipelines.Matcher do
         "value" => "a group the proxy user the request authenticated as belongs to"
       }
     },
+    "caller_scope" => %{
+      operators: ~w(equals),
+      keys: %{
+        "value" => "a scope the token the request signed in with at a reverse site carries"
+      }
+    },
     "url" => %{
       operators: ~w(equals equals_without_query starts_with contains regex wildcard),
       keys: %{"pattern" => "the full request URL"}

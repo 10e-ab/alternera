@@ -874,6 +874,14 @@ defmodule AlterneraProxy.Mcp do
       description "Delete a trusted issuer; its tokens stop signing in on the next request."
     end
 
+    tool :get_caller_assertion_keys, AlterneraProxy.Mcp.AdminTools, :get_caller_assertion_keys do
+      description "Show the issuer and key set URL upstreams verify caller assertions with, and the key that signs now."
+    end
+
+    tool :rotate_caller_signing_key, AlterneraProxy.Mcp.AdminTools, :rotate_caller_signing_key do
+      description "Make a new caller-assertion signing key; the old one stays published for a day."
+    end
+
     tool :list_proxy_user_jwt_subjects,
          AlterneraProxy.Mcp.AdminTools,
          :list_proxy_user_jwt_subjects do

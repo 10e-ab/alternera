@@ -21,6 +21,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyJwtCertSignInTest do
   import AlterneraProxy.TestHelpers, only: [assert_eventually: 1, create_proxy_user: 2]
 
   alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Proxy.CallerAssertion
   alias AlterneraProxy.Proxy.JwtSignIn
   alias AlterneraProxy.SecureIngressTestHelpers
   alias AlterneraProxy.Test.MtlsFixtures
@@ -30,7 +31,11 @@ defmodule AlterneraProxy.Integration.ReverseProxyJwtCertSignInTest do
   setup do
     put_client_auth_feature()
     Stub.install()
-    on_exit(fn -> JwtSignIn.clear() end)
+
+    on_exit(fn ->
+      JwtSignIn.clear()
+      CallerAssertion.clear()
+    end)
 
     listeners = start_reverse_listeners!()
     tenant = create_reverse_tenant!()
@@ -178,6 +183,69 @@ defmodule AlterneraProxy.Integration.ReverseProxyJwtCertSignInTest do
 
       assert {:ok, %{status: 403}} = request.("/orders-r", "orders:read")
       assert upstream_request_count(ctx.upstream) == 0
+    end
+
+    test "a site that passes tokens on sends the one that signed in to the upstream", ctx do
+      update_reverse_site!(ctx.site, %{pass_token_upstream: true})
+      token = token(ctx.key, ctx.claims)
+
+      assert {:ok, %{status: 200}} =
+               h1_request(ctx.http_port, "GET", "/jwt-passed", [
+                 {"Host", ctx.host},
+                 {"Authorization", "Bearer " <> token}
+               ])
+
+      assert [forwarded] = upstream_requests(ctx.upstream)
+      assert forwarded =~ "Bearer " <> token
+    end
+
+    test "an Assert caller step tells the upstream who signed in, verifiably", ctx do
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "assert the caller",
+        host_pattern: ctx.host,
+        enabled: true,
+        priority: 10,
+        on_receive: [
+          %{
+            "id" => "assert",
+            "plugin" => "assert_caller",
+            "settings" => %{"audience" => "orders-service"}
+          }
+        ]
+      })
+
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
+      token = token(ctx.key, Map.put(ctx.claims, "scope", "orders:read"))
+
+      assert {:ok, %{status: 200}} =
+               h1_request(ctx.http_port, "GET", "/asserted", [
+                 {"Host", ctx.host},
+                 {"Authorization", "Bearer " <> token},
+                 {"Alternera-Caller", "forged"}
+               ])
+
+      assert [forwarded] = upstream_requests(ctx.upstream)
+      refute forwarded =~ "forged"
+
+      [_, assertion] = Regex.run(~r/alternera-caller: ([^\r\n]+)/i, forwarded)
+      {:ok, %{"keys" => keys}} = CallerAssertion.key_set(ctx.tenant.id)
+      [jwk] = Enum.map(keys, &JOSE.JWK.from_map/1)
+
+      assert {true, %JOSE.JWT{fields: claims}, _} =
+               JOSE.JWT.verify_strict(jwk, ["ES256"], assertion)
+
+      assert claims["sub"] == ctx.user.id
+      assert claims["aud"] == "orders-service"
+      assert claims["auth_method"] == "jwt"
+      assert claims["token_sub"] == "orders-client"
+      assert claims["groups"] == ["partners"]
+      assert claims["scope"] == "orders:read"
+
+      assert_eventually(fn ->
+        assert [[headers]] = exchange_rows(ctx.tenant.id, "/asserted", "request_headers::text")
+        refute headers =~ assertion
+      end)
     end
   end
 

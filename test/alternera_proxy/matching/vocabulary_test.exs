@@ -69,6 +69,7 @@ defmodule AlterneraProxy.Matching.VocabularyTest do
                  "client_ip",
                  "proxy_user",
                  "caller_group",
+                 "caller_scope",
                  "boolean",
                  "request_body",
                  "request_body_json",
@@ -163,6 +164,13 @@ defmodule AlterneraProxy.Matching.VocabularyTest do
     test "caller_group" do
       c = %{"type" => "caller_group", "value" => "partners"}
       assert_both(c, base_request(%{auth_info: %{groups: ["ops", "partners"]}}), true)
+      assert_both(c, base_request(), false)
+    end
+
+    test "caller_scope" do
+      c = %{"type" => "caller_scope", "value" => "orders:write"}
+      assert_both(c, base_request(%{auth_info: %{scopes: ["orders:read", "orders:write"]}}), true)
+      assert_both(c, base_request(%{auth_info: %{scopes: ["Orders:Write"]}}), false)
       assert_both(c, base_request(), false)
     end
 

@@ -321,6 +321,12 @@
             tenant={@tenant}
             current_user={@current_user}
           />
+          <%!-- The keys an Assert caller step signs with, for upstreams to check. --%>
+          <.live_component
+            module={CallerAssertionKeysTab}
+            id="caller-assertion-keys-tab"
+            tenant={@tenant}
+          />
         </div>
       <% end %>
     <% "variables" -> %>

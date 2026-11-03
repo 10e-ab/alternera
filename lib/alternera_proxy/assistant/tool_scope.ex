@@ -258,6 +258,8 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :list_proxy_user_jwt_subjects,
     :create_proxy_user_jwt_subject,
     :delete_proxy_user_jwt_subject,
+    :get_caller_assertion_keys,
+    :rotate_caller_signing_key,
     :list_tenant_members,
     # Certificates and reverse sites (key material is write-only)
     :list_tenant_certificates,
@@ -336,6 +338,7 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :update_trusted_issuer,
     :delete_trusted_issuer,
     :delete_proxy_user_jwt_subject,
+    :rotate_caller_signing_key,
     :delete_tenant_certificate,
     :delete_proxy_client_cert,
     :delete_upstream_ca_cert,

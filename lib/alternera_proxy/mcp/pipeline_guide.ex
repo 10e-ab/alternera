@@ -202,6 +202,21 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     On an installation without the auth_profiles licence feature a new or
     changed authorize step is refused, and stored ones are not applied.
     """,
+    "assert_caller" => """
+    settings: {"audience": "<what the upstream calls itself>" (required),
+               "lifetime_seconds": 5..3600 (60), "header": "Alternera-Caller",
+               "anonymous": "fail|skip"}
+    Request side only. Adds a short-lived ES256 JWT the tenant signs, naming
+    the signed-in caller: sub (proxy user id, or an unmapped token caller's
+    subject), auth_method, proxy_user_id, token_iss/token_sub, groups,
+    scope, aud = audience, iss = the tenant's issuer. The upstream verifies
+    it against the key set get_caller_assertion_keys names. A header of the
+    same name the client sent is removed; the header written is redacted in
+    the recording. An anonymous caller fails with unauthenticated (401), or
+    goes on without the header with "anonymous": "skip".
+    On an installation without the client_auth licence feature a new or
+    changed assert_caller step is refused, and stored ones are not applied.
+    """,
     "respond" => """
     settings: {"status": 200 or "${error.status}", "headers": [{"name": ..., "value": ...}],
                "body": "<template>" | "body_from": <location>,

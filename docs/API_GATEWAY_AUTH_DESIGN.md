@@ -1,9 +1,10 @@
 # Who may call an API through the proxy
 
-Design note, 2026-11-03. Status: steps 1 to 4 built (groups and the
+Design note, 2026-11-03. Status: steps 1 to 5 built (groups and the
 `caller_group` condition; API keys and the reverse sites' sign-in policy;
 access blocks on pipelines; JWTs of trusted issuers and client
-certificates at the reverse door, see "Order of work"); the rest proposed. Written against the code
+certificates at the reverse door; the caller assertion, see "Order of
+work"); step 6 proposed. Written against the code
 at cc31da703.
 
 ## The goal
@@ -190,9 +191,18 @@ password, IP and client certificate sign-in keep working without it.
    reverse TLS listener asks for a certificate only at a site that accepts
    one; `Pipeline.access_scopes`, all required. Decided for the open
    question below: an unmapped caller signs in only where its issuer says
-   so, and then carries the groups of the issuer's groups claim. The
-   `caller.*` conditions and passing a consumed token on are still to do.
-5. Stripping the consumed credential; the `Alternera-Caller` assertion.
+   so, and then carries the groups of the issuer's groups claim.
+5. Built: the credential that signed in is removed at the door (since
+   step 2), except a token at a site with `ReverseSite.pass_token_upstream`;
+   the Assert caller step (`Plugins.AssertCaller`) adds an
+   `Alternera-Caller` JWT signed with the tenant's key
+   (`Accounts.CallerSigningKey`, ES256, made on first use, rotated by the
+   tenant admin, a retired key published for a day), published at
+   `/.well-known/alternera/<tenant_id>/jwks.json` on the web port
+   (`Proxy.CallerAssertion`, `CallerKeysController`); the `caller_scope`
+   condition. Decided: one key per tenant, the key set on the web port, a
+   step rather than a site setting. A Call step's pipeline still does not
+   check its access block: the calling pipeline chose to call it.
 6. Later: the built-in client credentials token endpoint, token
    introspection (RFC 7662), token exchange, an external policy step.
 

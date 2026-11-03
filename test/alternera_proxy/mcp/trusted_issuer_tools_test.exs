@@ -146,4 +146,22 @@ defmodule AlterneraProxy.Mcp.TrustedIssuerToolsTest do
                run(:delete_trusted_issuer, %{trusted_issuer_id: ctx.issuer.id}, ctx)
     end
   end
+
+  describe "caller assertion keys" do
+    test "show the issuer and key set URL, and rotate without the licence", ctx do
+      set_licence(false)
+      tenant_id = ctx.tenant.id
+
+      assert {:ok, %{issuer: issuer, key_set_url: url, signing_key: nil}} =
+               run(:get_caller_assertion_keys, %{}, ctx)
+
+      assert issuer =~ "/.well-known/alternera/#{tenant_id}"
+      assert url == issuer <> "/jwks.json"
+
+      assert {:ok, %{signing_key: %{kid: kid, algorithm: "ES256"}}} =
+               run(:rotate_caller_signing_key, %{}, ctx)
+
+      assert {:ok, %{signing_key: %{kid: ^kid}}} = run(:get_caller_assertion_keys, %{}, ctx)
+    end
+  end
 end

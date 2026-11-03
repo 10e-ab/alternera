@@ -1112,6 +1112,14 @@ defmodule AlterneraProxy.Testing.TestMatcher do
     }
   end
 
+  defp dispatch_extract_details("caller_scope", condition, request) do
+    %{
+      type: "caller_scope",
+      expected: Map.get(condition, "value"),
+      actual: Matching.request_caller_scopes(request)
+    }
+  end
+
   defp dispatch_extract_details(_, _condition, _request) do
     %{type: "unknown", expected: nil, actual: nil}
   end

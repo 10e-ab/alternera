@@ -20,6 +20,7 @@ defmodule AlterneraProxy.Proxy.Authenticator do
   alias AlterneraProxy.Accounts.ProxyUser
   alias AlterneraProxy.Proxy.ApiKeySignIn
   alias AlterneraProxy.Proxy.AuthRateLimiter
+  alias AlterneraProxy.Proxy.CallerAssertion
   alias AlterneraProxy.Proxy.CallerGroups
   alias AlterneraProxy.Proxy.InternalAuth
   alias AlterneraProxy.Proxy.JwtSignIn
@@ -88,6 +89,7 @@ defmodule AlterneraProxy.Proxy.Authenticator do
     CallerGroups.init_cache()
     ApiKeySignIn.init_cache()
     JwtSignIn.init_cache()
+    CallerAssertion.init_cache()
 
     # Don't pre-load IP addresses during init - they'll be loaded on first auth attempt
     # This avoids trying to access the Repo before it's started
@@ -1201,6 +1203,7 @@ defmodule AlterneraProxy.Proxy.Authenticator do
     CallerGroups.clear()
     ApiKeySignIn.clear()
     JwtSignIn.clear()
+    CallerAssertion.clear()
 
     if table_exists?(auth_table) do
       :ets.delete_all_objects(auth_table)

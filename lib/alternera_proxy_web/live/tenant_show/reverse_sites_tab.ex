@@ -516,7 +516,8 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
       "sign_in" => "open",
       "sign_in_methods" => ["api_key"],
       "api_key_header" => "",
-      "trusted_issuer_ids" => []
+      "trusted_issuer_ids" => [],
+      "pass_token_upstream" => "false"
     }
   end
 
@@ -544,7 +545,8 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
       "sign_in" => to_string(site.sign_in),
       "sign_in_methods" => Enum.map(site.sign_in_methods || [:api_key], &to_string/1),
       "api_key_header" => site.api_key_header || "",
-      "trusted_issuer_ids" => site.trusted_issuer_ids || []
+      "trusted_issuer_ids" => site.trusted_issuer_ids || [],
+      "pass_token_upstream" => to_string(site.pass_token_upstream == true)
     }
   end
 
@@ -588,7 +590,8 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
   # Open they are hidden fields, kept so going back brings them back; a site
   # that signs callers in needs a method, and the token method an issuer.
   # Only issuers of this tenant that the form lists are saved, so a deleted
-  # one drops out on the next save.
+  # one drops out on the next save. Pass the token on is a checkbox under
+  # the issuers, and a hidden field whenever they are hidden.
   defp client_auth_attrs(_params, %{client_auth_licensed: false}), do: {:ok, %{}}
 
   defp client_auth_attrs(params, assigns) do
@@ -605,7 +608,8 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
     base = %{
       sign_in: sign_in,
       api_key_header: params["api_key_header"] |> to_string() |> String.trim() |> blank_to_nil(),
-      trusted_issuer_ids: issuer_ids
+      trusted_issuer_ids: issuer_ids,
+      pass_token_upstream: params["pass_token_upstream"] == "true"
     }
 
     cond do

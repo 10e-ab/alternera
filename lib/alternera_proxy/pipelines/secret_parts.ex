@@ -47,7 +47,7 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
   # The plugins this module has a rule for. A plugin missing here writes
   # every part (fail-safe), and `SecretPartsTest` fails until someone
   # decides its parts.
-  @known ~w(rewrite transform set script map validate request respond fail configuration authorize call for_each return throttle circuit_breaker close continue upstream store)
+  @known ~w(rewrite transform set script map validate request respond fail configuration authorize assert_caller call for_each return throttle circuit_breaker close continue upstream store)
 
   @doc "The plugin ids this module has a rule of their own for."
   @spec known_plugins() :: [String.t()]
@@ -136,6 +136,8 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
   # kept out of the recording by the `redact_headers` directive it returns
   # (`Plugins.Authorize`), never a stamped reference.
   defp secret("authorize", _settings, _direction, _refs, _writes), do: []
+  # Its settings resolve no template: the audience is sent as written.
+  defp secret("assert_caller", _settings, _direction, _refs, _writes), do: []
 
   # The callee's result may hold what its steps stamped: every part the
   # Call writes it to.
@@ -185,6 +187,7 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
 
   # The request's Authorization header (`Plugins.Authorize`).
   defp writes("authorize", _settings, _direction), do: [:request_headers]
+  defp writes("assert_caller", _settings, _direction), do: [:request_headers]
 
   defp writes("rewrite", _settings, "response"), do: [:response_headers]
 

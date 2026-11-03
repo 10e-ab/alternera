@@ -12,6 +12,7 @@ defmodule AlterneraProxy.Mcp.AdminTools do
   alias AlterneraProxy.Accounts.User
   alias AlterneraProxy.Accounts.UserTenantMembership
   alias AlterneraProxy.Pipelines.Runtime, as: PipelinesRuntime
+  alias AlterneraProxy.Proxy.CallerAssertion
   alias AlterneraProxy.Testing.AuthProfile
   alias AlterneraProxy.Testing.AuthTokenCache
   alias AlterneraProxy.Testing.TestsRuntime
@@ -1146,6 +1147,63 @@ defmodule AlterneraProxy.Mcp.AdminTools do
       end
     end
 
+    action :get_caller_assertion_keys, :map do
+      description """
+      Show where upstreams verify the tenant's caller assertions (the
+      Alternera-Caller token an Assert caller step adds): the issuer (iss)
+      and the key set URL, and the key that signs now (none until the first
+      assertion is signed). Never needs a licence.
+      """
+
+      run fn _input, context ->
+        try do
+          {_actor, tenant_id, _opts} = extract_context(context)
+
+          case CallerAssertion.current_key(tenant_id) do
+            {:ok, key} ->
+              {:ok,
+               %{
+                 issuer: CallerAssertion.issuer(tenant_id),
+                 key_set_url: CallerAssertion.key_set_url(tenant_id),
+                 signing_key: format_signing_key(key),
+                 retired_key_published_seconds: CallerAssertion.retired_key_ttl_s()
+               }}
+
+            {:error, detail} ->
+              {:error, "Failed to read the signing key: #{detail}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in get_caller_assertion_keys: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :rotate_caller_signing_key, :map do
+      description """
+      Retire the tenant's caller-assertion signing key and make a new one.
+      The old key stops signing at once on this node and within 30 seconds
+      on the others, and stays in the published key set for a day. Never
+      needs a licence.
+      """
+
+      run fn _input, context ->
+        try do
+          {_actor, tenant_id, _opts} = extract_context(context)
+
+          case CallerAssertion.rotate(tenant_id) do
+            {:ok, key} -> {:ok, %{signing_key: format_signing_key(key)}}
+            {:error, detail} -> {:error, "Failed to rotate the signing key: #{detail}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in rotate_caller_signing_key: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
     action :delete_trusted_issuer, :map do
       description """
       Delete a trusted issuer and its subject mappings. Its tokens stop
@@ -2182,7 +2240,8 @@ defmodule AlterneraProxy.Mcp.AdminTools do
       authorize_if {AlterneraProxy.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
     end
 
-    # Trusted issuers and JWT subjects: tenant_admin, as their own policies.
+    # Trusted issuers, JWT subjects and the caller-assertion key: tenant_admin,
+    # as their own policies.
     policy action([
              :list_trusted_issuers,
              :create_trusted_issuer,
@@ -2190,7 +2249,9 @@ defmodule AlterneraProxy.Mcp.AdminTools do
              :delete_trusted_issuer,
              :list_proxy_user_jwt_subjects,
              :create_proxy_user_jwt_subject,
-             :delete_proxy_user_jwt_subject
+             :delete_proxy_user_jwt_subject,
+             :get_caller_assertion_keys,
+             :rotate_caller_signing_key
            ]) do
       authorize_if {AlterneraProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end
@@ -2454,6 +2515,11 @@ defmodule AlterneraProxy.Mcp.AdminTools do
        "feature_not_licensed: changing #{Enum.join(changed, ", ")} requires the client_auth licence"}
     end
   end
+
+  defp format_signing_key(nil), do: nil
+
+  defp format_signing_key(key),
+    do: %{kid: key.kid, algorithm: key.algorithm, created_at: key.inserted_at}
 
   defp format_issuer(issuer) do
     Map.take(issuer, [

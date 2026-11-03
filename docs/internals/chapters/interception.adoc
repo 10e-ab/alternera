@@ -595,8 +595,10 @@ legacy aliases are not checked (`:any`). Stored conditions are not
 checked again until a write changes them.
 A `proxy_user` condition's value must be a UUID, and a `caller_group`
 condition's a group name in the form `ProxyUser.groups` stores
-(`^[a-z0-9][a-z0-9._-]{0,63}$`); any other could never equal what the
-request carries.
+(`^[a-z0-9][a-z0-9._-]{0,63}$`); a `caller_scope` condition's value is
+one scope in the grammar `Pipeline.access_scopes` takes (printable ASCII
+other than space, `"` and `\`, at most 128); any other could never equal
+what the request carries.
 
 ==== Tests
 
@@ -4302,7 +4304,12 @@ fast path, so a request no pipeline can match never looks them up, and
 it leaves a request that already carries `:groups` as it is. The doors
 that build `auth_info` do not carry the groups, and neither does a mock
 or spy match or a preview, so a `caller_group` condition there matches
-nothing; the test editor does not offer the type. Then
+nothing; the test editor does not offer the type. The `caller_scope`
+condition needs no stamp: it reads `auth_info.scopes`
+(`Matching.Conditions.request_caller_scopes/1`), which `Proxy.JwtSignIn`
+puts there from the token's scope claim at the reverse door, and which
+any other sign-in leaves out, so it matches nothing there; the test
+editor leaves it out with `caller_group`. Then
 `Pipelines.Evaluator` evaluates the tenant's pipelines
 through the compiled module when one is active for the version the
 request is pinned to, or through the interpreter, and

@@ -49,6 +49,7 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
     AlterneraProxy.Plugins.Script,
     AlterneraProxy.Plugins.Configuration,
     AlterneraProxy.Plugins.Authorize,
+    AlterneraProxy.Plugins.AssertCaller,
     AlterneraProxy.Plugins.Respond,
     AlterneraProxy.Plugins.Fail,
     AlterneraProxy.Plugins.Call,

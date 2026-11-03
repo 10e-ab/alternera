@@ -181,6 +181,10 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
         description "The trusted issuers (list_trusted_issuers) whose tokens sign callers in, for the jwt method; the whole list. Changing it needs the client_auth licensed feature"
       end
 
+      argument :pass_token_upstream, :boolean do
+        description "Whether a token that signed a caller in (jwt) goes on to the upstream in Authorization, for an upstream that checks it itself. Default false: the proxy removes it. Changing it needs the client_auth licensed feature"
+      end
+
       run fn input, context ->
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
@@ -206,7 +210,8 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
               :sign_in,
               :sign_in_methods,
               :api_key_header,
-              :trusted_issuer_ids
+              :trusted_issuer_ids,
+              :pass_token_upstream
             ])
             |> Map.reject(fn {_k, v} -> is_nil(v) end)
             |> Map.reject(fn {k, v} -> k == :api_key_header and v == "" end)
@@ -325,6 +330,10 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
         description "The trusted issuers (list_trusted_issuers) whose tokens sign callers in, for the jwt method; the whole list. Changing it needs the client_auth licensed feature"
       end
 
+      argument :pass_token_upstream, :boolean do
+        description "Whether a token that signed a caller in (jwt) goes on to the upstream in Authorization, for an upstream that checks it itself. Default false: the proxy removes it. Changing it needs the client_auth licensed feature"
+      end
+
       run fn input, context ->
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
@@ -350,7 +359,8 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
               :sign_in,
               :sign_in_methods,
               :api_key_header,
-              :trusted_issuer_ids
+              :trusted_issuer_ids,
+              :pass_token_upstream
             ])
             |> Map.reject(fn {_k, v} -> is_nil(v) end)
             |> keep_explicit_cap_nil(input.arguments)
@@ -731,7 +741,13 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
   # a change to a non-default value is refused: setting a site back to open
   # (or the header back to nil) stays free, as does resending the stored
   # value. `site` is nil on create, where the default is the comparison.
-  @client_auth_attributes [:sign_in, :sign_in_methods, :api_key_header, :trusted_issuer_ids]
+  @client_auth_attributes [
+    :sign_in,
+    :sign_in_methods,
+    :api_key_header,
+    :trusted_issuer_ids,
+    :pass_token_upstream
+  ]
 
   defp require_client_auth_license(attrs, site) do
     licensed? = AlterneraProxy.Licensing.feature_enabled?(:client_auth)
@@ -792,6 +808,7 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
       sign_in_methods: site.sign_in_methods,
       api_key_header: site.api_key_header,
       trusted_issuer_ids: site.trusted_issuer_ids,
+      pass_token_upstream: site.pass_token_upstream,
       inserted_at: site.inserted_at,
       updated_at: site.updated_at
     }

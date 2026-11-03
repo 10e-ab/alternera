@@ -1172,7 +1172,8 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
 | `client_auth`
 | Writing a non-default `ProxyUser.groups`, `all_reverse_sites` or
   `reverse_site_ids`, `ReverseSite.sign_in`, `sign_in_methods`,
-  `api_key_header` and `trusted_issuer_ids`, or `Pipeline.access_groups`,
+  `api_key_header`, `trusted_issuer_ids` and `pass_token_upstream`, or
+  `Pipeline.access_groups`,
   `access_proxy_users` and `access_scopes` (policies; reverting to the
   default is never gated); creating a `ProxyUserApiKey` or a
   `ProxyUserJwtSubject` (updating and deleting one never are, so a key or
@@ -1188,7 +1189,10 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
   feature (an unmapped JWT caller then has no groups), so a
   lapse cannot open a site that asked callers to sign in, and
   `Pipelines.Access` does not either, so a stored access block keeps
-  refusing (<<pipeline-access>>). Without the feature the tabs show the
+  refusing (<<pipeline-access>>). The Assert caller step is a plugin of the
+  feature, so the runner skips a stored one without it; rotating the
+  tenant's signing key (`Accounts.CallerSigningKey`) never needs it.
+  Without the feature the tabs show the
   stored values read-only or disabled, and a save keeps them as stored.
 
 | `protocol_bridging`

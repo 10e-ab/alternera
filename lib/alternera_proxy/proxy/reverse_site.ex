@@ -149,7 +149,8 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
         :sign_in,
         :sign_in_methods,
         :api_key_header,
-        :trusted_issuer_ids
+        :trusted_issuer_ids,
+        :pass_token_upstream
       ]
 
       argument :hostnames, {:array, :string} do
@@ -194,7 +195,8 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
         :sign_in,
         :sign_in_methods,
         :api_key_header,
-        :trusted_issuer_ids
+        :trusted_issuer_ids,
+        :pass_token_upstream
       ]
 
       argument :hostnames, {:array, :string} do
@@ -277,7 +279,13 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
     policy [
       action_type([:create, :update]),
       {AlterneraProxy.Policies.ChangingAnyAttribute,
-       attributes: [:sign_in, :sign_in_methods, :api_key_header, :trusted_issuer_ids]}
+       attributes: [
+         :sign_in,
+         :sign_in_methods,
+         :api_key_header,
+         :trusted_issuer_ids,
+         :pass_token_upstream
+       ]}
     ] do
       forbid_unless {AlterneraProxy.Policies.FeatureEnabled, feature: :client_auth}
       authorize_if always()
@@ -422,6 +430,14 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
       constraints max_length: 20
 
       description "The trusted issuers whose tokens sign callers in, for the jwt method. A token of another issuer is not looked at."
+    end
+
+    attribute :pass_token_upstream, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description "Whether a token that signed a caller in (the jwt method) goes on to the upstream in its Authorization header, for an upstream that checks the same token itself. Off: the proxy removes it, as it always removes an API key."
     end
 
     attribute :api_key_header, :string do

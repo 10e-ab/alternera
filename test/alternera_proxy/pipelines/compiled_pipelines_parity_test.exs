@@ -633,6 +633,36 @@ defmodule AlterneraProxy.Pipelines.CompiledPipelinesParityTest do
     end
   end
 
+  describe "caller_scope condition parity" do
+    test "matches a caller holding the scope only" do
+      condition_parity(
+        %{"type" => "caller_scope", "value" => "orders:write"},
+        base_request(%{auth_info: %{method: :jwt, scopes: ["orders:read", "orders:write"]}}),
+        base_request(%{auth_info: %{method: :jwt, scopes: ["orders:read"]}})
+      )
+    end
+
+    test "a request without scopes never matches, negated always" do
+      plain = [pipeline(%{"conditions" => [%{"type" => "caller_scope", "value" => "a"}]})]
+
+      negated = [
+        pipeline(%{
+          "conditions" => [%{"type" => "caller_scope", "value" => "a", "negate" => true}]
+        })
+      ]
+
+      assert_parity(plain, [
+        {base_request(), :no_match},
+        {base_request(%{auth_info: %{method: :api_key, proxy_user_id: "u"}}), :no_match}
+      ])
+
+      assert_parity(negated, [
+        {base_request(), :match},
+        {base_request(%{auth_info: %{scopes: ["a"]}}), :no_match}
+      ])
+    end
+  end
+
   describe "proxy_user condition parity" do
     @user_id "5b0c3a1e-4a3f-4c1d-9d59-2b7f6f0f1a11"
     @other_id "0e1b8f7c-2d3a-4e5f-8a9b-1c2d3e4f5a6b"

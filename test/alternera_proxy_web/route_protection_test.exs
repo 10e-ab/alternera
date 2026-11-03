@@ -163,6 +163,9 @@ defmodule AlterneraProxyWeb.RouteProtectionTest do
     {:delete, "/sign-out"},
     # Load-balancer readiness probe: no pipeline, no DB, no session
     {:get, "/up"},
+    # A tenant's caller-assertion key set: public keys for upstreams, no
+    # session, outside every pipeline
+    {:get, "/.well-known/alternera/:tenant_id/jwks.json"},
     # API documentation (:api_public)
     {:*, "/api/json/swaggerui"},
     {:*, "/api/json/open_api"}

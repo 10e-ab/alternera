@@ -40,6 +40,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
   alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
   alias AlterneraProxyWeb.PipelinesLive.GuardText
+  alias AlterneraProxyWeb.PipelinesLive.Plugins.AssertCallerEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.AuthorizeEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.CloseEditor
@@ -1187,6 +1188,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   @spec step_editor(module()) :: module()
   def step_editor(plugin), do: editor_module(plugin.editor())
 
+  defp editor_module({:builtin, :assert_caller}), do: AssertCallerEditor
   defp editor_module({:builtin, :authorize}), do: AuthorizeEditor
   defp editor_module({:builtin, :call}), do: CallEditor
   defp editor_module({:builtin, :close}), do: CloseEditor

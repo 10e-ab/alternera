@@ -83,7 +83,8 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
     {"Port", "port"},
     {"Client IP", "client_ip"},
     {"Proxy User", "proxy_user"},
-    {"Caller Group", "caller_group"}
+    {"Caller Group", "caller_group"},
+    {"Caller Scope", "caller_scope"}
   ]
 
   @body_types [
@@ -187,15 +188,20 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
   @doc """
   The types the match offers, `{label, type}`. `header_type:` names the
   type a header condition is stored as (`"headers"` by default; the tests
-  editor stores `"header"`, which its masking reads).
+  editor stores `"header"`, which its masking reads). `caller_group: false`
+  and `caller_scope: false` leave those types out.
   """
   @spec match_types(keyword()) :: [{String.t(), String.t()}]
   def match_types(opts \\ []) do
     header_type = Keyword.get(opts, :header_type, "headers")
-    caller_group? = Keyword.get(opts, :caller_group, true) and caller_group_offered?()
+    caller_group? = Keyword.get(opts, :caller_group, true) and caller_offered?()
+    caller_scope? = Keyword.get(opts, :caller_scope, true) and caller_offered?()
 
     (@match_types ++ @body_types)
-    |> Enum.reject(fn {_label, type} -> type == "caller_group" and not caller_group? end)
+    |> Enum.reject(fn {_label, type} ->
+      (type == "caller_group" and not caller_group?) or
+        (type == "caller_scope" and not caller_scope?)
+    end)
     |> Enum.map(fn
       {_label, "headers"} when header_type == "header" -> {"Header", "header"}
       type -> type
@@ -203,9 +209,12 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
   end
 
   # A caller's groups are read where pipelines run (`Proxy.CallerGroups`),
-  # and only under the `client_auth` licence; without it the condition could
-  # never hold, so it is not offered. A stored one still renders.
-  defp caller_group_offered?, do: AlterneraProxy.Licensing.feature_enabled?(:client_auth)
+  # and only under the `client_auth` licence, which is also what signs in a
+  # caller whose token carries scopes; without it the conditions could
+  # never hold, so they are not offered. A stored one still renders.
+  defp caller_offered?, do: AlterneraProxy.Licensing.feature_enabled?(:client_auth)
+
+  @caller_types ~w(caller_group caller_scope)
 
   @doc """
   The types a branch or catch offers on `side` (`"request"`, `"answer"`,
@@ -220,7 +229,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
     known = Matcher.node_condition_types()
 
     Enum.reject(@match_types, fn {_label, type} ->
-      type == "caller_group" and not caller_group_offered?()
+      type in @caller_types and not caller_offered?()
     end) ++
       Enum.filter(@node_types, fn {_label, type} ->
         type in known and not (type in @response_types and side in ["request", "answer"])
@@ -289,6 +298,9 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
 
   def default_condition("caller_group", _name_key),
     do: %{"type" => "caller_group", "value" => ""}
+
+  def default_condition("caller_scope", _name_key),
+    do: %{"type" => "caller_scope", "value" => ""}
 
   # The body types take the shape `Matching.Body` reads.
   def default_condition("request_body", _name_key),
@@ -764,6 +776,21 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
         if(@opts.numbered, do: "Caller group for condition #{@index}", else: "Caller group")
       }
       placeholder="e.g., partners"
+    />
+    """
+  end
+
+  defp fields(%{condition: %{"type" => "caller_scope"}} = assigns) do
+    ~H"""
+    <.text_input
+      key={@key}
+      field="value"
+      condition={@condition}
+      opts={@opts}
+      aria_label={
+        if(@opts.numbered, do: "Caller scope for condition #{@index}", else: "Caller scope")
+      }
+      placeholder="e.g., orders:write"
     />
     """
   end

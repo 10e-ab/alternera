@@ -110,6 +110,7 @@ have a page each under **Pipeline plugins** in this guide.
 | Fail          | `fail`          | [Stops](plugin-fail.md) its side with an error of the type and message you give | none |
 | Validate      | `validate`      | [Checks](plugin-validate.md) a JSON body against a schema | none |
 | Authorize     | `authorize`     | Sends the request with an [auth profile's](plugin-authorize.md) token | `auth_profiles` |
+| Assert caller | `assert_caller` | [Tells the upstream](plugin-assert_caller.md) who the signed-in caller is, in a token the tenant signs | `client_auth` |
 | Call pipeline | `call`          | [Runs another pipeline](plugin-call.md) on the exchange, with inputs, and gives its result | none |
 | For each      | `for_each`      | [Runs a pipeline](plugin-for_each.md) once for every element of a JSON array | none |
 | Return        | `return`        | [Ends](plugin-return.md) a called pipeline with the result its Call step gets | none |
@@ -1268,8 +1269,8 @@ hosts) was disabled, with a notification naming it; give it a host the
 field takes before you enable it again.
 
 The [editor](app:/pipelines/new) offers twelve condition types under
-**Add condition...**, and a thirteenth, **Caller Group**, where licensing
-covers client authentication:
+**Add condition...**, and two more, **Caller Group** and **Caller
+Scope**, where licensing covers client authentication:
 
 | Condition        | What it compares                                                     |
 |------------------|----------------------------------------------------------------------|
@@ -1283,6 +1284,7 @@ covers client authentication:
 | Client IP        | The client address with **Equals**, **Starts with**, **Contains**, **Regex**, **Wildcard** (`10.0.*`) or **In List** (comma-separated, each entry an exact address) |
 | Proxy User       | The [proxy user](members-and-proxy-users.md#proxy-users) the request authenticated as, picked from a list. A request that authenticated as none (reverse proxy traffic, a replay) never matches. The pipelines list names the user by id |
 | Caller Group     | A [group](members-and-proxy-users.md#groups) of the proxy user the request authenticated as, typed in the form groups take (`partners`). A request that authenticated as none never matches, and without the licence no request does, whatever groups are stored; negated, such a request always matches. A group taken from a user applies to its next request |
+| Caller Scope     | A scope of the token the request [signed in with](reverse-proxy.md#asking-callers-to-sign-in) at a reverse site, exactly, case included (`orders:write`). A request that signed in with an API key or a client certificate carries no scopes and never matches, nor does an anonymous one; negated, such a request always matches |
 | Request Body     | The request body with **Contains**, **Equals (exact match)** or **Regex** (see [Body conditions](#body-conditions)) |
 | Request Body JSON | A JSON path into the body, e.g. `$.order.kind`, and an expected value; no value tests that the path exists |
 | Request Body XML | An XPath into the body, e.g. `//kind`, and an expected value; no value tests that the path exists |
@@ -1312,15 +1314,15 @@ the editor does not offer:
 
 An operator its condition type does not take, such as `ends_with` on a
 path, is refused when you save, with a message naming the ones it does
-take; Method, Protocol, Port, Proxy User, Caller Group and `boolean`
-take `equals` only. `=` is the same as `equals`. A condition without an operator uses
+take; Method, Protocol, Port, Proxy User, Caller Group, Caller Scope
+and `boolean` take `equals` only. `=` is the same as `equals`. A condition without an operator uses
 its type's default. Conditions saved before this check are not refused
 until you change them.
 
 These conditions mean the same on a pipeline as on a
-[mock or spy](tests.md#the-test-editor), apart from Caller Group, which
-the test editor does not offer: a mock or spy is matched without the
-caller's groups. A condition of a type the proxy
+[mock or spy](tests.md#the-test-editor), apart from Caller Group and Caller
+Scope, which the test editor does not offer: a mock or spy is matched
+without the caller's groups. A condition of a type the proxy
 does not know, or one missing the value it compares against (a method,
 protocol or port without a value), never matches, so its pipeline never
 applies. Older condition types are read as their current equivalent: `scheme` as **Protocol** (the scheme of the
@@ -1386,8 +1388,8 @@ private with **Any host**; give each the host to group it under.
 ### Who may run a pipeline [pro]
 
 Conditions decide which pipeline a request gets; they cannot keep a
-caller out. A request that misses a pipeline's **Caller Group** condition
-goes on to the next pipeline that matches, so a catch-all lower down
+caller out. A request that misses a pipeline's **Caller Group** or
+**Caller Scope** condition goes on to the next pipeline that matches, so a catch-all lower down
 would answer it. A pipeline's **Access** settings, where licensing covers
 client authentication, refuse instead:
 
