@@ -162,6 +162,28 @@ defmodule AlterneraProxy.Pipelines.StepWatchdogTest do
              )
   end
 
+  test "a timer that fires for a process already gone leaves no verdict" do
+    # Killed from outside before it could disarm (as `PhaseTask` kills a
+    # task at the decision bound): the watchdog finds the row but no
+    # process, and writes no verdict for the dead pid.
+    parent = self()
+
+    {pid, monitor} =
+      spawn_monitor(fn ->
+        StepWatchdog.enable()
+        send(parent, {:running, self()})
+        Runner.run_request(pipeline([sleeper(1_000, "slow", %{timeout_ms: 50})]), @request)
+      end)
+
+    assert_receive {:running, ^pid}
+    Process.exit(pid, :kill)
+    assert_receive {:DOWN, ^monitor, :process, ^pid, :killed}
+
+    Process.sleep(150)
+    assert StepWatchdog.verdict(pid) == nil
+    assert :ets.select_count(StepWatchdog.table(), [{{:_, pid, :_}, [], [true]}]) == 0
+  end
+
   test "disarming nil is a no-op and a verdict for an unknown pid is nil" do
     assert :ok = StepWatchdog.disarm(nil)
     assert StepWatchdog.verdict(self()) == nil

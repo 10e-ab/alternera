@@ -195,22 +195,11 @@ defmodule AlterneraProxy.Pipelines.StepWatchdog do
   @impl true
   def handle_info({:overdue, ref}, state) do
     case :ets.take(@table, ref) do
-      [{^ref, pid, verdict}] ->
-        # The verdict first, so the owner's `:DOWN` finds it; the kill
-        # before the log line, so a slow logger never delays a kill or
-        # the timers queued behind it in this one process.
-        :ets.insert(@table, {{:verdict, pid}, verdict, System.monotonic_time(:millisecond)})
-        Process.exit(pid, :kill)
-
-        Logger.error(
-          "Pipeline step #{inspect(verdict.step_id)} (#{verdict.plugin}) of pipeline " <>
-            "#{inspect(verdict.pipeline_name || verdict.pipeline_id)} ran past its " <>
-            "#{verdict.time_left_ms} ms in #{verdict.phase} and was stopped" <>
-            if(verdict.exchange_id, do: " (exchange #{verdict.exchange_id})", else: "")
-        )
-
-      [] ->
-        :ok
+      # A row whose process is gone already (killed at the decision bound,
+      # or by anything else, before it could disarm) has nothing to stop,
+      # and gets no verdict, which would be a false one.
+      [{^ref, pid, verdict}] -> if Process.alive?(pid), do: stop(pid, verdict)
+      [] -> :ok
     end
 
     {:noreply, state}
@@ -229,6 +218,21 @@ defmodule AlterneraProxy.Pipelines.StepWatchdog do
   end
 
   def handle_info(_other, state), do: {:noreply, state}
+
+  # The verdict first, so the owner's `:DOWN` finds it; the kill before
+  # the log line, so a slow logger never delays a kill or the timers
+  # queued behind it in this one process.
+  defp stop(pid, verdict) do
+    :ets.insert(@table, {{:verdict, pid}, verdict, System.monotonic_time(:millisecond)})
+    Process.exit(pid, :kill)
+
+    Logger.error(
+      "Pipeline step #{inspect(verdict.step_id)} (#{verdict.plugin}) of pipeline " <>
+        "#{inspect(verdict.pipeline_name || verdict.pipeline_id)} ran past its " <>
+        "#{verdict.time_left_ms} ms in #{verdict.phase} and was stopped" <>
+        if(verdict.exchange_id, do: " (exchange #{verdict.exchange_id})", else: "")
+    )
+  end
 
   defp schedule_sweep, do: Process.send_after(self(), :sweep, @sweep_ms)
 end
