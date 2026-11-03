@@ -38,6 +38,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     :body_max_bytes,
     :over_limit,
     :failure_log_level,
+    :access_groups,
+    :access_proxy_users,
+    :access_scopes,
     :source_exchange_id,
     :linked_exchange_snapshot_at,
     :inserted_at,
@@ -3265,6 +3268,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
         >
           private
         </span>
+        <span
+          :if={access_restricted?(@item)}
+          id={"pipeline-tree-access-#{@item.id}"}
+          class="flex-shrink-0 alternera-pill alternera-pill-indigo"
+          title={access_title(@item)}
+        >
+          access
+        </span>
         <code
           :if={@item.host_pattern}
           class="hidden sm:inline text-xs bg-gray-100 dark:bg-gray-700 px-1.5 py-0.5 rounded truncate"
@@ -5762,6 +5773,34 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       key not in ["row_limit"] and
         value not in [nil, "", "all", []]
     end)
+  end
+
+  # The pipeline's access block (`Pipelines.Access`), for the row's pill.
+  defp access_restricted?(pipeline), do: AlterneraProxy.Pipelines.Access.restricted?(pipeline)
+
+  defp access_title(pipeline) do
+    groups = Map.get(pipeline, :access_groups) || []
+    users = length(Map.get(pipeline, :access_proxy_users) || [])
+    scopes = Map.get(pipeline, :access_scopes) || []
+
+    parts =
+      [
+        groups != [] && "groups #{Enum.join(groups, ", ")}",
+        users > 0 && "#{users} proxy #{if users == 1, do: "user", else: "users"}"
+      ]
+      |> Enum.filter(& &1)
+
+    case {parts, scopes} do
+      {parts, []} ->
+        "Runs only for callers signed in as: #{Enum.join(parts, "; ")}"
+
+      {[], scopes} ->
+        "Runs only for signed-in callers carrying the scopes #{Enum.join(scopes, " ")}"
+
+      {parts, scopes} ->
+        "Runs only for callers signed in as: #{Enum.join(parts, "; ")}; " <>
+          "carrying the scopes #{Enum.join(scopes, " ")}"
+    end
   end
 
   defp get_memory do

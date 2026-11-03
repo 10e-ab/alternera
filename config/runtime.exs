@@ -645,6 +645,12 @@ cache_ttl_overrides =
     if(val = env_int.("ALTERNERA_PROXY_API_KEY_CACHE_TTL_MS"),
       do: {:api_key_cache_ttl_ms, val}
     ),
+    if(val = env_int.("ALTERNERA_PROXY_CLIENT_API_KEY_CACHE_TTL_MS"),
+      do: {:client_api_key_cache_ttl_ms, val}
+    ),
+    if(val = env_int.("ALTERNERA_PROXY_CLIENT_JWKS_CACHE_TTL_MS"),
+      do: {:client_jwks_cache_ttl_ms, val}
+    ),
     if(val = env_int.("ALTERNERA_PROXY_SETTINGS_REFRESH_MS"),
       do: {:settings_refresh_ms, val}
     )

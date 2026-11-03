@@ -18,8 +18,11 @@ defmodule AlterneraProxy.Proxy.Authenticator do
 
   require Logger
   alias AlterneraProxy.Accounts.ProxyUser
+  alias AlterneraProxy.Proxy.ApiKeySignIn
   alias AlterneraProxy.Proxy.AuthRateLimiter
+  alias AlterneraProxy.Proxy.CallerGroups
   alias AlterneraProxy.Proxy.InternalAuth
+  alias AlterneraProxy.Proxy.JwtSignIn
   alias AlterneraProxy.Settings.Defaults
 
   defp cache_ttl_ms, do: Defaults.auth_cache_ttl_ms()
@@ -82,6 +85,9 @@ defmodule AlterneraProxy.Proxy.Authenticator do
     # of create_named_table/1 leaves them alone.
     create_named_table(auth_table)
     create_named_table(ip_table)
+    CallerGroups.init_cache()
+    ApiKeySignIn.init_cache()
+    JwtSignIn.init_cache()
 
     # Don't pre-load IP addresses during init - they'll be loaded on first auth attempt
     # This avoids trying to access the Repo before it's started
@@ -1130,7 +1136,9 @@ defmodule AlterneraProxy.Proxy.Authenticator do
   end
 
   @doc """
-  Invalidates all auth caches for a specific proxy user.
+  Invalidates all auth caches for a specific proxy user, its cached groups
+  (`CallerGroups`), API keys (`ApiKeySignIn`) and JWT subjects
+  (`JwtSignIn`) included.
   Forces re-authentication on next request to pick up version changes.
   """
   def invalidate_proxy_user_cache(proxy_user_id) do
@@ -1167,6 +1175,10 @@ defmodule AlterneraProxy.Proxy.Authenticator do
       :ets.select_delete(auth_table, match_spec)
     end
 
+    CallerGroups.forget(proxy_user_id)
+    ApiKeySignIn.forget_user(proxy_user_id)
+    JwtSignIn.forget_user(proxy_user_id)
+
     :ok
   end
 
@@ -1178,11 +1190,17 @@ defmodule AlterneraProxy.Proxy.Authenticator do
   table refuses nobody. See `refresh_ip_cache/0` for why the IP side cannot
   be treated the same way.
 
-  Node-local, like `invalidate_proxy_user_cache/1`.
+  Node-local, like `invalidate_proxy_user_cache/1`. The cached groups
+  (`CallerGroups`), API keys (`ApiKeySignIn`) and JWT sign-in
+  (`JwtSignIn`) go with it.
   """
   @spec clear_auth_cache() :: :ok | {:error, :no_auth_cache}
   def clear_auth_cache do
     auth_table = auth_table_name()
+
+    CallerGroups.clear()
+    ApiKeySignIn.clear()
+    JwtSignIn.clear()
 
     if table_exists?(auth_table) do
       :ets.delete_all_objects(auth_table)
@@ -1243,7 +1261,8 @@ defmodule AlterneraProxy.Proxy.Authenticator do
   end
 
   @doc """
-  Invalidates all auth caches for every proxy user of a tenant.
+  Invalidates all auth caches for every proxy user of a tenant, its cached
+  API keys (`ApiKeySignIn`) and JWT sign-in (`JwtSignIn`) included.
 
   Called when a tenant's `disabled` flag flips (see
   `AlterneraProxy.Accounts.Changes.RefreshAuthCachesOnDisabledChange`) so the
@@ -1257,6 +1276,8 @@ defmodule AlterneraProxy.Proxy.Authenticator do
   the basic-auth per-request DB re-check (immediate) and the IP cache TTL.
   """
   def invalidate_tenant_cache(tenant_id) do
+    ApiKeySignIn.forget_tenant(tenant_id)
+    JwtSignIn.forget_tenant(tenant_id)
     ip_table = ip_table_name()
 
     if table_exists?(ip_table) do

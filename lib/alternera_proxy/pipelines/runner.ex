@@ -135,6 +135,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.HeaderUtils
+  alias AlterneraProxy.Pipelines.Access
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.Declarations
@@ -1170,14 +1171,26 @@ defmodule AlterneraProxy.Pipelines.Runner do
   on: the pipeline's flow has a Continue pivot and its request side did
   not answer or fail. A pivot of kind Upstream, or none, ends the matched
   set.
+
+  A caller the pipeline's access block does not allow (`Pipelines.Access`)
+  runs none of its steps: the cascade ends on a `forbidden` error stop,
+  marked `refused`, which `finish_cascade/2` hands to no On error.
   """
   @spec cascade_step(map(), map()) :: {map(), map(), boolean()}
   def cascade_step(pipeline, request) do
     request = request |> put_path_params(pipeline) |> put_cascade(pipeline)
-    result = run_request(pipeline, request)
-    applied = applied(pipeline, result)
-    continue? = match?(%{kind: :continue}, pivot(pipeline)) and result.status == :cont
-    {result.message, applied, continue?}
+
+    if Access.allows?(pipeline, request) do
+      result = run_request(pipeline, request)
+      applied = applied(pipeline, result)
+      continue? = match?(%{kind: :continue}, pivot(pipeline)) and result.status == :cont
+      {result.message, applied, continue?}
+    else
+      error = Access.forbidden(pipeline_id(pipeline))
+      result = %Result{status: :error, message: request, error: error}
+      applied = applied(pipeline, result)
+      {request, Map.update!(applied, :result, &Map.put(&1, :refused, true)), false}
+    end
   end
 
   # The matched pipelines in the order they were entered, for context's
@@ -1225,6 +1238,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
   Finishes the request-phase cascade on the last applied pipeline (the
   innermost):
 
+    * its access block refused the caller (`cascade_step/2`): the error
+      stop stands, with no On error;
     * its steps failed: On error runs in the request phase
       (`handle_error/5`), innermost first and outward, and each handler's
       outcomes go to its pipeline;
@@ -1246,6 +1261,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
     last = List.last(applied)
 
     case Map.get(last, :result) do
+      %{status: :error, refused: true} = summary ->
+        summary = with_fail_closed_type(summary, request, request, nil)
+        {Map.put(request, :pipeline_result, summary), applied}
+
       %{status: :error, error: error} ->
         fail_cascade(request, applied, error)
 

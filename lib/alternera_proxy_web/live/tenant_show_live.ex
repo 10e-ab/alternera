@@ -34,6 +34,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     SettingsTab,
     SslVerificationTab,
     StorageTab,
+    TrustedIssuersTab,
     VariablesTab
   }
 
@@ -836,6 +837,19 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     case msg do
       {:success, _} ->
         send_update(ReverseSitesTab, id: "reverse-sites-tab", reload_certificates: true)
+
+      _ ->
+        :ok
+    end
+
+    handle_component_notification(socket, msg)
+  end
+
+  def handle_info({:trusted_issuers_tab_notify, msg}, socket) do
+    # The site form of the sibling section lists the trusted issuers.
+    case msg do
+      {:success, _} ->
+        send_update(ReverseSitesTab, id: "reverse-sites-tab", reload_trusted_issuers: true)
 
       _ ->
         :ok

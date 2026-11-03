@@ -38,6 +38,9 @@ defmodule AlterneraProxy.Accounts.Hooks do
   @doc "Drops what is cached for a proxy user whose record or IP allowlist changed."
   @callback proxy_user_changed(proxy_user_id :: String.t()) :: term()
 
+  @doc "Drops what is cached for a trusted issuer that changed: its settings and key set."
+  @callback trusted_issuer_changed(issuer_id :: String.t()) :: term()
+
   @doc "Drops what is cached about a user whose membership changed."
   @callback membership_changed(user_id :: String.t()) :: term()
 
@@ -60,6 +63,9 @@ defmodule AlterneraProxy.Accounts.Hooks do
 
   @doc "See `c:proxy_user_changed/1`."
   def proxy_user_changed(proxy_user_id), do: impl().proxy_user_changed(proxy_user_id)
+
+  @doc "See `c:trusted_issuer_changed/1`."
+  def trusted_issuer_changed(issuer_id), do: impl().trusted_issuer_changed(issuer_id)
 
   @doc "See `c:membership_changed/1`."
   def membership_changed(user_id), do: impl().membership_changed(user_id)

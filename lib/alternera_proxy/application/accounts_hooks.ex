@@ -41,6 +41,7 @@ defmodule AlterneraProxy.Application.AccountsHooks do
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Proxy.Authenticator
   alias AlterneraProxy.Proxy.ConnectionTracker
+  alias AlterneraProxy.Proxy.JwtSignIn
   alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.RateLimiting.RateLimitManager
   alias AlterneraProxy.SettingsCache
@@ -107,6 +108,9 @@ defmodule AlterneraProxy.Application.AccountsHooks do
   @impl true
   def proxy_user_changed(proxy_user_id),
     do: Authenticator.invalidate_proxy_user_cache(proxy_user_id)
+
+  @impl true
+  def trusted_issuer_changed(issuer_id), do: JwtSignIn.forget_issuer(issuer_id)
 
   @impl true
   def membership_changed(user_id), do: Access.forget(user_id)

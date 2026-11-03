@@ -37,6 +37,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
   alias AlterneraProxy.Pipelines.PreviewUpstream
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxyWeb.PipelinesLive.Editor
+  alias AlterneraProxyWeb.PipelinesLive.Editor.AccessFields
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
 
@@ -156,6 +157,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
           body_max_bytes: params["body_max_bytes"],
           over_limit: params["over_limit"] || "refuse",
           failure_log_level: params["failure_log_level"] || "debug",
+          access_groups: AccessFields.parse_groups(params["access_groups"]),
+          access_proxy_users: AccessFields.parse_ids(params["access_proxy_users"]),
+          access_scopes: AccessFields.parse_scopes(params["access_scopes"]),
           conditions: params["conditions"] || [],
           before: Map.get(sections, "before", []),
           implementation: Map.get(sections, "implementation", []),
@@ -203,6 +207,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
       over_limit: posted_or_stored(params, socket.assigns.given_pipeline, :over_limit, "refuse"),
       failure_log_level:
         posted_or_stored(params, socket.assigns.given_pipeline, :failure_log_level, "debug"),
+      # Posted by the Access fields (hidden ones while they are disabled);
+      # a submit without them keeps the stored block.
+      access_groups: posted_access_groups(params, socket.assigns.given_pipeline),
+      access_proxy_users: posted_access_users(params, socket.assigns.given_pipeline),
+      access_scopes: posted_access_scopes(params, socket.assigns.given_pipeline),
       conditions: params["conditions"] || [],
       before: Map.get(sections, "before", []),
       implementation: Map.get(sections, "implementation", []),
@@ -241,6 +250,29 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
   # params map) keeps the stored value, else the default.
   defp posted_or_stored(params, stored, field, default),
     do: params[Atom.to_string(field)] || Map.get(stored, field) || default
+
+  defp posted_access_groups(params, stored) do
+    case Map.fetch(params, "access_groups") do
+      {:ok, posted} -> AccessFields.parse_groups(posted)
+      :error -> Map.get(stored, :access_groups) || []
+    end
+  end
+
+  defp posted_access_scopes(params, stored) do
+    case Map.fetch(params, "access_scopes") do
+      {:ok, posted} -> AccessFields.parse_scopes(posted)
+      :error -> Map.get(stored, :access_scopes) || []
+    end
+  end
+
+  defp posted_access_users(params, stored) do
+    current = Map.get(stored, :access_proxy_users) || []
+
+    case Map.fetch(params, "access_proxy_users") do
+      {:ok, posted} -> AccessFields.parse_ids(posted, current)
+      :error -> current
+    end
+  end
 
   # An upstream call made before the pipeline existed goes onto it now. A
   # failure is logged and does not undo the create: the call can be made
@@ -345,6 +377,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
       body_max_bytes: :integer,
       over_limit: :string,
       failure_log_level: :string,
+      access_groups: {:array, :string},
+      access_proxy_users: {:array, :string},
+      access_scopes: {:array, :string},
       enabled: :boolean,
       private: :boolean,
       conditions: :map
@@ -356,9 +391,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
       |> Map.put(:body_max_bytes, Map.get(pipeline, :body_max_bytes))
       |> Map.put(:over_limit, Map.get(pipeline, :over_limit) || "refuse")
       |> Map.put(:failure_log_level, Map.get(pipeline, :failure_log_level) || "debug")
+      |> Map.put(:access_groups, Map.get(pipeline, :access_groups) || [])
+      |> Map.put(:access_proxy_users, Map.get(pipeline, :access_proxy_users) || [])
+      |> Map.put(:access_scopes, Map.get(pipeline, :access_scopes) || [])
 
     {pipeline, types}
-    |> Ecto.Changeset.cast(params, Map.keys(types))
+    |> Ecto.Changeset.cast(access_params(params, pipeline), Map.keys(types))
     |> Ecto.Changeset.validate_required([:name, :host_pattern, :priority])
     |> Ecto.Changeset.validate_change(:host_pattern, fn :host_pattern, pattern ->
       case HostPattern.validate_match_host(pattern) do
@@ -375,6 +413,87 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
     |> Ecto.Changeset.validate_inclusion(:over_limit, @over_limit_values)
     |> Ecto.Changeset.validate_inclusion(:failure_log_level, @failure_log_level_values)
     |> validate_bypass_limit()
+    |> validate_access()
+  end
+
+  # The access block's fields as they post (`AccessFields`): the groups as
+  # comma-separated text, the proxy users' ids after a blank, in the order
+  # the pipeline has them.
+  defp access_params(params, pipeline) do
+    params
+    |> then(fn params ->
+      case Map.fetch(params, "access_groups") do
+        {:ok, posted} -> Map.put(params, "access_groups", AccessFields.parse_groups(posted))
+        :error -> params
+      end
+    end)
+    |> then(fn params ->
+      case Map.fetch(params, "access_scopes") do
+        {:ok, posted} -> Map.put(params, "access_scopes", AccessFields.parse_scopes(posted))
+        :error -> params
+      end
+    end)
+    |> then(fn params ->
+      case Map.fetch(params, "access_proxy_users") do
+        {:ok, posted} ->
+          Map.put(
+            params,
+            "access_proxy_users",
+            AccessFields.parse_ids(posted, pipeline.access_proxy_users)
+          )
+
+        :error ->
+          params
+      end
+    end)
+  end
+
+  @access_group ~r/^[a-z0-9][a-z0-9._-]{0,63}$/
+  # RFC 6749 scope-token, as the resource constrains it.
+  @access_scope ~r/^[\x21\x23-\x5B\x5D-\x7E]{1,128}$/
+
+  # The resource's constraints on the block, checked here too so the fields
+  # show them before Save.
+  defp validate_access(changeset) do
+    changeset
+    |> Ecto.Changeset.validate_change(:access_groups, fn :access_groups, groups ->
+      case Enum.reject(groups, &Regex.match?(@access_group, &1)) do
+        [] ->
+          []
+
+        bad ->
+          [
+            access_groups:
+              "#{Enum.map_join(bad, ", ", &inspect/1)}: a group name is lower-case letters, " <>
+                "digits, '.', '_' and '-', starting with a letter or digit, up to 64 characters"
+          ]
+      end
+    end)
+    |> Ecto.Changeset.validate_length(:access_groups,
+      max: 32,
+      message: "at most %{count} groups"
+    )
+    |> Ecto.Changeset.validate_length(:access_proxy_users,
+      max: 100,
+      message: "at most %{count} proxy users"
+    )
+    |> Ecto.Changeset.validate_change(:access_scopes, fn :access_scopes, scopes ->
+      case Enum.reject(scopes, &Regex.match?(@access_scope, &1)) do
+        [] ->
+          []
+
+        bad ->
+          [
+            access_scopes:
+              "#{Enum.map_join(bad, ", ", &inspect/1)}: a scope is 1 to 128 printable " <>
+                "characters, with no space, quote or backslash"
+          ]
+      end
+    end)
+    |> Ecto.Changeset.validate_length(:access_scopes,
+      max: 32,
+      message: "at most %{count} scopes"
+    )
   end
 
   # Bypass sends the held body on untouched, so it is held in memory: a

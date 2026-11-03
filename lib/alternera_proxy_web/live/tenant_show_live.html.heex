@@ -314,6 +314,13 @@
             tenant={@tenant}
             current_user={@current_user}
           />
+          <%!-- Trusted issuers are named by a site for sign-in by token. --%>
+          <.live_component
+            module={TrustedIssuersTab}
+            id="trusted-issuers-tab"
+            tenant={@tenant}
+            current_user={@current_user}
+          />
         </div>
       <% end %>
     <% "variables" -> %>

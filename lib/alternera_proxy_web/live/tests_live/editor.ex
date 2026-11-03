@@ -6203,7 +6203,10 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
 
   # The types the "Add condition..." picker offers: `ConditionEditor`'s,
   # with headers stored as "header", the spelling `TestMasking` reads.
-  defp condition_types, do: ConditionEditor.match_types(header_type: "header")
+  # Mocks and spies are matched without the caller's groups
+  # (`Proxy.CallerGroups` stamps them for pipelines only).
+  defp condition_types,
+    do: ConditionEditor.match_types(header_type: "header", caller_group: false)
 
   # What the match conditions say about the request body: `:none` without an
   # enabled body condition, `:body_only` when the enabled conditions are all

@@ -1104,6 +1104,14 @@ defmodule AlterneraProxy.Testing.TestMatcher do
     }
   end
 
+  defp dispatch_extract_details("caller_group", condition, request) do
+    %{
+      type: "caller_group",
+      expected: Map.get(condition, "value"),
+      actual: Matching.request_caller_groups(request)
+    }
+  end
+
   defp dispatch_extract_details(_, _condition, _request) do
     %{type: "unknown", expected: nil, actual: nil}
   end

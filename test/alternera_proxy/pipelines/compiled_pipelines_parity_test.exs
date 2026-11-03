@@ -603,6 +603,36 @@ defmodule AlterneraProxy.Pipelines.CompiledPipelinesParityTest do
     end
   end
 
+  describe "caller_group condition parity" do
+    test "matches a caller in the group only" do
+      condition_parity(
+        %{"type" => "caller_group", "value" => "partners"},
+        base_request(%{auth_info: %{proxy_user_id: "u", groups: ["partners"]}}),
+        base_request(%{auth_info: %{proxy_user_id: "u", groups: ["ops"]}})
+      )
+    end
+
+    test "a request without groups never matches, negated always" do
+      plain = [pipeline(%{"conditions" => [%{"type" => "caller_group", "value" => "partners"}]})]
+
+      negated = [
+        pipeline(%{
+          "conditions" => [%{"type" => "caller_group", "value" => "partners", "negate" => true}]
+        })
+      ]
+
+      assert_parity(plain, [
+        {base_request(), :no_match},
+        {base_request(%{auth_info: %{method: :reverse_site}}), :no_match}
+      ])
+
+      assert_parity(negated, [
+        {base_request(), :match},
+        {base_request(%{auth_info: %{groups: ["partners"]}}), :no_match}
+      ])
+    end
+  end
+
   describe "proxy_user condition parity" do
     @user_id "5b0c3a1e-4a3f-4c1d-9d59-2b7f6f0f1a11"
     @other_id "0e1b8f7c-2d3a-4e5f-8a9b-1c2d3e4f5a6b"

@@ -9,8 +9,9 @@ hostnames reach the shared reverse listeners and are forwarded to the
 upstream by the same codecs the forward door uses.
 
 A reverse hostname is public by design. The door asks for no proxy
-credentials and no client certificate, so the only thing that attributes a
-request to a tenant is the site its hostname matched. What a site can
+credentials, so the only thing that attributes a request to a tenant is the
+site its hostname matched; a site may still ask its callers to sign in
+(<<reverse-sign-in>>). What a site can
 express is deliberately small: it routes by hostname alone and has no
 path-prefix routing, it carries no client IP allowlist, it has no listener
 port of its own, and its certificate is uploaded or minted from the tenant
@@ -67,6 +68,7 @@ The first two are supervision concerns; the last two are runtime concerns
 of the cache. A change to any of them takes effect through the cache's
 refresh, described below.
 
+[[reverse-tls]]
 === TLS with a paused handshake
 
 The TLS listener cannot use a one-shot `:ssl.handshake/3` with an `sni_fun`,
@@ -104,6 +106,19 @@ a row written another way does not) fails closed when `:required`: the
 handshake is cancelled and counted as `:client_ca_unavailable`. An
 `:optional` one logs a warning and asks for nothing.
 Revocation is not checked.
+
+A site that signs callers in with a client certificate (`sign_in`
+`:optional` or `:required`, `:client_certificate` in `sign_in_methods`)
+asks for one as well. With a bundle of its own the chain is verified as
+above first. Without one, `Listener.client_certificate_options/1` adds the
+forward door's options (<<tls>>): `verify: :verify_peer` with a
+`verify_fun` that accepts every certificate, `cacerts: []` and
+`certificate_authorities: false` so the CertificateRequest names no
+authority in TLS 1.2 or 1.3, `fail_if_no_peer_cert: false`, and
+`signature_algs_cert`. Either way the certificate the client sent is in the
+TLS metadata as `client_certificate_der` (`:ssl.peercert/1`) and reaches
+the codec as `reverse.client_certificate_der`, where sign-in matches it by
+fingerprint per request. Every other site requests none.
 
 The site resolved at hello
 time is pinned and handed to the ingress, so a later `Host` header cannot
@@ -574,6 +589,179 @@ reads the exchange's site and marks an exchange of an answer-only site in
 its metadata, and `Preview.run/3` then shows the upstream node as
 `"no_upstream"`, not callable, with the 404 as the response and no
 response step run, unless a step answered or moved the request.
+
+[[reverse-sign-in]]
+=== Signing callers in
+
+A site's `sign_in` (`:open`, the default, `:optional` or `:required`) says
+whether its callers sign in, and `sign_in_methods` (default `[:api_key]`)
+how: `:api_key` (`Accounts.ProxyUserApiKey`, read from `api_key_header`,
+nil by default), `:jwt` (a token from one of the site's
+`trusted_issuer_ids`, `Accounts.TrustedIssuer`) and `:client_certificate`
+(a proxy user's registered certificate, `SSL.ProxyClientCertificate`).
+`SiteCache` keeps them in the entry and `Ingress` puts them in the codec's
+`reverse` context, so an edit applies to the next connection, like the
+other site settings. `Proxy.ReverseSignIn.check/3` decides, once per
+request: a connection carries the requests of different callers (a load
+balancer in front, HTTP/2 streams), so the identity is never the
+connection's. A client certificate is the connection's, so it is the same
+for each of its requests.
+
+Each accepted method looks for its credential and finds none, one that
+signs in, or one that does not:
+
+[cols="1,2,2,2"]
+|===
+| `sign_in` | none presented | one signs in | one does not
+
+| `:open`
+| goes on
+| goes on, untouched
+| goes on, untouched
+
+| `:optional`
+| goes on, anonymous
+| signed in, credential removed
+| 401
+
+| `:required`
+| 401
+| signed in, credential removed
+| 401
+|===
+
+A credential that is presented and does not sign in refuses the request
+whatever else it presents, and two that sign in as different callers (by
+proxy user, or by issuer and subject for a JWT caller with none) refuse it
+too. A method the site does not accept is not looked at. The check does not
+read the `client_auth` licence.
+
+==== API keys
+
+`Proxy.ApiKeySignIn.attempt/3` reads a key from `api_key_header`, or else
+from `Authorization` as `Bearer <key>` (the scheme in any case), and counts
+it as presented only when it starts with `alternera_ck_`: under `:optional`
+another bearer token, meant for the upstream, goes on as it came. It signs
+in when it is known, `active`, not past `expires_at`, its proxy user is
+`active` and of the site's tenant, the tenant is not disabled, and the user
+has `all_reverse_sites` or the site in `reverse_site_ids`. The key is looked
+up by its SHA-256 and the answer cached in the ETS table
+`:proxy_api_key_sign_in` for `client_api_key_cache_ttl_ms` under
+`:cache_ttls`, thirty seconds by default
+(`ALTERNERA_PROXY_CLIENT_API_KEY_CACHE_TTL_MS`), shorter than the forward
+door's `auth_cache_ttl_ms` because it is how long another node keeps
+signing in a revoked key; an unknown key is not cached, and a failed read
+is logged and refuses the request. A change to a key or its user drops the
+user's entries on the node that made it
+(`Authenticator.invalidate_proxy_user_cache/1`, `ApiKeySignIn.forget_user/1`),
+a tenant change drops the tenant's; other nodes follow within that TTL.
+
+==== JWTs from trusted issuers
+
+`Proxy.JwtSignIn.check/3` reads `Authorization: Bearer <token>` (not an API
+key). The token counts as presented only when it has three segments whose
+first two decode to JSON objects and its `iss` is the `issuer` of one of
+the site's trusted issuers of the same tenant; any other bearer token is
+not looked at, so under `:optional` it goes on to the upstream. A
+presented token signs in when:
+
+* its header's `alg` is one of `RS256`, `RS384`, `RS512`, `PS256`, `PS384`,
+  `PS512`, `ES256`, `ES384`, `ES512` and `EdDSA` (never `none` or an HMAC
+  algorithm), and `JOSE.JWT.verify_strict/3` verifies it with a key of the
+  issuer's key set whose `kid` is the token's (every key when the token
+  names none);
+* `exp` is a number and not more than 60 seconds past, `nbf`, when it is a
+  number, is not more than 60 seconds ahead;
+* `aud`, a string or a list, names one of the issuer's `audiences`;
+* the claim `subject_claim` names (`sub` by default) is a string;
+* the issuer is `active`;
+* the subject is mapped to a proxy user (`Accounts.ProxyUserJwtSubject`,
+  unique per issuer and subject) who is `active`, of an enabled tenant and
+  may sign in at the site, or the issuer has `accept_unmapped_subjects`.
+
+The scopes are the claim `scope_claim` names (`scope` by default), split on
+spaces when it is a string. A mapped caller's groups are its proxy user's,
+stamped later by `CallerGroups`; an unmapped one has no proxy user, its
+`display_name` is the subject, and its groups are the list the issuer's
+`groups_claim` names, or none without the `client_auth` licence.
+
+Issuers and mapped subjects are cached in the ETS table
+`:proxy_jwt_sign_in` for `client_api_key_cache_ttl_ms`, a subject mapped
+to no one too. A write to an issuer drops its entries, its subjects and its
+key set on the node that made it (`Changes.ForgetTrustedIssuer`, through
+`Accounts.Hooks.trusted_issuer_changed/1`); a change to a proxy user or its
+subjects drops the user's entries and every "mapped to no one"
+(`JwtSignIn.forget_user/1`). A failed read is logged and refuses the
+request.
+
+`Proxy.JwksCache` holds each issuer's key set in the ETS table
+`:proxy_jwks_cache`, owned by a server the application starts before
+`Proxy.Supervisor`. A set is used for `client_jwks_cache_ttl_ms` under
+`:cache_ttls`, ten minutes by default
+(`ALTERNERA_PROXY_CLIENT_JWKS_CACHE_TTL_MS`), and fetched again after it.
+A token whose `kid` the cached set lacks fetches it again at once, which
+picks up a key rotation, but not within 30 seconds of the last fetch of
+that issuer. A fetch is a `GET` of the issuer's `jwks_url` through the
+local proxy (`InternalHttpClient`, attributed to the issuer's tenant, 4
+seconds, a body of at most 256 KiB), run in a task of the server; every
+caller waiting for the same issuer waits on that one fetch, for up to 5
+seconds. The set's keys of type `RSA`, `EC` or `OKP` whose `use`, when
+present, is `sig` are kept. A failed fetch is logged and the keys fetched
+before stay in use; with none the token is refused. The first token of an
+issuer waits for its fetch, which on HTTP/2 holds the connection's other
+streams for as long, as an API key's first lookup does. `jwks_url` must be
+`https://`, or `http://` on a loopback host (`Validations.JwksUrl`).
+
+==== Client certificates
+
+At a site that accepts them the TLS listener asks for a certificate
+(<<reverse-tls>>), and `ProxyClientCertStore.match_at_reverse_site/2`
+matches the one the client sent by its SHA-256 fingerprint in the store the
+forward door uses. It signs in when the registration is `active`, assigned
+to a proxy user who is `active`, within its validity, of the site's tenant,
+and the user has `all_reverse_sites` or the site in `reverse_site_ids`.
+The user's forward-door `auth_methods` do not apply. The store's entries
+carry `all_reverse_sites` and `reverse_site_ids`, refreshed with the store
+on every write to a proxy user. A plain HTTP request carries no
+certificate.
+
+==== In the codecs
+
+A request that signs in carries the connection's `auth_info` (`method:
+:reverse_site`) merged with the identity: `method` (`:api_key`, `:jwt` or
+`:client_certificate`), `proxy_user_id` (nil for an unmapped JWT caller),
+`display_name`, `tenant_id`, and for a key `api_key_id`, for a JWT
+`trusted_issuer_id`, `subject`, `scopes` and, unmapped, `groups`. The
+pipelines see it, so `Proxy.CallerGroups` stamps the user's groups for
+`caller_group` conditions and `Pipelines.Access` reads groups and scopes
+(<<pipeline-access>>); the mock and test matchers see it; and the
+recording carries `auth_method` and the user. The headers the credentials
+were in are removed from the head first, so no step, recording or upstream
+sees them.
+
+* `H1PoolForwarder.forward_admitted_request/2` resets `auth_info` to the
+  connection's (`connection_auth_info`) for every request, then checks. A
+  refusal is `serve_unauthenticated/3`: 401 with `WWW-Authenticate`, one
+  challenge per accepted method (`ReverseSignIn.www_authenticate/1`:
+  `Bearer realm="api"` for a key in Authorization and for a JWT,
+  `ApiKey realm="api", header="…"` for a site with its own key header,
+  `ClientCertificate realm="api"`), body `Unauthorized`, recorded as
+  `{:proxy_refused, :unauthenticated}` in `awaiting_response_head` with the
+  credentials stripped (`ReverseSignIn.strip_credentials/2`: a presented
+  key, and a bearer token of three segments where JWTs are accepted). A
+  request without a body keeps the connection open; one with a body is
+  answered `Connection: close` with its body unread, so a caller that has
+  not signed in cannot make the proxy read an upload. A WebSocket
+  handshake takes the same path.
+* `H2HolderCodec.sign_in_stream/5` runs after the outage check of
+  `dispatch_valid_stream/5`. A signed-in stream carries its `auth_info` in
+  its arrival and then its pending meta, and every read of the caller for
+  one stream goes through `stream_auth_info/2` or `record_auth_info/2`;
+  `state.auth_info` stays the connection's. A refusal is
+  `refuse_unauthenticated/6`: 401 on the stream through
+  `send_bridge_refused/5`, recorded through `emit_bridge_refusal_recording/3`,
+  and `RST_STREAM(NO_ERROR)` after it while the client is still sending.
+  The connection carries on.
 
 === Write errors
 

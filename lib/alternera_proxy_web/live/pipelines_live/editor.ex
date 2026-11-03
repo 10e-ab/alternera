@@ -63,6 +63,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   alias AlterneraProxyWeb.EditingFeedback
   alias AlterneraProxyWeb.NotificationHelpers
   alias AlterneraProxyWeb.PipelinesLive.EditingPanels
+  alias AlterneraProxyWeb.PipelinesLive.Editor.AccessFields
   alias AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
   alias AlterneraProxyWeb.PipelinesLive.Editor.Events
@@ -367,6 +368,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       |> assign_new(:proxy_user_options, fn ->
         ProxyUserCondition.options(assigns[:tenant_id], assigns[:current_user])
       end)
+      # The access block's fields (`Editor.AccessFields`): the proxy users
+      # they offer, and whether the licence lets them set a block.
+      |> assign_new(:access_roster, fn ->
+        AccessFields.roster(socket_tenant_id, assigns[:current_user])
+      end)
+      |> assign(:client_auth_licensed, AccessFields.licensed?())
       |> assign_new(:granted_proxy_users, fn ->
         ProxyUser.granted_proxy_users(socket_tenant_id)
       end)
@@ -1192,6 +1199,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
                   nesting_pipelines={@nesting_pipelines}
                   condition_types={@condition_types}
                   proxy_user_options={@proxy_user_options}
+                  access_roster={@access_roster}
+                  client_auth_licensed={@client_auth_licensed}
                   body_matching_enabled={@body_matching_enabled}
                   body_match_max_bytes={@body_match_max_bytes}
                   tenant_id={@tenant_id}

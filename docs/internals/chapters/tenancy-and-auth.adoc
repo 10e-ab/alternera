@@ -49,6 +49,27 @@ settings that the rest of the system reads.
   call the forward side as, in process and without its credential
   (<<request-steps>>); `ProxyUser.granted_proxy_users/1` and
   `fetch_granted_proxy_user/2` read the grant.
+  `groups` (default `[]`, at most 32 names of the form
+  `^[a-z0-9][a-z0-9._-]{0,63}$`) are what a pipeline's `caller_group`
+  condition matches; `Proxy.CallerGroups` caches them per user and
+  `Authenticator.invalidate_proxy_user_cache/1` drops the entry on a
+  change (<<interception>>). `all_reverse_sites` (default false) and
+  `reverse_site_ids` (default `[]`, at most 100) say at which reverse
+  sites the user's API keys sign in (<<reverse-sign-in>>). `auth_methods`
+  may be empty: such a user never signs in at port 8888, since each
+  forward method is tried only when it is in the list, and exists to hold
+  API keys.
+
+| `Accounts.ProxyUserApiKey`
+| An API key a proxy user signs in with at a reverse site
+  (<<reverse-sign-in>>). `alternera_ck_` and 32 URL-safe characters (24
+  random bytes); only the lower-case hex SHA-256 is stored (`key_hash`,
+  unique across tenants, so a key is found by its hash alone), with the
+  first 17 characters as `key_hint`. The create action returns the key
+  once, in the metadata `:plaintext_key`.
+  `active` and `expires_at` (none means never) can be changed later; a
+  change, and a delete, reaches `Authenticator.invalidate_proxy_user_cache/1`
+  through `InvalidateProxyUserAuthCache`.
 
 | `SystemActor`
 | The actor for background jobs and internal calls. Bypasses
@@ -535,6 +556,15 @@ case differs per cache:
 | Reverse-proxy vhosts
 | The `SiteCache` periodic reload, `cache_refresh_ms`, thirty seconds by
   default.
+
+| Reverse-site API keys, trusted issuers and token subjects
+  (`Proxy.ApiKeySignIn`, `Proxy.JwtSignIn`)
+| `client_api_key_cache_ttl_ms` under `:cache_ttls`, thirty seconds by
+  default (`ALTERNERA_PROXY_CLIENT_API_KEY_CACHE_TTL_MS`).
+
+| Trusted issuers' key sets (`Proxy.JwksCache`)
+| `client_jwks_cache_ttl_ms` under `:cache_ttls`, ten minutes by default
+  (`ALTERNERA_PROXY_CLIENT_JWKS_CACHE_TTL_MS`).
 
 | Tenant row behind the web and API gates (`Accounts.TenantCache`)
 | `tenant_membership_cache_ttl_ms` under `:cache_ttls`, five minutes by
@@ -1138,6 +1168,28 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
 | `compiled_proxy_users`
 | Pinning a proxy user to pipeline, mock and spy versions. Clearing a pin is
   never gated (policy, proxy-users tab, MCP `clear_version_pins`).
+
+| `client_auth`
+| Writing a non-default `ProxyUser.groups`, `all_reverse_sites` or
+  `reverse_site_ids`, `ReverseSite.sign_in`, `sign_in_methods`,
+  `api_key_header` and `trusted_issuer_ids`, or `Pipeline.access_groups`,
+  `access_proxy_users` and `access_scopes` (policies; reverting to the
+  default is never gated); creating a `ProxyUserApiKey` or a
+  `ProxyUserJwtSubject` (updating and deleting one never are, so a key or
+  a mapping can always be revoked); and creating a `TrustedIssuer` or
+  changing what it trusts (renaming, turning it off and deleting it never
+  are). The MCP tools run without authorization and check the feature
+  themselves (`AdminTools.client_auth_gate/2`, the key, issuer and subject
+  tools, the reverse-site tools), as does an empty `auth_methods` there. Without
+  the feature `Proxy.CallerGroups` gives every caller `[]`, so a stored
+  `caller_group` condition matches nothing at once, and the condition
+  editor does not offer the type. A stored sign-in policy and existing
+  credentials keep working: `Proxy.ReverseSignIn` does not read the
+  feature (an unmapped JWT caller then has no groups), so a
+  lapse cannot open a site that asked callers to sign in, and
+  `Pipelines.Access` does not either, so a stored access block keeps
+  refusing (<<pipeline-access>>). Without the feature the tabs show the
+  stored values read-only or disabled, and a save keeps them as stored.
 
 | `protocol_bridging`
 | Writing `protocol_bridging` or `allowed_protocol_bridges` to a

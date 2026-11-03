@@ -1268,7 +1268,8 @@ hosts) was disabled, with a notification naming it; give it a host the
 field takes before you enable it again.
 
 The [editor](app:/pipelines/new) offers twelve condition types under
-**Add condition...**:
+**Add condition...**, and a thirteenth, **Caller Group**, where licensing
+covers client authentication:
 
 | Condition        | What it compares                                                     |
 |------------------|----------------------------------------------------------------------|
@@ -1281,6 +1282,7 @@ The [editor](app:/pipelines/new) offers twelve condition types under
 | Port             | The request port                                                     |
 | Client IP        | The client address with **Equals**, **Starts with**, **Contains**, **Regex**, **Wildcard** (`10.0.*`) or **In List** (comma-separated, each entry an exact address) |
 | Proxy User       | The [proxy user](members-and-proxy-users.md#proxy-users) the request authenticated as, picked from a list. A request that authenticated as none (reverse proxy traffic, a replay) never matches. The pipelines list names the user by id |
+| Caller Group     | A [group](members-and-proxy-users.md#groups) of the proxy user the request authenticated as, typed in the form groups take (`partners`). A request that authenticated as none never matches, and without the licence no request does, whatever groups are stored; negated, such a request always matches. A group taken from a user applies to its next request |
 | Request Body     | The request body with **Contains**, **Equals (exact match)** or **Regex** (see [Body conditions](#body-conditions)) |
 | Request Body JSON | A JSON path into the body, e.g. `$.order.kind`, and an expected value; no value tests that the path exists |
 | Request Body XML | An XPath into the body, e.g. `//kind`, and an expected value; no value tests that the path exists |
@@ -1310,13 +1312,15 @@ the editor does not offer:
 
 An operator its condition type does not take, such as `ends_with` on a
 path, is refused when you save, with a message naming the ones it does
-take; Method, Protocol, Port, Proxy User and `boolean` take `equals`
-only. `=` is the same as `equals`. A condition without an operator uses
+take; Method, Protocol, Port, Proxy User, Caller Group and `boolean`
+take `equals` only. `=` is the same as `equals`. A condition without an operator uses
 its type's default. Conditions saved before this check are not refused
 until you change them.
 
 These conditions mean the same on a pipeline as on a
-[mock or spy](tests.md#the-test-editor). A condition of a type the proxy
+[mock or spy](tests.md#the-test-editor), apart from Caller Group, which
+the test editor does not offer: a mock or spy is matched without the
+caller's groups. A condition of a type the proxy
 does not know, or one missing the value it compares against (a method,
 protocol or port without a value), never matches, so its pipeline never
 applies. Older condition types are read as their current equivalent: `scheme` as **Protocol** (the scheme of the
@@ -1378,6 +1382,42 @@ it in the day, among its callers' last 50 runs.
 Pipelines that stood in for private ones before the switch existed, with
 a host ending in `.callee.invalid` or the host `[private]`, were made
 private with **Any host**; give each the host to group it under.
+
+### Who may run a pipeline [pro]
+
+Conditions decide which pipeline a request gets; they cannot keep a
+caller out. A request that misses a pipeline's **Caller Group** condition
+goes on to the next pipeline that matches, so a catch-all lower down
+would answer it. A pipeline's **Access** settings, where licensing covers
+client authentication, refuse instead:
+
+- **Groups**: callers in one of these groups may run the pipeline: a
+  [proxy user](members-and-proxy-users.md) in the group, or a token
+  caller without a proxy user whose token lists it.
+- **Proxy users**: these proxy users may run it, whatever their groups.
+- **Scopes**: a caller must carry every one of these scopes, from the
+  token it signed in with, as well as pass Groups and Proxy users when
+  they are set. A caller signed in with an API key, a certificate or a
+  password carries no scopes.
+
+With all three empty, the default, anyone may. Otherwise a request that
+picks the pipeline and whose caller the settings do not allow is
+answered `403 Forbidden` with the [error answer](#the-error-answer) of
+type `forbidden`. None of the pipeline's steps runs, its **On error**
+does not see the refusal, and no other pipeline runs instead. An
+anonymous caller is refused too. Callers sign in at a reverse site with
+an API key, a token or a client certificate
+([Asking callers to sign in](reverse-proxy.md#asking-callers-to-sign-in)),
+and through the forward proxy as a proxy user. The pipeline's execution
+records the error.
+
+A pipeline that another pipeline calls with a [Call step](plugin-call.md)
+is not checked: the pipeline that calls it was. A pipeline keeps its
+access settings if the licence lapses, and they keep applying: callers
+then belong to no group, so a pipeline open to groups only refuses
+everyone until its access is cleared, which needs no licence. In the
+Text layout, an export and over MCP they are `access_groups`,
+`access_proxy_users` and `access_scopes`.
 
 ### Path templates
 

@@ -169,6 +169,16 @@ defmodule AlterneraProxyWeb.ProxyUsersTabTest do
       admin: admin,
       tenant: tenant
     } do
+      # With :client_auth a user may have no forward method (a reverse-only
+      # client), so the refusal this test relies on needs the licence off.
+      AlterneraProxy.Licensing.put_test_override(
+        :features,
+        Map.merge(Application.get_env(:alternera_proxy, :features, %{}), %{
+          secure_ingress: true,
+          client_auth: false
+        })
+      )
+
       conn = log_in_user(conn, admin)
       {:ok, view, _html} = live(conn, tab_path(tenant))
 
@@ -244,6 +254,16 @@ defmodule AlterneraProxyWeb.ProxyUsersTabTest do
       admin: admin,
       tenant: tenant
     } do
+      # With :client_auth a user may have no forward method (a reverse-only
+      # client), so the refusal this test relies on needs the licence off.
+      AlterneraProxy.Licensing.put_test_override(
+        :features,
+        Map.merge(Application.get_env(:alternera_proxy, :features, %{}), %{
+          secure_ingress: true,
+          client_auth: false
+        })
+      )
+
       user = create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any})
 
       conn = log_in_user(conn, admin)

@@ -248,6 +248,12 @@ defmodule AlterneraProxy.Pipelines.Matcher do
       operators: ~w(equals),
       keys: %{"value" => "the id of the proxy user the request authenticated as"}
     },
+    "caller_group" => %{
+      operators: ~w(equals),
+      keys: %{
+        "value" => "a group the proxy user the request authenticated as belongs to"
+      }
+    },
     "url" => %{
       operators: ~w(equals equals_without_query starts_with contains regex wildcard),
       keys: %{"pattern" => "the full request URL"}

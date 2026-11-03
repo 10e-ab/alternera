@@ -31,11 +31,16 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
   import AlterneraProxy.SecureIngressTestHelpers, only: [without_ssrf_allowlist: 1]
   import AlterneraProxy.TestHelpers
 
+  alias AlterneraProxy.JwtTestHelpers
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Proxy.ConnectionTracker
+  alias AlterneraProxy.Proxy.JwtSignIn
   alias AlterneraProxy.Proxy.Streaming.H2FrameRouter
   alias AlterneraProxy.Proxy.Streaming.H2HpackCodecPair
   alias AlterneraProxy.ReverseProxyTestHelpers, as: RP
+  alias AlterneraProxy.SecureIngressTestHelpers
+  alias AlterneraProxy.Test.MtlsFixtures
+  alias AlterneraProxy.Test.StubInternalHttpClient, as: Stub
   alias AlterneraProxy.TrafficRepo
 
   @h2_preface "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
@@ -730,6 +735,313 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
     end
   end
 
+  # API-key sign-in (`Proxy.ReverseSignIn`) is decided per stream: one
+  # connection carries the streams of different callers. A stream that
+  # signs in goes on without its key, carrying the caller for the pipelines
+  # and the recording; one that does not is answered 401 on the stream, and
+  # the connection carries on.
+  describe "a site that requires sign-in" do
+    setup ctx do
+      put_client_auth_feature()
+      RP.update_reverse_site!(ctx.site_a, %{sign_in: :required})
+
+      user =
+        create_proxy_user(ctx.tenant, %{
+          auth_methods: [],
+          groups: ["partners"],
+          reverse_site_ids: [ctx.site_a.id]
+        })
+
+      key =
+        AlterneraProxy.Accounts.ProxyUserApiKey
+        |> Ash.Changeset.for_create(:create, %{
+          proxy_user_id: user.id,
+          tenant_id: ctx.tenant.id,
+          name: "h2 key"
+        })
+        |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
+
+      %{user: user, key: key.__metadata__.plaintext_key}
+    end
+
+    test "each stream signs in on its own, on one connection", ctx do
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      request = fn pair, sid, path, extra ->
+        send_request(
+          sock,
+          pair,
+          sid,
+          [
+            {":method", "GET"},
+            {":scheme", "https"},
+            {":authority", ctx.host_a},
+            {":path", path}
+          ] ++ extra
+        )
+      end
+
+      pair = request.(pair, 1, "/h2-no-key", [])
+      assert {"401", headers, ps, pair} = read_response_head(sock, ps, pair, 1)
+      assert header_value(headers, "www-authenticate") == ~s(Bearer realm="api")
+
+      pair = request.(pair, 3, "/h2-signed-in", [{"authorization", "Bearer " <> ctx.key}])
+      assert {"200", "bridged-h1-body-a", ps, pair} = read_response(sock, ps, pair, 3)
+      assert_receive {:upstream_h1_head, head}, 2_000
+      refute head =~ ctx.key
+      refute String.downcase(head) =~ "authorization:"
+
+      pair = request.(pair, 5, "/h2-bad-key", [{"authorization", "Bearer " <> ctx.key <> "x"}])
+      assert {"401", _body, _ps, _pair} = read_response(sock, ps, pair, 5)
+
+      :ssl.close(sock)
+
+      user_id = ctx.user.id
+
+      assert_eventually(fn ->
+        assert [[401, "proxy_refused", "unauthenticated", "not_called"]] =
+                 exchange_rows(
+                   ctx.tenant.id,
+                   "/h2-no-key",
+                   "status_code, termination, termination_reason, upstream"
+                 )
+
+        assert [[200, "api_key", ^user_id, headers]] =
+                 exchange_rows(
+                   ctx.tenant.id,
+                   "/h2-signed-in",
+                   "status_code, auth_method, proxy_user_id::text, request_headers::text"
+                 )
+
+        refute headers =~ ctx.key
+
+        assert [[401, bad_headers]] =
+                 exchange_rows(ctx.tenant.id, "/h2-bad-key", "status_code, request_headers::text")
+
+        refute bad_headers =~ ctx.key
+      end)
+    end
+
+    test "a pipeline matches the groups of the stream's caller", ctx do
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "partners answer",
+        host_pattern: ctx.host_a,
+        enabled: true,
+        priority: 10,
+        conditions: [%{"type" => "caller_group", "value" => "partners"}],
+        on_receive: [
+          %{
+            "id" => "answer",
+            "plugin" => "respond",
+            "settings" => %{"status" => 200, "body" => "partners", "content_type" => "text/plain"}
+          }
+        ]
+      })
+
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
+
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      pair =
+        send_request(sock, pair, 1, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.host_a},
+          {":path", "/h2-grouped"},
+          {"authorization", "Bearer " <> ctx.key}
+        ])
+
+      assert {"200", "partners", _ps, _pair} = read_response(sock, ps, pair, 1)
+      :ssl.close(sock)
+    end
+
+    test "an access block refuses another stream's caller with 403, no fall-through", ctx do
+      for {name, priority, attrs} <- [
+            {"ops only", 10, %{access_groups: ["ops"]}},
+            {"catch-all", 20, %{}}
+          ] do
+        insert_pipeline(
+          Map.merge(attrs, %{
+            tenant_id: ctx.tenant.id,
+            name: name,
+            host_pattern: ctx.host_a,
+            enabled: true,
+            priority: priority,
+            on_receive: [
+              %{
+                "id" => "answer",
+                "plugin" => "respond",
+                "settings" => %{"status" => 200, "body" => name, "content_type" => "text/plain"}
+              }
+            ]
+          })
+        )
+      end
+
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
+
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      pair =
+        send_request(sock, pair, 1, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.host_a},
+          {":path", "/h2-access"},
+          {"authorization", "Bearer " <> ctx.key}
+        ])
+
+      assert {"403", body, _ps, _pair} = read_response(sock, ps, pair, 1)
+      assert body =~ "forbidden"
+      refute body =~ "catch-all"
+      :ssl.close(sock)
+    end
+  end
+
+  # JWT and client-certificate sign-in (`Proxy.ReverseSignIn`) per stream,
+  # as API keys above: a JWT stream signs in on its own, and a client
+  # certificate, the connection's, signs in each stream of it.
+  describe "a site that signs callers in with a JWT or a client certificate" do
+    setup ctx do
+      put_client_auth_feature()
+      Stub.install()
+      on_exit(fn -> JwtSignIn.clear() end)
+
+      key = JwtTestHelpers.signing_key()
+      issuer = JwtTestHelpers.create_issuer!(ctx.tenant)
+
+      Stub.stub(fn _req ->
+        {:ok, %{status: 200, headers: [], body: JwtTestHelpers.jwks_document([key])}}
+      end)
+
+      RP.update_reverse_site!(ctx.site_a, %{
+        sign_in: :required,
+        sign_in_methods: [:jwt, :client_certificate],
+        trusted_issuer_ids: [issuer.id]
+      })
+
+      user =
+        create_proxy_user(ctx.tenant, %{auth_methods: [], reverse_site_ids: [ctx.site_a.id]})
+
+      JwtTestHelpers.map_subject!(user, issuer, "h2-client")
+      SecureIngressTestHelpers.register_cert!(ctx.tenant, user)
+      SecureIngressTestHelpers.refresh_cert_store!()
+      on_exit(fn -> SecureIngressTestHelpers.refresh_cert_store!() end)
+
+      token =
+        JwtTestHelpers.token(key, %{
+          "iss" => issuer.issuer,
+          "aud" => "orders-api",
+          "sub" => "h2-client"
+        })
+
+      %{user: user, token: token}
+    end
+
+    test "a JWT stream signs in without its token; another on the connection is refused",
+         ctx do
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      request = fn pair, sid, path, extra ->
+        send_request(
+          sock,
+          pair,
+          sid,
+          [
+            {":method", "GET"},
+            {":scheme", "https"},
+            {":authority", ctx.host_a},
+            {":path", path}
+          ] ++ extra
+        )
+      end
+
+      pair = request.(pair, 1, "/h2-jwt", [{"authorization", "Bearer " <> ctx.token}])
+      assert {"200", "bridged-h1-body-a", ps, pair} = read_response(sock, ps, pair, 1)
+      assert_receive {:upstream_h1_head, head}, 2_000
+      refute String.downcase(head) =~ "authorization:"
+
+      pair = request.(pair, 3, "/h2-no-jwt", [])
+      assert {"401", headers, _ps, _pair} = read_response_head(sock, ps, pair, 3)
+
+      assert header_value(headers, "www-authenticate") ==
+               ~s(Bearer realm="api", ClientCertificate realm="api")
+
+      :ssl.close(sock)
+      user_id = ctx.user.id
+
+      assert_eventually(fn ->
+        assert [[200, "jwt", ^user_id]] =
+                 exchange_rows(
+                   ctx.tenant.id,
+                   "/h2-jwt",
+                   "status_code, auth_method, proxy_user_id::text"
+                 )
+      end)
+    end
+
+    test "a client certificate signs in every stream of its connection", ctx do
+      fx = MtlsFixtures.fixtures()
+
+      cert = [
+        certs_keys: [%{cert: [fx.client.cert_der | fx.client.chain_ders], key: fx.client.key}]
+      ]
+
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a, cert)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      pair =
+        send_request(sock, pair, 1, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.host_a},
+          {":path", "/h2-cert-1"}
+        ])
+
+      assert {"200", "bridged-h1-body-a", ps, pair} = read_response(sock, ps, pair, 1)
+
+      pair =
+        send_request(sock, pair, 3, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.host_a},
+          {":path", "/h2-cert-2"}
+        ])
+
+      assert {"200", "bridged-h1-body-a", _ps, _pair} = read_response(sock, ps, pair, 3)
+      :ssl.close(sock)
+      user_id = ctx.user.id
+
+      assert_eventually(fn ->
+        assert [[200, "client_certificate", ^user_id]] =
+                 exchange_rows(
+                   ctx.tenant.id,
+                   "/h2-cert-2",
+                   "status_code, auth_method, proxy_user_id::text"
+                 )
+      end)
+    end
+  end
+
+  defp put_client_auth_feature do
+    original = Application.fetch_env(:alternera_proxy, :features)
+
+    on_exit(fn ->
+      case original do
+        {:ok, value} -> Application.put_env(:alternera_proxy, :features, value)
+        :error -> Application.delete_env(:alternera_proxy, :features)
+      end
+    end)
+
+    features = Map.new(Application.get_env(:alternera_proxy, :features, %{}))
+    Application.put_env(:alternera_proxy, :features, Map.put(features, :client_auth, true))
+  end
+
   # ── recording helpers ────────────────────────────────────────────────────
 
   defp exchange_rows(tenant_id, url_fragment, cols) do
@@ -908,9 +1220,9 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
 
   # ── H2-over-TLS client helpers ───────────────────────────────────────────
 
-  defp h2_connect(tls_port, sni) do
+  defp h2_connect(tls_port, sni, ssl_opts \\ []) do
     {:ok, %{transport: :ssl, socket: sock}} =
-      RP.open_tls_client(tls_port, sni: sni, alpn: ["h2"])
+      RP.open_tls_client(tls_port, sni: sni, alpn: ["h2"], ssl: ssl_opts)
 
     assert {:ok, "h2"} = :ssl.negotiated_protocol(sock),
            "the reverse TLS listener must negotiate h2 via ALPN"

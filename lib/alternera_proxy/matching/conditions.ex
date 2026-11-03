@@ -74,6 +74,7 @@ defmodule AlterneraProxy.Matching.Conditions do
   | | | `wildcard` | glob, or equal — DIVERGENCE |
   | | | any other (`matches` too) | equal |
   | `proxy_user` | `value` | operator ignored | `request_proxy_user_id/1` equals a non-empty value |
+  | `caller_group` | `value` | operator ignored | a non-empty value is one of `request_caller_groups/1` |
   | `boolean` | `field`, `value` | operator ignored | `ssl`, `has_request_body`, `has_query_params` (unknown field ⇒ false) equals the parsed value |
   | `request_body` | `value` | `contains`, `equals`, `regex` | `AlterneraProxy.Matching.Body` |
   | `request_body_json` | `json_path`, `expected_value` | `json_path` | `AlterneraProxy.Matching.Body` |
@@ -91,8 +92,8 @@ defmodule AlterneraProxy.Matching.Conditions do
 
   @body_types ~w(request_body request_body_json request_body_xml)
 
-  @types ~w(method path url host header query protocol port client_ip proxy_user boolean) ++
-           @body_types
+  @types ~w(method path url host header query protocol port client_ip proxy_user caller_group
+             boolean) ++ @body_types
 
   @doc "The condition types (`headers` is also read, as `header`, and `scheme` as `protocol`)."
   @spec types() :: [String.t()]
@@ -102,7 +103,8 @@ defmodule AlterneraProxy.Matching.Conditions do
   # through `canonical_operator/2`). Any other operator falls through to
   # the type's default reading (equality), so a condition carrying one
   # never does what its author meant: `Pipelines.Condition` refuses it on
-  # a write. `method`, `protocol`, `port`, `proxy_user` and `boolean` ignore
+  # a write. `method`, `protocol`, `port`, `proxy_user`, `caller_group` and
+  # `boolean` ignore
   # the operator; only `equals` says what they do. A type not listed here
   # (the JSON and XML body types, the legacy aliases) is not checked.
   @operators %{
@@ -117,6 +119,7 @@ defmodule AlterneraProxy.Matching.Conditions do
     "protocol" => ~w(equals),
     "port" => ~w(equals),
     "proxy_user" => ~w(equals),
+    "caller_group" => ~w(equals),
     "boolean" => ~w(equals),
     "request_body" => ~w(contains equals regex)
   }
@@ -213,6 +216,20 @@ defmodule AlterneraProxy.Matching.Conditions do
     case request[:auth_info] do
       %{proxy_user_id: id} when is_binary(id) -> id
       _ -> nil
+    end
+  end
+
+  @doc """
+  The groups of the proxy user a request authenticated as, `[]` when it
+  authenticated as none. `Proxy.CallerGroups.stamp/1` puts them into
+  `auth_info` before pipelines are matched; a request it did not stamp (a
+  mock or spy match, a preview) has none.
+  """
+  @spec request_caller_groups(map()) :: [String.t()]
+  def request_caller_groups(request) do
+    case request[:auth_info] do
+      %{groups: groups} when is_list(groups) -> groups
+      _ -> []
     end
   end
 
@@ -503,6 +520,22 @@ defmodule AlterneraProxy.Matching.Conditions do
 
     if is_binary(expected) and expected != "" and actual == expected do
       {:match, %{proxy_user: %{expected: expected, actual: actual}}}
+    else
+      :no_match
+    end
+  end
+
+  # -- caller_group -----------------------------------------------------------
+
+  # Group names are stored in one form (`Accounts.ProxyUser`), so they compare
+  # exactly. A request with no proxy user, or one without the licence, has no
+  # groups and matches no caller_group condition; a negated one matches it.
+  defp evaluate_type(%{"type" => "caller_group"} = condition, request) do
+    expected = Map.get(condition, "value")
+    groups = request_caller_groups(request)
+
+    if is_binary(expected) and expected != "" and expected in groups do
+      {:match, %{caller_group: %{expected: expected, actual: groups}}}
     else
       :no_match
     end

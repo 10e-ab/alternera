@@ -122,6 +122,142 @@ defmodule AlterneraProxy.Mcp.ReverseProxyToolsTest do
     end
   end
 
+  describe "sign_in and api_key_header" do
+    defp sign_in_site_args(extra) do
+      Map.merge(
+        %{
+          name: "mcp-sign-in-#{System.unique_integer([:positive])}",
+          hostnames: [ReverseProxyTestHelpers.unique_hostname("mcp-sign-in")],
+          upstream_scheme: :http,
+          upstream_host: "127.0.0.1",
+          upstream_port: 8080
+        },
+        extra
+      )
+    end
+
+    # The override lives in this test process; the tools run in it too.
+    defp put_client_auth(enabled?) do
+      features = Map.new(AlterneraProxy.Licensing.configured_features())
+
+      AlterneraProxy.Licensing.put_test_override(
+        :features,
+        features |> Map.put(:client_auth, enabled?) |> Map.put(:reverse_proxy, true)
+      )
+    end
+
+    test "create and update set them under the licence, reads show them", %{tenant: tenant} do
+      put_client_auth(true)
+
+      assert {:ok, created} =
+               run(
+                 ReverseProxyTools,
+                 :create_reverse_site,
+                 sign_in_site_args(%{sign_in: :required, api_key_header: "x-api-key"}),
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert %{sign_in: :required, api_key_header: "x-api-key"} = created
+
+      assert {:ok, updated} =
+               run(
+                 ReverseProxyTools,
+                 :update_reverse_site,
+                 %{reverse_site_id: created.id, sign_in: "optional", api_key_header: ""},
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert %{sign_in: :optional, api_key_header: nil} = updated
+
+      assert {:ok, got} =
+               run(
+                 ReverseProxyTools,
+                 :get_reverse_site,
+                 %{reverse_site_id: created.id},
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert %{sign_in: :optional, api_key_header: nil} = got
+    end
+
+    test "without the licence a non-default value is refused", %{tenant: tenant} do
+      put_client_auth(false)
+
+      assert {:error, error} =
+               run(
+                 ReverseProxyTools,
+                 :create_reverse_site,
+                 sign_in_site_args(%{sign_in: :required}),
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert Exception.message(error) =~ "feature_not_licensed"
+
+      assert {:ok, site} =
+               run(
+                 ReverseProxyTools,
+                 :create_reverse_site,
+                 sign_in_site_args(%{sign_in: :open}),
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert {:error, error} =
+               run(
+                 ReverseProxyTools,
+                 :update_reverse_site,
+                 %{reverse_site_id: site.id, api_key_header: "x-api-key"},
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert Exception.message(error) =~ "feature_not_licensed"
+
+      assert Ash.get!(ReverseSite, site.id, tenant: tenant.id, authorize?: false).api_key_header ==
+               nil
+    end
+
+    test "without the licence going back to open stays free, and so does resending the stored value",
+         %{tenant: tenant} do
+      put_client_auth(true)
+
+      {:ok, site} =
+        run(
+          ReverseProxyTools,
+          :create_reverse_site,
+          sign_in_site_args(%{sign_in: :required, api_key_header: "x-api-key"}),
+          tenant,
+          :tenant_admin
+        )
+
+      put_client_auth(false)
+
+      assert {:ok, %{sign_in: :required}} =
+               run(
+                 ReverseProxyTools,
+                 :update_reverse_site,
+                 %{reverse_site_id: site.id, sign_in: :required, name: "renamed"},
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert {:ok, reverted} =
+               run(
+                 ReverseProxyTools,
+                 :update_reverse_site,
+                 %{reverse_site_id: site.id, sign_in: :open, api_key_header: nil},
+                 tenant,
+                 :tenant_admin
+               )
+
+      assert %{sign_in: :open, api_key_header: nil} = reverted
+    end
+  end
+
   describe "create_reverse_site" do
     test "tenant_admin creates a site with claimed hostnames", %{tenant: tenant} do
       hostname = ReverseProxyTestHelpers.unique_hostname("mcp")

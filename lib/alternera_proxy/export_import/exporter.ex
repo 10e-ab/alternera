@@ -135,6 +135,8 @@ defmodule AlterneraProxy.ExportImport.Exporter do
     # Only a private pipeline says so (`Pipelines.Private`): the export
     # of any other stays as it was.
     |> then(&if Map.get(rule, :private) == true, do: Map.put(&1, "private", true), else: &1)
+    # Only a pipeline with an access block writes it (`Pipelines.Access`).
+    |> put_access(rule)
     |> Map.merge(declarations(rule))
     |> with_tests(rule, Keyword.get(opts, :scope, :unmasked), Keyword.get(opts, :tests))
   end
@@ -158,6 +160,15 @@ defmodule AlterneraProxy.ExportImport.Exporter do
 
   # What the pipeline declares (spec 059): its parameters, call and
   # wrapper ones, and the context it owns (spec 063).
+  defp put_access(doc, rule) do
+    Enum.reduce([:access_groups, :access_proxy_users, :access_scopes], doc, fn key, doc ->
+      case Map.get(rule, key) do
+        [_ | _] = list -> Map.put(doc, Atom.to_string(key), list)
+        _ -> doc
+      end
+    end)
+  end
+
   defp declarations(rule),
     do: %{
       "parameters" => Map.get(rule, :parameters) || [],
@@ -503,7 +514,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
     head: ~w(format_version resource_type id name description enabled private type plugin
              host_pattern conditions errors when
              priority deadline_ms body_max_bytes over_limit failure_log_level
-             labels parameters context configuration timeout_ms then
+             access_groups access_proxy_users access_scopes labels parameters context configuration timeout_ms then
              output path operator value),
     tail: ~w(branches steps otherwise catches before implementation after on_error tests),
     plain: ~w(configuration labels)

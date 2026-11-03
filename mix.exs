@@ -182,6 +182,9 @@ defmodule AlterneraProxy.MixProject do
       {:telemetry_poller, "~> 1.0"},
       {:gettext, "~> 1.0"},
       {:jason, "~> 1.2"},
+      # JWT verification at the reverse door (Proxy.JwtSignIn), already locked
+      # through joken.
+      {:jose, "~> 1.11"},
       {:alternera_plugin_sdk, path: "packages/alternera_plugin_sdk", override: true},
       {:alternera_plugin_editor, path: "packages/alternera_plugin_editor", override: true},
       {:alternera_plugin_map, path: "packages/alternera_plugin_map"},

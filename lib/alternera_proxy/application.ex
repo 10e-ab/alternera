@@ -264,6 +264,9 @@ defmodule AlterneraProxy.Application do
       # fingerprint table the secure-ingress accept path reads after every
       # client-cert TLS handshake; must be up before Proxy.Supervisor.
       AlterneraProxy.SSL.ProxyClientCertStore,
+      # Trusted issuers' public keys, read by the reverse door's JWT sign-in
+      # (`Proxy.JwtSignIn`); must be up before Proxy.Supervisor.
+      AlterneraProxy.Proxy.JwksCache,
       # Rewrites this node's generated endpoint certificate files when the
       # active row changes on another node. Ignored (not started) unless
       # this installation provisions its own endpoint certificate.

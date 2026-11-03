@@ -726,6 +726,16 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     "debug" (default), "info", "warning" or "error". A step that crashed
     is logged as an error whatever it says.
 
+    #### Access block
+    "access_groups" (group names) and "access_proxy_users" (proxy user ids)
+    say who may run a pipeline once it is picked: a caller signed in as a
+    proxy user in one of the groups, or named. Anyone else, an anonymous
+    caller too, is answered 403 with error type "forbidden" before any of
+    its steps runs; no On error or catch sees it, and no lower-priority
+    pipeline runs instead. Both empty (default): anyone. Setting them needs
+    the client_auth licence. A condition picks a pipeline; an access block
+    refuses, so use it where a miss must not reach another pipeline.
+
     #### Tenant variables
     A template may name the tenant's variables: {{NAME}} a plain one,
     {{secret.NAME}} a secret one (each checked against the variable's

@@ -59,6 +59,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   alias AlterneraProxy.Proxy.ForwardCall
   alias AlterneraProxy.Proxy.ForwardedTarget
   alias AlterneraProxy.Proxy.ProxyHelpers
+  alias AlterneraProxy.Proxy.ReverseSignIn
   alias AlterneraProxy.Proxy.Streaming.BodyRewrite.Unheld
   alias AlterneraProxy.Proxy.Streaming.Bridge.{H2ToH1Translator, HeaderTranslator}
 
@@ -86,6 +87,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # The body of the proxy's own 404 on an answer-only reverse site
   # (`refuse_no_upstream/4`), the same as the HTTP/1.1 door's.
   @no_upstream_body "Not Found"
+  @unauthenticated_body "Unauthorized"
   # Retry-After for the synthesized 503 on bridge `:pool_full` — pool pressure
   # clears on the StreamBudget tick / pool drain cadence (seconds).
   @bridge_retry_after_seconds 2
@@ -1335,8 +1337,71 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
       if end_stream?, do: state, else: send_inbound_rst(state, sid, @h2_no_error)
     else
-      dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival)
+      sign_in_stream(state, sid, decoded, end_stream?, arrival)
     end
+  end
+
+  # A reverse site that signs callers in (`Proxy.ReverseSignIn`): per stream,
+  # since one connection carries the streams of different callers (a load
+  # balancer in front). A stream that signs in carries the connection's
+  # `auth_info` merged with its identity, in its arrival and from there its
+  # pending meta (`stream_auth_info/2`), and goes on without the credential.
+  defp sign_in_stream(state, sid, decoded, end_stream?, arrival) do
+    case ReverseSignIn.check(state.reverse, decoded, state.tenant_id) do
+      result when result in [:open, :anonymous] ->
+        dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival)
+
+      {:signed_in, identity, drop} ->
+        arrival = Map.put(arrival, :auth_info, Map.merge(state.auth_info || %{}, identity))
+        decoded = Enum.reject(decoded, &(elem(&1, 0) in drop))
+        dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival)
+
+      {:refuse, detail} ->
+        refuse_unauthenticated(state, sid, decoded, end_stream?, arrival, detail)
+    end
+  end
+
+  # 401 on the stream before any pipeline, mock or upstream saw it, recorded
+  # as `proxy_refused` / `unauthenticated` without the key the stream
+  # presented. The connection and its other streams carry on; an early
+  # answer to an upload still in flight is followed by RST_STREAM(NO_ERROR)
+  # (RFC 9113 §8.1).
+  defp refuse_unauthenticated(state, sid, decoded, end_stream?, arrival, detail) do
+    %{site_id: site_id} = state.reverse
+    method = find_pseudo(decoded, ":method")
+
+    Logger.warning(
+      "[H2HolderCodec] refusing stream #{sid} on reverse site #{site_id}: " <>
+        "not signed in (#{detail}): 401"
+    )
+
+    default_scheme = normalize_scheme(state.upstream_scheme)
+
+    {host, port, scheme} =
+      authority_target(decoded, default_scheme) || {"", 0, default_scheme}
+
+    body = if method == "HEAD", do: <<>>, else: @unauthenticated_body
+    state = stash_pending_meta(state, sid, nil, nil, decoded, arrival)
+
+    emit_bridge_refusal_recording(state, sid, %{
+      decoded_headers: ReverseSignIn.strip_credentials(state.reverse, decoded),
+      host: host,
+      port: port,
+      scheme: scheme,
+      upstream_protocol: nil,
+      error_status: 401,
+      error_body: body,
+      termination: {:proxy_refused, :unauthenticated}
+    })
+
+    state =
+      state
+      |> drop_pending_meta(sid)
+      |> send_bridge_refused(sid, 401, body, [
+        {"www-authenticate", ReverseSignIn.www_authenticate(state.reverse)}
+      ])
+
+    if end_stream?, do: state, else: send_inbound_rst(state, sid, @h2_no_error)
   end
 
   # T010: pipeline engine first. The engine may mutate headers or pass
@@ -1616,7 +1681,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     ids = stream_ids(arrival)
     request = pipeline_request_for(state, decoded, end_stream?, ids)
     tenant_id = state.tenant_id
-    opts = pipeline_opts(state)
+    opts = pipeline_opts(state, ids)
     token = make_ref()
     codec = self()
     context = task_context()
@@ -2226,7 +2291,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       if TestHook.mutation?(
            original_decoded || decoded,
            state.reverse,
-           state.auth_info,
+           stream_auth_info(state, sid),
            state.tenant_id
          ),
          do: {:no_match, 0, nil},
@@ -2412,7 +2477,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     if TestHook.mutation?(
          original_decoded || decoded,
          state.reverse,
-         state.auth_info,
+         record_auth_info(state, exchange_record_id),
          state.tenant_id
        ) do
       {:no_match, 0, nil}
@@ -3278,7 +3343,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       secret_token: arrival.secret_token,
       trace_id: Map.get(arrival, :trace_id),
       trace_flags: Map.get(arrival, :trace_flags),
-      tracestate: Map.get(arrival, :tracestate)
+      tracestate: Map.get(arrival, :tracestate),
+      auth_info: Map.get(arrival, :auth_info)
     }
 
     %{state | pending_meta: Map.put(state.pending_meta, sid, entry)}
@@ -3520,9 +3586,30 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       secret_token: nil,
       trace_id: nil,
       trace_flags: nil,
-      tracestate: nil
+      tracestate: nil,
+      auth_info: nil
     }
   end
+
+  # Who the stream's request is from: the connection's `auth_info`, or that
+  # merged with the identity the stream signed in with at a reverse site
+  # (`sign_in_stream/5`). Every read of the caller for one stream goes
+  # through here or `record_auth_info/2`, never `state.auth_info`, which
+  # stays the connection's.
+  defp stream_auth_info(state, sid),
+    do: Map.get(pending_meta_for(state, sid), :auth_info) || Map.get(state, :auth_info)
+
+  # The same, for the stream whose exchange id is `record_id`
+  # (`put_stream_secrets/3` finds its stream the same way); the connection's
+  # for a request no stream holds that id for.
+  defp record_auth_info(state, record_id) when is_binary(record_id) do
+    case Enum.find(Map.values(Map.get(state, :pending_meta, %{})), &(&1.record_id == record_id)) do
+      %{auth_info: %{} = auth_info} -> auth_info
+      _none -> Map.get(state, :auth_info)
+    end
+  end
+
+  defp record_auth_info(state, _record_id), do: Map.get(state, :auth_info)
 
   # The exchange id minted with the stream (`do_dispatch_new_stream/4`), or
   # nil for a stream that never got that far.
@@ -3541,7 +3628,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       secret_token: Map.get(arrival, :secret_token),
       trace_id: Map.get(arrival, :trace_id),
       trace_flags: Map.get(arrival, :trace_flags),
-      tracestate: Map.get(arrival, :tracestate)
+      tracestate: Map.get(arrival, :tracestate),
+      auth_info: Map.get(arrival, :auth_info)
     }
 
   # The stream's trace when it is not its own id, for its recording.
@@ -3825,7 +3913,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       if TestHook.mutation?(
            original_decoded || headers,
            state.reverse,
-           state.auth_info,
+           stream_auth_info(state, sid),
            state.tenant_id
          ),
          do: {:no_match, 0, nil},
@@ -4300,7 +4388,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       pipeline_request,
       state.tenant_id,
       end_stream?,
-      pipeline_opts(state),
+      pipeline_opts(state, ids),
       decoded_headers
     )
   end
@@ -4341,7 +4429,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     pipeline_request = pipeline_request_for(state, decoded_headers, end_stream?, ids)
 
     pipeline_request
-    |> PipelineHook.with_body(state.tenant_id, match_body, pipeline_opts(state))
+    |> PipelineHook.with_body(state.tenant_id, match_body, pipeline_opts(state, ids))
     |> pipeline_outcome(decoded_headers, pipeline_request)
   rescue
     e ->
@@ -4372,14 +4460,17 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     |> Map.put(:trace_id, Map.get(ids, :trace_id))
     |> Map.put(:trace_flags, Map.get(ids, :trace_flags))
     |> Map.put(:tracestate, Map.get(ids, :tracestate))
+    |> Map.put(:auth_info, Map.get(ids, :auth_info) || Map.get(state, :auth_info))
   end
 
   # Per-proxy-user pipeline-version pin — parity with
   # `H1PoolForwarder.run_pipeline_engine/2`: a proxy user with a pinned
   # `compiled_pipelines_version` must resolve to that compiled version (or interpreted
   # mode with `0`) on H2 inbound connections too, not just H1.
-  defp pipeline_opts(state) do
-    case get_in(state.auth_info || %{}, [:compiled_pipelines_version]) do
+  defp pipeline_opts(state, ids) do
+    auth_info = Map.get(ids, :auth_info) || state.auth_info || %{}
+
+    case get_in(auth_info, [:compiled_pipelines_version]) do
       nil -> []
       override -> [compiled_version_override: override]
     end
@@ -6295,6 +6386,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     |> with_original_identity(original_decoded)
     |> Map.put(:body, body)
     |> Map.put(:id, exchange_record_id)
+    |> Map.put(:auth_info, record_auth_info(state, exchange_record_id))
     |> put_stream_secrets(state, exchange_record_id)
   end
 
@@ -9995,8 +10087,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
           upstream_protocol: refusal.upstream_protocol,
           record_exchange: record_exchange?(state),
           redact_credentials: redact_credentials?(state),
-          auth_method: auth_info_field(state, :method),
-          proxy_user_id: auth_info_field(state, :proxy_user_id),
+          auth_method: auth_info_field(state, inbound_sid, :method),
+          proxy_user_id: auth_info_field(state, inbound_sid, :proxy_user_id),
           # Feature 038: the refusal's own reason when the caller had one,
           # else what the synthesized status says. The head is synthesized,
           # so the phase must be explicit.
@@ -12829,7 +12921,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
             state.tenant_id,
             auto_mock_request_data(state, stream),
             state.reverse,
-            state.auth_info,
+            stream_auth_info(state, sid),
             only: [:pipeline]
           )
         end
@@ -12850,7 +12942,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
           state.tenant_id,
           auto_mock_request_data(state, stream),
           state.reverse,
-          state.auth_info
+          stream_auth_info(state, sid)
         )
 
         result
@@ -12917,11 +13009,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       client_protocol: "HTTP/2",
       record_exchange: record_exchange?(state),
       redact_credentials: redact_credentials?(state),
-      # Who authenticated the connection, as `H1PoolForwarder` records it: the
-      # proxy user and method on the forward door, `:reverse_site` and no user
-      # on a reverse ingress.
-      auth_method: auth_info_field(state, :method),
-      proxy_user_id: auth_info_field(state, :proxy_user_id)
+      # Who the stream is from, as `H1PoolForwarder` records it: the proxy
+      # user and method on the forward door; on a reverse ingress
+      # `:reverse_site` and no user, or `:api_key` and the user the stream
+      # signed in as (`stream_auth_info/2`).
+      auth_method: auth_info_field(state, sid, :method),
+      proxy_user_id: auth_info_field(state, sid, :proxy_user_id)
     }
 
     # Feature 026: reverse-ingress exchanges carry the traffic-direction
@@ -13016,7 +13109,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     )
   end
 
-  defp auth_info_field(state, key), do: get_in(Map.get(state, :auth_info) || %{}, [key])
+  defp auth_info_field(state, sid, key), do: get_in(stream_auth_info(state, sid) || %{}, [key])
 
   # An internal-token replay can opt out of being recorded as a new exchange.
   # The flag rides in `auth_info`; absent ⇒ record (normal traffic). Read by

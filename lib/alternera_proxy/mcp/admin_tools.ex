@@ -6,6 +6,9 @@ defmodule AlterneraProxy.Mcp.AdminTools do
   use Ash.Resource, domain: AlterneraProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
   alias AlterneraProxy.Accounts.ProxyUser
+  alias AlterneraProxy.Accounts.ProxyUserApiKey
+  alias AlterneraProxy.Accounts.ProxyUserJwtSubject
+  alias AlterneraProxy.Accounts.TrustedIssuer
   alias AlterneraProxy.Accounts.User
   alias AlterneraProxy.Accounts.UserTenantMembership
   alias AlterneraProxy.Pipelines.Runtime, as: PipelinesRuntime
@@ -16,7 +19,20 @@ defmodule AlterneraProxy.Mcp.AdminTools do
   require Ash.Query
   require Logger
 
+  alias AlterneraProxy.ErrorMessage
   alias AlterneraProxy.Mcp.ErrorLog
+
+  # What a trusted issuer trusts: written by create_trusted_issuer and
+  # update_trusted_issuer, and licence-gated (`TrustedIssuer`).
+  @issuer_fields [
+    :issuer,
+    :jwks_url,
+    :audiences,
+    :subject_claim,
+    :scope_claim,
+    :groups_claim,
+    :accept_unmapped_subjects
+  ]
 
   @auth_profile_grant_types [
     :oauth2_client_credentials,
@@ -344,13 +360,15 @@ defmodule AlterneraProxy.Mcp.AdminTools do
 
       argument :auth_methods, {:array, :atom} do
         description """
-        Authentication methods for this user: any subset of password, ip,
-        client_cert (at least one). client_cert refers to registered proxy
+        Forward-proxy authentication methods for this user: any subset of
+        password, ip, client_cert. client_cert refers to registered proxy
         client certificates presented on the secure forward-proxy TLS port.
+        None makes a user that signs in only at reverse sites, with an API
+        key; that requires the client_auth licence.
         """
 
         default [:password]
-        constraints items: [one_of: [:password, :ip, :client_cert]], min_length: 1
+        constraints items: [one_of: [:password, :ip, :client_cert]]
       end
 
       argument :auth_match, :atom do
@@ -394,6 +412,36 @@ defmodule AlterneraProxy.Mcp.AdminTools do
         default false
       end
 
+      argument :groups, {:array, :string} do
+        description """
+        The groups this user belongs to, which pipelines' caller_group
+        conditions match: lower-case letters, digits, ., _ and -, starting
+        with a letter or digit, at most 64 characters each, at most 32.
+        Default none. Requires the client_auth licence.
+        """
+
+        default []
+      end
+
+      argument :all_reverse_sites, :boolean do
+        description """
+        Whether this user's API keys sign in at every reverse site of the
+        tenant. Default false. Requires the client_auth licence.
+        """
+
+        default false
+      end
+
+      argument :reverse_site_ids, {:array, :uuid} do
+        description """
+        The reverse sites this user's API keys sign in at, when
+        all_reverse_sites is false (at most 100). Default none. Requires the
+        client_auth licence.
+        """
+
+        default []
+      end
+
       run fn input, context ->
         try do
           {_actor, tenant_id, opts} = extract_context(context)
@@ -406,21 +454,27 @@ defmodule AlterneraProxy.Mcp.AdminTools do
             active: input.arguments[:active],
             test_control_headers: input.arguments[:test_control_headers] || false,
             relay_client_address: input.arguments[:relay_client_address] || false,
-            pipelines_may_act_as: input.arguments[:pipelines_may_act_as] || false
+            pipelines_may_act_as: input.arguments[:pipelines_may_act_as] || false,
+            groups: input.arguments[:groups] || [],
+            all_reverse_sites: input.arguments[:all_reverse_sites] || false,
+            reverse_site_ids: input.arguments[:reverse_site_ids] || []
           }
 
-          case Ash.create(ProxyUser, attrs, opts) do
-            {:ok, user} ->
-              result = format_proxy_user(user)
+          with :ok <- client_auth_gate(nil, attrs),
+               {:ok, user} <- Ash.create(ProxyUser, attrs, opts) do
+            result = format_proxy_user(user)
 
-              # Include plaintext password if available (only at creation)
-              result =
-                case user.__metadata__[:plaintext_password] do
-                  nil -> result
-                  password -> Map.put(result, :password, password)
-                end
+            # Include plaintext password if available (only at creation)
+            result =
+              case user.__metadata__[:plaintext_password] do
+                nil -> result
+                password -> Map.put(result, :password, password)
+              end
 
-              {:ok, result}
+            {:ok, result}
+          else
+            {:error, message} when is_binary(message) ->
+              {:error, message}
 
             {:error, error} ->
               ErrorLog.log("create proxy user", error)
@@ -436,8 +490,8 @@ defmodule AlterneraProxy.Mcp.AdminTools do
 
     action :update_proxy_user, :map do
       description """
-      Update a proxy user's display name, active status, or authentication
-      methods.
+      Update a proxy user's display name, active status, authentication
+      methods, groups or the reverse sites its API keys sign in at.
 
       Also pins the compiled mock/spy/pipeline version served to this proxy
       user via mock_version/spy_version/compiled_pipelines_version (0 = interpreted, N =
@@ -495,6 +549,31 @@ defmodule AlterneraProxy.Mcp.AdminTools do
         Whether pipelines' Request steps may call the forward side as this
         user (true = allow, false = revoke, omitted = leave unchanged).
         Only a tenant admin may change it.
+        """
+      end
+
+      argument :groups, {:array, :string} do
+        description """
+        Replaces the user's groups, which pipelines' caller_group
+        conditions match (omitted = leave unchanged, [] = none). Same form
+        as on create_proxy_user. Setting any requires the client_auth
+        licence; clearing them never does.
+        """
+      end
+
+      argument :all_reverse_sites, :boolean do
+        description """
+        Whether this user's API keys sign in at every reverse site of the
+        tenant (omitted = leave unchanged). Turning it on requires the
+        client_auth licence; turning it off never does.
+        """
+      end
+
+      argument :reverse_site_ids, {:array, :uuid} do
+        description """
+        Replaces the reverse sites this user's API keys sign in at
+        (omitted = leave unchanged, [] = none). Setting any requires the
+        client_auth licence; clearing them never does.
         """
       end
 
@@ -558,7 +637,11 @@ defmodule AlterneraProxy.Mcp.AdminTools do
                     |> Map.reject(fn {_k, v} -> is_nil(v) end)
                     |> Map.merge(version_attrs)
 
-                  case Ash.update(user, attrs, opts) do
+                  updated =
+                    with :ok <- client_auth_gate(user, attrs),
+                         do: Ash.update(user, attrs, opts)
+
+                  case updated do
                     {:ok, updated} ->
                       # ProxyUser's own :update change already invalidates the
                       # auth cache and the client-cert store for ANY update
@@ -582,6 +665,9 @@ defmodule AlterneraProxy.Mcp.AdminTools do
                         end
 
                       {:ok, result}
+
+                    {:error, message} when is_binary(message) ->
+                      {:error, message}
 
                     {:error, error} ->
                       ErrorLog.log("update proxy user", error)
@@ -689,6 +775,541 @@ defmodule AlterneraProxy.Mcp.AdminTools do
         rescue
           error ->
             Logger.error("Error in regenerate_proxy_user: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    # --- Proxy user API keys ---
+
+    action :list_proxy_user_api_keys, :map do
+      description """
+      List the API keys of a proxy user: the keys it signs in with at
+      reverse sites that ask callers to sign in. A key itself is never
+      listed, only its first characters (key_hint).
+      """
+
+      argument :proxy_user_id, :uuid do
+        description "UUID of the proxy user"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          ProxyUserApiKey
+          |> Ash.Query.filter(proxy_user_id == ^input.arguments[:proxy_user_id])
+          |> Ash.Query.sort(inserted_at: :asc)
+          |> Ash.read(opts)
+          |> case do
+            {:ok, keys} ->
+              {:ok, %{api_keys: Enum.map(keys, &format_api_key/1), count: length(keys)}}
+
+            {:error, error} ->
+              ErrorLog.log("list proxy user API keys", error)
+              {:error, "Failed to list API keys: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in list_proxy_user_api_keys: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :create_proxy_user_api_key, :map do
+      description """
+      Mint an API key for a proxy user. The key is returned once, in `key`,
+      and never again: only its hash is stored. A caller sends it as
+      `Authorization: Bearer <key>`, or in the header a reverse site names. Requires the client_auth licence.
+      """
+
+      argument :proxy_user_id, :uuid do
+        description "UUID of the proxy user"
+        allow_nil? false
+      end
+
+      argument :name, :string do
+        description "What the key is for, shown in lists (1-100 characters)"
+        allow_nil? false
+      end
+
+      argument :expires_at, :utc_datetime do
+        description "When the key stops signing in (ISO 8601); omitted = never"
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, tenant_id, opts} = extract_context(context)
+
+          if AlterneraProxy.Licensing.feature_enabled?(:client_auth) do
+            attrs = %{
+              proxy_user_id: input.arguments[:proxy_user_id],
+              tenant_id: tenant_id,
+              name: input.arguments[:name],
+              expires_at: input.arguments[:expires_at]
+            }
+
+            case Ash.create(ProxyUserApiKey, attrs, opts) do
+              {:ok, key} ->
+                {:ok, Map.put(format_api_key(key), :key, key.__metadata__.plaintext_key)}
+
+              {:error, error} ->
+                ErrorLog.log("create proxy user API key", error)
+                {:error, "Failed to create API key: #{inspect(error)}"}
+            end
+          else
+            Logger.warning("MCP create_proxy_user_api_key blocked: :client_auth not licensed")
+            {:error, "feature_not_licensed: API keys require the client_auth licence"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in create_proxy_user_api_key: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :update_proxy_user_api_key, :map do
+      description """
+      Rename, turn off or on, or change the expiry of a proxy user's API
+      key. A key turned off stops signing in on the next request. Never
+      needs a licence, so a key can always be revoked.
+      """
+
+      argument :api_key_id, :uuid do
+        description "UUID of the API key"
+        allow_nil? false
+      end
+
+      argument :name, :string, description: "New name (omitted = leave unchanged)"
+
+      argument :active, :boolean,
+        description: "false turns the key off, true on (omitted = leave unchanged)"
+
+      argument :expires_at, :utc_datetime,
+        description: "New expiry (ISO 8601; omitted = leave unchanged)"
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          case Ash.get(ProxyUserApiKey, input.arguments[:api_key_id], get_opts(opts)) do
+            {:ok, nil} ->
+              {:error, "API key not found"}
+
+            {:ok, key} ->
+              attrs =
+                input.arguments
+                |> Map.take([:name, :active, :expires_at])
+                |> Map.reject(fn {_k, v} -> is_nil(v) end)
+
+              case Ash.update(key, attrs, opts) do
+                {:ok, updated} ->
+                  {:ok, format_api_key(updated)}
+
+                {:error, error} ->
+                  ErrorLog.log("update proxy user API key", error)
+                  {:error, "Failed to update API key: #{inspect(error)}"}
+              end
+
+            {:error, error} ->
+              ErrorLog.log("get proxy user API key", error)
+              {:error, "Failed to get API key: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in update_proxy_user_api_key: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :delete_proxy_user_api_key, :map do
+      description """
+      Delete a proxy user's API key. It stops signing in on the next request.
+      Never needs a licence.
+      """
+
+      argument :api_key_id, :uuid do
+        description "UUID of the API key"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          case Ash.get(ProxyUserApiKey, input.arguments[:api_key_id], get_opts(opts)) do
+            {:ok, nil} ->
+              {:error, "API key not found"}
+
+            {:ok, key} ->
+              case Ash.destroy(key, opts) do
+                :ok ->
+                  {:ok, %{deleted: true, api_key_id: key.id}}
+
+                {:error, error} ->
+                  ErrorLog.log("delete proxy user API key", error)
+                  {:error, "Failed to delete API key: #{inspect(error)}"}
+              end
+
+            {:error, error} ->
+              ErrorLog.log("get proxy user API key", error)
+              {:error, "Failed to get API key: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in delete_proxy_user_api_key: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    # --- Trusted issuers and JWT subjects ---
+
+    action :list_trusted_issuers, :map do
+      description """
+      List the tenant's trusted issuers: identity providers whose tokens
+      (JWTs) a reverse site may sign callers in with, when it names them in
+      trusted_issuer_ids and accepts the jwt method.
+      """
+
+      run fn _input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          TrustedIssuer
+          |> Ash.Query.sort(name: :asc)
+          |> Ash.read(opts)
+          |> case do
+            {:ok, issuers} ->
+              {:ok,
+               %{trusted_issuers: Enum.map(issuers, &format_issuer/1), count: length(issuers)}}
+
+            {:error, error} ->
+              ErrorLog.log("list trusted issuers", error)
+              {:error, "Failed to list trusted issuers: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in list_trusted_issuers: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :create_trusted_issuer, :map do
+      description """
+      Trust an identity provider: a reverse site that names it signs in a
+      caller whose JWT has this iss, is signed by a key of the key set at
+      jwks_url and names one of audiences. Requires the client_auth licence.
+      """
+
+      argument :name, :string do
+        description "What the provider is, shown in lists (1-100 characters)"
+        allow_nil? false
+      end
+
+      argument :issuer, :string do
+        description "The token's iss, exactly as the provider writes it"
+        allow_nil? false
+      end
+
+      argument :jwks_url, :string do
+        description "The provider's JSON Web Key Set URL, https:// (http:// only on loopback)"
+        allow_nil? false
+      end
+
+      argument :audiences, {:array, :string} do
+        description "The aud values a token must name one of (at least one)"
+        allow_nil? false
+      end
+
+      argument :subject_claim, :string,
+        description:
+          "The claim naming the caller (default sub; often client_id for a client-credentials token)"
+
+      argument :scope_claim, :string,
+        description: "The claim carrying the scopes (default scope; scp is another common name)"
+
+      argument :groups_claim, :string,
+        description: "The claim an unmapped caller's groups are read from (omitted = none)"
+
+      argument :accept_unmapped_subjects, :boolean,
+        description:
+          "Sign in a caller whose subject is mapped to no proxy user, for that request (default false)"
+
+      run fn input, context ->
+        try do
+          {_actor, tenant_id, opts} = extract_context(context)
+
+          if AlterneraProxy.Licensing.feature_enabled?(:client_auth) do
+            attrs =
+              input.arguments
+              |> Map.take([:name | @issuer_fields])
+              |> Map.reject(fn {_k, v} -> is_nil(v) end)
+              |> Map.put(:tenant_id, tenant_id)
+
+            case Ash.create(TrustedIssuer, attrs, opts) do
+              {:ok, issuer} ->
+                {:ok, format_issuer(issuer)}
+
+              {:error, error} ->
+                ErrorLog.log("create trusted issuer", error)
+                {:error, "Failed to create trusted issuer: #{ErrorMessage.detailed(error)}"}
+            end
+          else
+            Logger.warning("MCP create_trusted_issuer blocked: :client_auth not licensed")
+            {:error, "feature_not_licensed: trusted issuers require the client_auth licence"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in create_trusted_issuer: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :update_trusted_issuer, :map do
+      description """
+      Change a trusted issuer. Renaming it and turning it off or on never
+      need a licence; changing what it trusts needs the client_auth licence.
+      A change applies on the next request.
+      """
+
+      argument :trusted_issuer_id, :uuid do
+        description "UUID of the trusted issuer"
+        allow_nil? false
+      end
+
+      argument :name, :string, description: "New name (omitted = leave unchanged)"
+
+      argument :active, :boolean,
+        description:
+          "false: its tokens sign no one in; true: they do again (omitted = leave unchanged)"
+
+      argument :issuer, :string, description: "New iss (omitted = leave unchanged)"
+      argument :jwks_url, :string, description: "New key set URL (omitted = leave unchanged)"
+
+      argument :audiences, {:array, :string},
+        description: "New audiences, the whole list (omitted = leave unchanged)"
+
+      argument :subject_claim, :string,
+        description: "New subject claim (omitted = leave unchanged)"
+
+      argument :scope_claim, :string, description: "New scope claim (omitted = leave unchanged)"
+
+      argument :groups_claim, :string,
+        description: "New groups claim; an empty string for none (omitted = leave unchanged)"
+
+      argument :accept_unmapped_subjects, :boolean,
+        description: "Whether unmapped subjects sign in (omitted = leave unchanged)"
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          case Ash.get(TrustedIssuer, input.arguments[:trusted_issuer_id], get_opts(opts)) do
+            {:ok, nil} ->
+              {:error, "Trusted issuer not found"}
+
+            {:ok, issuer} ->
+              # A groups_claim sent empty (cast to nil) clears it; another
+              # nil is an argument left out.
+              attrs =
+                input.arguments
+                |> Map.take([:name, :active | @issuer_fields])
+                |> Map.reject(fn {k, v} -> is_nil(v) and k != :groups_claim end)
+
+              with :ok <- issuer_licence_gate(issuer, attrs) do
+                case Ash.update(issuer, attrs, opts) do
+                  {:ok, updated} ->
+                    {:ok, format_issuer(updated)}
+
+                  {:error, error} ->
+                    ErrorLog.log("update trusted issuer", error)
+                    {:error, "Failed to update trusted issuer: #{ErrorMessage.detailed(error)}"}
+                end
+              end
+
+            {:error, error} ->
+              ErrorLog.log("get trusted issuer", error)
+              {:error, "Failed to get trusted issuer: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in update_trusted_issuer: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :delete_trusted_issuer, :map do
+      description """
+      Delete a trusted issuer and its subject mappings. Its tokens stop
+      signing in on the next request. Never needs a licence.
+      """
+
+      argument :trusted_issuer_id, :uuid do
+        description "UUID of the trusted issuer"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          case Ash.get(TrustedIssuer, input.arguments[:trusted_issuer_id], get_opts(opts)) do
+            {:ok, nil} ->
+              {:error, "Trusted issuer not found"}
+
+            {:ok, issuer} ->
+              case Ash.destroy(issuer, opts) do
+                :ok ->
+                  {:ok, %{deleted: true, trusted_issuer_id: issuer.id}}
+
+                {:error, error} ->
+                  ErrorLog.log("delete trusted issuer", error)
+                  {:error, "Failed to delete trusted issuer: #{inspect(error)}"}
+              end
+
+            {:error, error} ->
+              ErrorLog.log("get trusted issuer", error)
+              {:error, "Failed to get trusted issuer: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in delete_trusted_issuer: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :list_proxy_user_jwt_subjects, :map do
+      description """
+      List the token subjects a proxy user signs in as: a JWT of the named
+      trusted issuer whose subject claim has this value signs in as the user.
+      """
+
+      argument :proxy_user_id, :uuid do
+        description "UUID of the proxy user"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          ProxyUserJwtSubject
+          |> Ash.Query.filter(proxy_user_id == ^input.arguments[:proxy_user_id])
+          |> Ash.Query.sort(inserted_at: :asc)
+          |> Ash.read(opts)
+          |> case do
+            {:ok, subjects} ->
+              {:ok, %{subjects: Enum.map(subjects, &format_subject/1), count: length(subjects)}}
+
+            {:error, error} ->
+              ErrorLog.log("list proxy user JWT subjects", error)
+              {:error, "Failed to list subjects: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in list_proxy_user_jwt_subjects: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :create_proxy_user_jwt_subject, :map do
+      description """
+      Map a token subject to a proxy user: a JWT of the trusted issuer whose
+      subject claim is `subject` signs in as the user, with its groups.
+      Requires the client_auth licence.
+      """
+
+      argument :proxy_user_id, :uuid do
+        description "UUID of the proxy user"
+        allow_nil? false
+      end
+
+      argument :trusted_issuer_id, :uuid do
+        description "UUID of the trusted issuer"
+        allow_nil? false
+      end
+
+      argument :subject, :string do
+        description "The value of the issuer's subject claim (1-500 characters)"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, tenant_id, opts} = extract_context(context)
+
+          if AlterneraProxy.Licensing.feature_enabled?(:client_auth) do
+            attrs =
+              input.arguments
+              |> Map.take([:proxy_user_id, :trusted_issuer_id, :subject])
+              |> Map.put(:tenant_id, tenant_id)
+
+            case Ash.create(ProxyUserJwtSubject, attrs, opts) do
+              {:ok, subject} ->
+                {:ok, format_subject(subject)}
+
+              {:error, error} ->
+                ErrorLog.log("create proxy user JWT subject", error)
+                {:error, "Failed to map the subject: #{ErrorMessage.detailed(error)}"}
+            end
+          else
+            Logger.warning("MCP create_proxy_user_jwt_subject blocked: :client_auth not licensed")
+            {:error, "feature_not_licensed: subject mappings require the client_auth licence"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in create_proxy_user_jwt_subject: #{Exception.message(error)}")
+            {:error, "Error processing request: #{Exception.message(error)}"}
+        end
+      end
+    end
+
+    action :delete_proxy_user_jwt_subject, :map do
+      description """
+      Remove a subject mapping; the token stops signing in as the user on
+      the next request. Never needs a licence.
+      """
+
+      argument :subject_id, :uuid do
+        description "UUID of the subject mapping"
+        allow_nil? false
+      end
+
+      run fn input, context ->
+        try do
+          {_actor, _tenant_id, opts} = extract_context(context)
+
+          case Ash.get(ProxyUserJwtSubject, input.arguments[:subject_id], get_opts(opts)) do
+            {:ok, nil} ->
+              {:error, "Subject mapping not found"}
+
+            {:ok, subject} ->
+              case Ash.destroy(subject, opts) do
+                :ok ->
+                  {:ok, %{deleted: true, subject_id: subject.id}}
+
+                {:error, error} ->
+                  ErrorLog.log("delete proxy user JWT subject", error)
+                  {:error, "Failed to delete the subject mapping: #{inspect(error)}"}
+              end
+
+            {:error, error} ->
+              ErrorLog.log("get proxy user JWT subject", error)
+              {:error, "Failed to get the subject mapping: #{inspect(error)}"}
+          end
+        rescue
+          error ->
+            Logger.error("Error in delete_proxy_user_jwt_subject: #{Exception.message(error)}")
             {:error, "Error processing request: #{Exception.message(error)}"}
         end
       end
@@ -1551,6 +2172,29 @@ defmodule AlterneraProxy.Mcp.AdminTools do
       authorize_if {AlterneraProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end
 
+    # API keys: the roles ProxyUserApiKey's own policy allows.
+    policy action([
+             :list_proxy_user_api_keys,
+             :create_proxy_user_api_key,
+             :update_proxy_user_api_key,
+             :delete_proxy_user_api_key
+           ]) do
+      authorize_if {AlterneraProxy.Checks.ApiKeyRole, roles: [:tenant_admin, :test_admin]}
+    end
+
+    # Trusted issuers and JWT subjects: tenant_admin, as their own policies.
+    policy action([
+             :list_trusted_issuers,
+             :create_trusted_issuer,
+             :update_trusted_issuer,
+             :delete_trusted_issuer,
+             :list_proxy_user_jwt_subjects,
+             :create_proxy_user_jwt_subject,
+             :delete_proxy_user_jwt_subject
+           ]) do
+      authorize_if {AlterneraProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
+    end
+
     # Membership management: tenant_admin
     policy action([:add_tenant_member, :update_member_role, :remove_tenant_member]) do
       authorize_if {AlterneraProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
@@ -1701,6 +2345,52 @@ defmodule AlterneraProxy.Mcp.AdminTools do
     end)
   end
 
+  # Groups, the reverse sites a user's API keys sign in at, and a user with
+  # no forward methods (a reverse-only client) are the licensed client auth.
+  # These tools run with authorize?: false, so ProxyUser's policy over them
+  # does not apply here: gate explicitly. As in the policy, writing a value
+  # back to its default, or the value the user already has, stays free.
+  @client_auth_attributes [:groups, :all_reverse_sites, :reverse_site_ids]
+
+  defp client_auth_gated(user, attrs) do
+    gated = Enum.filter(@client_auth_attributes, &client_auth_change?(user, attrs, &1))
+
+    no_methods? =
+      Map.get(attrs, :auth_methods) == [] and (is_nil(user) or user.auth_methods != [])
+
+    if no_methods?, do: gated ++ [:auth_methods], else: gated
+  end
+
+  defp client_auth_change?(user, attrs, attr) do
+    case Map.fetch(attrs, attr) do
+      {:ok, value} ->
+        (is_nil(user) or Map.get(user, attr) != value) and
+          AlterneraProxy.Licensing.sets_non_default?(ProxyUser, attr, value)
+
+      :error ->
+        false
+    end
+  end
+
+  defp client_auth_gate(user, attrs) do
+    if AlterneraProxy.Licensing.feature_enabled?(:client_auth) do
+      :ok
+    else
+      case client_auth_gated(user, attrs) do
+        [] ->
+          :ok
+
+        attrs ->
+          Logger.warning(
+            "MCP proxy user write blocked: :client_auth not licensed (#{inspect(attrs)})"
+          )
+
+          {:error,
+           "feature_not_licensed: #{Enum.join(attrs, ", ")} requires the client_auth licence"}
+      end
+    end
+  end
+
   # Eagerly loads the newly-pinned compiled module, mirroring
   # ProxyUsersTab.eagerly_load_version_module/3 — a performance nicety (the
   # runtime otherwise loads it on-demand from the next matching request), not
@@ -1732,11 +2422,70 @@ defmodule AlterneraProxy.Mcp.AdminTools do
       test_control_headers: user.test_control_headers,
       relay_client_address: user.relay_client_address,
       pipelines_may_act_as: user.pipelines_may_act_as,
+      groups: user.groups,
+      all_reverse_sites: user.all_reverse_sites,
+      reverse_site_ids: user.reverse_site_ids,
       mock_version: user.mock_version,
       spy_version: user.spy_version,
       compiled_pipelines_version: user.compiled_pipelines_version,
       inserted_at: user.inserted_at,
       updated_at: user.updated_at
+    }
+  end
+
+  # TrustedIssuer's client_auth gate on what it trusts is a policy, and
+  # these tools run with authorize?: false, so it is enforced here. Renaming
+  # and turning an issuer off or on stay free, as does resending a stored
+  # value.
+  defp issuer_licence_gate(issuer, attrs) do
+    changed =
+      Enum.filter(@issuer_fields, fn field ->
+        Map.has_key?(attrs, field) and Map.get(issuer, field) != attrs[field]
+      end)
+
+    if changed == [] or AlterneraProxy.Licensing.feature_enabled?(:client_auth) do
+      :ok
+    else
+      Logger.warning(
+        "MCP update_trusted_issuer blocked: :client_auth not licensed (#{inspect(changed)})"
+      )
+
+      {:error,
+       "feature_not_licensed: changing #{Enum.join(changed, ", ")} requires the client_auth licence"}
+    end
+  end
+
+  defp format_issuer(issuer) do
+    Map.take(issuer, [
+      :id,
+      :name,
+      :issuer,
+      :jwks_url,
+      :audiences,
+      :subject_claim,
+      :scope_claim,
+      :groups_claim,
+      :accept_unmapped_subjects,
+      :active,
+      :inserted_at,
+      :updated_at
+    ])
+  end
+
+  defp format_subject(subject) do
+    Map.take(subject, [:id, :proxy_user_id, :trusted_issuer_id, :subject, :inserted_at])
+  end
+
+  defp format_api_key(key) do
+    %{
+      id: key.id,
+      proxy_user_id: key.proxy_user_id,
+      name: key.name,
+      key_hint: key.key_hint,
+      active: key.active,
+      expires_at: key.expires_at,
+      inserted_at: key.inserted_at,
+      updated_at: key.updated_at
     }
   end
 

@@ -538,6 +538,10 @@ defmodule AlterneraProxy.Testing.TestsCompiler do
     {:proxy_user, Map.get(c, "value")}
   end
 
+  defp condition_fingerprint(%{"type" => "caller_group"} = c) do
+    {:caller_group, Map.get(c, "value")}
+  end
+
   defp condition_fingerprint(%{"type" => "boolean", "field" => field, "value" => value}) do
     {:boolean, field, value in [true, "true", 1, "1"]}
   end

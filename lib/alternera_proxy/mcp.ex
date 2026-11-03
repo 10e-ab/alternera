@@ -819,7 +819,8 @@ defmodule AlterneraProxy.Mcp do
 
     tool :update_proxy_user, AlterneraProxy.Mcp.AdminTools, :update_proxy_user do
       description """
-      Update a proxy user's display name, active status, or auth mode.
+      Update a proxy user's display name, active status, auth mode, groups
+      or the reverse sites its API keys sign in at.
       Also pins the compiled mock/spy/pipeline version served to this user
       (mock_version/spy_version/compiled_pipelines_version; setting a non-nil value
       requires the compiled_proxy_users license) or clears pins back to
@@ -833,6 +834,65 @@ defmodule AlterneraProxy.Mcp do
 
     tool :regenerate_proxy_user, AlterneraProxy.Mcp.AdminTools, :regenerate_proxy_user do
       description "Regenerate proxy user credentials. Returns new password."
+    end
+
+    tool :list_proxy_user_api_keys, AlterneraProxy.Mcp.AdminTools, :list_proxy_user_api_keys do
+      description "List a proxy user's API keys (name, first characters, active, expiry)."
+    end
+
+    tool :create_proxy_user_api_key, AlterneraProxy.Mcp.AdminTools, :create_proxy_user_api_key do
+      description """
+      Mint an API key a proxy user signs in with at reverse sites. Returns
+      the key once. Requires the client_auth license.
+      """
+    end
+
+    tool :update_proxy_user_api_key, AlterneraProxy.Mcp.AdminTools, :update_proxy_user_api_key do
+      description "Rename, turn off or on, or change the expiry of a proxy user's API key."
+    end
+
+    tool :delete_proxy_user_api_key, AlterneraProxy.Mcp.AdminTools, :delete_proxy_user_api_key do
+      description "Delete a proxy user's API key; it stops signing in on the next request."
+    end
+
+    tool :list_trusted_issuers, AlterneraProxy.Mcp.AdminTools, :list_trusted_issuers do
+      description "List the identity providers whose JWTs reverse sites may sign callers in with."
+    end
+
+    tool :create_trusted_issuer, AlterneraProxy.Mcp.AdminTools, :create_trusted_issuer do
+      description """
+      Trust an identity provider (iss, key set URL, audiences) for JWT
+      sign-in at reverse sites. Requires the client_auth license.
+      """
+    end
+
+    tool :update_trusted_issuer, AlterneraProxy.Mcp.AdminTools, :update_trusted_issuer do
+      description "Rename, turn off or on, or change what a trusted issuer trusts."
+    end
+
+    tool :delete_trusted_issuer, AlterneraProxy.Mcp.AdminTools, :delete_trusted_issuer do
+      description "Delete a trusted issuer; its tokens stop signing in on the next request."
+    end
+
+    tool :list_proxy_user_jwt_subjects,
+         AlterneraProxy.Mcp.AdminTools,
+         :list_proxy_user_jwt_subjects do
+      description "List the token subjects (issuer and subject) a proxy user signs in as."
+    end
+
+    tool :create_proxy_user_jwt_subject,
+         AlterneraProxy.Mcp.AdminTools,
+         :create_proxy_user_jwt_subject do
+      description """
+      Map a trusted issuer's token subject to a proxy user, so that JWT
+      signs in as the user. Requires the client_auth license.
+      """
+    end
+
+    tool :delete_proxy_user_jwt_subject,
+         AlterneraProxy.Mcp.AdminTools,
+         :delete_proxy_user_jwt_subject do
+      description "Remove a subject mapping; the token stops signing in as the user."
     end
 
     # Admin tools - Tenant Members

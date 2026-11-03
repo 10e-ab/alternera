@@ -1,0 +1,411 @@
+defmodule AlterneraProxy.Proxy.JwtSignIn do
+  @moduledoc """
+  Signs a request in at a reverse site with a JWT from one of the site's
+  trusted issuers (`Accounts.TrustedIssuer`, `ReverseSite.trusted_issuer_ids`),
+  for `Proxy.ReverseSignIn`.
+
+  The token is read from `Authorization` as `Bearer <token>`. It counts as
+  presented only when it is shaped as a JWT and its `iss` is one the site
+  trusts: under `:optional` another bearer token, meant for the upstream,
+  goes on as it came. A presented token signs in when all of these hold:
+
+  * its header names an asymmetric algorithm (`RS256`, `RS384`, `RS512`,
+    `PS256`, `PS384`, `PS512`, `ES256`, `ES384`, `ES512`, `EdDSA`), never
+    `none` or an HMAC one, and it verifies with a key of the issuer's key
+    set (`Proxy.JwksCache`) of that algorithm and the token's `kid`;
+  * `exp` is present and not past, and `nbf`, when present, is not ahead,
+    each with 60 seconds of leeway for clocks apart;
+  * `aud` names one of the issuer's `audiences`;
+  * the claim `subject_claim` names is a string;
+  * the subject is mapped to a proxy user (`ProxyUserJwtSubject`) who is
+    active and may sign in at the site, or the issuer accepts unmapped
+    subjects.
+
+  A mapped caller signs in as its proxy user, and its groups are that user's
+  (`CallerGroups`). An unmapped one has no proxy user; its groups are the
+  list the issuer's `groups_claim` names, and none without the
+  `client_auth` licence, as `CallerGroups` gives none then. Either carries
+  the token's scopes, from `scope_claim`, for a pipeline's access block.
+
+  Issuers and mapped subjects are cached in the ETS table
+  `:proxy_jwt_sign_in` for `client_api_key_cache_ttl_ms`, as API keys are,
+  and dropped on this node when they change (`forget_issuer/1`,
+  `forget_user/1`, `forget_tenant/1`). A failed read is logged and refuses
+  the request.
+  """
+
+  require Logger
+  require Ash.Query
+
+  alias AlterneraProxy.Accounts.ProxyUserJwtSubject
+  alias AlterneraProxy.Accounts.TrustedIssuer
+  alias AlterneraProxy.Licensing
+  alias AlterneraProxy.Proxy.JwksCache
+  alias AlterneraProxy.Settings.Defaults
+
+  @table :proxy_jwt_sign_in
+  @leeway_s 60
+  @algorithms ~w(RS256 RS384 RS512 PS256 PS384 PS512 ES256 ES384 ES512 EdDSA)
+
+  @typedoc "What the request carries once signed in, merged into `auth_info`."
+  @type identity :: %{
+          required(:method) => :jwt,
+          required(:proxy_user_id) => String.t() | nil,
+          required(:display_name) => String.t(),
+          required(:tenant_id) => String.t(),
+          required(:trusted_issuer_id) => String.t(),
+          required(:subject) => String.t(),
+          required(:scopes) => [String.t()],
+          optional(:groups) => [String.t()]
+        }
+
+  @doc "Creates the cache table if it does not exist. Called with `Authenticator.init_cache/0`."
+  @spec init_cache() :: :ok
+  def init_cache do
+    if :ets.info(@table, :size) == :undefined do
+      :ets.new(@table, [:set, :public, :named_table, {:read_concurrency, true}])
+    end
+
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  @doc "The algorithms a token may be signed with."
+  @spec algorithms() :: [String.t()]
+  def algorithms, do: @algorithms
+
+  @doc """
+  The answer for the bearer `token` at `reverse` (`site_id`,
+  `trusted_issuer_ids`) of tenant `tenant_id`: `:absent` when it is no JWT of
+  an issuer the site trusts, `{:ok, identity}` or `{:error, detail}`.
+  """
+  @spec check(map(), String.t() | nil, String.t()) ::
+          :absent | {:ok, identity()} | {:error, String.t()}
+  def check(_reverse, nil, _tenant_id), do: :absent
+
+  def check(reverse, token, tenant_id) do
+    with {:ok, header, claims} <- peek(token),
+         {:ok, issuer} <- site_issuer(reverse, claims["iss"], tenant_id) do
+      case verify(issuer, header, token) do
+        {:ok, claims} -> sign_in(issuer, claims, reverse.site_id)
+        {:error, detail} -> {:error, "token of issuer #{issuer.id}: #{detail}"}
+      end
+    end
+  end
+
+  # The token's header and claims, unverified, when it is shaped as a JWT:
+  # what picks the issuer and its key.
+  defp peek(token) do
+    with [header, payload, _signature] <- String.split(token, "."),
+         {:ok, header} <- decode_segment(header),
+         {:ok, claims} <- decode_segment(payload) do
+      {:ok, header, claims}
+    else
+      _ -> :absent
+    end
+  end
+
+  defp decode_segment(segment) do
+    with {:ok, json} <- Base.url_decode64(segment, padding: false),
+         {:ok, %{} = map} <- Jason.decode(json) do
+      {:ok, map}
+    else
+      _ -> :error
+    end
+  end
+
+  defp site_issuer(_reverse, iss, _tenant_id) when not is_binary(iss), do: :absent
+
+  defp site_issuer(reverse, iss, tenant_id) do
+    reverse
+    |> Map.get(:trusted_issuer_ids, [])
+    |> Enum.reduce_while(:absent, fn id, acc ->
+      case issuer(id) do
+        {:ok, %{issuer: ^iss, tenant_id: ^tenant_id} = issuer} -> {:halt, {:ok, issuer}}
+        {:ok, _other} -> {:cont, acc}
+        {:error, detail} -> {:halt, {:error, detail}}
+      end
+    end)
+    |> case do
+      {:ok, %{active: false} = issuer} -> {:error, "issuer #{issuer.id} is turned off"}
+      other -> other
+    end
+  end
+
+  defp verify(issuer, header, token) do
+    alg = header["alg"]
+    kid = header["kid"]
+
+    with :ok <- allowed_alg(alg),
+         {:ok, keys} <- JwksCache.keys(issuer, kid),
+         {:ok, claims} <- verify_with(keys, alg, kid, token) do
+      check_claims(issuer, claims)
+    end
+  end
+
+  defp allowed_alg(alg) when alg in @algorithms, do: :ok
+  defp allowed_alg(alg), do: {:error, "algorithm #{inspect(alg)} is not accepted"}
+
+  defp verify_with(keys, alg, kid, token) do
+    candidates = if kid, do: Enum.filter(keys, &(JwksCache.kid_of(&1) == kid)), else: keys
+
+    Enum.find_value(candidates, {:error, "no key of the issuer verifies the signature"}, fn jwk ->
+      case safe_verify(jwk, alg, token) do
+        {true, %JOSE.JWT{fields: claims}, _jws} -> {:ok, claims}
+        _ -> nil
+      end
+    end)
+  end
+
+  defp safe_verify(jwk, alg, token) do
+    JOSE.JWT.verify_strict(jwk, [alg], token)
+  rescue
+    _ -> false
+  catch
+    _, _ -> false
+  end
+
+  defp check_claims(issuer, claims) do
+    now = System.system_time(:second)
+
+    cond do
+      not is_number(claims["exp"]) ->
+        {:error, "no exp"}
+
+      claims["exp"] + @leeway_s <= now ->
+        {:error, "expired"}
+
+      is_number(claims["nbf"]) and claims["nbf"] - @leeway_s > now ->
+        {:error, "not valid yet"}
+
+      not audience?(claims["aud"], issuer.audiences) ->
+        {:error, "aud names none of the issuer's audiences"}
+
+      not is_binary(claims[issuer.subject_claim]) ->
+        {:error, "no #{issuer.subject_claim}"}
+
+      true ->
+        {:ok, claims}
+    end
+  end
+
+  defp audience?(aud, audiences) when is_binary(aud), do: aud in audiences
+  defp audience?(aud, audiences) when is_list(aud), do: Enum.any?(aud, &(&1 in audiences))
+  defp audience?(_aud, _audiences), do: false
+
+  defp sign_in(issuer, claims, site_id) do
+    subject = claims[issuer.subject_claim]
+    scopes = scopes(claims[issuer.scope_claim])
+
+    case mapped_subject(issuer.id, subject) do
+      {:ok, nil} when issuer.accept_unmapped_subjects ->
+        {:ok,
+         %{
+           method: :jwt,
+           proxy_user_id: nil,
+           display_name: subject,
+           tenant_id: issuer.tenant_id,
+           trusted_issuer_id: issuer.id,
+           subject: subject,
+           scopes: scopes,
+           groups: claim_groups(issuer, claims)
+         }}
+
+      {:ok, nil} ->
+        {:error, "subject #{inspect(subject)} of issuer #{issuer.id} is mapped to no proxy user"}
+
+      {:ok, user} ->
+        with :ok <- usable(user, site_id) do
+          {:ok,
+           %{
+             method: :jwt,
+             proxy_user_id: user.proxy_user_id,
+             display_name: user.display_name,
+             tenant_id: issuer.tenant_id,
+             trusted_issuer_id: issuer.id,
+             subject: subject,
+             scopes: scopes
+           }}
+        end
+
+      {:error, detail} ->
+        {:error, detail}
+    end
+  end
+
+  defp usable(user, site_id) do
+    cond do
+      not user.user_active ->
+        {:error, "proxy user #{user.proxy_user_id} is inactive"}
+
+      user.tenant_disabled ->
+        {:error, "proxy user #{user.proxy_user_id}: tenant disabled"}
+
+      not site_allowed?(user, site_id) ->
+        {:error, "proxy user #{user.proxy_user_id}: site not allowed"}
+
+      true ->
+        :ok
+    end
+  end
+
+  defp site_allowed?(%{all_reverse_sites: true}, _site_id), do: true
+  defp site_allowed?(%{reverse_site_ids: ids}, site_id), do: site_id in ids
+
+  @doc "The scopes of a scope claim: a space-separated string or a list of strings."
+  @spec scopes(term()) :: [String.t()]
+  def scopes(value) when is_binary(value), do: String.split(value, " ", trim: true)
+  def scopes(value) when is_list(value), do: Enum.filter(value, &is_binary/1)
+  def scopes(_value), do: []
+
+  defp claim_groups(%{groups_claim: claim}, claims) when is_binary(claim) and claim != "" do
+    if Licensing.feature_enabled?(:client_auth) do
+      case claims[claim] do
+        list when is_list(list) -> Enum.filter(list, &is_binary/1)
+        name when is_binary(name) -> [name]
+        _ -> []
+      end
+    else
+      []
+    end
+  end
+
+  defp claim_groups(_issuer, _claims), do: []
+
+  # ── cache ──────────────────────────────────────────────────────────
+
+  @doc "Drops one issuer's cached settings, mapped subjects and key set."
+  @spec forget_issuer(String.t()) :: :ok
+  def forget_issuer(issuer_id) do
+    if table?() do
+      :ets.delete(@table, {:issuer, issuer_id})
+      :ets.match_delete(@table, {{:subject, issuer_id, :_}, :_, :_})
+    end
+
+    JwksCache.forget(issuer_id)
+  end
+
+  @doc """
+  Drops the cached subjects of one proxy user, and every cached "mapped to
+  no one", since a new mapping may be this user's.
+  """
+  @spec forget_user(String.t()) :: :ok
+  def forget_user(proxy_user_id) do
+    if table?() do
+      :ets.match_delete(@table, {{:subject, :_, :_}, %{proxy_user_id: proxy_user_id}, :_})
+      :ets.match_delete(@table, {{:subject, :_, :_}, nil, :_})
+    end
+
+    :ok
+  end
+
+  @doc "Drops what is cached for one tenant."
+  @spec forget_tenant(String.t()) :: :ok
+  def forget_tenant(tenant_id) do
+    if table?() do
+      :ets.match_delete(@table, {:_, %{tenant_id: tenant_id}, :_})
+      :ets.match_delete(@table, {{:subject, :_, :_}, nil, :_})
+    end
+
+    :ok
+  end
+
+  @doc "Drops everything cached."
+  @spec clear() :: :ok
+  def clear do
+    if table?(), do: :ets.delete_all_objects(@table)
+    JwksCache.clear()
+  end
+
+  defp issuer(id) do
+    cached({:issuer, id}, fn ->
+      case Ash.get(TrustedIssuer, id, authorize?: false, not_found_error?: false) do
+        {:ok, nil} -> {:ok, nil}
+        {:ok, issuer} -> {:ok, issuer_entry(issuer)}
+        {:error, error} -> {:error, error}
+      end
+    end)
+    |> case do
+      {:ok, nil} -> {:ok, :missing}
+      other -> other
+    end
+  end
+
+  defp issuer_entry(issuer) do
+    Map.take(issuer, [
+      :id,
+      :tenant_id,
+      :issuer,
+      :jwks_url,
+      :audiences,
+      :subject_claim,
+      :scope_claim,
+      :groups_claim,
+      :accept_unmapped_subjects,
+      :active
+    ])
+  end
+
+  defp mapped_subject(issuer_id, subject) do
+    cached({:subject, issuer_id, subject}, fn ->
+      ProxyUserJwtSubject
+      |> Ash.Query.filter(trusted_issuer_id == ^issuer_id and subject == ^subject)
+      |> Ash.Query.load(proxy_user: [:tenant])
+      |> Ash.read(authorize?: false)
+      |> case do
+        {:ok, [mapping]} -> {:ok, user_entry(mapping.proxy_user)}
+        {:ok, []} -> {:ok, nil}
+        {:error, error} -> {:error, error}
+      end
+    end)
+  end
+
+  defp user_entry(user) do
+    %{
+      proxy_user_id: user.id,
+      display_name: user.display_name,
+      tenant_id: user.tenant_id,
+      user_active: user.active,
+      tenant_disabled: user.tenant.disabled == true,
+      all_reverse_sites: user.all_reverse_sites,
+      reverse_site_ids: user.reverse_site_ids || []
+    }
+  end
+
+  defp cached(key, load) do
+    now = System.monotonic_time(:millisecond)
+
+    case table?() && :ets.lookup(@table, key) do
+      [{^key, value, expires_at}] when expires_at > now ->
+        {:ok, value}
+
+      _ ->
+        case load.() do
+          {:ok, value} ->
+            if table?(),
+              do: :ets.insert(@table, {key, value, now + Defaults.client_api_key_cache_ttl_ms()})
+
+            {:ok, value}
+
+          {:error, error} ->
+            Logger.error(
+              "Could not read #{inspect(elem(key, 0))} to sign a request in with a JWT; " <>
+                "refused: #{inspect(error)}"
+            )
+
+            {:error, "lookup failed"}
+        end
+    end
+  rescue
+    error ->
+      Logger.error(
+        "Could not read #{inspect(elem(key, 0))} to sign a request in with a JWT; " <>
+          "refused: #{Exception.message(error)}"
+      )
+
+      {:error, "lookup failed"}
+  end
+
+  defp table?, do: :ets.info(@table, :size) != :undefined
+end

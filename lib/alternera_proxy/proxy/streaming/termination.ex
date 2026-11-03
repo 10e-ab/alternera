@@ -67,7 +67,9 @@ defmodule AlterneraProxy.Proxy.Streaming.Termination do
   # The proxy said no, and said it properly: a complete 400/403/404/413/503
   # the client received in full, or a reset the protocol mandates.
   # `no_upstream` is the 404 of an answer-only reverse site (no upstream)
-  # for a request no pipeline answered. `refused_address` is the SSRF guard
+  # for a request no pipeline answered. `unauthenticated` is the 401 of a
+  # reverse site that signs callers in, for a request without a key that
+  # signs in (`Proxy.ReverseSignIn`). `refused_address` is the SSRF guard
   # refusing the address a dial would reach (loopback, private, link-local,
   # metadata, reserved); it is its own reason, not `refused_policy`, because
   # the monitor tells the operator how to allow it. Correct
@@ -80,7 +82,8 @@ defmodule AlterneraProxy.Proxy.Streaming.Termination do
     :refused_address,
     :refused_capacity,
     :protocol_error,
-    :no_upstream
+    :no_upstream,
+    :unauthenticated
   ]
 
   # The proxy failed or gave up. Nothing was decided: `idle_timeout` is us

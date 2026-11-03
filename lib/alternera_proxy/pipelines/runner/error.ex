@@ -123,6 +123,12 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
         "The tenant's pipelines could not be read and this node had served none yet, so the request was refused (503) rather than run with no pipeline at all."
     },
     %{
+      type: "forbidden",
+      source: "proxy",
+      description:
+        "The pipeline's access block (access_groups, access_proxy_users) does not allow the caller, so the request was refused (403) before any of its steps ran. No On error or catch sees it, and no other pipeline runs instead."
+    },
+    %{
       type: "memory_limit",
       source: "step",
       description:

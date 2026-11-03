@@ -327,6 +327,16 @@
                 {format_auth_match(user.auth_match)}
               </.alternera_badge>
             <% end %>
+            <%= if user.auth_methods == [] do %>
+              <.alternera_badge
+                id={"proxy-user-no-forward-methods-#{user.id}"}
+                color="gray"
+                variant="small"
+                title="No forward-proxy sign-in: this user signs in only at reverse sites, with an API key"
+              >
+                Reverse sites only
+              </.alternera_badge>
+            <% end %>
             <%= for method <- user.auth_methods do %>
               <.alternera_badge
                 id={"proxy-user-auth-method-#{method}-#{user.id}"}
@@ -380,6 +390,38 @@
               </.alternera_badge>
             <% end %>
           </div>
+          <%= if (user.groups || []) != [] do %>
+            <div
+              id={"proxy-user-groups-#{user.id}"}
+              class="flex flex-wrap items-center gap-1 mt-1"
+              title="Groups a pipeline's Caller group condition can match"
+            >
+              <span class="text-xs text-gray-500 dark:text-gray-300">Groups:</span>
+              <%= for group <- user.groups do %>
+                <.alternera_badge
+                  id={"proxy-user-group-#{user.id}-#{group}"}
+                  color="gray"
+                  variant="small"
+                  class="font-mono"
+                >
+                  {group}
+                </.alternera_badge>
+              <% end %>
+            </div>
+          <% end %>
+          <%= if user.all_reverse_sites or (user.reverse_site_ids || []) != [] or (user.api_key_count || 0) > 0 or (user.jwt_subject_count || 0) > 0 do %>
+            <p
+              id={"proxy-user-reverse-sign-in-#{user.id}"}
+              class="text-xs text-gray-500 dark:text-gray-300 mt-1"
+            >
+              API keys: {user.api_key_count || 0}<span :if={(user.jwt_subject_count || 0) > 0}> · Token subjects: {user.jwt_subject_count}</span>
+              · Sites: {cond do
+                user.all_reverse_sites -> "all"
+                (user.reverse_site_ids || []) == [] -> "none"
+                true -> length(user.reverse_site_ids)
+              end}
+            </p>
+          <% end %>
           <%= if :ip in user.auth_methods do %>
             <p class="text-xs text-blue-600 dark:text-blue-400 mt-1">
               IP Addresses:
@@ -439,6 +481,18 @@
               class="text-green-600 hover:text-green-800 dark:text-green-400"
             >
               <.icon name="hero-globe-alt" class="w-4 h-4" />
+            </button>
+          <% end %>
+          <%= if api_keys_offered?(@client_auth_licensed?, user) do %>
+            <button
+              id={"manage-api-keys-#{user.id}"}
+              phx-click="manage_api_keys"
+              phx-target={@myself}
+              phx-value-id={user.id}
+              title="Manage API keys and token subjects"
+              class="text-amber-600 hover:text-amber-800 dark:text-amber-400"
+            >
+              <.icon name="hero-identification" class="w-4 h-4" />
             </button>
           <% end %>
           <%= if :password in user.auth_methods do %>
@@ -540,6 +594,7 @@
             cert_count={0}
             assignable_certificates={@assignable_certificates}
             selected_cert_ids={@create_proxy_user_form["cert_ids"] || []}
+            allow_none={@client_auth_licensed?}
           />
 
           <.test_control_headers_field
@@ -560,6 +615,21 @@
             form={@create_proxy_user_form}
             name="create_proxy_user_form"
             id_prefix="create_proxy_user"
+          />
+
+          <.groups_field
+            :if={@client_auth_licensed?}
+            form={@create_proxy_user_form}
+            name="create_proxy_user_form"
+            id_prefix="create_proxy_user"
+          />
+
+          <.reverse_sites_field
+            :if={@client_auth_licensed?}
+            form={@create_proxy_user_form}
+            name="create_proxy_user_form"
+            id_prefix="create_proxy_user"
+            reverse_sites={@reverse_sites}
           />
         </div>
       </form>
@@ -631,6 +701,7 @@
               cert_count={@editing_cert_count}
               assignable_certificates={@assignable_certificates}
               selected_cert_ids={@edit_proxy_user_form["cert_ids"] || []}
+              allow_none={@client_auth_licensed?}
             />
 
             <p class="text-xs text-gray-500 dark:text-gray-300">
@@ -657,6 +728,21 @@
               form={@edit_proxy_user_form}
               name="edit_proxy_user_form"
               id_prefix="edit_proxy_user"
+            />
+
+            <.groups_field
+              :if={@client_auth_licensed?}
+              form={@edit_proxy_user_form}
+              name="edit_proxy_user_form"
+              id_prefix="edit_proxy_user"
+            />
+
+            <.reverse_sites_field
+              :if={@client_auth_licensed?}
+              form={@edit_proxy_user_form}
+              name="edit_proxy_user_form"
+              id_prefix="edit_proxy_user"
+              reverse_sites={@reverse_sites}
             />
           </div>
         </form>
@@ -826,6 +912,353 @@
         id="ip-management-close"
         type="button"
         phx-click="close_ip_management"
+        phx-target={@myself}
+        class="alternera-btn alternera-btn-secondary"
+      >
+        Close
+      </button>
+    </:actions>
+  </.alternera_modal>
+
+  <%!-- API Keys Modal. Listing, turning a key off and deleting one stay
+        open after a licence lapse; creating one needs the licence. --%>
+  <.alternera_modal
+    id="api-keys-modal"
+    show={@managing_keys_user != nil}
+    title={"API Keys and Token Subjects for #{if @managing_keys_user, do: @managing_keys_user.display_name, else: ""}"}
+    on_cancel="close_api_keys"
+    on_cancel_target={@myself}
+    size="xl"
+  >
+    <:body>
+      <%= if @managing_keys_user do %>
+        <div id={"proxy-user-api-keys-#{@managing_keys_user.id}"} class="space-y-4">
+          <p class="text-sm text-gray-600 dark:text-gray-300">
+            A key signs this user in at the reverse sites chosen in its settings, sent as
+            <code class="font-mono">Authorization: Bearer &lt;key&gt;</code>
+            or in the header a site names.
+          </p>
+
+          <%= if @new_api_key do %>
+            <div id="new-api-key" class="space-y-2">
+              <.callout id="new-api-key-warning" kind={:warning} size={:sm}>
+                <:title>Copy the key "{@new_api_key.name}" now</:title>
+                It will not be shown again. Only a hash of it is stored.
+              </.callout>
+              <.code_block
+                id="new-api-key-value"
+                title="Copy API key"
+                label="API key"
+                phx-no-format
+              >{@new_api_key.key}</.code_block>
+              <div class="flex justify-end">
+                <button
+                  id="dismiss-new-api-key"
+                  type="button"
+                  phx-click="dismiss_new_api_key"
+                  phx-target={@myself}
+                  class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+                >
+                  I have copied it
+                </button>
+              </div>
+            </div>
+          <% end %>
+
+          <form
+            :if={@client_auth_licensed?}
+            id="create-api-key-form"
+            phx-submit="create_api_key"
+            phx-change="update_api_key_form"
+            phx-target={@myself}
+            class="flex flex-wrap sm:flex-nowrap items-end gap-2"
+          >
+            <div class="flex-1 min-w-0">
+              <label
+                for="new_api_key_name"
+                class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+              >
+                Name
+              </label>
+              <input
+                type="text"
+                id="new_api_key_name"
+                name="api_key[name]"
+                value={@api_key_form["name"]}
+                required
+                maxlength="100"
+                autocomplete="off"
+                placeholder="e.g., Billing service, production"
+                class={["alternera-input mt-1 w-full", @api_key_error && "alternera-input-error"]}
+              />
+            </div>
+            <div>
+              <label
+                for="new_api_key_expires_on"
+                class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+              >
+                Expires (optional)
+              </label>
+              <input
+                type="date"
+                id="new_api_key_expires_on"
+                name="api_key[expires_on]"
+                value={@api_key_form["expires_on"]}
+                class="alternera-input mt-1"
+              />
+            </div>
+            <button
+              id="create-api-key"
+              type="submit"
+              data-palette-section="Actions"
+              data-palette-action
+              class="alternera-btn alternera-btn-primary"
+            >
+              Create key
+            </button>
+          </form>
+          <p
+            :if={!@client_auth_licensed?}
+            id="api-keys-create-unlicensed"
+            class="text-sm text-gray-600 dark:text-gray-300"
+          >
+            Licensing no longer covers client sign-in, so no new key can be created. Existing
+            keys can still be turned off or deleted.
+          </p>
+          <%= if @api_key_error do %>
+            <.callout id="api-key-error" kind={:error} size={:sm}>
+              {@api_key_error}
+            </.callout>
+          <% else %>
+            <p :if={@client_auth_licensed?} class="text-xs text-gray-500 dark:text-gray-300">
+              A key expires at the end of its expiry day (UTC).
+            </p>
+          <% end %>
+
+          <div class="space-y-2">
+            <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">Keys</h3>
+            <%= if @managing_api_keys == [] do %>
+              <p id="api-keys-empty" class="text-gray-500 dark:text-gray-300 text-sm">
+                No API keys yet.
+              </p>
+            <% else %>
+              <div
+                :for={key <- @managing_api_keys}
+                id={"api-key-#{key.id}"}
+                class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-y-1 p-3 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg"
+              >
+                <div class="min-w-0 grow shrink basis-full sm:basis-0">
+                  <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <span class="text-sm font-medium text-gray-900 dark:text-white break-all">
+                      {key.name}
+                    </span>
+                    <code class="font-mono text-xs text-gray-600 dark:text-gray-300">
+                      {key.key_hint}…
+                    </code>
+                    <%= cond do %>
+                      <% not key.active -> %>
+                        <.alternera_badge
+                          id={"api-key-state-#{key.id}"}
+                          color="gray"
+                          variant="small"
+                        >
+                          Off
+                        </.alternera_badge>
+                      <% api_key_expired?(key) -> %>
+                        <.alternera_badge
+                          id={"api-key-state-#{key.id}"}
+                          color="orange"
+                          variant="small"
+                        >
+                          Expired
+                        </.alternera_badge>
+                      <% true -> %>
+                        <.alternera_badge
+                          id={"api-key-state-#{key.id}"}
+                          color="green"
+                          variant="small"
+                        >
+                          Active
+                        </.alternera_badge>
+                    <% end %>
+                  </div>
+                  <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+                    Created: {format_datetime(key.inserted_at)} • Expires: {format_datetime(
+                      key.expires_at
+                    )}
+                  </p>
+                </div>
+                <div class="flex items-center gap-3 sm:gap-2 basis-full justify-end sm:basis-auto sm:justify-start">
+                  <button
+                    id={"toggle-api-key-#{key.id}"}
+                    phx-click="toggle_api_key"
+                    phx-target={@myself}
+                    phx-value-id={key.id}
+                    title={if key.active, do: "Turn off", else: "Turn on"}
+                    class="text-gray-600 hover:text-gray-800 dark:text-gray-300"
+                  >
+                    <.icon
+                      name={if key.active, do: "hero-pause", else: "hero-play"}
+                      class="w-4 h-4"
+                    />
+                  </button>
+                  <button
+                    id={"delete-api-key-#{key.id}"}
+                    phx-click="delete_api_key"
+                    phx-target={@myself}
+                    phx-value-id={key.id}
+                    data-confirm="Delete this API key? Clients using it can no longer sign in."
+                    title="Delete"
+                    class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+                  >
+                    <.icon name="hero-trash" class="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            <% end %>
+          </div>
+
+          <%!-- Token subjects: a JWT from a trusted issuer whose subject claim
+               is the subject signs in as this user. Removing one never needs
+               the licence; adding one does. --%>
+          <div
+            id={"proxy-user-jwt-subjects-#{@managing_keys_user.id}"}
+            class="space-y-2 border-t border-gray-200 dark:border-gray-700 pt-4"
+          >
+            <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">Token subjects</h3>
+            <p class="text-sm text-gray-600 dark:text-gray-300">
+              A token (JWT) from a trusted issuer whose subject claim holds the subject signs this
+              user in, with its groups, at the reverse sites chosen in its settings.
+            </p>
+
+            <%= cond do %>
+              <% !@client_auth_licensed? -> %>
+                <p
+                  id="jwt-subjects-create-unlicensed"
+                  class="text-sm text-gray-600 dark:text-gray-300"
+                >
+                  Licensing no longer covers client sign-in, so no new subject can be added.
+                  Existing ones can still be removed.
+                </p>
+              <% @trusted_issuers == [] -> %>
+                <p id="jwt-subjects-no-issuers" class="text-sm text-gray-600 dark:text-gray-300">
+                  This tenant trusts no issuer yet. Add one in the Trusted issuers section of the
+                  Reverse Sites tab.
+                </p>
+              <% true -> %>
+                <form
+                  id="create-jwt-subject-form"
+                  phx-submit="create_jwt_subject"
+                  phx-change="update_jwt_subject_form"
+                  phx-target={@myself}
+                  class="flex flex-wrap sm:flex-nowrap items-end gap-2"
+                >
+                  <div>
+                    <label
+                      for="new_jwt_subject_issuer"
+                      class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      Issuer
+                    </label>
+                    <select
+                      id="new_jwt_subject_issuer"
+                      name="jwt_subject[trusted_issuer_id]"
+                      required
+                      class="alternera-input mt-1 w-56"
+                    >
+                      <option
+                        value=""
+                        selected={@jwt_subject_form["trusted_issuer_id"] in [nil, ""]}
+                      >
+                        Pick an issuer
+                      </option>
+                      <option
+                        :for={issuer <- @trusted_issuers}
+                        value={issuer.id}
+                        selected={@jwt_subject_form["trusted_issuer_id"] == issuer.id}
+                      >
+                        {issuer.name}{if issuer.active, do: "", else: " (off)"}
+                      </option>
+                    </select>
+                  </div>
+                  <div class="flex-1 min-w-0">
+                    <label
+                      for="new_jwt_subject_subject"
+                      class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+                    >
+                      Subject
+                    </label>
+                    <input
+                      type="text"
+                      id="new_jwt_subject_subject"
+                      name="jwt_subject[subject]"
+                      value={@jwt_subject_form["subject"]}
+                      required
+                      maxlength="500"
+                      autocomplete="off"
+                      placeholder="e.g., billing-service"
+                      class={[
+                        "alternera-input mt-1 w-full font-mono",
+                        @jwt_subject_error && "alternera-input-error"
+                      ]}
+                    />
+                  </div>
+                  <button
+                    id="create-jwt-subject"
+                    type="submit"
+                    class="alternera-btn alternera-btn-primary"
+                  >
+                    Add subject
+                  </button>
+                </form>
+            <% end %>
+
+            <.callout :if={@jwt_subject_error} id="jwt-subject-error" kind={:error} size={:sm}>
+              {@jwt_subject_error}
+            </.callout>
+
+            <%= if @managing_jwt_subjects == [] do %>
+              <p id="jwt-subjects-empty" class="text-gray-500 dark:text-gray-300 text-sm">
+                No token subjects yet.
+              </p>
+            <% else %>
+              <div
+                :for={subject <- @managing_jwt_subjects}
+                id={"jwt-subject-#{subject.id}"}
+                class="flex items-center justify-between gap-2 p-3 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg"
+              >
+                <div class="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span class="text-sm font-medium text-gray-900 dark:text-white">
+                    {if subject.trusted_issuer,
+                      do: subject.trusted_issuer.name,
+                      else: "Unknown issuer"}
+                  </span>
+                  <code class="font-mono text-xs text-gray-600 dark:text-gray-300 break-all">
+                    {subject.subject}
+                  </code>
+                </div>
+                <button
+                  id={"delete-jwt-subject-#{subject.id}"}
+                  phx-click="delete_jwt_subject"
+                  phx-target={@myself}
+                  phx-value-id={subject.id}
+                  data-confirm="Remove this token subject? Tokens naming it no longer sign this user in."
+                  title="Remove"
+                  class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+                >
+                  <.icon name="hero-trash" class="w-4 h-4" />
+                </button>
+              </div>
+            <% end %>
+          </div>
+        </div>
+      <% end %>
+    </:body>
+    <:actions>
+      <button
+        id="api-keys-close"
+        type="button"
+        phx-click="close_api_keys"
         phx-target={@myself}
         class="alternera-btn alternera-btn-secondary"
       >

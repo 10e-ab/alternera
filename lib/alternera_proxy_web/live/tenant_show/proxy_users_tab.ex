@@ -9,12 +9,20 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
   require Logger
   require Ash.Query
 
-  alias AlterneraProxy.Accounts.{ProxyIpAddress, ProxyUser, TenantRole}
+  alias AlterneraProxy.Accounts.{
+    ProxyIpAddress,
+    ProxyUser,
+    ProxyUserApiKey,
+    ProxyUserJwtSubject,
+    TenantRole,
+    TrustedIssuer
+  }
+
   alias AlterneraProxy.Partition.UUIDv7
   alias AlterneraProxy.Pipelines.CompilationStatus
   alias AlterneraProxy.Pipelines.Runtime, as: PipelinesRuntime
   alias AlterneraProxy.Policies.SuperAdminCheck
-  alias AlterneraProxy.Proxy.Authenticator
+  alias AlterneraProxy.Proxy.{Authenticator, ReverseSite}
   alias AlterneraProxy.SSL.ProxyClientCertificate
   alias AlterneraProxy.Testing.{TestsRuntime, TestsStorage}
   alias AlterneraProxyWeb.Live.Shared.{CompiledVersions, Pagination}
@@ -44,12 +52,23 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
       |> assign(:managing_ip_addresses, [])
       |> assign(:can_claim_ip, false)
       |> assign(:ip_error, nil)
+      |> assign(:managing_keys_user, nil)
+      |> assign(:managing_api_keys, [])
+      |> assign(:new_api_key, nil)
+      |> assign(:api_key_error, nil)
+      |> assign(:api_key_form, default_api_key_form())
+      |> assign(:managing_jwt_subjects, [])
+      |> assign(:trusted_issuers, [])
+      |> assign(:jwt_subject_form, default_jwt_subject_form())
+      |> assign(:jwt_subject_error, nil)
+      |> assign(:reverse_sites, [])
       |> assign(:available_versions, %{})
       |> assign(:active_versions, %{})
       |> assign(:pipeline_available_versions, [])
       |> assign(:pipeline_active_version, nil)
       |> assign_compiled_versions_licensed()
       |> assign_secure_relay_licensed()
+      |> assign_client_auth_licensed()
       |> assign(:can_grant_pipelines?, false)
 
     {:ok, socket}
@@ -111,7 +130,9 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
     socket =
       socket
       |> assign_secure_relay_licensed()
+      |> assign_client_auth_licensed()
       |> assign_can_grant_pipelines()
+      |> assign_reverse_sites()
       |> assign(:show_create_proxy_user_modal, true)
       |> assign(:create_proxy_user_form, default_create_proxy_user_form())
       |> assign(:create_proxy_user_error, nil)
@@ -146,7 +167,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
     auth_methods = parse_auth_methods(form_params)
     auth_match = parse_auth_match(form_params["auth_match"])
 
-    if auth_methods == [] do
+    if auth_methods == [] and not no_auth_methods_allowed?() do
       socket =
         socket
         |> assign(:create_proxy_user_form, form_params)
@@ -166,6 +187,8 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
                },
                relay_client_address_change(form_params)
                |> Map.merge(pipelines_grant_change(form_params, socket))
+               |> Map.merge(groups_change(form_params))
+               |> Map.merge(reverse_sites_change(form_params))
              ),
              actor: current_user,
              tenant: tenant.id
@@ -232,7 +255,10 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
           "auth_match" => Atom.to_string(proxy_user.auth_match),
           "test_control_headers" => to_string(proxy_user.test_control_headers == true),
           "pipelines_may_act_as" => to_string(proxy_user.pipelines_may_act_as == true),
-          "relay_client_address" => to_string(proxy_user.relay_client_address == true)
+          "relay_client_address" => to_string(proxy_user.relay_client_address == true),
+          "groups" => Enum.join(proxy_user.groups || [], ", "),
+          "all_reverse_sites" => to_string(proxy_user.all_reverse_sites == true),
+          "reverse_site_ids" => proxy_user.reverse_site_ids || []
         }
 
         assignable = offerable_certificates(socket, proxy_user.id)
@@ -240,7 +266,9 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
         socket =
           socket
           |> assign_secure_relay_licensed()
+          |> assign_client_auth_licensed()
           |> assign_can_grant_pipelines()
+          |> assign_reverse_sites()
           |> assign(:editing_proxy_user, proxy_user)
           # Certificates already bound to this user start checked, so saving
           # without touching them is a no-op rather than a mass unbind.
@@ -310,7 +338,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
       is_nil(proxy_user) ->
         {:noreply, socket}
 
-      auth_methods == [] ->
+      auth_methods == [] and not no_auth_methods_allowed?() ->
         socket =
           socket
           |> assign(:edit_proxy_user_form, form_params)
@@ -330,6 +358,8 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
                  },
                  relay_client_address_change(form_params)
                  |> Map.merge(pipelines_grant_change(form_params, socket))
+                 |> Map.merge(groups_change(form_params))
+                 |> Map.merge(reverse_sites_change(form_params))
                ),
                actor: current_user,
                tenant: tenant.id
@@ -702,6 +732,182 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
     end
   end
 
+  # API keys of one proxy user, in a modal like the IP addresses above. The
+  # list, turning a key off and deleting one never need the licence, so a
+  # lapsed install can still revoke keys; creating one does, and the create
+  # form is offered only while `@client_auth_licensed?` holds.
+  def handle_event("manage_api_keys", %{"id" => proxy_user_id}, socket) do
+    tenant_id = socket.assigns.tenant.id
+    current_user = socket.assigns.current_user
+
+    case get_proxy_user(proxy_user_id, tenant_id, current_user) do
+      {:ok, proxy_user} ->
+        {:noreply,
+         socket
+         |> assign_client_auth_licensed()
+         |> assign(:managing_keys_user, proxy_user)
+         |> assign(:managing_api_keys, load_api_keys(proxy_user.id, tenant_id, current_user))
+         |> assign(:new_api_key, nil)
+         |> assign(:api_key_error, nil)
+         |> assign(:api_key_form, default_api_key_form())
+         |> assign(
+           :managing_jwt_subjects,
+           load_jwt_subjects(proxy_user.id, tenant_id, current_user)
+         )
+         |> assign(:trusted_issuers, load_trusted_issuers(tenant_id, current_user))
+         |> assign(:jwt_subject_form, default_jwt_subject_form())
+         |> assign(:jwt_subject_error, nil)}
+
+      {:error, error} ->
+        Logger.warning(
+          "Could not open the API keys of proxy user #{proxy_user_id} in tenant " <>
+            "#{tenant_id}: #{inspect(error)}"
+        )
+
+        notify_parent({:error, "Could not open the API keys of that proxy user"})
+        {:noreply, socket}
+    end
+  end
+
+  # Closing drops the plaintext of a key just created: it is shown once.
+  def handle_event("close_api_keys", _params, socket) do
+    {:noreply,
+     socket
+     |> assign(:managing_keys_user, nil)
+     |> assign(:managing_api_keys, [])
+     |> assign(:new_api_key, nil)
+     |> assign(:api_key_error, nil)
+     |> assign(:api_key_form, default_api_key_form())
+     |> assign(:managing_jwt_subjects, [])
+     |> assign(:jwt_subject_form, default_jwt_subject_form())
+     |> assign(:jwt_subject_error, nil)}
+  end
+
+  def handle_event("dismiss_new_api_key", _params, socket) do
+    {:noreply, assign(socket, :new_api_key, nil)}
+  end
+
+  def handle_event("update_api_key_form", %{"api_key" => params}, socket) do
+    {:noreply, assign(socket, :api_key_form, params)}
+  end
+
+  def handle_event("create_api_key", %{"api_key" => params}, socket) do
+    proxy_user = socket.assigns.managing_keys_user
+
+    cond do
+      is_nil(proxy_user) ->
+        {:noreply, socket}
+
+      not AlterneraProxy.Licensing.feature_enabled?(:client_auth) ->
+        Logger.warning(
+          "[ProxyUsersTab] create_api_key blocked: :client_auth feature not licensed " <>
+            "(proxy_user_id=#{proxy_user.id})"
+        )
+
+        {:noreply,
+         socket
+         |> assign(:client_auth_licensed?, false)
+         |> assign(:api_key_error, "Creating API keys is not covered by the current licence")}
+
+      true ->
+        create_api_key(socket, proxy_user, params)
+    end
+  end
+
+  def handle_event("toggle_api_key", %{"id" => key_id}, socket) do
+    with {:ok, key} <- find_api_key(socket, key_id),
+         {:ok, _updated} <-
+           ProxyUserApiKey.update(key, %{active: !key.active},
+             actor: socket.assigns.current_user,
+             tenant: socket.assigns.tenant.id
+           ) do
+      notify_parent(
+        {:success, if(key.active, do: "API key turned off", else: "API key turned on")}
+      )
+
+      {:noreply, reload_api_keys(socket)}
+    else
+      {:error, error} ->
+        Logger.error("Failed to turn API key #{key_id} on or off: #{inspect(error)}")
+        notify_parent({:error, "Failed to update the API key"})
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("delete_api_key", %{"id" => key_id}, socket) do
+    with {:ok, key} <- find_api_key(socket, key_id),
+         :ok <-
+           ProxyUserApiKey.destroy(key,
+             actor: socket.assigns.current_user,
+             tenant: socket.assigns.tenant.id
+           ) do
+      notify_parent({:success, "API key deleted"})
+
+      socket =
+        case socket.assigns.new_api_key do
+          %{id: ^key_id} -> assign(socket, :new_api_key, nil)
+          _ -> socket
+        end
+
+      {:noreply, socket |> reload_api_keys() |> load_proxy_users_async()}
+    else
+      {:error, error} ->
+        Logger.error("Failed to delete API key #{key_id}: #{inspect(error)}")
+        notify_parent({:error, "Failed to delete the API key"})
+        {:noreply, socket}
+    end
+  end
+
+  # Token subjects of the same proxy user, in the same modal: a JWT from a
+  # trusted issuer whose subject claim is the subject signs in as this user.
+  # Listing and removing one never need the licence; adding one does.
+  def handle_event("update_jwt_subject_form", %{"jwt_subject" => params}, socket) do
+    {:noreply, assign(socket, :jwt_subject_form, params)}
+  end
+
+  def handle_event("create_jwt_subject", %{"jwt_subject" => params}, socket) do
+    proxy_user = socket.assigns.managing_keys_user
+
+    cond do
+      is_nil(proxy_user) ->
+        {:noreply, socket}
+
+      not AlterneraProxy.Licensing.feature_enabled?(:client_auth) ->
+        Logger.warning(
+          "[ProxyUsersTab] create_jwt_subject blocked: :client_auth feature not licensed " <>
+            "(proxy_user_id=#{proxy_user.id})"
+        )
+
+        {:noreply,
+         socket
+         |> assign(:client_auth_licensed?, false)
+         |> assign(
+           :jwt_subject_error,
+           "Adding token subjects is not covered by the current licence"
+         )}
+
+      true ->
+        create_jwt_subject(socket, proxy_user, params)
+    end
+  end
+
+  def handle_event("delete_jwt_subject", %{"id" => subject_id}, socket) do
+    with {:ok, subject} <- find_jwt_subject(socket, subject_id),
+         :ok <-
+           ProxyUserJwtSubject.destroy(subject,
+             actor: socket.assigns.current_user,
+             tenant: socket.assigns.tenant.id
+           ) do
+      notify_parent({:success, "Token subject removed"})
+      {:noreply, socket |> reload_jwt_subjects() |> load_proxy_users_async()}
+    else
+      {:error, error} ->
+        Logger.error("Failed to remove token subject #{subject_id}: #{inspect(error)}")
+        notify_parent({:error, "Failed to remove the token subject"})
+        {:noreply, socket}
+    end
+  end
+
   # Private helpers
 
   defp notify_parent(msg) do
@@ -790,7 +996,10 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
       "auth_match" => "any",
       "test_control_headers" => "false",
       "pipelines_may_act_as" => "false",
-      "relay_client_address" => "false"
+      "relay_client_address" => "false",
+      "groups" => "",
+      "all_reverse_sites" => "false",
+      "reverse_site_ids" => []
     }
   end
 
@@ -836,6 +1045,380 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
     end
   end
 
+  # What a submit changes about `groups`. The field is rendered only while
+  # licensing covers `:client_auth`, so a submit without the key comes from a
+  # modal that never showed it and leaves the stored groups alone: a lapsed
+  # install never fails a save because of groups set while it was licensed.
+  # The licence is read again here, so a modal opened before the licence
+  # lapsed cannot write either; the resource policy refuses that regardless.
+  defp groups_change(form_params) do
+    case form_params["groups"] do
+      text when is_binary(text) ->
+        if AlterneraProxy.Licensing.feature_enabled?(:client_auth),
+          do: %{groups: parse_groups(text)},
+          else: %{}
+
+      _ ->
+        %{}
+    end
+  end
+
+  # What a submit changes about where the user's API keys sign in. Like
+  # Groups: the fields are rendered only while licensing covers
+  # `:client_auth`, a submit without the keys leaves the stored values alone,
+  # and the licence is read again here. The site list carries a hidden ""
+  # partner so that unticking every site still submits an (empty) list, and
+  # it stays in the form (hidden) while "All reverse sites" is ticked, so
+  # ticking that box does not forget the sites picked before.
+  defp reverse_sites_change(form_params) do
+    if AlterneraProxy.Licensing.feature_enabled?(:client_auth) do
+      all_change =
+        case form_params["all_reverse_sites"] do
+          "true" -> %{all_reverse_sites: true}
+          "false" -> %{all_reverse_sites: false}
+          _ -> %{}
+        end
+
+      ids_change =
+        case form_params["reverse_site_ids"] do
+          ids when is_list(ids) ->
+            %{reverse_site_ids: ids |> Enum.reject(&(&1 == "")) |> Enum.uniq()}
+
+          _ ->
+            %{}
+        end
+
+      Map.merge(all_change, ids_change)
+    else
+      %{}
+    end
+  end
+
+  # A proxy user with no forward sign-in method signs in only at reverse
+  # sites, with an API key, which is the licensed client auth. Without that
+  # licence such a user could do nothing at all, so the modals keep asking
+  # for a method.
+  defp no_auth_methods_allowed?, do: AlterneraProxy.Licensing.feature_enabled?(:client_auth)
+
+  # The tenant's reverse sites, offered by the Reverse sites field. Read when
+  # a modal opens, and only while the field is shown.
+  defp assign_reverse_sites(socket) do
+    if socket.assigns.client_auth_licensed? do
+      assign(socket, :reverse_sites, load_reverse_sites(socket))
+    else
+      assign(socket, :reverse_sites, [])
+    end
+  end
+
+  defp load_reverse_sites(socket) do
+    tenant_id = socket.assigns.tenant.id
+
+    ReverseSite
+    |> Ash.Query.select([:id, :name])
+    |> Ash.Query.sort(name: :asc)
+    |> Ash.read(actor: socket.assigns.current_user, tenant: tenant_id)
+    |> case do
+      {:ok, sites} ->
+        Enum.map(sites, &%{id: &1.id, name: &1.name})
+
+      {:error, error} ->
+        Logger.error("Failed to load reverse sites for tenant #{tenant_id}: #{inspect(error)}")
+        []
+    end
+  end
+
+  defp selected_reverse_site_ids(form) do
+    case form["reverse_site_ids"] do
+      ids when is_list(ids) -> ids
+      id when is_binary(id) -> [id]
+      _ -> []
+    end
+  end
+
+  defp default_api_key_form, do: %{"name" => "", "expires_on" => ""}
+
+  defp default_jwt_subject_form, do: %{"trusted_issuer_id" => "", "subject" => ""}
+
+  defp create_jwt_subject(socket, proxy_user, params) do
+    tenant_id = socket.assigns.tenant.id
+    subject = String.trim(params["subject"] || "")
+    issuer_id = params["trusted_issuer_id"] || ""
+
+    cond do
+      not Enum.any?(socket.assigns.trusted_issuers, &(&1.id == issuer_id)) ->
+        Logger.warning(
+          "[ProxyUsersTab] token subject for proxy user #{proxy_user.id} refused: " <>
+            "no trusted issuer #{inspect(issuer_id)} in the list"
+        )
+
+        {:noreply,
+         socket
+         |> assign(:jwt_subject_form, params)
+         |> assign(:jwt_subject_error, "Pick a trusted issuer")}
+
+      subject == "" ->
+        Logger.warning(
+          "[ProxyUsersTab] token subject for proxy user #{proxy_user.id} refused: blank subject"
+        )
+
+        {:noreply,
+         socket
+         |> assign(:jwt_subject_form, params)
+         |> assign(:jwt_subject_error, "The subject cannot be blank")}
+
+      true ->
+        case ProxyUserJwtSubject.create(
+               %{
+                 proxy_user_id: proxy_user.id,
+                 trusted_issuer_id: issuer_id,
+                 tenant_id: tenant_id,
+                 subject: subject
+               },
+               actor: socket.assigns.current_user,
+               tenant: tenant_id
+             ) do
+          {:ok, _subject} ->
+            notify_parent({:success, "Token subject added"})
+
+            {:noreply,
+             socket
+             |> assign(:jwt_subject_error, nil)
+             |> assign(:jwt_subject_form, %{
+               default_jwt_subject_form()
+               | "trusted_issuer_id" => issuer_id
+             })
+             |> reload_jwt_subjects()
+             |> load_proxy_users_async()}
+
+          {:error, error} ->
+            Logger.error(
+              "Failed to add a token subject for proxy user #{proxy_user.id}: #{inspect(error)}"
+            )
+
+            {:noreply,
+             socket
+             |> assign(:jwt_subject_form, params)
+             |> assign(:jwt_subject_error, format_changeset_errors(error))}
+        end
+    end
+  end
+
+  defp reload_jwt_subjects(socket) do
+    case socket.assigns.managing_keys_user do
+      nil ->
+        socket
+
+      user ->
+        assign(
+          socket,
+          :managing_jwt_subjects,
+          load_jwt_subjects(user.id, socket.assigns.tenant.id, socket.assigns.current_user)
+        )
+    end
+  end
+
+  defp load_jwt_subjects(proxy_user_id, tenant_id, current_user) do
+    ProxyUserJwtSubject
+    |> Ash.Query.filter(proxy_user_id == ^proxy_user_id)
+    |> Ash.Query.sort(inserted_at: :asc)
+    |> Ash.Query.load(:trusted_issuer)
+    |> Ash.read(actor: current_user, tenant: tenant_id)
+    |> case do
+      {:ok, subjects} ->
+        subjects
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to load the token subjects of proxy user #{proxy_user_id}: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
+  defp load_trusted_issuers(tenant_id, current_user) do
+    TrustedIssuer
+    |> Ash.Query.sort(name: :asc)
+    |> Ash.read(actor: current_user, tenant: tenant_id)
+    |> case do
+      {:ok, issuers} ->
+        issuers
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to load the trusted issuers of tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
+  # Only a subject in the open modal's list can be removed, so a crafted id
+  # of another user's subject does nothing.
+  defp find_jwt_subject(socket, subject_id) do
+    case Enum.find(socket.assigns.managing_jwt_subjects, &(&1.id == subject_id)) do
+      nil -> {:error, :not_found}
+      subject -> {:ok, subject}
+    end
+  end
+
+  # How many token subjects each proxy user of the tenant has, for the row's
+  # summary and whether its sign-in button shows after a licence lapse.
+  defp jwt_subject_counts(tenant_id, current_user) do
+    ProxyUserJwtSubject
+    |> Ash.Query.select([:id, :proxy_user_id])
+    |> Ash.read(actor: current_user, tenant: tenant_id)
+    |> case do
+      {:ok, subjects} ->
+        Enum.frequencies_by(subjects, & &1.proxy_user_id)
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to count the token subjects of tenant #{tenant_id}: #{inspect(error)}"
+        )
+
+        %{}
+    end
+  end
+
+  defp create_api_key(socket, proxy_user, params) do
+    tenant_id = socket.assigns.tenant.id
+    name = String.trim(params["name"] || "")
+
+    case parse_expiry(params["expires_on"]) do
+      {:error, message} ->
+        Logger.warning(
+          "[ProxyUsersTab] API key for proxy user #{proxy_user.id} refused: #{message}"
+        )
+
+        {:noreply, socket |> assign(:api_key_form, params) |> assign(:api_key_error, message)}
+
+      {:ok, expires_at} ->
+        case ProxyUserApiKey.create(
+               %{
+                 proxy_user_id: proxy_user.id,
+                 tenant_id: tenant_id,
+                 name: name,
+                 expires_at: expires_at
+               },
+               actor: socket.assigns.current_user,
+               tenant: tenant_id
+             ) do
+          {:ok, key} ->
+            notify_parent({:success, "API key created"})
+
+            {:noreply,
+             socket
+             |> assign(:new_api_key, %{
+               id: key.id,
+               name: key.name,
+               key: key.__metadata__[:plaintext_key]
+             })
+             |> assign(:api_key_error, nil)
+             |> assign(:api_key_form, default_api_key_form())
+             |> reload_api_keys()
+             |> load_proxy_users_async()}
+
+          {:error, error} ->
+            Logger.error(
+              "Failed to create an API key for proxy user #{proxy_user.id}: #{inspect(error)}"
+            )
+
+            {:noreply,
+             socket
+             |> assign(:api_key_form, params)
+             |> assign(:api_key_error, format_changeset_errors(error))}
+        end
+    end
+  end
+
+  # The form takes a date; the key stops signing in at the end of that day
+  # (UTC). Blank: no expiry.
+  defp parse_expiry(value) when value in [nil, ""], do: {:ok, nil}
+
+  defp parse_expiry(value) when is_binary(value) do
+    with {:ok, date} <- Date.from_iso8601(value),
+         {:ok, expires_at} <- DateTime.new(date, ~T[23:59:59], "Etc/UTC") do
+      if Date.compare(date, Date.utc_today()) == :lt,
+        do: {:error, "The expiry date has already passed"},
+        else: {:ok, expires_at}
+    else
+      _ -> {:error, "The expiry date is not a valid date"}
+    end
+  end
+
+  defp parse_expiry(_), do: {:error, "The expiry date is not a valid date"}
+
+  defp reload_api_keys(socket) do
+    case socket.assigns.managing_keys_user do
+      nil ->
+        socket
+
+      user ->
+        assign(
+          socket,
+          :managing_api_keys,
+          load_api_keys(user.id, socket.assigns.tenant.id, socket.assigns.current_user)
+        )
+    end
+  end
+
+  defp load_api_keys(proxy_user_id, tenant_id, current_user) do
+    ProxyUserApiKey
+    |> Ash.Query.filter(proxy_user_id == ^proxy_user_id)
+    |> Ash.Query.sort(inserted_at: :desc)
+    |> Ash.read(actor: current_user, tenant: tenant_id)
+    |> case do
+      {:ok, keys} ->
+        keys
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to load the API keys of proxy user #{proxy_user_id}: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
+  # Only a key in the open modal's list can be changed, so a crafted id of
+  # another user's key does nothing.
+  defp find_api_key(socket, key_id) do
+    case Enum.find(socket.assigns.managing_api_keys, &(&1.id == key_id)) do
+      nil -> {:error, :not_found}
+      key -> {:ok, key}
+    end
+  end
+
+  defp api_key_expired?(%{expires_at: nil}), do: false
+
+  defp api_key_expired?(%{expires_at: expires_at}),
+    do: DateTime.compare(expires_at, DateTime.utc_now()) != :gt
+
+  defp format_datetime(nil), do: "never"
+  defp format_datetime(%DateTime{} = dt), do: Calendar.strftime(dt, "%Y-%m-%d %H:%M UTC")
+  defp format_datetime(%NaiveDateTime{} = dt), do: Calendar.strftime(dt, "%Y-%m-%d %H:%M UTC")
+
+  # Whether the row offers the API keys button (keys and token subjects):
+  # while the licence covers creating them, and after it lapsed for a user
+  # that still has some, so they can be turned off or removed.
+  defp api_keys_offered?(true, _user), do: true
+
+  defp api_keys_offered?(false, user),
+    do: (Map.get(user, :api_key_count) || 0) > 0 or (Map.get(user, :jwt_subject_count) || 0) > 0
+
+  # "Ops, billing , ops,, " -> ["ops", "billing"]: split on commas, trim,
+  # lower-case, drop blanks, keep the first of each name. Nothing else is
+  # rewritten: a name in another form reaches the resource, whose constraint
+  # refuses it with an error shown in the modal.
+  defp parse_groups(text) do
+    text
+    |> String.split(",")
+    |> Enum.map(&(&1 |> String.trim() |> String.downcase()))
+    |> Enum.reject(&(&1 == ""))
+    |> Enum.uniq()
+  end
+
   # What a submit changes about `pipelines_may_act_as`. Only a tenant admin
   # (or a super admin, whom the resource policy lets through as well) is shown
   # the box, and the box carries the hidden "false" partner, so a submit
@@ -869,10 +1452,16 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
   defp parse_auth_match(_), do: :any
 
   defp credentials_message(auth_methods, :created) do
-    if :password in auth_methods do
-      "Proxy user created! Save these credentials - the password won't be shown again."
-    else
-      "Proxy user created! Password authentication is not enabled for this user."
+    cond do
+      :password in auth_methods ->
+        "Proxy user created! Save these credentials - the password won't be shown again."
+
+      auth_methods == [] ->
+        "Proxy user created! It has no forward sign-in method: create an API key for it " <>
+          "to sign in at reverse sites."
+
+      true ->
+        "Proxy user created! Password authentication is not enabled for this user."
     end
   end
 
@@ -1084,6 +1673,9 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
         :test_control_headers,
         :relay_client_address,
         :pipelines_may_act_as,
+        :groups,
+        :all_reverse_sites,
+        :reverse_site_ids,
         :mock_version,
         :spy_version,
         :compiled_pipelines_version
@@ -1092,11 +1684,15 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
       # Registered-certificate indicator (029): ids only — cheap, and the
       # row just needs "has any" plus a count.
       |> Ash.Query.load(client_certificates: Ash.Query.select(ProxyClientCertificate, [:id]))
+      # API keys: ids only, for the row's key count and whether the keys
+      # button shows on an install whose licence has lapsed.
+      |> Ash.Query.load(api_keys: Ash.Query.select(ProxyUserApiKey, [:id]))
 
     case Ash.read(query, actor: current_user, tenant: tenant.id) do
       {:ok, results} ->
         # Fetch stats for all proxy users in a single efficient query
         stats = fetch_proxy_user_stats(tenant.id)
+        subject_counts = jwt_subject_counts(tenant.id, current_user)
 
         # Merge stats into proxy users
         Enum.map(results, fn user ->
@@ -1106,6 +1702,8 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
           |> Map.put(:total_requests, user_stats.total_requests)
           |> Map.put(:last_used_at, user_stats.last_used_at)
           |> Map.put(:client_certificate_count, length(user.client_certificates || []))
+          |> Map.put(:api_key_count, length(user.api_keys || []))
+          |> Map.put(:jwt_subject_count, Map.get(subject_counts, user.id, 0))
         end)
 
       {:error, error} ->
@@ -1224,6 +1822,11 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
         :test_control_headers,
         :relay_client_address,
         :pipelines_may_act_as,
+        # Prefills the Groups field, and has to be loaded for an edit of it
+        # to land, for the same reason as the pins below.
+        :groups,
+        :all_reverse_sites,
+        :reverse_site_ids,
         # The pins must be loaded for a CLEAR to land: Ash drops a change to
         # nil on an attribute the record was read without, so with these
         # unselected "Tenant Default" reported success and wrote nothing.
@@ -1284,17 +1887,44 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
     end
   end
 
-  defp format_changeset_errors(%Ash.Changeset{errors: errors}) when errors != [] do
-    Enum.map_join(errors, ", ", fn error ->
-      case error do
-        %{field: field, message: message} -> "#{field}: #{message}"
-        %{message: message} -> message
-        _ -> "Unknown error"
-      end
-    end)
+  # The code interface returns an `Ash.Error.Invalid` rather than the
+  # changeset, so both shapes are read. A message keeps its `%{var}`
+  # placeholders until it is formatted; they are filled in here.
+  defp format_changeset_errors(%{errors: errors}) when is_list(errors) and errors != [] do
+    Enum.map_join(errors, ", ", &format_error/1)
   end
 
   defp format_changeset_errors(_), do: "Unknown error"
+
+  # A group name the resource's pattern refuses: name the offending entry
+  # instead of printing the regex.
+  defp format_error(%{field: :groups, value: value, vars: vars} = error)
+       when is_list(value) and is_list(vars) do
+    with index when is_integer(index) <- Keyword.get(vars, :index),
+         name when is_binary(name) <- Enum.at(value, index) do
+      "groups: \"#{name}\" is not a valid group name (lower-case letters, digits, " <>
+        "'.', '_' and '-', starting with a letter or digit, up to 64 characters)"
+    else
+      _ -> format_error(Map.delete(error, :value))
+    end
+  end
+
+  defp format_error(%{field: field, message: message} = error)
+       when not is_nil(field) and is_binary(message),
+       do: "#{field}: #{interpolate_error_vars(message, Map.get(error, :vars))}"
+
+  defp format_error(%{message: message} = error) when is_binary(message),
+    do: interpolate_error_vars(message, Map.get(error, :vars))
+
+  defp format_error(_), do: "Unknown error"
+
+  defp interpolate_error_vars(message, vars) when is_list(vars) do
+    Enum.reduce(vars, message, fn {key, value}, acc ->
+      String.replace(acc, "%{#{key}}", to_string(value))
+    end)
+  end
+
+  defp interpolate_error_vars(message, _vars), do: message
 
   defp format_auth_method(:password), do: "Password"
   defp format_auth_method(:ip), do: "IP"
@@ -1306,6 +1936,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
 
   # Summary line for the one-time credentials box, e.g. "Password" or
   # "all of: Password + Cert".
+  defp format_auth_summary([], _match), do: "None (reverse sites only, with an API key)"
   defp format_auth_summary([method], _match), do: format_auth_method(method)
 
   defp format_auth_summary(methods, match) when is_list(methods) do
@@ -1319,6 +1950,10 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
   attr :assignable_certificates, :list, default: []
   attr :selected_cert_ids, :list, default: []
 
+  attr :allow_none, :boolean,
+    default: false,
+    doc: "licensed client auth: a user with no method signs in only at reverse sites"
+
   # Shared auth-method checkboxes + any/all control for the create and edit
   # modals. Each checkbox is paired with a hidden "false" input so unchecked
   # boxes still submit a value.
@@ -1326,7 +1961,8 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
     ~H"""
     <div>
       <span class="block text-sm font-medium text-gray-700 dark:text-gray-300">
-        Authentication Methods <span class="text-red-600 dark:text-red-300">*</span>
+        Authentication Methods
+        <span :if={!@allow_none} class="text-red-600 dark:text-red-300">*</span>
       </span>
       <div class="mt-2 space-y-2">
         <label class="flex items-center gap-2">
@@ -1366,8 +2002,20 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
           <span class="text-sm text-gray-700 dark:text-gray-300">Client certificate</span>
         </label>
       </div>
-      <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+      <p
+        :if={!@allow_none}
+        id={"#{@id_prefix}_methods_hint"}
+        class="mt-1 text-xs text-gray-500 dark:text-gray-300"
+      >
         Select at least one authentication method
+      </p>
+      <p
+        :if={@allow_none}
+        id={"#{@id_prefix}_no_methods_hint"}
+        class="mt-1 text-xs text-gray-500 dark:text-gray-300"
+      >
+        These sign in at the forward proxy. With none selected, the user signs in only at
+        reverse sites, with an API key.
       </p>
     </div>
 
@@ -1535,6 +2183,107 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
   attr :form, :map, required: true
   attr :name, :string, required: true
   attr :id_prefix, :string, required: true
+
+  # The Groups field of the create and edit modals: comma-separated names,
+  # parsed by `parse_groups/1` on submit. The call sites render it only while
+  # `@client_auth_licensed?` holds.
+  defp groups_field(assigns) do
+    ~H"""
+    <div id={"#{@id_prefix}_groups_field"}>
+      <label
+        for={"#{@id_prefix}_groups"}
+        class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+      >
+        Groups
+      </label>
+      <input
+        type="text"
+        id={"#{@id_prefix}_groups"}
+        name={"#{@name}[groups]"}
+        value={@form["groups"]}
+        class="alternera-input mt-1 block w-full font-mono"
+        placeholder="e.g., billing, partners"
+        autocomplete="off"
+        aria-describedby={"#{@id_prefix}_groups_hint"}
+      />
+      <p id={"#{@id_prefix}_groups_hint"} class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+        {groups_hint()}
+      </p>
+    </div>
+    """
+  end
+
+  defp groups_hint do
+    "Comma-separated. A pipeline's Caller group condition matches requests from users " <>
+      "in the group it names. Each name: lower-case letters, digits, '.', '_' and '-', " <>
+      "starting with a letter or digit, up to 64 characters; at most 32 groups."
+  end
+
+  attr :form, :map, required: true
+  attr :name, :string, required: true
+  attr :id_prefix, :string, required: true
+  attr :reverse_sites, :list, required: true
+
+  # Where the user's API keys sign in, in the create and edit modals. The call
+  # sites render it only while `@client_auth_licensed?` holds. Both inputs
+  # have a hidden partner ("false", and "" for the list) so that unticking
+  # submits a value; `reverse_sites_change/1` drops the "". The site list is
+  # hidden, not removed, while "All reverse sites" is ticked, so the sites
+  # picked before stay in the submit.
+  defp reverse_sites_field(assigns) do
+    assigns = assign(assigns, :selected_ids, selected_reverse_site_ids(assigns.form))
+
+    ~H"""
+    <div id={"#{@id_prefix}_reverse_sites_field"}>
+      <span class="block text-sm font-medium text-gray-700 dark:text-gray-300">
+        Reverse sites
+      </span>
+      <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+        Where this user's API keys sign in. A site asks for sign-in in its own settings.
+      </p>
+      <label class="mt-2 flex items-center gap-2">
+        <input type="hidden" name={"#{@name}[all_reverse_sites]"} value="false" />
+        <input
+          type="checkbox"
+          id={"#{@id_prefix}_all_reverse_sites"}
+          name={"#{@name}[all_reverse_sites]"}
+          value="true"
+          checked={@form["all_reverse_sites"] == "true"}
+          class="alternera-check"
+        />
+        <span class="text-sm text-gray-700 dark:text-gray-300">All reverse sites</span>
+      </label>
+      <input type="hidden" name={"#{@name}[reverse_site_ids][]"} value="" />
+      <div
+        id={"#{@id_prefix}_reverse_site_list"}
+        class={["mt-2 ml-6 space-y-2", @form["all_reverse_sites"] == "true" && "hidden"]}
+      >
+        <p
+          :if={@reverse_sites == []}
+          id={"#{@id_prefix}_no_reverse_sites"}
+          class="text-xs text-gray-500 dark:text-gray-300"
+        >
+          This tenant has no reverse sites yet.
+        </p>
+        <label :for={site <- @reverse_sites} class="flex items-center gap-2">
+          <input
+            type="checkbox"
+            id={"#{@id_prefix}_reverse_site_#{site.id}"}
+            name={"#{@name}[reverse_site_ids][]"}
+            value={site.id}
+            checked={site.id in @selected_ids}
+            class="alternera-check"
+          />
+          <span class="text-sm text-gray-700 dark:text-gray-300">{site.name}</span>
+        </label>
+      </div>
+    </div>
+    """
+  end
+
+  attr :form, :map, required: true
+  attr :name, :string, required: true
+  attr :id_prefix, :string, required: true
   attr :lapsed, :boolean, default: false
 
   # The relay opt-in of the create and edit modals, in the same form as the
@@ -1605,6 +2354,16 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
       socket,
       :secure_relay_licensed?,
       AlterneraProxy.Licensing.feature_enabled?(:secure_relay)
+    )
+  end
+
+  # Read when the tab mounts and again each time a modal opens, like the
+  # relay licence above: the Groups field is offered only while it is on.
+  defp assign_client_auth_licensed(socket) do
+    assign(
+      socket,
+      :client_auth_licensed?,
+      AlterneraProxy.Licensing.feature_enabled?(:client_auth)
     )
   end
 

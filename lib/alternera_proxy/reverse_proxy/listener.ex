@@ -41,6 +41,15 @@ defmodule AlterneraProxy.ReverseProxy.Listener do
   identity (`SSL.ClientIdentity`) goes to the ingress in the TLS metadata
   as `:client_cert`.
 
+  A site that signs callers in with a client certificate (`sign_in`
+  optional or required, `:client_certificate` in `sign_in_methods`) and has
+  no bundle of its own asks for one too, with the forward door's options
+  (`SecureIngress`): no certificate authorities named, no chain validation.
+  A client that sends none still connects; the site's policy decides what
+  its requests get. Either way the presented certificate goes to the
+  ingress as `:client_certificate_der`, matched by fingerprint per request
+  (`Proxy.ReverseSignIn`). Every other site requests none (FR-017).
+
   The SNI-matched site is pinned for FR-003 by construction — the entry
   resolved at hello time is handed directly to the ingress. Post-handshake,
   `:ssl.negotiated_protocol/1` picks the entry point: `"h2"` →
@@ -423,7 +432,8 @@ defmodule AlterneraProxy.ReverseProxy.Listener do
         tls_meta = %{
           sni_hostname: SiteCache.Matcher.normalize(sni),
           alpn_protocol: alpn,
-          client_cert: client_identity(ssl_socket, entry)
+          client_cert: client_identity(ssl_socket, entry),
+          client_certificate_der: peer_certificate(ssl_socket)
         }
 
         emit_reverse(
@@ -480,16 +490,49 @@ defmodule AlterneraProxy.ReverseProxy.Listener do
     {:error, :client_ca_unavailable}
   end
 
-  defp client_certificate_options(%{client_certificate: :optional} = entry) do
-    Logger.warning(
-      "[ReverseProxy.Listener] site #{entry.hostname} asks for an optional client " <>
-        "certificate but has no usable client CA bundle — not asking for one"
-    )
+  defp client_certificate_options(entry) do
+    cond do
+      signs_in_with_certificate?(entry) ->
+        {:ok, sign_in_certificate_options()}
 
-    {:ok, []}
+      Map.get(entry, :client_certificate) == :optional ->
+        Logger.warning(
+          "[ReverseProxy.Listener] site #{entry.hostname} asks for an optional client " <>
+            "certificate but has no usable client CA bundle — not asking for one"
+        )
+
+        {:ok, []}
+
+      true ->
+        {:ok, []}
+    end
   end
 
-  defp client_certificate_options(_entry), do: {:ok, []}
+  defp signs_in_with_certificate?(entry) do
+    Map.get(entry, :sign_in, :open) != :open and
+      :client_certificate in Map.get(entry, :sign_in_methods, [])
+  end
+
+  # A site that signs callers in with a client certificate, and verifies none
+  # against a CA bundle of its own, asks for one with the forward door's
+  # options (`SecureIngress`): `verify_peer` with an accept-all `verify_fun`
+  # puts the CertificateRequest on the wire without validating a chain,
+  # `cacerts: []` and `certificate_authorities: false` name no authority in
+  # TLS 1.2 or 1.3 (a client that honours the hint would otherwise send
+  # none), and `fail_if_no_peer_cert: false` lets a client without one
+  # connect. The certificate is matched by fingerprint per request
+  # (`Proxy.ReverseSignIn`). A site with a bundle verifies the chain first
+  # (above) and its requests are then signed in the same way.
+  defp sign_in_certificate_options do
+    [
+      signature_algs_cert: TLSConfig.server_signature_algs_cert(),
+      verify: :verify_peer,
+      fail_if_no_peer_cert: false,
+      cacerts: [],
+      certificate_authorities: false,
+      verify_fun: {fn _cert, _event, state -> {:valid, state} end, []}
+    ]
+  end
 
   defp client_identity(ssl_socket, %{client_certificate: mode})
        when mode in [:optional, :required] do
@@ -500,6 +543,15 @@ defmodule AlterneraProxy.ReverseProxy.Listener do
   end
 
   defp client_identity(_ssl_socket, _entry), do: nil
+
+  # The DER of the certificate the client presented, for sign-in
+  # (`Proxy.ReverseSignIn`); nil when it sent none or the site asked for none.
+  defp peer_certificate(ssl_socket) do
+    case :ssl.peercert(ssl_socket) do
+      {:ok, der} -> der
+      {:error, _no_peercert} -> nil
+    end
+  end
 
   defp site_cert_options(%{cert_id: cert_id, tenant_id: tenant_id, hostname: hostname})
        when is_binary(cert_id) do

@@ -1168,6 +1168,9 @@ defmodule AlterneraProxy.ExportImport.Importer do
     body_max_bytes: nil,
     over_limit: "refuse",
     failure_log_level: "debug",
+    access_groups: [],
+    access_proxy_users: [],
+    access_scopes: [],
     labels: %{}
   }
 
@@ -1347,6 +1350,9 @@ defmodule AlterneraProxy.ExportImport.Importer do
       {"body_max_bytes", :body_max_bytes},
       {"over_limit", :over_limit},
       {"failure_log_level", :failure_log_level},
+      {"access_groups", :access_groups},
+      {"access_proxy_users", :access_proxy_users},
+      {"access_scopes", :access_scopes},
       {"labels", :labels}
     ]
 
@@ -2224,6 +2230,9 @@ defmodule AlterneraProxy.ExportImport.Importer do
       body_max_bytes: data["body_max_bytes"],
       over_limit: data["over_limit"],
       failure_log_level: data["failure_log_level"],
+      access_groups: data["access_groups"],
+      access_proxy_users: data["access_proxy_users"],
+      access_scopes: data["access_scopes"],
       labels: data["labels"]
     }
   end

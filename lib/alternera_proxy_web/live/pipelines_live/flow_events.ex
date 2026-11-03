@@ -12,7 +12,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
     * `flow_edit`, `flow_save`, `flow_discard`,
       `flow_dismiss_notice`: edit mode and the draft (`FlowEditing`).
     * `flow_set_meta`: the settings form changed one of the pipeline's
-      fields (`_target` names it), a `set_meta` operation.
+      fields (`_target` names it), a `set_meta` operation; the access
+      block's fields too, and `flow_clear_access` empties it.
     * `flow_add_label`, `flow_set_label`, `flow_remove_label`: the labels;
       `flow_add_path_label` adds the path label a new pipeline is offered.
     * `flow_add_at` (a **+** on the canvas: `list`, `index`), then
@@ -69,6 +70,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   alias AlterneraProxyWeb.Components.HostPatternField
   alias AlterneraProxyWeb.Components.ProxyUserCondition
   alias AlterneraProxyWeb.PipelinesLive.DeclarationRows
+  alias AlterneraProxyWeb.PipelinesLive.Editor.AccessFields
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowExecutions
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
@@ -81,7 +83,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
 
   @events ~w(editing_mark_seen flow_edit flow_close_stay flow_save flow_discard flow_dismiss_notice flow_noop flow_layout
-             flow_set_meta flow_add_label flow_add_path_label flow_set_label flow_remove_label flow_add_at
+             flow_set_meta flow_clear_access flow_add_label flow_add_path_label flow_set_label flow_remove_label flow_add_at
              flow_add_filter flow_add flow_add_error_switch flow_move flow_move_by flow_remove flow_move_branch
              flow_test_pick flow_test_edit flow_test_new flow_test_edit_close flow_test_edit_stay
              flow_test_edit_discard run_preview flow_toggle_result flow_toggle_enabled flow_set_node
@@ -105,6 +107,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
 
   # The fields the settings form edits, and how their posted text is read.
   @integers ~w(priority deadline_ms body_max_bytes)
+  @access_fields ~w(access_groups access_proxy_users access_scopes)
   @optional ~w(description body_max_bytes)
 
   @doc "The events `handle/4` takes."
@@ -156,13 +159,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
         user
       )
       when is_map(posted) do
-    if field in Document.meta_fields() and Map.has_key?(posted, field) do
-      op = %{"type" => "set_meta", "field" => field, "value" => cast(field, posted[field])}
-      FlowEditing.apply_ops(state, [op], user)
-    else
-      Logger.warning("Pipeline flow: #{inspect(field)} is not a field the flow sets")
-      state
+    cond do
+      field not in Document.meta_fields() or not Map.has_key?(posted, field) ->
+        Logger.warning("Pipeline flow: #{inspect(field)} is not a field the flow sets")
+        state
+
+      field in @access_fields ->
+        set_access(state, field, posted[field], user)
+
+      true ->
+        op = %{"type" => "set_meta", "field" => field, "value" => cast(field, posted[field])}
+        FlowEditing.apply_ops(state, [op], user)
     end
+  end
+
+  # The access block emptied (`AccessFields`), which needs no licence.
+  def handle("flow_clear_access", _params, state, user) do
+    ops =
+      for field <- @access_fields, do: %{"type" => "set_meta", "field" => field, "value" => []}
+
+    FlowEditing.apply_ops(state, ops, user)
   end
 
   def handle("flow_add_label", %{"label" => %{"key" => key, "value" => value}}, state, user) do
@@ -794,6 +810,42 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   end
 
   defp cast(_field, value), do: value
+
+  # The access fields as they post: the groups as comma-separated text, the
+  # proxy users' ids after a blank, in the order the draft has them. Setting
+  # a block is licensed client auth: without the licence only emptying it
+  # goes into the draft (Save would refuse anything else).
+  defp set_access(state, name, posted, user) do
+    value =
+      case name do
+        "access_groups" ->
+          AccessFields.parse_groups(posted)
+
+        "access_proxy_users" ->
+          AccessFields.parse_ids(posted, List.wrap(field(state.drawn_from, name)))
+
+        "access_scopes" ->
+          AccessFields.parse_scopes(posted)
+      end
+
+    if value == [] or AccessFields.licensed?() do
+      FlowEditing.apply_ops(
+        state,
+        [%{"type" => "set_meta", "field" => name, "value" => value}],
+        user
+      )
+    else
+      Logger.warning(
+        "Pipeline flow: #{name} not set on #{inspect(state.pipeline.id)}: " <>
+          "the client auth licence does not cover it"
+      )
+
+      %{
+        state
+        | edit_notice: {:error, "Setting who may run a pipeline needs the client auth licence."}
+      }
+    end
+  end
 
   defp set_host(state, value, user) do
     FlowEditing.apply_ops(

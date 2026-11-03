@@ -54,6 +54,7 @@ defmodule AlterneraProxy.Pipelines.Condition do
     |> validate_operator()
     |> validate_template()
     |> validate_proxy_user()
+    |> validate_caller_group()
   end
 
   # A path template that does not parse matches nothing
@@ -109,6 +110,28 @@ defmodule AlterneraProxy.Pipelines.Condition do
       case Ecto.UUID.cast(get_field(changeset, :value) || "") do
         {:ok, _} -> changeset
         :error -> add_error(changeset, :value, "must be the id of a proxy user")
+      end
+    else
+      changeset
+    end
+  end
+
+  # A caller_group condition names one group, in the form groups are stored
+  # in (`Accounts.ProxyUser`); any other spelling could never be a caller's
+  # group, so it would quietly match nothing (or, negated, everything).
+  @group_name ~r/^[a-z0-9][a-z0-9._-]{0,63}$/
+
+  defp validate_caller_group(changeset) do
+    if get_field(changeset, :type) == "caller_group" do
+      if Regex.match?(@group_name, get_field(changeset, :value) || "") do
+        changeset
+      else
+        add_error(
+          changeset,
+          :value,
+          "must be a group name: lower-case letters, digits, `.`, `_` and `-`, " <>
+            "starting with a letter or digit, at most 64 characters"
+        )
       end
     else
       changeset

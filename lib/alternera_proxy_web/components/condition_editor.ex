@@ -82,7 +82,8 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
     {"Query Parameters", "query"},
     {"Port", "port"},
     {"Client IP", "client_ip"},
-    {"Proxy User", "proxy_user"}
+    {"Proxy User", "proxy_user"},
+    {"Caller Group", "caller_group"}
   ]
 
   @body_types [
@@ -191,12 +192,20 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
   @spec match_types(keyword()) :: [{String.t(), String.t()}]
   def match_types(opts \\ []) do
     header_type = Keyword.get(opts, :header_type, "headers")
+    caller_group? = Keyword.get(opts, :caller_group, true) and caller_group_offered?()
 
-    Enum.map(@match_types ++ @body_types, fn
+    (@match_types ++ @body_types)
+    |> Enum.reject(fn {_label, type} -> type == "caller_group" and not caller_group? end)
+    |> Enum.map(fn
       {_label, "headers"} when header_type == "header" -> {"Header", "header"}
       type -> type
     end)
   end
+
+  # A caller's groups are read where pipelines run (`Proxy.CallerGroups`),
+  # and only under the `client_auth` licence; without it the condition could
+  # never hold, so it is not offered. A stored one still renders.
+  defp caller_group_offered?, do: AlterneraProxy.Licensing.feature_enabled?(:client_auth)
 
   @doc """
   The types a branch or catch offers on `side` (`"request"`, `"answer"`,
@@ -210,7 +219,9 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
   def node_types(side) do
     known = Matcher.node_condition_types()
 
-    @match_types ++
+    Enum.reject(@match_types, fn {_label, type} ->
+      type == "caller_group" and not caller_group_offered?()
+    end) ++
       Enum.filter(@node_types, fn {_label, type} ->
         type in known and not (type in @response_types and side in ["request", "answer"])
       end)
@@ -275,6 +286,9 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
     do: %{"type" => "client_ip", "pattern" => "", "operator" => "equals"}
 
   def default_condition("proxy_user", _name_key), do: %{"type" => "proxy_user", "value" => ""}
+
+  def default_condition("caller_group", _name_key),
+    do: %{"type" => "caller_group", "value" => ""}
 
   # The body types take the shape `Matching.Body` reads.
   def default_condition("request_body", _name_key),
@@ -735,6 +749,21 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
       target={@opts.target}
       label={if(@opts.numbered, do: "Proxy user for condition #{@index}", else: "Proxy user")}
       class={@input_class}
+    />
+    """
+  end
+
+  defp fields(%{condition: %{"type" => "caller_group"}} = assigns) do
+    ~H"""
+    <.text_input
+      key={@key}
+      field="value"
+      condition={@condition}
+      opts={@opts}
+      aria_label={
+        if(@opts.numbered, do: "Caller group for condition #{@index}", else: "Caller group")
+      }
+      placeholder="e.g., partners"
     />
     """
   end

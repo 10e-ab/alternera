@@ -291,6 +291,10 @@ defmodule AlterneraProxy.Pipelines.Compiler do
       over_limit: pipeline["over_limit"] || "refuse",
       # The level its failures are logged at (`Runner`'s `failure_level/2`).
       failure_log_level: pipeline["failure_log_level"] || "debug",
+      # Its access block, checked as it is entered (`Pipelines.Access`).
+      access_groups: pipeline["access_groups"] || [],
+      access_proxy_users: pipeline["access_proxy_users"] || [],
+      access_scopes: pipeline["access_scopes"] || [],
       # Its inner parameters, which the pipelines inside it fill and it
       # reads as `input` after its Continue, and the inner parameters
       # this one fills (`Runner`'s check, spec 059 FR-025, Q10).

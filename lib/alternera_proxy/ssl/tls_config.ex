@@ -143,9 +143,9 @@ defmodule AlterneraProxy.SSL.TLSConfig do
   so F34 is closed at both doors while SHA-1-signed client certificates
   still authenticate at the ingress. Nothing in OTP's documentation promises
   the separation, which is why `secure_ingress_tls_accept_test.exs` asserts
-  the measured outcome. Only the secure ingress sets this option; the
-  reverse listener leaves it unset, and asks for a client certificate only
-  for a site that wants one.
+  the measured outcome. The secure ingress sets this option, and the
+  reverse listener sets it for a site that asks for client certificates
+  (`ReverseProxy.Listener`); every other reverse site leaves it unset.
   """
   @spec server_signature_algs_cert() :: [atom() | {atom(), atom()}]
   def server_signature_algs_cert do

@@ -57,6 +57,9 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
     table "reverse_sites"
     repo AlterneraProxy.Repo
 
+    # Existing sites keep signing callers in with API keys alone.
+    migration_defaults sign_in_methods: ~s(["api_key"])
+
     references do
       # FR-016 / PR review finding: enforce at the database layer, not just
       # in `EnforceCertificateReference`/`CertificateNotInUse`. `:restrict`
@@ -142,7 +145,11 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
         :server_certificate_id,
         :max_concurrent_connections,
         :client_certificate,
-        :client_ca_pem
+        :client_ca_pem,
+        :sign_in,
+        :sign_in_methods,
+        :api_key_header,
+        :trusted_issuer_ids
       ]
 
       argument :hostnames, {:array, :string} do
@@ -183,7 +190,11 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
         :server_certificate_id,
         :max_concurrent_connections,
         :client_certificate,
-        :client_ca_pem
+        :client_ca_pem,
+        :sign_in,
+        :sign_in_methods,
+        :api_key_header,
+        :trusted_issuer_ids
       ]
 
       argument :hostnames, {:array, :string} do
@@ -257,6 +268,19 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
                          user_id == ^actor(:id) and disabled == false and role == :tenant_admin
                        )
                    )
+    end
+
+    # Asking callers to sign in is part of the licensed client auth. Going
+    # back to an open site stays free. A stored policy keeps applying after
+    # a lapse (`AlterneraProxy.Proxy.ApiKeySignIn`): a protected API does not open by
+    # itself.
+    policy [
+      action_type([:create, :update]),
+      {AlterneraProxy.Policies.ChangingAnyAttribute,
+       attributes: [:sign_in, :sign_in_methods, :api_key_header, :trusted_issuer_ids]}
+    ] do
+      forbid_unless {AlterneraProxy.Policies.FeatureEnabled, feature: :client_auth}
+      authorize_if always()
     end
 
     # :destroy is deliberately NOT covered by the licensing gate above (see
@@ -371,6 +395,41 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
       public? true
 
       description "Add a Server-Timing header to the responses the upstream sends: the proxy's time from the request's arrival to the response head, the request pipelines' evaluation time and the wait for the upstream's response head. A Server-Timing the upstream sent is kept; the proxy adds its own field line. The recording keeps the response as the upstream sent it."
+    end
+
+    attribute :sign_in, :atom do
+      allow_nil? false
+      default :open
+      public? true
+      constraints one_of: [:open, :optional, :required]
+
+      description "Whether callers sign in: open (no one does; any credential is passed on untouched), optional (a caller may, and a request without a credential goes on anonymous) or required (a request without one that signs in is answered 401). Under optional and required a credential that does not sign in is answered 401, and one that does is removed before the request goes on."
+    end
+
+    attribute :sign_in_methods, {:array, :atom} do
+      allow_nil? false
+      default [:api_key]
+      public? true
+      constraints min_length: 1, items: [one_of: [:api_key, :jwt, :client_certificate]]
+
+      description "How callers sign in when sign_in is optional or required: api_key (a proxy user's API key), jwt (a token from one of trusted_issuer_ids) and client_certificate (a proxy user's registered certificate, asked for in the TLS handshake). A credential of a method not listed is not looked at."
+    end
+
+    attribute :trusted_issuer_ids, {:array, :uuid} do
+      allow_nil? false
+      default []
+      public? true
+      constraints max_length: 20
+
+      description "The trusted issuers whose tokens sign callers in, for the jwt method. A token of another issuer is not looked at."
+    end
+
+    attribute :api_key_header, :string do
+      allow_nil? true
+      public? true
+      constraints max_length: 100, match: ~r/^[a-z0-9!#$%&'*+.^_`|~-]+$/
+
+      description "The request header the API key is read from, lower case; empty means Authorization, as Bearer <key>."
     end
 
     attribute :max_concurrent_connections, :integer do

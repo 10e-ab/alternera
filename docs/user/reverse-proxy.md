@@ -220,6 +220,126 @@ at all: a partial upstream is refused with "give the upstream's scheme,
 host and port together, or none of them for a site whose pipelines
 answer every request".
 
+### Asking callers to sign in [pro]
+
+A site answers anyone who can reach it until it asks its callers to sign
+in. **Sign-in** in the site's form, where licensing covers client
+authentication, does that:
+
+- **Open**, the default: the site does not sign callers in, and whatever
+  credential a request carries goes to the upstream untouched.
+- **Optional**: a request without a credential goes on anonymous; one
+  with a credential is signed in.
+- **Required**: every request needs a credential that signs in.
+
+**How callers sign in**, offered when the mode is not Open, picks one or
+more methods; a credential of a method not ticked is not looked at, and
+ticking the token method needs at least one issuer ticked under it. Each caller is one of the site's
+[proxy users](members-and-proxy-users.md#signing-in-at-reverse-sites),
+except a token caller the issuer lets in without one:
+
+- **API key**: a proxy user's [API key](members-and-proxy-users.md#api-keys),
+  sent as `Authorization: Bearer <key>`. **Key header** names another
+  header to read it from instead, such as `api-key`; the site then reads
+  the key from that header only. Only a value that starts with
+  `alternera_ck_` counts as a key.
+- **Token (JWT) from a trusted issuer**: an access token from an identity
+  provider the site trusts (see [Trusted issuers](#trusted-issuers)),
+  sent as `Authorization: Bearer <token>`. Only a token whose issuer the
+  site trusts counts.
+- **Client certificate**: a proxy user's
+  [access certificate](members-and-proxy-users.md#access-certificates).
+  The site then asks for a certificate when a client connects over TLS; a
+  client that sends none still connects, and its requests are treated as
+  carrying no credential. A request over plain HTTP carries none.
+
+Under Optional, a bearer token that is neither a key nor a token of a
+trusted issuer is meant for the upstream and goes there as it came. A
+credential that is presented and does not sign in is refused, whatever
+else the request carries, and so are two credentials of different
+callers.
+
+A credential signs in when it is valid (a key on and not past its expiry,
+a token unexpired, signed by the issuer and for one of its audiences, a
+certificate registered, on and within its validity), its proxy user is
+active and may sign in at this site, and the tenant is enabled. The
+request then goes on without the header the key or token came in: no
+pipeline, recording or upstream sees it. Its pipelines see the caller, so
+a [Caller Group](pipelines.md#conditions) condition matches the caller's
+groups, a pipeline's
+[access settings](pipelines.md#who-may-run-a-pipeline) refuse a caller
+they do not name or that lacks a scope, and the exchange records **Auth
+Method** (`api_key`, `jwt` or `client_certificate`) and the proxy user. A
+request that does not sign in gets `401 Unauthorized` before any
+pipeline, mock or test sees it, with a `WWW-Authenticate` header naming
+each method the site accepts (`Bearer realm="api"` for a key in
+`Authorization` or a token, `ApiKey realm="api", header="api-key"` for a
+site with its own key header, `ClientCertificate realm="api"`). It is
+recorded with the termination **Proxy refused** and the reason
+`unauthenticated`, without the key or token it carried, and never sent
+anywhere. Over HTTP/1.1 the connection stays open after a `401` to a
+request without a body, and closes after one with a body, which is never
+read; over HTTP/2 the other streams carry on. Every request is signed in
+on its own, so one connection can carry the requests of several callers;
+a client certificate belongs to its connection, so it signs in each
+request on it.
+
+The list shows a site that signs callers in with a **Sign-in: optional**
+or **Sign-in: required** badge. A site keeps its sign-in policy if the
+licence lapses, and its credentials keep signing in: a protected API does
+not open by itself. Changing the policy then needs the licence, except
+going back to Open. Over the MCP tools the fields are `sign_in` (`open`,
+`optional`, `required`), `sign_in_methods` (`api_key`, `jwt`,
+`client_certificate`), `api_key_header` and `trusted_issuer_ids` on
+`create_reverse_site` and `update_reverse_site`.
+
+A change to a key, a token subject, a trusted issuer or a proxy user
+applies to the next request on the node that made it, and on the other
+nodes within 30 seconds.
+
+#### Trusted issuers
+
+**Trusted issuers**, below the server certificates, are the identity providers
+whose tokens your sites may accept. A site accepts the tokens of the
+issuers its form ticks. An issuer has:
+
+- **Issuer**: the token's `iss`, exactly as the provider writes it,
+  often its URL with or without a trailing slash.
+- **Key set URL (JWKS)**: where the provider publishes the public keys its
+  tokens are signed with (a JSON Web Key Set, usually ending in
+  `/.well-known/jwks.json` or named in its OpenID configuration as
+  `jwks_uri`). It must be `https://`; `http://` is accepted only on the
+  proxy's own machine.
+- **Audiences**: the `aud` values a token must name one of: what the
+  provider calls your API.
+- **Subject claim**: the claim that names the caller, `sub` by default.
+  A token a service gets with its own client credentials often names it
+  in `client_id` or `azp` instead.
+- **Scope claim**: the claim the token's scopes are in, `scope` by
+  default (a space-separated list); some providers use `scp`.
+- **Sign in subjects mapped to no proxy user**: off by default. A token signs in as
+  the proxy user its subject is [mapped to](members-and-proxy-users.md#token-subjects),
+  and a token mapped to no one is refused. Turned on, such a token signs
+  in for that request without a proxy user, named by its subject, with
+  the groups the **Groups claim** lists in the token.
+
+A token is accepted when it is signed with one of the provider's keys
+(an RSA, elliptic-curve or Ed25519 signature; a token with no signature
+or a shared-secret one is refused), it has an expiry that has not passed
+and has started, with a minute's leeway for clocks apart, and it names
+one of the audiences. The proxy fetches the key set through the tenant's
+own outbound traffic, so it is recorded like any other request, and uses
+it for ten minutes; a token signed with a key it does not know yet makes
+it fetch the set again, at most twice a minute, which is how a provider's
+new key is picked up. If the provider cannot be reached, the keys fetched
+before stay in use.
+
+Turning an issuer off stops its tokens signing anyone in; deleting it
+also removes its token subjects. Creating an issuer, or changing what it
+trusts, needs the licence; renaming, turning off and deleting do not.
+Over the MCP tools: `list_trusted_issuers`, `create_trusted_issuer`,
+`update_trusted_issuer`, `delete_trusted_issuer`.
+
 ### Editing, disabling and deleting a site
 
 **Edit** opens the same form; **Disable** takes one site off the air
@@ -449,6 +569,8 @@ JSON:API under `/tenants/:tenant_id/server-certificates`, with
 | `421 Misdirected Request` | The `Host` header names a different site than the SNI or the connection's first request selected (a client reusing one connection for several hostnames), names no served site, or the request line carries a foreign authority. |
 | `405` | The client sent `CONNECT`. The reverse ports are not forward-proxy ports; a client configured to use them as an HTTP proxy belongs on the forward proxy port. |
 | `404 Not Found`, recorded as **Proxy refused** · `no_upstream` | The site has [no upstream](#a-site-with-no-upstream) and no pipeline, mock or test answered the request. Check the pipeline's host pattern and conditions against the request, or add a pipeline for the path. |
+| `401 Unauthorized`, recorded as **Proxy refused** · `unauthenticated` | The site [asks callers to sign in](#asking-callers-to-sign-in) and the request carried no credential the site accepts, or one that does not sign in here: a key turned off or expired, a token expired, for another audience, signed by a key the provider does not publish, or of a subject mapped to no proxy user, a certificate not registered, or a proxy user that is inactive or may not sign in at this site. The server log names which. A key or token in `Authorization` must be sent as `Bearer <…>`; a site with a **Key header** reads keys only from that header. A token is looked at only when its issuer is ticked on the site. |
+| `403 Forbidden` with error type `forbidden` | The pipeline the request picked has [access settings](pipelines.md#who-may-run-a-pipeline) that do not name the caller: anonymous, or a proxy user in none of its groups. Sign the caller in with a key of a proxy user it allows, or add the user or one of its groups. |
 | `502` | The site's upstream could not be reached. The exchange is recorded, and its [termination](recording.md#terminated-exchanges) says why. |
 | `502` with "request blocked by SSRF protection" | The upstream, or the target a pipeline rewrote the request to, resolves to a loopback, private, reserved or link-local address. See [which upstreams a site may front](#which-upstreams-a-site-may-front). |
 | `503` | The tenant's [connection quota](tenant-settings.md#connection-quota) is full, or the site's own [connection cap](#capping-a-sites-connections) is. |

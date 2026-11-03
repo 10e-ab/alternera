@@ -66,6 +66,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   alias AlterneraProxy.Proxy.ProxyHelpers
   alias AlterneraProxy.Proxy.RecordingOutage
   alias AlterneraProxy.Proxy.ReverseHeaders
+  alias AlterneraProxy.Proxy.ReverseSignIn
   alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.Proxy.StreamBudget
   alias AlterneraProxy.Proxy.Streaming.BodyRateFloor
@@ -227,6 +228,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # the same.
   @no_upstream_body "Not Found"
 
+  # The body of a reverse site's 401 (`serve_unauthenticated/3`); the H2
+  # holder codec sends the same.
+  @unauthenticated_body "Unauthorized"
+
   # Indices into the per-connection `:counters` ref (`state.pool_counters`).
   @ctr_requests 1
   @ctr_bytes_in 2
@@ -374,6 +379,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       # Threaded so the recording path attributes exchanges to the
       # authenticated proxy user.
       auth_info: Keyword.get(opts, :auth_info),
+      # The connection's own `auth_info`. On a reverse site that signs
+      # callers in, each request starts from it and adds its own caller
+      # (`sign_in/2`), so one request's caller never carries over to the
+      # next request of a keep-alive connection.
+      connection_auth_info: Keyword.get(opts, :auth_info),
       # A pipeline's Request step served on a connection of its own
       # (`Proxy.ForwardCall`): `%{exchange_id:, parent_exchange_id:,
       # trace_id:, report: {pid, ref}, ...}`, nil for every client
@@ -639,7 +649,32 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp forward_admitted_request(state, parsed) do
+  # A reverse site that signs callers in decides first, before the request
+  # is matched, mocked, recorded with a caller or dialled
+  # (`Proxy.ReverseSignIn`). The connection's `auth_info` is the start of
+  # every request's; a signed-in caller is merged into it, and the
+  # credential removed from the head so no step, recording or upstream
+  # sees it.
+  defp forward_admitted_request(%{reverse: %{} = reverse} = state, parsed) do
+    state = %{state | auth_info: Map.get(state, :connection_auth_info, state.auth_info)}
+
+    case ReverseSignIn.check(reverse, parsed.headers, state.tenant_id) do
+      result when result in [:open, :anonymous] ->
+        admitted_request(state, parsed)
+
+      {:signed_in, identity, drop} ->
+        state = %{state | auth_info: Map.merge(state.auth_info || %{}, identity)}
+        parsed = put_request_head(parsed, Enum.reject(parsed.headers, &(elem(&1, 0) in drop)))
+        admitted_request(state, parsed)
+
+      {:refuse, detail} ->
+        serve_unauthenticated(state, parsed, detail)
+    end
+  end
+
+  defp forward_admitted_request(state, parsed), do: admitted_request(state, parsed)
+
+  defp admitted_request(state, parsed) do
     # RFC 7231 §5.1.1: `Expect: 100-continue` makes the client
     # wait for an interim 100 before sending the body. We handle
     # this inline at the proxy boundary so the upstream doesn't
@@ -6225,6 +6260,68 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         {:ok, :close, state}
     end
   end
+
+  # The 401 of a reverse site that signs callers in, for a request whose key
+  # is missing or does not sign in. Answered before anything else runs: no
+  # pipeline, mock or upstream. A request without a body keeps the
+  # connection open; one with a body is answered and closed, its body
+  # unread, so a caller that has not signed in cannot make the proxy read an
+  # upload (and an `Expect: 100-continue` is never told to send it).
+  # Recorded as `proxy_refused` / `unauthenticated`.
+  defp serve_unauthenticated(state, parsed, detail) do
+    site_id = state.reverse.site_id
+
+    Logger.warning(
+      "[H1PoolForwarder] reverse request not signed in: #{detail} " <>
+        "(tenant=#{inspect(state.tenant_id)} site=#{inspect(site_id)} " <>
+        "client=#{inspect(state.client_ip)}) -> 401"
+    )
+
+    keep_alive? = parsed.keep_alive? and not request_has_body?(parsed)
+
+    parsed =
+      put_request_head(parsed, ReverseSignIn.strip_credentials(state.reverse, parsed.headers))
+
+    headers = [
+      {"www-authenticate", ReverseSignIn.www_authenticate(state.reverse)},
+      {"content-type", "text/plain; charset=utf-8"}
+    ]
+
+    wire_body = if answer_has_body?(parsed.method, 401), do: @unauthenticated_body, else: <<>>
+    bytes = build_mock_response_bytes(parsed, 401, headers, wire_body, keep_alive?)
+    sent = send_inbound(state, bytes)
+
+    acc =
+      state
+      |> start_mock_recording(parsed)
+      |> Recording.capture_response_headers([{":status", "401"} | headers])
+      |> Recording.put_response_sent_headers(mock_sent_headers(parsed, wire_body, keep_alive?))
+      |> Recording.capture_response_data(wire_body)
+
+    emit_failure_recording_with_status(state, parsed, acc, {:proxy_refused, :unauthenticated},
+      termination_phase: :awaiting_response_head
+    )
+
+    # Answered here, not in `forward/2`, so the connection is looped (or
+    # ended) here as `forward_transformed/2` does for a forwarded request.
+    incr_counter(state, @ctr_requests, 1)
+
+    case sent do
+      :ok when keep_alive? ->
+        loop(state)
+
+      :ok ->
+        :ok
+
+      {:error, reason} ->
+        Logger.warning("[H1PoolForwarder] 401 send failed: #{inspect(reason)}")
+        :ok
+    end
+  end
+
+  defp request_has_body?(%{body_mode: :none}), do: false
+  defp request_has_body?(%{body_mode: :content_length, content_length: 0}), do: false
+  defp request_has_body?(_parsed), do: true
 
   defp refuse_empty_host(state) do
     case send_error(state, 400) do

@@ -673,11 +673,14 @@ signed years ago. Before OTP 29.1.1 that list also fed the choice of
 handshake signature, so a client that narrowed its offer far enough was
 answered with SHA-224 there; since OTP 29.1.1
 the signature comes from `signature_algs` alone and the ingress refuses
-that offer with `insufficient_security`. The reverse listener leaves the
-option unset and refuses the same walk. It requests a client certificate only
-for a site that asks for one (xref:reverse-ingress.adoc[reverse ingress]),
-and with the option unset a client certificate signed with SHA-1 fails there,
-where the secure ingress accepts it.
+that offer with `insufficient_security`. The reverse listener sets the
+option only for a site that signs callers in with a client certificate
+and verifies none against a CA bundle of its own
+(xref:reverse-ingress.adoc[reverse ingress]); such a certificate is then
+judged as the ingress judges it. Every other site leaves the option unset
+and refuses the same walk; a site that verifies against its bundle asks
+for a certificate with the option unset, so one signed with SHA-1 fails
+there, where the secure ingress accepts it.
 Pinning
 `signature_algs` at all is the part
 that matters, because left unset OTP falls back to a wider list that will

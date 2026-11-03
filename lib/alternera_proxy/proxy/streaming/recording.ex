@@ -1243,7 +1243,13 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
         "not_called"
 
       {{:proxy_refused, reason}, _called?}
-      when reason in [:refused_capacity, :refused_policy, :refused_address, :no_upstream] ->
+      when reason in [
+             :refused_capacity,
+             :refused_policy,
+             :refused_address,
+             :no_upstream,
+             :unauthenticated
+           ] ->
         "not_called"
 
       {nil, true} ->
