@@ -97,9 +97,9 @@
                   patch={~p"/tenants/#{@tenant_id}?tenants_tab=members"}
                   class="text-indigo-600 dark:text-indigo-300 hover:underline"
                 >
-                  Members tab</.link>.
+                  Tenant Members tab</.link>.
               <% else %>
-                Members tab.
+                Tenant Members tab.
               <% end %>
             </p>
           </div>
@@ -149,8 +149,8 @@
                   autocomplete="off"
                 />
                 <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-                  Leave empty for OpenAI. A server on a private or loopback address, such as
-                  Ollama, must first be allowed in the installation's allowed upstream addresses
+                  Leave empty for the default hosted service. A model server on a private or
+                  loopback address must first be allowed in the installation's allowed upstream addresses
                   (Admin → System); a link-local or cloud metadata address never is.
                 </p>
               </div>
@@ -324,9 +324,9 @@
                     patch={~p"/tenants/#{@tenant_id}?tenants_tab=members"}
                     class="text-indigo-600 dark:text-indigo-300 hover:underline"
                   >
-                    Members tab</.link>.
+                    Tenant Members tab</.link>.
                 <% else %>
-                  Members tab.
+                  Tenant Members tab.
                 <% end %>
               </span>
             </:item>

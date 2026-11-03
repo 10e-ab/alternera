@@ -32,7 +32,7 @@ defmodule AlterneraProxy.SSL.TenantCertificate do
       base "/tenants/:tenant_id/certificates"
       index :api_read
       get :read
-      patch :activate
+      patch :activate, route: "/:id/activate"
       patch :deactivate, route: "/:id/deactivate"
       delete :destroy
     end

@@ -41,10 +41,10 @@ without the super-admin buttons. Roles are described under
 [members and roles](members-and-proxy-users.md#members-and-roles).
 
 Super admins with the gate also get **Disable Tenant** / **Enable
-Tenant** and **Delete Tenant**. Disable writes the flag and nothing
-else: API keys and proxy users keep their own state, the tenant's traffic
-and the API requests for it are refused from the next request, and Enable
-puts everything back as it was. Delete asks for confirmation and refuses while the tenant is still
+Tenant** and **Delete Tenant**. Disable refuses the tenant's traffic and
+the API requests for it from the next request and closes its open proxy
+connections; API keys and proxy users keep their own enabled state, so
+Enable restores their access as it was. Delete asks for confirmation and refuses while the tenant is still
 enabled or still holds members, environments, variables, tests, pipelines,
 saved searches, auth profiles, API keys, certificates or
 reverse sites; proxy users and all recorded traffic go with it. With the
@@ -95,7 +95,7 @@ form. Some groups are edited on other tabs:
 | Group            | Edited on                                       |
 |------------------|-------------------------------------------------|
 | Basic            | **Basic Information** card                      |
-| Masking          | **Data Masking Settings** and **Data Redaction Settings** cards |
+| Masking          | **Data Masking Settings** and **Data Redaction Settings** cards; what the assistant may read on the **Assistant** card ([assistant](assistant.md#what-the-agent-may-read)) |
 | Recording        | **Proxy Settings** and **Large Payload File Storage** cards |
 | Protocol         | **Proxy Settings** card; verification fields on the [**SSL Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification) tab |
 | Retention        | **Retention Policies** card on the [**Storage**](app:/tenants/{tenant}?tenants_tab=storage) tab |
@@ -110,7 +110,8 @@ form. Some groups are edited on other tabs:
 | Reverse proxy    | [**Reverse Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites) tab (gated) |
 
 Every write from the page authorises the `tenant_admin` role and goes
-through the tenant's general update action.
+through the tenant's general update action, except the **Reverse Sites**
+switch, which uses the reverse-proxy group's own.
 The MCP settings tools write one group each — `update_tenant_basic`,
 `update_tenant_masking` and so on through `update_tenant_reverse_proxy`
 — through the group's own action, which is what the
@@ -125,13 +126,15 @@ On a licensable installation the installation's
 bottom of the tab, below every settings card, editable only by a super
 admin and read-only for everyone else.
 
-Four sets of fields are gated by licensing: the rate limits
+Five sets of fields are gated by licensing: the rate limits
 (`rate_limiting`), the protocol bridging policy and its explicit bridge
 list (`protocol_bridging`), per-table retention with the partition
-interval and cleanup cadence (`advanced_retention`), and the staleness
-knobs (`advanced_staleness`). The **Rate Limiting** card is not rendered
-without its feature unless the tenant still stores a limit; the other
-gated fields are hidden inside their card. A fifth gate is a validation rather than a field gate: turning
+interval and cleanup cadence (`advanced_retention`), the staleness
+knobs (`advanced_staleness`) and **Allow filtering on masked data**
+(`masking_access`, see [Masking](#masking)). The **Rate Limiting** card
+is not rendered without its feature unless the tenant still stores a
+limit; the other gated fields are hidden or disabled inside their card.
+One more gate is a validation rather than a field gate: turning
 `reverse_proxy_enabled` on needs `reverse_proxy`.
 
 The gate only refuses a change that moves a field *away from* its
@@ -246,7 +249,13 @@ reaches it either way: it is recorded as its reference. See [masking](recording.
 [redaction](recording.md#redaction). A pipeline's
 [Configuration step](pipelines.md#the-configuration-plugin) can add to
 the redaction lists for the exchanges it matches, whether the switch is
-on or off. Fields:
+on or off.
+
+The group also holds what the in-app assistant may read of recorded
+traffic (`assistant_data_access`: config only, masked or unmasked;
+config only by default), set on the **Assistant** card under **What it
+may read of recorded traffic**; see
+[the assistant](assistant.md#what-the-agent-may-read). Fields:
 [Masking](reference-settings.md#masking).
 
 ## Recording
@@ -339,25 +348,22 @@ policy, clears the tenant's upstream connection pools at once.
 ### Request body matching and inspection
 
 The [**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings)
-card has two switches and two caps for request and response bodies,
-the spool threshold for the bodies pipelines hold, and the size of the
-Script cache and the pipeline error detail. The
-two caps are independent: they limit different things at different
-moments, and changing one does not change the other.
+card also holds the body settings below. The two caps are independent:
+they limit different things at different moments.
 
 | Setting | Default | What it limits |
 |---------|---------|----------------|
 | **Allow body matching** | off | Whether a [body condition](tests.md#body-conditions) of a mock or spy, or of a [pipeline](pipelines.md#body-conditions), is evaluated at all |
-| **Allow body transformations** | off | Whether a pipeline's [body transformations](pipelines.md#body-transformations) are applied |
+| **Allow body transformations** | on (a new tenant) | Whether a pipeline's [body transformations](pipelines.md#body-transformations) are applied |
 | **Body matching cap (bytes)** | 65,536 (64 KiB), 1 to 1,048,576 (1 MiB) | The request body read *before* pipelines are applied and a test is chosen, to evaluate a body condition, and the request body a [mock's response script](mocks.md#a-response-script) reads as `req.body` |
 | **Body inspection cap (bytes)** | 1,048,576 (1 MiB), 0 to 2,097,152 (2 MiB) | Bodies read *after* a test has matched, for assertions; response bodies recorded on bridged exchanges; bodies a pipeline transforms, unless its [body limit](pipelines.md#body-size) is larger; the largest a pipeline variable may be (never under 64 KiB). Not body conditions |
 | **Spool threshold (bytes)** | 1,048,576 (1 MiB), at least 65,536 (64 KiB), at most 1,073,741,824 (1 GiB) | How much of a body a pipeline holds for its body steps stays in memory; the rest is written to disk while the steps run. A pipeline's [Configuration](pipelines.md#the-configuration-plugin) step can set its own |
 | **Script cache (scripts)** | 256, 1 to 2,048 | How many [Script](plugin-script.md) steps stay compiled between runs |
 | **Pipeline error detail** | None | What the [error answer](pipelines.md#the-error-answer) to a pipeline failure nothing answered names: None, Pipeline or Full |
 
-**Allow body matching** is off by default. While it is off no request
-body is held back for matching: a body condition never holds, so a pipeline
-or test that has one never matches. While it is on, the proxy first
+While **Allow body matching** is off no request body is held back for
+matching: a body condition never holds, so a pipeline or test that has
+one never matches. While it is on, the proxy first
 matches a request on method, host, path, headers and query, and only when
 that shows the body decides which pipelines apply or which test matches does
 it read the whole request body into memory before applying the pipelines. The
@@ -365,16 +371,15 @@ tests are then matched on the same body; it is never read twice. Every
 other request streams to the upstream as before. A request with no body
 is matched against the empty body.
 
-Reading a body for matching has a cost. The body is held in memory, up
-to the cap, and the upstream does not see the request until the client
-has finished sending the body. This happens for every request that
-matches the other conditions of a pipeline or test with a body condition, so
-give such a pipeline or test a method, host and path that are as narrow as
-possible.
+Reading a body for matching holds it in memory, up to the cap, and the
+upstream sees nothing until the client has sent the whole body. It
+happens for every request that meets the other conditions of a pipeline
+or test with a body condition, so give such a pipeline or test as narrow
+a method, host and path as possible.
 
-**Allow body transformations** is on by default for a new tenant (a
-tenant created before that keeps the value it had), and it is the more
-expensive of the two. While it is off, no pipeline body step runs: a
+**Allow body transformations** is on for a new tenant (an older tenant
+keeps the value it had) and is the more expensive switch. While it is
+off, no pipeline body step runs: a
 pipeline whose [Over the limit](pipelines.md#body-size) is Refuse (the
 default) fails its first body step with `body_unavailable`, so its On
 error answers or the exchange fails closed, and one set to Bypass skips
@@ -387,18 +392,23 @@ fail (Over the limit: Refuse) and those that will skip them (Bypass),
 each linking to its editor. **Turn off** saves the card, **Cancel**
 saves nothing and leaves the form as you edited it. Disabled pipelines
 do not run and are not listed; with no pipeline to list, the card saves
-at once. While it is on, a request or response that
-a pipeline with a body transformation applies to is held, up to
-the body inspection cap or the pipeline's own body limit, in memory up
-to the spool threshold and on disk past it, decoded (gzip, deflate, br, zstd), rewritten,
+at once.
+
+While it is on, a side whose body steps all stream (a Transform with
+only Replace, Append and Prepend, a Script with `each`, a Map over the
+root array) is changed as it passes and sent with its length left open.
+Any other body step holds the body, up to the body inspection cap or
+the pipeline's own body limit, in memory up to the spool threshold and
+on disk past it: it is decoded (gzip, deflate, br, zstd), rewritten,
 compressed again with its original coding, and only then sent on with a
 new `Content-Length`. The upstream, for a request, or the client, for a
-response, gets nothing until the whole body has arrived: every such
+response, gets nothing until the whole body has arrived, so such an
 exchange loses streaming and gains latency and memory. A body over the
-cap, or one the pipeline would make larger than it, one in a coding the proxy cannot decode, a request without a body, a
-206 partial response, a HEAD, 204 or 304 response and a
-`text/event-stream` response are forwarded untouched, and the pipeline's
-execution says the transformation was skipped and why.
+cap, in a coding the proxy cannot decode, a 206 partial response or a
+`text/event-stream` response is not held: the pipeline's **Over the
+limit** decides, Refuse failing its first body step and Bypass
+forwarding the body untouched, and the execution says why. A request
+without a body and a HEAD, 204 or 304 response go through as they are.
 
 **Body matching cap (bytes)** is the largest request body read before
 matching. A larger body — a `Content-Length` over the cap, or a chunked
@@ -499,8 +509,9 @@ pipelines; decompression stops at the installation's 32 MiB ceiling.
 
 Three bridge selects are always shown: **H2 → H1 Streaming Bridge** and
 **H1 → H2 Streaming Bridge** (Auto, Force On or Disabled) and **Bridge
-Refusal Action** (a 502, or for HTTP/2 clients an `RST_STREAM` asking
-them to retry over HTTP/1.1; HTTP/1.1 clients always get a 403). The
+Refusal Action** (an error — 403 when the bridging policy refuses, 502
+when a bridge is Disabled — or, for HTTP/2 clients, an `RST_STREAM`
+asking them to retry over HTTP/1.1; HTTP/1.1 clients always get a 403). The
 **Protocol Bridging** policy — allow all, same version only, upgrades
 only, or an explicit list of eight inbound → outbound pairs — appears
 only with `protocol_bridging`: bridging between HTTP/1.1 and HTTP/2
@@ -518,20 +529,14 @@ tab; see [SSL verification](certificates.md#ssl-verification). Fields:
 
 ## Retention
 
-Retention is edited under **Retention Policies** on the
-[**Storage**](app:/tenants/{tenant}?tenants_tab=storage) tab, by the
-tenant's admins. Without `advanced_retention` one value, the
-HTTP exchanges retention, drives every table and the partition interval
-stays weekly; with it each table gets its own period, the interval can
-be daily or monthly, and the cleanup cadence is tunable (1–168 hours,
-default 1). A period is counted in the partition unit — weekly 0–12
-with a default of 4, daily 0–365 with a default of 30, monthly 0–24
-with a default of 1 — and `0` keeps data forever; expired data goes
-away by dropping whole partitions. The compiled versions to keep
-(default 200) are free. The partition interval itself is not part of
-the retention group: the Storage tab writes it, the MCP tool and the
-export do not carry it. Mechanics:
-[storage and retention](storage-and-retention.md#retention-policies).
+The retention group — the retention per table, the cleanup cadence and
+**Compiled versions to keep** — is edited under **Retention Policies**
+on the [**Storage**](app:/tenants/{tenant}?tenants_tab=storage) tab.
+What each value means, its bounds and defaults, and what is gated are
+described under
+[retention policies](storage-and-retention.md#retention-policies). The
+partition interval is set on the same card but is not part of the
+group: `update_tenant_retention` and the export do not carry it.
 Fields: [Retention](reference-settings.md#retention).
 
 ## Rate limits [pro]
@@ -592,7 +597,7 @@ Fields: [Connection pool](reference-settings.md#connection-pool).
 
 [**Storage & Buffer Tuning**](app:/tenants/{tenant}?tenants_tab=settings)
 holds the two body-size caps: **Max Body Size** and **Max Message Body
-Size**, in bytes, up to 500 MiB. Empty means the global default (100 MB
+Size**, in bytes, up to 500 MiB. Empty means the global default (100 MiB
 for both), `0` means no limit. Past the cap an HTTP body stops being
 collected for the record: its first **Max Body Size** bytes are kept,
 the exchange is marked truncated and forwarding continues (a request
@@ -665,8 +670,8 @@ certificate) or a reverse-proxy listener a bare `503 Service
 Unavailable`, and a relay channel nothing at all. An HTTP/2 connection,
 forward or reverse, gets `GOAWAY` with `ENHANCE_YOUR_CALM` instead.
 There is no card — the
-[Connection Pool](app:/tenants/{tenant}?tenants_tab=settings) card's
-second help icon links here — set it with
+[**Connection Pool Tuning**](app:/tenants/{tenant}?tenants_tab=settings)
+card's second help icon links here — set it with
 `update_tenant_connection_quota` or the API. Fields:
 [Connection quota](reference-settings.md#connection-quota).
 
@@ -766,8 +771,9 @@ With `version_history` licensed the tenant page has a
 [**History**](app:/tenants/{tenant}?tenants_tab=history) tab headed
 **Settings History**. Every update of the tenant writes a version
 recording the fields that changed and the action that changed them —
-`update` for anything saved on this page, `update_masking`,
-`update_retention` and so on for the MCP tools and the API. The user who
+`update` for a card saved on this page, `update_reverse_proxy` for the
+**Reverse Sites** switch, `update_masking`, `update_retention` and so on
+for the MCP tools and the API. The user who
 made the change is recorded but not shown. Each row shows the action,
 how many fields changed and when, as a UTC timestamp; expanding it lists
 the changed fields with their new values, long strings cut at 200

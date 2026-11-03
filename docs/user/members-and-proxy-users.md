@@ -6,13 +6,16 @@ summary: Who may use the web application for a tenant, and how clients on the pr
 verified: "0.1.0"
 ---
 
-**Proxy users** are the identities a client presents on the proxy port
-so that its traffic is recorded under the right tenant. They are not
-accounts: a proxy user cannot sign in to the web application, and the
-account you sign in with never authenticates proxy traffic. Proxy users
-live on the [tenant page](app:/tenants/{tenant}) (`/tenants/<id>`), which
-opens for the tenant's admin; see
-[the tenant page](tenant-settings.md#the-tenant-page).
+A tenant has two kinds of identity. **Members** are user accounts that
+sign in to the web application and hold a role in the tenant. **Proxy
+users** are the identities a client presents on the proxy port so that
+its traffic is recorded under the right tenant. A proxy user cannot sign
+in, and the account you sign in with never authenticates proxy traffic.
+Both are managed on the [tenant page](app:/tenants/{tenant}), which
+opens for the tenant's admin (see
+[the tenant page](tenant-settings.md#the-tenant-page)). This page
+covers roles, members, proxy users and how they authenticate, access
+certificates and version pinning.
 
 ## Roles
 
@@ -26,12 +29,12 @@ are three, each including the one before it:
 | `tenant_admin` | **Administrator** | Also pipelines and the tenant page: settings, members, proxy users, certificates |
 
 A role is held in two places. A **membership** gives a user account its
-role in a tenant, and an **API key** carries a role of its own, which can
-never exceed the role its creator holds in the key's tenant at the time
-the key is made. On an installation without the `multi_user` gate the
-one account is an Administrator, so roles matter there for API keys
-only: a key made for a script or an assistant can be given less than
-its owner has.
+role in a tenant, and an **API key** carries a role of its own, which
+can never exceed the role its creator holds in the key's tenant when the
+key is made. On an installation without the `multi_user` gate the one
+account is an Administrator, so roles matter there for API keys only: a
+key made for a script or an assistant can be given less than its owner
+has.
 
 A fourth key role, **Super Admin**, is not a tenant role: it belongs to
 a tenant-less key of a super admin and is described under
@@ -118,10 +121,10 @@ key that was given it; an Administrator has no mark.
 Nobody grants what they do not have: the checkbox is offered on a key
 only to a user who may see masked values in the key's tenant, and the
 server refuses anyone else with "you may not grant unmasked viewing
-beyond your own access". The member and the key have to qualify each on
-their own, so a key needs the checkbox, or the Administrator role, even
-when its owner has it. Regenerating a key keeps the checkbox if its
-owner may still grant it and drops it otherwise, saying so.
+beyond your own access". The member and the key qualify each on their
+own, so a key needs the checkbox, or the Administrator role, even when
+its owner has it. Regenerating a key keeps the checkbox if its owner may
+still grant it and drops it otherwise, saying so.
 
 Without the gate the checkbox and the marks are not shown, what was
 stored is kept and ignored, and only Administrators see recorded
@@ -130,63 +133,58 @@ values. Over MCP, `add_tenant_member` and `update_member_role` take
 
 ## Members and roles [pro]
 
-With the `multi_user` and `multi_tenant` gates a tenant also has
-**members**: user accounts that sign in to the web application and hold
-a role in the tenant. Roles apply on every installation, but
-managing members is gated: the tab is shown only with the `multi_tenant` feature, and adding
-a member, changing a role and enabling or disabling one are refused
-without it. Removing a member is never gated at the API (the
-`remove_tenant_member` MCP tool, a JSON:API `DELETE`), so a tenant can
-shrink back to a single user after a licence lapse although the tab is
-gone. A direct link to the tab on an installation without the feature
-renders an empty tab body.
+Roles apply on every installation, but managing members needs the
+`multi_tenant` gate: the tab is shown only with it, and adding a member,
+changing a role and enabling or disabling one are refused without it.
+Removing a member is never gated at the API (the `remove_tenant_member`
+MCP tool, a JSON:API `DELETE`), so a tenant can shrink back to a single
+user after a licence lapse although the tab is gone. A direct link to
+the tab without the feature renders an empty tab body.
 
 A membership joins one user to one tenant with a role. The
 [**Tenant Members**](app:/tenants/{tenant}?tenants_tab=members) tab
-(`?tenants_tab=members`) lists them with **User**, **Role**, **Joined**
-(in your timezone) and **Actions**, ten rows per page. The email is
-struck through when the membership is disabled, and under it the tab
-marks a **Super Admin** account, a **Disabled** membership and an
-**Unverified** account that has not yet followed the link in its
-invitation or confirmation email (only when email is enabled; with
-email off nothing is confirmed and the marker is not shown). Rows are in the order the members
-joined.
-
-The roles and what each may do are described under [Roles](#roles).
-The list labels them **Administrator**, **Test Admin** and **Log
-Viewer**.
+lists them with **User**, **Role**, **Joined** (in your timezone) and
+**Actions**, ten rows per page, in the order the members joined. The
+email is struck through when the membership is disabled, and under it
+the tab marks a **Super Admin** account, a **Disabled** membership and
+an **Unverified** account that has not yet followed the link in its
+invitation or confirmation email (only while email is enabled). The
+list labels the roles **Administrator**, **Test Admin** and **Log
+Viewer**; what each may do is under [Roles](#roles). When the tenant
+lets **Tenant admins and chosen members** use the assistant, an
+**Assistant** column ticks who may (see
+[the assistant's tenant settings](assistant.md#tenant-settings)).
 
 ### Adding or inviting a member
 
 **Add Member** opens a dialog with **Email Address** and **Role**; the
 role select lists **Log Viewer**, **Test Admin** and **Tenant Admin**
-(the same role the list calls Administrator) and opens on **Log
-Viewer**. The button is **Add/Invite Member**:
+(the role the list calls Administrator) and opens on **Log Viewer**. The
+button is **Add/Invite Member**:
 
 - An address that belongs to an existing account is added at once, with
   no email. If that account never confirmed its address it shows as
-  **Unverified**, and **Resend invitation email** is how to send it a
-  link.
+  **Unverified**, and **Resend invitation email** sends it a link.
 - When email is enabled (the Admin Panel's
   [**System**](app:/admin?admin_tab=system) tab), an unknown address
-  creates the account with a random password and
-  sends two emails: the ordinary **Confirm your email address** message
-  that every new account gets, and **You've been invited to Alternera
-  Proxy** with a **Set Up Your Account** link that is valid for three
-  days. Following that link sets the password and confirms the address
-  in one step. Creating an account is a super-admin action, so a tenant
-  admin who is not a super admin can add existing users but not invite
-  new addresses; the dialog answers "You don't have permission to
-  perform this action". Invitations need the `multi_user` feature (and,
-  being a super-admin action, the `super_admin_bypass` gate): without
-  them no account is created from here and no password email is sent (see [admin users and tenants](admin-users-and-tenants.md)).
+  creates the account with a random password and sends two emails: the
+  ordinary **Confirm your email address** message that every new account
+  gets, and **You've been invited to Alternera Proxy** with a **Set Up
+  Your Account** link that is valid for three days. Following that link
+  sets the password and confirms the address in one step. Creating an
+  account is a super-admin action, so a tenant admin who is not a super
+  admin can add existing users but not invite new addresses; the dialog
+  answers "Failed to create user: You don't have permission to perform
+  this action". Invitations need the `multi_user` feature and the
+  `super_admin_bypass` gate (see
+  [users and tenants](admin-users-and-tenants.md)).
 - With email off an unknown address is refused and no account is
   created, because nobody could ever sign in to it: "No account with
   that address was found, and this installation does not send email, so
   nobody can be invited. A super admin must first create the account,
-  with a password, under Admin → Users." The dialog says the same before you
-  submit, the button reads **Add Member**, and the **Unverified** marker
-  and **Resend invitation email** are not shown
+  with a password, under Admin → Users." The dialog says the same before
+  you submit, the button reads **Add Member**, and the **Unverified**
+  marker and **Resend invitation email** are not shown
   ([what turning email off changes](admin-users-and-tenants.md#what-turning-email-off-changes)).
 
 "User is already a member of this tenant" is the one error the dialog
@@ -195,25 +193,26 @@ checks for before saving.
 ### Changing a role, disabling and removing a member
 
 Each row's actions are **Resend invitation email** (unverified accounts
-only, and only when email is enabled), **Edit role**, **Disable member** / **Enable member** and
-**Remove member**; only Remove asks for confirmation. Your own row shows
-**Current user** instead of actions, which is the only thing that stops
-you removing or disabling yourself; there is no other guard, so an
+only, and only when email is enabled), **Edit role**, **Disable member**
+/ **Enable member** and **Remove member**; only Remove asks for
+confirmation. **Edit role** turns the badge into a select, opened on the
+current role, with **Save** and **Cancel**. Your own row shows **Current
+user** instead of actions, which is the only thing that stops you
+removing or disabling yourself; there is no other guard, so an
 administrator can demote or remove the only other administrator, and a
-super admin can remove the last one. **Edit role** turns the badge into
-a select, opened on the current role, with **Save** and **Cancel**.
+super admin can remove the last one.
 
 Disabling keeps the row but revokes access to this tenant only: the
-tenant disappears from the user's switcher, the tenant page and the
-MCP session, and the user's other memberships are untouched. Removing
+tenant disappears from the user's switcher, the tenant page and the MCP
+session, and the user's other memberships are untouched. Removing
 deletes the membership and nothing else; the account stays. The
 **Members** count in the page header counts disabled memberships too.
 
-The MCP tools `list_tenant_members`, `add_tenant_member` (a user id
-and a role — it never creates an account or sends an invitation),
-`update_member_role` (role and disabled flag) and
-`remove_tenant_member` follow the same gate, except that listing is
-open to every role and never gated.
+The MCP tools `list_tenant_members`, `add_tenant_member` (a user id and
+a role — it never creates an account or sends an invitation),
+`update_member_role` (role and disabled flag) and `remove_tenant_member`
+follow the same gate, except that listing is open to every role and
+never gated.
 
 ## Proxy users
 
@@ -221,12 +220,12 @@ A proxy user is the identity a connection on the proxy port resolves
 to. It carries a **Display Name** (up to 100 characters, shown in logs
 and on exchanges), a generated username of the form
 `proxy_user_<16 hex digits>`, an **Active** flag, and the
-authentication methods below. The
+[authentication methods](#authentication-methods) below. The
 [**Proxy Users**](app:/tenants/{tenant}?tenants_tab=proxy) tab
-(`?tenants_tab=proxy`) lists them with **Name** (display name,
-username, **Active** or **Inactive**), **Authentication**, **Usage**
-(**Requests (24h)** and **Last used**) and **Actions**, by display
-name, ten rows per page. The tab itself needs no licence.
+(`?tenants_tab=proxy`) lists them with **Name** (display name, username,
+**Active** or **Inactive**), **Authentication**, **Usage** (**Requests
+(24h)** and **Last used**) and **Actions**, by display name, ten rows
+per page. The tab itself needs no licence.
 
 The **Authentication** column shows one badge per method (**Password**,
 **IP**, **Cert**), an **any of** / **all of** badge when there is more
@@ -244,7 +243,7 @@ certificates, which the proxy refuses all the same.
 **Password** is ticked by default and **Method Matching** is **Any
 selected method (OR)**. Ticking **Client certificate** reveals a picker
 of the unassigned [access certificates](#access-certificates), with the
-note that unchecking one releases it rather than deleting it; without
+note that unticking one releases it rather than deleting it; without
 any it says so and points at the section above the list. When
 **Password** is among the methods the proxy mints a 16-byte random
 password and shows it once, in a credentials box headed "Proxy user
@@ -254,48 +253,48 @@ and an **Authentication** summary such as "all of: Password + Cert".
 The hash is stored; the password is not, and there is no way to read it
 back.
 
-**Test-control headers**, off by default, lets requests that
-authenticate as this user create, update and delete the tenant's tests
-with the `ALTERNERA-PROXY-TEST-CREATE`, `-UPDATE` and `-DELETE` headers
-([creating tests with headers](tests.md#creating-tests-with-headers)).
-Without it those headers are ordinary request headers. Switch it on for
-the user a test suite or a recording session runs as, not for the users
-ordinary clients share: whoever holds the credential can then overwrite
-and delete mocks. The tenant's **Auto-Mock Headers** switches have to be
-on as well.
+Three further switches, all off by default:
 
-**Relay client address**, off by default, lets a connection that
-authenticates as this user over the companion relay's channel say which
-client it is carrying, and has that address recorded as the client's.
-Switch it on for the user the relay itself connects as. Without it the
-connection is served all the same and is recorded with the address the
-proxy sees, the relay's: a proxy user that could name any address would
-decide what the tenant's records say about where its traffic came from.
-The box is offered where licensing covers the companion relay; a user
-that holds the permission shows a **Relay client address** badge in the
-list.
-
-**Pipelines may act as this user**, off by default, lets a pipeline's
-Request step call the forward side as this user: the call is
-authenticated, matched and recorded as the user's own traffic, and the
-user's forward-side pipelines and allowed hosts apply to it, so a
-forward-side pipeline matched on this user can add the called service's
-credentials. Only a tenant admin can change it, over the web application,
-the API and the MCP tools alike; a test admin edits the rest of the user
-but not this, and the box is shown to tenant admins only. A user that
-holds the grant shows a **Pipelines may act as** badge in the list, and
-the call's exchange links back to the exchange that made it ([calls a
-pipeline made](recording.md#calls-a-pipeline-made)).
-Grant it to a user made for the purpose rather than to one a person or
-a client uses, because whoever writes a pipeline can then send requests
-with that user's reach. Turning it off takes effect on the next call.
+- **Test-control headers** lets requests that authenticate as this user
+  create, update and delete the tenant's tests with the
+  `ALTERNERA-PROXY-TEST-CREATE`, `-UPDATE` and `-DELETE` headers
+  ([creating tests with headers](tests.md#creating-tests-with-headers));
+  without it those are ordinary request headers. The tenant's
+  **Auto-Mock Headers** switches have to be on as well. Switch it on for
+  the user a test suite or a recording session runs as, not for the
+  users ordinary clients share: whoever holds the credential can then
+  overwrite and delete mocks. Such a user shows a **Test control** badge
+  in the list.
+- **Relay client address** lets a connection that authenticates as this
+  user over the companion relay's channel say which client it is
+  carrying, and has that address recorded as the client's. Switch it on
+  for the user the relay itself connects as. Without it the connection
+  is served all the same and recorded with the address the proxy sees,
+  the relay's: a proxy user that could name any address would decide
+  what the tenant's records say about where its traffic came from. The
+  box is offered where licensing covers the companion relay; a user that
+  holds the permission shows a **Relay client address** badge in the
+  list.
+- **Pipelines may act as this user** lets a pipeline's Request step call
+  the forward side as this user: the call is authenticated, matched and
+  recorded as the user's own traffic, and the user's forward-side
+  pipelines and allowed hosts apply to it, so a forward-side pipeline
+  matched on this user can add the called service's credentials. Only a
+  tenant admin can change it, over the web application, the API and the
+  MCP tools alike; a test admin edits the rest of the user but not this,
+  and the box is shown to tenant admins only. A user that holds the
+  grant shows a **Pipelines may act as** badge in the list, and the
+  call's exchange links back to the exchange that made it ([calls a
+  pipeline made](recording.md#calls-a-pipeline-made)). Grant it to a user
+  made for the purpose rather than to one a person or a client uses,
+  because whoever writes a pipeline can then send requests with that
+  user's reach. Turning it off takes effect on the next call.
 
 ### Regenerating a lost password
 
 **Regenerate password** in the row mints a new password, shown once in
-the same credentials box, and retires the old one. It is the
-only remedy for a lost password, since the stored hash cannot be read
-back.
+the same credentials box, and retires the old one. It is the only
+remedy for a lost password, since the stored hash cannot be read back.
 
 ### Editing, deactivating and deleting a proxy user
 
@@ -323,22 +322,19 @@ description, its own **Active** toggle and its own usage. Single IPv4
 or IPv6 addresses only, no ranges; at most 10 per user; and each address
 may belong to one proxy user in the whole installation ("This IP
 address is already in use or is invalid. Each IP can only be assigned
-once.").
-
-Because an address belongs to one proxy user in the whole installation,
-adding one claims it: every connection from it that presents no
-credential is served as this user. On an installation with more than
-one tenant only a super admin adds an address; a tenant's own admins
-see the list, switch an address off and on and delete it, and read
-"Only a super admin can add an IP address on an installation with more
-than one tenant." where the input would be. On an installation that has
-a single tenant and no licence for more, the tenant's `tenant_admin` and
-`test_admin` members add addresses themselves.
+once."). Adding one therefore claims it: every connection from it that
+presents no credential is served as this user. So only a super admin
+adds an address, unless the installation has a single tenant and no
+`multi_tenant` licence; there the tenant's `tenant_admin` and
+`test_admin` members add addresses themselves. Otherwise a tenant's own
+admins see the list, switch an address off and on and delete it, and
+read "Only a super admin can add an IP address on an installation with
+more than one tenant." where the input would be.
 
 The MCP tools `list_proxy_users`, `create_proxy_user`,
-`update_proxy_user`, `regenerate_proxy_user` and `delete_proxy_user`
-do the same; a minted password comes back once in the tool's response
-and is never listed.
+`update_proxy_user`, `regenerate_proxy_user` and `delete_proxy_user` do
+the same; a minted password comes back once in the tool's response and
+is never listed.
 
 ## Authentication methods
 
@@ -352,31 +348,31 @@ A proxy user has one or more methods and a **Method Matching** rule:
 
 **Any selected method (OR)** — the default — authenticates the
 connection as soon as one method matches. **All selected methods
-(AND)** requires every ticked method to pass and to resolve to the
-same proxy user; with a certificate in the set, such a user can only
-connect over TLS to the proxy port, because a plain connection cannot
-present one.
+(AND)** requires every ticked method to pass and to resolve to the same
+proxy user; with a certificate in the set, such a user can only connect
+over TLS to the proxy port, because a plain connection cannot present
+one.
 
 On a plain connection a request that carries a `Proxy-Authorization`
 header is identified by it: the credential names the proxy user, and
 the source address only counts when it is in that user's own list. A
 credential from an address in the user's list authenticates as `ip`
 under **Any** and as `both` under **All**; from any other address it
-authenticates as `basic` under **Any** and is refused under **All**
-over password and IP. A header that does not verify is refused, even
-from an address in some user's list. A request with no header is
-identified by its source address: only active users with the IP method
-are looked up, and a match under **Any** authenticates as `ip`. The
-exception is HTTP/2 with prior knowledge, where a listed address
-authenticates the connection before any request is read. On a TLS connection the certificate is matched at the
-handshake and recorded as `cert`, or `cert+basic`, `cert+ip` and
-`cert+basic+ip` when **All** also demands the other methods — the
-address is checked at the handshake, the password on the first request.
-That value is the **Auth Method** shown on the connection and on every
-exchange. A connection that proves nothing gets
-`407 Proxy Authentication Required` and is closed. After 10 failed
-attempts from one address, a refused certificate included, the proxy
-answers `429 Too Many Requests` for a minute before looking at
+authenticates as `basic` under **Any** and is refused under **All** over
+password and IP. A header that does not verify is refused, even from an
+address in some user's list. A request with no header is identified by
+its source address: only active users with the IP method are looked up,
+and a match under **Any** authenticates as `ip`. The exception is HTTP/2
+with prior knowledge, where a listed address authenticates the
+connection before any request is read. On a TLS connection the
+certificate is matched at the handshake and recorded as `cert`, or
+`cert+basic`, `cert+ip` and `cert+basic+ip` when **All** also demands
+the other methods — the address is checked at the handshake, the
+password on the first request. That value is the **Auth Method** shown
+on the connection and on every exchange. A connection that proves
+nothing gets `407 Proxy Authentication Required` and is closed. After
+10 failed attempts from one address, a refused certificate included, the
+proxy answers `429 Too Many Requests` for a minute before looking at
 credentials at all.
 
 ```mermaid
@@ -417,8 +413,8 @@ afterwards; an **Unassigned** certificate authenticates as nobody.
 ### Registering or generating a certificate
 
 There are two ways to get one, and both dialogs take a **Name**, a
-**Description** and an optional **Proxy User** (**Leave unassigned for
-now** is the first choice):
+**Description (optional)** and an optional **Proxy User** (**Leave
+unassigned for now** is the first choice):
 
 - **Register Certificate** — the client generated its own key pair;
   paste the **Certificate (PEM)**, a single leaf certificate. No private
@@ -446,12 +442,12 @@ per page. **Deactivate** keeps the row but stops the certificate from
 authenticating; **Delete** removes it.
 
 A certificate belongs to one tenant, also after it is deleted. Whoever
-holds its key goes on presenting it, so a certificate this tenant deleted
-can be registered again here and nowhere else, and one that another
-tenant registered, or deleted, is refused with "this certificate cannot
-be registered in this tenant". The message is the same in both cases and
-does not say which tenant. A certificate deleted before this rule existed
-is not covered by it.
+holds its key goes on presenting it, so a certificate this tenant
+deleted can be registered again here and nowhere else, and one that
+another tenant registered, or deleted, is refused with "this certificate
+cannot be registered in this tenant". The message is the same in both
+cases and does not say which tenant. A certificate deleted before this
+rule existed is not covered by it.
 
 ### Assigning a certificate to a proxy user
 
@@ -497,15 +493,15 @@ The client-side configuration — which flags to give `curl` — is on
 
 ## Pinning a version to one proxy user [pro]
 
-A tenant activates one compiled mock version, one spy version and one pipeline
-version, and every request uses them. A proxy user can override any of the
-three for its own traffic, which is what lets one client try a new version
-while everyone else stays on the current one — a canary, or a rollback for
-a single integration.
+A tenant activates one compiled mock version, one spy version and one
+pipeline version, and every request uses them. A proxy user can
+override any of the three for its own traffic, which lets one client
+try a new version while everyone else stays on the current one — a
+canary, or a rollback for a single integration.
 
 The row for each [proxy user](app:/tenants/{tenant}?tenants_tab=proxy)
-carries a **Mock:**, **Spy:** and **Pipeline:** selector, shown only for the
-types that actually have compiled versions. Each offers:
+carries a **Mock:**, **Spy:** and **Pipeline:** selector, shown only for
+the types that have compiled versions. Each offers:
 
 | Choice | Effect for this proxy user |
 |---|---|
@@ -516,11 +512,11 @@ types that actually have compiled versions. Each offers:
 The list of versions is capped by the tenant's **Compiled Versions to
 Keep** setting; a pinned version older than that stays selectable on its
 own row. A pin holds until you change it: a later tenant-wide activation
-does not move a pinned user, so pins are worth clearing once a rollout
-is done. **Tenant Default** clears one.
+does not move a pinned user, so clear pins once a rollout is done.
+**Tenant Default** clears one.
 
-Pinning is gated by the `compiled_proxy_users` licensing feature, and the
-selectors are not shown without it. A pin set earlier keeps applying
+Pinning is gated by the `compiled_proxy_users` licensing feature, and
+the selectors are not shown without it. A pin set earlier keeps applying
 after a licence lapse, and clearing one is never gated: a notice appears
 above the table while any user still holds a pin, and each pinned user's
 row keeps a reduced selector per pin, showing the pinned version and

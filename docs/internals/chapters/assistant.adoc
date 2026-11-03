@@ -315,9 +315,10 @@ The installation's settings (`SystemSettings.assistant/0`, Admin → System
 → Assistant) hold each backend's switch and config (`backends`, a map of
 id to config: `model`, `effort`, `base_url`), the `default_backend`, and
 the two API keys, Vault-encrypted in the `installation_settings` row like
-the SMTP password. `ASSISTANT_ANTHROPIC_API_KEY` and
-`ASSISTANT_OPENAI_API_KEY` (`config :alternera_proxy, :assistant_api_keys`)
-replace a stored key when set. `SystemSettings.assistant_api_key/1` reads a
+the SMTP password. `ASSISTANT_PROVIDER_API_KEY` and
+`ASSISTANT_CHAT_API_KEY` (`config :alternera_proxy, :assistant_api_keys`;
+the older `ASSISTANT_ANTHROPIC_API_KEY` and `ASSISTANT_OPENAI_API_KEY` are
+read when the new ones are unset) replace a stored key when set. `SystemSettings.assistant_api_key/1` reads a
 key on every call and is the only way to it: `assistant/0` and its cache
 carry only whether each key is set, no tool returns one, and the CLI agent
 never gets one (its environment allowlist leaves out every key variable;

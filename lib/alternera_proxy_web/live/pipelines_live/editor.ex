@@ -22,7 +22,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
     * the sections, the tree, its pickers, folds and containers:
       `Editor.Sections`, the tree's state `PipelinesLive.EditorTree`;
     * a node's card and a step's plugin editor: `Editor.NodeCard`;
-    * the Linked Exchange box: `Editor.Layout`;
+    * the Connected Exchange box: `Editor.Layout`;
     * steps that reach outside the proxy, Run and the upstream call:
       `Editor.Events`;
     * what Save writes: `Editor.Save`;
@@ -1118,7 +1118,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
             :if={not @text_mode}
             class="min-w-0 xl:max-h-[calc(100dvh-15rem)] xl:overflow-y-auto xl:pr-2"
           >
-            <%!-- The Linked Exchange box's own form, empty: its input sits in
+            <%!-- The Connected Exchange box's own form, empty: its input sits in
             the pipeline form below and names this one, since forms cannot
             nest. --%>
             <form

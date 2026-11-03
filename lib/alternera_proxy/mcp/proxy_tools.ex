@@ -28,7 +28,7 @@ defmodule AlterneraProxy.Mcp.ProxyTools do
       - Hours (integer - convenience for "last N hours")
       - HTTP methods (array of strings like ["GET", "POST"])
       - Status codes (string like "200", "2xx", "4xx")
-      - URL content, query string excluded (string, supports | for OR: "google|microsoft")
+      - URL content, query string excluded (string, supports | for OR: "orders|payments")
       - Query parameters (string, supports | for OR)
       - Headers content (string, supports | for OR)
       - Body content (string, supports | for OR)
@@ -62,7 +62,7 @@ defmodule AlterneraProxy.Mcp.ProxyTools do
       end
 
       argument :url_contains, :string do
-        description "Filter by URL content, ignoring the query string; use query_params_contain for that (supports | for OR: 'google|microsoft')"
+        description "Filter by URL content, ignoring the query string; use query_params_contain for that (supports | for OR: 'orders|payments')"
       end
 
       argument :query_params_contain, :string do
@@ -205,7 +205,7 @@ defmodule AlterneraProxy.Mcp.ProxyTools do
       end
 
       argument :url_contains, :string do
-        description "Filter by URL content, ignoring the query string; use query_params_contain for that (supports | for OR: 'google|microsoft')"
+        description "Filter by URL content, ignoring the query string; use query_params_contain for that (supports | for OR: 'orders|payments')"
       end
 
       argument :query_params_contain, :string do

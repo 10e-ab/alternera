@@ -114,9 +114,7 @@ defmodule AlterneraProxy.Proxy.HttpExchange do
     defaults [:read, :destroy]
 
     read :api_get do
-      description "API get for a single HTTP exchange, masked for a caller " <>
-                    "who may not see the tenant's recorded values unmasked " <>
-                    "(AlterneraProxy.MaskingAccess); the internal :read action stays raw"
+      description "One HTTP exchange, masked for a caller who may not see recorded values unmasked."
 
       # The real JSON:API get route always filters on `id` before this
       # preparation runs (AshJsonApi builds that filter from the path param),

@@ -652,24 +652,27 @@ defmodule AlterneraProxy.Plugin.Location do
   """
   @spec schema_field(String.t(), String.t(), boolean()) :: AlterneraProxy.Plugin.schema_field()
   def schema_field(key, description, required \\ true) do
-    %{
-      key: key,
-      type: :map,
-      required: required,
-      description:
-        description <>
-          " An object: `in`, one of #{Enum.map_join(@kind_names, ", ", &"`#{&1}`")}; " <>
-          "`name` for a query parameter, a header, a variable or a path parameter " <>
-          "(`path`, read only: a `{name}` of the pipeline's path template); for a body, " <>
-          "an optional JSON `path` (the whole body without one); for a variable, " <>
-          "an optional `path` inside it (a write into an unset variable creates it as an object); " <>
-          "for `steps` (read only), an earlier step's `id` and `output`, and an optional `key` " <>
-          "(a header, a named output) or `path` inside it; for `input` (read only: a parameter " <>
-          "of the pipeline, passed by a caller or, for an inner parameter, written by the " <>
-          "pipelines inside it), the parameter's `name` and an optional `path` inside it; for " <>
-          "`outer` (write only: an inner parameter of the pipelines around this one, " <>
-          "which they read as `input` after their Continue), the parameter's `name`."
-    }
+    %{key: key, type: :map, required: required, description: description <> " " <> schema_note()}
+  end
+
+  @doc """
+  What every location field of a `settings_schema/0` says after its own
+  description: the shape of the object. The guide's plugin reference prints
+  it once rather than in every field.
+  """
+  @spec schema_note() :: String.t()
+  def schema_note do
+    "An object: `in`, one of #{Enum.map_join(@kind_names, ", ", &"`#{&1}`")}; " <>
+      "`name` for a query parameter, a header, a variable or a path parameter " <>
+      "(`path`, read only: a `{name}` of the pipeline's path template); for a body, " <>
+      "an optional JSON `path` (the whole body without one); for a variable, " <>
+      "an optional `path` inside it (a write into an unset variable creates it as an object); " <>
+      "for `steps` (read only), an earlier step's `id` and `output`, and an optional `key` " <>
+      "(a header, a named output) or `path` inside it; for `input` (read only: a parameter " <>
+      "of the pipeline, passed by a caller or, for an inner parameter, written by the " <>
+      "pipelines inside it), the parameter's `name` and an optional `path` inside it; for " <>
+      "`outer` (write only: an inner parameter of the pipelines around this one, " <>
+      "which they read as `input` after their Continue), the parameter's `name`."
   end
 
   ## Reading

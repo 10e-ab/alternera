@@ -1,15 +1,15 @@
 ---
 title: Blocked upstream addresses
 section: Basics
-order: 8
+order: 7
 summary: Why the proxy refuses to connect to loopback, private and metadata addresses, what a refusal looks like, and how the operator allows a host.
 verified: "0.1.0"
 ---
 
-The proxy refuses to open a connection to an address on its own host or
-on a private network unless whoever runs the installation has allowed
-that host. This page explains why, which addresses that covers, how a
-refusal shows up, and what allowing a host changes.
+The proxy refuses to connect to an address on its own host or on a
+private network unless whoever runs the installation has allowed that
+host. This page explains why, which addresses are covered, how a refusal
+shows up, and how to allow a host.
 
 ## Why the proxy refuses these addresses
 
@@ -64,18 +64,20 @@ answer does not say which rule matched:
 
 The monitor's [**HTTP**](app:/monitor?monitor_tab=http) tab records the
 exchange with the outcome **proxy refused** and the reason **refused
-address** (see [the HTTP tab](recording.md#the-http-tab)), and the
-exchange's details carry a note naming the host that would need
-allowing. A super admin's note also shows the installation's current
-allowlist and how to add the host to it: on an installation licensed for
-`multi_user`, the **Allowed upstream addresses** card on Admin → System
-first, which applies at once, and otherwise the
-`SSRF_CONNECT_ALLOWLIST` line and a restart. Everyone else's note says to
-ask whoever runs the installation. When the host is a link-local or cloud
-metadata address written as an address, such as `169.254.169.254`, the
-note says instead that the proxy never connects to one and that no
-setting changes that, for every reader. A tunnel refused on the TLS front door
-also closes its connection on the
+address** (see [the HTTP tab](recording.md#the-http-tab)). Its details
+carry a note naming the host that would need allowing:
+
+- A super admin's note also shows the current allowlist and how to add
+  the host: on an installation licensed for `multi_user` the **Allowed
+  upstream addresses** card on Admin → System, which applies at once,
+  then the `SSRF_CONNECT_ALLOWLIST` line and a restart as the
+  alternative; otherwise only the line.
+- Everyone else's note says to ask whoever runs the installation.
+- For a link-local or cloud metadata address written as an address, such
+  as `169.254.169.254`, every reader's note says the proxy never connects
+  there and no setting changes that.
+
+A tunnel refused on the TLS front door also closes its connection on the
 [**Connections**](app:/monitor?monitor_tab=connections) tab with the
 reason **Ssrf blocked**, and the connection's details carry the same
 note.
@@ -91,17 +93,17 @@ SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,app.internal.example.com
 ```
 
 On an installation licensed for `multi_user`, a super admin can also add
-hosts on the [**System**](app:/admin?admin_tab=system) tab of the Admin
-Panel, under the **Allowed upstream addresses** card, without a restart:
-the card applies them at once on every instance and lists the
-environment's hosts beside them, as described under
+hosts without a restart on the **Allowed upstream addresses** card of the
+Admin Panel's [**System**](app:/admin?admin_tab=system) tab. The card
+applies them at once on every instance and lists the environment's hosts
+beside them; see
 [allowed upstream addresses](admin-users-and-tenants.md#allowed-upstream-addresses).
 
 An entry is compared with the host exactly as the request or the site
 writes it, before any lookup: `app.internal.example.com` does not allow
-`10.0.0.7`, even when the name resolves there. Case does not matter:
-`App.Internal.example.com` is the same name. Development and test builds start with
-`localhost,127.0.0.1`; a release starts with an empty list.
+`10.0.0.7`, even when the name resolves there. Case does not matter.
+Development and test builds start with `localhost,127.0.0.1`; a release
+starts with an empty list.
 
 What an entry allows depends on which way the traffic flows:
 

@@ -93,8 +93,8 @@ defmodule AlterneraProxyWeb.Assistant.AppLinksTest do
                link("app:/docs/getting-started#the-command-palette")
 
       # A gated heading, in the edition that shows it.
-      assert {:ok, "/docs/getting-started#signing-in-by-email"} ==
-               link("app:/docs/getting-started#signing-in-by-email")
+      assert {:ok, "/docs/getting-started#the-tenant-switcher"} ==
+               link("app:/docs/getting-started#the-tenant-switcher")
     end
 
     test "an unknown page or heading, a query, or a fragment that is not a heading stays text" do

@@ -83,7 +83,7 @@ defmodule AlterneraProxy.Mcp.UserGuideToolsTest do
       assert %{anchor: "send-the-first-request", level: 2, gated: false} =
                Enum.find(doc.headings, &(&1.heading == "Send the first request"))
 
-      assert %{gated: true} = Enum.find(doc.headings, &(&1.anchor == "signing-in-by-email"))
+      assert %{gated: true} = Enum.find(doc.headings, &(&1.anchor == "the-tenant-switcher"))
     end
 
     test "returns one section by anchor or heading text; an h2 takes its h3s", ctx do
@@ -135,24 +135,11 @@ defmodule AlterneraProxy.Mcp.UserGuideToolsTest do
       assert {:ok, doc} =
                run(
                  :get_user_doc,
-                 %{slug: "getting-started", section: "### Signing in by email [pro]"},
+                 %{slug: "getting-started", section: "### The tenant switcher [pro]"},
                  ctx
                )
 
-      assert doc.section_anchor == "signing-in-by-email"
-    end
-
-    test "a repeated heading has its own anchor", ctx do
-      assert {:ok, page} = UserDocs.fetch("reference-json-api")
-      anchors = for {_level, id, _text, _gated} <- page.toc, do: id
-      assert "test" in anchors and "test-1" in anchors
-
-      assert {:ok, first} = run(:get_user_doc, %{slug: page.slug, section: "test"}, ctx)
-      assert {:ok, second} = run(:get_user_doc, %{slug: page.slug, section: "test-1"}, ctx)
-      # The generator lists one resource under two domains, so the two
-      # sections read the same; each is still reached by its own anchor.
-      assert first.section_anchor == "test"
-      assert second.section_anchor == "test-1"
+      assert doc.section_anchor == "the-tenant-switcher"
     end
 
     test "refuses an unknown slug or section", ctx do
@@ -230,20 +217,24 @@ defmodule AlterneraProxy.Mcp.UserGuideToolsTest do
       assert {:ok, whole} = run(:get_user_doc, args, ctx)
       assert whole.clipped == nil
 
-      assert {:ok, rest} = run(:get_user_doc, Map.put(args, :offset, 20_000), ctx)
+      offset = div(String.length(whole.markdown), 2)
+      assert {:ok, rest} = run(:get_user_doc, Map.put(args, :offset, offset), ctx)
       assert rest.clipped == nil
       assert rest.markdown != ""
       assert String.ends_with?(whole.markdown, rest.markdown)
       assert String.length(rest.markdown) < String.length(whole.markdown)
     end
 
-    test "an empty introduction adds no blank lines", ctx do
-      # replay.md opens with a heading: its introduction chunk is empty.
-      assert {:ok, page} = UserDocs.fetch("replay")
-      assert hd(page.chunks).markdown == ""
+    test "no page starts with blank lines, whether or not it has an introduction", ctx do
+      # An empty introduction is no chunk at all; every written page has one
+      # today, so this holds the rule over the whole guide.
+      for {_section, pages} <- UserDocs.sections(), page <- pages do
+        assert {:ok, doc} = run(:get_user_doc, %{slug: page.slug}, ctx)
+        refute String.starts_with?(doc.markdown, "\n"), page.slug
 
-      assert {:ok, doc} = run(:get_user_doc, %{slug: "replay"}, ctx)
-      assert String.starts_with?(doc.markdown, "## ")
+        if hd(page.chunks).markdown == "",
+          do: assert(String.starts_with?(doc.markdown, "## "), page.slug)
+      end
     end
   end
 

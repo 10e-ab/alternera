@@ -3759,7 +3759,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   `exchange_id` is the exchange the link was clicked from (the execution's
   `exchange_id`, or the expanded exchange row's id). It travels as
   `exchange=<id>`: the editor offers it as the **Linked exchange** preview
-  target and as a one-click "Link it" in its Linked Exchange box, without
+  target and as a one-click "Link it" in its Connected Exchange box, without
   changing the pipeline's linked exchange on its own.
   """
   def pipeline_edit_path(pipeline_id, tenant_id, return_to, exchange_id \\ nil) do

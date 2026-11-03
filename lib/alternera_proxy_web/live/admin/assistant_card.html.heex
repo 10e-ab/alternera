@@ -224,7 +224,7 @@
                   The proxy runs in a container, so this backend would start the coding agent
                   inside the container, not on the computer that hosts it: the agent installed
                   there, its login and its files are out of reach. It is off by default here.
-                  Use an API backend instead; a model server on the host, such as Ollama, is
+                  Use an API backend instead; a model server on the host is
                   reached at <code class="font-mono">http://host.docker.internal:11434/v1</code>.
                   To use the coding agent, install it in the container image and give it a login
                   through the container's environment.
@@ -310,7 +310,7 @@
                   field={@assistant_form[:openai_api_base_url]}
                   label="Base URL"
                   placeholder="https://api.openai.com/v1"
-                  help="Leave empty for OpenAI. A server on this machine, such as Ollama at http://127.0.0.1:11434/v1, needs no key."
+                  help="Leave empty for the default hosted service. A model server on this machine, such as one at http://127.0.0.1:11434/v1, needs no key."
                   error={@assistant_errors[:openai_api_base_url]}
                 />
                 <.assistant_text_field

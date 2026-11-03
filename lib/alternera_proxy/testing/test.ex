@@ -353,9 +353,7 @@ defmodule AlterneraProxy.Testing.Test do
     end
 
     read :api_get do
-      description "API get for a single test, masked for a caller who may not " <>
-                    "see the tenant's recorded values unmasked " <>
-                    "(AlterneraProxy.MaskingAccess); the internal :read action stays raw"
+      description "One test, masked for a caller who may not see recorded values unmasked."
 
       prepare AlterneraProxy.Testing.Preparations.MaskApiResults
     end

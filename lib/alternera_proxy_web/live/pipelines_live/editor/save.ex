@@ -164,7 +164,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
           labels: params["labels"] || %{},
           parameters: params["parameters"] || [],
           context: params["context"] || [],
-          # The Linked Exchange box (a seed from an exchange starts
+          # The Connected Exchange box (a seed from an exchange starts
           # linked to it), never from the form.
           source_exchange_id: socket.assigns.linked_exchange_id
         },
@@ -211,7 +211,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Save do
       labels: params["labels"] || %{},
       parameters: params["parameters"] || [],
       context: params["context"] || [],
-      # The Linked Exchange box; `ValidateSourceExchange` checks a new link.
+      # The Connected Exchange box; `ValidateSourceExchange` checks a new link.
       source_exchange_id: socket.assigns.linked_exchange_id
     }
 

@@ -41,7 +41,7 @@ defmodule AlterneraProxy.Mcp do
       Supports filtering by:
       - HTTP methods (array of strings like ["GET", "POST"])
       - Status codes (string like "200", "2xx", "4xx")
-      - URL content (string, supports | for OR: "google|microsoft")
+      - URL content (string, supports | for OR: "orders|payments")
       - Query parameters (string, supports | for OR)
       - Headers content (string, supports | for OR)
       - Body content (string, supports | for OR)
@@ -961,7 +961,8 @@ defmodule AlterneraProxy.Mcp do
       Read all settings for the current tenant, grouped by category.
 
       Returns settings organized into: basic, masking, recording, protocol,
-      retention, rate_limits, pool, storage, connection_quota, reverse_proxy.
+      retention, rate_limits, pool, storage, monitor, connection_quota, store,
+      testing, tree_views, reverse_proxy.
       """
     end
 
@@ -1007,10 +1008,12 @@ defmodule AlterneraProxy.Mcp do
       Update data retention settings (periods in the tenant's partition
       unit, weeks unless the interval was changed).
       Fields: http_exchanges_retention, websocket_sessions_retention,
-      rule/test_executions_retention, passthrough_stats_retention,
-      certificate_errors_retention, max storage MB, cleanup_interval_hours.
-      Set a max storage MB field or cleanup_interval_hours to null for the
-      global default.
+      pipeline_executions_retention, test_executions_retention,
+      passthrough_stats_retention, certificate_errors_retention,
+      performance_metrics_retention, inbound_connections_retention,
+      outbound_connections_retention, cleanup_interval_hours and
+      compiled_versions_to_keep. Set cleanup_interval_hours to null for
+      the installation default.
       Every retention field except http_exchanges_retention, and
       cleanup_interval_hours, need the advanced_retention licensed
       feature; without it a non-default value is dropped, the rest applies

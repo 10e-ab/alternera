@@ -1,7 +1,7 @@
 ---
 title: Troubleshooting HTTPS
 section: Basics
-order: 7
+order: 6
 summary: Why an HTTPS host is not recorded, or fails, and where to fix each cause.
 verified: "0.1.0"
 ---
@@ -29,13 +29,13 @@ filter and the **HTTPS Fallback** card above the list say why:
 | Listed with the Reason filter on **Rate Limited** | A recording rate limit was at its ceiling; traffic was forwarded but not recorded | Raise the limit on the gated [Rate Limiting](tenant-settings.md#rate-limits) card, or wait for the window to reset |
 
 The menu entries change tenant settings and need the tenant admin role.
-If the host is not on the Passthrough tab either, the request never
-reached this tenant: check the client's proxy setting and which
-[proxy user](members-and-proxy-users.md#proxy-users) — and so which
-tenant — it authenticates as
+A host missing from the Passthrough tab too never reached this tenant:
+check the client's proxy setting and which
+[proxy user](members-and-proxy-users.md#proxy-users), and so which
+tenant, it authenticates as
 ([how the proxy knows the tenant](getting-started.md#how-the-proxy-knows-the-tenant)),
-and look at the [**Connections**](app:/monitor?monitor_tab=connections)
-tab for the client's address.
+and look for the client's address on the
+[**Connections**](app:/monitor?monitor_tab=connections) tab.
 
 ## The client refuses the proxy's certificate
 
@@ -43,10 +43,10 @@ The client reports an unknown issuer or a self-signed certificate in the
 chain, and the [**SSL Errors**](app:/monitor?monitor_tab=ssl_errors) tab
 has a row with direction **Client**, typically **Client: Unknown CA**
 (`alert_unknown_ca`). Java clients and TLS 1.3 clients such as `curl`
-reject the certificate without naming the cause, so their rows carry the
-same type with a message that mentions `certificate_unknown` or
-`bad_record_mac` ([SSL errors](monitor-tabs.md#ssl-errors)). Either way,
-the client does not trust the tenant's active CA:
+do not name the cause, so their rows carry the same type with a message
+mentioning `certificate_unknown` or `bad_record_mac`
+([SSL errors](monitor-tabs.md#ssl-errors)). Either way, the client does
+not trust the tenant's active CA:
 
 1. Download the CA from
    [**Settings → SSL Certificates**](app:/settings?settings_tab=certificates).
@@ -57,22 +57,21 @@ the client does not trust the tenant's active CA:
    to trust the CA that is active now
    ([rotating the tenant CA](certificates.md#rotating-the-tenant-ca)).
 
-A client that pins the upstream's real certificate can never accept an
-intercepted one. Add such a host to the passthrough hosts so it is tunnelled
-untouched ([passing a host or domain through](recording.md#passing-a-host-or-domain-through)).
-
-When the handshake inside the tunnel fails, the proxy closes the
-connection; it does not fall back to tunnelling the host unread. The same
-goes for a protocol that is not TLS or HTTP sent through `CONNECT` to an
-intercepted host: it needs the host in the passthrough hosts.
+A client that pins the upstream's real certificate never accepts an
+intercepted one, and a failed handshake inside the tunnel closes the
+connection rather than falling back to tunnelling the host unread. Add
+such a host to the passthrough hosts so it is tunnelled untouched
+([passing a host or domain through](recording.md#passing-a-host-or-domain-through)).
+The same goes for a protocol other than TLS or HTTP sent through
+`CONNECT` to an intercepted host.
 
 ## The proxy refuses the upstream's certificate
 
 The request fails with an error from the proxy and the SSL Errors tab
 has a row with direction **Upstream** and a type such as **Unknown CA**,
-**Self-Signed**, **Hostname Mismatch** or **Expired**. The proxy verifies the servers it
-dials, by default against the operating system's CA bundle, which does
-not know a private authority.
+**Self-Signed**, **Hostname Mismatch** or **Expired**. The proxy
+verifies the servers it dials, by default against the operating
+system's CA bundle, which does not know a private authority.
 
 - For one internal host, expand the row and use **Skip Verification for
   Host**

@@ -7864,7 +7864,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   # ============================================================================
 
   @doc """
-  Renders the basic fields section: Test ID, Linked Exchange, Environment, Name, Description.
+  Renders the basic fields section: Test ID, Connected Exchange, Environment, Name, Description.
   """
   attr :test, :map, required: true
   attr :myself, :any, required: true
@@ -7894,7 +7894,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
       </div>
     <% end %>
 
-    <%!-- Linked Exchange --%>
+    <%!-- Connected Exchange --%>
     <div
       class="relative bg-gray-50 dark:bg-gray-800 rounded-lg p-3 border border-gray-200 dark:border-gray-700"
       data-editing-node="meta"
@@ -7907,7 +7907,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
         class="right-2 top-2"
       />
       <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
-        Linked Exchange
+        Connected Exchange
       </label>
       <%= if Map.get(@test, :created_from_request_id) do %>
         <div class="flex items-center gap-2 mb-2">

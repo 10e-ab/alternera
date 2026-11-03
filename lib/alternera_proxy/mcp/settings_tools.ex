@@ -22,7 +22,7 @@ defmodule AlterneraProxy.Mcp.SettingsTools do
       Read all settings for the current tenant, grouped by category.
 
       Returns settings organized into: basic, masking, recording, protocol,
-      retention, rate_limits, pool, storage, monitor, connection_quota,
+      retention, rate_limits, pool, storage, monitor, connection_quota, store,
       testing, tree_views, reverse_proxy.
       """
 

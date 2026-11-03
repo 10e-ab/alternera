@@ -179,7 +179,9 @@ defmodule AlterneraProxyWeb.UserDocsGeneratedTest do
       page = page!("reference-plugins")
       plugins = PluginRegistry.shipped()
 
-      assert h2_texts(page) == Enum.map(plugins, & &1.__plugin__().name)
+      # Locations, the shape every location field takes, is printed once
+      # ahead of the plugins.
+      assert h2_texts(page) == ["Locations" | Enum.map(plugins, & &1.__plugin__().name)]
 
       for plugin <- plugins do
         meta = plugin.__plugin__()

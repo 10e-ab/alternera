@@ -144,6 +144,7 @@ defmodule AlterneraProxy.SystemSettings do
   # The API backends whose key the installation stores: backend id => its
   # column, its action arguments (new key, clear), and the entry of
   # `config :alternera_proxy, :assistant_api_keys` (set from
+  # `ASSISTANT_PROVIDER_API_KEY` / `ASSISTANT_CHAT_API_KEY`, or the older
   # `ASSISTANT_ANTHROPIC_API_KEY` / `ASSISTANT_OPENAI_API_KEY`) that
   # replaces it.
   @api_keys %{

@@ -765,7 +765,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
       allow_nil? false
       public? true
       constraints max_length: 255
-      description "The name of the tenant/organization"
+      description "The tenant's name."
     end
 
     attribute :disabled, :boolean do
@@ -815,7 +815,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
     end
 
     attribute :recording_mode, :atom do
-      description "Recording mode: :record_all (default, record everything except ignored_hosts) or :record_selected (record only recorded_hosts)"
+      description "record_all (the default) records every host except those in ignored_hosts; record_selected records only the hosts in recorded_hosts."
       default :record_all
       public? true
       constraints one_of: [:record_all, :record_selected]
@@ -1025,10 +1025,10 @@ defmodule AlterneraProxy.Accounts.Tenant do
       constraints one_of: [:auto, :force_on, :disabled]
 
       description """
-      Operator control for the H2→H1 streaming bridge.
-      :auto (default) — bridge auto-engages based on ALPN observation and tenant outbound-protocol settings; current behavior.
-      :force_on — always route through the H2→H1 translator when inbound is H2 and protocols mismatch, even if H2 upstream is available.
-      :disabled — treat H2→H1 protocol mismatch as a bridge refusal (returns 502 or RST_STREAM depending on bridge_refusal_action).
+      How an HTTP/2 request reaches an HTTP/1.1-only upstream. auto (the default) bridges when the
+      upstream's protocol and the tenant's outbound settings call for it; force_on always bridges when
+      the protocols differ, even when the upstream offers HTTP/2; disabled refuses the request
+      (bridge_refusal_action says how).
       """
     end
 
@@ -1039,10 +1039,9 @@ defmodule AlterneraProxy.Accounts.Tenant do
       constraints one_of: [:auto, :force_on, :disabled]
 
       description """
-      Operator control for the H1→H2 streaming bridge.
-      :auto (default) — bridge auto-engages based on outbound_protocol_preference and allowed_outbound_protocols; current behavior.
-      :force_on — always route through the H1→H2 bridge when inbound is H1 and protocols mismatch.
-      :disabled — treat H1→H2 protocol mismatch as a bridge refusal (returns 403 and closes connection).
+      How an HTTP/1.1 request reaches an HTTP/2 upstream. auto (the default) bridges when
+      outbound_protocol_preference and allowed_outbound_protocols call for it; force_on always bridges
+      when the protocols differ; disabled refuses the request with 403 and closes the connection.
       """
     end
 
@@ -1053,13 +1052,10 @@ defmodule AlterneraProxy.Accounts.Tenant do
       constraints one_of: [:error, :retry_on_h1]
 
       description """
-      Action taken when a bridge request is refused (via :disabled or BridgePolicy rejection) on an H2 inbound stream.
-      :error (default) — return an error body on the inbound H2 stream: 403 Forbidden for a BridgePolicy
-        rejection (:same_only / :upgrade_only / :explicit violations), or 502 Bad Gateway for the :disabled
-        kill-switch / auto-engage-disabled refusal.
-      :retry_on_h1 — emit RST_STREAM(HTTP_1_1_REQUIRED, 0xd) per RFC 7540 §7/§11.4; compliant H2 clients
-        (curl 7.66+) will retry on HTTP/1.1. Most modern H2 libraries do NOT auto-retry; use only with known-good clients.
-      Note: for H1 inbound refusals, :retry_on_h1 silently downgrades to :error with a log warning (H1 has no RST_STREAM).
+      What an HTTP/2 client gets when the bridging policy or a disabled bridge refuses its request.
+      error (the default) answers 403 for a policy refusal and 502 for a disabled bridge; retry_on_h1
+      resets the stream with HTTP_1_1_REQUIRED so a client that supports it retries over HTTP/1.1
+      (most libraries do not; use it only with clients known to). An HTTP/1.1 client always gets error.
       """
     end
 
@@ -1070,7 +1066,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
       default false
       public? true
 
-      description "Enables serving reverse-proxy sites for this tenant (gating layer 3). Turning this on requires the :reverse_proxy licensed feature; turning it off remains allowed even if unlicensed."
+      description "Serves this tenant's reverse-proxy sites. Turning it on needs the reverse_proxy feature; turning it off is always allowed."
     end
 
     attribute :max_reverse_sites, :integer do
@@ -1079,7 +1075,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
       public? true
       constraints min: 0
 
-      description "Maximum number of reverse-proxy sites this tenant may create (enforced at ReverseSite create time, FR-020)."
+      description "Most reverse-proxy sites this tenant may create. It is checked when a site is created, so lowering it leaves existing sites serving."
     end
 
     # Partition-based retention (weeks) for table partitioning
@@ -1088,7 +1084,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
     # table). On the free tier only `http_exchanges_retention` is user-settable
     # and drives every table (see Auth/worker); the rest are `:advanced_retention`.
     attribute :http_exchanges_retention, :integer do
-      description "Retention periods for HTTP exchanges (0 = keep forever)"
+      description "How long HTTP exchanges are kept, in the tenant's partition unit (weeks unless the partition interval was changed); 0 keeps them forever."
       allow_nil? false
       default &Defaults.retention_default/0
       public? true
@@ -1096,7 +1092,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
     end
 
     attribute :websocket_sessions_retention, :integer do
-      description "Retention periods for WebSocket sessions and messages (0 = keep forever)"
+      description "How long WebSocket sessions and messages are kept, in the tenant's partition unit (weeks unless the partition interval was changed); 0 keeps them forever."
       allow_nil? false
       default &Defaults.websocket_retention_default/0
       public? true
@@ -1104,7 +1100,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
     end
 
     attribute :pipeline_executions_retention, :integer do
-      description "Retention periods for pipeline executions (0 = keep forever)"
+      description "How long pipeline executions are kept, in the tenant's partition unit (weeks unless the partition interval was changed); 0 keeps them forever."
       allow_nil? false
       default &Defaults.pipeline_executions_retention_default/0
       public? true
@@ -1112,7 +1108,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
     end
 
     attribute :test_executions_retention, :integer do
-      description "Retention periods for test executions (0 = keep forever)"
+      description "How long test executions are kept, in the tenant's partition unit (weeks unless the partition interval was changed); 0 keeps them forever."
       allow_nil? false
       default &Defaults.test_executions_retention_default/0
       public? true
@@ -1120,7 +1116,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
     end
 
     attribute :passthrough_stats_retention, :integer do
-      description "Retention periods for passthrough stats (0 = keep forever)"
+      description "How long passthrough stats are kept, in the tenant's partition unit (weeks unless the partition interval was changed); 0 keeps them forever."
       allow_nil? false
       default &Defaults.passthrough_stats_retention_default/0
       public? true
@@ -1128,7 +1124,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
     end
 
     attribute :certificate_errors_retention, :integer do
-      description "Retention periods for certificate errors (0 = keep forever)"
+      description "How long certificate errors are kept, in the tenant's partition unit (weeks unless the partition interval was changed); 0 keeps them forever."
       allow_nil? false
       default &Defaults.certificate_errors_retention_default/0
       public? true
@@ -1136,7 +1132,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
     end
 
     attribute :performance_metrics_retention, :integer do
-      description "Retention periods for performance metrics (0 = keep forever)"
+      description "How long performance metrics are kept, in the tenant's partition unit (weeks unless the partition interval was changed); 0 keeps them forever."
       allow_nil? false
       default &Defaults.performance_metrics_retention_default/0
       public? true
@@ -1144,7 +1140,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
     end
 
     attribute :inbound_connections_retention, :integer do
-      description "Retention periods for inbound connections (0 = keep forever)"
+      description "How long inbound connections are kept, in the tenant's partition unit (weeks unless the partition interval was changed); 0 keeps them forever."
       allow_nil? false
       default &Defaults.inbound_connections_retention_default/0
       public? true
@@ -1152,7 +1148,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
     end
 
     attribute :outbound_connections_retention, :integer do
-      description "Retention periods for outbound connections (0 = keep forever)"
+      description "How long outbound connections are kept, in the tenant's partition unit (weeks unless the partition interval was changed); 0 keeps them forever."
       allow_nil? false
       default &Defaults.outbound_connections_retention_default/0
       public? true
@@ -1160,7 +1156,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
     end
 
     attribute :cleanup_interval_hours, :integer do
-      description "How often to run data cleanup for this tenant (in hours). Default is 1 hour."
+      description "Hours between data cleanup runs for this tenant, 1 to 168; empty takes the installation default of 1."
       allow_nil? true
       public? true
       constraints min: 1, max: 168
@@ -1356,28 +1352,28 @@ defmodule AlterneraProxy.Accounts.Tenant do
     end
 
     attribute :http1_pool_timeout_ms, :integer do
-      description "HTTP/1.1 pool checkout timeout in milliseconds (nil = global default)"
+      description "HTTP/1.1 pool checkout timeout in milliseconds (empty = installation default)"
       allow_nil? true
       public? true
       constraints min: 100, max: 60_000
     end
 
     attribute :http1_idle_timeout_ms, :integer do
-      description "HTTP/1.1 connection idle timeout in milliseconds (nil = global default)"
+      description "HTTP/1.1 connection idle timeout in milliseconds (empty = installation default)"
       allow_nil? true
       public? true
       constraints min: 1_000, max: 300_000
     end
 
     attribute :http2_max_connections_per_host, :integer do
-      description "Most upstream HTTP/2 connections the proxy opens to one host (per scheme, port and client identity) for this tenant; at the limit new streams share the least-loaded connection (nil = global default 20)"
+      description "Most upstream HTTP/2 connections the proxy opens to one host (per scheme, port and client identity) for this tenant; at the limit new streams share the least-loaded connection (empty = installation default 20)"
       allow_nil? true
       public? true
       constraints min: 1, max: 50
     end
 
     attribute :http2_busy_threshold, :float do
-      description "Share of an upstream HTTP/2 connection's advertised stream limit at which the proxy opens another connection instead of reusing it (nil = global default 0.8)"
+      description "Share of an upstream HTTP/2 connection's advertised stream limit at which the proxy opens another connection instead of reusing it (empty = installation default 0.8)"
       allow_nil? true
       public? true
       constraints min: 0.1, max: 1.0
@@ -1408,27 +1404,27 @@ defmodule AlterneraProxy.Accounts.Tenant do
     end
 
     attribute :http2_fallback_to_http1, :boolean do
-      description "Serve a request over HTTP/1.1 when every upstream HTTP/2 connection to the host is at the connection limit and full; false refuses it instead (nil = global default true)"
+      description "Serve a request over HTTP/1.1 when every upstream HTTP/2 connection to the host is at the connection limit and full; false refuses it instead (empty = installation default true)"
       allow_nil? true
       public? true
     end
 
     attribute :http2_idle_timeout_ms, :integer do
-      description "How long an upstream HTTP/2 connection with no open stream stays open before the proxy closes it, in milliseconds (nil = global default 30000)"
+      description "How long an upstream HTTP/2 connection with no open stream stays open before the proxy closes it, in milliseconds (empty = installation default 30000)"
       allow_nil? true
       public? true
       constraints min: 10_000, max: 900_000
     end
 
     attribute :read_timeout_ms, :integer do
-      description "Read timeout in milliseconds - timeout between receiving data chunks (nil = global default)"
+      description "Read timeout in milliseconds - timeout between receiving data chunks (empty = installation default)"
       allow_nil? true
       public? true
       constraints min: 1_000, max: 600_000
     end
 
     attribute :inbound_body_min_rate_bytes_per_sec, :integer do
-      description "Minimum inbound request-body rate in bytes per second, measured only while the proxy is waiting on the client. An upload below the floor is refused. 0 disables the floor (nil = global default)"
+      description "Minimum inbound request-body rate in bytes per second, measured only while the proxy is waiting on the client. An upload below the floor is refused. 0 disables the floor (empty = installation default)"
       allow_nil? true
       public? true
       constraints min: 0, max: 100_000_000
@@ -1448,7 +1444,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
     # http1_pool_timeout_ms). Applies to the H2 holder acquire, the H1->H2
     # bridge translator start guard, and the WebSocket upstream connect.
     attribute :upstream_connect_timeout_ms, :integer do
-      description "Upstream connect (TCP/TLS/H2 handshake) timeout in milliseconds (nil = global default 10s)"
+      description "Upstream connect (TCP/TLS/H2 handshake) timeout in milliseconds (empty = installation default 10s)"
       allow_nil? true
       public? true
       constraints min: 100, max: 120_000
@@ -1456,14 +1452,14 @@ defmodule AlterneraProxy.Accounts.Tenant do
 
     # Inbound HTTP/2 stream limit
     attribute :inbound_http2_max_concurrent_streams, :integer do
-      description "Max concurrent HTTP/2 streams from client (nil = global default 128)"
+      description "Max concurrent HTTP/2 streams from client (empty = installation default 128)"
       allow_nil? true
       public? true
       constraints min: 1, max: 1_000
     end
 
     attribute :streaming_h1_pool_size, :integer do
-      description "Connections the proxy keeps per upstream host, port and scheme for HTTP/1.1 (nil = global default of 16). Read when a pool is spawned; saving the card recreates the tenant's pools so the new size applies to the next request."
+      description "Connections the proxy keeps per upstream host, port and scheme for HTTP/1.1 (empty = installation default of 16). Read when a pool is spawned; saving the card recreates the tenant's pools so the new size applies to the next request."
       allow_nil? true
       public? true
       constraints min: 1, max: 32
@@ -1471,7 +1467,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
 
     # Body storage limits
     attribute :body_max_size_bytes, :integer do
-      description "Maximum body size to store in bytes (nil = global default, 0 = no limit)"
+      description "Maximum body size to store in bytes (empty = installation default, 0 = no limit)"
       allow_nil? true
       public? true
       constraints min: 0, max: 524_288_000
@@ -1479,7 +1475,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
 
     # WebSocket limits
     attribute :websocket_max_body_size_bytes, :integer do
-      description "Maximum WebSocket message body size to store in bytes (nil = global default, 0 = no limit)"
+      description "Maximum WebSocket message body size to store in bytes (empty = installation default, 0 = no limit)"
       allow_nil? true
       public? true
       constraints min: 0, max: 524_288_000
@@ -1487,14 +1483,14 @@ defmodule AlterneraProxy.Accounts.Tenant do
 
     # Monitor settings
     attribute :monitor_max_scan_rows, :integer do
-      description "Maximum rows the monitor will scan when column filters are active, and the most the HTTP tab's statistics cards cover (nil = global default 1,000,000)"
+      description "Maximum rows the monitor will scan when column filters are active, and the most the HTTP tab's statistics cards cover (empty = installation default 1,000,000)"
       allow_nil? true
       public? true
       constraints min: 1_000, max: 10_000_000
     end
 
     attribute :search_sort_row_threshold, :integer do
-      description "Largest result set the Search page sorts by a column other than Timestamp (nil = global default, `sort_row_threshold`, 100,000)"
+      description "Largest result set the Search page sorts by a column other than Timestamp (empty = installation default, `sort_row_threshold`, 100,000)"
       allow_nil? true
       public? true
       constraints min: 1_000, max: 10_000_000
@@ -1502,56 +1498,56 @@ defmodule AlterneraProxy.Accounts.Tenant do
 
     # Pipeline Store and cache settings (spec 062)
     attribute :store_default_ttl_seconds, :integer do
-      description "Default time to live of a Store or cache entry in seconds, when the write names none (nil = 300; 0 = never expires)"
+      description "Default time to live of a Store or cache entry in seconds, when the write names none (empty = 300; 0 = never expires)"
       allow_nil? true
       public? true
       constraints min: 0, max: 31_536_000
     end
 
     attribute :store_max_entries, :integer do
-      description "Most entries one named store holds (nil = 10,000)"
+      description "Most entries one named store holds (empty = 10,000)"
       allow_nil? true
       public? true
       constraints min: 1, max: 1_000_000
     end
 
     attribute :store_max_value_bytes, :integer do
-      description "Largest single Store value in bytes (nil = 1 MiB)"
+      description "Largest single Store value in bytes (empty = 1 MiB)"
       allow_nil? true
       public? true
       constraints min: 1024, max: 16_777_216
     end
 
     attribute :store_tenant_max_bytes, :integer do
-      description "Most memory all stores of the tenant hold together on one proxy instance, in bytes (nil = 64 MiB)"
+      description "Most memory all stores of the tenant hold together on one proxy instance, in bytes (empty = 64 MiB)"
       allow_nil? true
       public? true
       constraints min: 1_048_576, max: 4_294_967_296
     end
 
     attribute :store_tenant_max_entries, :integer do
-      description "Most entries all stores of the tenant hold together (nil = 100,000)"
+      description "Most entries all stores of the tenant hold together (empty = 100,000)"
       allow_nil? true
       public? true
       constraints min: 1, max: 10_000_000
     end
 
     attribute :cache_max_body_bytes, :integer do
-      description "Largest response body a cache will keep in bytes (nil = 50 MiB; 0 = no response caching)"
+      description "Largest response body a cache will keep in bytes (empty = 50 MiB; 0 = no response caching)"
       allow_nil? true
       public? true
       constraints min: 0, max: 2_147_483_648
     end
 
     attribute :cache_spill_threshold_bytes, :integer do
-      description "Cached response bodies above this size go to a file instead of memory, in bytes (nil = 256 KiB)"
+      description "Cached response bodies above this size go to a file instead of memory, in bytes (empty = 256 KiB)"
       allow_nil? true
       public? true
       constraints min: 0, max: 16_777_216
     end
 
     attribute :cache_wait_ms, :integer do
-      description "How long a request waits for another request already filling the same cache entry, in milliseconds (nil = 5000; 0 = do not wait)"
+      description "How long a request waits for another request already filling the same cache entry, in milliseconds (empty = 5000; 0 = do not wait)"
       allow_nil? true
       public? true
       constraints min: 0, max: 60_000
@@ -1559,7 +1555,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
 
     # Connection quota settings
     attribute :max_concurrent_connections, :integer do
-      description "Maximum concurrent proxy connections for this tenant (nil = unlimited, minimum 1)"
+      description "Maximum concurrent proxy connections for this tenant (empty = unlimited, minimum 1)"
       allow_nil? true
       public? true
       constraints min: 1

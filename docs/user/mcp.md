@@ -8,9 +8,12 @@ verified: "0.1.0"
 
 The web application serves an MCP (Model Context Protocol) server at
 `/mcp`. An assistant connected to it can search recorded traffic, read
-bodies, create and update tests and pipelines, change tenant settings, manage
-certificates and members — the same operations
-the UI offers, as tools with typed arguments.
+bodies, create and update tests and pipelines, change tenant settings,
+and manage certificates and members: the operations the UI offers, as
+tools with typed arguments. This page covers connecting a client, how a
+key's tenant and role apply, and the tools that take more than one
+call: saved searches, building a pipeline, and editing and reviewing
+alongside the people in the UI.
 
 ## Connecting a client
 
@@ -19,24 +22,8 @@ The transport is streamable HTTP: the client sends JSON-RPC over `POST
 session. The server states protocol version `2024-11-05`. Every request
 carries an API key ([API keys](api.md#api-keys)) as a bearer token.
 
-For Claude Code, one command registers the server for every project:
-
-```bash
-claude mcp add --transport http \
-  --header 'Authorization: Bearer apikey_...' \
-  -s user \
-  alternera_proxy http://localhost:4000/mcp
-```
-
-Claude Code also expands `${MCP_API_KEY}` in that header, but it does so
-when it connects, not when you register the server — the variable has to be
-set for every process that starts Claude Code, and an app launched from the
-Dock or Spotlight never reads your shell profile. When it is missing the
-literal `${MCP_API_KEY}` is sent as the key and the connection is refused,
-so put the key in the command unless you can guarantee the environment.
-
-Any client that speaks HTTP MCP is configured the same way — the URL plus
-the header:
+A client needs the URL and the header. Most take them in a JSON file
+like this:
 
 ```json
 {
@@ -49,6 +36,13 @@ the header:
   }
 }
 ```
+
+A client that expands a variable such as `${MCP_API_KEY}` in the header
+does so when it connects, so the variable must be set for the process
+that starts the client; an app launched from the desktop does not read
+your shell profile. When it is missing, the literal text is sent and
+the connection is refused. Put the key in the configuration unless you
+can guarantee the environment.
 
 To check the connection without a client, list the tools directly:
 
@@ -64,51 +58,34 @@ object; the server accepts both.
 
 ## Authentication
 
-The key in `Authorization: Bearer` is the whole identity: it names the user
-who created it, carries a **Role** and is either bound to one tenant or, for
-super admins, tenant-less. Successful authentications are cached for up to
-a minute so the rapid request bursts MCP clients make do not hit the
-database each time; a revoked or expired key stops working when that cache
-entry expires.
+The key in `Authorization: Bearer` is the whole identity: it names the
+user who created it, carries a **Role** and is either bound to one
+tenant or, for super admins, tenant-less. Successful authentications are
+cached for up to a minute so the request bursts MCP clients make do not
+hit the database each time. Revoking, re-roling or deleting a key,
+disabling or deleting its owner, giving its owner a temporary password,
+and the key's own expiry all take effect at once.
 
 Which tenant a tool works in is resolved per request:
 
 1. A tenant-bound key is pinned to its tenant and cannot switch.
-2. A super-admin key uses the session's tenant if one was chosen, otherwise
-   the key's **Default Tenant**, otherwise the user's current tenant or first
-   enabled membership.
-3. A disabled tenant is never used as context — the request proceeds with
-   no tenant and tenant-scoped tools fail with their missing-tenant error
-   rather than operating on it.
+2. A super-admin key uses the session's tenant if one was chosen,
+   otherwise the key's **Default Tenant**, otherwise the user's current
+   tenant or first enabled membership.
+3. A disabled tenant is never used as context: the request proceeds
+   with no tenant, and tenant-scoped tools fail with their
+   missing-tenant error rather than operating on it.
 
-The session tools **`list_my_tenants`**, **`get_current_tenant`** and
-**`switch_tenant`** let a super-admin key move between tenants
+The session tools `list_my_tenants`, `get_current_tenant` and
+`switch_tenant` let a super-admin key move between tenants
 (`switch_tenant` is gated by `multi_tenant` and refused without it with
-"Tenant switching requires a license"); the choice is remembered per MCP session (the `mcp-session-id` header the client
-sends) until the client ends the session or it has been idle for four
-hours. An instance remembers up to 10,000 live sessions; past that,
-`switch_tenant` on a new session fails with "the MCP session store is
-full". Set **Default Tenant** when
-[generating the key](app:/settings?settings_tab=api) so the assistant
-starts in the right place.
-
-Tools run as the key's user with the key's role, through the same
-authorization policies the UI and the JSON:API enforce. A tool the role may
-not call returns an error naming the missing permission rather than
-silently doing less. The one exception is licensing on the settings
-tools: without `rate_limiting`, `update_tenant_rate_limits` is refused
-whenever it sets anything other than a default ("Rate limiting requires
-a license"), and `update_tenant_reverse_proxy` refuses to turn the
-switch on without `reverse_proxy`, while the other `update_tenant_<group>` tools drop their gated fields
-(the bridging policy, per-table retention and the cleanup cadence, the
-staleness knobs) and apply the rest, as described under
-[gated groups](tenant-settings.md#gated-groups-and-a-licence-lapse).
-
-An `update_tenant_<group>` tool changes only the fields the call names.
-A field set to `null` is cleared where an empty field has a meaning of
-its own: no limit for a rate limit or the connection quota, the global
-default for the pool and storage tuning, the cleanup cadence and the
-monitor scan cap. On any other field a `null` is ignored.
+"Tenant switching requires a license"). The choice is remembered per MCP
+session (the `mcp-session-id` header the client sends) until the client
+ends the session or it has been idle for four hours. An instance
+remembers up to 10,000 live sessions; past that, `switch_tenant` on a
+new session fails with "the MCP session store is full". Set **Default
+Tenant** when [generating the key](app:/settings?settings_tab=api) so
+the assistant starts in the right place.
 
 ## Tools
 
@@ -120,33 +97,87 @@ The full list, with every argument, is generated from the code on
 | Proxy traffic             | `search_http_proxy_logs`, `get_http_traffic_timeline`, `get_http_exchange_body`  | Any tenant role                              |
 | Saved searches            | `describe_search_fields`, `list_saved_searches`, `create_saved_search`, `run_saved_search` | Any tenant role; changes only your own searches |
 | Tests                     | `list_tests`, `create_test`, `create_test_from_exchange`                         | Writes need `test_admin` or above            |
+| Pipeline tests            | `list_pipeline_tests`, `create_pipeline_test`, `run_pipeline_tests`, `set_pipeline_test_schedule` | Reads any role; writes and runs `test_admin` or above |
 | Pipeline releases         | `list_pipeline_releases`, `create_pipeline_release`, `activate_pipeline_release`, `export_pipeline_release`, `discard_pipeline_release`, `new_release_preview_token`, `revoke_release_preview_token` | Reads any role; writes `tenant_admin`   |
-| Pipelines                 | `list_pipelines`, `get_pipeline_guide`, `describe_pipelines`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `compile_pipelines` | Reads any role; writes `tenant_admin`   |
+| Pipelines                 | `list_pipelines`, `get_pipeline_guide`, `describe_pipelines`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `run_pipeline_step`, `compile_pipelines` | Reads any role; writes and `run_pipeline_step` `tenant_admin` |
+| Stores                    | `list_stores`, `list_store_keys`, `get_store_entry`, `clear_store`, `update_store_config` | Reads any role; writes `tenant_admin`        |
 | Tenant settings           | `get_tenant_settings`, one `update_tenant_<group>` tool per settings group       | Reads any role; writes `tenant_admin`        |
 | Certificates              | `list_tenant_certificates`, `create_upstream_client_cert`, `generate_proxy_client_cert` | Reads any role; writes `tenant_admin`   |
 | Members, proxy users, auth profiles | `add_tenant_member`, `create_proxy_user`, `create_auth_profile`                   | Reads any role; writes `tenant_admin`        |
 | Variables                 | `list_variables`, `create_variable`, `update_variable`, `delete_variable`        | Reads any role; writes `test_admin` or above |
 | Reverse proxy             | `list_reverse_sites`, `create_reverse_site`, `upload_server_certificate`         | Reads any role; writes `tenant_admin`        |
 | Version history, export and import | `list_test_versions`, `compare_versions`, `export_all`, `import_apply`  | Any tenant role; `import_apply` `tenant_admin` |
-| Observability and metrics | `search_websocket_sessions`, `search_inbound_connections`, `get_pool_stats`, `list_notifications` | Any tenant role                |
+| Observability and metrics | `search_websocket_sessions`, `search_inbound_connections`, `get_pool_stats`, `list_notifications` | Reads any role; `acknowledge_notification` and `trigger_data_cleanup` `tenant_admin` |
 | User guide                | `list_user_docs`, `search_user_docs`, `get_user_doc`                             | Any tenant role                              |
+| Session                   | `list_my_tenants`, `get_current_tenant`, `switch_tenant`                         | Any key; see [Authentication](#authentication) |
 | Installation admin        | `search_users`, `create_user`, `list_tenants`, `create_tenant`, `delete_tenant`  | `super_admin`                                |
 
-`log_viewer` reads; `test_admin` also writes tests and variables;
-`tenant_admin` also writes pipelines and changes the tenant's
-configuration, its people and its certificates; `super_admin` passes
-every check. A key acts with the lower of its own role and the role its
-owner holds in the tenant now
-([which role is asked](members-and-proxy-users.md#which-role-is-asked)),
-and a key whose owner has no enabled membership in the key's tenant gets
-no tenant, so its tools fail with their missing-tenant error. The same capabilities on the other
-surfaces are compared under
+`log_viewer` reads; `test_admin` also writes tests, pipeline tests and
+variables; `tenant_admin` also writes pipelines and changes the
+tenant's configuration, its people and its certificates; `super_admin`
+passes every check. Tools run as the key's user with the key's role, through
+the same authorization policies the UI and the JSON:API enforce, and a
+key acts with the lower of its own role and the role its owner holds in
+the tenant now
+([which role is asked](members-and-proxy-users.md#which-role-is-asked));
+a key whose owner has no enabled membership in the key's tenant gets no
+tenant, so its tools fail with their missing-tenant error. The same
+capabilities on the other surfaces are compared under
 [what each role may do](members-and-proxy-users.md#what-each-role-may-do).
 
+A tool the role may not call returns an error naming the missing
+permission rather than silently doing less. A refused or failed call
+comes back as a tool error carrying the reason (`Pipeline not found`, a
+policy refusal, a validation message). Every change is attributed to
+the key's user, so
+[version history](tests.md#history) reads the same whether a change came
+from the UI or from an assistant. A pipeline or test version also keeps
+the key's name, and an editor open on that document names the key under
+**Saved outside this editor**.
+
 The traffic and test tools, `preview_pipeline` and
-`preview_editing_draft`, return
-[masked](recording.md#masking) values masked unless the key acts as
-`tenant_admin`.
+`preview_editing_draft` return [masked](recording.md#masking) values
+masked unless the key may see them
+([who that is](recording.md#who-sees-the-recorded-values)).
+
+### Gated tools
+
+A tool that belongs to a gated feature is refused without it, whatever
+the role: `compile_pipelines` and `activate_compiled_pipelines` with a
+version (`compiled_pipelines`), the variable tools (`variables`), the
+auth-profile tools (`auth_profiles`), a new or changed Configuration
+step in `create_pipeline` or `update_pipeline` (`configuration_plugin`),
+`add_tenant_member` and `update_member_role` (`multi_tenant`), the
+version tools (`version_history`), the server-certificate tools with
+`create_reverse_site` and `update_reverse_site` (`reverse_proxy`) and
+`create_user` (`multi_user`), and `update_proxy_user` with a
+`mock_version`, `spy_version` or `compiled_pipelines_version`
+(`compiled_proxy_users`). What undoes a gated feature stays open:
+`deactivate_compiled_pipelines` and `activate_compiled_pipelines` with a
+null version, so a tenant can always return to interpreted matching;
+`update_proxy_user` with `clear_version_pins`, which unpins the named
+kinds (`mock`, `spy`, `pipeline`); and the delete tools —
+`delete_variable`, `delete_auth_profile`, `delete_reverse_site`,
+`delete_server_certificate` — since those rows block deleting the
+tenant.
+
+The settings tools are the one exception: without `rate_limiting`,
+`update_tenant_rate_limits` is refused whenever it sets anything other
+than a default ("Rate limiting requires a license"), and
+`update_tenant_reverse_proxy` refuses to turn the switch on without
+`reverse_proxy`, while the other `update_tenant_<group>` tools drop
+their gated fields (the bridging policy, per-table retention and the
+cleanup cadence, the staleness knobs, `allow_filter_on_masked_data`) and
+apply the rest, as described under
+[gated groups](tenant-settings.md#gated-groups-and-a-licence-lapse).
+
+### Changing tenant settings
+
+An `update_tenant_<group>` tool changes only the fields the call names.
+A field set to `null` is cleared where an empty field has a meaning of
+its own: no limit for a rate limit or the connection quota, the global
+default for the pool and storage tuning, the cleanup cadence and the
+monitor scan cap. On any other field a `null` is ignored.
 
 ### Saving a search
 
@@ -170,7 +201,8 @@ written as JSON:
 the values an enum field allows and the shape its value has.
 `create_saved_search` and `update_saved_search` refuse a tree that names an
 unknown field, an operator the field does not take, a value outside the
-field's list or groups nested more than eight levels deep, and the error names where in the tree the problem is (for example
+field's list or groups nested more than eight levels deep, and the error
+names where in the tree the problem is (for example
 `groups.0.conditions.1`). The page itself accepts some of these mistakes and
 ignores the condition. Numbers are stored as text, as the page's inputs
 store them. `get_saved_search` returns the tree and a link that opens it on
@@ -209,27 +241,36 @@ passes a save:
    did. Nothing is sent.
 4. `create_pipeline` or `update_pipeline` saves it. Give
    `update_pipeline` the pipeline's `updated_at` as you last read it,
-   copied exactly (with its microseconds), in `expected_updated_at`, and an update made since (someone in the
-   editor, another assistant) is refused instead of overwritten: the
-   error starts with `stale` and names the current `updated_at` and who
-   saved it. Read the pipeline again and apply your change to that.
+   copied exactly (with its microseconds), in `expected_updated_at`, and
+   an update made since (someone in the editor, another assistant) is
+   refused instead of overwritten: the error starts with `stale` and
+   names the current `updated_at` and who saved it. Read the pipeline
+   again and apply your change to that.
 5. `match_test_pipelines` runs a request you describe through the
    tenant's saved pipelines, as the editor's Test tab does, and lists
    every pipeline that matched with what its steps did.
 
-### Working on a pipeline with the people editing it
+`get_pipeline` also lists the pipeline's callers: the pipelines that
+call it, which keep it from being deleted. The whole pipeline format is
+`get_pipeline_guide`'s result rather than part of the `create_pipeline`
+description, because a client sends every tool's description with every
+request to its model, and most requests never need the guide.
 
-A pipeline open in the [editor](pipelines.md) has one shared draft. An
-assistant can join it and work in it alongside the people there, who see
-its changes as they happen, under the name of its API key:
+### Working in a shared draft
 
-1. `list_editing_sessions` lists the drafts people are in, a new
-   pipeline not saved yet included.
-2. `join_editing_session` with the pipeline's id (or none, for a new
-   pipeline; `watch: true` to only read) returns a token and the draft:
-   the pipeline as it stands, its revision, what it changes compared with
-   the saved pipeline and who changed it, the recent activity and who is
-   there. Editing needs the tenant admin role; watching any role.
+A pipeline or test open in its editor has one shared draft. An
+assistant can join it and work in it alongside the people there, who
+see its changes as they happen, under the name of its API key:
+
+1. `list_editing_sessions` lists the drafts people are in, including a
+   new pipeline or test not saved yet.
+2. `join_editing_session` with the document's id (`kind: "test"` for a
+   test; no id for a new one; `watch: true` to only read) returns a
+   token and the draft: the document as it stands, its revision, what it
+   changes compared with the saved one and who changed it, the recent
+   activity and who is there. Editing a pipeline needs `tenant_admin`, a
+   test `test_admin` or above; watching any role. `focus_editing_session`
+   tells the others what the assistant is about to work on.
 3. `apply_editing_ops` applies a list of changes, each on its own:
    applied, gone (removed in the meantime) or refused with a reason. It
    also returns what the others did since the revision you name.
@@ -245,22 +286,16 @@ its changes as they happen, under the name of its API key:
 6. `commit_editing_session` saves the draft as a new version, under the
    API key's user; `leave_editing_session` leaves.
 
-Nothing is locked: when the assistant and a person change the same field,
-the later change wins. The changes an assistant can make, and the whole
-loop, are in the `join_editing_session` description. Without the licence
-for collaborative editing one person edits a pipeline at a time, but an
-assistant joins as well: the limit counts people.
+Nothing is locked: when the assistant and a person change the same
+field, the later change wins. The changes an assistant can make, and
+the whole loop, are in the `join_editing_session` description. Without
+the `collaborative_editing` gate one person edits a document at a time,
+but an assistant joins as well: the limit counts people.
 
-While people are in a pipeline's draft, `update_pipeline` is refused with
-an error starting `editing_session_open` that names them: join the draft
-instead, or pass `force: true` to write over it (the people in the editor
-are told the pipeline was saved elsewhere).
-
-`get_pipeline` also lists the pipeline's callers: the pipelines that call
-it, which keep it from being deleted. The whole pipeline format is
-`get_pipeline_guide`'s result rather than part of the `create_pipeline`
-description, because a client sends every tool's description with every
-request to its model: about 13,000 tokens that most requests never need.
+While people are in a draft, `update_pipeline` (or `update_test`) is
+refused with an error starting `editing_session_open` that names them:
+join the draft instead, or pass `force: true` to write over it (the
+people in the editor are told it was saved elsewhere).
 
 ### Working through the test review with the people in it
 
@@ -293,34 +328,6 @@ carrying the same change is not offered again (see
 mock's dismissals hide, with no recorded values, and
 `restore_dismissed_change` takes one back so the candidate is pending
 again; it needs `test_admin` or `tenant_admin`. Neither needs a session.
-Without the licence for collaborative editing one person is in the shared
+Without the `collaborative_editing` gate one person is in the shared
 review and anyone else reviews on their own, unseen; an assistant always
 joins.
-
-A tool that belongs to a gated feature is refused without it, whatever
-the role: `compile_pipelines` and `activate_compiled_pipelines` with a
-version (`compiled_pipelines`), the variable tools (`variables`), the
-auth-profile tools (`auth_profiles`), a new or changed Configuration
-step in `create_pipeline` or `update_pipeline` (`configuration_plugin`), `add_tenant_member` and
-`update_member_role` (`multi_tenant`), the version tools
-(`version_history`), the server-certificate tools with
-`create_reverse_site` and `update_reverse_site` (`reverse_proxy`) and
-`create_user` (`multi_user`), and `update_proxy_user` with a
-`mock_version`, `spy_version` or `compiled_pipelines_version`
-(`compiled_proxy_users`). What undoes a gated feature stays open:
-`deactivate_compiled_pipelines` and `activate_compiled_pipelines` with a
-null version, so a tenant can always
-return to interpreted matching; `update_proxy_user` with
-`clear_version_pins`, which unpins the named kinds (`mock`, `spy`,
-`pipeline`); and the delete tools — `delete_variable`,
-`delete_auth_profile`, `delete_reverse_site`,
-`delete_server_certificate` — since those rows block deleting the
-tenant.
-
-A refused or failed call comes back as a tool error carrying the reason
-(`Pipeline not found`, a policy refusal, a validation message) rather than a
-generic failure, and every change is attributed to the key's user, so
-[version history](tests.md#history) reads the same whether a change came
-from the UI or from an assistant. A pipeline or test version also keeps the
-key's name, and an editor open on that document names the key under
-**Saved outside this editor**.

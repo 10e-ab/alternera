@@ -313,7 +313,7 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
       # Note: For AshJsonApi routes, tenant is set in AshJsonApiRouter before reaching here
       change AlterneraProxy.Pipelines.Changes.SetTenantFromRoute
 
-      # The editor's Linked Exchange box: a new link must name an exchange
+      # The editor's Connected Exchange box: a new link must name an exchange
       # the pipeline's tenant recorded.
       change AlterneraProxy.Pipelines.Changes.ValidateSourceExchange
 

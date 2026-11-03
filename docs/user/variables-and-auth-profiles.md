@@ -1,25 +1,27 @@
 ---
 title: Variables and auth profiles
 section: Traffic control
-order: 12
+order: 13
 summary: Named values substituted into tests at run time, and stored credentials attached by host to replayed requests and to pipeline calls and traffic.
 verified: "0.1.0"
 licensed: variables
 ---
 
-Both features live on the [tenant page](app:/tenants/{tenant}) and are
-gated by licensing: the
+Variables are named values that tests and pipelines read at run time;
+auth profiles are stored credentials the proxy turns into a token for a
+host. This page covers both: defining them, where they apply, and how
+tokens are fetched and recorded.
+
+Both live on the [tenant page](app:/tenants/{tenant}), which opens for
+tenant admins and for super admins with the `super_admin_bypass` gate
+([the tenant page](tenant-settings.md#the-tenant-page)). The
 [**Variables**](app:/tenants/{tenant}?tenants_tab=variables) and
 [**Authorization**](app:/tenants/{tenant}?tenants_tab=authorization)
-tabs (`?tenants_tab=variables` and `?tenants_tab=authorization`) appear
-only when the `variables` and `auth_profiles` features are enabled, and
-with the features off no token is attached. Variables already stored
-keep being substituted, since the runtime reads them as the system.
-After a licence lapse the tabs are gone even while rows remain; the
-rows are kept and come back with the licence. The
-tenant page itself opens for tenant admins and for super admins with
-the `super_admin_bypass` gate; see
-[the tenant page](tenant-settings.md#the-tenant-page).
+tabs appear only when the `variables` and `auth_profiles` features are
+licensed. With `auth_profiles` off no token is attached. Stored
+variables keep being substituted, since the runtime reads them as the
+system. After a licence lapse the tabs are gone, but the rows are kept
+and come back with the licence.
 
 ## Variables
 
@@ -41,14 +43,14 @@ else between double braces is not a reference and is left alone.
 | Pipeline steps and conditions           | Yes, global variables only; a secret as `{{secret.NAME}}`, see [pipelines](pipelines.md#tenant-variables-and-secrets) |
 
 Substitution is one pass: a value that itself contains `{{X}}` is
-inserted as it is. A reference with no variable behind it is left
-written as it was, except in an auth profile: one with an unresolved reference sends no token request and reports
-"unresolved variable {{NAME}} in <field>"; and in a pipeline step, which
-fails instead of sending the text.
+inserted as it is. A reference with no variable behind it is left as
+written, except in an auth profile, which then sends no token request
+and reports "unresolved variable {{NAME}} in <field>", and in a pipeline
+step, which fails instead of sending the text.
 
 Pipelines name a secret by its kind, `{{secret.NAME}}`, and refuse a
 plain `{{NAME}}` that names a secret; mocks, spies and auth profiles
-resolve a secret through `{{NAME}}` as before.
+resolve a secret through `{{NAME}}`.
 
 ### Creating and deleting environments
 
@@ -57,109 +59,108 @@ The tab opens with
 sets such as Development or Staging, each with a **Name** (unique per
 tenant, up to 100 characters), an optional **Description** and a
 **Color** shown as a dot beside the name. **New Environment** and
-**Edit** open the same small dialog; **Delete** asks "All variables in
-this environment will be deleted." and means it. The rows are listed by
+**Edit** open the same dialog; **Delete** warns "All variables in this
+environment will be deleted." and means it. Environments are listed by
 name, ten per page. The API's `is_active` flag on an environment has no
-effect anywhere and no control in the tab. Environments follow the same
-write rules as variables: tenant admins and test admins, with the
-feature licensed.
+effect and no control in the tab. Tenant admins and test admins create,
+edit and delete environments; creating and editing need the feature
+licensed, deleting does not.
 
 ### Global and environment variables
 
 Two lists follow.
 [**Global Variables**](app:/tenants/{tenant}?tenants_tab=variables)
 apply everywhere. **Environment Variables** belong to the environment
-chosen in the **Environment** select above the list — one environment
-at a time, every environment listed — and override a global variable
-with the same key. The buttons are **New Variable** on the global list
-and **Add Variable** on the environment list; a variable's scope is
-fixed when it is created. Both lists show **Key**, **Value**,
-**Description** and **Actions** (**Edit**, **Delete**), by key, ten
-rows per page.
+chosen in the **Environment** select above the list, one at a time, and
+override a global variable with the same key. **New Variable** adds to
+the global list and **Add Variable** to the environment list; a
+variable's scope is fixed when it is created. Both lists show **Key**,
+**Value**, **Description** and **Actions** (**Edit**, **Delete**),
+sorted by key, ten rows per page.
 
 ### Adding a variable
 
-The dialog takes the **Key** (the browser and the server both enforce
-the uppercase rule; the message on save is "must contain only uppercase
-letters, numbers, and underscores"), the **Value**, a **Description**
-and the **Secret (encrypted)** box. The same key may exist once globally
-and once in each environment; a second copy in the same scope is refused
-with "Global variable with this key already exists" or "Variable with
-this key already exists in this environment". Only tenant admins and
-test admins may write; a log viewer sees the lists.
+The dialog takes the **Key**, the **Value**, a **Description** and the
+**Secret (encrypted)** box. A key that breaks the uppercase rule is
+refused with "must contain only uppercase letters, numbers, and
+underscores". The same key may exist once globally and once in each
+environment; a second copy in the same scope is refused with "Global
+variable with this key already exists" or "Variable with this key
+already exists in this environment". Only tenant admins and test admins
+may write; a log viewer sees the lists.
 
 ### Choosing the environment a test uses
 
 A test picks its environment in the editor's **Environment** field;
-**(Global variables only)** is the default. That choice is honoured
-when a mock or spy matches and asserts on proxied traffic, and by the
-editor's condition preview. Replay substitutes nothing.
+**(Global variables only)** is the default. The choice applies when a
+mock or spy matches and asserts on proxied traffic, and in the editor's
+condition preview.
 
 ### Secrets
 
-Tick **Secret (encrypted)** when adding a variable to store its value
-encrypted with the installation's `CLOAK_KEY`. The list shows
-`••••••••`, the edit dialog's **Value** field reads **Value (leave
-empty to keep current)** and leaving it empty keeps the stored value,
-and the API and MCP tools return a mask, never the plaintext. The
-plaintext is decrypted only at the moment of substitution.
+Tick **Secret (encrypted)** to store the value encrypted with the
+installation's `CLOAK_KEY`. The list shows `••••••••`, the edit dialog's
+field reads **Value (leave empty to keep current)** and an empty field
+keeps the stored value, and the API and MCP tools return a mask, never
+the plaintext. The value is decrypted only at the moment of
+substitution.
 
 Unticking the box on an existing secret never reveals the stored value,
 for any role: the same save has to carry a new value, which replaces the
-secret as plain text, and without one the save is refused with "enter a
-new value to make this variable non-secret; the stored secret is not
-revealed". The API and the MCP tool follow the same rule. Because the new
-value replaces the ciphertext without decrypting it, this works even after
-the installation's encryption key changed. A secret that can no longer be decrypted
-is left out of substitution entirely, hiding any global value of the
-same key, so the reference stays unresolved; the server log names the
-affected keys, the tab still shows `••••••••`.
+secret as plain text; without one the save is refused with "enter a new
+value to make this variable non-secret; the stored secret is not
+revealed". The API and MCP tool follow the same rule. Since the new
+value replaces the ciphertext without decrypting it, this works even
+after the installation's encryption key changed. A secret that can no
+longer be decrypted is left out of substitution entirely, hiding any
+global value of the same key, so the reference stays unresolved; the
+server log names the affected keys, and the tab still shows `••••••••`.
 
 A secret a pipeline step sends is recorded as its reference, never its
 value, in the exchange, the pipeline's executions and everything else
 that shows them; see
 [what a recording shows](pipelines.md#tenant-variables-and-secrets).
 
-Resolved variables are cached in memory per tenant and environment, and
-the cache is dropped on every variable create, update or delete and on
-every environment delete, on every instance of the installation, so a
-change applies to the next request.
+Resolved variables are cached in memory per tenant and environment. The
+cache is dropped on every instance on any variable create, update or
+delete and on any environment delete, so a change applies to the next
+request.
 
 The MCP tools are `list_variables`, `get_variable`, `create_variable`,
-`update_variable` and `delete_variable`; there are none for
+`update_variable` and `delete_variable`. There are none for
 environments, so an environment id comes from the tab's URL or the
-JSON:API. A field left out of `update_variable` is left unchanged;
+JSON:API. A field left out of `update_variable` is unchanged;
 `create_variable` makes a global variable unless an `environment_id` is
 given.
 
 ## Auth profiles
 
 An authorization profile binds a host pattern to credentials. When a
-replay with re-authorization on targets a matching host over https
-(see [Which profile applies](#which-profile-applies)),
-the proxy fetches an access token, caches it, and writes it into the
-request's `Authorization` header before the request leaves the
-application. Existing header casing is kept; if the request already
-carried an `Authorization` header only its value is replaced, and
-duplicate copies are dropped.
+[replay](replay.md#what-you-can-edit) with re-authorization on targets a
+matching host ([which profile applies](#which-profile-applies)), the
+proxy fetches an access token, caches it, and writes it into the
+request's `Authorization` header. Existing header casing is kept; a
+request that already carried `Authorization` has only its value
+replaced, and duplicate copies are dropped. When no token can be
+obtained the request is not sent at all (the replay shows the detail),
+never sent without the header.
 
-Pipelines use them in two places, with the same
-[Which profile applies](#which-profile-applies) rule and the same cached
-tokens: a [Request](plugin-request.md#authorizing-the-call-with-an-auth-profile)
-step with **Authorize with the auth profile for this URL** sends its call
-with the token of the profile for the call's URL, and makes one more call
-with a new token on a `401`; an
-[Authorize](plugin-authorize.md) step puts the token of the
-profile for the request's host on your clients' own traffic through the
-proxy, and sends the request once more with a new token when the service
-answers `401`
-([When the service answers 401](plugin-authorize.md#when-the-service-answers-401)).
-Both fail the step with `auth_failed` when no profile applies or
-no token can be had. Otherwise proxied traffic from your own clients is
-not touched, and neither are staleness checks, which send nothing. When
-the token cannot be obtained the request is not sent at all — the
-replay modal shows the detail — never sent without the
-header.
+Pipelines use profiles in two places, with the same matching rule and
+the same cached tokens:
+
+- A [Request](plugin-request.md#authorizing-the-call-with-an-auth-profile)
+  step with **Authorize with the auth profile for this URL** sends its
+  call with the token of the profile for the call's URL, and calls once
+  more with a new token on a `401`.
+- An [Authorize](plugin-authorize.md) step puts the token of the profile
+  for the request's host on your clients' own traffic through the proxy,
+  and sends the request once more with a new token when the service
+  answers `401`
+  ([when the service answers 401](plugin-authorize.md#when-the-service-answers-401)).
+
+Both fail the step with `auth_failed` when no profile applies or no
+token can be had. Other proxied traffic is not touched, and neither are
+staleness checks, which send nothing.
 
 ### The Authorization tab
 
@@ -168,34 +169,19 @@ lists each profile with its **Name**, **Host Pattern**, **Grant Type**,
 an **Enabled** or **Disabled** badge and **Token Status**, sorted by
 host pattern, ten per page. The status is *no token*, *valid* (a token
 with no expiry), *valid until …* in UTC, *expired*, or *last fetch
-failed:* with the reason; it is read when the tab opens and after one
-of the tab's own actions, so a token that expires while you look at the
-page keeps reading *valid until*.
-
-### Testing a profile
-
-The **Fetch token now** button
-acquires a token immediately — use it to check a new profile — and
-reports "Token fetched for <name>" or "Token fetch failed: <detail>". A
-second press within five seconds is not a new fetch: it answers with
-the token or error already in hand and says so.
-
-A forced fetch spends the profile's credentials at its token endpoint,
-so it needs the `tenant_admin` or `test_admin` role, or a super admin
-with the `super_admin_bypass` gate. A user who loses that role while the
-tab is open keeps the list and its **Token Status**; the fetch is
-refused with "You don't have permission to fetch tokens" and the button
-goes.
+failed:* with the reason. It is read when the tab opens and after one of
+the tab's own actions, so a token that expires while you look keeps
+reading *valid until*.
 
 ### Creating, disabling and deleting a profile
 
 **New Profile** opens the form described under
-[Profile fields](#profile-fields); press **Fetch token now** afterwards
-to prove it works. The pause, pencil and
-trash buttons disable, edit and delete; delete asks for confirmation
-and drops the profile's cached tokens.
+[profile fields](#profile-fields); press **Fetch token now** afterwards
+to prove it works ([testing a profile](#testing-a-profile)). The pause,
+pencil and trash buttons disable, edit and delete; delete asks for
+confirmation and drops the profile's cached tokens.
 
-**New Profile**, editing, enabling and deleting need a `tenant_admin`
+Creating, editing, enabling and deleting need a `tenant_admin`
 membership of this tenant. A super admin who is not a member sees the
 list and **Fetch token now** only.
 
@@ -211,43 +197,53 @@ list and **Fetch token now** only.
 | **Username**, **Password**    | OAuth2 Password only; the username may contain `{{VARS}}`    |
 | **Refresh Token**             | OAuth2 Refresh Token only                                    |
 | **Static Token**, **Expires At** | Static Token only: a token you paste, with an optional expiry entered in your local time and shown in UTC |
-| **Port**                      | Optional, 1 to 65535. The profile applies to this port only; empty means the scheme's default, 443 — not "any port" |
+| **Port**                      | Optional, 1 to 65535. The profile applies to this port only; empty means the scheme's default, 443, not "any port" |
 | **Allow plain http**          | Off by default. Ticked, the token is also sent over plain `http://` (to **Port**, or 80 when it is empty), for a local or test upstream |
 | **Authorization Header Prefix** | Written before the token with a space; `Bearer` is filled in for a new profile, and an empty field sends the bare token |
 | **Enabled**                   | Disabled profiles are never matched; two disabled profiles may share a pattern, but "An enabled profile with this host pattern already exists" |
 
-The four secrets — client secret, password, refresh token, static token
-— are stored encrypted and never shown again; the edit form labels them
+The four secrets (client secret, password, refresh token, static token)
+are stored encrypted and never shown again; the edit form labels them
 **(leave blank to keep current)** and a blank field keeps the stored
 one. A secret is required the first time only. Switching a profile's
-grant type does not clear the fields of the previous grant, so a
-profile switched from OAuth2 to Static Token and back reuses its old
-client secret without asking. A blank **Expires At** clears the expiry;
-an unparseable one keeps the stored value.
+grant type does not clear the previous grant's fields, so a profile
+switched from OAuth2 to Static Token and back reuses its old client
+secret without asking. A blank **Expires At** clears the expiry; an
+unparseable one keeps the stored value.
 
 ### Which profile applies
 
-A profile's token goes only to `https`, and only to one port. A request
-to `https://` matches a profile when its port is the profile's **Port**,
-or 443 when that is empty. A request to `http://` matches only a profile
+A profile's token goes to one scheme and one port. A request to
+`https://` matches a profile when its port is the profile's **Port**, or
+443 when that is empty. A request to `http://` matches only a profile
 with **Allow plain http** ticked, and then on **Port**, or 80 when it is
 empty. Any other scheme never matches, and a request that matches no
 profile goes out without an `Authorization` header from this feature.
+So a profile with both fields empty applies only to `https://` on 443:
+used against `http://` or another port it sends no token, the replay
+goes without `Authorization`, and a pipeline's Request or Authorize step
+fails with `auth_failed`.
 
 Among the enabled profiles that pass that test, the exact hostname wins
 over a wildcard, and among wildcards the longest suffix wins. A profile
 that fails the scheme or port test never hides one that passes.
 `*.example.com` matches every host below `example.com` at any depth
-(`api.example.com`, `a.b.example.com`) but not `example.com` itself.
-The host is compared without regard to case or a trailing dot.
+(`api.example.com`, `a.b.example.com`) but not `example.com` itself. The
+host is compared without regard to case or a trailing dot.
 
-**Behaviour change for existing profiles.** A profile created before
-**Port** and **Allow plain http** existed has both empty, so it now
-applies only to `https://host/` on port 443. One used against `http://`,
-or against another port, stops injecting its token until you set its
-**Port** or tick **Allow plain http**; the probe or replay then goes out
-without `Authorization` (a pipeline's Request or Authorize step fails
-with `auth_failed`).
+### Testing a profile
+
+**Fetch token now** acquires a token immediately and reports "Token
+fetched for <name>" or "Token fetch failed: <detail>". A second press
+within five seconds is not a new fetch: it answers with the token or
+error already in hand and says so.
+
+A forced fetch spends the profile's credentials at its token endpoint,
+so it needs the `tenant_admin` or `test_admin` role, or a super admin
+with the `super_admin_bypass` gate. A user who loses that role while the
+tab is open keeps the list and its **Token Status**; the fetch is
+refused with "You don't have permission to fetch tokens" and the button
+goes.
 
 ### Tokens
 
@@ -271,10 +267,9 @@ Tokens are kept in memory per profile and environment:
   instance, and a restart clears them all. An instance that missed the
   change, cut off from the others, catches up within five minutes.
 
-The tab's status column and **Fetch token now** work without an
-environment, and so do a [replay](replay.md#what-you-can-edit) and a
-pipeline's Request or Authorize step:
-`{{VARS}}` in a profile then resolve from global variables only.
+The tab's status column, **Fetch token now**, a replay and a pipeline's
+Request or Authorize step have no environment: `{{VARS}}` in a profile
+resolve from global variables only.
 
 Failures read "token endpoint returned HTTP <status>" with the server's
 `error` and `error_description` when it sent them, "token response
@@ -285,32 +280,33 @@ decrypted (encryption key changed?) — re-enter it on the profile"; that
 last check runs before any request goes out.
 
 Token requests go out through the proxy, attributed to the tenant, so
-they are recorded like any other exchange — with the credentials they
-carry replaced by `[REDACTED]` before the row is stored, whatever the
-tenant's own redaction settings say: the `Authorization` header, the
-client secret, password, refresh token or client assertion in the form
-body, and the access, refresh and ID tokens in the response. Every other
-field stays, so a failed grant still shows what was asked and the
+they are recorded like any other exchange, with their credentials
+replaced by `[REDACTED]` before the row is stored, whatever the tenant's
+own redaction settings say: the `Authorization` header, the client
+secret, password, refresh token or client assertion in the form body,
+and the access, refresh and ID tokens in the response. Every other field
+stays, so a failed grant still shows what was asked and the
 authorization server's `error`. A body the proxy cannot read in full
-(compressed, or larger than the inline limit) is replaced whole.
+(compressed, or larger than the inline limit) is replaced whole. The
+proxy verifies the token endpoint's certificate according to the
+tenant's [SSL verification](certificates.md#ssl-verification) mode.
 
-The fresh `Authorization` header on the replayed request is recorded
-as sent. A pipeline's call or request is not: a Request step's call with
+The fresh `Authorization` header on a replayed request is recorded as
+sent. A pipeline's call or request is not: a Request step's call with
 Authorize is recorded with its credentials replaced by `[REDACTED]`, and
-an Authorize step adds the header to the exchange's redacted headers. A tenant's masking lists start empty: add the header names
-and body [masking patterns](recording.md#masking) — the
-[Settings tab's](app:/tenants/{tenant}?tenants_tab=settings) defaults
-include `authorization`, `client_secret` and `(?i)client_secret=[^&\s]+`
-— if you keep that traffic. The proxy verifies the token endpoint's
-certificate on its own outbound leg according to the tenant's
-[SSL verification](certificates.md#ssl-verification) mode.
+an Authorize step adds the header to the exchange's redacted headers. A
+new tenant's [masking](recording.md#masking) lists include
+`authorization`, `client_secret` and `(?i)client_secret=[^&\s]+`, which
+hide such values on screen; keep them on the
+[**Configuration**](app:/tenants/{tenant}?tenants_tab=settings) tab if
+you record that traffic.
 
 The MCP tools are `list_auth_profiles`, `get_auth_profile` (with the
 token status, optionally per environment), `create_auth_profile`,
-`update_auth_profile` (both take `port` and `allow_http`), `delete_auth_profile`, `set_auth_profile_token`
-(a new static token for a Static Token profile) and
-`fetch_auth_profile_token`, which reports success or the failure detail
-and never returns the token itself. Like the button, it forces a fetch
-with the stored credentials, so it needs a `tenant_admin` or
-`test_admin` key; a `log_viewer` key reads the status through
-`get_auth_profile` and is refused the fetch.
+`update_auth_profile` (both take `port` and `allow_http`),
+`delete_auth_profile`, `set_auth_profile_token` (a new static token for
+a Static Token profile) and `fetch_auth_profile_token`, which reports
+success or the failure detail and never returns the token itself. Like
+the button, it forces a fetch with the stored credentials, so it needs a
+`tenant_admin` or `test_admin` key; a `log_viewer` key reads the status
+through `get_auth_profile` and is refused the fetch.
