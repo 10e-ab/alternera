@@ -6,6 +6,8 @@ defmodule AlterneraProxy.Integration.ReverseProxyClientCertTest do
   verified identity to the site's pipelines as `${client_cert.*}`.
   """
 
+  # async: false — shared-mode sandbox so listener/recorder processes can reach
+  # Repo + TrafficRepo, and the site cache and TLS listener are global.
   use AlterneraProxy.DataCase, async: false
 
   import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
