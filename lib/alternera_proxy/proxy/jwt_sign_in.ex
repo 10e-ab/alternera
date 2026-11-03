@@ -168,12 +168,26 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
     end)
   end
 
+  # A key or token JOSE cannot handle is a refusal, logged without the token
+  # so a provider's broken key can be found.
   defp safe_verify(jwk, alg, token) do
     JOSE.JWT.verify_strict(jwk, [alg], token)
   rescue
-    _ -> false
+    error ->
+      Logger.warning(
+        "[JwtSignIn] verifying with key #{inspect(JwksCache.kid_of(jwk))} (#{alg}) raised: " <>
+          Exception.message(error)
+      )
+
+      false
   catch
-    _, _ -> false
+    kind, reason ->
+      Logger.warning(
+        "[JwtSignIn] verifying with key #{inspect(JwksCache.kid_of(jwk))} (#{alg}) failed: " <>
+          "#{kind} #{inspect(reason, limit: 5)}"
+      )
+
+      false
   end
 
   defp check_claims(issuer, claims) do
