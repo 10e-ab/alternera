@@ -20,6 +20,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAccessTest do
   alias AlterneraProxy.Editing.Sessions
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Releases
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -351,7 +352,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAccessTest do
       licence(true)
       pipeline = create_pipeline(tenant)
       user = create_user(%{current_tenant_id: tenant.id, role: :tenant_admin})
-      {:ok, _tenant} = AlterneraProxy.Pipelines.Releases.turn_on(tenant, user)
+      {:ok, _tenant} = Releases.turn_on(tenant, user)
       {:ok, pipeline: pipeline}
     end
 
