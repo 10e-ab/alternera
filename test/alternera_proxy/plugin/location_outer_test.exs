@@ -103,4 +103,22 @@ defmodule AlterneraProxy.Plugin.LocationOuterTest do
       refute Template.resolve("[${provided.health}]", view) == "[up]"
     end
   end
+
+  describe "mark_key/1" do
+    # A variable's mark is its bare name, so no variable name may look like
+    # the prefixed keys of a context name or an outer parameter.
+    test "a context name and an outer parameter have keys no variable name can be" do
+      assert Location.mark_key(location("health")) == "outer.health"
+
+      {:ok, context} = Location.parse(%{"in" => "context", "name" => "health"})
+      assert Location.mark_key(context) == "context.health"
+
+      {:ok, var} = Location.parse(%{"in" => "vars", "name" => "health"})
+      assert Location.mark_key(var) == "health"
+
+      for name <- ["context.health", "outer.health"] do
+        assert {:error, _reason} = Location.parse(%{"in" => "vars", "name" => name})
+      end
+    end
+  end
 end
