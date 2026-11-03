@@ -206,7 +206,25 @@ defmodule AlterneraProxy.Plugins.AssertCallerTest do
         [long_ago]
       )
 
+      CallerAssertion.forget(ctx.tenant_id)
       assert {:ok, %{"keys" => [%{"kid" => ^new_kid}]}} = CallerAssertion.key_set(ctx.tenant_id)
+    end
+
+    test "the key set is read once and cached until a key is made or rotated", ctx do
+      assert {:ok, %{"keys" => []}} = CallerAssertion.key_set(ctx.tenant_id)
+
+      claims = CallerAssertion.claims(@proxy_user, ctx.tenant_id, "a", 60)
+      {:ok, _token} = CallerAssertion.sign(ctx.tenant_id, claims)
+      assert {:ok, %{"keys" => [%{"kid" => kid}]}} = CallerAssertion.key_set(ctx.tenant_id)
+
+      AlterneraProxy.Repo.query!("DELETE FROM caller_signing_keys WHERE tenant_id = $1", [
+        Ecto.UUID.dump!(ctx.tenant_id)
+      ])
+
+      assert {:ok, %{"keys" => [%{"kid" => ^kid}]}} = CallerAssertion.key_set(ctx.tenant_id)
+
+      CallerAssertion.forget(ctx.tenant_id)
+      assert {:ok, %{"keys" => []}} = CallerAssertion.key_set(ctx.tenant_id)
     end
 
     test "a tenant with no key rotates into its first", ctx do

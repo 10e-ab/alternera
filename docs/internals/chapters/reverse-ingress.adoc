@@ -758,6 +758,13 @@ as `/up` is) publishes the public JWKs of the signing key and of the keys
 retired within `CallerAssertion.retired_key_ttl_s/0`, a day, with
 `Cache-Control: public, max-age=300`. A tenant with no key and an id that
 names no tenant both get `{"keys": []}`; an id that is no UUID gets 404.
+The route needs no sign-in, so `CallerAssertion.key_set/1` caches each
+answer, empty ones too, in the same table for five seconds: a request
+loop costs one read per tenant id in that time, not one per request.
+Making or rotating a key drops this node's entry; another node may serve
+a set without the new key until its entry expires, which is why the
+window is short. Past 10,000 cached sets all of them are dropped, so a
+loop over random ids cannot grow the table without bound.
 
 ==== In the codecs
 

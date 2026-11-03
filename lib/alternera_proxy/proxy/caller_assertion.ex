@@ -27,6 +27,15 @@ defmodule AlterneraProxy.Proxy.CallerAssertion do
   `retired_key_ttl_s/0`, so a node still signing with it until its cache
   entry expires, and an upstream holding a cached key set, both keep
   working. A failed read or write is logged and fails the step.
+
+  The published key set is cached in the same table, per tenant, for
+  five seconds (`@key_set_ttl_ms`), so the unauthenticated key set
+  endpoint does not read the database for every request. The window is
+  short because a set cached on one node can miss a key another node has
+  just made; this node drops it at once when it makes or rotates a key.
+  An id that names no tenant is cached as an empty set too, and past
+  `@key_set_cache_max` cached sets they are all dropped, so a caller
+  looping over random ids cannot grow the table without bound.
   """
 
   require Logger
@@ -42,6 +51,8 @@ defmodule AlterneraProxy.Proxy.CallerAssertion do
   @curve "P-256"
   @retired_key_ttl_s 86_400
   @system_actor %{system: true}
+  @key_set_ttl_ms 5_000
+  @key_set_cache_max 10_000
 
   @doc "Creates the cache table if it does not exist. Called with `Authenticator.init_cache/0`."
   @spec init_cache() :: :ok
@@ -130,6 +141,21 @@ defmodule AlterneraProxy.Proxy.CallerAssertion do
   """
   @spec key_set(String.t()) :: {:ok, map()} | {:error, String.t()}
   def key_set(tenant_id) do
+    now = System.monotonic_time(:millisecond)
+
+    case cached(@table, {:key_set, tenant_id}, now) do
+      {:ok, key_set} ->
+        {:ok, key_set}
+
+      :miss ->
+        with {:ok, key_set} <- read_key_set(tenant_id) do
+          cache_key_set(tenant_id, key_set, now)
+          {:ok, key_set}
+        end
+    end
+  end
+
+  defp read_key_set(tenant_id) do
     cutoff = DateTime.add(DateTime.utc_now(), -@retired_key_ttl_s, :second)
 
     CallerSigningKey
@@ -147,6 +173,28 @@ defmodule AlterneraProxy.Proxy.CallerAssertion do
 
         {:error, "the key set could not be read"}
     end
+  end
+
+  defp cached(table, key, now) do
+    if :ets.whereis(table) == :undefined do
+      :miss
+    else
+      case :ets.lookup(table, key) do
+        [{^key, value, expires}] when expires > now -> {:ok, value}
+        _ -> :miss
+      end
+    end
+  end
+
+  defp cache_key_set(tenant_id, key_set, now) do
+    if :ets.whereis(@table) != :undefined do
+      if :ets.info(@table, :size) >= @key_set_cache_max,
+        do: :ets.match_delete(@table, {{:key_set, :_}, :_, :_})
+
+      :ets.insert(@table, {{:key_set, tenant_id}, key_set, now + @key_set_ttl_ms})
+    end
+
+    :ok
   end
 
   @doc """
@@ -195,10 +243,14 @@ defmodule AlterneraProxy.Proxy.CallerAssertion do
     end
   end
 
-  @doc "Drops the tenant's cached signing key on this node."
+  @doc "Drops the tenant's cached signing key and key set on this node."
   @spec forget(String.t()) :: :ok
   def forget(tenant_id) do
-    if :ets.whereis(@table) != :undefined, do: :ets.delete(@table, tenant_id)
+    if :ets.whereis(@table) != :undefined do
+      :ets.delete(@table, tenant_id)
+      :ets.delete(@table, {:key_set, tenant_id})
+    end
+
     :ok
   end
 
@@ -225,6 +277,8 @@ defmodule AlterneraProxy.Proxy.CallerAssertion do
     with {:ok, key} <- active_or_new(tenant_id),
          {:ok, jwk} <- private_jwk(key) do
       entry = %{kid: key.kid, jwk: jwk}
+      # The key may be new: a cached key set would not show it yet.
+      :ets.delete(@table, {:key_set, tenant_id})
       :ets.insert(@table, {tenant_id, entry, now + Defaults.client_api_key_cache_ttl_ms()})
       {:ok, entry}
     else
