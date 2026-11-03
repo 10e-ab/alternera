@@ -740,8 +740,12 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
             opts
           )
 
-        :ok = send_raw(client, request)
-        recv_http_response(client, opts)
+        # Under TLS 1.3 the client's handshake completes before the server
+        # has checked a client certificate, so a refusal can arrive as a
+        # closed socket on this send rather than in the handshake.
+        with :ok <- send_raw(client, request) do
+          recv_http_response(client, opts)
+        end
       after
         close_client(client)
       end
