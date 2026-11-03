@@ -649,6 +649,13 @@ Option A, with these decisions taken while building:
   becomes the exchange with that stop: both are served through the paths
   a pipeline's own failure takes, so the answer is recorded as one.
 - **The status is 502**, by the existing rule (decision 2 above).
+- **The stop is a `:kill`.** No `after` or `rescue` in the step runs,
+  and a process linked to the decision process without trapping exits
+  dies with it (a Request step's call handler, on purpose; the Script
+  sandbox is monitored and reaped instead). A plugin that holds
+  something outside the exchange keeps it in a process it monitors; the
+  SDK's Trust section says so. The decision bound (`PhaseTask.bound_ms/0`)
+  is the net when the watchdog is down.
 - **HTTP/2** monitors its decision task; `decision_down/4` answers the
   stream on a `:DOWN` (a verdict, or `crashed` without one) and replays
   the queue as a reply would.
