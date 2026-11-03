@@ -1510,9 +1510,11 @@ read: a string as it is, any other JSON value as JSON text, read back
 as JSON when it still is. A source with nothing there skips the step,
 saying which. A step that names its section's body runs on the body,
 which the proxy then holds; any other runs on the head and holds none.
-A header written to a variable is treated as that header wherever the
-variable is recorded or shown, all of the variable when the To is a path
-inside it. A response step whose source is the request body has the
+A header written to a variable, a context name or an outer pipeline
+parameter is treated as that header wherever it is recorded or shown, and
+so is the step's **Result** output. When the To is a path inside a
+variable the whole variable is treated as that header, and all the
+headers are treated each as its own header, at any depth. A response step whose source is the request body has the
 request body kept until the response.
 
 ### Content type

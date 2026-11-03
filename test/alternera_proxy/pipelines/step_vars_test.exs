@@ -98,6 +98,29 @@ defmodule AlterneraProxy.Pipelines.StepVarsTest do
     assert Enum.count(LazyHTML.query(doc, "#s-1-vars details[data-var='body']")) == 1
   end
 
+  test "step_outcomes/1 masks an output the step's summary marks as a header", ctx do
+    steps = [
+      %{
+        "plugin" => "transform",
+        "outcome" => "applied",
+        "summary" => %{"header_outputs" => %{"body" => "token"}},
+        "outputs" => %{"body" => "abc-123"}
+      }
+    ]
+
+    doc =
+      render_component(&PipelineExecutionComponents.step_outcomes/1,
+        id: "s",
+        steps: steps,
+        vars_scope: ctx.tenant.id
+      )
+      |> LazyHTML.from_fragment()
+
+    body = doc |> LazyHTML.query("#s-1-outputs [data-output='body']") |> LazyHTML.text()
+    assert body =~ "body"
+    refute body =~ "abc-123"
+  end
+
   describe "variables from response headers" do
     test "recorded: a marked variable is redacted as its header, all headers key by key", ctx do
       summary = %{
@@ -124,19 +147,27 @@ defmodule AlterneraProxy.Pipelines.StepVarsTest do
     end
 
     # What a real step records: its outcome goes through the redaction.
-    defp recorded(plugin, settings, request, tenant_id) do
-      pipeline =
-        Map.merge(
-          %{id: "p", name: "t", tenant_id: nil},
-          Runner.prepare(%{on_receive: [%{"plugin" => plugin, "settings" => settings}]})
-        )
+    defp recorded(plugin, settings, request, tenant_id),
+      do: recorded_entry([step(plugin, settings)], request, tenant_id).vars
 
-      %Runner.Result{outcomes: [outcome]} = Runner.run_request(pipeline, request)
+    defp step(plugin, settings), do: %{"plugin" => plugin, "settings" => settings}
+
+    # The first step's entry of a pipeline of `steps`.
+    defp recorded_entry(steps, request, tenant_id, pipeline \\ %{}) do
+      pipeline =
+        %{id: "p", name: "t", tenant_id: nil}
+        |> Map.merge(Runner.prepare(Map.put(pipeline, :on_receive, steps)))
+        |> Map.merge(pipeline)
+
+      %Runner.Result{outcomes: [outcome | _]} = Runner.run_request(pipeline, request)
 
       %{steps: [entry]} =
-        StepVars.redact_summary(%{steps: [Map.take(outcome, [:summary, :vars])]}, tenant_id)
+        StepVars.redact_summary(
+          %{steps: [Map.take(outcome, [:summary, :vars, :context, :outputs])]},
+          tenant_id
+        )
 
-      entry.vars
+      entry
     end
 
     defp header(name \\ "Secret"), do: %{"in" => "request_headers", "name" => name}
@@ -212,6 +243,73 @@ defmodule AlterneraProxy.Pipelines.StepVarsTest do
       assert vars["copy"] == DataRedactor.redacted_value()
     end
 
+    test "recorded: a header copied to a context name is redacted as that header", ctx do
+      context = %{"in" => "context", "name" => "copy"}
+
+      for {plugin, settings} <- [
+            {"transform", %{"source" => header(), "target" => context}},
+            {"set", %{"values" => [%{"to" => context, "from" => header()}]}}
+          ] do
+        entry =
+          recorded_entry([step(plugin, settings)], @request, ctx.tenant.id, %{
+            context: [%{"name" => "copy", "type" => "text"}]
+          })
+
+        assert entry.context["copy"] == DataRedactor.redacted_value(), plugin
+      end
+    end
+
+    test "recorded: a header copied to an outer pipeline parameter is redacted as that header",
+         ctx do
+      outer = %{"in" => "outer", "name" => "copy"}
+
+      for {plugin, settings} <- [
+            {"transform", %{"source" => header(), "target" => outer}},
+            {"set", %{"values" => [%{"to" => outer, "from" => header()}]}}
+          ] do
+        entry = recorded_entry([step(plugin, settings)], @request, ctx.tenant.id)
+
+        assert entry.summary.header_vars == %{"outer.copy" => "secret"}, plugin
+        assert entry.vars["@outer"]["copy"] == DataRedactor.redacted_value(), plugin
+      end
+    end
+
+    test "recorded: all the headers at a path inside a variable are redacted key by key", ctx do
+      target = %{"in" => "vars", "name" => "copy", "path" => "a.b"}
+
+      vars =
+        recorded(
+          "transform",
+          %{"source" => %{"in" => "request_headers"}, "target" => target},
+          @request,
+          ctx.tenant.id
+        )
+
+      assert inspect(vars["copy"]) =~ "v1"
+      refute inspect(vars["copy"]) =~ "s3cr3t"
+    end
+
+    test "recorded: a Transform's body output holding a header is redacted as that header",
+         ctx do
+      # The output is kept only when a later step reads it.
+      steps = [
+        Map.put(step("transform", %{"source" => header(), "target" => var("copy")}), "id", "t"),
+        step("set", %{
+          "values" => [
+            %{
+              "to" => %{"in" => "request_headers", "name" => "X-Out"},
+              "value" => "${steps.t.body}"
+            }
+          ]
+        })
+      ]
+
+      entry = recorded_entry(steps, @request, ctx.tenant.id)
+
+      assert entry.summary.header_outputs == %{"body" => "secret"}
+      assert entry.outputs["body"] == DataRedactor.redacted_value()
+    end
+
     test "recorded: a Transform that reads no header marks nothing", ctx do
       vars =
         recorded(
@@ -280,6 +378,19 @@ defmodule AlterneraProxy.Pipelines.StepVarsTest do
       refute shown["all"] =~ "abc"
       assert shown["all"] =~ "v1"
       assert StepVars.shown(vars, ctx.tenant.id, :unmasked, marks)["t"] == "abc"
+    end
+
+    test "shown: all the headers at a path are masked key by key, an outer parameter by its mark",
+         ctx do
+      vars = %{"all" => %{"a" => %{"token" => "abc", "etag" => "v1"}}}
+      shown = StepVars.shown(vars, ctx.tenant.id, ctx.tenant.id, %{"all" => "*"})
+
+      refute shown["all"] =~ "abc"
+      assert shown["all"] =~ "v1"
+
+      marks = StepVars.outer_marks(%{"outer.p" => "token", "p" => "etag"})
+      assert marks == %{"p" => "token"}
+      refute StepVars.shown(%{"p" => "abc"}, ctx.tenant.id, ctx.tenant.id, marks)["p"] == "abc"
     end
   end
 end

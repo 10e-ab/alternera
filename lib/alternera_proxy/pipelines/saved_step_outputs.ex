@@ -218,17 +218,22 @@ defmodule AlterneraProxy.Pipelines.SavedStepOutputs do
   defp redact_urls(summary, tenant_id), do: DataRedactor.redact_url_queries(summary, tenant_id)
 
   # A write as the tenant's recording would store it (see the module doc).
-  # A variable a header row wrote is redacted as that header too
-  # (`StepVars.header_marks/1`).
+  # A variable, context name or outer pipeline parameter a header row
+  # wrote is redacted as that header too (`StepVars.header_marks/1`).
   defp redact_writes(writes, tenant_id, marks),
     do:
       Enum.map(writes, fn {location, value} ->
         {location, redact_write(location, value, tenant_id, marks)}
       end)
 
-  defp redact_write(%{in: :vars, name: name}, value, tenant_id, marks)
-       when is_binary(name) and is_map_key(marks, name),
-       do: %{name => value} |> StepVars.redact_vars_map(tenant_id, marks) |> Map.fetch!(name)
+  defp redact_write(%{in: kind, name: name} = location, value, tenant_id, marks)
+       when kind in [:vars, :context, :outer] and is_binary(name) do
+    key = Location.mark_key(location)
+
+    if Map.has_key?(marks, key),
+      do: %{key => value} |> StepVars.redact_vars_map(tenant_id, marks) |> Map.fetch!(key),
+      else: redact_write(location, value, tenant_id)
+  end
 
   defp redact_write(location, value, tenant_id, _marks),
     do: redact_write(location, value, tenant_id)

@@ -283,6 +283,28 @@ defmodule AlterneraProxy.Pipelines.SavedStepOutputRedactionTest do
       refute entry["writes_partial"]
     end
 
+    test "a context name and an outer parameter a header wrote are kept redacted as it",
+         %{tenant: tenant} do
+      entry =
+        SavedStepOutputs.entry(
+          played(
+            [
+              {%{in: :context, name: "auth"}, "Bearer t0ken"},
+              {%{in: :outer, name: "auth"}, "Bearer t0ken"}
+            ],
+            %{header_vars: %{"auth" => "authorization", "outer.auth" => "authorization"}}
+          ),
+          %{tenant_id: tenant.id}
+        )
+
+      redacted = AlterneraProxy.DataRedactor.redacted_value()
+
+      assert entry["writes"] == [
+               [%{"in" => "context", "name" => "auth"}, redacted],
+               [%{"in" => "outer", "name" => "auth"}, redacted]
+             ]
+    end
+
     test "each write is kept on its own: a small status stays when the body is too large",
          %{tenant: tenant} do
       big = String.duplicate("y", 70_000)

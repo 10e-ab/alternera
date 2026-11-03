@@ -211,6 +211,16 @@ defmodule AlterneraProxy.Plugin.Location do
   def outer_key, do: @outer_key
 
   @doc """
+  The key a step's summary marks a value written to `location` under
+  (`header_vars`, a variable to the header it came from): a variable's or
+  a context name's own name, and `outer.<name>` for an outer pipeline
+  parameter, which no variable name can be.
+  """
+  @spec mark_key(t()) :: String.t()
+  def mark_key(%{in: :outer, name: name}), do: "outer." <> name
+  def mark_key(%{in: kind, name: name}) when kind in [:vars, :context], do: name
+
+  @doc """
   The values the pipelines inside a wrapper wrote to its inner parameters
   that a view holds (name => value), or nil.
   """

@@ -362,7 +362,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewFields do
   # What the exchange ended with on the recording (`PreviewInputs`'
   # `final`), as the Outputs block sets it beside the preview's: an inner
   # parameter's value by its own name, masked as a variable of that name
-  # is (as `Preview.mask/2` masks the preview's).
+  # is, and as the header it was written from (`StepVars.outer_marks/1`),
+  # as `Preview.mask/2` masks the preview's.
   defp recorded_output_rows(inputs, tenant_id, scope, marks) do
     for input <- Map.get(inputs, :final, []) do
       outer? = Map.has_key?(input, :outer)
@@ -372,7 +373,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewFields do
         if name,
           do:
             %{name => input.value}
-            |> StepVars.shown(tenant_id, scope, if(outer?, do: %{}, else: marks))
+            |> StepVars.shown(
+              tenant_id,
+              scope,
+              if(outer?, do: StepVars.outer_marks(marks), else: marks)
+            )
             |> Map.fetch!(name)
 
       %{kind: if(outer?, do: :outer, else: :var), name: name, state: input.state, text: text}

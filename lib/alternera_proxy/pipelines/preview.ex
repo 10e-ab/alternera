@@ -2689,7 +2689,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
     do: %{
       variables
       | vars: StepVars.shown(vars, tenant_id, scope, marks),
-        outer: StepVars.shown(outer, tenant_id, scope)
+        outer: StepVars.shown(outer, tenant_id, scope, StepVars.outer_marks(marks))
     }
 
   defp mask_variables(variables, _tenant_id, _scope, _marks), do: variables

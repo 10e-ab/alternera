@@ -31,9 +31,11 @@ defmodule AlterneraProxy.Plugins.Transform do
   everything and writes the response and the variables. The actions work
   on text: a value that is not a string (a JSON value read by path, a
   variable) is handed to them as JSON and read back as JSON when it still
-  is. A source with nothing there skips the step, saying which. A variable
-  written from a header is marked as that header (`header_vars`,
-  `Pipelines.StepVars`), all of it when the target is a path inside it.
+  is. A source with nothing there skips the step, saying which. A variable,
+  context name or outer pipeline parameter written from a header is marked
+  as that header (`header_vars`, `Pipelines.StepVars`), all of the variable
+  when the target is a path inside it, and so is the `body` output
+  (`header_outputs`).
 
   ## Phases
 
@@ -388,13 +390,24 @@ defmodule AlterneraProxy.Plugins.Transform do
     end
   end
 
-  # A variable written from a header stays that header for the recording
-  # and the masking (`Pipelines.StepVars`). A step may write a path inside
-  # the variable: the mark covers all of it.
-  defp marked(summary, %{in: kind, name: name}, %{in: :vars, name: variable})
+  # A variable, a context name or an outer pipeline parameter written from
+  # a header stays that header for the recording and the masking
+  # (`Pipelines.StepVars`). A step may write a path inside the variable:
+  # the mark covers all of it, and all the headers are redacted key by key
+  # at any depth.
+  # The step's `body` output holds the same value (`header_outputs`).
+  defp marked(summary, %{in: kind, name: name}, to)
        when kind in [:request_headers, :response_headers] do
     mark = if name, do: String.downcase(name), else: "*"
-    Map.put(summary, :header_vars, %{variable => mark})
+    summary = Map.put(summary, :header_outputs, %{"body" => mark})
+
+    case to do
+      %{in: target} when target in [:vars, :context, :outer] ->
+        Map.put(summary, :header_vars, %{Location.mark_key(to) => mark})
+
+      _other ->
+        summary
+    end
   end
 
   defp marked(summary, _source, _target), do: summary
