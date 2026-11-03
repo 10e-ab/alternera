@@ -33,9 +33,10 @@ defmodule AlterneraProxy.Proxy.CallerAssertion do
   endpoint does not read the database for every request. The window is
   short because a set cached on one node can miss a key another node has
   just made; this node drops it at once when it makes or rotates a key.
-  An id that names no tenant is cached as an empty set too, and past
-  `@key_set_cache_max` cached sets they are all dropped, so a caller
-  looping over random ids cannot grow the table without bound.
+  An id that names no tenant is cached as an empty set too. Past
+  `@key_set_cache_max` entries the empty sets are dropped, and all sets
+  only when that is not enough, so a caller looping over random ids cannot
+  grow the table without bound nor push out the tenants' own sets.
   """
 
   require Logger
@@ -188,13 +189,21 @@ defmodule AlterneraProxy.Proxy.CallerAssertion do
 
   defp cache_key_set(tenant_id, key_set, now) do
     if :ets.whereis(@table) != :undefined do
-      if :ets.info(@table, :size) >= @key_set_cache_max,
-        do: :ets.match_delete(@table, {{:key_set, :_}, :_, :_})
+      if :ets.info(@table, :size) >= @key_set_cache_max, do: make_room()
 
       :ets.insert(@table, {{:key_set, tenant_id}, key_set, now + @key_set_ttl_ms})
     end
 
     :ok
+  end
+
+  # Empty sets go first: what a loop over random tenant ids fills the table
+  # with. Only when that frees too little are the tenants' own sets dropped.
+  defp make_room do
+    :ets.match_delete(@table, {{:key_set, :_}, %{"keys" => []}, :_})
+
+    if :ets.info(@table, :size) >= @key_set_cache_max,
+      do: :ets.match_delete(@table, {{:key_set, :_}, :_, :_})
   end
 
   @doc """

@@ -227,6 +227,30 @@ defmodule AlterneraProxy.Plugins.AssertCallerTest do
       assert {:ok, %{"keys" => []}} = CallerAssertion.key_set(ctx.tenant_id)
     end
 
+    test "a full cache drops the empty sets before a tenant's own", ctx do
+      claims = CallerAssertion.claims(@proxy_user, ctx.tenant_id, "a", 60)
+      {:ok, _token} = CallerAssertion.sign(ctx.tenant_id, claims)
+      assert {:ok, %{"keys" => [%{"kid" => kid}]}} = CallerAssertion.key_set(ctx.tenant_id)
+
+      later = System.monotonic_time(:millisecond) + 60_000
+
+      :ets.insert(
+        :proxy_caller_signing_keys,
+        for(_ <- 1..10_000, do: {{:key_set, Ecto.UUID.generate()}, %{"keys" => []}, later})
+      )
+
+      # The next set cached makes room; the tenant's survives the read
+      # below, which the database no longer answers.
+      assert {:ok, %{"keys" => []}} = CallerAssertion.key_set(Ecto.UUID.generate())
+
+      AlterneraProxy.Repo.query!("DELETE FROM caller_signing_keys WHERE tenant_id = $1", [
+        Ecto.UUID.dump!(ctx.tenant_id)
+      ])
+
+      assert {:ok, %{"keys" => [%{"kid" => ^kid}]}} = CallerAssertion.key_set(ctx.tenant_id)
+      assert :ets.info(:proxy_caller_signing_keys, :size) < 100
+    end
+
     test "a tenant with no key rotates into its first", ctx do
       assert {:ok, %CallerSigningKey{retired_at: nil}} = CallerAssertion.rotate(ctx.tenant_id)
       assert {:ok, %CallerSigningKey{}} = CallerAssertion.current_key(ctx.tenant_id)
