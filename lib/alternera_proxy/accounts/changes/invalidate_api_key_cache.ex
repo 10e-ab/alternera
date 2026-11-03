@@ -22,7 +22,10 @@ defmodule AlterneraProxy.Accounts.Changes.InvalidateApiKeyCache do
   Attached to `ApiKey` for `[:update, :destroy]`, and to `User` for its destroy
   and `:update_admin_status` — the action that carries `disabled`. Disabling a
   person is a bigger hammer than revoking one key, and without it their cached
-  keys stayed valid for the rest of the TTL. It is deliberately *not* on every
+  keys stayed valid for the rest of the TTL. Also on `:console_reset_password`
+  and `:admin_set_password`, which set `must_change_password`: the router
+  refuses such a user's key on `/api` and `/mcp`, and a cached key would
+  otherwise skip that check until it expired. It is deliberately *not* on every
   User update: `record_sign_in`, `update_preferences` and `set_current_tenant`
   fire during ordinary UI use and would flush the cache for unrelated activity.
   """
