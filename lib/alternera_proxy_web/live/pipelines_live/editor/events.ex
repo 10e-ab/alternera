@@ -92,6 +92,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Pipelines.StepEditing
+  alias AlterneraProxy.Pipelines.StepWatchdog
   alias AlterneraProxy.Testing.PipelineTests
   alias AlterneraProxyWeb.Components.ConditionEditor
   alias AlterneraProxyWeb.Components.HostPatternField
@@ -1407,6 +1408,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
          |> assign(:running, step_id)
          |> assign(:run_error, nil)
          |> start_async(:run_step, fn ->
+           # A step past its timeout is stopped with this task
+           # (`Pipelines.StepWatchdog`).
+           StepWatchdog.enable()
            ApiActions.run_step(arguments, %{actor: user, tenant: tenant_id})
          end)}
     end

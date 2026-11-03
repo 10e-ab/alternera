@@ -7,7 +7,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
   meanwhile is queued and reaches the upstream once the decision lands; a
   client reset while the decision is pending is honoured and the late
   outcome ignored; a decision past its wall-clock bound is stopped and the
-  stream answered 502, the connection living on.
+  stream answered 502, the connection living on; a step past its own
+  timeout is stopped with the task (`Pipelines.StepWatchdog`) and the
+  stream answered 502 at once, naming the step.
 
   async: false — the rows are written by the application's recorder
   buffers, which reach the test's sandbox only in shared mode.
@@ -29,12 +31,18 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
       description: "Sleeps in the request phase.",
       feature: nil
 
-    def init(_settings), do: {:ok, %{}}
+    def init(settings), do: {:ok, settings}
+    def requirements(%{"side" => "response"}), do: [:response]
     def requirements(_opts), do: [:request]
 
     def request(request, _opts, _context) do
       Process.sleep(400)
       {:ok, request, %{}}
+    end
+
+    def response(response, _opts, _context) do
+      Process.sleep(400)
+      {:ok, response, %{}}
     end
 
     def editor, do: __MODULE__
@@ -60,8 +68,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
   setup do
     AlterneraProxy.TestHelpers.checkout_proxy_repos!()
     tenant = AlterneraProxy.TestHelpers.create_tenant()
-    slow_pipeline(tenant)
-    {:ok, tenant: tenant, authority: "127.0.0.1:#{start_bandit({EchoPlug, []})}"}
+    pipeline = slow_pipeline(tenant)
+
+    {:ok,
+     tenant: tenant, pipeline: pipeline, authority: "127.0.0.1:#{start_bandit({EchoPlug, []})}"}
   end
 
   # A stored pipeline matching `/slow` whose cached request side ends with
@@ -99,15 +109,28 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
         tenant.id
       )
 
+    put_sleeper(tenant, pipeline, policy: :continue)
+  end
+
+  # The cached pipeline's request side, or its response side (`side:
+  # :response`), with `Sleeper` as its last step, with `step_opts`
+  # (`Runner.prepare_with/6`); a sleeper put before is replaced.
+  defp put_sleeper(tenant, pipeline, step_opts) do
+    {side, step_opts} = Keyword.pop(step_opts, :side, :request)
     cached = Pipelines.Engine.cached_pipelines(tenant.id)
     assert is_list(cached)
     identity = %{tenant_id: tenant.id, pipeline_id: pipeline.id, pipeline_name: "slow"}
+    settings = if side == :response, do: %{"side" => "response"}, else: %{}
+
+    without = fn steps -> Enum.reject(steps, &(Map.get(&1, :id) == "sleeper")) end
 
     cached =
       Enum.map(cached, fn %{flow: flow} = entry ->
-        path = "flow/#{length(flow.request)}"
-        sleeper = Runner.prepare_with(Sleeper, %{}, path, identity, nil, policy: :continue)
-        %{entry | flow: %{flow | request: flow.request ++ [sleeper]}}
+        flow = %{flow | request: without.(flow.request), response: without.(flow.response)}
+        steps = Map.get(flow, side)
+        path = "flow/#{length(steps)}"
+        sleeper = Runner.prepare_with(Sleeper, settings, path, identity, "sleeper", step_opts)
+        %{entry | flow: Map.put(flow, side, steps ++ [sleeper])}
       end)
 
     :ets.insert(:pipelines_cache, {{tenant.id, :pipelines}, cached})
@@ -147,6 +170,40 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
     Process.sleep(@sleep_ms + 100)
     conn = send_request(conn, 5, get_headers(ctx.authority, "/fast"))
     {_conn, "200", "echo:", _headers} = read_response(conn, 5)
+  end
+
+  test "a step past its timeout is stopped with its task and the stream answered", ctx do
+    # The step sleeps 400 ms under a 50 ms timeout, with a policy of
+    # `continue` that cannot apply: the decision's process is killed and
+    # the stream answered as a pipeline failure, without the whole sleep.
+    put_sleeper(ctx.tenant, ctx.pipeline, policy: :continue, timeout_ms: 50)
+    conn = connect(ctx.tenant.id)
+    started = System.monotonic_time(:millisecond)
+    conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
+    {conn, "502", _body, _headers} = read_response(conn, 1)
+    assert System.monotonic_time(:millisecond) - started < @sleep_ms
+
+    conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
+    {_conn, "200", "echo:", _headers} = read_response(conn, 3)
+  end
+
+  test "a response step past its timeout is stopped and the response replaced", ctx do
+    put_sleeper(ctx.tenant, ctx.pipeline, side: :response, policy: :continue, timeout_ms: 50)
+    conn = connect(ctx.tenant.id)
+    started = System.monotonic_time(:millisecond)
+    conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
+    {conn, "502", _body, _headers} = read_response(conn, 1)
+    assert System.monotonic_time(:millisecond) - started < @sleep_ms
+
+    conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
+    {_conn, "200", "echo:", _headers} = read_response(conn, 3)
+  end
+
+  test "a response step that keeps its time runs in its task", ctx do
+    put_sleeper(ctx.tenant, ctx.pipeline, side: :response, policy: :continue)
+    conn = connect(ctx.tenant.id)
+    conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
+    {_conn, "200", "echo:", _headers} = read_response(conn, 1)
   end
 
   test "a decision past its bound is stopped and the stream answered 502", ctx do

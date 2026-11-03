@@ -903,13 +903,25 @@ error handled an error, the pipeline whose On error did.
 ## Timeouts and the deadline
 
 A step has a **Timeout** (`timeout_ms`, 1 to 600000 ms, 10000 when
-left out). A Script step is stopped when it runs out of time and fails
-with `timeout`; any other step runs to its end, and a result that came
-later than its timeout is discarded and the step fails with `timeout`.
-A step that works on a body larger than 64 KiB runs in a process of its
-own and is stopped at its timeout, like a Script.
-The editor shows the field on Script and Call pipeline steps, the ones
-whose time depends on what they run.
+left out), and every step is stopped when it runs out of time. How it
+is stopped decides what happens next:
+
+- A **Script**, **Call**, **For each** or **Request** step stops itself
+  and fails with `timeout` like any other failure: its **On failure**
+  policy applies, a Try's catch can take it and On error can answer it.
+  A step that works on a body larger than 64 KiB is stopped the same way.
+- Any other step (Set, Validate, Transform, Store, a plugin of your own)
+  is stopped by ending the process that runs the pipeline's steps, so
+  the whole request fails with `timeout` naming the step: its **On
+  failure** policy, a Try and On error do not run, the client gets the
+  error answer, and the recording shows the failure with the step's name
+  but not the outcomes of the steps before it. Give such a step a
+  timeout that its work can keep.
+
+Until 2026-11-02 a step of the second kind ran to its end and only then
+failed, its result discarded; a pipeline that tolerated a slow step
+under **on failure: go on** now fails the request at the step's timeout
+instead. Streaming body filters have no timeout.
 
 A pipeline has a **Deadline** (`deadline_ms`, 1 to 600000 ms, 10000 by
 default): a budget of step time for the whole exchange. Every step's

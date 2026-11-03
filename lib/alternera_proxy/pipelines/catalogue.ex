@@ -145,9 +145,11 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
   end
 
   @doc """
-  Whether a timeout stops a step of `plugin` (otherwise a late result is
-  discarded). Every implementation answers for the plugin as a whole (none
-  reads its options), so it is asked with none.
+  Whether a step of `plugin` stops itself at its time left and keeps its
+  policy (Script, Call, For each, Request); any other step is stopped at
+  its timeout with the process running it (`Pipelines.StepWatchdog`),
+  which ends the decision. Every implementation answers for the plugin as
+  a whole (none reads its options), so it is asked with none.
   """
   @spec stoppable?(module()) :: boolean()
   def stoppable?(plugin) do

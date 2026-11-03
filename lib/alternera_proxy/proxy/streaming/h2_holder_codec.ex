@@ -72,6 +72,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.Proxy.StreamBudget
   alias AlterneraProxy.Proxy.Streaming.BodyRateFloor
+  alias AlterneraProxy.Proxy.Streaming.PhaseTask
   alias AlterneraProxy.Proxy.TraceContext
   alias AlterneraProxy.Proxy.UpstreamFailure
   alias AlterneraProxy.Settings.Defaults
@@ -551,6 +552,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       # consumers wait until the inbound timeout. `:DOWN` routes through the
       # same scoped-abort as `{:closed, _}` (W4.3).
       holder_monitors: %{},
+      # %{monitor_ref => sid}: the decision tasks pending
+      # (`start_decision/5`). A task a step's timeout killed
+      # (`Pipelines.StepWatchdog`), or that died for any other reason, is
+      # noticed by its `:DOWN` (`decision_down/4`), not at the bound.
+      decision_monitors: %{},
       # %{ref => inbound_stream_id} — reverse lookup for holder events
       stream_by_ref: %{},
       # %{sid => :queue.queue({bytes, end_stream?})} — DATA bytes queued when
@@ -876,6 +882,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
       {:decision_timeout, sid, token} ->
         {:cont, decision_timeout(state, sid, token)}
+
+      {:DOWN, mref, :process, pid, reason} when is_map_key(state.decision_monitors, mref) ->
+        {:cont, decision_down(state, mref, pid, reason)}
 
       {:auth_renewal, sid, token, result} ->
         {:cont, renewal_result(state, sid, token, result)}
@@ -1346,14 +1355,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   defp pending_decisions(state),
     do: Enum.count(state.streams, fn {_sid, entry} -> is_map_key(entry, :pending_decision) end)
 
-  # The wall-clock bound on one decision: the longest timeout a step may
-  # set (`Runner.max_timeout_ms/0`), with a margin, unless the installation
-  # sets one (`config :alternera_proxy, :pipeline_decision_timeout_ms`). A step's own
-  # `timeout_ms` and the pipeline's deadline bound the steps within it.
-  defp decision_bound_ms do
-    Application.get_env(:alternera_proxy, :pipeline_decision_timeout_ms) ||
-      PipelineHook.max_step_timeout_ms() + 1_000
-  end
+  # The wall-clock bound on one decision (`PhaseTask.bound_ms/0`): the
+  # longest timeout a step may set with a margin, unless the installation
+  # sets one. A step's own `timeout_ms` and the pipeline's deadline bound
+  # the steps within it, and the watchdog stops a step at its time left
+  # (`Pipelines.StepWatchdog`): the bound is the net under both.
+  defp decision_bound_ms, do: PhaseTask.bound_ms()
 
   defp start_decision(state, sid, decoded, end_stream?, arrival) do
     ids = stream_ids(arrival)
@@ -1377,6 +1384,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     case Task.Supervisor.start_child(AlterneraProxy.TaskSupervisor, decide) do
       {:ok, pid} ->
         timer = Process.send_after(self(), {:decision_timeout, sid, token}, decision_bound_ms())
+        monitor = Process.monitor(pid)
 
         entry = %{
           handle: nil,
@@ -1391,6 +1399,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
             token: token,
             pid: pid,
             timer: timer,
+            monitor: monitor,
             decoded: decoded,
             end_stream?: end_stream?,
             arrival: arrival,
@@ -1399,7 +1408,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
           }
         }
 
-        %{state | streams: Map.put(state.streams, sid, entry)}
+        %{
+          state
+          | streams: Map.put(state.streams, sid, entry),
+            decision_monitors: Map.put(state.decision_monitors, monitor, sid)
+        }
 
       {:error, reason} ->
         Logger.error(
@@ -1435,24 +1448,80 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   defp decision_result(state, sid, token, outcome) do
     case Map.fetch(state.streams, sid) do
       {:ok, %{pending_decision: %{token: ^token} = pending}} ->
-        Process.cancel_timer(pending.timer)
-        state = %{state | streams: Map.delete(state.streams, sid)}
-
-        state =
-          continue_decided(
-            state,
-            sid,
-            pending.decoded,
-            pending.end_stream?,
-            pending.arrival,
-            outcome
-          )
-
-        replay_pending(state, sid, pending)
+        settle_decision(state, sid, pending, outcome)
 
       _stale ->
         state
     end
+  end
+
+  # The decision is in: the stream goes on where the inline path went on,
+  # and what arrived meanwhile is replayed.
+  defp settle_decision(state, sid, pending, outcome) do
+    state = forget_pending_decision(state, pending)
+    state = %{state | streams: Map.delete(state.streams, sid)}
+
+    state =
+      continue_decided(
+        state,
+        sid,
+        pending.decoded,
+        pending.end_stream?,
+        pending.arrival,
+        outcome
+      )
+
+    replay_pending(state, sid, pending)
+  end
+
+  # The decision task died before it answered. A step's timeout killed it
+  # (`Pipelines.StepWatchdog`, `PipelineHook.stopped_decision/2`): the
+  # stream is answered as a decision that failed closed naming the step,
+  # through the paths an answering decision takes, so the answer is
+  # recorded as a pipeline's. Any other death (the VM's heap kill, an
+  # exit from outside) is a decision that could not be made: logged, and
+  # the stream answered 502 the same way.
+  defp decision_down(state, monitor, pid, reason) do
+    {sid, monitors} = Map.pop(state.decision_monitors, monitor)
+    state = %{state | decision_monitors: monitors}
+
+    case sid && Map.fetch(state.streams, sid) do
+      {:ok, %{pending_decision: %{pid: ^pid} = pending}} ->
+        ids = stream_ids(pending.arrival)
+        request = pipeline_request_for(state, pending.decoded, pending.end_stream?, ids)
+
+        tracked =
+          case PipelineHook.stopped_decision(pid, request) do
+            {:ok, tracked} ->
+              tracked
+
+            :none ->
+              Logger.error(
+                "[H2HolderCodec] the pipeline decision of stream #{sid} (exchange " <>
+                  "#{pending.arrival.record_id}) exited: #{inspect(reason, limit: 10)}; " <>
+                  "answering 502"
+              )
+
+              PipelineHook.decision_failed(
+                request,
+                "crashed",
+                "the pipeline decision process exited: #{inspect(reason, limit: 5)}"
+              )
+          end
+
+        outcome = pipeline_outcome({:unchanged, tracked, []}, pending.decoded, request)
+        settle_decision(state, sid, pending, outcome)
+
+      _released ->
+        state
+    end
+  end
+
+  # The pending decision's timer and monitor, done with.
+  defp forget_pending_decision(state, %{timer: timer, monitor: monitor}) do
+    Process.cancel_timer(timer)
+    Process.demonitor(monitor, [:flush])
+    %{state | decision_monitors: Map.delete(state.decision_monitors, monitor)}
   end
 
   # The decision ran past its bound: the task is killed, the stream answered
@@ -1468,6 +1537,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
             "stopped; answering 502"
         )
 
+        state = forget_pending_decision(state, pending)
         body = "the pipelines did not decide the request in time\r\n"
         state = send_bridge_refused(state, sid, 502, body)
 
@@ -1595,9 +1665,20 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   end
 
   # The task of a stream released before it answered: killed, its timer
-  # cancelled; a late answer is ignored by its token.
-  defp stop_pending_decision(%{pending_decision: %{pid: pid, timer: timer}}) do
+  # cancelled and its monitor dropped; a late answer is ignored by its
+  # token. The connection's teardown (`cleanup_streams/2`) kills without
+  # the state, which it clears whole.
+  defp stop_pending_decision(state, %{pending_decision: pending}) do
+    state = forget_pending_decision(state, pending)
+    Process.exit(pending.pid, :kill)
+    state
+  end
+
+  defp stop_pending_decision(state, _entry), do: state
+
+  defp stop_pending_decision(%{pending_decision: %{pid: pid, timer: timer, monitor: monitor}}) do
     Process.cancel_timer(timer)
+    Process.demonitor(monitor, [:flush])
     Process.exit(pid, :kill)
     :ok
   end
@@ -2415,16 +2496,27 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
           hold =
             Map.put(request_hold(state, sid), :spool, spool_opts(state, sid, :request, headers))
 
-          case BodyRewrite.rewrite(
-                 buffered,
-                 encoding,
-                 hold,
-                 transformations,
-                 :request,
-                 content_type,
-                 exchange
+          rewrite = fn ->
+            BodyRewrite.rewrite(
+              buffered,
+              encoding,
+              hold,
+              transformations,
+              :request,
+              content_type,
+              exchange
+            )
+          end
+
+          case PhaseTask.phase(
+                 exchange,
+                 "[H2HolderCodec] the request body steps of stream #{sid}",
+                 rewrite
                ) do
-            {:ok, new_body, rewritten, skipped, new_type, new_exchange} ->
+            {:stopped, stopped} ->
+              {put_pending_exchange(state, sid, stopped), headers, buffered}
+
+            {:ok, {:ok, new_body, rewritten, skipped, new_type, new_exchange}} ->
               changes = head_changes(exchange, new_exchange, :request)
 
               new_headers =
@@ -2443,7 +2535,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
               {state, new_headers, new_body}
 
-            {:unchanged, skipped, new_exchange} ->
+            {:ok, {:unchanged, skipped, new_exchange}} ->
               changes = head_changes(exchange, new_exchange, :request)
 
               state =
@@ -2454,7 +2546,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
               {state, ExchangeHeads.apply(headers, changes, lowercase_names: true), buffered}
 
-            {:skip, reason} ->
+            {:ok, {:skip, reason}} ->
               {skip_request_body_rewrite(state, sid, headers, reason), headers, buffered}
           end
         else
@@ -3958,8 +4050,25 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
     status = status_int(find_pseudo(decoded, ":status"))
 
+    # The steps in a task of their own (`Streaming.PhaseTask`), waited for
+    # here: a step past its timeout is stopped with the task, and the
+    # exchange comes back with the stop that answers for it.
     {regular, outcomes, exchange} =
-      ResponsePipelineTransforms.apply_recorded(regular, applied_pipelines, exchange, status)
+      case PhaseTask.phase(
+             exchange,
+             "[H2HolderCodec] the response steps of exchange #{inspect(Map.get(exchange, :id))}",
+             fn ->
+               ResponsePipelineTransforms.apply_recorded(
+                 regular,
+                 applied_pipelines,
+                 exchange,
+                 status
+               )
+             end
+           ) do
+        {:ok, result} -> result
+        {:stopped, stopped} -> {regular, %{}, stopped}
+      end
 
     pseudo =
       case ResponsePipelineTransforms.status(exchange, status) do
@@ -4621,17 +4730,29 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         encoding = h2_header_value(headers, "content-encoding")
         content_type = h2_header_value(headers, "content-type")
         exchange = stream_exchange(state, sid)
+        hold = Map.get(entry, :response_hold) || response_hold(state, entry)
 
-        case BodyRewrite.rewrite(
-               body,
-               encoding,
-               Map.get(entry, :response_hold) || response_hold(state, entry),
-               transformations,
-               :response,
-               content_type,
-               exchange
+        rewrite = fn ->
+          BodyRewrite.rewrite(
+            body,
+            encoding,
+            hold,
+            transformations,
+            :response,
+            content_type,
+            exchange
+          )
+        end
+
+        case PhaseTask.phase(
+               exchange,
+               "[H2HolderCodec] the response body steps of stream #{sid}",
+               rewrite
              ) do
-          {:ok, new_body, rewritten, skipped, new_type, new_exchange} ->
+          {:stopped, stopped} ->
+            {put_stream_exchange(state, sid, stopped), headers, body}
+
+          {:ok, {:ok, new_body, rewritten, skipped, new_type, new_exchange}} ->
             typed = BodyRewrite.put_content_type(headers, new_type)
             changes = head_changes(exchange, new_exchange, :response)
 
@@ -4656,7 +4777,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
             sent = typed |> ExchangeHeads.apply(changes, lowercase_names: true)
             {state, put_content_length(sent, body_bytes(new_body)), new_body}
 
-          {:unchanged, skipped, new_exchange} ->
+          {:ok, {:unchanged, skipped, new_exchange}} ->
             changes = head_changes(exchange, new_exchange, :response)
 
             state =
@@ -4667,7 +4788,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
             {state, ExchangeHeads.apply(headers, changes, lowercase_names: true), body}
 
-          {:skip, reason} ->
+          {:ok, {:skip, reason}} ->
             {skip_response_body_rewrite(state, sid, reason), headers, body}
         end
     end
@@ -8706,7 +8827,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
     with [_ | _] <- applied,
          {:respond, _answer, handled} <-
-           PipelineHook.upstream_failure(applied, type, message, status, exchange) do
+           upstream_failure_phase(applied, type, message, status, exchange) do
       stop =
         handled.summary
         |> Map.put(:upstream_failure, true)
@@ -8719,6 +8840,21 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
       _ ->
         :none
+    end
+  end
+
+  # On error in a task of its own (`Streaming.PhaseTask`). A handler
+  # stopped at a step's timeout answers nothing: the proxy's own answer to
+  # the upstream failure stands, as when no handler answers, and the kill
+  # is logged (`Pipelines.StepWatchdog`).
+  defp upstream_failure_phase(applied, type, message, status, exchange) do
+    label = "[H2HolderCodec] On error of exchange #{inspect(exchange && Map.get(exchange, :id))}"
+
+    case PhaseTask.phase(exchange, label, fn ->
+           PipelineHook.upstream_failure(applied, type, message, status, exchange)
+         end) do
+      {:ok, result} -> result
+      {:stopped, _stopped} -> :none
     end
   end
 
@@ -11908,7 +12044,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         PipelineHook.abandon_response_fills(stream_exchange(state, sid))
         opts = with_answered_failure(opts, stream)
         stop_head_timer(stream)
-        stop_pending_decision(stream)
+        state = stop_pending_decision(state, stream)
         release_held_claims(stream)
         state = drop_source(state, sid)
 

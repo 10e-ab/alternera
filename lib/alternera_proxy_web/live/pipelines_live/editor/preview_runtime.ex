@@ -832,6 +832,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.PreviewRuntime do
     socket
     |> assign(preview_running: true, preview_stale: false, preview_generation: generation)
     |> start_async(:preview, fn ->
+      # A step past its timeout is stopped with this task
+      # (`Pipelines.StepWatchdog`): `handle_async` marks the preview failed.
+      Pipelines.StepWatchdog.enable()
       {generation, PreviewPanel.run(pipeline, exchange, user, tenant_id, opts)}
     end)
   end

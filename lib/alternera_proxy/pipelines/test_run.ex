@@ -46,6 +46,7 @@ defmodule AlterneraProxy.Pipelines.TestRun do
   alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.Evaluator
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Pipelines.StepWatchdog
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.Store.Scope
   alias AlterneraProxy.Pipelines.Store.Sweeper
@@ -133,14 +134,26 @@ defmodule AlterneraProxy.Pipelines.TestRun do
 
   # A run never outlives its cap, nor takes its caller down with it: it
   # runs unlinked, and an exception, a throw or an exit in it is its
-  # error result.
+  # error result. The task may be killed by a step's timeout
+  # (`Pipelines.StepWatchdog`): the run's error then names the step.
   defp guarded(fun, timeout_ms) do
-    task = Task.Supervisor.async_nolink(AlterneraProxy.TaskSupervisor, fn -> safe(fun) end)
+    task =
+      Task.Supervisor.async_nolink(AlterneraProxy.TaskSupervisor, fn ->
+        StepWatchdog.enable()
+        safe(fun)
+      end)
 
     case Task.yield(task, timeout_ms) || Task.shutdown(task, :brutal_kill) do
       {:ok, result} -> result
-      {:exit, reason} -> error(%{reason: :crash, message: "the run exited: #{inspect(reason)}"})
+      {:exit, reason} -> error(%{reason: :crash, message: exit_message(task.pid, reason)})
       nil -> error(%{reason: :timeout, limit_ms: timeout_ms})
+    end
+  end
+
+  defp exit_message(pid, reason) do
+    case StepWatchdog.verdict(pid) do
+      nil -> "the run exited: #{inspect(reason)}"
+      verdict -> Runner.killed_step_error(verdict).message
     end
   end
 

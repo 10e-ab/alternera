@@ -133,8 +133,12 @@ On HTTP/2 the first stage, the request-phase decision
 (`PipelineHook.decide/4`), does not run in the codec's event loop, which
 serves every stream of the connection: `dispatch_admitted_stream/5`
 starts it in a task (`start_decision/5`, under
-`AlterneraProxy.TaskSupervisor`, unlinked, answering by stream id and a
-token as the auth renewal does) and goes on to the next frame. Until
+`AlterneraProxy.TaskSupervisor`, unlinked and monitored, answering by
+stream id and a token as the auth renewal does) and goes on to the next
+frame. A task that dies before it answers (a step's timeout killed it,
+<<pipeline-time>>) is noticed by its `:DOWN` (`decision_down/4`), not at
+the bound: the stream is answered as a decision that failed closed
+naming the step, through the paths an answering decision takes. Until
 2026-11-02 the decision ran inline, and a stream whose steps waited (a
 Request step's call, a large body, a cache flight) held every other
 stream behind it. While it is pending the stream has an entry in the
@@ -1851,29 +1855,76 @@ the plugin call, is subtracted from the pipeline's entry in the
 exchange's `budgets` (microseconds, keyed by pipeline id), and the wait
 for the upstream between phases is not. A step gets `time_left_ms`,
 `min(timeout, budget left)`, in its context; a step that would start
-with no budget left fails with `deadline` without running. Script uses
-`time_left_ms` to stop itself (its sandbox's wall clock). A plugin whose
-`run_in_task?/1` answers true (Request) is called in a task of its own
-(`invoke/4`: `Task.Supervisor.async_nolink/4` under
-`AlterneraProxy.TaskSupervisor`, awaited with `Task.yield/2` for
+with no budget left fails with `deadline` without running. The budgets
+ride from the request phase to the later ones in the request's
+`:pipeline_state` and the codec's exchange.
+
+The time left is enforced for every plugin (since 2026-11-02;
+`docs/STEP_TIMEOUT_ENFORCEMENT.md` is the decision record), in one of
+three ways. Script stops itself: its sandbox's wall clock is
+`time_left_ms` (`Plugins.Script.Sandbox`). A plugin whose
+`run_in_task?/1` answers true (Request), a body step over the inline
+threshold and a step on a file-backed body are called in a task of their
+own (`invoke/4` → `invoke_in_task/5`: `Task.Supervisor.async_nolink/4`
+under `AlterneraProxy.TaskSupervisor`, awaited with `Task.yield/2` for
 `time_left_ms`, then `Task.shutdown(task, :brutal_kill)`): a task still
 running then fails the step with `timeout`, one that exits with
 `crashed`, and what the task held, a Request step's socket, closes with
-it. The task's `$callers` names the process that runs the decision.
-Every other plugin runs in that process and is not interrupted, so a step
-whose call took longer than its time fails afterwards with `timeout` (or
-`deadline` when the budget was the smaller), its result discarded
-(`overrun/6`). On HTTP/1.1 that process is the connection's, and a step
-that does not return holds that connection alone. On HTTP/2 the
-request-phase decision runs in a task of its own
-(<<h2-pending-decision>>), bounded by a wall clock
-(`config :alternera_proxy, :pipeline_decision_timeout_ms`, default the
-longest step timeout, `Runner.max_timeout_ms/0`, plus a second): a
-decision past it is killed and the stream answered 502, and the
-connection's other streams never waited on it. `stoppable?/1` marks the
-plugins whose timeout the editor shows (Script, Call, Request). The
-budgets ride from the request phase to the later ones in the request's
-`:pipeline_state` and the codec's exchange.
+it; the task's `$callers` names the process that runs the decision. In
+both of those the timeout is an ordinary step failure: the step's policy,
+a try's catch and On error apply. Call and For each stop between the
+steps they run, whose budget is capped at the step's time left.
+
+Every other plugin runs inline in the process that runs the decision,
+under `Pipelines.StepWatchdog` (`invoke_watched/4`): before the call the
+runner writes a row to the watchdog's ETS table and starts a BIF timer
+at `time_left_ms` aimed at the watchdog, and deletes the row and cancels
+the timer after (under 0.3 µs together). A timer that fires finds the
+row only when the step is still running (`:ets.take/2`, so a step that
+finished a moment before is never killed after the fact): the watchdog
+writes a verdict under the process's pid (the step, its pipeline, its
+phase and its time left), logs the kill and kills the process. The
+runner arms only in a process that said it may be killed
+(`StepWatchdog.enable/0`, carried into every decision task by
+`PipelineHook.decision_pdict_entries/0`), and never for a `stoppable?/1`
+plugin (Script, Call, For each, Request): those stop themselves and keep
+their policy. A killed step therefore ends the whole decision: its
+policy, a try and On error do not run (the frame died with the process),
+and the owner of the process answers for it. The owner monitors its task
+and, on `:DOWN`, reads the verdict (`PipelineHook.stopped_decision/2`
+for a request decision, `stopped_phase/2` for a response-side phase):
+the request fails closed with a `timeout` error naming the step
+(`Runner.killed_step_stop/2`, answered 502 as every `timeout` is,
+`Pipelines.ErrorAnswer.status/1`), served through the paths a
+pipeline's own failure takes and recorded as one. The outcomes of the
+steps before it are lost with the process. A task that died with no
+verdict (the VM's heap kill, an exit from outside) fails the request
+closed as `crashed` the same way (`decision_failed/3`, `phase_failed/3`).
+
+Where the phases run, so that a kill never takes a client's connection:
+on HTTP/2 the request-phase decision is a task the codec does not wait
+for (<<h2-pending-decision>>), monitored since 2026-11-02; on HTTP/1.1
+the connection process starts the decision in a task and waits for it
+(`H1PoolForwarder.decide_in_task/2`), since it has one request in flight
+and nothing to serve meanwhile. The response-side phases (the response
+head's steps, a held request or response body's steps, On error for an
+upstream failure) run in a task the codec waits for on both doors
+(`Streaming.PhaseTask.phase/3`: on HTTP/2 in the connection's loop, which
+other streams wait behind as they did when the phase ran inline). An On
+error stopped at a step's timeout answers nothing, and the proxy's own
+answer to the upstream failure stands. Every such task is bounded by the
+decision bound (`PhaseTask.bound_ms/0`:
+`config :alternera_proxy, :pipeline_decision_timeout_ms`, default the
+longest step timeout, `Runner.max_timeout_ms/0`, plus a second), the net
+under the watchdog: a phase past it is killed and the exchange fails
+closed with `timeout`. A streaming filter (`stream_chunk/2`) has no
+timeout: it runs per chunk in the codec's send path and is only
+measured. The watchdog is also enabled in a pipeline test run's task
+(`Pipelines.TestRun`) and a background preview's; a preview that runs in
+the editor's own process is not armed, and there a step's overrun is
+discarded after the fact (`overrun/6`), as every inline step's was
+before. `stoppable?/1` no longer decides whether the editor shows the
+Timeout field: every step has one.
 
 [[pipeline-calls]]
 ==== Pipeline calls

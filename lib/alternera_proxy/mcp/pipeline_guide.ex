@@ -926,7 +926,12 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   defp plugin(plugin) do
     meta = plugin.__plugin__()
     sides = Enum.map_join(plugin.sides(), ", ", &Map.fetch!(@side_labels, &1))
-    stop = if Catalogue.stoppable?(plugin), do: " A timeout stops it.", else: ""
+
+    stop =
+      if Catalogue.stoppable?(plugin),
+        do: " It stops itself at its timeout and its on_error policy applies.",
+        else: ""
+
     gate = if meta.feature, do: " Licence-gated (#{meta.feature}).", else: ""
 
     keys =

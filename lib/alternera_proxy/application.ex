@@ -280,6 +280,9 @@ defmodule AlterneraProxy.Application do
       # Kills a Script call process whose request went away first, or that
       # outlived its deadline.
       AlterneraProxy.Plugins.Script.Reaper,
+      # Kills the process running a pipeline step that ran past its time
+      # left (`docs/STEP_TIMEOUT_ENFORCEMENT.md`).
+      AlterneraProxy.Pipelines.StepWatchdog,
 
       # Failed web sign-in counters (per address, per account); read by the
       # sign-in action, so it must be up before the Endpoint.

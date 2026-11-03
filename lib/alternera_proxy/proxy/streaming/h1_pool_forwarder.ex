@@ -69,6 +69,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.Proxy.StreamBudget
   alias AlterneraProxy.Proxy.Streaming.BodyRateFloor
+  alias AlterneraProxy.Proxy.Streaming.PhaseTask
   alias AlterneraProxy.Proxy.Streaming.RetryPolicy
   alias AlterneraProxy.Proxy.Streaming.Termination
   alias AlterneraProxy.Proxy.TraceContext
@@ -1400,8 +1401,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     meta = meta_of(parsed)
     applied = meta.pipelines
 
-    case applied != [] and
-           PipelineHook.upstream_failure(applied, type, message, status, meta.exchange) do
+    case applied != [] and upstream_failure_phase(parsed, applied, type, message, status) do
       {:respond, answer, handled} ->
         parsed
         |> record_handler(applied, handled)
@@ -1414,6 +1414,21 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       false ->
         report_failure(state, type, message)
         {:none, parsed}
+    end
+  end
+
+  # On error in a task of its own (`phase_in_task/3`). A handler stopped
+  # at a step's timeout answers nothing: the proxy's own answer to the
+  # upstream failure stands, as when no handler answers, and the kill is
+  # logged (`Pipelines.StepWatchdog`).
+  defp upstream_failure_phase(parsed, applied, type, message, status) do
+    exchange = meta_of(parsed).exchange
+
+    case phase_in_task(exchange, "On error of exchange #{exchange_id_of(parsed)}", fn ->
+           PipelineHook.upstream_failure(applied, type, message, status, exchange)
+         end) do
+      {:ok, result} -> result
+      {:stopped, _stopped} -> false
     end
   end
 
@@ -1873,8 +1888,19 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     content_type = request_header(parsed, "content-type")
     exchange = exchange_of(parsed)
 
-    case BodyRewrite.rewrite(entity, encoding, hold, pipelines, :request, content_type, exchange) do
-      {:ok, new_entity, rewritten, skipped, new_type, new_exchange} ->
+    rewrite = fn ->
+      BodyRewrite.rewrite(entity, encoding, hold, pipelines, :request, content_type, exchange)
+    end
+
+    case phase_in_task(
+           exchange,
+           "the request body steps of exchange #{exchange_id_of(parsed)}",
+           rewrite
+         ) do
+      {:stopped, stopped} ->
+        put_exchange(parsed, stopped)
+
+      {:ok, {:ok, new_entity, rewritten, skipped, new_type, new_exchange}} ->
         changes = request_head_changes(exchange, new_exchange)
 
         parsed
@@ -1886,7 +1912,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         |> put_rewritten_meta(:request, rewritten, new_type || content_type)
         |> put_exchange(new_exchange)
 
-      {:unchanged, skipped, new_exchange} ->
+      {:ok, {:unchanged, skipped, new_exchange}} ->
         changes = request_head_changes(exchange, new_exchange)
 
         parsed
@@ -1895,7 +1921,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         |> record_request_body_outcome({:unchanged, skipped})
         |> put_exchange(new_exchange)
 
-      {:skip, reason} ->
+      {:ok, {:skip, reason}} ->
         skip_request_body_rewrite(parsed, nil, reason)
     end
   end
@@ -3289,46 +3315,130 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp run_pipeline_engine(%{tenant_id: nil}, parsed), do: {:unchanged, parsed}
 
   defp run_pipeline_engine(state, parsed) do
-    pipeline_request = build_pipeline_request(state, parsed)
+    pipeline_request = decision_request(state, parsed)
     body? = parsed.body_mode != :none
+    tenant_id = state.tenant_id
+    opts = pipeline_opts(state)
 
-    case PipelineHook.decide(pipeline_request, state.tenant_id, body?, pipeline_opts(state)) do
-      {:head, decision} -> handle_pipeline_decision(state, parsed, decision)
-      :read_body -> {:read_body, parsed}
+    case decide_in_task(pipeline_request, fn ->
+           PipelineHook.decide(pipeline_request, tenant_id, body?, opts)
+         end) do
+      {:ok, {:head, decision}} -> handle_pipeline_decision(state, parsed, decision)
+      {:ok, :read_body} -> {:read_body, parsed}
+      {:failed, tracked} -> {:unchanged, put_engine_outcome(parsed, tracked, [])}
+      :error -> {:unchanged, parsed}
     end
   rescue
-    e ->
-      Logger.warning(
-        "[H1PoolForwarder] Pipelines.Engine error: " <>
-          Exception.format(:error, e, __STACKTRACE__)
-      )
-
-      {:unchanged, parsed}
+    e -> engine_error(parsed, e, __STACKTRACE__)
   end
 
   # The rules again, once the body was read for them: `match_body` is
   # `{:ok, decoded}`, or `:unavailable` when it could not be (over the cap,
   # an unsupported coding), and then their body conditions fail.
   defp apply_pipelines_with_body(state, parsed, match_body) do
-    pipeline_request = build_pipeline_request(state, parsed)
+    pipeline_request = decision_request(state, parsed)
+    tenant_id = state.tenant_id
+    opts = pipeline_opts(state)
 
-    decision =
-      PipelineHook.with_body(
-        pipeline_request,
-        state.tenant_id,
-        match_body,
-        pipeline_opts(state)
-      )
-
-    handle_pipeline_decision(state, parsed, decision)
+    case decide_in_task(pipeline_request, fn ->
+           PipelineHook.with_body(pipeline_request, tenant_id, match_body, opts)
+         end) do
+      {:ok, decision} -> handle_pipeline_decision(state, parsed, decision)
+      {:failed, tracked} -> {:unchanged, put_engine_outcome(parsed, tracked, [])}
+      :error -> {:unchanged, parsed}
+    end
   rescue
-    e ->
-      Logger.warning(
-        "[H1PoolForwarder] Pipelines.Engine error: " <>
-          Exception.format(:error, e, __STACKTRACE__)
-      )
+    e -> engine_error(parsed, e, __STACKTRACE__)
+  end
 
-      {:unchanged, parsed}
+  # A raise while the request is built for the engine or its decision
+  # applied, outside the task: logged, and the request goes on unchanged,
+  # as a raise anywhere in the decision did when it ran inline.
+  defp engine_error(parsed, exception, stacktrace) do
+    Logger.warning(
+      "[H1PoolForwarder] Pipelines.Engine error: " <>
+        Exception.format(:error, exception, stacktrace)
+    )
+
+    {:unchanged, parsed}
+  end
+
+  # The request the decision runs on. It names this process as the
+  # exchange's owner (`pipeline_owner`, `Runner.flight_owner/1`): the
+  # decision runs in a task, and a cache flight it leads is led by this
+  # process, which outlives the task.
+  defp decision_request(state, parsed),
+    do: state |> build_pipeline_request(parsed) |> Map.put(:pipeline_owner, self())
+
+  # The decision in a task of its own (`Streaming.PhaseTask`), as the
+  # HTTP/2 codec runs it (`H2HolderCodec.start_decision/5`), so a step that
+  # runs past its timeout is stopped with the task (`Pipelines.StepWatchdog`)
+  # and never with this connection, and a decision that hangs ends at the
+  # bound with an answer instead of a held socket. This process has one
+  # request in flight and nothing to serve meanwhile, so it waits.
+  #
+  # `{:ok, result}` is what `decide` returned; `{:failed, request}` the
+  # request with the stop a decision that could not be made answers with
+  # (a step's timeout killed it, it died, or it ran past the bound), which
+  # the request's path serves as a pipeline's own failure; `:error` a
+  # decision that raised, logged, after which the request goes on as if
+  # no pipeline matched, as it did when the decision ran inline.
+  defp decide_in_task(request, decide) do
+    label =
+      "[H1PoolForwarder] the pipeline decision of exchange #{inspect(Map.get(request, :id))}"
+
+    case PhaseTask.run(decide, label) do
+      {:ok, result} ->
+        {:ok, result}
+
+      {:raised, kind, reason, stacktrace} ->
+        Logger.warning(
+          "[H1PoolForwarder] Pipelines.Engine error: " <>
+            Exception.format(kind, reason, stacktrace)
+        )
+
+        :error
+
+      {:died, pid, reason} ->
+        decision_died(pid, request, reason)
+
+      :bound ->
+        {:failed,
+         PipelineHook.decision_failed(
+           request,
+           "timeout",
+           "the pipelines did not decide the request in time"
+         )}
+    end
+  end
+
+  # A response-side phase in a task of its own, for the same reason
+  # (`PhaseTask.phase/3`), labelled for its log lines.
+  defp phase_in_task(exchange, label, phase),
+    do: PhaseTask.phase(exchange, "[H1PoolForwarder] " <> label, phase)
+
+  # The task died before it answered: a step's timeout killed it, and the
+  # request fails closed naming the step; any other death is logged and
+  # fails the request closed as a decision that could not be made.
+  defp decision_died(pid, request, reason) do
+    case PipelineHook.stopped_decision(pid, request) do
+      {:ok, tracked} ->
+        {:failed, tracked}
+
+      :none ->
+        Logger.error(
+          "[H1PoolForwarder] the pipeline decision of exchange " <>
+            "#{inspect(Map.get(request, :id))} exited: #{inspect(reason, limit: 10)}; " <>
+            "answering 502"
+        )
+
+        {:failed,
+         PipelineHook.decision_failed(
+           request,
+           "crashed",
+           "the pipeline decision process exited: #{inspect(reason, limit: 5)}"
+         )}
+    end
   end
 
   # Per-proxy-user pipeline-version pin (`proxy_user.compiled_pipelines_version`):
@@ -3843,17 +3953,36 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # rewritten, and `parsed` carrying the steps' response outcomes for the
   # pipeline executions (`Pipelines.StepOutcomes`).
   defp maybe_apply_response_transformations(parsed, status, resp_headers, raw_resp_head) do
+    case response_head_phase(parsed, status, resp_headers) do
+      {:ok, {new_headers, outcomes, exchange}} ->
+        parsed = parsed |> record_step_outcomes(:response, outcomes) |> put_exchange(exchange)
+        apply_response_head(parsed, status, resp_headers, raw_resp_head, new_headers)
+
+      {:stopped, exchange} ->
+        {put_exchange(parsed, exchange), status, resp_headers, raw_resp_head}
+    end
+  end
+
+  # The response head's steps in a task of their own (`phase_in_task/3`),
+  # when a matched pipeline has any; none is a call that returns at once.
+  defp response_head_phase(parsed, status, resp_headers) do
     applied = meta_of(parsed).pipelines
+    exchange = exchange_of(parsed)
 
-    {new_headers, outcomes, exchange} =
-      ResponsePipelineTransforms.apply_recorded(
-        resp_headers,
-        applied,
-        exchange_of(parsed),
-        status
-      )
+    run = fn ->
+      ResponsePipelineTransforms.apply_recorded(resp_headers, applied, exchange, status)
+    end
 
-    parsed = parsed |> record_step_outcomes(:response, outcomes) |> put_exchange(exchange)
+    if applied == [],
+      do: {:ok, run.()},
+      else:
+        phase_in_task(exchange, "the response steps of exchange #{exchange_id_of(parsed)}", run)
+  end
+
+  defp exchange_id_of(parsed), do: inspect(Map.get(parsed, :exchange_record_id))
+
+  defp apply_response_head(parsed, status, resp_headers, raw_resp_head, new_headers) do
+    exchange = exchange_of(parsed)
 
     new_status =
       written_status(parsed, status, ResponsePipelineTransforms.status(exchange, status))
@@ -10140,16 +10269,19 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         hold = response_hold(state, parsed)
         exchange = exchange_of(parsed)
 
-        case BodyRewrite.rewrite(
-               body,
-               encoding,
-               hold,
-               pipelines,
-               :response,
-               content_type,
-               exchange
+        rewrite = fn ->
+          BodyRewrite.rewrite(body, encoding, hold, pipelines, :response, content_type, exchange)
+        end
+
+        case phase_in_task(
+               exchange,
+               "the response body steps of exchange #{exchange_id_of(parsed)}",
+               rewrite
              ) do
-          {:ok, new_body, rewritten, skipped, new_type, new_exchange} ->
+          {:stopped, stopped} ->
+            {:as_is, put_exchange(parsed, stopped)}
+
+          {:ok, {:ok, new_body, rewritten, skipped, new_type, new_exchange}} ->
             parsed =
               parsed
               |> hold_body(rewritten)
@@ -10160,7 +10292,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
             {:rewritten, parsed, new_body, new_type}
 
-          {:unchanged, skipped, new_exchange} ->
+          {:ok, {:unchanged, skipped, new_exchange}} ->
             parsed =
               parsed
               |> record_body_outcome(:response, {:unchanged, skipped})
@@ -10169,7 +10301,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
             {:as_is, parsed}
 
-          {:skip, reason} ->
+          {:ok, {:skip, reason}} ->
             {:as_is, skip_response_body_rewrite(parsed, reason)}
         end
     end

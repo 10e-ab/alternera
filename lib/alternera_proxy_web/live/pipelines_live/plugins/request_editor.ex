@@ -42,8 +42,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.RequestEditor do
     * **Retry**, behind its own toggle (`Editor.StepFields.disclosure/1`): max
       attempts, delay, backoff and the outcomes retried.
 
-  The step's Timeout (ms) is the pipeline editor's, under Advanced: Request
-  is stoppable.
+  The step's Timeout (ms) is the pipeline editor's, under Advanced, as on
+  every step.
 
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
   which every DOM id and input name here starts with), `node_key`,

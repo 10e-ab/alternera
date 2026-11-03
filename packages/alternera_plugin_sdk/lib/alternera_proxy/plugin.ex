@@ -64,8 +64,14 @@ defmodule AlterneraProxy.Plugin do
   do. The runner contains a *fault* — a raise, throw or exit is a
   `crashed` failure, a wrong shape an `invalid_result`, a `load/1` that
   raises an unavailable step, a body step over its heap limit a
-  `memory_limit` — but not a hostile plugin: an inline head step has no
-  timeout of its own (`time_left_ms` is advice), and a streaming filter
+  `memory_limit`, and a step that runs past `time_left_ms` is stopped: an
+  inline step with the process that runs the decision, which then answers
+  the request as a `timeout` failure naming the step. That stop is a
+  `:kill`: no `after` or `rescue` in the step runs, and a process the
+  step linked to itself without trapping exits dies with it, so a step
+  that opens something outside the exchange should hold it in a process
+  it monitors, as Script's sandbox and Request's call do — but not a
+  hostile plugin: a streaming filter has no timeout, and one
   that returns outside its contract ends the forwarder's process. Whoever
   lists a module under `:alternera_proxy, :plugins` vouches for it the way
   they vouch for a dependency in `mix.exs`. A plugin's licensing is the
@@ -172,10 +178,14 @@ defmodule AlterneraProxy.Plugin do
   a choice that waits for the body it runs in the body phase, in a catch or
   On error in the phase of the error, in a called pipeline in the phase
   the Call step first runs in; Script, Transform and Request with such
-  settings), `stoppable?/1` (a timeout interrupts the step rather
-  than discarding a late result; the editor shows the timeout field only
-  then, and asks with `%{}` for the options, since it has no prepared
-  settings: the answer must not depend on them), `calls/1` (the pipelines the step calls, for the editor's
+  settings), `stoppable?/1` (the step stops itself at `time_left_ms` and
+  fails with `timeout` as an ordinary step failure, so its error policy,
+  a try and On error apply: Script, Call, For each and Request. Any other
+  step is stopped at its time left by a kill of the process running the
+  decision, which fails the request with `timeout` naming the step and
+  runs no policy or handler. The catalogue asks with `%{}` for the
+  options, since it has no prepared settings: the answer must not depend
+  on them), `calls/1` (the pipelines the step calls, for the editor's
   cycle note) and `run_in_task?/1` (the step waits on I/O: the runner runs
   it in a task of its own and kills the task at the step's time left, so
   the step is stopped, not waited for; the Request step).

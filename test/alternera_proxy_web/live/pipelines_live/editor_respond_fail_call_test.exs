@@ -3,8 +3,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRespondFailCallTest do
   The Respond, Fail and Call step editors in the pipeline editor: their
   fields are saved as the plugins read them; Call lists the tenant's other
   pipelines by name and notes a cycle; and the Timeout (ms) field is shown
-  only for the plugins whose `stoppable?/1` says a timeout interrupts them
-  (Script and Call), never for Respond, Fail or Rewrite.
+  on every step, since every plugin's timeout is enforced
+  (`Pipelines.StepWatchdog`).
   """
 
   use AlterneraProxyWeb.ConnCase, async: true
@@ -294,7 +294,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRespondFailCallTest do
   end
 
   describe "Timeout (ms)" do
-    test "is shown for Script and Call, not for Respond, Fail or Rewrite", %{
+    test "is shown on every step: Script, Call, Respond, Fail and Rewrite", %{
       conn: conn,
       pipeline: pipeline
     } do
@@ -302,12 +302,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRespondFailCallTest do
 
       for plugin <- ~w(script call respond fail rewrite), do: add_step(view, plugin)
 
-      assert has_element?(view, "#pipeline-step-before-0-timeout")
       assert has_element?(view, "label[for='pipeline-step-before-0-timeout']", "Timeout (ms)")
-      assert has_element?(view, "#pipeline-step-before-1-timeout")
-      refute has_element?(view, "#pipeline-step-before-2-timeout")
-      refute has_element?(view, "#pipeline-step-before-3-timeout")
-      refute has_element?(view, "#pipeline-step-before-4-timeout")
+
+      for index <- 0..4 do
+        assert has_element?(view, "#pipeline-step-before-#{index}-timeout")
+      end
 
       # Every step has its On failure policy.
       for index <- 0..4 do
