@@ -234,8 +234,10 @@ One branch and one PR.
 A variable holding a header is masked as that header, but only if the step's
 summary marks it (`header_vars`, `Pipelines.StepVars`). So a Set row from a header
 to a variable marks it, and refuses a path inside a variable, as a To row does
-(`Plugin.Targets`). A Transform copying a header to a variable marks nothing: an
-`Authorization` copied that way is recorded without the header's redaction.
+(`Plugin.Targets`). A Transform copying a header to a variable marks it too. It
+may write a path inside the variable, for stored steps' sake, and then the mark
+covers the whole variable; all the headers written to a path are not covered,
+because that mark works key by key on the variable's top level.
 
 ## A body that is not held
 

@@ -11,8 +11,9 @@ defmodule AlterneraProxy.Pipelines.StepVars do
   masking when it is shown (`shown/4`), the whole value either way, not
   fields inside it.
 
-  A variable a step wrote from a response header (a Request step's To row
-  `headers · etag`, or all its headers) is a header as well: the step's
+  A variable a step wrote from a header (a Request step's To row
+  `headers · etag`, or all its headers, a Set row, a Transform whose source
+  is a header) is a header as well: the step's
   summary marks it (`header_vars`, variable name to the header's
   lower-case name, `"*"` for all of them), and the header's own rules
   apply to its value too, key by key for all of them

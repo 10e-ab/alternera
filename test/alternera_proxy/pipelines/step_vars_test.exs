@@ -12,6 +12,7 @@ defmodule AlterneraProxy.Pipelines.StepVarsTest do
   import AlterneraProxy.TestHelpers
 
   alias AlterneraProxy.DataRedactor
+  alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.StepVars
   alias AlterneraProxy.SettingsCache
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
@@ -120,6 +121,107 @@ defmodule AlterneraProxy.Pipelines.StepVarsTest do
       assert first.vars["all"] == %{"secret" => redacted, "etag" => "v1"}
       assert first.vars["plain"]["secret"] =~ "kept"
       assert second.response.vars["cookie_var"] == redacted
+    end
+
+    # What a real step records: its outcome goes through the redaction.
+    defp recorded(plugin, settings, request, tenant_id) do
+      pipeline =
+        Map.merge(
+          %{id: "p", name: "t", tenant_id: nil},
+          Runner.prepare(%{on_receive: [%{"plugin" => plugin, "settings" => settings}]})
+        )
+
+      %Runner.Result{outcomes: [outcome]} = Runner.run_request(pipeline, request)
+
+      %{steps: [entry]} =
+        StepVars.redact_summary(%{steps: [Map.take(outcome, [:summary, :vars])]}, tenant_id)
+
+      entry.vars
+    end
+
+    defp header(name \\ "Secret"), do: %{"in" => "request_headers", "name" => name}
+    defp var(name), do: %{"in" => "vars", "name" => name}
+
+    @request %{headers: %{"Secret" => "s3cr3t", "Etag" => "v1"}}
+
+    test "recorded: a Transform's copy of a header is redacted as that header", ctx do
+      vars =
+        recorded(
+          "transform",
+          %{"source" => header(), "target" => var("copy")},
+          @request,
+          ctx.tenant.id
+        )
+
+      assert vars["copy"] == DataRedactor.redacted_value()
+    end
+
+    test "recorded: so is one a Transform changed on the way", ctx do
+      vars =
+        recorded(
+          "transform",
+          %{
+            "source" => header(),
+            "target" => var("copy"),
+            "actions" => [%{"action" => "prepend", "value" => "x-"}]
+          },
+          @request,
+          ctx.tenant.id
+        )
+
+      assert vars["copy"] == DataRedactor.redacted_value()
+    end
+
+    test "recorded: a path inside the variable marks all of it", ctx do
+      target = %{"in" => "vars", "name" => "copy", "path" => "a.b"}
+
+      vars =
+        recorded(
+          "transform",
+          %{"source" => header(), "target" => target},
+          @request,
+          ctx.tenant.id
+        )
+
+      assert vars["copy"] == DataRedactor.redacted_value()
+    end
+
+    test "recorded: all the headers are redacted key by key", ctx do
+      all = %{"in" => "request_headers"}
+
+      for {plugin, settings} <- [
+            {"transform", %{"source" => all, "target" => var("copy")}},
+            {"set", %{"values" => [%{"to" => var("copy"), "from" => all}]}}
+          ] do
+        vars = recorded(plugin, settings, @request, ctx.tenant.id)
+
+        assert inspect(vars["copy"]) =~ "v1"
+        refute inspect(vars["copy"]) =~ "s3cr3t"
+      end
+    end
+
+    test "recorded: a Set's copy of a header is redacted as that header", ctx do
+      vars =
+        recorded(
+          "set",
+          %{"values" => [%{"to" => var("copy"), "from" => header()}]},
+          @request,
+          ctx.tenant.id
+        )
+
+      assert vars["copy"] == DataRedactor.redacted_value()
+    end
+
+    test "recorded: a Transform that reads no header marks nothing", ctx do
+      vars =
+        recorded(
+          "transform",
+          %{"source" => %{"in" => "query", "name" => "q"}, "target" => var("copy")},
+          Map.put(@request, :query_string, "q=kept"),
+          ctx.tenant.id
+        )
+
+      assert vars["copy"] == "kept"
     end
 
     test "recorded: marks from another pipeline's summary apply", ctx do
