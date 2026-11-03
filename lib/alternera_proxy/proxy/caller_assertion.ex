@@ -264,12 +264,9 @@ defmodule AlterneraProxy.Proxy.CallerAssertion do
   defp signing_key(tenant_id) do
     now = System.monotonic_time(:millisecond)
 
-    case :ets.lookup(@table, tenant_id) do
-      [{^tenant_id, entry, expires}] when expires > now ->
-        {:ok, entry}
-
-      _ ->
-        load_signing_key(tenant_id, now)
+    case cached(@table, tenant_id, now) do
+      {:ok, entry} -> {:ok, entry}
+      :miss -> load_signing_key(tenant_id, now)
     end
   end
 
@@ -277,9 +274,14 @@ defmodule AlterneraProxy.Proxy.CallerAssertion do
     with {:ok, key} <- active_or_new(tenant_id),
          {:ok, jwk} <- private_jwk(key) do
       entry = %{kid: key.kid, jwk: jwk}
-      # The key may be new: a cached key set would not show it yet.
-      :ets.delete(@table, {:key_set, tenant_id})
-      :ets.insert(@table, {tenant_id, entry, now + Defaults.client_api_key_cache_ttl_ms()})
+
+      # The key may be new: a cached key set would not show it yet. Without
+      # the table (`init_cache/0` not run) the key is used uncached.
+      if :ets.whereis(@table) != :undefined do
+        :ets.delete(@table, {:key_set, tenant_id})
+        :ets.insert(@table, {tenant_id, entry, now + Defaults.client_api_key_cache_ttl_ms()})
+      end
+
       {:ok, entry}
     else
       {:error, error} ->

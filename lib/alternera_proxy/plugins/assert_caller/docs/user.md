@@ -59,6 +59,13 @@ The token carries:
 | `scope` | The caller's scopes, space-separated, when it has any |
 | `iat`, `nbf`, `exp`, `jti` | When it was made, from when and until when it is valid, and a random id |
 
+`sub` alone does not tell a proxy user from a token caller: the subject
+of a token caller mapped to no proxy user is whatever its issuer wrote,
+and an issuer can write one that looks like a proxy user's id. An
+upstream that grants by identity reads `proxy_user_id` for a proxy
+user, and `token_iss` with `token_sub` for a token caller, never `sub`
+on its own.
+
 The upstream fetches the public keys from
 `https://<proxy>/.well-known/alternera/<tenant id>/jwks.json`, the
 issuer followed by `/jwks.json`, which any JWT library takes as its key
