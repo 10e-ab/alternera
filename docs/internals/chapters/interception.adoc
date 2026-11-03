@@ -6752,7 +6752,10 @@ nothing. `mock_overdue/3` ends a wait at the mock's stored delay, which has
 no ceiling, plus `@mock_execution_bound_ms` (135,000, the longest queue,
 script and script `delay` with a margin; `:mock_execution_bound_ms`
 overrides it): the task is killed, the error logged, and the stream goes on
-as for a mock that raised, upstream or to the pipeline's answer. A reset kills the task (`stop_pending_decision/1`),
+as for a mock that raised, upstream or to the pipeline's answer. The task
+is monitored in `decision_monitors` as a decision's is, so one that dies
+before it answers is noticed by its `:DOWN` (`decision_down/4`) and goes on
+the same way at once. A reset kills the task (`stop_pending_decision/2`),
 `MockConcurrency`'s monitor gives back the slot or the queue place, and a
 switched mock's pipeline answer is released with it.
 

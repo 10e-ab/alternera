@@ -296,6 +296,39 @@ defmodule AlterneraProxy.Proxy.Streaming.H2MockWaitTest do
     usage_reaches(mock, %{active: 0, queued: 0})
   end
 
+  test "a mock task that dies is noticed at once and the stream goes upstream", ctx do
+    mock = mock!(ctx.tenant, "/delayed", %{response_delay_ms: 5_000, concurrency_limit: 1})
+
+    conn = connect(ctx.tenant.id)
+    conn = send_request(conn, 1, get_headers(ctx.authority, "/delayed"))
+    usage_reaches(mock, %{active: 1, queued: 0})
+
+    started = System.monotonic_time(:millisecond)
+    Process.exit(mock_task(), :kill)
+    {_conn, "200", "upstream", _headers} = read_response(conn, 1)
+    assert elapsed_ms(started) < 1_000
+
+    usage_reaches(mock, %{active: 0, queued: 0})
+  end
+
+  # The task executing this test's mock: the one under the task supervisor
+  # whose callers lead back to this test.
+  defp mock_task do
+    test = self()
+
+    [pid] =
+      AlterneraProxy.TaskSupervisor
+      |> Task.Supervisor.children()
+      |> Enum.filter(fn pid ->
+        case Process.info(pid, :dictionary) do
+          {:dictionary, dict} -> test in Keyword.get(dict, :"$callers", [])
+          nil -> false
+        end
+      end)
+
+    pid
+  end
+
   test "a mock's stored delay is not cut short by the bound", ctx do
     Application.put_env(:alternera_proxy, :mock_execution_bound_ms, 100)
     on_exit(fn -> Application.delete_env(:alternera_proxy, :mock_execution_bound_ms) end)
