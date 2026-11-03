@@ -8,6 +8,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyJwtCertSignInTest do
   `ReverseProxySignInTest`; the HTTP/2 door's twins in `ReverseProxyH2Test`.
   """
 
+  # async: false — shared reverse listeners, the global :features env and named sign-in caches.
   use AlterneraProxy.DataCase, async: false
 
   @moduletag :integration

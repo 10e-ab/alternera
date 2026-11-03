@@ -4,6 +4,7 @@ defmodule AlterneraProxy.Integration.Pipelines.CallerGroupTest do
   proxy user in that group: `Pipelines.Engine.apply_pipelines/3` stamps the
   caller's groups before it matches (`Proxy.CallerGroups`).
   """
+  # async: false — creates and drops the tenant's pipeline_executions partitions (DDL).
   use AlterneraProxy.DataCase, async: false
   import AlterneraProxy.PipelineFactory
   import AlterneraProxy.TestHelpers, only: [create_tenant: 0, create_proxy_user: 2]

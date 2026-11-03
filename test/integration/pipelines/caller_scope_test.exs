@@ -6,6 +6,7 @@ defmodule AlterneraProxy.Integration.Pipelines.CallerScopeTest do
   block refuses.
   """
 
+  # async: false — sets the global :features application env (client_auth).
   use AlterneraProxy.DataCase, async: false
 
   @moduletag :integration

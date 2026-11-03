@@ -4,6 +4,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditorCallerTypesTest do
   under the `client_auth` licence, which is what signs a caller in, and the
   tests editor leaves them out.
   """
+  # async: false — sets the global :features application env (client_auth).
   use ExUnit.Case, async: false
 
   alias AlterneraProxyWeb.Components.ConditionEditor
