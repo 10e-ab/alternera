@@ -636,7 +636,7 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
         active: false,
         verify: :verify_none,
         alpn_advertised_protocols: Keyword.get(opts, :alpn, ["http/1.1"])
-      ] ++ sni_opts
+      ] ++ sni_opts ++ Keyword.get(opts, :ssl, [])
 
     case :ssl.connect(@localhost, port, ssl_opts, timeout) do
       {:ok, socket} -> {:ok, %{transport: :ssl, socket: socket}}

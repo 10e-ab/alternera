@@ -1425,7 +1425,9 @@ What each one does exactly:
   found case-insensitively. Set and Modify store the name as you typed
   it; Remove is case-insensitive. Add, Set and Modify values are
   templates: `${client_ip}`, `${request_id}`, `${timestamp}` (Unix
-  seconds), `${method}`, `${path}`, `${path.<name>}` (a
+  seconds), `${method}`, `${path}`, `${client_cert.<field>}` (the verified
+  [client certificate](reverse-proxy.md#client-certificates) of a reverse
+  site that asks for one), `${path.<name>}` (a
   [path template](#path-templates) value),
   [`${allowed_methods}`](#answering-405-when-the-path-takes-another-method)
   (empty on the response), `${var.<name>}` and `${var.<name>.<path>}`

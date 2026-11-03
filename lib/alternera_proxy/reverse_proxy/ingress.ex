@@ -510,7 +510,10 @@ defmodule AlterneraProxy.ReverseProxy.Ingress do
             method: :reverse_site,
             ip: client_ip,
             tenant_id: entry.tenant_id,
-            inbound_connection_id: inbound_id
+            inbound_connection_id: inbound_id,
+            # The verified client certificate's identity, nil without one
+            # (`SSL.ClientIdentity`): the pipelines read it as `client_cert`.
+            client_cert: Map.get(meta, :client_cert)
           },
           inbound_connection_id: inbound_id,
           # `fixed_upstream` is nil for an answer-only site: a request no

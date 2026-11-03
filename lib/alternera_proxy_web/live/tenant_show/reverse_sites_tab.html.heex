@@ -83,6 +83,15 @@
         >
           {connection_cap_label(site.max_concurrent_connections)}
         </div>
+        <div :if={site.client_certificate != :off} class="mt-0.5">
+          <.alternera_badge
+            id={"site-client-certificate-#{site.id}"}
+            color={if site.client_certificate == :required, do: "blue", else: "gray"}
+            title="Whether the TLS listener asks this site's clients for a certificate"
+          >
+            {client_certificate_label(site.client_certificate)}
+          </.alternera_badge>
+        </div>
       </:col>
       <:col :let={site} label="Upstream" class="w-56 flex-shrink-0">
         <div class="font-mono text-gray-700 dark:text-gray-300 truncate">
@@ -265,6 +274,38 @@
           options={Enum.map(@server_certificates, &{&1.id, &1.name})}
           prompt="None (plain HTTP only)"
           help="TLS certificate presented to inbound clients. Upload certificates in the Server Certificates section below."
+        />
+
+        <.alternera_select
+          id="reverse-site-client-certificate"
+          label="Client Certificate"
+          name="site_form[client_certificate]"
+          value={@site_form["client_certificate"]}
+          options={client_certificate_options()}
+          help="Whether the TLS listener asks this site's clients for a certificate. Optional lets a client without one through; Required refuses it in the handshake."
+        />
+
+        <%!-- Hidden while client certificates are off, so switching back
+             brings the pasted bundle back; saving with Off clears it. --%>
+        <input
+          :if={@site_form["client_certificate"] in [nil, "off"]}
+          type="hidden"
+          name="site_form[client_ca_pem]"
+          value={@site_form["client_ca_pem"]}
+        />
+
+        <.alternera_input
+          :if={@site_form["client_certificate"] not in [nil, "off"]}
+          id="reverse-site-client-ca-pem"
+          label="Client CA bundle (PEM)"
+          type="textarea"
+          rows={5}
+          name="site_form[client_ca_pem]"
+          value={@site_form["client_ca_pem"]}
+          placeholder="-----BEGIN CERTIFICATE-----"
+          class="font-mono"
+          help="The CA certificates a client certificate must chain to. Needs a server certificate."
+          required
         />
 
         <.alternera_checkbox

@@ -43,6 +43,7 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
   }
 
   alias AlterneraProxy.Proxy.ReverseSite.Validations.{
+    ClientCertificateSettings,
     FeatureLicensed,
     HostnameCount,
     HostnameSyntax,
@@ -109,6 +110,8 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
       :send_server_timing,
       :server_certificate_id,
       :max_concurrent_connections,
+      :client_certificate,
+      :client_ca_pem,
       :hostnames,
       :inserted_at,
       :updated_at
@@ -137,7 +140,9 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
         :send_request_start,
         :send_server_timing,
         :server_certificate_id,
-        :max_concurrent_connections
+        :max_concurrent_connections,
+        :client_certificate,
+        :client_ca_pem
       ]
 
       argument :hostnames, {:array, :string} do
@@ -152,6 +157,7 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
       validate {HostnameCount, []}
       validate {UpstreamAllOrNone, []}
       validate {UpstreamHostAllowed, []}
+      validate {ClientCertificateSettings, []}
 
       change {EnforceSiteLimit, []}
       change {EnforceCertificateReference, []}
@@ -175,7 +181,9 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
         :send_request_start,
         :send_server_timing,
         :server_certificate_id,
-        :max_concurrent_connections
+        :max_concurrent_connections,
+        :client_certificate,
+        :client_ca_pem
       ]
 
       argument :hostnames, {:array, :string} do
@@ -188,6 +196,7 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
       validate {HostnameCount, []}
       validate {UpstreamAllOrNone, []}
       validate {UpstreamHostAllowed, []}
+      validate {ClientCertificateSettings, []}
 
       change {EnforceCertificateReference, []}
       change {ManageHostnames, []}
@@ -370,6 +379,23 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
       constraints min: 1
 
       description "Most client connections this site holds open at once; empty means no cap of its own (the tenant's connection quota still applies). Further connections are refused with 503, or GOAWAY on HTTP/2."
+    end
+
+    attribute :client_certificate, :atom do
+      allow_nil? false
+      default :off
+      public? true
+      constraints one_of: [:off, :optional, :required]
+
+      description "Whether the TLS listener asks this site's clients for a certificate: off asks for none, optional asks and lets a client without one through, required refuses a client without one in the handshake. A certificate sent is verified against the client CA bundle either way, and its identity reaches the site's pipelines as ${client_cert.*}."
+    end
+
+    attribute :client_ca_pem, :string do
+      allow_nil? true
+      public? true
+      constraints max_length: 262_144
+
+      description "PEM bundle of the CA certificates a client certificate must chain to. Needed unless client_certificate is off."
     end
 
     create_timestamp :inserted_at, public?: true

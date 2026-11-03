@@ -149,6 +149,15 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
         description "UUID of a server certificate for TLS serving (null = plain HTTP only)"
       end
 
+      argument :client_certificate, :atom do
+        description "Ask clients for a TLS certificate: off (default), optional (verify one if sent) or required (refuse a client without one). Needs a server certificate and client_ca_pem. The verified identity reaches the site's pipelines as ${client_cert.subject}, .common_name, .sans, .issuer, .serial, .fingerprint and .not_after"
+        constraints one_of: [:off, :optional, :required]
+      end
+
+      argument :client_ca_pem, :string do
+        description "PEM bundle of the CA certificates a client certificate must chain to"
+      end
+
       argument :max_concurrent_connections, :integer do
         description "Most client connections this site holds open at once, counted per node (minimum 1). Null or omitted on create means no cap of its own; the tenant's connection quota still applies on top. Further connections are refused with 503, or GOAWAY on HTTP/2."
         constraints min: 1
@@ -173,7 +182,9 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
               :send_request_start,
               :send_server_timing,
               :server_certificate_id,
-              :max_concurrent_connections
+              :max_concurrent_connections,
+              :client_certificate,
+              :client_ca_pem
             ])
             |> Map.reject(fn {_k, v} -> is_nil(v) end)
 
@@ -257,6 +268,15 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
         description "UUID of a server certificate for TLS serving"
       end
 
+      argument :client_certificate, :atom do
+        description "Ask clients for a TLS certificate: off (default), optional (verify one if sent) or required (refuse a client without one). Needs a server certificate and client_ca_pem. The verified identity reaches the site's pipelines as ${client_cert.subject}, .common_name, .sans, .issuer, .serial, .fingerprint and .not_after"
+        constraints one_of: [:off, :optional, :required]
+      end
+
+      argument :client_ca_pem, :string do
+        description "PEM bundle of the CA certificates a client certificate must chain to"
+      end
+
       argument :max_concurrent_connections, :integer do
         description "Most client connections this site holds open at once, counted per node (minimum 1). Send null to clear the cap (no cap of its own; the tenant's connection quota still applies); leave it out to keep the current value. Further connections are refused with 503, or GOAWAY on HTTP/2."
         constraints min: 1
@@ -281,7 +301,9 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
               :send_request_start,
               :send_server_timing,
               :server_certificate_id,
-              :max_concurrent_connections
+              :max_concurrent_connections,
+              :client_certificate,
+              :client_ca_pem
             ])
             |> Map.reject(fn {_k, v} -> is_nil(v) end)
             |> keep_explicit_cap_nil(input.arguments)
@@ -685,6 +707,8 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
       send_server_timing: site.send_server_timing,
       server_certificate_id: site.server_certificate_id,
       max_concurrent_connections: site.max_concurrent_connections,
+      client_certificate: site.client_certificate,
+      client_ca_pem: site.client_ca_pem,
       inserted_at: site.inserted_at,
       updated_at: site.updated_at
     }

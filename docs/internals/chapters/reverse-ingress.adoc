@@ -87,7 +87,21 @@ the hello extensions, and resolves the site with `SiteCache.match/1`:
   registered are indistinguishable from each other: the cache holds none
   of them.
 
-No client certificate is requested on this door. The site resolved at hello
+A client certificate is requested only for a site whose `client_certificate`
+is `:optional` or `:required` (`Listener.client_certificate_options/1`). The
+continue options then add `verify: :verify_peer`, the site's client CA bundle
+as `cacerts` (decoded to DER once per refresh, in `SiteCache.build_entry/2`)
+and `fail_if_no_peer_cert` for `:required`. The default `verify_fun` stands,
+so an expired, unknown or wrongly signed certificate fails the handshake in
+both modes. After the handshake `:ssl.peercert/1` gives the certificate, and
+`SSL.ClientIdentity.from_der/1` turns it into the map the TLS metadata carries
+as `client_cert`. `Ingress.dispatch/7` puts it in `auth_info`, and the H1 and
+H2 codecs copy it onto the pipeline request as `client_cert`, the request fact
+behind `${client_cert.<field>}` and a script's `req.client_cert`
+(`Plugin.Variables`). A site set to `:off` gets no verify options at all.
+Revocation is not checked.
+
+The site resolved at hello
 time is pinned and handed to the ingress, so a later `Host` header cannot
 steer the connection to another site. After the handshake,
 `:ssl.negotiated_protocol/1` selects the entry point: `h2` goes to

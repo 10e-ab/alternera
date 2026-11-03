@@ -308,6 +308,46 @@ defmodule AlterneraProxy.SSL.X509 do
     rdn_string(otp_tbs_certificate(tbs, :subject))
   end
 
+  @doc "Readable issuer string, in the form `subject_string/1` gives."
+  @spec issuer_string(tuple()) :: String.t()
+  def issuer_string(otp_cert) do
+    tbs = otp_certificate(otp_cert, :tbsCertificate)
+    rdn_string(otp_tbs_certificate(tbs, :issuer))
+  end
+
+  @subject_alt_name_oid {2, 5, 29, 17}
+
+  @doc """
+  The certificate's DNS names, email addresses and URIs from its
+  subjectAltName extension, each as text, in the extension's order; `[]`
+  without one. Other name forms are left out.
+  """
+  @spec subject_alt_names(tuple()) :: [String.t()]
+  def subject_alt_names(otp_cert) do
+    tbs = otp_certificate(otp_cert, :tbsCertificate)
+
+    case otp_tbs_certificate(tbs, :extensions) do
+      extensions when is_list(extensions) ->
+        Enum.find_value(extensions, [], fn ext ->
+          if extension(ext, :extnID) == @subject_alt_name_oid,
+            do: alt_names(extension(ext, :extnValue))
+        end)
+
+      _none ->
+        []
+    end
+  rescue
+    _ -> []
+  end
+
+  defp alt_names(names) when is_list(names) do
+    for {type, value} <- names,
+        type in [:dNSName, :rfc822Name, :uniformResourceIdentifier],
+        do: to_string(value)
+  end
+
+  defp alt_names(_other), do: []
+
   @doc "The subject's CN attribute, or `nil`. Takes an RDN sequence, not a certificate."
   @spec common_name(term()) :: String.t() | nil
   def common_name({:rdnSequence, rdns}) do

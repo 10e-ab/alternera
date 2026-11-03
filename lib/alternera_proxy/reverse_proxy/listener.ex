@@ -31,8 +31,15 @@ defmodule AlterneraProxy.ReverseProxy.Listener do
   A one-shot `:ssl.handshake/3` with only an `sni_fun` cannot implement
   this: OTP requires a certificate in the base server options and fails
   with `{:options, {:certs_keys, :cert_and_key_required}}` before reading
-  the ClientHello (verified empirically). No client certificate is ever
-  requested (no `verify`/CA options at all — FR-017).
+  the ClientHello (verified empirically).
+
+  A client certificate is requested only for a site whose
+  `client_certificate` is `:optional` or `:required`: the continue options
+  then verify the client's chain against the site's client CA bundle, and
+  `:required` refuses a client that sends none. A site set to `:off` asks
+  for none (no `verify`/CA options at all). A verified certificate's
+  identity (`SSL.ClientIdentity`) goes to the ingress in the TLS metadata
+  as `:client_cert`.
 
   The SNI-matched site is pinned for FR-003 by construction — the entry
   resolved at hello time is handed directly to the ingress. Post-handshake,
@@ -52,6 +59,7 @@ defmodule AlterneraProxy.ReverseProxy.Listener do
   alias AlterneraProxy.Proxy.ProxyHelpers
   alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.ReverseProxy.Ingress
+  alias AlterneraProxy.SSL.ClientIdentity
   alias AlterneraProxy.SSL.TLSConfig
 
   @handshake_timeout_ms 10_000
@@ -379,7 +387,7 @@ defmodule AlterneraProxy.ReverseProxy.Listener do
               # requests a client certificate, so it has nothing to keep the
               # list permissive for — and a SHA-1-signed SITE certificate is
               # still served either way (also measured).
-            ]
+            ] ++ client_certificate_options(entry)
 
         case :ssl.handshake_continue(hello_socket, continue_opts, @handshake_timeout_ms) do
           {:ok, ssl_socket} ->
@@ -398,7 +406,8 @@ defmodule AlterneraProxy.ReverseProxy.Listener do
 
             tls_meta = %{
               sni_hostname: SiteCache.Matcher.normalize(sni),
-              alpn_protocol: alpn
+              alpn_protocol: alpn,
+              client_cert: client_identity(ssl_socket, entry)
             }
 
             emit_reverse(
@@ -443,6 +452,28 @@ defmodule AlterneraProxy.ReverseProxy.Listener do
         _ = :ssl.handshake_cancel(hello_socket)
     end
   end
+
+  # A site that asks for a client certificate verifies the chain against its
+  # client CA bundle; `fail_if_no_peer_cert` makes `:required` refuse a
+  # client that sends none in the handshake, with `certificate_required`.
+  # The default `verify_fun` stands, so an expired, unknown or wrongly
+  # signed certificate fails the handshake in both modes.
+  defp client_certificate_options(%{client_certificate: mode, client_cas: [_ | _] = cas})
+       when mode in [:optional, :required] do
+    [verify: :verify_peer, cacerts: cas, fail_if_no_peer_cert: mode == :required]
+  end
+
+  defp client_certificate_options(_entry), do: []
+
+  defp client_identity(ssl_socket, %{client_certificate: mode})
+       when mode in [:optional, :required] do
+    case :ssl.peercert(ssl_socket) do
+      {:ok, der} -> ClientIdentity.from_der(der)
+      {:error, _no_certificate} -> nil
+    end
+  end
+
+  defp client_identity(_ssl_socket, _entry), do: nil
 
   defp site_cert_options(%{cert_id: cert_id, tenant_id: tenant_id, hostname: hostname})
        when is_binary(cert_id) do
