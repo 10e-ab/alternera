@@ -198,6 +198,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
           optional(:request_id) => String.t(),
           optional(:timestamp) => integer(),
           optional(:client_ip) => String.t(),
+          optional(:client_cert) => map(),
           optional(:path_params) => %{String.t() => String.t()},
           optional(:allowed_methods) => [String.t()]
         }
@@ -1043,7 +1044,7 @@ defmodule AlterneraProxy.Plugins.Script.Lua do
 
   # A message as a Lua table: an object of `headers`, `query`, `body` and
   # `content_type`, and on the request its facts (`path`, `method`,
-  # `request_id`, `timestamp`, `client_ip`; `Variables.request_facts/0`),
+  # `request_id`, `timestamp`, `client_ip`, `client_cert`; `Variables.request_facts/0`),
   # `path_params` (an object, empty without a path template)
   # and, for a script that reads it, `allowed_methods` (a sequence), a key left out when its value
   # is nil (so a script's `if req.body then` reads as it should;

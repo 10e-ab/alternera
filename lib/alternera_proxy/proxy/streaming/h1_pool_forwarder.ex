@@ -2899,6 +2899,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       # mock_version/spy_version pinning; without it those overrides always
       # fall back to the tenant-level active version.
       auth_info: Map.get(state, :auth_info),
+      # A reverse site's verified client certificate (`SSL.ClientIdentity`),
+      # `${client_cert.<field>}` and a script's `req.client_cert`.
+      client_cert: client_cert_of(state),
       body: <<>>,
       call_depth: Map.get(parsed, :call_depth, 0),
       # What the head declares, for the `has_request_body` condition: a
@@ -2909,6 +2912,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     |> with_no_upstream(state)
     |> with_upstream_url(state)
   end
+
+  defp client_cert_of(%{auth_info: %{client_cert: cert}}), do: cert
+  defp client_cert_of(_state), do: nil
 
   # An answer-only reverse site (`fixed_upstream: nil`) tells the runner so:
   # a cascade that ends at an Upstream step then fails `no_upstream` and

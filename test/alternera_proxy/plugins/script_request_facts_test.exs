@@ -176,6 +176,49 @@ defmodule AlterneraProxy.Plugins.ScriptRequestFactsTest do
     same_but_time(from_script, from_template)
   end
 
+  describe "the client certificate" do
+    @cert %{
+      subject: "O=Acme,CN=orders",
+      issuer: "CN=Partner CA",
+      common_name: "orders",
+      sans: ["orders.acme.test", "ops@acme.test"],
+      serial: "42",
+      fingerprint: "ab12",
+      not_after: "2027-11-03T00:00:00Z"
+    }
+
+    test "a script and a template read the verified identity" do
+      p =
+        pipeline(%{
+          on_receive: [
+            script(
+              "return req.client_cert.common_name .. '|' .. req.client_cert.sans[2]",
+              var("seen")
+            ),
+            set("X-Client", "${client_cert.subject}|${client_cert.sans}|${client_cert.nope}")
+          ]
+        })
+
+      %{message: request} = Runner.run_request(p, Map.put(@request, :client_cert, @cert))
+      assert request.pipeline_vars["seen"] == "orders|ops@acme.test"
+      assert request.headers["X-Client"] == "O=Acme,CN=orders|orders.acme.test,ops@acme.test|"
+    end
+
+    test "without a certificate the script sees nil and a template reads empty" do
+      p =
+        pipeline(%{
+          on_receive: [
+            script("return tostring(req.client_cert == nil)", var("none")),
+            set("X-Client", "[${client_cert.common_name}]")
+          ]
+        })
+
+      %{message: request} = Runner.run_request(p, @request)
+      assert request.pipeline_vars["none"] == "true"
+      assert request.headers["X-Client"] == "[]"
+    end
+  end
+
   describe "a stream script" do
     @each """
     function each(record)

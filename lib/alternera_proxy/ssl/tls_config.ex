@@ -144,7 +144,8 @@ defmodule AlterneraProxy.SSL.TLSConfig do
   still authenticate at the ingress. Nothing in OTP's documentation promises
   the separation, which is why `secure_ingress_tls_accept_test.exs` asserts
   the measured outcome. Only the secure ingress sets this option; the
-  reverse listener requests no client certificate and leaves it unset.
+  reverse listener leaves it unset, and asks for a client certificate only
+  for a site that wants one.
   """
   @spec server_signature_algs_cert() :: [atom() | {atom(), atom()}]
   def server_signature_algs_cert do

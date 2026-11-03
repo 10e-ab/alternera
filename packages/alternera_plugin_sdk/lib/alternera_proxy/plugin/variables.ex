@@ -102,6 +102,7 @@ defmodule AlterneraProxy.Plugin.Variables do
     |> String.replace("${timestamp}", fn _ -> to_string(request_fact(:timestamp, data)) end)
     |> String.replace("${method}", fn _ -> request_fact(:method, data) end)
     |> String.replace("${path}", fn _ -> request_fact(:path, data) end)
+    |> substitute_client_cert(data)
     |> substitute_allowed_methods(data)
     |> substitute_path_params(data[:path_params])
     |> substitute_outputs_and_inputs(
@@ -109,6 +110,29 @@ defmodule AlterneraProxy.Plugin.Variables do
       data[:pipeline_input],
       data[:pipeline_context]
     )
+  end
+
+  @client_cert_field ~r/\$\{client_cert\.([a-z_]{1,32})\}/
+
+  # `${client_cert.<field>}`: a field of the verified client certificate a
+  # reverse site asked for (`request_fact(:client_cert, …)`); nothing
+  # without one, or for a field it does not have. `sans` reads as its
+  # names joined with a comma.
+  defp substitute_client_cert(value, data) do
+    if String.contains?(value, "${client_cert.") do
+      cert = request_fact(:client_cert, data) || %{}
+
+      Regex.replace(@client_cert_field, value, fn _whole, field ->
+        case Enum.find(cert, fn {key, _} -> to_string(key) == field end) do
+          {_key, names} when is_list(names) -> Enum.join(names, ",")
+          {_key, nil} -> ""
+          {_key, text} -> to_string(text)
+          nil -> ""
+        end
+      end)
+    else
+      value
+    end
   end
 
   @path_param ~r/\$\{path\.([A-Za-z_][A-Za-z0-9_]{0,63})\}/
@@ -193,10 +217,10 @@ defmodule AlterneraProxy.Plugin.Variables do
   defp as_text({:ok, other}), do: Jason.encode!(other)
   defp as_text(:error), do: ""
 
-  @request_facts [:path, :method, :request_id, :timestamp, :client_ip]
+  @request_facts [:path, :method, :request_id, :timestamp, :client_ip, :client_cert]
 
   @typedoc "A request fact `request_fact/2` reads."
-  @type request_fact :: :path | :method | :request_id | :timestamp | :client_ip
+  @type request_fact :: :path | :method | :request_id | :timestamp | :client_ip | :client_cert
 
   @doc "The request facts, in the order a script's `req` lists them (`Plugins.Script`)."
   @spec request_facts() :: [request_fact()]
@@ -210,15 +234,19 @@ defmodule AlterneraProxy.Plugin.Variables do
   query, as the exchange holds it at that point (after an earlier
   Rewrite of it); `:timestamp` the current Unix time in seconds, an
   integer. A request without one reads `"unknown"`, a new
-  `generate_request_id/0`, `"GET"` or `"/"`.
+  `generate_request_id/0`, `"GET"` or `"/"`. `:client_cert` is the
+  verified client certificate's identity a reverse site asked for, a map
+  of `subject`, `issuer`, `common_name`, `sans`, `serial`, `fingerprint`
+  and `not_after`, or `nil` without one.
   """
   @spec request_fact(request_fact(), map() | nil) ::
-          String.t() | integer()
+          String.t() | integer() | map() | nil
   def request_fact(:timestamp, _request), do: System.system_time(:second)
   def request_fact(:client_ip, request), do: fact(request, :client_ip) || "unknown"
   def request_fact(:request_id, request), do: fact(request, :request_id) || generate_request_id()
   def request_fact(:method, request), do: fact(request, :method) || "GET"
   def request_fact(:path, request), do: fact(request, :path) || "/"
+  def request_fact(:client_cert, request), do: fact(request, :client_cert)
 
   defp fact(request, key) when is_map(request), do: Map.get(request, key)
   defp fact(nil, _key), do: nil

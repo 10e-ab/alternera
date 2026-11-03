@@ -26,6 +26,12 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
     {"rewrite", "Rewrite Host to upstream host"}
   ]
 
+  @client_certificate_options [
+    {"off", "Off"},
+    {"optional", "Optional"},
+    {"required", "Required"}
+  ]
+
   @impl true
   def mount(socket) do
     socket =
@@ -250,6 +256,12 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
 
   def scheme_options, do: @scheme_options
   def host_header_policy_options, do: @host_header_policy_options
+  def client_certificate_options, do: @client_certificate_options
+
+  # The badge beside a site's hostnames when it asks clients for a
+  # certificate; a site with client certificates off shows none.
+  def client_certificate_label(:required), do: "mTLS required"
+  def client_certificate_label(:optional), do: "mTLS optional"
 
   def upstream_label(%{upstream_host: nil}), do: "No upstream (pipelines answer)"
 
@@ -406,7 +418,9 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
       "send_server_timing" => "false",
       "max_concurrent_connections" => "",
       "enabled" => "true",
-      "server_certificate_id" => ""
+      "server_certificate_id" => "",
+      "client_certificate" => "off",
+      "client_ca_pem" => ""
     }
   end
 
@@ -428,7 +442,9 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
       # nil (no cap of the site's own) shows as an empty box.
       "max_concurrent_connections" => to_string(site.max_concurrent_connections),
       "enabled" => to_string(site.enabled),
-      "server_certificate_id" => site.server_certificate_id || ""
+      "server_certificate_id" => site.server_certificate_id || "",
+      "client_certificate" => to_string(site.client_certificate),
+      "client_ca_pem" => site.client_ca_pem || ""
     }
   end
 
@@ -450,7 +466,18 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
       server_certificate_id: blank_to_nil(params["server_certificate_id"]),
       hostnames: hostnames
     })
+    |> Map.merge(client_certificate_attrs(params))
   end
+
+  # "Off" sends no bundle, which also clears a stored one on an edit, the
+  # way "No upstream" clears the upstream. The resource refuses another mode
+  # without a server certificate or a readable bundle.
+  defp client_certificate_attrs(%{"client_certificate" => mode} = params)
+       when mode in ["optional", "required"] do
+    %{client_certificate: mode, client_ca_pem: blank_to_nil(params["client_ca_pem"])}
+  end
+
+  defp client_certificate_attrs(_params), do: %{client_certificate: :off, client_ca_pem: nil}
 
   # "No upstream" sends all three as nil, which also clears a stored
   # upstream on an edit; the resource holds them all-or-none.

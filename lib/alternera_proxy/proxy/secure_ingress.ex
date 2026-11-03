@@ -428,7 +428,7 @@ defmodule AlterneraProxy.Proxy.SecureIngress do
       # picked the handshake signature out of this list too, so a client
       # that narrowed its offer far enough was answered with SHA-224 here.
       # OTP 29.1.1 refuses that offer (TLSConfig.server_signature_algs_cert/0).
-      # The reverse listener requests no client certificate and leaves the
+      # The reverse listener asks only for sites that want one and leaves the
       # option unset.
       signature_algs_cert: TLSConfig.server_signature_algs_cert(),
       verify: :verify_peer,

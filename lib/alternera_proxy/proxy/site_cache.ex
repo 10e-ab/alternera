@@ -407,9 +407,18 @@ defmodule AlterneraProxy.Proxy.SiteCache do
       # it admits a connection, so an edit applies to the next connection.
       max_concurrent_connections: site.max_concurrent_connections,
       cert_id: site.server_certificate_id,
+      # What the TLS listener asks a client for (`:off`, `:optional`,
+      # `:required`) and the CA certificates, as DER, it verifies one
+      # against. Decoded here once per refresh, not per handshake.
+      client_certificate: site.client_certificate,
+      client_cas: client_cas(site),
       hostname: hostname_row.hostname
     }
   end
+
+  defp client_cas(%{client_certificate: :off}), do: []
+  defp client_cas(%{client_ca_pem: pem}) when is_binary(pem), do: X509.certificate_ders(pem)
+  defp client_cas(_site), do: []
 
   # An answer-only site has no upstream: its three columns are all nil (the
   # resource holds them all-or-none).

@@ -5895,12 +5895,18 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       tenant_id: Map.get(state, :tenant_id),
       # Per-proxy-user mock/spy version pinning (TestMatcher reads this).
       auth_info: Map.get(state, :auth_info),
+      # A reverse site's verified client certificate (`SSL.ClientIdentity`),
+      # `${client_cert.<field>}` and a script's `req.client_cert`.
+      client_cert: client_cert_of(state),
       body: <<>>,
       call_depth: ForwardCall.call_depth(regular)
     }
     |> with_no_upstream(state)
     |> with_upstream_url(state)
   end
+
+  defp client_cert_of(%{auth_info: %{client_cert: cert}}), do: cert
+  defp client_cert_of(_state), do: nil
 
   # An answer-only reverse site (`fixed_upstream: nil`) tells the runner so:
   # a cascade that ends at an Upstream step then fails `no_upstream` and

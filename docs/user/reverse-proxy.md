@@ -87,6 +87,8 @@ need the `tenant_admin` role on the tenant you are switched to.
 | **Send X-Request-Start** | Tell the upstream when the request arrived at the proxy (off by default) |
 | **Add Server-Timing**   | Add the proxy's timings to the upstream's responses (off by default) |
 | **Max connections**     | Most client connections the site holds open at once, 1 or more; empty (the default) means no cap of the site's own |
+| **Client Certificate**  | **Off** (the default), **Optional** or **Required**: whether the TLS listener asks the site's clients for a certificate; see [client certificates](#client-certificates) |
+| **Client CA bundle (PEM)** | The CA certificates a client certificate must chain to; needed unless **Client Certificate** is **Off** |
 | **Enabled**             | The site's own switch, on by default                                 |
 
 Rewriting sets the `Host` sent upstream to the upstream host, with the
@@ -378,6 +380,47 @@ fingerprint with a copy button, oldest first, ten per page.
   authority". Only clients that already trust the tenant CA accept the
   result, which makes it a fit for internal consumers and test rigs,
   not for the public internet.
+
+### Client certificates
+
+A site on the TLS listener can ask its clients for a certificate, for a
+partner that authenticates with mutual TLS. **Client Certificate** on
+the site decides:
+
+- **Off** asks for none, as before.
+- **Optional** asks, and lets a client that sends none through.
+- **Required** refuses a client that sends none, in the handshake.
+
+A certificate that is sent must chain to a CA in the site's **Client CA
+bundle (PEM)**, be within its validity and be signed with a scheme the
+listener accepts, SHA-1 excluded; otherwise the handshake fails in both
+modes and no request is read. Put the root CAs in the bundle: a bundle
+holding only an intermediate does not verify. Saving a mode other than
+**Off** needs a server certificate ("a site asks for client
+certificates only over TLS") and a bundle with at least one readable
+certificate. The plain listener never asks.
+
+The verified certificate reaches the site's
+[pipelines](pipelines.md) as variables, and as `req.client_cert` in a
+script:
+
+| Variable | Value |
+|---|---|
+| `${client_cert.subject}` | The subject, e.g. `O=Acme,CN=orders` |
+| `${client_cert.common_name}` | The subject's CN |
+| `${client_cert.sans}` | The DNS names, email addresses and URIs, joined with a comma |
+| `${client_cert.issuer}` | The issuer, in the subject's form |
+| `${client_cert.serial}` | The serial number, in decimal |
+| `${client_cert.fingerprint}` | SHA-256 of the certificate, lowercase hex |
+| `${client_cert.not_after}` | The end of its validity, ISO 8601 in UTC |
+
+Each reads empty without a certificate, so with **Optional** a pipeline
+tells the two apart with a [choice](pipelines.md) on
+`${client_cert.fingerprint}`. Nothing a client sends in a header can set
+these values. To tell the upstream who called, write one into a header
+with a Rewrite step; to admit only some partners, compare the
+fingerprint or the subject in a choice and answer 403 otherwise.
+Revocation is not checked.
 
 ### Rotating a server certificate
 
