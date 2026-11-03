@@ -6469,8 +6469,9 @@ evaluation runs everywhere.
 A `Testing.Test` has a `type` of `:mock`, `:spy` or `:probe`, a `priority`,
 an `enabled` flag, `conditions`, `assertions`, and a recorded request and
 response including bodies, which for large bodies live in files. A mock's
-response can be served from that stored body, streamed from a file, and
-delayed by `response_delay_ms`. Its stored response headers are filtered
+response can be served from that stored body, streamed from a file,
+delayed by `response_delay_ms` and held to a `concurrency_limit`
+(<<mock-concurrency-limit>>). Its stored response headers are filtered
 once, at creation, because whatever survives is what it will send: the
 names the proxy owns on the wire and the `alternera-proxy-*` control
 headers go, so do values the redactor replaced with a placeholder, so do
@@ -6710,6 +6711,86 @@ steps' outcomes on each execution (`StepOutcomes.record/3`,
 when a step changed them, and the rewritten body in `rewritten_bodies`.
 The exchange records the headers the client got and the mock's own body
 as the response body, the mock being that exchange's upstream.
+
+[[mock-concurrency-limit]]
+==== A mock's concurrency limit
+
+A mock with a `concurrency_limit` behaves like a server with that many
+workers. `TestExecutor.execute_mock_response/3` claims a slot from
+`Testing.MockConcurrency` before it builds the answer and gives it back
+after the delay, in an `after`, so the script and the delay run under the
+slot and the body going out does not. The claim blocks its caller, as the
+delay's `Process.sleep` does. On H1 the caller is the connection handler,
+which has one request at a time.
+
+[[h2-mock-wait]]
+The H2 holder codec serves every stream of a connection from one process,
+so a mock that can wait (`TestExecutor.mock_waits?/1`: a delay, a limit, or
+a response script, whose delay is known only when it runs) executes in a
+task of its own, unlinked, under `AlterneraProxy.TaskSupervisor`
+(`await_mock/5`). The limit therefore counts streams there, and the
+connection's other streams, PINGs and window updates go on during the wait.
+Every other test executes inline, because a task per request costs more
+than the test does. The stream parks on `pending_decision` as a pipeline
+decision's does (<<h2-pending-decision>>): its DATA, trailers and
+WINDOW_UPDATEs queue, and `replay_pending/3` applies them when the task's
+`{:mock_executed, sid, token, outcome}` arrives. A decision that leads to a
+mock that waits hands its queue on, its window credit still owed. `resume`
+in the pending entry names where the stream goes on: `continue_executed/5`
+for a mock matched on the head, `continue_held/6` for a stream held for its
+body, which keeps its entry and its budget slot through the wait, and
+`continue_switched/7` for a switched mock, whose pipeline answer stands if
+the mock does not answer.
+
+The tasks do not count against `@max_pending_decisions`, so a mock's queue
+cannot push decisions inline. They are bounded by `inbound_max_streams`,
+which is what the connection advertises at most: past it a mock executes
+inline, so a client that ignores MAX_CONCURRENT_STREAMS is held behind the
+wait rather than given a process per stream. While a stream waits the
+connection's idle timeout does not close it, since a delayed mock sends
+nothing. `mock_overdue/3` ends a wait at the mock's stored delay, which has
+no ceiling, plus `@mock_execution_bound_ms` (135,000, the longest queue,
+script and script `delay` with a margin; `:mock_execution_bound_ms`
+overrides it): the task is killed, the error logged, and the stream goes on
+as for a mock that raised, upstream or to the pipeline's answer. The task
+is monitored in `decision_monitors` as a decision's is, so one that dies
+before it answers is noticed by its `:DOWN` (`decision_down/4`) and goes on
+the same way at once. A reset kills the task (`stop_pending_decision/2`),
+`MockConcurrency`'s monitor gives back the slot or the queue place, and a
+switched mock's pipeline answer is released with it.
+
+`MockConcurrency` is one GenServer holding, per test id, the limit last
+seen, the count of holders and a FIFO queue. A mock without a limit
+returns from `acquire/1` without a message. A claim past the limit joins
+the queue while `queued < queue_size`, with a `send_after` of
+`queue_timeout_ms` (30,000 when nil) that ends the wait, and is otherwise
+refused with `:queue_full`. Promotion runs on a release and hands slots
+over in arrival order while `active < limit`, so a lowered limit drains
+first. Every holder and waiter is monitored: a handler killed mid-request
+(`ConnectionTracker.cleanup_stale/0`) or an H2 stream's task killed by a
+reset gives its place back. The monitor
+reference is the slot. The state is this node's own, so a cluster has the
+limit per node, and it is not persisted. A call that exits because the
+process is gone is logged and the mock answers without the limit, since
+a raise out of `execute_mock/4` would send the request upstream
+(`TestExecutor.safely/2`).
+
+A refused request gets `over_limit_response/3`: `over_limit_status` (503
+when nil), `text/plain`, a fixed one-line body and, on 429 and 503,
+`Retry-After: 1`. The stored response, the script and the delay are not
+used. It flows back through the codecs as any mock response, so the
+pipelines' response steps run on it and the exchange records it.
+
+The metadata carries `queue_wait_us`, measured, and `over_limit`, the
+reason. `prepare_response_headers/1` turns them into
+`Alternera-Proxy-Test-Queue-Ms` and `Alternera-Proxy-Test-Over-Limit`.
+`subtract_response_delay/2` takes the wait out of the execution time, as
+it does the delay, and `match_context_map/1` stores both on the execution
+beside it. The exchange's time includes the wait, since the client spent
+it. `TestsCompiler` bakes the four settings, and
+`TestMatcher.servable_from_compiled_data?/1` requires `concurrency_limit`,
+so a module compiled before it existed loads the record rather than serve
+past the limit.
 
 [[serving-a-compressed-mock]]
 ==== Serving a compressed mock

@@ -203,6 +203,22 @@ defmodule AlterneraProxy.Mcp.TestingTools do
         default 0
       end
 
+      argument :concurrency_limit, :integer do
+        description "Mock only: how many requests it answers at once, per proxy node, counted through the response delay (1..100000); past it a request queues or is refused"
+      end
+
+      argument :queue_size, :integer do
+        description "Mock only: how many requests may wait for a free place under concurrency_limit (0..10000); 0 or unset refuses at once"
+      end
+
+      argument :queue_timeout_ms, :integer do
+        description "Mock only: how long a request may wait in the queue, 0..60000 ms; unset is 30000"
+      end
+
+      argument :over_limit_status, :integer do
+        description "Mock only: the status answered when the queue is full or the wait runs out, 200..599; unset is 503"
+      end
+
       argument :response_content_encoding, :string do
         description "Content-Encoding re-applied to the body at serve time when the request accepts it: #{@serve_time_codings}; negotiate picks the client's preferred coding (null = serve as stored)"
       end
@@ -244,6 +260,10 @@ defmodule AlterneraProxy.Mcp.TestingTools do
             response_headers: input.arguments[:response_headers],
             response_text_body: input.arguments[:response_text_body],
             response_delay_ms: input.arguments[:response_delay_ms],
+            concurrency_limit: input.arguments[:concurrency_limit],
+            queue_size: input.arguments[:queue_size],
+            queue_timeout_ms: input.arguments[:queue_timeout_ms],
+            over_limit_status: input.arguments[:over_limit_status],
             response_content_encoding: input.arguments[:response_content_encoding],
             response_script: input.arguments[:response_script]
           }
@@ -331,6 +351,22 @@ defmodule AlterneraProxy.Mcp.TestingTools do
 
       argument :response_delay_ms, :integer do
         description "Updated response delay"
+      end
+
+      argument :concurrency_limit, :integer do
+        description "Mock only: how many requests it answers at once, per proxy node, counted through the response delay (1..100000); past it a request queues or is refused"
+      end
+
+      argument :queue_size, :integer do
+        description "Mock only: how many requests may wait for a free place under concurrency_limit (0..10000); 0 or unset refuses at once"
+      end
+
+      argument :queue_timeout_ms, :integer do
+        description "Mock only: how long a request may wait in the queue, 0..60000 ms; unset is 30000"
+      end
+
+      argument :over_limit_status, :integer do
+        description "Mock only: the status answered when the queue is full or the wait runs out, 200..599; unset is 503"
       end
 
       argument :response_content_encoding, :string do
@@ -1219,6 +1255,10 @@ defmodule AlterneraProxy.Mcp.TestingTools do
       response_headers: test.response_headers,
       response_text_body: test.response_text_body,
       response_delay_ms: test.response_delay_ms,
+      concurrency_limit: test.concurrency_limit,
+      queue_size: test.queue_size,
+      queue_timeout_ms: test.queue_timeout_ms,
+      over_limit_status: test.over_limit_status,
       response_content_encoding: test.response_content_encoding,
       response_script: test.response_script,
       update_available: test.update_available,

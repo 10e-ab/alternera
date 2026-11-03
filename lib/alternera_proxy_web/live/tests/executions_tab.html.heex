@@ -230,6 +230,20 @@
           >
             + {format_duration(execution_response_delay_us(execution))} delay
           </div>
+          <div
+            :if={execution_queue_wait_us(execution)}
+            class="text-xs text-amber-600 dark:text-amber-400"
+            title="Waiting for the mock's concurrency limit, not included in the total"
+          >
+            + {format_duration(execution_queue_wait_us(execution))} queued
+          </div>
+          <div
+            :if={execution_over_limit_text(execution)}
+            class="text-xs text-orange-700 dark:text-orange-400"
+            title="The mock's concurrency limit answered this request with its over-limit status"
+          >
+            {execution_over_limit_text(execution)}
+          </div>
         </div>
       </:col>
       <:expanded :let={execution}>
@@ -304,6 +318,14 @@
                   title="Deliberate mock response delay — excluded from Execution and Total"
                 >
                   {format_duration(execution_response_delay_us(execution))}
+                </:item>
+                <:item
+                  :if={execution_queue_wait_us(execution)}
+                  label="Queued:"
+                  class="text-amber-600 dark:text-amber-400"
+                  title="Waiting for the mock's concurrency limit — excluded from Execution and Total"
+                >
+                  {format_duration(execution_queue_wait_us(execution))}
                 </:item>
                 <:item :if={execution.response_time_us} label="Response Time:">
                   {format_duration(execution.response_time_us)}

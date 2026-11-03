@@ -91,7 +91,7 @@ flowchart LR
 
     subgraph stores["2. Node-wide caches"]
         direction LR
-        CIS["SSL.ClientIdentityStore"] ~~~ PCS["SSL.ProxyClientCertStore"] ~~~ ECR["SSL.EndpointCertificate<br/>Reconciler"] ~~~ MCC["Testing.<br/>MockCompressionCache"] ~~~ SCR["Plugins.Script.<br/>Cache"] ~~~ SIT["Accounts.SignInThrottle"]
+        CIS["SSL.ClientIdentityStore"] ~~~ PCS["SSL.ProxyClientCertStore"] ~~~ ECR["SSL.EndpointCertificate<br/>Reconciler"] ~~~ MCC["Testing.<br/>MockCompressionCache"] ~~~ MCL["Testing.<br/>MockConcurrency"] ~~~ SCR["Plugins.Script.<br/>Cache"] ~~~ SIT["Accounts.SignInThrottle"]
     end
 
     subgraph proxy["3. Proxy.Supervisor"]
@@ -155,6 +155,11 @@ they no longer match the active row (<<tls>>).
 compressed mock bodies (<<interception>>). Nothing depends on its
 position: a lookup against a table that does not exist is a miss, and the
 mock is compressed for that one response.
+
+`Testing.MockConcurrency` follows it. It holds the slots of the mocks with a
+`concurrency_limit` (<<interception>>). Its position does not matter
+either: a claim against a process that is not there is logged and the
+mock answers without the limit.
 
 `Plugins.Script.Cache` follows, for the same reason ahead of
 `Proxy.Supervisor` and with the same indifference to its position. It owns

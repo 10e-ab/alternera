@@ -454,6 +454,7 @@ defmodule AlterneraProxyWeb.EditingFeedback do
   defp field_name("timeout_ms"), do: "timeout"
   defp field_name("deadline_ms"), do: "deadline"
   defp field_name("response_delay_ms"), do: "response delay"
+  defp field_name("queue_timeout_ms"), do: "queue timeout"
   defp field_name(field), do: String.replace(to_string(field), "_", " ")
 
   # A place inside the editor's form (`:editing_scope`): another editor on

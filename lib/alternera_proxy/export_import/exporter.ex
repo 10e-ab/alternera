@@ -850,6 +850,18 @@ defmodule AlterneraProxy.ExportImport.Exporter do
     if map_size(request) > 0, do: Map.put(map, "request", request), else: map
   end
 
+  # Written only when set, as `answer_over_pipeline` below is.
+  defp maybe_add_concurrency(response, test) do
+    [
+      {"concurrency_limit", test.concurrency_limit},
+      {"queue_size", test.queue_size},
+      {"queue_timeout_ms", test.queue_timeout_ms},
+      {"over_limit_status", test.over_limit_status}
+    ]
+    |> Enum.reject(fn {_key, value} -> is_nil(value) end)
+    |> Enum.into(response)
+  end
+
   defp maybe_add_response(map, test, bodies, scope) do
     response = %{
       "status_code" => test.status_code,
@@ -870,6 +882,8 @@ defmodule AlterneraProxy.ExportImport.Exporter do
       if test.response_script,
         do: Map.put(response, "script", test.response_script),
         else: response
+
+    response = maybe_add_concurrency(response, test)
 
     # Written only when on, so an export of a test without it reads as
     # before; an import without the key turns it off.

@@ -62,7 +62,8 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.TextMode do
   # The test's fields' kinds, for completion; the descriptions are the
   # `Test` resource's own.
   @booleans ~w(enabled answer_over_pipeline schedule_enabled use_host_auth)
-  @integers ~w(priority status_code response_delay_ms timeout_ms)
+  @integers ~w(priority status_code response_delay_ms concurrency_limit queue_size
+               queue_timeout_ms over_limit_status timeout_ms)
   @maps ~w(labels request_headers query_params assertions similarity_config url_pattern_config
            ignored_diff_patterns)
   @lists ~w(conditions response_headers)

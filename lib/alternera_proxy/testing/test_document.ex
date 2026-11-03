@@ -58,7 +58,8 @@ defmodule AlterneraProxy.Testing.TestDocument do
   @max_op_bytes 4 * 1024 * 1024
 
   @fields ~w(name description type enabled use_host_auth priority host_pattern
-             response_delay_ms answer_over_pipeline status_code response_content_type
+             response_delay_ms concurrency_limit queue_size queue_timeout_ms
+             over_limit_status answer_over_pipeline status_code response_content_type
              response_content_encoding response_script target_url target_method timeout_ms
              cron_schedule schedule_enabled environment_id
              request_text_body request_binary_body request_body_file_path

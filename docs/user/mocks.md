@@ -103,11 +103,14 @@ send them, their values and the headers that narrow them are on
 ### What is served
 
 The **Mock Response** section of the [editor](app:/tests/new) holds the
-status code, the response headers and the **Response Body**. Three more
+status code, the response headers and the **Response Body**. More
 fields shape the answer:
 
 - **Response Delay (ms)** — 0 to 60000; the proxy waits this long before
   answering.
+- **Concurrency Limit**, **Queue Size**, **Queue Timeout (ms)** and
+  **Over-Limit Status** — see
+  [Limiting concurrent requests](#limiting-concurrent-requests).
 - **Serve compressed as** — see [Compressed bodies](#compressed-bodies).
 - **Response script** — see [A response script](#a-response-script).
 
@@ -298,6 +301,53 @@ A spy that matches the request checks the mock's answer. The exchange
 in the [monitor](recording.md#the-http-tab) says the mock answered in
 place of the pipeline's step and names the mock as the executed test;
 the pipeline execution keeps the step whose answer it replaced.
+
+### Limiting concurrent requests
+
+A real upstream has a fixed number of workers. Under load its answers
+slow down, then it refuses. **Concurrency Limit** makes a mock behave the
+same way, so a client's timeouts, retries and backoff can be tried
+without the real system:
+
+| Field | What it does | Empty means |
+|---|---|---|
+| **Concurrency Limit** | How many requests the mock answers at once, 1 to 100000 | No limit |
+| **Queue Size** | How many more may wait, in arrival order, 0 to 10000 | No queue: refused at once |
+| **Queue Timeout (ms)** | How long a request may wait, 0 to 60000 | 30000 |
+| **Over-Limit Status** | The status of a refused request, 200 to 599 | `503` |
+
+A request holds its place while the [response script](#a-response-script)
+runs and through the **Response Delay** or the script's `delay`, and gives it up
+just before the body goes out. So the delay is what fills the limit: with
+no delay the mock holds a place for microseconds and a limit is hardly
+reached. With a limit of 10 and a delay of 200 ms the mock answers about
+50 requests a second, whatever arrives.
+
+A request that finds the limit full waits in the queue. One that finds
+the queue full too, or that waits out the **Queue Timeout**, is refused:
+it gets the **Over-Limit Status** with the body
+`The mock's concurrency limit is reached.`, with `Retry-After: 1` when the status is `503`
+or `429`. The mock's stored headers and body, its script and its delay
+are not used for that answer. The pipelines' response steps run on it as
+on any mock answer.
+
+The answer says what happened, for a test to assert on:
+`Alternera-Proxy-Test-Queue-Ms` is the time the request queued, and
+`Alternera-Proxy-Test-Over-Limit` is `queue_full` or `queue_timeout` on a
+refused request. On the [Executions](tests.md#executions) tab a mock's
+queueing is shown beside its delay and not counted in its execution time,
+and a refused request reads **Refused: queue full** or **Refused: queue
+timeout** there; its result stays a success, since the mock did what it
+was set up to do.
+The [monitor](recording.md#the-http-tab) shows the time as part of the
+exchange's, since the client waited it.
+
+The limit is counted per mock and per proxy node: behind a cluster of
+two nodes, a limit of 10 is 10 on each. Over HTTP/1.1 each connection
+takes one place at a time. Over HTTP/2 each stream takes its own, so the
+requests multiplexed on one connection overlap and can fill a limit, and
+the connection's other traffic goes on while a mock waits. Fields apply to
+mocks only; a spy or a probe ignores them.
 
 ### Checking that a mock answered
 

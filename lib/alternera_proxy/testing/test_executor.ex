@@ -23,6 +23,7 @@ defmodule AlterneraProxy.Testing.TestExecutor do
   alias AlterneraProxy.Testing.{
     ExecutionRedaction,
     MockCompressionCache,
+    MockConcurrency,
     MockScript,
     Test,
     TestExecutionBuffer,
@@ -342,17 +343,14 @@ defmodule AlterneraProxy.Testing.TestExecutor do
 
     # Record what was actually slept, not just what was configured, so
     # overshoot is visible rather than hidden.
-    match_context =
-      case slept_response_delay_us(result) do
-        nil -> match_context
-        us -> Map.put(match_context, :response_delay_us, us)
-      end
+    match_context = put_waits(match_context, result)
 
     result = annotate_match_context(result, match_context)
 
     # A mock's response delay is a Process.sleep inside this window —
-    # deliberate waiting, not cost. Excluding the MEASURED sleep keeps the
-    # recorded execution time meaningful; the delay is recorded separately.
+    # deliberate waiting, not cost. So is its queue. Excluding the MEASURED
+    # waits keeps the recorded execution time meaningful; they are recorded
+    # separately.
     execute_time =
       subtract_response_delay(
         System.monotonic_time(:microsecond) - execute_start,
@@ -467,11 +465,7 @@ defmodule AlterneraProxy.Testing.TestExecutor do
     # evaluation + response build, minus the delay actually slept) and the
     # slept delay itself, which the assertion-free path records via
     # do_execute_with_timing/2 and this one previously missed.
-    match_context =
-      case slept_response_delay_us({:ok, response}) do
-        nil -> match_context
-        us -> Map.put(match_context, :response_delay_us, us)
-      end
+    match_context = put_waits(match_context, {:ok, response})
 
     execution_duration_us =
       subtract_response_delay(
@@ -567,6 +561,8 @@ defmodule AlterneraProxy.Testing.TestExecutor do
         base
         |> maybe_put_delay(:response_delay_ms, Map.get(source, :response_delay_ms))
         |> maybe_put_delay(:response_delay_us, Map.get(source, :response_delay_us))
+        |> maybe_put_delay(:queue_wait_us, Map.get(source, :queue_wait_us))
+        |> maybe_put_over_limit(Map.get(source, :over_limit))
         |> maybe_put_name(Map.get(source, :test_name))
 
       _ ->
@@ -580,6 +576,9 @@ defmodule AlterneraProxy.Testing.TestExecutor do
     do: Map.put(map, key, value)
 
   defp maybe_put_delay(map, _key, _value), do: map
+
+  defp maybe_put_over_limit(map, nil), do: map
+  defp maybe_put_over_limit(map, reason), do: Map.put(map, :over_limit, reason)
 
   defp maybe_put_name(map, name) when is_binary(name) and name != "",
     do: Map.put(map, :test_name, name)
@@ -614,14 +613,13 @@ defmodule AlterneraProxy.Testing.TestExecutor do
   end
 
   @doc false
-  # Removes the mock response delay ACTUALLY slept (stamped into the mock
-  # response metadata by execute_mock_response/2) from a measured window, so
-  # scheduler overshoot is not billed as work. Floors at 0.
+  # Removes the mock response delay ACTUALLY slept and the time queued for
+  # its concurrency limit (stamped into the mock response metadata by
+  # execute_mock_response/3) from a measured window, so scheduler overshoot
+  # is not billed as work. Floors at 0.
   def subtract_response_delay(measured_us, {:ok, response}) when is_map(response) do
-    case get_in(response, [Access.key(:metadata, %{}), Access.key(:response_delay_us)]) do
-      us when is_integer(us) and us > 0 -> max(measured_us - us, 0)
-      _ -> measured_us
-    end
+    waited = (slept_response_delay_us({:ok, response}) || 0) + queue_wait_us({:ok, response})
+    max(measured_us - waited, 0)
   end
 
   def subtract_response_delay(measured_us, _result), do: measured_us
@@ -636,6 +634,40 @@ defmodule AlterneraProxy.Testing.TestExecutor do
   end
 
   def slept_response_delay_us(_result), do: nil
+
+  defp queue_wait_us({:ok, response}) when is_map(response) do
+    case get_in(response, [Access.key(:metadata, %{}), Access.key(:queue_wait_us)]) do
+      us when is_integer(us) and us > 0 -> us
+      _ -> 0
+    end
+  end
+
+  defp queue_wait_us(_result), do: 0
+
+  # What the mock waited for, for the execution row. A refused request
+  # slept no delay, so the configured one `match_context/3` noted is taken
+  # back out: read without a measured sleep, it would show as slept.
+  defp put_waits(match_context, result) do
+    match_context =
+      case slept_response_delay_us(result) do
+        nil -> match_context
+        us -> Map.put(match_context, :response_delay_us, us)
+      end
+
+    match_context =
+      case queue_wait_us(result) do
+        0 -> match_context
+        us -> Map.put(match_context, :queue_wait_us, us)
+      end
+
+    case result do
+      {:ok, %{metadata: %{over_limit: reason}}} ->
+        match_context |> Map.put(:over_limit, reason) |> Map.delete(:response_delay_ms)
+
+      _ ->
+        match_context
+    end
+  end
 
   defp annotate_match_context({:spy_and_continue, info}, context) when is_map(info) do
     {:spy_and_continue, Map.merge(info, context)}
@@ -780,8 +812,50 @@ defmodule AlterneraProxy.Testing.TestExecutor do
     Logger.warning("[TestExecutor] Failed assertion - #{inspect(other)}")
   end
 
-  # Execute the actual mock response (after assertions pass)
+  # A mock with a `concurrency_limit` answers under a slot, held through the
+  # script and the delay. `try`/`after` gives it back on an exception; a
+  # killed process is `MockConcurrency`'s monitor's to clean up.
   defp execute_mock_response(test, request, tenant_id) do
+    case MockConcurrency.acquire(test) do
+      {:ok, slot, waited_us} ->
+        try do
+          {:ok, response} = build_and_delay_mock_response(test, request, tenant_id)
+          {:ok, put_metadata(response, :queue_wait_us, waited_us)}
+        after
+          MockConcurrency.release(slot)
+        end
+
+      {:over_limit, reason, waited_us} ->
+        Logger.debug("[TestExecutor] Mock #{test.name || test.id} over its limit: #{reason}")
+        {:ok, over_limit_response(test, reason, waited_us)}
+    end
+  end
+
+  # The answer of a real server that has run out of workers, not the mock's
+  # own: no script, no delay, no stored headers. `Retry-After` is what a
+  # client reads on the two statuses that mean "try later" (RFC 9110
+  # 10.2.3, RFC 6585 4).
+  @retry_after_statuses [429, 503]
+  @over_limit_body "The mock's concurrency limit is reached.\n"
+
+  defp over_limit_response(test, reason, waited_us) do
+    status = Map.get(test, :over_limit_status) || 503
+
+    headers =
+      if status in @retry_after_statuses,
+        do: %{"content-type" => "text/plain", "retry-after" => "1"},
+        else: %{"content-type" => "text/plain"}
+
+    test
+    |> Map.merge(%{status_code: status, response_headers: headers, response_delay_ms: nil})
+    |> build_mock_response(@over_limit_body)
+    |> drop_body_for_status()
+    |> put_metadata(:over_limit, reason)
+    |> put_metadata(:queue_wait_us, waited_us)
+  end
+
+  # Execute the actual mock response (after assertions pass)
+  defp build_and_delay_mock_response(test, request, tenant_id) do
     # Build response with streaming for file-backed bodies
     {:ok, response_body} = retrieve_response_body(test, tenant_id)
 
@@ -806,6 +880,21 @@ defmodule AlterneraProxy.Testing.TestExecutor do
     # Carried in metadata, which already flows back up to the timing code.
     {:ok, put_metadata(response, :response_delay_us, slept_us)}
   end
+
+  @doc """
+  Whether executing `test` can take a while: it is a mock with a response
+  delay, a concurrency limit it may queue for, or a response script, whose
+  `delay` is not known until it runs. A codec that serves other requests
+  from the same process executes such a mock apart from them.
+  """
+  @spec mock_waits?(map()) :: boolean()
+  def mock_waits?(%{type: type} = test) when type in [:mock, "mock"] do
+    (Map.get(test, :response_delay_ms) || 0) > 0 or
+      is_integer(Map.get(test, :concurrency_limit)) or
+      Map.get(test, :response_script) not in [nil, ""]
+  end
+
+  def mock_waits?(_test), do: false
 
   @doc """
   What `test` (a mock, saved or not: the editor passes its working copy)
@@ -1492,6 +1581,22 @@ defmodule AlterneraProxy.Testing.TestExecutor do
     }
   end
 
+  # What the concurrency limit did to this request, for a client's test to
+  # assert on: the queue_full or queue_timeout that refused it, and the
+  # milliseconds it queued.
+  defp put_concurrency_headers(headers, metadata) do
+    headers =
+      case metadata[:over_limit] do
+        nil -> headers
+        reason -> Map.put(headers, "Alternera-Proxy-Test-Over-Limit", to_string(reason))
+      end
+
+    case metadata[:queue_wait_us] do
+      nil -> headers
+      us -> Map.put(headers, "Alternera-Proxy-Test-Queue-Ms", to_string(div(us, 1000)))
+    end
+  end
+
   defp extract_url_from_conditions(conditions) when is_map(conditions) do
     # Find URL condition and extract pattern
     Enum.find_value(conditions, nil, fn {_key, condition} ->
@@ -2070,6 +2175,8 @@ defmodule AlterneraProxy.Testing.TestExecutor do
       else
         metadata_headers
       end
+
+    metadata_headers = put_concurrency_headers(metadata_headers, test_response.metadata)
 
     # Merge headers
     Map.merge(original_headers, metadata_headers)

@@ -272,6 +272,7 @@ defmodule AlterneraProxy.Application do
       # Compressed mock bodies, keyed by test version and coding, so a mock
       # with a remembered content-encoding is compressed once, not per serve.
       AlterneraProxy.Testing.MockCompressionCache,
+      AlterneraProxy.Testing.MockConcurrency,
       # Prepared Lua states of Script pipeline steps, one per script source.
       # Owns the public table the sandboxed call processes read and fill.
       AlterneraProxy.Plugins.Script.Cache,

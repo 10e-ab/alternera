@@ -47,6 +47,10 @@ defmodule AlterneraProxy.Testing.Test do
     :conditions,
     :assertions,
     :response_delay_ms,
+    :concurrency_limit,
+    :queue_size,
+    :queue_timeout_ms,
+    :over_limit_status,
     :answer_over_pipeline,
     :request_headers,
     :query_params,
@@ -1024,6 +1028,41 @@ defmodule AlterneraProxy.Testing.Test do
       public? true
       default 0
       description "Configurable delay in milliseconds before returning response"
+    end
+
+    attribute :concurrency_limit, :integer do
+      public? true
+      constraints min: 1, max: 100_000
+
+      description "Mocks only. How many requests this mock answers at once, on each " <>
+                    "proxy node, counted from the response script through the response " <>
+                    "delay. Past it a request waits in the queue (queue_size) or is " <>
+                    "refused (over_limit_status). Empty for no limit."
+    end
+
+    attribute :queue_size, :integer do
+      public? true
+      constraints min: 0, max: 10_000
+
+      description "Mocks only. How many requests may wait, in arrival order, for a free " <>
+                    "place under concurrency_limit. Past it a request is refused at once. " <>
+                    "Empty or 0 for no queue."
+    end
+
+    attribute :queue_timeout_ms, :integer do
+      public? true
+      constraints min: 0, max: 60_000
+
+      description "Mocks only. How long a request may wait in the queue, in " <>
+                    "milliseconds, before it is refused. Empty for 30000."
+    end
+
+    attribute :over_limit_status, :integer do
+      public? true
+      constraints min: 200, max: 599
+
+      description "Mocks only. The status of the answer a request gets when the queue " <>
+                    "is full or its wait runs out. Empty for 503."
     end
 
     attribute :answer_over_pipeline, :boolean do

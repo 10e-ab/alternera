@@ -70,6 +70,7 @@ defmodule AlterneraProxy.Assistant.Completion do
   response_content_type, response_content_encoding, response_text_body,
   response_script (Lua under `response_script: |` that returns
   {status, headers, body, delay} built from req), response_delay_ms,
+  concurrency_limit, queue_size, queue_timeout_ms, over_limit_status,
   answer_over_pipeline, assertions ({combinator: and|or, assertions: [...],
   groups: [...]}, what a spy checks), similarity_config, url_pattern_config,
   ignored_diff_patterns.

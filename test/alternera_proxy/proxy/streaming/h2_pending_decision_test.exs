@@ -21,6 +21,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
 
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Testing.{Test, TestMatcher}
 
   @sleep_ms 400
 
@@ -182,6 +183,40 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
     conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
     {conn, "502", _body, _headers} = read_response(conn, 1)
     assert System.monotonic_time(:millisecond) - started < @sleep_ms
+
+    conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
+    {_conn, "200", "echo:", _headers} = read_response(conn, 3)
+  end
+
+  test "what queued behind the decision queues on behind a mock that waits", ctx do
+    Test
+    |> Ash.Changeset.for_create(:create, %{
+      tenant_id: ctx.tenant.id,
+      name: "delayed",
+      type: :mock,
+      enabled: true,
+      priority: 100,
+      conditions: %{
+        "1" => %{
+          "type" => "path",
+          "pattern" => "/slow",
+          "operator" => "equals",
+          "enabled" => true
+        }
+      },
+      status_code: 200,
+      response_text_body: "stored",
+      response_delay_ms: 100
+    })
+    |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
+
+    :ok = TestMatcher.invalidate_test_list_cache(ctx.tenant.id)
+    :ok = TestMatcher.invalidate_host_no_match_cache(ctx.tenant.id)
+
+    conn = connect(ctx.tenant.id)
+    body = String.duplicate("payload ", 1_000)
+    conn = send_request(conn, 1, post_headers(ctx.authority, "/slow"), body)
+    {conn, "200", "stored", _headers} = read_response(conn, 1)
 
     conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
     {_conn, "200", "echo:", _headers} = read_response(conn, 3)

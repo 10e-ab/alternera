@@ -470,7 +470,9 @@ own id, not the value the client sent), `-result: success | failure`,
 `-seq` if the request carried one, and `-failure-reason` on a failure.
 A mock adds `Alternera-Proxy-Test-Executed`, `-Id`, `-Type`, `-Name`,
 `-Executed-At`, `-Seq` when the request carried one, `-Delay-Ms` when a
-delay is configured and, when its request assertions ran, `-Result`. A
+delay is configured, `-Queue-Ms` and `-Over-Limit` when its
+[concurrency limit](mocks.md#limiting-concurrent-requests) held the
+request back and, when its request assertions ran, `-Result`. A
 mock's request assertions never withhold the response: it is served
 whether they pass or fail, and the outcome is on the execution and in
 `-Result`. When a spy watches a mock's answer, both sets are on the
@@ -663,6 +665,7 @@ are limited by the **Body inspection cap (bytes)**.
 **Mock Response** holds **Status Code** (200 to 599), **Response Delay
 (ms)** (0 to 60000 in the form), **Serve compressed as** (**Not
 compressed**, gzip, br, zstd, deflate or **Negotiate with client**),
+the [concurrency limit](mocks.md#limiting-concurrent-requests) fields,
 **Response Headers** and **Response Body**. **Add Header** adds a row; a
 row whose checkbox is off is dropped when you save, so untick to delete.
 With a linked exchange, a header's name field suggests the names of its
@@ -818,7 +821,9 @@ only reads the test. Drag to pan, Ctrl or Cmd with the wheel to zoom;
 `conditions`), the request it was made from (`request_headers`,
 `query_params`, `request_content_type`, `request_text_body`), what it
 answers (`status_code`, `response_headers`, the body, `response_script`,
-`response_delay_ms`, `answer_over_pipeline`) and what it checks
+`response_delay_ms`, the concurrency limit's `concurrency_limit`,
+`queue_size`, `queue_timeout_ms` and `over_limit_status`,
+`answer_over_pipeline`) and what it checks
 (`assertions`, the ignore rules). A field without a value is left out,
 and so is a switch at its default; the name, type, enabled and priority
 are always there. A response header row reads `name:` and `value:`,
@@ -919,7 +924,7 @@ and a page past the end shows the last one.
 | **Type**     | Mock or Spy                                                                     |
 | **Result**   | **Success**, **Failure** (an assertion did not hold), **Error**, **Timeout**    |
 | **Mode**     | **Compiled v3** or **Interpreted**; a dash on rows recorded before the mode was captured |
-| **Duration** | Matching plus execution time, with the split beneath; a mock's configured delay is shown separately in amber and is not part of the total |
+| **Duration** | Matching plus execution time, with the split beneath; a mock's configured delay and the time it queued are shown separately and are not part of the total |
 
 Expanding a row shows **Test Information** (the name, **Match Type:**
 `header` or `conditions`, and **Triggered By:**) beside **Timing**
