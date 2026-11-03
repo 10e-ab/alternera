@@ -153,6 +153,29 @@ the direct insert, so a row counts once it is in the table:
 the pipeline's. That count is the recording cost no per-exchange time
 carries; the record is built and written off the request path.
 
+The pipeline row also counts its steps that ran past their timeouts
+(<<interception>>), in `step_timeouts`: a list of
+`{step_id, plugin, phase, stopped_by, count}` maps, one per step, phase
+and way it was stopped. Two roads feed it, because the two ways a step is
+stopped leave different traces. A step that stopped at its timeout itself
+(a Script's sandbox, a Request step's task) or finished past it and had
+its result discarded is recorded with an outcome of type `timeout`;
+`ExchangeMetadata.pipeline_costs/1` lists those outcomes per pipeline
+(`Pipelines.StepOutcomes.timeouts/1`, a called pipeline's own steps and a
+`deadline` left out), and the exchange event counts each as `stopped`. A
+step the watchdog killed has no outcome, since its outcomes died with the
+killed process, so the codec reports it where it turns the watchdog's
+verdict into the request's failure: `Pipelines.ProxyHook` emits
+`[:alternera_proxy, :pipelines, :step, :killed]` with the tenant,
+pipeline, step, plugin and phase, counted as `killed`. That exchange's
+pipeline is in no exchange event, so a pipeline whose only trace in a
+minute is a kill gets a row with `matched` 0. Both are counters in the
+pipeline's accumulator scope whose key carries the step, plugin, phase and
+kind; a flush writes them as the row's list, and the range read sums them
+per step across rows (`PerformanceMetrics.get_pipeline_metrics/2`, with
+the total and its split). A test run or a preview the watchdog stops is
+not proxy traffic and is not counted.
+
 Some signals are sampled, not counted. Every 500 ms a tick reads the
 queue depths (accept-worker mailboxes, H1 checkout queues, H2 active
 streams, the database pool queue) and the runtime's CPU, load, memory and

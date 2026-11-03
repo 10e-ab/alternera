@@ -475,9 +475,11 @@ The cards, top to bottom:
   the whole node's work, pipelines and all.
   **Per pipeline** lists each pipeline that applied in the range: how
   many exchanges it **Matched**, how many of its executions **Failed**,
-  its own steps' time as **Request avg**, **Request p95**, **Response
-  avg** and **Response p95**, its steps' **Reductions avg** and
-  **Reductions p95** per exchange, and the **Executions** written for it.
+  how many times its steps ran past their timeout as **Timeouts** (its
+  tooltip splits them as below), its own steps' time as **Request avg**,
+  **Request p95**, **Response avg** and **Response p95**, its steps'
+  **Reductions avg** and **Reductions p95** per exchange, and the
+  **Executions** written for it.
   Each p95 there is the worst minute's in the range, since a percentile
   cannot be rebuilt across minutes. These four times leave out the work
   around the steps, which the exchange shares between its pipelines and
@@ -487,6 +489,16 @@ The cards, top to bottom:
   searches by name, sorts by any column (most matched first by default),
   pages 10 pipelines at a time, and keeps the search, the sort and the
   page in the URL.
+  **Step timeouts**, under it, appears when a step ran past its timeout
+  in the range: one row per pipeline, step, plugin and phase, with how it
+  was **Stopped** and how many times, most first, at most 50 rows.
+  **Killed by the watchdog** is a step that could not stop itself: the
+  proxy ended it and the request failed with `timeout`, whatever the
+  step's error policy. **Stopped at its timeout** is a step that ended
+  itself at its time (Script, Request, Call, For each), after which its
+  error policy decided. A killed step's exchange is not in **Matched**,
+  since what its pipeline did before the kill is lost with it
+  ([timeouts](pipelines.md#timeouts-and-the-deadline)).
 - **Front Doors** — handshakes and refusals at the secure ingress
   (including client-certificate and plaintext refusals and the relay
   preamble), the reverse-proxy listener (accepts, completed handshakes,

@@ -97,7 +97,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
   @pipelines_sort_param "pipelines_sort"
   @pipelines_sort_dir_param "pipelines_sort_dir"
   @pipelines_page_param "pipelines_page"
-  @pipelines_sort_fields ~w(name matched failed request_avg request_p95 response_avg response_p95 reductions_avg reductions_p95 executions_written)a
+  @pipelines_sort_fields ~w(name matched failed timeouts request_avg request_p95 response_avg response_p95 reductions_avg reductions_p95 executions_written)a
   @pipelines_default_sort_field :matched
   @pipelines_default_sort_direction :desc
 
@@ -169,6 +169,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
         )
       end
     )
+    |> derive(:step_timeouts_view, [:pipeline_rows], &step_timeouts_view(&1.pipeline_rows))
     |> derive(
       :pools_view,
       [:tenant_pools, :host_search, :sort_field, :sort_direction, :pools_page, :pools_per_page],
@@ -1713,7 +1714,7 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
     sorted =
       rows
       |> filtered_pipelines(search)
-      |> sorted_pools(sort_field, sort_direction)
+      |> Enum.sort_by(&pipeline_sort_value(&1, sort_field), sort_direction)
 
     total_count = length(sorted)
 
@@ -1722,6 +1723,83 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTab do
       total_count: total_count,
       total_pages: total_pages(total_count, per_page)
     }
+  end
+
+  # A row read before step timeouts were counted has no `timeouts`: it
+  # sorts as none rather than as `nil`, which would sort before every count.
+  defp pipeline_sort_value(row, :timeouts), do: Map.get(row, :timeouts) || 0
+  defp pipeline_sort_value(row, field), do: Map.get(row, field)
+
+  # At most this many step-timeout rows under the per-pipeline table; the
+  # rest are counted in an "and N more" line.
+  @step_timeout_rows_shown 50
+
+  defp step_timeouts_view(pipeline_rows) do
+    rows = step_timeout_rows(pipeline_rows)
+
+    %{
+      rows: Enum.take(rows, @step_timeout_rows_shown),
+      more: max(length(rows) - @step_timeout_rows_shown, 0)
+    }
+  end
+
+  @doc """
+  The step timeouts of every per-pipeline row, flattened into one list: each
+  entry of a row's `step_timeouts` with the row's `pipeline_id` and `name`
+  (as `:pipeline_name`) and a DOM id of its own (`:dom_id`), sorted by count,
+  most first, then by pipeline name and step id. A row without
+  `step_timeouts` (one read before they were counted) adds nothing.
+  """
+  def step_timeout_rows(pipeline_rows) do
+    pipeline_rows
+    |> Enum.flat_map(fn row ->
+      for entry <- Map.get(row, :step_timeouts) || [] do
+        entry
+        |> Map.put(:pipeline_id, row.pipeline_id)
+        |> Map.put(:pipeline_name, Map.get(row, :name) || to_string(row.pipeline_id))
+        |> Map.put(:dom_id, step_timeout_dom_id(row.pipeline_id, entry))
+      end
+    end)
+    |> Enum.sort_by(&{-&1.count, &1.pipeline_name, &1.step_id || "", &1.phase || ""})
+  end
+
+  # Unique per pipeline, step, plugin, phase and how the step was stopped,
+  # which is what a row of `step_timeouts` is keyed by; anything outside
+  # `[A-Za-z0-9_-]` becomes `_` and a nil part `none`.
+  defp step_timeout_dom_id(pipeline_id, entry) do
+    parts =
+      [pipeline_id, entry.step_id, entry.plugin, entry.phase, entry.stopped_by]
+      |> Enum.map(fn
+        nil -> "none"
+        part -> String.replace(to_string(part), ~r/[^A-Za-z0-9_-]/, "_")
+      end)
+
+    Enum.join(["step-timeout" | parts], "-")
+  end
+
+  @doc ~s(A step-timeout phase in words: `"request_body"` is "request body"; nil is "—".)
+  def step_timeout_phase_label("request"), do: "request"
+  def step_timeout_phase_label("request_body"), do: "request body"
+  def step_timeout_phase_label("response"), do: "response"
+  def step_timeout_phase_label("response_body"), do: "response body"
+  def step_timeout_phase_label(nil), do: "—"
+  def step_timeout_phase_label(other), do: to_string(other)
+
+  @doc """
+  How a step that ran past its timeout was stopped, in words: `"killed"` is
+  the watchdog's kill, `"stopped"` the step ending itself at its time.
+  """
+  def step_timeout_stopped_label("killed"), do: "Killed by the watchdog"
+  def step_timeout_stopped_label("stopped"), do: "Stopped at its timeout"
+  def step_timeout_stopped_label(other), do: to_string(other)
+
+  @doc """
+  The title of a per-pipeline row's Timeouts value: its split between the
+  watchdog's kills and steps stopped at their timeout.
+  """
+  def pipeline_timeouts_title(row) do
+    "Killed by the watchdog: #{Map.get(row, :timeouts_killed) || 0} · " <>
+      "stopped at its timeout: #{Map.get(row, :timeouts_stopped) || 0}"
   end
 
   # As `sync_pools_page/1`, for the Hosts table: the rows change on every

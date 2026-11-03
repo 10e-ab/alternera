@@ -276,6 +276,20 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadataTest do
       assert [%{id: "p", reductions: 1_544}] = ExchangeMetadata.pipeline_costs(meta)
     end
 
+    test "each pipeline's costs list the steps its timeouts ended" do
+      meta =
+        applied(
+          [
+            %{id: "slow", plugin: "script", phase: :request, time_us: 5, error_type: "timeout"},
+            %{id: "fine", plugin: "set", phase: :request, time_us: 1}
+          ],
+          10
+        )
+
+      assert [%{id: "p", timeouts: [%{step_id: "slow", plugin: "script", phase: :request}]}] =
+               ExchangeMetadata.pipeline_costs(meta)
+    end
+
     test "a window shorter than its steps' sum reads as no matching time" do
       meta =
         applied([%{phase: :request, time_us: 70}], 60) |> ExchangeMetadata.put_pipeline_time()

@@ -88,12 +88,15 @@ defmodule AlterneraProxy.Telemetry.MetricsAccumulator do
   @spec shard() :: pos_integer()
   def shard, do: :erlang.system_info(:scheduler_id)
 
-  @doc "Add `n` to a counter."
-  @spec count(scope(), atom(), integer()) :: :ok
+  @doc """
+  Add `n` to a counter. The key is an atom, or a tuple for a counter of
+  many (a pipeline's step timeouts, one per step, `PerformanceMetrics`).
+  """
+  @spec count(scope(), atom() | tuple(), integer()) :: :ok
   def count(scope, key, n \\ 1), do: count(scope, key, n, shard())
 
   @doc "`count/3` on an already-resolved shard."
-  @spec count(scope(), atom(), integer(), pos_integer()) :: :ok
+  @spec count(scope(), atom() | tuple(), integer(), pos_integer()) :: :ok
   def count(scope, key, n, shard) do
     row = {:count, scope, key, shard}
     :ets.update_counter(@table, row, n, {row, 0})

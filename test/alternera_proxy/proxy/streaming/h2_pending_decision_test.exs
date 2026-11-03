@@ -74,6 +74,28 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
      tenant: tenant, pipeline: pipeline, authority: "127.0.0.1:#{start_bandit({EchoPlug, []})}"}
   end
 
+  # The kill a served exchange reports for the Metrics tab
+  # (`[:alternera_proxy, :pipelines, :step, :killed]`), this test's tenant's
+  # alone, as `{:step_killed, metadata}`.
+  defp watch_kills(tenant_id) do
+    id = {__MODULE__, make_ref()}
+
+    :telemetry.attach(
+      id,
+      [:alternera_proxy, :pipelines, :step, :killed],
+      &__MODULE__.forward_kill/4,
+      {self(), tenant_id}
+    )
+
+    on_exit(fn -> :telemetry.detach(id) end)
+  end
+
+  @doc false
+  def forward_kill(_event, _measurements, %{tenant_id: tenant_id} = meta, {pid, tenant_id}),
+    do: send(pid, {:step_killed, meta})
+
+  def forward_kill(_event, _measurements, _meta, _config), do: :ok
+
   # A stored pipeline matching `/slow` whose cached request side ends with
   # `Sleeper`. The plugin registry is a compile-time list, so a stored step
   # cannot name a test plugin; the engine's cache entry is rewritten with
@@ -176,24 +198,31 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
     # The step sleeps 400 ms under a 50 ms timeout, with a policy of
     # `continue` that cannot apply: the decision's process is killed and
     # the stream answered as a pipeline failure, without the whole sleep.
+    watch_kills(ctx.tenant.id)
     put_sleeper(ctx.tenant, ctx.pipeline, policy: :continue, timeout_ms: 50)
     conn = connect(ctx.tenant.id)
     started = System.monotonic_time(:millisecond)
     conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
     {conn, "502", _body, _headers} = read_response(conn, 1)
     assert System.monotonic_time(:millisecond) - started < @sleep_ms
+    pipeline_id = ctx.pipeline.id
+
+    assert_receive {:step_killed,
+                    %{step_id: "sleeper", phase: :request, pipeline_id: ^pipeline_id}}
 
     conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
     {_conn, "200", "echo:", _headers} = read_response(conn, 3)
   end
 
   test "a response step past its timeout is stopped and the response replaced", ctx do
+    watch_kills(ctx.tenant.id)
     put_sleeper(ctx.tenant, ctx.pipeline, side: :response, policy: :continue, timeout_ms: 50)
     conn = connect(ctx.tenant.id)
     started = System.monotonic_time(:millisecond)
     conn = send_request(conn, 1, get_headers(ctx.authority, "/slow"))
     {conn, "502", _body, _headers} = read_response(conn, 1)
     assert System.monotonic_time(:millisecond) - started < @sleep_ms
+    assert_receive {:step_killed, %{step_id: "sleeper", phase: :response}}
 
     conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
     {_conn, "200", "echo:", _headers} = read_response(conn, 3)

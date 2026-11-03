@@ -2,8 +2,11 @@ defmodule AlterneraProxy.Telemetry.PipelineMetricSnapshot do
   @moduledoc """
   One pipeline's cost for one minute on one node: how many exchanges it
   applied to, how many of its executions failed and were written, its
-  steps' own time on the request and the response side, and their
-  reductions per exchange (`Plugin.Provisional.Reductions`). Written by
+  steps' own time on the request and the response side, their
+  reductions per exchange (`Plugin.Provisional.Reductions`), and its steps
+  that ran past their timeouts (`step_timeouts`: killed by
+  `Pipelines.StepWatchdog`, or stopped at the timeout by the step itself).
+  Written by
   `Telemetry.PerformanceMetrics` at each flush, one row per pipeline that
   applied or had an execution written in the interval, beside the tenant's
   `PerformanceMetricSnapshot`. The Metrics tab's per-pipeline table reads it
@@ -65,7 +68,8 @@ defmodule AlterneraProxy.Telemetry.PipelineMetricSnapshot do
         :response_avg,
         :response_p95,
         :reductions_avg,
-        :reductions_p95
+        :reductions_p95,
+        :step_timeouts
       ]
     end
 
@@ -228,6 +232,14 @@ defmodule AlterneraProxy.Telemetry.PipelineMetricSnapshot do
       default 0.0
       public? true
       constraints min: 0
+    end
+
+    attribute :step_timeouts, {:array, :map} do
+      allow_nil? false
+      default []
+      public? true
+
+      description "Steps past their timeouts: step_id, plugin, phase, stopped_by, count"
     end
 
     timestamps()

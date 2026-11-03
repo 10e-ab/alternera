@@ -700,3 +700,24 @@ process running: a 3-step decision 4.7 µs in a process that may not be
 killed (nothing armed), 5.5 µs in one that may (armed and disarmed per
 step), about 0.25 µs per step. Not measured: the end-to-end HTTP/1.1
 cost of the decision task under load.
+
+## Metrics and system tests (2026-11-03)
+
+- **The metric:** each per-pipeline metrics row counts the pipeline's
+  steps that ran past their timeouts, per step, plugin, phase and how
+  the step was stopped (`step_timeouts` on `pipeline_metric_snapshots`).
+  A kill is reported by the codec that serves its failure
+  (`[:alternera_proxy, :pipelines, :step, :killed]`, from
+  `Pipelines.ProxyHook`), since the killed step's outcome is gone. A
+  step that stopped itself is counted from its recorded outcome on the
+  exchange event. The Metrics tab shows a **Timeouts** column in its
+  **Per pipeline** table and a **Step timeouts** table under it. Only
+  proxy traffic counts: a test run or a preview is not.
+- **System tests:** `system_test/pipeline_step_timeout_test.exs` runs
+  in every door, evaluation mode and HTTP/1.1, h2c and HTTP/2. It kills
+  a Validate step in each section, before, implementation and after:
+  its schema's backtracking `pattern` over many near-matches takes
+  seconds against a 300 ms timeout. It also lets a spinning Script step
+  stop itself in each section. It asserts the 502 with `timeout` naming
+  the step, the recorded outcome, and the step's line in the live
+  node's metrics.

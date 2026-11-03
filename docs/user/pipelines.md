@@ -735,6 +735,12 @@ failed, its result discarded; a pipeline that tolerated a slow step
 under **on failure: go on** now fails the request at the step's timeout
 instead. Streaming body filters have no timeout.
 
+The [**Metrics**](app:/monitor?monitor_tab=metrics) tab counts both
+kinds per pipeline: the **Timeouts** column of its **Per pipeline**
+table, and the **Step timeouts** table under it, which names each step
+and says whether it was killed or stopped itself
+([the cards](monitor-tabs.md#the-cards)).
+
 A pipeline has a **Deadline** (`deadline_ms`, 1 to 600000 ms, 10000 by
 default): a budget of step time for the whole exchange. Every step's
 time, in every phase, comes off it; the time spent waiting for the

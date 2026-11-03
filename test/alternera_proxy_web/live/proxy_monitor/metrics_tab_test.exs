@@ -3128,6 +3128,195 @@ defmodule AlterneraProxyWeb.ProxyMonitor.MetricsTabTest do
       assert speed =~ "Pipeline time before the upstream call only"
     end
 
+    test "the Timeouts column shows each pipeline's total, split in its title", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      pipeline =
+        AlterneraProxy.PipelineFactory.insert_pipeline(%{tenant_id: tenant.id, name: "Slow"})
+
+      seed_tenant_snapshot(tenant.id, pipeline_tenant_attrs())
+
+      seed_pipeline_snapshot(tenant.id, pipeline.id, %{
+        matched: 4,
+        step_timeouts: [
+          %{
+            "step_id" => "lookup",
+            "plugin" => "request",
+            "phase" => "request",
+            "stopped_by" => "killed",
+            "count" => 2
+          },
+          %{
+            "step_id" => "transform",
+            "plugin" => "script",
+            "phase" => "response_body",
+            "stopped_by" => "stopped",
+            "count" => 1
+          }
+        ]
+      })
+
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      cell =
+        view
+        |> element(
+          "#pipelines-metrics-table [data-row-id='#{pipeline.id}'] [data-col-id='timeouts']"
+        )
+        |> render()
+
+      assert cell =~ ~r/>\s*3\s*</
+      assert cell =~ "Killed by the watchdog: 2 · stopped at its timeout: 1"
+    end
+
+    test "the Step timeouts block lists killed and stopped steps in words", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      pipeline =
+        AlterneraProxy.PipelineFactory.insert_pipeline(%{tenant_id: tenant.id, name: "Slow"})
+
+      seed_tenant_snapshot(tenant.id, pipeline_tenant_attrs())
+
+      seed_pipeline_snapshot(tenant.id, pipeline.id, %{
+        matched: 4,
+        step_timeouts: [
+          %{
+            "step_id" => "lookup",
+            "plugin" => "request",
+            "phase" => "request",
+            "stopped_by" => "killed",
+            "count" => 2
+          },
+          %{
+            "step_id" => "transform",
+            "plugin" => "script",
+            "phase" => "response_body",
+            "stopped_by" => "stopped",
+            "count" => 1
+          }
+        ]
+      })
+
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      assert has_element?(view, "#metrics-step-timeouts")
+      refute has_element?(view, "#metrics-step-timeouts-more")
+
+      killed_id = "step-timeout-#{pipeline.id}-lookup-request-request-killed"
+      stopped_id = "step-timeout-#{pipeline.id}-transform-script-response_body-stopped"
+
+      assert has_element?(
+               view,
+               "#metrics-step-timeouts-table tr#" <> killed_id <> "[data-stopped-by='killed']"
+             )
+
+      assert has_element?(
+               view,
+               "#metrics-step-timeouts-table tr#" <> stopped_id <> "[data-stopped-by='stopped']"
+             )
+
+      killed = view |> element("#" <> killed_id) |> render()
+      assert killed =~ "Slow"
+      assert killed =~ "Killed by the watchdog"
+      assert killed =~ ~r/>\s*2\s*</
+
+      stopped = view |> element("#" <> stopped_id) |> render()
+      assert stopped =~ "Stopped at its timeout"
+      assert stopped =~ "response body"
+      assert stopped =~ ~r/>\s*1\s*</
+
+      # Most first.
+      rows =
+        view
+        |> element("#metrics-step-timeouts-table")
+        |> render()
+        |> then(&Regex.scan(~r/id="(step-timeout-[^"]+)"/, &1))
+        |> Enum.map(fn [_, id] -> id end)
+
+      assert rows == [killed_id, stopped_id]
+    end
+
+    test "with no step timeouts the Step timeouts block is absent", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      pipeline =
+        AlterneraProxy.PipelineFactory.insert_pipeline(%{tenant_id: tenant.id, name: "Quick"})
+
+      seed_tenant_snapshot(tenant.id, pipeline_tenant_attrs())
+      seed_pipeline_snapshot(tenant.id, pipeline.id, %{matched: 4})
+
+      view = mount_metrics_tab(conn)
+      render_async(view)
+
+      assert has_element?(view, "#pipelines-metrics-table")
+
+      assert view
+             |> element(
+               "#pipelines-metrics-table [data-row-id='#{pipeline.id}'] [data-col-id='timeouts']"
+             )
+             |> render() =~ ~r/>\s*0\s*</
+
+      refute has_element?(view, "#metrics-step-timeouts")
+    end
+
+    test "step_timeout_rows/1 flattens every pipeline's timeouts, most first" do
+      rows = [
+        %{
+          pipeline_id: "p-1",
+          name: "Beta",
+          step_timeouts: [
+            %{step_id: "a", plugin: "script", phase: "request", stopped_by: "stopped", count: 1},
+            %{step_id: nil, plugin: nil, phase: nil, stopped_by: "killed", count: 5}
+          ]
+        },
+        %{
+          pipeline_id: "p-2",
+          name: "Alpha",
+          step_timeouts: [
+            %{step_id: "b", plugin: "call", phase: "response", stopped_by: "stopped", count: 1}
+          ]
+        },
+        # Read before step timeouts were counted.
+        %{pipeline_id: "p-3", name: "Old"}
+      ]
+
+      assert [
+               %{
+                 pipeline_name: "Beta",
+                 count: 5,
+                 dom_id: "step-timeout-p-1-none-none-none-killed"
+               },
+               %{
+                 pipeline_name: "Alpha",
+                 step_id: "b",
+                 dom_id: "step-timeout-p-2-b-call-response-stopped"
+               },
+               %{pipeline_name: "Beta", step_id: "a"}
+             ] = MetricsTab.step_timeout_rows(rows)
+
+      assert MetricsTab.step_timeout_rows([]) == []
+      assert MetricsTab.step_timeout_phase_label("request_body") == "request body"
+      assert MetricsTab.step_timeout_phase_label(nil) == "—"
+      assert MetricsTab.step_timeout_stopped_label("killed") == "Killed by the watchdog"
+      assert MetricsTab.step_timeout_stopped_label("stopped") == "Stopped at its timeout"
+    end
+
+    test "sorting by Timeouts treats a row without the field as none" do
+      rows = [
+        %{pipeline_id: "a", name: "A", timeouts: 3},
+        %{pipeline_id: "b", name: "B"},
+        %{pipeline_id: "c", name: "C", timeouts: 1}
+      ]
+
+      %{rows: sorted} = MetricsTab.pipelines_page_view(rows, "", :timeouts, :asc, 1, 50)
+      assert Enum.map(sorted, & &1.pipeline_id) == ["b", "c", "a"]
+    end
+
     test "pipeline_row_name/2 falls back to a deleted pipeline's short id" do
       id = "0192aaaa-bbbb-7ccc-8ddd-eeeeffff0000"
 

@@ -317,8 +317,9 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadata do
   @doc """
   Each applied pipeline's own share of the exchange, for the per-pipeline
   metrics: its steps' own time on the request side (head and body) and the
-  response side, its steps' reductions (every phase's), and whether its
-  execution failed. The phases' cost around
+  response side, its steps' reductions (every phase's), whether its
+  execution failed, and the steps its timeouts ended
+  (`Pipelines.StepOutcomes.timeouts/1`). The phases' cost around
   the steps (`pipeline_phase_us`) is the exchange's, shared by every
   pipeline, so it is in `pipeline_time` and in none of these.
   """
@@ -328,7 +329,8 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadata do
             request_us: non_neg_integer(),
             response_us: non_neg_integer(),
             reductions: non_neg_integer(),
-            failed?: boolean()
+            failed?: boolean(),
+            timeouts: [map()]
           }
         ]
   def pipeline_costs(%__MODULE__{pipelines: pipelines}) do
@@ -341,7 +343,8 @@ defmodule AlterneraProxy.Proxy.ExchangeMetadata do
         request_us: steps.request + steps.request_body,
         response_us: steps.response + steps.response_body,
         reductions: costs.reductions,
-        failed?: match?(%{execution_data: %{success: false}}, pipeline)
+        failed?: match?(%{execution_data: %{success: false}}, pipeline),
+        timeouts: PipelineHook.step_timeouts([pipeline])
       }
     end
   end
