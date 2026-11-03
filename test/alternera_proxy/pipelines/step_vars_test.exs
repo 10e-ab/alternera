@@ -327,6 +327,21 @@ defmodule AlterneraProxy.Pipelines.StepVarsTest do
       assert entry.outputs["body"] == DataRedactor.redacted_value()
     end
 
+    test "recorded: so is it when the Transform writes a header, not a variable", ctx do
+      target = %{"in" => "request_headers", "name" => "X-Copy"}
+
+      steps = [
+        Map.put(step("transform", %{"source" => header(), "target" => target}), "id", "t"),
+        step("set", %{"values" => [%{"to" => var("later"), "value" => "${steps.t.body}"}]})
+      ]
+
+      entry = recorded_entry(steps, @request, ctx.tenant.id)
+
+      assert entry.summary.header_outputs == %{"body" => "secret"}
+      refute Map.has_key?(entry.summary, :header_vars)
+      assert entry.outputs["body"] == DataRedactor.redacted_value()
+    end
+
     test "recorded: a Transform that reads no header marks nothing", ctx do
       vars =
         recorded(
