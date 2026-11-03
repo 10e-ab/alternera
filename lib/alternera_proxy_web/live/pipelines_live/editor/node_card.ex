@@ -32,7 +32,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
   toggle (`StepFields.disclosure/1`, shown when the timeout has an error), an
   **On failure** select
   (`set_step_on_error`: **Fail**, the default, or **on failure: go on**,
-  worded apart from the Continue step) and
+  worded apart from the Continue step; not on a Throttle or Circuit
+  breaker step that fails, whose On refusal stands in for it:
+  `ExchangePairs.on_error_offered?/2`) and
   **Timeout (ms)** (`set_step_timeout`, enforced for every plugin:
   `Pipelines.StepWatchdog`); the card's header badge says
   "Goes on after a failure" whatever the toggle shows. Its plugin's editor (`plugin.editor/0`
@@ -79,6 +81,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
 
   use Phoenix.Component
 
+  import AlterneraProxyWeb.AlterneraCoreComponents, only: [alternera_badge: 1]
   import AlterneraProxyWeb.Components.Disclosure, only: [disclosure_chevron: 1]
   import AlterneraProxyWeb.Components.Icon, only: [icon: 1]
 
@@ -93,6 +96,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepBodies
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
+  alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
+  alias AlterneraProxyWeb.PipelinesLive.GuardText
   alias AlterneraProxyWeb.PipelinesLive.PreviewPanel
 
   # Whether a node is the pivot or the Try or cache around it.
@@ -130,6 +135,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
       # The pivot and the Try and cache around it stay where they are: no
       # drag handle, no move up or down.
       |> assign(:pinned?, pinned?(node, ctx))
+      # An opener in Before and its Close in After (`ExchangePairs`).
+      |> assign(:pair, Map.get(ctx.pairs, node.key))
       |> assign(
         :accent,
         EditingPresence.node_accent(ctx.collab, Map.get(node, :doc_id), ring: not error?)
@@ -211,6 +218,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
             class="min-w-[4rem] flex-[1_1_auto] truncate rounded px-1 -mx-1 py-0.5 cursor-pointer select-none hover:bg-gray-100 dark:hover:bg-gray-700"
           >
             {@index + 1}. {@effective_id} · {node_name(@node)}
+            <span
+              :if={guard_summary(@node)}
+              id={"#{@dom}-guard-summary"}
+              class="text-xs font-normal text-gray-500 dark:text-gray-300"
+            >
+              · {guard_summary(@node)}
+            </span>
+            <.alternera_badge
+              :if={@pair && @pair.id != ""}
+              id={"#{@dom}-pair"}
+              color="indigo"
+              title={pair_title(@pair)}
+              class="font-normal font-mono"
+            >
+              {@pair.id}
+            </.alternera_badge>
             <.outside_cue
               :if={@node.kind == :step and side_effect?(@node.plugin)}
               id={"#{@dom}-outside"}
@@ -267,7 +290,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
             phx-value-key={@node.key}
             phx-value-direction="up"
             phx-target={@ctx.myself}
-            disabled={@index == 0}
+            disabled={@index == 0 or close_blocked?(@pair, :up?)}
             aria-label={"Move #{@effective_id} up"}
             class="p-1 text-gray-600 hover:text-gray-900 disabled:opacity-30 dark:text-gray-300 dark:hover:text-white"
           >
@@ -281,7 +304,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
             phx-value-key={@node.key}
             phx-value-direction="down"
             phx-target={@ctx.myself}
-            disabled={@last?}
+            disabled={@last? or close_blocked?(@pair, :down?)}
             aria-label={"Move #{@effective_id} down"}
             class="p-1 text-gray-600 hover:text-gray-900 disabled:opacity-30 dark:text-gray-300 dark:hover:text-white"
           >
@@ -299,10 +322,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
             phx-click="remove_node"
             phx-value-key={@node.key}
             phx-target={@ctx.myself}
-            data-confirm={
-              (@node.kind != :step or EditorTree.inline_loop?(@node)) &&
-                "Remove this #{node_name(@node)} and everything in it?"
-            }
+            data-confirm={remove_confirm(@node, @pair)}
             aria-label={"Remove #{@effective_id}"}
             class="p-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
           >
@@ -310,6 +330,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
           </button>
         </div>
       </div>
+
+      <.pair_line :if={@pair} dom={@dom} pair={@pair} ctx={@ctx} />
 
       <%!-- An error about a From or To shows at its row instead. --%>
       <StepFields.step_errors
@@ -411,6 +433,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
             />
           <% :cache -> %>
             <StepBodies.cache_body
+              node={@node}
+              dom={@dom}
+              path={@path}
+              section={@section}
+              ctx={@ctx}
+              dom_prefix={@dom_prefix}
+            />
+          <% guard when guard in [:throttle, :circuit_breaker] -> %>
+            <StepBodies.guard_body
               node={@node}
               dom={@dom}
               path={@path}
@@ -726,7 +757,91 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
   defp node_name(%{kind: :choice}), do: "Choice"
   defp node_name(%{kind: :try}), do: "Try"
   defp node_name(%{kind: :cache}), do: "Cache"
+
+  defp node_name(%{kind: kind}) when kind in [:throttle, :circuit_breaker],
+    do: GuardText.name(kind)
+
   defp node_name(%{plugin: plugin}), do: plugin_name(plugin)
+
+  # A throttle's or breaker's settings in a line, after its name.
+  defp guard_summary(%{kind: kind, guard: guard}) when kind in [:throttle, :circuit_breaker],
+    do: GuardText.summary(kind, guard)
+
+  defp guard_summary(_node), do: nil
+
+  # A Close never moves past another (`ExchangePairs`).
+  defp close_blocked?(%{role: :close} = pair, way), do: not Map.fetch!(pair, way)
+  defp close_blocked?(_pair, _way), do: false
+
+  # The Remove button's question: a container with all it holds, a pair
+  # as one (`ExchangePairs`), else none.
+  defp remove_confirm(%{kind: :step} = node, nil) do
+    if EditorTree.inline_loop?(node), do: "Remove this #{node_name(node)} and everything in it?"
+  end
+
+  defp remove_confirm(_node, %{role: :opener, partner: close}) when is_binary(close),
+    do: "Remove this step and its Close in After?"
+
+  defp remove_confirm(_node, %{role: :close, partner: opener, id: id}) when is_binary(opener),
+    do: "Remove this Close and its step #{id} in Before?"
+
+  defp remove_confirm(%{kind: :step}, _pair), do: nil
+  defp remove_confirm(node, _pair), do: "Remove this #{node_name(node)} and everything in it?"
+
+  defp pair_title(%{role: :opener, id: id}),
+    do: "Opens the rest of the exchange; Close #{id} in After closes it"
+
+  defp pair_title(%{role: :close, id: id}), do: "Closes #{id}, the step in Before it pairs with"
+
+  # Under an opener's or a Close's header: what the pair does here, and a
+  # link to the other half.
+  attr :dom, :string, required: true
+  attr :pair, :map, required: true
+  attr :ctx, :map, required: true
+
+  defp pair_line(assigns) do
+    ~H"""
+    <p id={"#{@dom}-pair-line"} class="mb-2 ml-5 text-xs text-gray-600 dark:text-gray-300">
+      <%= case @pair.role do %>
+        <% :opener -> %>
+          Holds until its Close in After.
+          <button
+            :if={@pair.partner}
+            type="button"
+            id={"#{@dom}-pair-link"}
+            phx-click="reveal_node"
+            phx-value-key={@pair.partner}
+            phx-target={@ctx.myself}
+            class="text-blue-600 hover:underline dark:text-blue-400"
+          >
+            Go to its Close
+          </button>
+          <span :if={!@pair.partner} class="text-red-600 dark:text-red-400">
+            Its Close is missing from After.
+          </span>
+        <% :close -> %>
+          Close {@pair.id}: {ExchangePairs.close_does(@pair.kind)}. After steps above it run inside, those below outside. {ExchangePairs.close_lands(
+            @pair.kind,
+            Map.get(@pair, :on_refusal)
+          )}
+          <button
+            :if={@pair.partner}
+            type="button"
+            id={"#{@dom}-pair-link"}
+            phx-click="reveal_node"
+            phx-value-key={@pair.partner}
+            phx-target={@ctx.myself}
+            class="text-blue-600 hover:underline dark:text-blue-400"
+          >
+            Go to its step in Before
+          </button>
+          <span :if={!@pair.partner} class="text-red-600 dark:text-red-400">
+            No step {@pair.id} in Before.
+          </span>
+      <% end %>
+    </p>
+    """
+  end
 
   # The description a collapsed node shows under its header, nil for none.
   defp node_description(node) do

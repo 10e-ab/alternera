@@ -823,6 +823,34 @@
   .alternera-flow[data-orientation="vertical"] .alternera-flow-seq {
     @apply flex-col;
   }
+  /* An opener's bracket to its Close (`FlowComponents.pair_lines/1`, drawn
+   * by `FlowCanvas`): above the row, left of it when vertical. The row
+   * leaves a step of room per level of nested pairs. In the world, so it
+   * pans and zooms with the cards; never in the way of a click. */
+  .alternera-flow-seq[style*="--flow-pair-levels"] {
+    margin-top: calc(var(--flow-pair-levels) * 0.875rem);
+  }
+  .alternera-flow[data-orientation="vertical"] .alternera-flow-seq[style*="--flow-pair-levels"] {
+    margin-top: 0;
+    margin-left: calc(var(--flow-pair-levels) * 0.875rem);
+  }
+  .alternera-flow-pair-svg {
+    @apply pointer-events-none absolute left-0 top-0 h-full w-full overflow-visible;
+  }
+  .alternera-flow-pair-path {
+    @apply fill-none stroke-indigo-400;
+    stroke-width: 1.25;
+    stroke-dasharray: 4 3;
+  }
+  .alternera-flow-pair-end {
+    @apply fill-indigo-400;
+  }
+  .alternera-flow-pair-label {
+    @apply fill-indigo-700 stroke-gray-50 font-mono text-[10px] dark:fill-indigo-300 dark:stroke-gray-900;
+    stroke-width: 4px;
+    paint-order: stroke;
+    stroke-linejoin: round;
+  }
   .alternera-flow-arrow {
     @apply relative h-px w-6 flex-none bg-gray-400 dark:bg-gray-500;
   }

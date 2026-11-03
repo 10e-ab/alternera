@@ -26,6 +26,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityText do
     "remove_catch" => "{by} removed a catch of {target}",
     "set_catch" => "{by} changed a catch of {target}",
     "set_cache" => "{by} changed the {field} of {target}",
+    "set_guard" => "{by} changed the {field} of {target}",
     "add_condition" => "{by} added a condition{to}",
     "remove_condition" => "{by} removed a condition",
     "set_condition" => "{by} changed a condition",
@@ -118,5 +119,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityText do
   defp field_name("store_when"), do: "keep conditions"
   defp field_name("wait_ms"), do: "wait"
   defp field_name("response"), do: "response rules"
+  defp field_name("per_ms"), do: "period"
+  defp field_name("max_concurrent"), do: "concurrency"
+  defp field_name("max_wait_ms"), do: "maximum wait"
+  defp field_name("open_ms"), do: "open time"
+  defp field_name("trial_calls"), do: "trial calls"
+  defp field_name("on"), do: "failure outcomes"
   defp field_name(field), do: to_string(field)
 end

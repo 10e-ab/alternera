@@ -197,6 +197,10 @@ what it had before: `SettingsCache`'s periodic reload.
   entries on every node without a broadcast: the entries carry the version
   of the pipeline's steps, and each node's sweeper drops the versions its
   engine no longer has.
+* The Throttle and Circuit breaker containers keep their state per node
+  (`Pipelines.Guards`, <<guard-containers>>): two nodes each allow a
+  throttle's full rate and cap, each counts its own failures, and a
+  circuit open on one node is closed on the other.
 * Test-matcher caches have no TTL or cluster listener; a mock toggled on
   one node is served in its old state elsewhere until a write, a compiled
   version activation or a restart reaches that node. The tenant-variable

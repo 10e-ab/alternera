@@ -77,6 +77,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   alias AlterneraProxyWeb.Periods
   alias AlterneraProxyWeb.PipelinesLive.ExecutionsTab
   alias AlterneraProxyWeb.PipelinesLive.FlowComponents
+  alias AlterneraProxyWeb.PipelinesLive.GuardText
   alias AlterneraProxyWeb.PipelinesLive.ReplayHost
   alias AlterneraProxyWeb.PipelinesLive.ReplayPicker
   alias AlterneraProxyWeb.PipelinesLive.TestReview
@@ -5394,12 +5395,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       :choice -> "#{AlterneraProxy.Pipelines.Node.id(node)}: choice"
       :try -> "#{AlterneraProxy.Pipelines.Node.id(node)}: try"
       :cache -> "#{AlterneraProxy.Pipelines.Node.id(node)}: cache"
+      :throttle -> "#{AlterneraProxy.Pipelines.Node.id(node)}: throttle"
+      :circuit_breaker -> "#{AlterneraProxy.Pipelines.Node.id(node)}: circuit breaker"
     end
   end
 
   # A node's detail lines, `{label, text}`: a step's (with its section's
   # side) and its error policy and timeout; a choice's branches; a try's
-  # catches; a cache's key, TTL and store.
+  # catches; a cache's key, TTL and store; a throttle's or breaker's
+  # settings in a line.
   defp node_lines(node, side) do
     case AlterneraProxy.Pipelines.Node.type(node) do
       :step ->
@@ -5414,22 +5418,36 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
         ]
 
       :try ->
-        node
-        |> Map.get("catches")
-        |> List.wrap()
-        |> Enum.with_index(1)
-        |> Enum.map(fn {handler, index} ->
-          errors =
-            case Map.get(handler, "errors") do
-              [_ | _] = errors -> Enum.join(errors, ", ")
-              _ -> "any error"
-            end
-
-          {"Catch #{index}", "#{errors} → #{Map.get(handler, "then", "continue")}"}
-        end)
+        catch_lines(node)
 
       :cache ->
         cache_lines(node)
+
+      guard when guard in [:throttle, :circuit_breaker] ->
+        guard_lines(guard, node)
+    end
+  end
+
+  defp catch_lines(node) do
+    node
+    |> Map.get("catches")
+    |> List.wrap()
+    |> Enum.with_index(1)
+    |> Enum.map(fn {handler, index} ->
+      errors =
+        case Map.get(handler, "errors") do
+          [_ | _] = errors -> Enum.join(errors, ", ")
+          _ -> "any error"
+        end
+
+      {"Catch #{index}", "#{errors} → #{Map.get(handler, "then", "continue")}"}
+    end)
+  end
+
+  defp guard_lines(guard, node) do
+    case GuardText.summary(guard, node) do
+      nil -> []
+      summary -> [{"Settings", summary}]
     end
   end
 

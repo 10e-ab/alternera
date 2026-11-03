@@ -206,7 +206,7 @@ defmodule AlterneraProxy.Editing.DraftDiff do
           Enum.map(List.wrap(catches), &(&1 |> Map.delete("steps") |> strip()))
         end)
 
-      :cache ->
+      type when type in [:cache, :throttle, :circuit_breaker] ->
         Map.delete(node, "steps")
     end
     |> strip()

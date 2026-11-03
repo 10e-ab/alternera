@@ -33,6 +33,7 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
     settings = Keyword.get(opts, :settings, [])
 
     quote bind_quoted: [plugin: plugin, extra_settings: settings] do
+      alias AlterneraProxy.Plugin.Error, as: PluginError
       alias AlterneraProxy.Plugin.Test, as: PluginTest
 
       @contract_plugin plugin
@@ -157,6 +158,18 @@ defmodule AlterneraProxy.Plugin.Test.Contract do
 
               {:holds, reason} ->
                 assert is_binary(reason) and reason != ""
+            end
+          end
+        end
+
+        test "raises/1, when exported, names error types or :others" do
+          if function_exported?(@contract_plugin, :raises, 1) do
+            for settings <- [%{} | @contract_settings] do
+              raises = PluginTest.call(@contract_plugin, :raises, [settings])
+              assert is_list(raises)
+
+              for type <- raises,
+                  do: assert(type == :others or PluginError.valid_type?(type))
             end
           end
         end

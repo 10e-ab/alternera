@@ -19,6 +19,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxy.Pipelines.FlowCheck
+  alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.Matcher
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Private
@@ -295,6 +296,26 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     from a head step and from a choice that waits for the body alike.
     A pipeline another calls cannot be deleted.
     """,
+    "throttle" => """
+    settings: a throttle container's keys (name, calls, per_ms,
+    max_concurrent, max_wait_ms) without type and steps, plus "on_refusal":
+    "fail" (default) or "skip_to_after". A step in before only, with an id,
+    paired with a "close" step in after (see Throttle and circuit breaker
+    above). It takes no on_error but fail.
+    """,
+    "circuit_breaker" => """
+    settings: a circuit breaker container's keys (name, failures, open_ms,
+    trial_calls, on) without type and steps, plus "on_refusal": "fail"
+    (default) or "skip_to_after". A step in before only, with an id,
+    paired with a "close" step in after. It takes no on_error but fail.
+    """,
+    "close" => """
+    settings: {"of": "<the id of a throttle or circuit_breaker step in before>"}.
+    At the top level of after only, one per such step, in the reverse order
+    of their steps. Gives the turn back / counts the status the
+    Implementation answered; a refused step set to skip_to_after lands
+    below it.
+    """,
     "return" => """
     settings: {"from": <location>} or {"value": "<template>"}, one of the
     two. Ends a called pipeline's flow: its value is the result of the
@@ -450,7 +471,8 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     "_eid" the draft gives them. A list is "before", "implementation",
     "after", "on_error", "<choice id>/branches/<branch _eid>",
     "<choice id>/otherwise", "<try id>/steps",
-    "<try id>/catches/<catch _eid>" or "<cache id>/steps".
+    "<try id>/catches/<catch _eid>", "<cache id>/steps" or "<throttle or
+    circuit breaker id>/steps".
     - insert_node: list, index, node (a step or container as in the
       pipeline format; an id is given if it has none)
     - remove_node: id
@@ -468,6 +490,10 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
       value (null removes it: the default applies; the conditions are a
       whole list, and so is response, the rules object of a cache around
       the Upstream step)
+    - set_guard: id (a throttle or circuit breaker), field (a throttle's
+      #{Enum.join(Document.guard_fields(:throttle), ", ")}; a breaker's
+      #{Enum.join(Document.guard_fields(:circuit_breaker), ", ")}), value (null
+      removes it: the default applies)
     - add_condition: owner ("match", a branch _eid or a catch _eid),
       condition; remove_condition: id; set_condition: id, field, value
     - set_meta: field (#{Enum.join(Document.meta_fields(), ", ")}), value
@@ -581,6 +607,49 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     "/rates/${var.cur}"}} removes the entry the
     container would use with those parts in place of the request's (of a
     response cache, the entry of every Accept-Encoding).
+    {"type": "throttle", "name": "<shared name>", "calls": 25, "per_ms": 5000,
+     "max_concurrent": 5, "max_wait_ms": 10000, "steps": [<node>...]}
+    makes the outbound calls of the Request steps inside it, in this
+    pipeline and the pipelines they call, take turns: no window of per_ms
+    sees more than calls start, at most max_concurrent are out at once,
+    and a call that gets no turn within max_wait_ms (default 10000, and
+    never past the step's time) fails "throttled" without being sent.
+    Every retry and redirect hop is a call and waits its turn (a Request
+    step's retry waits out a 429's or 503's Retry-After first); a step that calls nothing holds no turn. It
+    needs calls with per_ms, max_concurrent or both.
+    {"type": "circuit_breaker", "name": "<shared name>", "failures": 5,
+     "open_ms": 30000, "trial_calls": 1,
+     "on": ["5xx", "connection", "timeout"], "steps": [<node>...]}
+    refuses the outbound calls inside it, "circuit_open", for open_ms after
+    failures calls in a row failed (on: #{Enum.join(Guards.failure_kinds(), ", ")};
+    default 5xx, connection, timeout), then lets trial_calls through: a
+    success closes it, a failure opens it again. Any other answer counts
+    as a success; a call a throttle refused counts as neither. Containers
+    with the same name share one state across the tenant's pipelines (one
+    without a name has its own); the state is per proxy instance, so two
+    instances each allow the full limit, and lost on restart. Put the
+    breaker outside the throttle, and a try around both to answer
+    "throttled" or "circuit_open" (when nothing catches them, 429 and 503,
+    each with a Retry-After header saying when to try again).
+    Neither holds the Upstream step.
+    To guard the whole rest of the exchange rather than calls inside a
+    container, use a step in before: {"plugin": "throttle" | "circuit_breaker",
+    "id": "<required>", "settings": {<the container's keys, without type and steps>}},
+    paired with {"plugin": "close", "id": "<id>-close", "settings": {"of": "<its id>"}}
+    at the top level of after. The request waits for its turn at the step
+    (or fails "throttled" / "circuit_open" there; with "on_refusal":
+    "skip_to_after" in its settings it answers that 429 / 503 with
+    Retry-After itself instead, skipping the Implementation and the after
+    steps above its Close, and the after steps below the Close run on the
+    answer; "fail" is the default); the Close gives the turn
+    back and a breaker's Close counts the status the Implementation
+    answered, before any after step changed it (an upstream failure
+    counts too). Steps before it in before run
+    outside the turn; after steps above the Close inside, below it
+    outside. Not in a for each or a cache container. One Close per step,
+    the Closes in the reverse order of their steps (scopes nest), other
+    after steps anywhere between them. Put a breaker step before a
+    throttle step (the save warns otherwise).
     Branch, catch and cache conditions use the conditions below (no body conditions) plus
     {"type": "var", "name": "kind", "path": "<optional dot path inside it>", "operator": "#{ops(FlowCheck.var_operators())}", "value": "x"},
     {"type": "step", "id": "<an earlier step's id>", "output": "body", "key" | "path": "<optional>", "operator": ..., "value": ...}

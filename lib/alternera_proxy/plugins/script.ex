@@ -95,6 +95,7 @@ defmodule AlterneraProxy.Plugins.Script do
 
   require Logger
 
+  alias AlterneraProxy.Plugin.Error
   alias AlterneraProxy.Plugin.JsonArrayStream
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
@@ -828,6 +829,29 @@ defmodule AlterneraProxy.Plugins.Script do
   end
 
   def templates(_settings), do: []
+
+  # `script_error`, and the types the source's `fail(...)` calls name: a
+  # quoted literal is read from the source (comments left out), any other
+  # first argument is a type only the run knows (`:others`).
+  @impl true
+  def raises(%{"source" => source}) when is_binary(source) do
+    calls =
+      source
+      |> String.replace(~r/--\[(=*)\[.*?\]\1\]/s, "")
+      |> String.replace(~r/--[^\n]*/, "")
+      |> String.replace(~r/function\s+fail\s*\(/, "")
+      |> then(&Regex.scan(~r/(?<![\w.:])fail\s*\(\s*(?:(["'])([^"'\n]*)\1\s*[,)])?/, &1))
+
+    types =
+      Enum.map(calls, fn
+        [_call, _quote, type] -> if Error.valid_type?(type), do: type, else: :others
+        [_call] -> :others
+      end)
+
+    Enum.uniq(["script_error" | types])
+  end
+
+  def raises(_settings), do: ["script_error"]
 
   @impl true
   def describe(settings), do: Settings.describe(settings)

@@ -158,6 +158,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
   alias AlterneraProxyWeb.PipelinesLive.Editor.NodeCard
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
+  alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
+  alias AlterneraProxyWeb.PipelinesLive.GuardText
+  alias AlterneraProxyWeb.PipelinesLive.OnErrorRaises
   alias Phoenix.LiveView.JS
 
   @section_titles %{
@@ -279,6 +282,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
 
   attr :dom_prefix, :string, default: "", doc: "put before every DOM id here"
 
+  attr :deadline_ms, :any,
+    default: nil,
+    doc: "the form's Deadline, for the any-step errors On error's list names"
+
   attr :diff_marks, :map,
     default: %{steps: %{}, sections: []},
     doc:
@@ -321,6 +328,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
       pivot_lists: pivot_lists(sections),
       pivot_state: pivot_state(sections),
       pivot_place: EditorTree.pivot_place(sections),
+      opener_lists: EditorTree.opener_lists(sections),
+      before_lists: [
+        "before" | Enum.flat_map(sections["before"] || [], &EditorTree.inner_list_keys/1)
+      ],
+      pairs: ExchangePairs.sections_pairs(sections),
+      raises: raises_summary(sections, assigns.previous, assigns.deadline_ms),
+      raises_source_attrs: raises_source_attrs(info, assigns.myself),
       private?: assigns.private?,
       cache_ids: cache_ids(sections, info),
       site: assigns.site,
@@ -519,6 +533,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
                   />
                 </h3>
                 <p class="text-xs text-gray-600 dark:text-gray-300">{section_note(name)}</p>
+                <%!-- The errors that can arrive here (`OnErrorRaises`), out of
+                     the header's fold as the picker is. --%>
+                <div
+                  :if={name == "on_error"}
+                  id={"#{@dom_prefix}pipeline-section-on_error-raises-wrap"}
+                  phx-click={%JS{}}
+                  class="mt-1 cursor-default"
+                >
+                  <OnErrorRaises.raises_list
+                    id={"#{@dom_prefix}pipeline-on_error-raises"}
+                    summary={@ctx.raises}
+                    source_attrs={@ctx.raises_source_attrs}
+                    switch_attrs={
+                      if(not @ctx.read_only,
+                        do: ["phx-click": "add_error_switch", "phx-target": @myself]
+                      )
+                    }
+                  />
+                </div>
               </div>
               <%!-- The section's picker lives here, in the header that stays
                  in view, so a node can be added however far its list
@@ -762,6 +795,42 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
         do: id
   end
 
+  # On error's list of the errors that can arrive there
+  # (`OnErrorRaises.summary/1`), from the draft with the ids save gives, so
+  # every step that raises is named. The deadline is the form's, else the
+  # one save gives (`Editor.Save`): a pipeline always has one.
+  defp raises_summary(sections, previous, deadline_ms) do
+    sections
+    |> Draft.stored_sections()
+    |> EditorTree.with_ids(previous)
+    |> Map.put("deadline_ms", deadline(deadline_ms))
+    |> OnErrorRaises.summary()
+  end
+
+  defp deadline(ms) when is_integer(ms), do: ms
+
+  defp deadline(text) when is_binary(text) do
+    case Integer.parse(String.trim(text)) do
+      {ms, ""} -> ms
+      _other -> 10_000
+    end
+  end
+
+  defp deadline(_none), do: 10_000
+
+  # A step the list names brings its card into view (`reveal_node`), found
+  # by its path among the tree's nodes.
+  defp raises_source_attrs(info, myself) do
+    keys = Map.new(info, fn {key, %{path: path}} -> {path, key} end)
+
+    fn source ->
+      case Map.fetch(keys, source.path) do
+        {:ok, key} -> ["phx-click": "reveal_node", "phx-value-key": key, "phx-target": myself]
+        :error -> nil
+      end
+    end
+  end
+
   # The list keys that hold the pivot alone (`EditorTree.pivot_list?/2`): no picker
   # there, and no drop.
   defp pivot_lists(sections), do: EditorTree.pivot_lists(sections)
@@ -882,10 +951,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
     %{ctx: ctx, list_key: list_key} = assigns
     pivots = offered_pivots(ctx, list_key)
 
+    {openers, plugins} =
+      ctx
+      |> offered_plugins(assigns.section, list_key)
+      |> Enum.split_with(&ExchangePairs.opener?(&1.__plugin__().id))
+
     assigns =
       assigns
       |> assign(:pivots, pivots)
-      |> assign(:plugins, offered_plugins(ctx, assigns.section))
+      |> assign(:plugins, plugins)
+      |> assign(:openers, openers)
+      # In Before the guard containers say how they differ from the
+      # opener steps (`ExchangePairs`): around their steps' calls.
+      |> assign(:in_before?, list_key in ctx.before_lists)
 
     ~H"""
     <div
@@ -916,6 +994,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
             <.plugin_option :for={plugin <- @plugins} plugin={plugin} />
           </optgroup>
         <% end %>
+        <optgroup :if={@openers != []} label="The rest of the exchange">
+          <option
+            :for={plugin <- @openers}
+            value={plugin.__plugin__().id}
+            title={plugin.__plugin__().description}
+          >
+            {ExchangePairs.opener_label(plugin)}
+          </option>
+        </optgroup>
         <optgroup label="Containers">
           <option
             value="container:choice"
@@ -934,6 +1021,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
             title="Runs its steps on a miss and keeps what they did; on a hit replays it without running them."
           >
             Cache
+          </option>
+          <option
+            :for={kind <- [:throttle, :circuit_breaker]}
+            value={"container:#{kind}"}
+            title={GuardText.description(kind)}
+          >
+            {if @in_before?, do: "#{GuardText.name(kind)}: around steps", else: GuardText.name(kind)}
           </option>
         </optgroup>
       </select>
@@ -992,13 +1086,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
   defp offered_pivots(_ctx, _list_key), do: []
 
   # The plugins a picker on `side` offers: those of its side, never a
-  # pivot (`offered_pivots/2` adds those where one may stand).
-  defp offered_plugins(ctx, side),
+  # pivot (`offered_pivots/2` adds those where one may stand), a step
+  # that opens the rest of the exchange only where it may stand
+  # (`EditorTree.opener_lists/1`), never a Close: it comes with its opener.
+  defp offered_plugins(ctx, side, list_key),
     do:
       Enum.filter(
         ctx.available,
         &(not EditorTree.pivot_plugin?(&1) and
-            PluginRegistry.allowed_in?(&1, Draft.plugin_side(side)))
+            not ExchangePairs.close?(&1.__plugin__().id) and
+            PluginRegistry.allowed_in?(&1, Draft.plugin_side(side)) and
+            (not ExchangePairs.opener?(&1.__plugin__().id) or list_key in ctx.opener_lists))
       )
 
   # The one step that carries the note that body transformations are off

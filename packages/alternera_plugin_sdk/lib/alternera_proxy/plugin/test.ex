@@ -102,6 +102,14 @@ defmodule AlterneraProxy.Plugin.Test do
     do: Map.keys(extras) -- [:directives, :summary, :writes, :values] == []
 
   def head_result?({:skip, reason}) when is_binary(reason) or is_atom(reason), do: true
+
+  # The Throttle and Circuit breaker steps' and their Close's (`t:AlterneraProxy.Plugin.exchange_guard_result/0`).
+  def head_result?({:hold, passes}) when is_list(passes), do: true
+  def head_result?({:release, of}) when is_binary(of), do: true
+
+  def head_result?({:skip_to_after, type, message, %{} = extra}),
+    do: stop?({:error, type, message, extra})
+
   def head_result?(other), do: stop?(other)
 
   @doc "Whether `result` is one a body phase may return (`t:AlterneraProxy.Plugin.body_result/0`)."
@@ -139,7 +147,8 @@ defmodule AlterneraProxy.Plugin.Test do
       :header_vars,
       :request,
       :response,
-      :outbound_us
+      :outbound_us,
+      :retry_after_ms
     ]
 
     Map.keys(extra) -- keys == [] and (is_nil(status) or status in 100..599)

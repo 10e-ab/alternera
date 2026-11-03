@@ -13,7 +13,14 @@ defmodule AlterneraProxy.Pipelines.Node do
     * `cache` — `"steps"`, run on a miss and replayed on a hit, with the
       container's own settings beside them (`"key"`, `"ttl"`, `"store"`,
       `"skip_lookup_when"`, `"store_when"`, `"wait_ms"`, `"limits"`;
-      spec 062, `Pipelines.Runner`).
+      spec 062, `Pipelines.Runner`);
+    * `throttle` — `"steps"`, whose outbound calls take turns: a `"name"`
+      shared across the tenant's pipelines, `"calls"` per `"per_ms"`,
+      `"max_concurrent"` and `"max_wait_ms"` (`Pipelines.Guards.Throttle`);
+    * `circuit_breaker` — `"steps"`, whose outbound calls are refused
+      while the partner keeps failing: a `"name"`, `"failures"`,
+      `"open_ms"`, `"trial_calls"` and `"on"`
+      (`Pipelines.Guards.CircuitBreaker`).
 
   A For each step (`Plugins.ForEach`) is a step that may hold nodes too:
   its `"steps"`, with `"inline" => true` in its settings, are an inline
@@ -33,25 +40,36 @@ defmodule AlterneraProxy.Pipelines.Node do
   A node's path names where it sits: the list (`flow` or `on_error`), then its position in
   each list down to it, with the list named where a container has more
   than one: `branch:<i>` and `otherwise` in a choice, `try` (the body) and
-  `catch:<i>` in a try, `cache` in a cache. `"flow/2/branch:0/1"` is the second node of
+  `catch:<i>` in a try, `cache` in a cache, `throttle` and `circuit_breaker`
+  in theirs. `"flow/2/branch:0/1"` is the second node of
   the first branch of the choice at position 2 of the flow.
   """
 
   @type t :: map()
   @type path :: String.t()
 
-  @doc "`:step`, `:choice`, `:try` or `:cache`."
-  @spec type(t()) :: :step | :choice | :try | :cache
+  @doc "`:step`, `:choice`, `:try`, `:cache`, `:throttle` or `:circuit_breaker`."
+  @spec type(t()) :: :step | :choice | :try | :cache | :throttle | :circuit_breaker
   def type(node) when is_map(node) do
     case Map.get(node, "type", Map.get(node, :type)) do
       type when type in ["choice", :choice] -> :choice
       type when type in ["try", :try] -> :try
       type when type in ["cache", :cache] -> :cache
+      type when type in ["throttle", :throttle] -> :throttle
+      type when type in ["circuit_breaker", :circuit_breaker] -> :circuit_breaker
       _other -> :step
     end
   end
 
-  @doc "Whether the node is a container (`choice`, `try` or `cache`)."
+  @doc "The guard containers: kinds that hold one list of steps and gate their calls."
+  @spec guard_types() :: [:throttle | :circuit_breaker]
+  def guard_types, do: [:throttle, :circuit_breaker]
+
+  @doc "Whether the node is a Throttle or a Circuit breaker."
+  @spec guard?(t()) :: boolean()
+  def guard?(node), do: type(node) in guard_types()
+
+  @doc "Whether the node is a container (`choice`, `try`, `cache` or a guard)."
   @spec container?(t()) :: boolean()
   def container?(node), do: type(node) != :step
 
@@ -102,6 +120,9 @@ defmodule AlterneraProxy.Pipelines.Node do
 
       :cache ->
         [{"cache", steps(node)}]
+
+      guard when guard in [:throttle, :circuit_breaker] ->
+        [{Atom.to_string(guard), steps(node)}]
     end
   end
 
@@ -259,6 +280,9 @@ defmodule AlterneraProxy.Pipelines.Node do
 
       :cache ->
         update(node, :steps, &map_list(&1, path, "cache", fun))
+
+      guard when guard in [:throttle, :circuit_breaker] ->
+        update(node, :steps, &map_list(&1, path, Atom.to_string(guard), fun))
     end
   end
 
@@ -306,7 +330,7 @@ defmodule AlterneraProxy.Pipelines.Node do
           end)
         end)
 
-      :cache ->
+      type when type in [:cache, :throttle, :circuit_breaker] ->
         reduce_key(node, :steps, acc, &map_reduce_tree(&1, &2, fun))
     end
   end

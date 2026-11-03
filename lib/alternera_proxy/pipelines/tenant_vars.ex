@@ -439,6 +439,7 @@ defmodule AlterneraProxy.Pipelines.TenantVars do
       :choice -> node |> get(:branches) |> List.wrap() |> when_templates()
       :try -> node |> get(:catches) |> List.wrap() |> when_templates()
       :cache -> cache_templates(node)
+      guard when guard in [:throttle, :circuit_breaker] -> []
     end
   end
 

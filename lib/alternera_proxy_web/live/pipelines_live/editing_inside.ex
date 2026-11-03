@@ -63,7 +63,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingInside do
         acc = index_nodes(node.steps, section, inner, parts, acc)
         Enum.reduce(node.catches, acc, &index_part(&1, section, inner, parts, &2))
 
-      :cache ->
+      kind when kind in [:cache, :throttle, :circuit_breaker] ->
         index_nodes(node.steps, section, inner, parts, acc)
 
       :step ->

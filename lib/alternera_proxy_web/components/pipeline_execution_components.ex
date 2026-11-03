@@ -3277,6 +3277,11 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   defp container_name(type) when type in [:choice, "choice"], do: "Choice"
   defp container_name(type) when type in [:try, "try"], do: "Try"
   defp container_name(type) when type in [:cache, "cache"], do: "Cache"
+  defp container_name(type) when type in [:throttle, "throttle"], do: "Throttle"
+
+  defp container_name(type) when type in [:circuit_breaker, "circuit_breaker"],
+    do: "Circuit breaker"
+
   defp container_name(type), do: to_string(type)
 
   # What a container did, beside its badge: the branch a choice took, the

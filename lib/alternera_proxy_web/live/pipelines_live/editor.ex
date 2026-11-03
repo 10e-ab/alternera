@@ -103,7 +103,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
     editing_cursor editing_start_editing toggle_change_diff toggle_activity_all
     editing_mark_seen editing_mark_open restore_folds pipeline_text_open
     toggle_section_collapsed toggle_step_collapsed toggle_part_collapsed
-    toggle_otherwise_collapsed fold_section)
+    toggle_otherwise_collapsed fold_section reveal_node)
 
   # Events that change nothing the editing session holds: reads, the
   # page's own folding, buffers that are not the pipeline yet, the step
@@ -535,6 +535,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   end
 
   defp maybe_reveal_step(socket), do: socket
+
+  @doc """
+  Brings the node `key` into view for this user, as a `?step=` link does
+  (`reveal_step`): it and everything around it unfold, and the browser
+  scrolls to its card with a flash. A key the tree does not hold changes
+  nothing and is logged.
+  """
+  def reveal_node(socket, key) do
+    sections = socket.assigns.sections
+
+    case EditorTree.find(sections, key) do
+      {:ok, node, list_key, _index} ->
+        socket
+        |> assign(:sections, unfold_path(sections, node.key, list_key))
+        |> unfold_section(EditorTree.section_of_list(sections, list_key))
+        |> push_event("pipeline_scroll_to_node", %{key: node.key, flash: true})
+
+      :error ->
+        Logger.warning("PipelinesLive.Editor: no node #{inspect(key)} to bring into view")
+        socket
+    end
+  end
 
   # The node a link names: by its step id (the id the pipeline stores,
   # unique in it, the one a link can know), else by the editor's own node
@@ -1223,6 +1245,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
                       granted_proxy_users={@granted_proxy_users}
                       pipeline_id={@pipeline.id}
                       over_limit={@form[:over_limit].value}
+                      deadline_ms={@form[:deadline_ms].value}
                       collapsed_sections={@collapsed_sections}
                       variables_licensed?={@variables_licensed?}
                       site={@site}

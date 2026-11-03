@@ -29,7 +29,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
       lists are edited like a branch's When, each under an owner key of
       its own (`cache_condition_owner/2`, `condition_parts/1`); unlike a
       branch's they are stored without editing ids, as `set_cache` sets
-      them whole (`AlterneraProxy.Editing.Document`).
+      them whole (`AlterneraProxy.Editing.Document`);
+    * a throttle or a circuit breaker: `%{kind: :throttle |
+      :circuit_breaker, key, step_id, description, enabled, collapsed,
+      steps: [node], guard: %{field => value}}`, its settings
+      (`Pipelines.Guards.setting_keys/1`) the name and numbers as text as
+      typed and `on` a list, nil when not set;
+      `set_guard` sets each (`AlterneraProxy.Editing.Document`).
 
   A For each that runs its own steps stays a step (`inline_loop?/1`, its
   settings hold `"inline" => true`) and has a list of nodes under `steps`.
@@ -42,7 +48,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
   unique across the editor, so an event names a condition by its key alone.
 
   A list of nodes is named by a list key: a top-level list's name
-  (`before`, `implementation`, `after`, `on_error`), a branch's key, `<choice key>/otherwise`, `<try key>/try`, `<cache key>/cache`, `<for each key>/each` or a
+  (`before`, `implementation`, `after`, `on_error`), a branch's key, `<choice key>/otherwise`, `<try key>/try`, `<cache key>/cache`, `<throttle key>/throttle`, `<breaker key>/circuit_breaker`, `<for each key>/each` or a
   catch's key. `drop` and `insert` take one.
 
   `info/2` gives every node the step id it has or will get on save
@@ -73,6 +79,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
   require Logger
 
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Step
 
@@ -213,10 +220,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
 
     case node.kind do
       :step ->
-        case node do
-          %{steps: steps} -> %{node | steps: Enum.map(steps, &rekey(&1, known))}
-          _no_steps -> node
-        end
+        rekey_inline(node, known)
 
       :choice ->
         %{
@@ -239,8 +243,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
           kept = Map.get(known, {:cache_conditions, node.doc_id, list}, [])
           Map.put(node, list, rekey_by_position(Map.fetch!(node, list), kept))
         end)
+
+      guard when guard in [:throttle, :circuit_breaker] ->
+        %{node | steps: Enum.map(node.steps, &rekey(&1, known))}
     end
   end
+
+  # An inline For each's steps; a step without them stays as it is.
+  defp rekey_inline(%{steps: steps} = node, known),
+    do: %{node | steps: Enum.map(steps, &rekey(&1, known))}
+
+  defp rekey_inline(node, _known), do: node
 
   defp rekey_by_position(conditions, kept) do
     conditions
@@ -294,7 +307,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
     do: Enum.reduce(list, acc, &collect_keys/2)
 
   defp collect_container_lists(%{kind: kind, steps: steps}, acc)
-       when kind in [:try, :cache, :step],
+       when kind in [:try, :cache, :throttle, :circuit_breaker, :step],
        do: Enum.reduce(steps, acc, &collect_keys/2)
 
   defp collect_container_lists(_node, acc), do: acc
@@ -314,10 +327,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
 
   defp editor_node(node, section, skipped) when is_map(node) do
     case Node.type(node) do
-      :step -> editor_step(node, section, skipped)
-      :choice -> editor_choice(node, section, skipped)
-      :try -> editor_try(node, section, skipped)
-      :cache -> editor_cache(node, section, skipped)
+      :step ->
+        editor_step(node, section, skipped)
+
+      :choice ->
+        editor_choice(node, section, skipped)
+
+      :try ->
+        editor_try(node, section, skipped)
+
+      :cache ->
+        editor_cache(node, section, skipped)
+
+      guard when guard in [:throttle, :circuit_breaker] ->
+        editor_guard(guard, node, section, skipped)
     end
   end
 
@@ -429,6 +452,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
     })
   end
 
+  # A throttle's or circuit breaker's settings as its panel edits them:
+  # the name and numbers as text, `on` as stored (nil
+  # when not set, at the default).
+  defp editor_guard(kind, node, section, skipped) do
+    node
+    |> container_base(kind)
+    |> Map.merge(%{
+      steps: editor_nodes(node["steps"], section, skipped),
+      guard: Map.new(Guards.setting_keys(kind), &{&1, guard_text(&1, node[&1])})
+    })
+  end
+
+  defp guard_text("on", [_ | _] = on), do: Enum.map(on, &to_string/1)
+  defp guard_text("on", _value), do: nil
+  defp guard_text(_field, value), do: timeout_text(value)
+
   # A response cache's rules as the panel edits them: the statuses as
   # comma-separated text (blank at the default), each yes/no rule a
   # boolean.
@@ -480,7 +519,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
   A new choice (one branch, with `condition` as its condition), a new try
   (one catch) or a new cache (no steps, every setting its default).
   """
-  @spec new_container(:choice | :try | :cache, String.t(), map() | nil) :: node_map()
+  @spec new_container(
+          :choice | :try | :cache | :throttle | :circuit_breaker,
+          String.t(),
+          map() | nil
+        ) :: node_map()
   def new_container(:choice, step_id, condition) do
     %{
       kind: :choice,
@@ -524,6 +567,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
       skip_lookup_when: %{},
       store_when: %{},
       response: editor_response(nil)
+    }
+  end
+
+  def new_container(kind, step_id, _condition) when kind in [:throttle, :circuit_breaker] do
+    %{
+      kind: kind,
+      key: new_key("n"),
+      step_id: step_id,
+      description: "",
+      enabled: true,
+      collapsed: false,
+      steps: [],
+      guard: Map.new(Guards.setting_keys(kind), &{&1, guard_text(&1, nil)})
     }
   end
 
@@ -707,6 +763,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
     |> identity(node, ids?)
   end
 
+  # A throttle's or circuit breaker's settings as `set_guard` keeps them:
+  # the name trimmed, a number as an integer when it is one (else trimmed,
+  # for the save to refuse by name), `on` when it
+  # lists any; a field left at its default absent.
+  defp stored_node(%{kind: kind} = node, strip, ids?)
+       when kind in [:throttle, :circuit_breaker] do
+    guard = Map.get(node, :guard) || %{}
+
+    kind
+    |> Guards.setting_keys()
+    |> Enum.reduce(
+      %{"type" => Atom.to_string(kind), "steps" => stored_nodes(node.steps, strip, ids?)},
+      fn field, stored -> put_guard(stored, field, Map.get(guard, field)) end
+    )
+    |> identity(node, ids?)
+  end
+
   # What a For each holds: what it runs, and in the document what it
   # parked too (see the moduledoc), which a save leaves out.
   defp put_inline_steps(stored, step, strip, ids?) do
@@ -783,6 +856,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
 
     if set == %{}, do: stored, else: Map.put(stored, "limits", set)
   end
+
+  defp put_guard(stored, "on", [_ | _] = on), do: Map.put(stored, "on", on)
+
+  defp put_guard(stored, "name", name) when is_binary(name) do
+    case String.trim(name) do
+      "" -> stored
+      trimmed -> Map.put(stored, "name", trimmed)
+    end
+  end
+
+  defp put_guard(stored, field, value) when field not in ["on", "name"],
+    do: put_number(stored, field, value)
+
+  defp put_guard(stored, _field, _value), do: stored
 
   defp put_eid(stored, part, true), do: Map.put(stored, "_eid", Map.get(part, :eid))
   defp put_eid(stored, _part, false), do: stored
@@ -925,6 +1012,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
     do: [{node.key <> "/try", node.steps} | Enum.map(node.catches, &{&1.key, &1.steps})]
 
   def child_lists(%{kind: :cache} = node), do: [{node.key <> "/cache", node.steps}]
+
+  def child_lists(%{kind: kind} = node) when kind in [:throttle, :circuit_breaker],
+    do: [{node.key <> "/" <> Atom.to_string(kind), node.steps}]
 
   def child_lists(node) do
     if inline_loop?(node), do: [{node.key <> "/each", Map.get(node, :steps, [])}], else: []
@@ -1114,6 +1204,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
 
   defp map_node_lists(%{kind: :cache} = node, fun),
     do: %{node | steps: map_list(node.key <> "/cache", node.steps, fun)}
+
+  defp map_node_lists(%{kind: kind} = node, fun) when kind in [:throttle, :circuit_breaker],
+    do: %{node | steps: map_list(node.key <> "/" <> Atom.to_string(kind), node.steps, fun)}
 
   defp map_node_lists(node, fun) do
     if inline_loop?(node),
@@ -1433,6 +1526,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
   """
   @spec pivot_list?(sections(), String.t()) :: boolean()
   def pivot_list?(sections, list_key), do: list_key in pivot_lists(sections)
+
+  @doc """
+  The list keys where a step that opens the rest of the exchange may
+  stand (`Pipelines.FlowCheck.opener_plugins/0`): Before and every list
+  inside a container there, but not inside a For each (the rest of the
+  exchange runs once) or a cache (a hit would skip it).
+  """
+  @spec opener_lists(sections()) :: [String.t()]
+  def opener_lists(sections), do: ["before" | opener_inner_lists(Map.get(sections, "before", []))]
+
+  defp opener_inner_lists(nodes) do
+    Enum.flat_map(nodes, fn node ->
+      if node.kind == :cache or inline_loop?(node),
+        do: [],
+        else:
+          Enum.flat_map(child_lists(node), fn {key, list} -> [key | opener_inner_lists(list)] end)
+    end)
+  end
 
   @doc """
   Whether a plugin (module) is a pivot, Continue or Upstream.

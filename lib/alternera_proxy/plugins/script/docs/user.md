@@ -704,6 +704,13 @@ is how a script tells a deliberate failure from a fault in itself.
 script per record the step fails with the type and message; the body is
 already on its way out by then, so the status does not apply.
 
+The editor's [list of what can arrive in On error](pipelines.md#on-error)
+reads the types from the script: every `fail("type", …)` or
+`fail('type', …)` whose type is written out as a quoted literal, outside
+comments. A `fail` whose type is computed (`fail(kind, …)`) is listed as
+a type of its own the script names when it runs, so write the type out
+where you want On error to offer it.
+
 ## Calling another pipeline from a script
 
 `pipeline.call("name")` runs another pipeline of the tenant, named or by

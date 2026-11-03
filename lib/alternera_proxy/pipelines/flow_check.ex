@@ -77,6 +77,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.Condition
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.Matcher
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PathParams
@@ -90,6 +91,8 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   alias AlterneraProxy.Pipelines.VarRefs
   alias AlterneraProxy.Plugin.StepOutputs
 
+  # The steps that open the rest of the exchange in Before, each with its Close in After.
+  @openers ~w(throttle circuit_breaker)
   @match_types ~w(path method header headers query protocol port client_ip proxy_user url boolean)
   @var_operators ~w(equals not_equals exists not_empty contains regex)
   @status_operators ~w(equals in_list class range)
@@ -120,6 +123,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   @cache_limit_keys ~w(max_entries max_value_bytes max_bytes max_body_bytes spill_threshold_bytes)
   @max_ttl_seconds 31_536_000
   @max_wait_ms 60_000
+  @guard_keys ~w(id type description enabled steps)
   @branch_keys ~w(id description when steps)
   @catch_keys ~w(errors when steps then)
 
@@ -193,6 +197,8 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     errors =
       Enum.reduce(
         [
+          # The pairs span Before and After, which a change may touch one of.
+          fn -> pair_errors(all) end,
           fn -> phase_errors(normalized) end,
           fn -> step_ref_errors(all) end,
           fn -> invalidate_errors(all) end
@@ -208,7 +214,8 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
         response_warnings =
           if Keyword.get(opts, :private?, false), do: [], else: warnings(assigned)
 
-        {:ok, assigned, response_warnings ++ cache_key_warnings(assigned)}
+        {:ok, assigned,
+         response_warnings ++ cache_key_warnings(assigned) ++ exchange_guard_warnings(assigned)}
 
       errors ->
         {:error, errors}
@@ -301,6 +308,74 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   end
 
   defp warnings(_normalized), do: []
+
+  # The steps in Before that open the rest of the exchange, in walk order,
+  # and the Closes at After's top level (`Plugins.ExchangeGuard`,
+  # `Plugins.Close`).
+  defp openers(normalized) do
+    for {node, _path} <- Node.flatten(Map.get(normalized, "before", []), "before"),
+        is_map(node),
+        Map.get(node, "plugin") in @openers,
+        do: node
+  end
+
+  defp closes(normalized) do
+    for node <- Map.get(normalized, "after", []),
+        is_map(node),
+        Map.get(node, "plugin") == "close",
+        do: node
+  end
+
+  defp closed_id(close), do: get_in(close, ["settings", "of"])
+
+  @doc "The plugins whose step in Before opens the rest of the exchange, each closed by a Close in After."
+  @spec opener_plugins() :: [String.t()]
+  def opener_plugins, do: @openers
+
+  # Each opening step has one Close, each Close names one, and the Closes
+  # stand in the reverse order of their steps: the scopes nest.
+  defp pair_errors(normalized) do
+    openers = openers(normalized)
+    opener_ids = openers |> Enum.map(&Map.get(&1, "id")) |> Enum.filter(&is_binary/1)
+    closed = normalized |> closes() |> Enum.map(&closed_id/1)
+
+    unknown =
+      for of <- Enum.uniq(closed), of not in opener_ids do
+        {:after, "Close #{of}: no Throttle or Circuit breaker step #{of} in Before"}
+      end
+
+    twice =
+      for {of, count} <- Enum.frequencies(closed), count > 1, of in opener_ids do
+        {:after, "#{of} is closed #{count} times: it has one Close"}
+      end
+
+    missing =
+      for opener <- openers, id = Map.get(opener, "id"), is_binary(id), id not in closed do
+        {:before, "#{opener_name(opener["plugin"])} #{id}: its Close is missing from After"}
+      end
+
+    order =
+      if unknown == [] and twice == [] and missing == [] and closed != Enum.reverse(opener_ids),
+        do: [
+          {:after,
+           "the Closes stand in the reverse order of their steps in Before (#{Enum.join(Enum.reverse(opener_ids), ", ")}): " <>
+             "the step opened last closes first"}
+        ],
+        else: []
+
+    unknown ++ twice ++ missing ++ order
+  end
+
+  # A breaker after a throttle refuses only once a turn was waited for.
+  defp exchange_guard_warnings(normalized) do
+    ids = normalized |> openers() |> Enum.map(&{Map.get(&1, "plugin"), Map.get(&1, "id")})
+
+    for {{"throttle", throttle}, index} <- Enum.with_index(ids),
+        {"circuit_breaker", breaker} <- Enum.drop(ids, index + 1) do
+      "before #{breaker}: this breaker stands after the throttle #{throttle}, so while it is open " <>
+        "a request still waits for a turn before it is refused; put the breaker first"
+    end
+  end
 
   # A cache key reading a variable no step before the container writes:
   # set by another pipeline it may be, but when it is not, the key does
@@ -550,7 +625,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
              label}
           ]
 
-      type when type in ["choice", "try"] ->
+      type when type in ["choice", "try", "throttle", "circuit_breaker"] ->
         conditions =
           Enum.flat_map(List.wrap(node["branches"]) ++ List.wrap(node["catches"]), fn part ->
             if is_map(part), do: List.wrap(Map.get(part, "when")), else: []
@@ -639,11 +714,15 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
       type when type in ["cache", :cache] ->
         check_cache(stringify(node), path, ctx)
 
+      type when type in ["throttle", :throttle, "circuit_breaker", :circuit_breaker] ->
+        check_guard(stringify(node), String.to_existing_atom(to_string(type)), path, ctx)
+
       other ->
         {node,
          [
            {ctx.section,
-            "#{label(node, path, ctx)}: unknown node type #{inspect(other)} (choice, try or cache)"}
+            "#{label(node, path, ctx)}: unknown node type #{inspect(other)} " <>
+              "(choice, try, cache, throttle or circuit_breaker)"}
          ]}
     end
   end
@@ -807,6 +886,50 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     {node, errors ++ step_errors ++ catch_errors}
   end
 
+  # A Throttle or Circuit breaker (`Pipelines.Guards`). Its settings are
+  # checked by `Guards.setting_errors/2`; the Upstream step cannot sit in
+  # one, as its call is the site's and not a step's outbound call.
+  defp check_guard(node, kind, path, ctx) do
+    word = if kind == :throttle, do: "a throttle", else: "a circuit breaker"
+    allowed = @guard_keys ++ Guards.setting_keys(kind)
+
+    errors =
+      keys_errors(node, allowed, path, ctx) ++
+        identity_errors(node, path, ctx) ++
+        Enum.map(Guards.setting_errors(kind, node), &err(ctx, node, path, &1))
+
+    {steps, step_errors} =
+      case Map.get(node, "steps") do
+        [_ | _] = list ->
+          if Enum.any?(list, &(is_map(&1) and Flow.pivot?(&1))),
+            do:
+              {list,
+               [
+                 err(
+                   ctx,
+                   node,
+                   path,
+                   "#{word} holds the steps that call out; Upstream and Continue stay outside it"
+                 )
+               ]},
+            else: check_list(list, path, Atom.to_string(kind), %{ctx | slot: :nested})
+
+        list when is_list(list) or is_nil(list) ->
+          {[], [err(ctx, node, path, "#{word} needs at least one step")]}
+
+        _other ->
+          {[], [err(ctx, node, path, "#{word}'s steps must be a list")]}
+      end
+
+    node =
+      node
+      |> Map.take(allowed)
+      |> Map.merge(%{"type" => Atom.to_string(kind), "steps" => steps})
+      |> normalize_identity()
+
+    {node, errors ++ step_errors}
+  end
+
   # A cache (spec 062 S2, contracts/cache-node.md). Around the upstream
   # call (a cache holding the pivot) comes later: refused for now, as its
   # `response` settings are.
@@ -819,7 +942,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
       case Map.get(node, "steps") do
         [_ | _] = list ->
           case Enum.find(list, &(is_map(&1) and Flow.pivot?(&1))) do
-            nil -> check_list(list, path, "cache", %{ctx | slot: :nested})
+            nil -> check_list(list, path, "cache", Map.merge(ctx, %{slot: :nested, cache?: true}))
             pivot -> cache_pivot(list, pivot, node, path, ctx)
           end
 
@@ -1259,6 +1382,9 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
             :skip_lookup_when,
             :store_when
           ])
+
+        guard when guard in [:throttle, :circuit_breaker] ->
+          %{}
       end
 
     VarRefs.reads(own)
@@ -1505,7 +1631,8 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
             policy_errors(step, path, ctx) ++
             direction_errors(step, path, ctx) ++
             pivot_errors(step, path, ctx) ++
-            side_errors(step, path, ctx)
+            side_errors(step, path, ctx) ++
+            exchange_guard_errors(step, path, ctx)
 
         case plugin_errors(step, path, ctx) do
           [] -> {step, errors}
@@ -1534,7 +1661,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
     case Map.get(step, "steps") do
       [_ | _] = list when inline? ->
-        inner = %{ctx | slot: :nested, side: inline_side(ctx.side)}
+        inner = Map.merge(ctx, %{slot: :nested, side: inline_side(ctx.side), loop?: true})
         {steps, errors} = check_list(list, path, "each", inner)
         {Map.put(step, "steps", steps), errors}
 
@@ -1625,6 +1752,68 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   end
 
   defp side_errors(_step, _path, _ctx), do: []
+
+  # A Throttle or Circuit breaker step opens the rest of the exchange from
+  # Before (`Plugins.ExchangeGuard`): once per exchange, so not in a loop,
+  # and not in a cache container, whose hit would skip it. Its Close
+  # stands at After's top level (`pair_errors/1` pairs them).
+  defp exchange_guard_errors(%{"plugin" => id} = step, path, ctx) when id in @openers do
+    name = opener_name(id)
+
+    cond do
+      ctx.section != :before ->
+        [
+          err(
+            ctx,
+            step,
+            path,
+            "a #{name} step stands in Before only; around steps elsewhere, use a #{name} container"
+          )
+        ]
+
+      Map.get(ctx, :loop?, false) ->
+        [
+          err(
+            ctx,
+            step,
+            path,
+            "a #{name} step cannot stand in a for each: the rest of the exchange runs once"
+          )
+        ]
+
+      Map.get(ctx, :cache?, false) ->
+        [err(ctx, step, path, "a #{name} step cannot stand in a cache container")]
+
+      not is_binary(Map.get(step, "id")) ->
+        [err(ctx, step, path, "a #{name} step needs an id: its Close names it")]
+
+      # Going on past a refusal would call the partner anyway: what a
+      # refused request does is the step's on_refusal.
+      Map.get(step, "on_error", "fail") != "fail" ->
+        [
+          err(
+            ctx,
+            step,
+            path,
+            "a #{name} step fails on a refusal or skips to After (its on_refusal); it takes no other on_error"
+          )
+        ]
+
+      true ->
+        []
+    end
+  end
+
+  defp exchange_guard_errors(%{"plugin" => "close"} = step, path, ctx) do
+    if ctx.section == :after and ctx.slot == :none,
+      do: [],
+      else: [err(ctx, step, path, "a Close stands at the top level of After")]
+  end
+
+  defp exchange_guard_errors(_step, _path, _ctx), do: []
+
+  defp opener_name("throttle"), do: "Throttle"
+  defp opener_name("circuit_breaker"), do: "Circuit breaker"
 
   @side_labels %{
     request: "Before (or Implementation's own steps)",

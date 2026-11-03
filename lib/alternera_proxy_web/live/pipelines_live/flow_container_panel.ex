@@ -9,7 +9,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
       what happens Then, Remove (not the last), and **Add catch**;
     * a cache's key, store, TTL, wait and limits, its two condition lists
       (Skip the lookup when, Keep only when), and, around the Upstream
-      step, its response rules.
+      step, its response rules;
+    * a throttle's or circuit breaker's settings (`set_guard`), each blank
+      at its default, shown as the placeholder.
 
   Read from the draft document (`FlowEditing.doc_container/2`, the parts'
   editing ids on them); every change is an operation on the draft
@@ -24,6 +26,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
   alias AlterneraProxyWeb.Components.ConditionEditor
   alias AlterneraProxyWeb.Components.ProxyUserCondition
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
+  alias AlterneraProxyWeb.PipelinesLive.GuardText
 
   @rules [
     {"cache_authorized", "Cache authorized requests"},
@@ -81,6 +84,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
             proxy_users={@proxy_users}
             gen={@flow.edit_gen}
           />
+        <% guard when guard in [:throttle, :circuit_breaker] -> %>
+          <.guard dom={@dom} node={@node} stored={@stored} target={@target} gen={@flow.edit_gen} />
         <% _other -> %>
       <% end %>
     </section>
@@ -449,6 +454,88 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContainerPanel do
         </label>
       </div>
     </form>
+    """
+  end
+
+  attr :dom, :string, required: true
+  attr :node, :map, required: true
+  attr :stored, :map, required: true
+  attr :target, :any, required: true
+  attr :gen, :integer, required: true
+
+  defp guard(assigns) do
+    kind = assigns.node.kind
+
+    assigns =
+      assign(assigns,
+        kind: kind,
+        fields: GuardText.fields(kind),
+        counted: GuardText.failures_counted(assigns.stored["on"])
+      )
+
+    ~H"""
+    <h3 class="alternera-flow-details-heading">{GuardText.name(@kind)}</h3>
+    <form
+      id={"#{@dom}-guard-fields-#{@gen}"}
+      phx-change="flow_set_guard"
+      phx-target={@target}
+      phx-submit="flow_noop"
+      class="grid grid-cols-2 gap-2"
+    >
+      <input type="hidden" name="path" value={@node.path} />
+      <%= for {field, label, input} <- @fields do %>
+        <%= case input do %>
+          <% :text -> %>
+            <.input
+              id={"#{@dom}-guard-#{field}"}
+              name={field}
+              label={label}
+              value={@stored[field]}
+              placeholder={GuardText.placeholder(@kind, field)}
+              phx-debounce="blur"
+              control_size="xs"
+              class="mt-1 block w-full font-mono"
+            />
+          <% :number -> %>
+            <.input
+              id={"#{@dom}-guard-#{field}"}
+              type="number"
+              name={field}
+              label={label}
+              value={@stored[field]}
+              min={elem(GuardText.range(field), 0)}
+              max={elem(GuardText.range(field), 1)}
+              placeholder={GuardText.placeholder(@kind, field)}
+              phx-debounce="blur"
+              control_size="xs"
+              class="mt-1 block w-full"
+            />
+          <% :failures -> %>
+            <fieldset id={"#{@dom}-guard-#{field}"} class="col-span-2">
+              <legend class="text-xs font-medium text-gray-700 dark:text-gray-300">{label}</legend>
+              <div class="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
+                <label
+                  :for={{outcome, outcome_label} <- GuardText.failure_options()}
+                  class="inline-flex items-center gap-1 text-xs text-gray-700 dark:text-gray-300"
+                >
+                  <input type="hidden" name={"on[#{outcome}]"} value="false" />
+                  <input
+                    type="checkbox"
+                    id={"#{@dom}-guard-on-#{outcome}"}
+                    name={"on[#{outcome}]"}
+                    value="true"
+                    checked={outcome in @counted}
+                    disabled={@counted == [outcome]}
+                    title={@counted == [outcome] && "A breaker counts at least one outcome"}
+                    class="alternera-check"
+                  /> {outcome_label}
+                </label>
+              </div>
+            </fieldset>
+        <% end %>
+      <% end %>
+    </form>
+    <p class="text-xs text-gray-500 dark:text-gray-400">{GuardText.help(@kind)}</p>
     """
   end
 

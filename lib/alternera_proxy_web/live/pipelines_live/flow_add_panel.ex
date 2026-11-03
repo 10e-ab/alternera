@@ -2,16 +2,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowAddPanel do
   @moduledoc """
   The step picker in the flow's details (`FlowComponents`), opened by a
   **+** on the canvas in edit mode (`FlowEditing.pick_place/3`): the
-  plugins that may stand at that place (`FlowEditing.offered_plugins/1`),
-  narrowed by a filter on their names and descriptions, then the
-  containers. A pick adds it there (`flow_add`) and opens its details.
+  plugins that may stand at that place (`FlowEditing.offered_plugins/2`),
+  narrowed by a filter on their names and descriptions, the steps that
+  open the rest of the exchange where they may stand (`ExchangePairs`),
+  then the containers. A pick adds it there (`flow_add`) and opens its details.
   """
 
   use AlterneraProxyWeb, :html
 
   import AlterneraProxyWeb.Components.HelpLink, only: [help_link: 1]
 
+  alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
+  alias AlterneraProxyWeb.PipelinesLive.FlowState
+  alias AlterneraProxyWeb.PipelinesLive.GuardText
 
   @containers [
     {"choice", "Choice", "Runs the first branch whose conditions hold, else Otherwise."},
@@ -30,20 +34,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowAddPanel do
 
     {side, plugins} =
       case FlowEditing.place(assigns.flow, list) do
-        {:ok, side} -> {side, FlowEditing.offered_plugins(side)}
+        {:ok, side} -> {side, FlowEditing.offered_plugins(side, list)}
         {:error, _gone} -> {nil, []}
       end
+
+    in_before? = before?(list)
+    {openers, plugins} = Enum.split_with(plugins, &ExchangePairs.opener?(&1.__plugin__().id))
 
     plugins =
       plugins
       |> Enum.map(&{&1.__plugin__().id, &1.__plugin__().name, &1.__plugin__().description})
       |> Enum.filter(&matches?(&1, filter))
 
+    openers =
+      openers
+      |> Enum.map(
+        &{&1.__plugin__().id, ExchangePairs.opener_label(&1), &1.__plugin__().description}
+      )
+      |> Enum.filter(&matches?(&1, filter))
+
     assigns =
       assign(assigns,
         side: side,
         plugins: plugins,
-        containers: Enum.filter(@containers, &matches?(&1, filter)),
+        openers: openers,
+        containers: Enum.filter(containers(in_before?), &matches?(&1, filter)),
         filter: Map.get(selected, :filter, ""),
         where: where(list)
       )
@@ -88,6 +103,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowAddPanel do
             </p>
             <ul class="space-y-1">
               <li :for={{plugin_id, name, description} <- @plugins}>
+                <.pick
+                  id={@id}
+                  picked={plugin_id}
+                  name={name}
+                  description={description}
+                  target={@target}
+                />
+              </li>
+            </ul>
+          </section>
+          <section :if={@openers != []} id={"#{@id}-add-openers"}>
+            <h3 class="alternera-flow-details-heading">The rest of the exchange</h3>
+            <p class="mb-1 text-xs text-gray-500 dark:text-gray-400">
+              Holds from here until its Close, which comes with it into After.
+            </p>
+            <ul class="space-y-1">
+              <li :for={{plugin_id, name, description} <- @openers}>
                 <.pick
                   id={@id}
                   picked={plugin_id}
@@ -148,6 +180,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowAddPanel do
       </span>
     </button>
     """
+  end
+
+  # The containers after the plugins: Choice, Try, Cache, then the guards,
+  # which in Before say how they differ from the opener steps.
+  defp containers(in_before?),
+    do:
+      @containers ++
+        Enum.map(
+          [:throttle, :circuit_breaker],
+          &{Atom.to_string(&1), guard_label(&1, in_before?), GuardText.description(&1)}
+        )
+
+  defp guard_label(kind, true), do: "#{GuardText.name(kind)}: around steps"
+  defp guard_label(kind, false), do: GuardText.name(kind)
+
+  defp before?(list) do
+    {_scope, local} = FlowState.split_scope(list)
+    local |> String.split("/") |> hd() == "before"
   end
 
   defp matches?(_entry, ""), do: true

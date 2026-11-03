@@ -26,6 +26,12 @@ defmodule AlterneraProxy.PluginContractTest do
       }
     ],
     "return" => [%{"value" => "x"}, %{"direction" => "response", "value" => "x"}],
+    "throttle" => [
+      %{"max_concurrent" => 1},
+      %{"calls" => 2, "per_ms" => 1000, "on_refusal" => "skip_to_after"}
+    ],
+    "circuit_breaker" => [%{}, %{"failures" => 2, "on_refusal" => "skip_to_after"}],
+    "close" => [%{"of" => "throttle-1"}],
     "store" => [
       %{"operation" => "get", "store" => "s", "key" => "k"},
       %{
@@ -65,12 +71,16 @@ defmodule AlterneraProxy.PluginContractTest do
     refute "response_transform" in ids
   end
 
-  test "Configuration and Authorize stand on the request side only, the pivots at the pivot; every other plugin anywhere" do
+  test "Configuration and Authorize stand on the request side only, the pivots at the pivot, the paired steps on their sides; every other plugin anywhere" do
     for plugin <- PluginRegistry.all() do
       expected =
         case plugin.__plugin__().id do
           id when id in ["configuration", "authorize"] -> [:request]
           pivot when pivot in ["continue", "upstream"] -> [:pivot]
+          # A Throttle or Circuit breaker step opens in Before, its Close
+          # closes in After (`Pipelines.FlowCheck`).
+          opener when opener in ["throttle", "circuit_breaker"] -> [:request]
+          "close" -> [:response]
           _other -> [:request, :response, :on_error]
         end
 

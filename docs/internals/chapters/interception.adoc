@@ -1646,6 +1646,131 @@ failure goes to the enclosing try, never to a sibling catch; a Respond in
 a catch answers the exchange. A try whose catches all decline passes the
 error on unchanged.
 
+[[guard-containers]]
+==== Throttle and circuit breaker
+
+A `throttle` and a `circuit_breaker` gate no phase. `prepare_guard/5`
+prepares their steps as a try's body and builds the container's `guard`:
+the tenant, the name (the container's `name`, or `"<pipeline id>/<node id
+or path>"` when it has none) and its settings with their defaults
+(`Pipelines.Guards.settings/2`). `visit_guard/2` walks the steps with the
+guard pushed onto the exchange's `guards` (innermost first) and puts the
+list back after them, so a step's context carries every guard around it
+(`run_step_ready/6`), and a callee of a Call, For each or a script's
+`pipeline.call` inherits them, since its frame shares the exchange.
+Two steps read the list. `Plugins.Request` calls out, and its
+`follow/6` passes each attempt and each redirect hop through
+`Guards.enter/3` before `ForwardCall.request/2` and reports what came back
+with `Guards.leave/2`, waiting no longer than the step's time left. A
+call refused there fails `throttled` (status 429) or `circuit_open`
+(503), with `retry_after_ms` (`Guards.refusal/2`), and is not sent; the time spent waiting goes on the call's record as
+`waited_ms`. Apart from the guards, the step's own retry waits at least
+the `Retry-After` of a 429 or 503 before the next attempt, and stops
+retrying when that runs past its deadline.
+
+A Throttle or Circuit breaker step holds a pass for the rest of the
+exchange instead, below.
+
+`enter/3` asks every breaker before any throttle, so an open circuit
+spends no throttle turn, and gives back what it took when a later guard
+refuses. The state of each guard is one process per tenant and name,
+`Guards.Throttle` or `Guards.CircuitBreaker`, registered in
+`Pipelines.Guards.Registry` and started on first use under the
+`DynamicSupervisor` `Pipelines.Guards.Supervisor` (`restart:
+:temporary`); the settings travel with each call and the latest call's
+are in force. A call that finds the process gone between the lookup and
+the call (it stopped idle) starts it again once.
+
+The throttle keeps the start times of its last `calls` calls, so no
+window of `per_ms` holds more starts than `calls`, whatever window the
+partner counts in, and the passes out, each the monitor of its caller,
+against `max_concurrent`. Waiters queue in arrival order with a deadline
+(the smaller of `max_wait_ms` and the step's time left); one timer wakes
+the process at the next turn or the next deadline, and a waiter past its
+deadline is answered `{:error, reason, retry_in_ms}`: with a full
+window, until the oldest start leaves it, else 1000 ms, since a cap frees
+a turn at no known time (`retry_in/2`). `Runner.Error` carries it as
+`retry_after_ms`, and `ErrorAnswer` turns it into a `Retry-After` header
+in whole seconds, rounded up; the breaker's is the time left open. What
+a call came back with does
+not change the turns; the `Retry-After` of a 429 or 503 (seconds or an
+HTTP date, `Guards.retry_after_ms/1`) is read only by the Request step's
+own retry. A caller that dies, waiting or out, is dropped on
+its `:DOWN`. Refusals are logged as one warning a second, with the count,
+and sent as `[:alternera_proxy, :pipelines, :throttle, :refused]`. A
+throttle with nothing out, nobody waiting and no start inside the window
+stops after 60 s idle.
+
+The breaker is `:closed`, `:open` or `:half_open`. A closed pass is not
+kept: its report says it is one, so a caller that never reports leaves
+nothing behind. `failures` failed reports in a row (`Guards.failure?/2`
+by the `on` list; a response by status class, an error by type; an unsent
+call is neither) open it until `open_ms` has passed; the next permit
+after that half-opens it and gives out at most `trial_calls` monitored
+trial passes. A trial that succeeds closes it, one that fails opens it
+again, and a trial whose caller dies gives its place back. A failure
+reported after the circuit opened changes nothing. Every change is sent
+as `[:alternera_proxy, :pipelines, :circuit_breaker, :state]` and logged,
+a warning on opening. A breaker that cannot be asked lets the call
+through, logged as an error. A closed breaker with no failures counted
+stops after 60 s idle; an open one is kept.
+
+A Throttle or Circuit breaker step in Before (`Plugins.Throttle`,
+`Plugins.CircuitBreaker`, both on `Plugins.ExchangeGuard`) takes the
+container's settings and builds its own guard, named as a container's
+(`"<pipeline id>/<step id>"` when it has no name). It enters it with
+`owner:` the request's `pipeline_owner` (the door's process, since the
+step runs in a decision task that exits) and `hold?: true`, and returns
+`{:hold, passes}`; a dry run or a pipeline test enters none. A
+preview of an exchange the step refused refuses it again:
+`ApiActions.recorded_outputs/4` reads the refusal off the execution as
+`%{"refused" => %{"type" => …, "message" => …}}` under the step's id,
+and `with_recorded_refusal/4` hands it to the step as
+`:recorded_refusal`.
+`held/3` keeps the passes (none in a dry run) in the exchange's `decisions` under `{:hold,
+pipeline id, step id}` (`hold_key/2`), which ride the request between
+pipelines and into the codec's exchange, and the walk goes on. A held
+breaker pass is kept even while closed, with its owner monitored, so
+its first report counts and any later one is a no-op; a throttle pass
+is already kept by ref.
+
+Each step has a Close in After (`Plugins.Close`, `settings: {of: id}`),
+which returns `{:release, of}` on the response head; `released/3` pops
+the hold and reports the response head as it reached the pipeline's
+After (`arrived`, put by `walk_side/2`), not as the steps above the
+Close left it, or
+records the Close as skipped when its step held nothing (another
+branch, disabled). `FlowCheck` keeps the pairs sound: the
+step in Before outside a For each and a cache container, with an id;
+the Close at After's top level; one Close per step; and the Closes in
+the reverse order of their steps (`pair_errors/1`), so the scopes nest.
+It warns about a breaker step after a throttle step.
+
+A refused step returns `{:error, type, message, refusal}`, failing as any
+step does, unless its `on_refusal` is `"skip_to_after"`: then it returns
+`{:skip_to_after, type, message, refusal}`, and `skipped_to_after/5`
+answers with the error's answer (`fail_closed_answer/3`: 429 or 503 and
+`Retry-After`), recorded as the step's `:responded` outcome with
+`skipped_to`, the path of its Close (`close_path/2`). The answer is the
+pipeline's own (`own_answer?/1`), so `answered_own` is set as for an
+Implementation's answer, and `answered_below` carries the Close's path:
+`side_nodes/2` walks only the After steps below it, for the head and the
+body phase alike. A step with no Close to land below fails instead. The
+pipelines outside it run their response sides as on any answer.
+
+Passes whose Close did not run are given back:
+
+* in `upstream_failure/5`, reported as `{:error, type}`
+  (`release_holds/2`);
+* in `fail_cascade/3`, for the pipelines whose After will not run on the
+  request side's answer: the On error that answered and those inside
+  it, or all when none answered, as `:not_sent`;
+* in `abandon_response_fills/1`, which the doors call on every way out,
+  as `:not_sent`.
+
+A turn whose owner exits is given back on its `:DOWN`, so a connection
+that closes ends what it held.
+
 [[pipeline-errors]]
 ==== Errors, On error and failing closed
 
@@ -1756,6 +1881,32 @@ with the replaced pipeline and step as `replaced_answer_of`,
 <<mock-over-pipeline-answer>>), `error` (with its `cause`), `handled_by` and `handlers` in the
 summary, and a failure makes the row `success: false` with
 `error_message` `step <step id> (<type>): <message>`.
+
+*What can reach On error.* The editor lists it from the settings alone,
+nothing run (`Pipelines.Raises`). A plugin names the types a step of it
+fails with by itself through the optional `raises/1` callback, on the
+stored settings, as a list of slugs and `:others` for types the settings
+do not show: a Call's callee, a For each that calls a pipeline, a script
+`fail(...)` with a computed type. A plugin without the callback counts as
+`:others`. `Raises.of/1` walks Before, Implementation and After, leaving
+out disabled nodes and what a disabled container holds. Each step's
+types are its `raises/1` plus `unresolved_variable` when a text from its
+`templates/1` holds `{{`; a step with `on_error: continue` gives none. A
+Throttle container adds `throttled` and a Circuit breaker container adds
+`circuit_open`. A try takes away the types that one of its catches takes
+for sure: the catch names them or names none, has no `when` and does not
+`propagate`, which mirrors `catch_error/3`. A catch with conditions may
+not match, so its types stay listed. The status shown for each type is
+what `ErrorAnswer.status/1` gives when nothing answers.
+`Script.raises/1` reads the source with comments stripped and
+`function fail(` definitions skipped: a `fail(` not preceded by a word
+character, `.` or `:` gives its quoted literal first argument, or
+`:others` when that argument is not a literal slug. `any_step/1` lists
+the runner's own `crashed` and `timeout`, plus `deadline` when the
+pipeline sets `deadline_ms`. `handled/1` reads the types that On error's
+choice branches name in an `error` condition on `type`. The body limits
+(`body_too_large`, `body_unavailable`, `memory_limit`) depend on the
+exchange and are not listed.
 
 [[pipeline-nesting]]
 ==== How matched pipelines nest

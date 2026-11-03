@@ -137,7 +137,9 @@ defmodule AlterneraProxy.Pipelines.ForEachSkips do
   defp node_steps(%{type: :try} = node),
     do: steps(node.steps) ++ Enum.flat_map(node.catches, &steps(&1.steps))
 
-  defp node_steps(%{type: :cache} = node), do: steps(node.steps)
+  defp node_steps(%{type: type} = node) when type in [:cache, :throttle, :circuit_breaker],
+    do: steps(node.steps)
+
   defp node_steps(%{} = step), do: [step]
 
   defp callees(loops, lists, pipeline) do

@@ -430,6 +430,7 @@ defmodule AlterneraProxy.Pipelines.Nesting do
       :choice -> %{"branches" => without_steps(Map.get(node, "branches"))}
       :try -> %{"catches" => without_steps(Map.get(node, "catches"))}
       :cache -> Map.take(node, ["key", "skip_lookup_when", "store_when"])
+      guard when guard in [:throttle, :circuit_breaker] -> %{}
     end
   end
 

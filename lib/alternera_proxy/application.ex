@@ -285,6 +285,12 @@ defmodule AlterneraProxy.Application do
       # left (`docs/STEP_TIMEOUT_ENFORCEMENT.md`).
       AlterneraProxy.Pipelines.StepWatchdog,
 
+      # The Throttle and Circuit breaker containers' state, one process per
+      # tenant and name, started on first use (`Pipelines.Guards`).
+      {Registry, keys: :unique, name: AlterneraProxy.Pipelines.Guards.Registry},
+      {DynamicSupervisor,
+       name: AlterneraProxy.Pipelines.Guards.Supervisor, strategy: :one_for_one},
+
       # Failed web sign-in counters (per address, per account); read by the
       # sign-in action, so it must be up before the Endpoint.
       AlterneraProxy.Accounts.SignInThrottle,

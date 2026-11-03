@@ -47,7 +47,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepBodies
+  alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
+  alias AlterneraProxyWeb.PipelinesLive.FlowGraph
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.NameHints
 
@@ -374,6 +376,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
                 editing_in={%{node: nil, clients: []}}
                 steps_before={[]}
                 cache_ids={[]}
+                pair={pair(@node, @flow.flow)}
                 notify={@myself}
               />
             </fieldset>
@@ -411,6 +414,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   defp no_editor_text(%{note: "not installed"}), do: "The plugin is not installed."
   defp no_editor_text(%{note: "not licensed"}), do: "The plugin is not licensed here."
   defp no_editor_text(_node), do: "No settings."
+
+  # The pair a step belongs to, as the pipeline editor hands it to the
+  # step editor (`ExchangePairs.sections_pairs/1`): the opener's kind and
+  # `on_refusal`, a Close's from the flow's graph. nil for any other step.
+  defp pair(%{pair: %{role: :opener} = pair, plugin: plugin} = node, _graph),
+    do:
+      Map.merge(pair, %{
+        kind: plugin,
+        on_refusal: ExchangePairs.on_refusal(Map.get(node, :settings))
+      })
+
+  defp pair(%{pair: %{role: :close, id: id} = pair}, graph) do
+    {kind, settings} =
+      case FlowGraph.find_by_id(graph, id) do
+        %{plugin: plugin} = opener -> {plugin, Map.get(opener, :settings)}
+        nil -> {nil, nil}
+      end
+
+    Map.merge(pair, %{kind: kind, on_refusal: ExchangePairs.on_refusal(settings)})
+  end
+
+  defp pair(_node, _graph), do: nil
 
   # The step the editor is open on: its place, and which step is there.
   defp step_of(node), do: {node.path, node.step_id, node.plugin}

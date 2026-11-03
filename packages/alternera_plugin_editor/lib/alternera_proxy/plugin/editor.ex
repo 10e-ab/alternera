@@ -107,6 +107,12 @@ defmodule AlterneraProxy.Plugin.Editor do
       the pipeline editor mounts. The Request editor's picker.
     * `cache_ids`: the ids of the pipeline's caches, as they are or will be on
       save, a list of strings. The Store editor's Invalidate picker.
+    * `pair`: for a step that opens the rest of the exchange in Before, or
+      its Close in After, the pair it belongs to: a map with at least `role`
+      (`:opener` or `:close`), `id` (the opener's id), `kind` (the opener's
+      plugin id, nil when it is gone) and `on_refusal` (the opener's,
+      `"fail"` or `"skip_to_after"`); nil for any other step. The Close
+      editor's text.
 
   The way back:
 
@@ -163,7 +169,7 @@ defmodule AlterneraProxy.Plugin.Editor do
   @props ~w(id prefix node_key plugin section settings errors tenant_id read_only
             json_paths name_hints played_header_names step_input? input_as_recorded?
             starter pipelines pipeline_id calls_back exchange_id granted_proxy_users
-            editing_in steps_before cache_ids notify)a
+            editing_in steps_before cache_ids pair notify)a
 
   @doc "The assigns every step editor gets, in the order the pipeline editor passes them."
   @spec props() :: [atom()]

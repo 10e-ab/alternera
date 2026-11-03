@@ -37,7 +37,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.NewStep do
   A new container as the pipeline stores it, without an id (the draft
   gives it one): a choice with one branch and no condition, a try with
   one catch of any error after which the steps go on, a cache with every
-  setting its default. None
+  setting its default, a throttle or circuit breaker with none set (a
+  throttle's limit is the user's to pick: the save asks for one). None
   holds a step yet.
   """
   @spec container(String.t()) :: map()
@@ -53,5 +54,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.NewStep do
       "catches" => [%{"errors" => [], "when" => [], "steps" => [], "then" => "continue"}]
     }
 
-  def container("cache"), do: %{"type" => "cache", "steps" => []}
+  def container(type) when type in ["cache", "throttle", "circuit_breaker"],
+    do: %{"type" => type, "steps" => []}
 end

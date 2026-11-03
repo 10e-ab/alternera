@@ -188,4 +188,8 @@ defmodule AlterneraProxy.Plugins.Call do
   def describe(%{"pipeline_name" => name}) when is_binary(name), do: "Calls #{name}"
   def describe(%{"pipeline_id" => id}) when is_binary(id), do: "Calls pipeline #{id}"
   def describe(_settings), do: "Calls a pipeline"
+
+  # And what the called pipeline fails with, which its settings do not show.
+  @impl true
+  def raises(_settings), do: ["not_found", "depth_exceeded", "input_error", :others]
 end

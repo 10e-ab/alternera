@@ -48,6 +48,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
   alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.ExportImport.PipelineText
   alias AlterneraProxy.Pipelines.Catalogue
+  alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Validation
   alias AlterneraProxyWeb.EditingTextMarks
@@ -76,7 +77,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
   @node [
     {"id", "The step's id, unique in the pipeline; Save gives one to a step without.", nil},
     {"plugin", "The plugin the step runs.", nil},
-    {"type", "A container instead of a step.", ~w(choice try cache)},
+    {"type", "A container instead of a step.", ~w(choice try cache throttle circuit_breaker)},
     {"description", "What the step does, in words.", nil},
     {"enabled", "A disabled step, or container, is skipped.", ~w(true false)},
     {"on_error", "What a failure of the step does: fail the pipeline, or continue.",
@@ -104,6 +105,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
       {"wait_ms", "How long a request waits for another's miss to fill the entry.", nil},
       {"limits", "The cache's size limits.", nil},
       {"response", "A response cache's rules.", nil}
+    ],
+    "throttle" => [
+      {"steps", "The steps whose outbound calls take turns.", nil},
+      {"name", "Shares the turns with every throttle of the tenant by this name.", nil},
+      {"calls", "How many calls per per_ms; goes with per_ms.", nil},
+      {"per_ms", "The period calls counts in, in milliseconds.", nil},
+      {"max_concurrent", "How many calls may be under way at a time.", nil},
+      {"max_wait_ms", "How long a call waits for its turn, in milliseconds.", nil}
+    ],
+    "circuit_breaker" => [
+      {"steps", "The steps whose outbound calls the circuit guards.", nil},
+      {"name", "Shares the circuit with every breaker of the tenant by this name.", nil},
+      {"failures", "Failed calls in a row that open the circuit.", nil},
+      {"open_ms", "How long the circuit stays open, in milliseconds.", nil},
+      {"trial_calls", "Calls let through to test a partner after the open time.", nil},
+      {"on", "The outcomes counted as failures.", Guards.failure_kinds()}
     ]
   }
   @branch [

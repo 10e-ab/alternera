@@ -73,7 +73,8 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
             response: nil,
             answer: nil,
             cause: nil,
-            outbound_us: nil
+            outbound_us: nil,
+            retry_after_ms: nil
 
   @type t :: %__MODULE__{
           type: String.t(),
@@ -91,7 +92,8 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
           response: %{String.t() => term()} | nil,
           answer: %{String.t() => term()} | nil,
           cause: t() | nil,
-          outbound_us: non_neg_integer() | nil
+          outbound_us: non_neg_integer() | nil,
+          retry_after_ms: pos_integer() | nil
         }
 
   @types [
@@ -265,6 +267,18 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
       source: "step",
       description:
         "A step's {{NAME}} or {{secret.NAME}} reference has no value: the tenant defines no such variable, the variable's kind does not match the reference, or a secret cannot be decrypted."
+    },
+    %{
+      type: "throttled",
+      source: "step",
+      description:
+        "A Throttle step, or a Request step's call inside a Throttle, got no turn within the throttle's wait or the step's time; nothing was sent. error.status is 429, and the answer's Retry-After says when a turn frees."
+    },
+    %{
+      type: "circuit_open",
+      source: "step",
+      description:
+        "A Circuit breaker step, or a Request step's call inside a Circuit breaker, was refused because the circuit is open after repeated failures; nothing was sent. error.status is 503, and the answer's Retry-After says when the circuit lets a trial through."
     }
   ]
 
@@ -293,7 +307,8 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
       step: Keyword.get(opts, :step),
       request: Keyword.get(opts, :request),
       response: Keyword.get(opts, :response),
-      cause: Keyword.get(opts, :cause)
+      cause: Keyword.get(opts, :cause),
+      retry_after_ms: Keyword.get(opts, :retry_after_ms)
     }
   end
 
@@ -329,7 +344,8 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
       "step" => error.step,
       "request" => error.request,
       "response" => error.response,
-      "answer" => error.answer
+      "answer" => error.answer,
+      "retry_after_ms" => error.retry_after_ms
     }
   end
 

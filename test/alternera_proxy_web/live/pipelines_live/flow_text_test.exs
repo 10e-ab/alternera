@@ -496,8 +496,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTextTest do
     assert Enum.find(schema.fields, &(&1.key == "name")).description =~ "name"
 
     # A node's keys, a container's, and the plugins with their settings.
-    assert Enum.find(schema.node, &(&1.key == "type")).values == ~w(choice try cache)
+    assert Enum.find(schema.node, &(&1.key == "type")).values ==
+             ~w(choice try cache throttle circuit_breaker)
+
     assert Enum.any?(schema.containers["choice"], &(&1.key == "branches"))
+    assert Enum.any?(schema.containers["throttle"], &(&1.key == "max_concurrent"))
+    assert Enum.any?(schema.containers["circuit_breaker"], &(&1.key == "open_ms"))
+    assert Enum.any?(schema.error_types, &(&1.type == "circuit_open"))
     script = Enum.find(schema.plugins, &(&1.id == "script"))
     assert Enum.any?(script.settings, &(&1.key == "source"))
     assert Enum.any?(schema.error_types, &(&1.type == "timeout"))

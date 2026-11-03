@@ -42,6 +42,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.Sessions
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Guards
+  alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.StepEditing
@@ -50,13 +52,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   alias AlterneraProxyWeb.PipelinesLive.DeclarationRows
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
+  alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
   alias AlterneraProxyWeb.PipelinesLive.FlowParallel
   alias AlterneraProxyWeb.PipelinesLive.FlowState
   alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
   alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
+  alias AlterneraProxyWeb.PipelinesLive.GuardText
   alias AlterneraProxyWeb.PipelinesLive.NewStep
+  alias AlterneraProxyWeb.PipelinesLive.OnErrorRaises
 
   @call_ms 5_000
 
@@ -218,7 +223,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
 
   defp try_ops(state, build, user) do
     with {:ok, state} <- ensure_client(state, user),
-         {:ok, ops} <- build.(state, document(state)),
+         doc = document(state),
+         {:ok, ops} <- build.(state, doc),
+         {:ok, ops} <- paired(doc, ops),
          :ok <- apply_each(state, ops) do
       {:ok, state |> Map.put(:edit_notice, nil) |> FlowState.follow_draft(user)}
     else
@@ -231,6 +238,37 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   end
 
   defp document(%{draft: %{session: pid}}), do: Session.snapshot(pid, @call_ms).document
+
+  # The operations with what keeps every opener and its Close paired
+  # (`ExchangePairs`): an add brings its Close, a removal takes its other
+  # half, a rename or a move in Before carries the Close along.
+  @pair_ops ~w(insert_node remove_node move_node set_node remove_branch remove_catch remove_otherwise)
+
+  defp paired(doc, ops) do
+    if Enum.any?(ops, &(&1["type"] in @pair_ops)) do
+      case ExchangePairs.pair_ops(doc, ops) do
+        {:ok, ops} ->
+          {:ok, ops}
+
+        {:error, message} ->
+          Logger.warning("Pipeline flow: refused an edit that breaks a pair: #{message}")
+          {:error, message}
+      end
+    else
+      {:ok, ops}
+    end
+  end
+
+  @doc """
+  On error's list's button (`OnErrorRaises.ops/1`): a choice with a branch
+  per error not handled yet at the end of On error, or those branches
+  added to the choice there that already switches on error types.
+  """
+  @spec add_error_switch(FlowState.t(), term()) :: FlowState.t()
+  def add_error_switch(state, user) do
+    {_result, state} = try_ops(state, fn _state, doc -> OnErrorRaises.ops(doc) end, user)
+    state
+  end
 
   @doc """
   Opens the step picker for the place `index` in the flow's list `list`
@@ -251,7 +289,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   @doc """
   Adds what the picker picked at its place: a step of plugin `picked`,
   starting with its plugin's settings (`NewStep.initial_settings/3`), or a
-  container (`"container:choice"`, `"container:try"`, `"container:cache"`).
+  container (`"container:choice"`, `"container:try"`, `"container:cache"`,
+  `"container:throttle"`, `"container:circuit_breaker"`).
   The new node's details open.
   """
   @spec add(FlowState.t(), String.t(), term()) :: FlowState.t()
@@ -261,7 +300,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
         state,
         fn _state, doc ->
           with {:ok, side} <- place(state, list),
-               {:ok, node} <- new_node(picked, side),
+               {:ok, node} <- new_node(picked, side, list),
                {:ok, path} <- list_path(doc, list) do
             {:ok, [%{"type" => "insert_node", "list" => path, "index" => index, "node" => node}]}
           end
@@ -582,8 +621,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   A change to the choice, try or cache at `path`: `what` is
   `:add_branch`, `{:remove_branch, eid}`, `{:set_branch, eid, field,
   value}`, `:toggle_otherwise`, `:add_catch`, `{:remove_catch, eid}`,
-  `{:set_catch, eid, field, value}` or `{:set_cache, field, value}` (a
-  setting, a limit, the statuses kept or a response rule as typed).
+  `{:set_catch, eid, field, value}`, `{:set_cache, field, value}` (a
+  setting, a limit, the statuses kept or a response rule as typed) or
+  `{:set_guard, field, value}` (a throttle's or circuit breaker's setting:
+  text as typed, `on` a breaker's outcome turned on or off).
   """
   @spec change_container(FlowState.t(), String.t(), term(), term()) :: FlowState.t()
   def change_container(state, path, what, user) do
@@ -591,7 +632,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
       try_ops(
         state,
         fn state, doc ->
-          with {:ok, node} <- doc_container(doc, state, path, container_type(what)) do
+          with {:ok, node} <- doc_container(doc, state, path, container_type(what, state, path)) do
             container_ops(node, what)
           end
         end,
@@ -601,13 +642,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
     state
   end
 
-  defp container_type(what) when what in [:add_branch, :toggle_otherwise], do: "choice"
-  defp container_type(:add_catch), do: "try"
-  defp container_type({op, _eid}) when op in [:remove_branch], do: "choice"
-  defp container_type({:remove_catch, _eid}), do: "try"
-  defp container_type({:set_branch, _eid, _field, _value}), do: "choice"
-  defp container_type({:set_catch, _eid, _field, _value}), do: "try"
-  defp container_type({:set_cache, _field, _value}), do: "cache"
+  defp container_type(what, _state, _path) when what in [:add_branch, :toggle_otherwise],
+    do: "choice"
+
+  defp container_type(:add_catch, _state, _path), do: "try"
+  defp container_type({op, _eid}, _state, _path) when op in [:remove_branch], do: "choice"
+  defp container_type({:remove_catch, _eid}, _state, _path), do: "try"
+  defp container_type({:set_branch, _eid, _field, _value}, _state, _path), do: "choice"
+  defp container_type({:set_catch, _eid, _field, _value}, _state, _path), do: "try"
+  defp container_type({:set_cache, _field, _value}, _state, _path), do: "cache"
+
+  # A guard's own kind, as the canvas draws it; "throttle" for anything
+  # else, which `doc_container/4` then refuses.
+  defp container_type({:set_guard, _field, _value}, state, path) do
+    case FlowGraph.find(state.flow, path) do
+      %{kind: :circuit_breaker} -> "circuit_breaker"
+      _other -> "throttle"
+    end
+  end
 
   defp container_ops(%{"id" => id}, :add_branch),
     do: {:ok, [%{"type" => "add_branch", "id" => id}]}
@@ -697,10 +749,51 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
     {:ok, [cache_op(node, "response", response)]}
   end
 
+  defp container_ops(%{"id" => id} = node, {:set_guard, field, value}) do
+    kind = Node.type(node)
+
+    if field in Guards.setting_keys(kind) do
+      {:ok,
+       [
+         %{
+           "type" => "set_guard",
+           "id" => id,
+           "field" => field,
+           "value" => guard_value(node, field, value)
+         }
+       ]}
+    else
+      Logger.warning("Pipeline flow: ignored a #{kind} change of #{inspect(field)}")
+      {:ok, []}
+    end
+  end
+
   defp container_ops(_node, what) do
     Logger.warning("Pipeline flow: ignored a container change #{inspect(what)}")
     {:ok, []}
   end
+
+  # A guard's setting as `set_guard` takes it: `on` a breaker's outcome
+  # turned on or off (`"<outcome>:true"`), never none; text as typed,
+  # which the document turns into a number, blank removing it.
+  defp guard_value(node, "on", value) when is_binary(value) do
+    counted = GuardText.failures_counted(node["on"])
+
+    counted =
+      case String.split(value, ":") do
+        [outcome, "true"] -> [outcome | counted]
+        [outcome, "false"] -> counted -- [outcome]
+        _other -> counted
+      end
+
+    case Enum.filter(Guards.failure_kinds(), &(&1 in counted)) do
+      [] -> node["on"] || []
+      on -> on
+    end
+  end
+
+  defp guard_value(_node, _field, value) when is_binary(value), do: value
+  defp guard_value(_node, _field, _value), do: ""
 
   defp map_or_empty(%{} = map), do: map
   defp map_or_empty(_none), do: %{}
@@ -1023,13 +1116,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
     {rest |> Enum.reverse() |> Enum.join("/"), String.to_integer(index)}
   end
 
-  defp new_node("container:" <> type, _side) when type in ~w(choice try cache),
-    do: {:ok, NewStep.container(type)}
+  defp new_node("container:" <> type, _side, _list)
+       when type in ~w(choice try cache throttle circuit_breaker),
+       do: {:ok, NewStep.container(type)}
 
-  defp new_node(plugin_id, side) when is_binary(plugin_id) do
+  defp new_node(plugin_id, side, list) when is_binary(plugin_id) do
     with {:ok, plugin} <- PluginRegistry.fetch(plugin_id),
          true <- PluginRegistry.licensed?(plugin),
-         true <- plugin_offered?(plugin, side) do
+         true <- plugin_offered?(plugin, side, list) do
       {:ok, %{"plugin" => plugin_id, "settings" => NewStep.initial_settings(plugin_id, side, [])}}
     else
       _not_offered ->
@@ -1038,27 +1132,32 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
     end
   end
 
-  defp new_node(picked, _side) do
+  defp new_node(picked, _side, _list) do
     Logger.warning("Pipeline flow: #{inspect(picked)} is not a step to add")
     {:error, "That cannot be added here."}
   end
 
   @doc """
-  The plugins the picker offers on `side`: installed, licensed, allowed
-  there, never Continue or Upstream (the response's source is set in the
-  editor), by name.
+  The plugins the picker offers on `side` at the list `list`: installed,
+  licensed, allowed there, never Continue or Upstream (the response's
+  source is set in the editor), never Close (it comes with its opener),
+  an opener of the rest of the exchange only where it may stand
+  (`ExchangePairs.opener_place?/1`), by name.
   """
-  @spec offered_plugins(String.t()) :: [module()]
-  def offered_plugins(side) do
+  @spec offered_plugins(String.t(), String.t()) :: [module()]
+  def offered_plugins(side, list) do
     PluginRegistry.available()
-    |> Enum.filter(&(PluginRegistry.licensed?(&1) and plugin_offered?(&1, side)))
+    |> Enum.filter(&(PluginRegistry.licensed?(&1) and plugin_offered?(&1, side, list)))
     |> Enum.sort_by(& &1.__plugin__().name)
   end
 
-  defp plugin_offered?(plugin, side),
-    do:
-      :pivot not in plugin.sides() and
-        PluginRegistry.allowed_in?(plugin, if(side == "answer", do: "request", else: side))
+  defp plugin_offered?(plugin, side, list) do
+    id = plugin.__plugin__().id
+
+    :pivot not in plugin.sides() and not ExchangePairs.close?(id) and
+      PluginRegistry.allowed_in?(plugin, if(side == "answer", do: "request", else: side)) and
+      (not ExchangePairs.opener?(id) or ExchangePairs.opener_place?(list))
+  end
 
   # The draft's list path (`Editing.Document`'s) for a list the flow draws:
   # a section's name, else the innermost container's id and the list in
@@ -1091,7 +1190,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   defp lane(node, id, "catch:" <> n), do: part(node["catches"], n, id, "catches")
   defp lane(node, id, "otherwise"), do: {:ok, List.wrap(node["otherwise"]), "#{id}/otherwise"}
 
-  defp lane(node, id, lane) when lane in ["try", "cache", "each"],
+  defp lane(node, id, lane) when lane in ["try", "cache", "throttle", "circuit_breaker", "each"],
     do: {:ok, List.wrap(node["steps"]), "#{id}/steps"}
 
   defp lane(_node, _id, _lane), do: :error

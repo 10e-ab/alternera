@@ -322,4 +322,7 @@ defmodule AlterneraProxy.Plugins.Validate do
     do: "Validates the body against a JSON Schema (#{type})"
 
   def describe(_settings), do: "Validates the body against a JSON Schema"
+
+  @impl true
+  def raises(_settings), do: ["validation"]
 end

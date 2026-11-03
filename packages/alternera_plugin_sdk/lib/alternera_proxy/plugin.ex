@@ -141,7 +141,9 @@ defmodule AlterneraProxy.Plugin do
   `fail(...)`): the error answer passes its message and status on to the
   client (`Pipelines.ErrorAnswer`). `outbound_us` is the time
   the step waited on calls outside the proxy before it failed, which stays
-  outbound pipeline time (`Pipelines.StepOutcomes.outbound_time/1`). A phase may end the walk
+  outbound pipeline time (`Pipelines.StepOutcomes.outbound_time/1`).
+  `retry_after_ms` is when a refused call may try again (a throttle's or
+  a circuit breaker's): the error answer's `Retry-After`. A phase may end the walk
   with a value, `{:return, value}` (`Plugins.Return`): the result of the
   call the pipeline runs in, or the end of its side outside one.
 
@@ -354,6 +356,20 @@ defmodule AlterneraProxy.Plugin do
   variables by a name it only knows when it runs (a script's
   `tenant.var/1`) says so with the optional `tenant_vars?/1`.
 
+  ## The errors a step raises
+
+  The optional `raises/1` lists, for the stored settings, the error
+  types a step of the plugin can fail with by itself (`t:raises/0`), so
+  the editor can show On error what may arrive there and a try's catch
+  what it may match. It names the plugin's own types and the ones it
+  passes on (a Request step's `connection`, `tls`, `timeout`); the
+  runner's types any step can fail with (`crashed`, `timeout` at the
+  step's time, `unresolved_variable` for a setting `templates/1` lists)
+  are added by the proxy and need not be listed. `:others` says the step
+  may fail with types the settings do not show (a script's `fail(...)`
+  with a computed type, a called pipeline's). A plugin without it is
+  shown as raising types of its own, unnamed.
+
   A plain reference resolves when the phase runs, never in `init/1` or
   `load/1`. A secret reference is checked then and left as written: no
   step ever sees a secret's value, which goes in where the request is
@@ -435,8 +451,28 @@ defmodule AlterneraProxy.Plugin do
                optional(:header_vars) => map(),
                optional(:request) => map(),
                optional(:response) => map(),
-               optional(:outbound_us) => non_neg_integer()
+               optional(:outbound_us) => non_neg_integer(),
+               optional(:retry_after_ms) => pos_integer() | nil
              }}
+
+  @typedoc """
+  The results only the Throttle and Circuit breaker steps and their Close
+  return (`Plugins.ExchangeGuard`, `Plugins.Close`): a step in Before holds
+  the passes it took, or refused with `on_refusal: skip_to_after` answers
+  with its refusal and skips to After below its Close; a Close in After
+  gives back what the step `of` holds. The runner owns what they mean
+  (`Pipelines.Runner`'s `held/3`, `skipped_to_after/5`, `released/3`).
+  """
+  @type exchange_guard_result ::
+          {:hold, list()}
+          | {:release, String.t()}
+          | {:skip_to_after, atom() | String.t(), String.t(), map()}
+
+  @typedoc """
+  What `raises/1` answers: error types (slugs, `Plugin.Error.valid_type?/1`),
+  and `:others` when the step may fail with types its settings do not name.
+  """
+  @type raises :: [String.t() | :others]
 
   @type head_result ::
           {:cont, map()}
@@ -444,6 +480,7 @@ defmodule AlterneraProxy.Plugin do
           | {:skip, atom() | String.t()}
           | {:respond, answer(), extras()}
           | {:return, term()}
+          | exchange_guard_result()
           | failure()
   @typedoc "What a body phase may change besides the body."
   @type body_extras :: %{
@@ -585,6 +622,7 @@ defmodule AlterneraProxy.Plugin do
   @callback templates(settings()) :: [{String.t(), :plain | :secret}]
   @callback tenant_vars?(opts()) :: boolean()
   @callback outputs() :: [output()]
+  @callback raises(settings()) :: raises()
 
   @optional_callbacks body_required?: 1,
                       request: 3,
@@ -605,7 +643,8 @@ defmodule AlterneraProxy.Plugin do
                       stream_finish: 1,
                       replay_recorded: 2,
                       templates: 1,
-                      tenant_vars?: 1
+                      tenant_vars?: 1,
+                      raises: 1
 
   # The major version of this contract. Bumped only for a change the
   # "Compatibility" rules above do not allow; every other change is a minor
