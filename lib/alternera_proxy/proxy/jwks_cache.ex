@@ -14,8 +14,10 @@ defmodule AlterneraProxy.Proxy.JwksCache do
   same issuer's set waits on that one fetch, for up to 5 seconds. It goes out through the local proxy (`InternalHttpClient`),
   attributed to the issuer's tenant, as an auth profile's token fetch does:
   the tenant's outbound rules apply, and the fetch is recorded. A failed
-  fetch is logged; the keys fetched before stay in use, and with none the
-  token is refused. The first token of an issuer waits for its fetch, which
+  fetch is logged; the keys fetched before stay in use for up to
+  `client_jwks_max_stale_ms` (an hour by default) after the last fetch that
+  succeeded, so a key the provider withdrew while its key set URL is down is
+  not trusted for ever. With none, or past that, the token is refused. The first token of an issuer waits for its fetch, which
   on HTTP/2 holds the connection's other streams for as long.
   """
 
@@ -55,7 +57,9 @@ defmodule AlterneraProxy.Proxy.JwksCache do
 
       %{url: ^url, keys: [_ | _] = keys} = entry
       when entry.attempted_at + @refetch_interval_ms > now ->
-        {:ok, keys}
+        if fresh_enough?(entry, now),
+          do: {:ok, keys},
+          else: {:error, "the key set could not be fetched for too long"}
 
       entry ->
         fetch(issuer, entry)
@@ -71,7 +75,13 @@ defmodule AlterneraProxy.Proxy.JwksCache do
     :ets.insert(
       @table,
       {issuer.id,
-       %{url: issuer.jwks_url, keys: keys, attempted_at: now, expires_at: now + 600_000}}
+       %{
+         url: issuer.jwks_url,
+         keys: keys,
+         fetched_at: now,
+         attempted_at: now,
+         expires_at: now + 600_000
+       }}
     )
 
     :ok
@@ -149,8 +159,19 @@ defmodule AlterneraProxy.Proxy.JwksCache do
       stale_or(entry, "the key set could not be fetched")
   end
 
-  defp stale_or(%{keys: [_ | _] = keys}, _detail), do: {:ok, keys}
+  defp stale_or(%{keys: [_ | _] = keys} = entry, detail) do
+    if fresh_enough?(entry, System.monotonic_time(:millisecond)),
+      do: {:ok, keys},
+      else: {:error, detail}
+  end
+
   defp stale_or(_entry, detail), do: {:error, detail}
+
+  # Whether keys last fetched at `fetched_at` may still be used.
+  defp fresh_enough?(%{fetched_at: fetched_at}, now) when is_integer(fetched_at),
+    do: now - fetched_at <= Defaults.client_jwks_max_stale_ms()
+
+  defp fresh_enough?(_entry, _now), do: false
 
   # ── server ─────────────────────────────────────────────────────────
 
@@ -219,6 +240,7 @@ defmodule AlterneraProxy.Proxy.JwksCache do
            %{
              url: issuer.jwks_url,
              keys: keys,
+             fetched_at: now,
              attempted_at: now,
              expires_at: now + Defaults.client_jwks_cache_ttl_ms()
            }}
@@ -229,15 +251,35 @@ defmodule AlterneraProxy.Proxy.JwksCache do
       {:error, detail} ->
         Logger.error("[JwksCache] key set of issuer #{issuer.id} (#{issuer.jwks_url}): #{detail}")
 
-        kept =
+        # The keys fetched before, kept only while they are fresh enough:
+        # past that a withdrawn key would be trusted for as long as the
+        # provider stays unreachable.
+        {kept, fetched_at} =
           case previous do
-            %{url: url, keys: keys} when url == issuer.jwks_url -> keys
-            _ -> []
+            %{url: url, keys: keys, fetched_at: fetched_at} = entry when url == issuer.jwks_url ->
+              if fresh_enough?(entry, now), do: {keys, fetched_at}, else: {[], fetched_at}
+
+            _ ->
+              {[], nil}
           end
+
+        if kept == [] and fetched_at != nil,
+          do:
+            Logger.error(
+              "[JwksCache] key set of issuer #{issuer.id} last fetched over " <>
+                "#{div(Defaults.client_jwks_max_stale_ms(), 1000)} s ago: its tokens are refused"
+            )
 
         :ets.insert(
           @table,
-          {issuer.id, %{url: issuer.jwks_url, keys: kept, attempted_at: now, expires_at: now}}
+          {issuer.id,
+           %{
+             url: issuer.jwks_url,
+             keys: kept,
+             fetched_at: fetched_at,
+             attempted_at: now,
+             expires_at: now
+           }}
         )
 
         if kept == [], do: {:error, detail}, else: {:ok, kept}

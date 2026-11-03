@@ -340,7 +340,9 @@ own outbound traffic, so it is recorded like any other request, and uses
 it for ten minutes; a token signed with a key it does not know yet makes
 it fetch the set again, at most twice a minute, which is how a provider's
 new key is picked up. If the provider cannot be reached, the keys fetched
-before stay in use.
+before stay in use for up to an hour after the last fetch that worked;
+after that its tokens are refused until the provider answers again, so a
+key it withdrew is not trusted for ever.
 
 Turning an issuer off stops its tokens signing anyone in; deleting it
 also removes its token subjects. Creating an issuer, or changing what it

@@ -564,7 +564,9 @@ case differs per cache:
 
 | Trusted issuers' key sets (`Proxy.JwksCache`)
 | `client_jwks_cache_ttl_ms` under `:cache_ttls`, ten minutes by default
-  (`ALTERNERA_PROXY_CLIENT_JWKS_CACHE_TTL_MS`).
+  (`ALTERNERA_PROXY_CLIENT_JWKS_CACHE_TTL_MS`); while fetching fails, the
+  set stays in use for `client_jwks_max_stale_ms` after its last good
+  fetch, an hour by default (`ALTERNERA_PROXY_CLIENT_JWKS_MAX_STALE_MS`).
 
 | Tenant row behind the web and API gates (`Accounts.TenantCache`)
 | `tenant_membership_cache_ttl_ms` under `:cache_ttls`, five minutes by

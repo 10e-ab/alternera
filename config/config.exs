@@ -377,6 +377,9 @@ config :alternera_proxy,
     # Trusted issuers' key sets (Proxy.JwksCache): how long a fetched set is
     # used before it is fetched again
     client_jwks_cache_ttl_ms: 600_000,
+    # How long after its last successful fetch a key set stays in use while
+    # fetching it again fails; past that its tokens are refused
+    client_jwks_max_stale_ms: 3_600_000,
     # Settings cache refresh interval (SettingsCache GenServer)
     settings_refresh_ms: 300_000,
     # LiveView tenant membership cache (LiveUserAuth)

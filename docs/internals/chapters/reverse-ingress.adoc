@@ -703,11 +703,16 @@ A token whose `kid` the cached set lacks fetches it again at once, which
 picks up a key rotation, but not within 30 seconds of the last fetch of
 that issuer. A fetch is a `GET` of the issuer's `jwks_url` through the
 local proxy (`InternalHttpClient`, attributed to the issuer's tenant, 4
-seconds, a body of at most 256 KiB), run in a task of the server; every
-caller waiting for the same issuer waits on that one fetch, for up to 5
-seconds. The set's keys of type `RSA`, `EC` or `OKP` whose `use`, when
-present, is `sig` are kept. A failed fetch is logged and the keys fetched
-before stay in use; with none the token is refused. The first token of an
+seconds, a body of at most 256 KiB), run unlinked under
+`AlterneraProxy.TaskSupervisor`, so a crash fails only that issuer's
+callers; every caller waiting for the same issuer waits on that one fetch,
+for up to 5 seconds. The set's keys of type `RSA`, `EC` or `OKP` whose
+`use`, when present, is `sig` are kept. A failed fetch is logged and the
+keys fetched before stay in use for `client_jwks_max_stale_ms` under
+`:cache_ttls` after the last fetch that succeeded, an hour by default
+(`ALTERNERA_PROXY_CLIENT_JWKS_MAX_STALE_MS`): a key the provider withdrew
+while its key set URL is down is trusted that long and no longer. With
+none, or past that, the token is refused. The first token of an
 issuer waits for its fetch, which on HTTP/2 holds the connection's other
 streams for as long, as an API key's first lookup does. `jwks_url` must be
 `https://`, or `http://` on a loopback host (`Validations.JwksUrl`).
