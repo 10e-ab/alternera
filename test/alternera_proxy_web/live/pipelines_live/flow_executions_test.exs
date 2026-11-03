@@ -522,10 +522,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
   end
 
   describe "the time range" do
+    # `older` sits at yesterday's noon (UTC, the test user's zone), the middle
+    # of the day the ‹ arrow steps to. A fixed 30 hours back left it in the
+    # day before yesterday whenever the suite ran before 06:00 UTC.
     setup %{tenant: tenant, pipeline: pipeline} do
       today = record(tenant, pipeline, exchange(tenant, "/today"))
       older = record(tenant, pipeline, exchange(tenant, "/older"))
-      backdate(tenant, older, 30)
+      noon = DateTime.new!(Date.add(Date.utc_today(), -1), ~T[12:00:00])
+      backdate(tenant, older, DateTime.diff(DateTime.utc_now(), noon, :hour))
       {:ok, today: today, older: older}
     end
 
@@ -598,8 +602,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowExecutionsTest do
       assert has_element?(view, "#pipeline-flow-executions-date-from")
       assert_patch(view)
 
-      from = DateTime.utc_now() |> DateTime.add(-40, :hour) |> Calendar.strftime("%Y-%m-%dT%H:%M")
-      to = DateTime.utc_now() |> DateTime.add(-20, :hour) |> Calendar.strftime("%Y-%m-%dT%H:%M")
+      yesterday = Date.add(Date.utc_today(), -1)
+      from = "#{yesterday}T00:00"
+      to = "#{yesterday}T23:59"
 
       render_change(view, "flow_execution_dates", %{"date_from" => to, "date_to" => from})
       assert has_element?(view, "#pipeline-flow-executions-filter", "must be before")
