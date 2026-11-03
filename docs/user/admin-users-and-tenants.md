@@ -730,9 +730,9 @@ here, and a shared API backend spends the installation's key.
 
 A key field is never filled in again after a save: the card says a key is
 stored, and **Remove the stored key** removes it; leaving the field blank
-keeps it. When `ASSISTANT_PROVIDER_API_KEY` or `ASSISTANT_CHAT_API_KEY`
-is set in the proxy's environment, the card says so and that key is used
-instead. **Default backend** is what a new conversation runs on for a user
+keeps it. A key in the proxy's environment replaces the stored one, and
+the card says so: `ASSISTANT_PROVIDER_API_KEY` for the **Model provider
+API**, `ASSISTANT_CHAT_API_KEY` for the **Chat completions API**. **Default backend** is what a new conversation runs on for a user
 who has not picked one. **Models users may pick**, per backend, is a
 comma-separated list (the coding agent's short model names for the
 coding agent, model ids for the APIs) offered in the sidebar's model
