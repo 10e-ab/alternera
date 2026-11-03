@@ -145,6 +145,71 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.AccessFields do
   def scopes_text(_none), do: ""
 
   @doc """
+  Says when the saved block is not what callers meet yet: with release
+  control on, the active release holds an older revision with another block,
+  or no release holds the pipeline at all (`Releases.live_access/1`, read by
+  the editor that shows this). Nothing when the saved block is in force.
+  """
+  attr :id, :string, required: true
+  attr :live, :any, required: true, doc: "`Releases.live_access/1`"
+  attr :roster, :map, required: true, doc: "`roster/2`, for the users' names"
+
+  def live_note(%{live: {:revision, number, block}} = assigns) do
+    assigns = assign(assigns, number: number, who: block_text(block, assigns.roster))
+
+    ~H"""
+    <.callout id={@id} kind={:info} size={:sm} class="mb-2">
+      <:title>Saved, not live yet</:title>
+      The active release runs revision {@number}, which lets in {@who}. This block takes
+      effect when a release that holds it is activated.
+    </.callout>
+    """
+  end
+
+  def live_note(%{live: :not_released} = assigns) do
+    ~H"""
+    <.callout id={@id} kind={:info} size={:sm} class="mb-2">
+      <:title>Saved, not live yet</:title>
+      No active release holds this pipeline, so it does not run at all until one is activated.
+    </.callout>
+    """
+  end
+
+  def live_note(%{live: :error} = assigns) do
+    ~H"""
+    <.callout id={@id} kind={:warning} size={:sm} class="mb-2">
+      The live revision of this pipeline could not be read, so this block may not be in force yet.
+    </.callout>
+    """
+  end
+
+  def live_note(assigns), do: ~H""
+
+  # The live block in words: its groups, proxy users and scopes, or anyone.
+  defp block_text(block, roster) do
+    by_id = Map.new(roster.users, &{to_string(&1.id), &1.label})
+
+    parts =
+      [
+        {"group", block.access_groups},
+        {"proxy user", Enum.map(block.access_proxy_users, &Map.get(by_id, &1, &1))}
+      ]
+      |> Enum.reject(fn {_kind, names} -> names == [] end)
+      |> Enum.map(fn {kind, names} -> plural(kind, names) <> " " <> Enum.join(names, ", ") end)
+
+    who = if parts == [], do: "anyone signed in", else: Enum.join(parts, " or ")
+
+    cond do
+      parts == [] and block.access_scopes == [] -> "anyone"
+      block.access_scopes == [] -> who
+      true -> who <> " with scopes " <> Enum.join(block.access_scopes, " ")
+    end
+  end
+
+  defp plural(kind, [_one]), do: kind
+  defp plural(kind, _many), do: kind <> "s"
+
+  @doc """
   The block's fields. `variant` is `"editor"` for the Details column (its
   heading and inputs) or `"flow"` for the flow's settings panel.
   """
@@ -160,6 +225,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.AccessFields do
   attr :collab, :map, default: nil
   attr :errors, :list, default: []
   attr :variant, :string, default: "editor", values: ~w(editor flow)
+  attr :live, :any, default: :saved, doc: "`Releases.live_access/1`, for `live_note/1`"
 
   def fields(assigns) do
     known = MapSet.new(assigns.roster.users, & &1.id)
@@ -197,6 +263,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.AccessFields do
       >
         {help()}
       </p>
+      <.live_note id={@dom_prefix <> "pipeline-access-live"} live={@live} roster={@roster} />
 
       <.callout
         :if={not @licensed}

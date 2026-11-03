@@ -4,7 +4,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAccessTest do
   Details column's Access section, which posts with the editor's form, and
   the flow's pipeline settings, where each change is a `set_meta`. Setting a
   block needs the `client_auth` licence; without it the fields are disabled
-  under a notice and only Clear access changes the block. A save that does
+  under a notice and only Clear access changes the block. With release
+  control on, a block saved but not live says what callers meet. A save that does
   not touch the block keeps it, and the pipelines list marks a pipeline that
   has one.
 
@@ -343,5 +344,44 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorAccessTest do
     {:ok, view, _html} = live(conn, ~p"/pipelines?pipelines_view=table")
     assert has_element?(view, "#pipeline-access-#{closed.id}#{title}")
     refute has_element?(view, "#pipeline-access-#{open.id}")
+  end
+
+  describe "a block saved but not released" do
+    setup %{tenant: tenant} do
+      licence(true)
+      pipeline = create_pipeline(tenant)
+      user = create_user(%{current_tenant_id: tenant.id, role: :tenant_admin})
+      {:ok, _tenant} = AlterneraProxy.Pipelines.Releases.turn_on(tenant, user)
+      {:ok, pipeline: pipeline}
+    end
+
+    test "the flow says the active release still lets in anyone", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      pipeline
+      |> Ash.Changeset.for_update(:update, %{access_groups: ["partners"]},
+        authorize?: false,
+        tenant: pipeline.tenant_id
+      )
+      |> Ash.update!(tenant: pipeline.tenant_id)
+
+      view = open_flow(conn, pipeline)
+
+      assert has_element?(
+               view,
+               "#pipeline-flow-pipeline-access-live",
+               "The active release runs revision 1, which lets in anyone."
+             )
+    end
+
+    test "nothing is said while the saved block is the live one", %{
+      conn: conn,
+      pipeline: pipeline
+    } do
+      view = open_flow(conn, pipeline)
+      assert has_element?(view, "#pipeline-flow-pipeline-access")
+      refute has_element?(view, "#pipeline-flow-pipeline-access-live")
+    end
   end
 end

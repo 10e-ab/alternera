@@ -488,7 +488,11 @@ session must stick to one node.
   reads either key, preferring `configuration` with a preview warning when
   a step has both, and re-points a `proxy_user_id` the tenant does not have
   (compared trimmed) at its one user of that display name that pipelines
-  may act as. Version 7 adds a pipeline's tests under `tests`
+  may act as. An access block writes `access_proxy_user_names` (id to
+  display name) beside `access_proxy_users`, and the importer re-points an
+  id the tenant does not have at its one proxy user of that name, granted
+  or not; an id no single name finds is kept, lets no one in, and the
+  preview warns. Version 7 adds a pipeline's tests under `tests`
   (`Testing.PipelineTests.export_tests/2`, read back by `PipelineTests.import_tests`). A `routing_rule`
   document or a `rules/` archive entry, written before pipelines, is
   refused rather than migrated. The exporter covers

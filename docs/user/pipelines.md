@@ -1419,7 +1419,16 @@ access settings if the licence lapses, and they keep applying: callers
 then belong to no group, so a pipeline open to groups only refuses
 everyone until its access is cleared, which needs no licence. In the
 Text layout, an export and over MCP they are `access_groups`,
-`access_proxy_users` and `access_scopes`.
+`access_proxy_users` and `access_scopes`. An export names the proxy
+users too, so an import into another environment lets in that
+environment's user of the same name
+([Import and export](import-export.md#importing)).
+
+With [release control](#releases) on, a saved change to these settings
+is not in force until a release that holds it is activated. Until then
+the **Access** settings say **Saved, not live yet** and name the
+revision the active release runs and whom it lets in, or that no active
+release holds the pipeline yet.
 
 ### Path templates
 

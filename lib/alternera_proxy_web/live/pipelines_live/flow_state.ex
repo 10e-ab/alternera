@@ -32,6 +32,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Private
+  alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.Revisions
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxyWeb.Components.ExchangeChanges
@@ -161,6 +162,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           follow_timer: reference() | nil,
           marks_seen: MapSet.t(String.t()),
           revision: revision() | nil,
+          access_live: :saved | :not_released | {:revision, pos_integer(), map()} | :error,
           created: String.t() | nil
         }
 
@@ -475,6 +477,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       follow_timer: nil,
       marks_seen: MapSet.new(),
       revision: revision,
+      # Whether the saved access block is the one callers meet
+      # (`Releases.live_access/1`); a new pipeline or an old revision has
+      # nothing to say.
+      access_live: if(new? or historical?, do: :saved, else: Releases.live_access(pipeline)),
       editing?: false,
       close_warning: false,
       own_client: nil,

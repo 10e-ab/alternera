@@ -279,12 +279,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
                 clear_event="flow_clear_access"
                 target={@target}
                 variant="flow"
+                live={@flow.access_live}
               />
             </.form>
           </div>
         <% else %>
           <section id={"#{@id}-pipeline-access"}>
             <h3 class="alternera-flow-details-heading">Access</h3>
+            <AccessFields.live_note
+              id={"#{@id}-pipeline-access-live"}
+              live={@flow.access_live}
+              roster={@access_roster}
+            />
             <.alternera_detail_list layout="rows" size="xs">
               <:item label="Groups">{list_text(@access_groups, "anyone")}</:item>
               <:item :if={@access_scopes != []} label="Scopes">

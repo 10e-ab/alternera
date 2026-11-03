@@ -312,13 +312,18 @@ defmodule AlterneraProxy.ExportImport.Importer do
     end)
   end
 
-  # What a Request step's `proxy_user_name` is looked up in: the ids of all
-  # the tenant's proxy users, and its users that pipelines may act as by
-  # display name. Read only when a step names a user.
+  # What a Request step's `proxy_user_name` and an access block's
+  # `access_proxy_user_names` are looked up in: the ids of all the tenant's
+  # proxy users, all of them by display name (`named`, for an access block)
+  # and its users that pipelines may act as by display name (`granted`, for
+  # a Request step). Read only when a pipeline names a user.
   defp proxy_users_by_name(pipelines, tenant_id) do
     if is_binary(tenant_id) and Enum.any?(pipelines, &names_proxy_user?/1) do
+      users = tenant_proxy_users(tenant_id)
+
       %{
-        ids: tenant_proxy_user_ids(tenant_id),
+        ids: MapSet.new(users, &to_string(&1.id)),
+        named: Enum.group_by(users, & &1.display_name, &to_string(&1.id)),
         granted:
           tenant_id
           |> ProxyUser.granted_proxy_users()
@@ -329,21 +334,24 @@ defmodule AlterneraProxy.ExportImport.Importer do
     end
   end
 
-  defp tenant_proxy_user_ids(tenant_id) do
+  defp tenant_proxy_user_ids(tenant_id),
+    do: tenant_id |> tenant_proxy_users() |> MapSet.new(&to_string(&1.id))
+
+  defp tenant_proxy_users(tenant_id) do
     ProxyUser
     |> Ash.Query.filter(tenant_id == ^tenant_id)
-    |> Ash.Query.select([:id])
+    |> Ash.Query.select([:id, :display_name])
     |> Ash.read(authorize?: false)
     |> case do
       {:ok, users} ->
-        MapSet.new(users, &to_string(&1.id))
+        users
 
       {:error, error} ->
         Logger.error(
           "Import: could not read the proxy users of tenant #{tenant_id}: #{inspect(error)}"
         )
 
-        MapSet.new()
+        []
     end
   end
 
@@ -421,6 +429,33 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
   defp unresolved_proxy_user_warnings(_pipelines, _tenant_id), do: []
 
+  # An access block still naming a proxy user id that is not this tenant's:
+  # `remap_access_users/2` found no single user by the file's name. The
+  # block lets no one in by that entry.
+  defp unresolved_access_user_warnings(pipelines, tenant_id) when is_binary(tenant_id) do
+    entries =
+      for %{"access_proxy_users" => [_ | _] = ids} = pipeline <- pipelines,
+          id <- ids,
+          is_binary(id),
+          do: {pipeline["name"], id, get_in(pipeline, ["access_proxy_user_names", id])}
+
+    if entries == [] do
+      []
+    else
+      ids = tenant_proxy_user_ids(tenant_id)
+
+      for {pipeline, id, name} <- Enum.uniq(entries), not MapSet.member?(ids, id) do
+        "Pipeline #{inspect(pipeline)} lets in proxy user #{inspect(name || id)}, who is not " <>
+          "found here: the access block refuses that caller until it is edited"
+      end
+    end
+  end
+
+  defp unresolved_access_user_warnings(_pipelines, _tenant_id), do: []
+
+  defp names_proxy_user?(%{"access_proxy_user_names" => %{} = names}) when map_size(names) > 0,
+    do: true
+
   defp names_proxy_user?(%{} = pipeline) do
     pipeline
     |> document_steps()
@@ -436,8 +471,10 @@ defmodule AlterneraProxy.ExportImport.Importer do
   # or not, is kept, as is one no single user's name finds: the step fails
   # `not_found` until it is edited (`ValidateSections` lets an import's
   # users through).
-  defp remap_proxy_users(%{} = pipeline, %{ids: ids, granted: granted}) do
-    each_flow(pipeline, fn
+  defp remap_proxy_users(%{} = pipeline, %{ids: ids, granted: granted} = users) do
+    pipeline
+    |> remap_access_users(users)
+    |> each_flow(fn
       %{"plugin" => "request", "settings" => %{"proxy_user_name" => name} = settings} = step ->
         case {MapSet.member?(ids, trimmed(settings["proxy_user_id"])), Map.get(granted, name)} do
           {false, [id]} -> %{step | "settings" => Map.put(settings, "proxy_user_id", id)}
@@ -450,6 +487,32 @@ defmodule AlterneraProxy.ExportImport.Importer do
   end
 
   defp remap_proxy_users(pipeline, nil), do: pipeline
+
+  # An access block's proxy user id that is none of this tenant's re-pointed
+  # at the one proxy user with the name the export gave it, so a block moved
+  # between environments lets in the user of the same name (a system user
+  # usually has one name everywhere and a different id in each). An id the
+  # tenant has is kept, as is one no single name finds: it lets no one in
+  # and the preview says so (`unresolved_access_user_warnings/2`).
+  defp remap_access_users(
+         %{"access_proxy_users" => [_ | _] = ids, "access_proxy_user_names" => %{} = names} =
+           pipeline,
+         %{ids: known, named: named}
+       ) do
+    remapped =
+      Enum.map(ids, fn id ->
+        with false <- MapSet.member?(known, id),
+             [new_id] <- Map.get(named, Map.get(names, id)) do
+          new_id
+        else
+          _ -> id
+        end
+      end)
+
+    %{pipeline | "access_proxy_users" => Enum.uniq(remapped)}
+  end
+
+  defp remap_access_users(pipeline, _users), do: pipeline
 
   defp trimmed(id) when is_binary(id), do: String.trim(id)
   defp trimmed(other), do: other
@@ -794,7 +857,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
         unknown_plugin_warnings(parsed.pipelines) ++
         undefined_variable_warnings(parsed.pipelines, tenant_id) ++
         unresolved_call_warnings(parsed.pipelines, tenant_id) ++
-        unresolved_proxy_user_warnings(parsed.pipelines, tenant_id)
+        unresolved_proxy_user_warnings(parsed.pipelines, tenant_id) ++
+        unresolved_access_user_warnings(parsed.pipelines, tenant_id)
 
     preview = %{
       format_version: parsed.format_version,

@@ -1958,6 +1958,18 @@ policy on `Pipeline`, emptying it stays free); a stored block applies
 whatever the licence, and without it `CallerGroups.groups_for/1` gives
 every caller no groups, so a block by groups refuses everyone.
 
+Under release control the block in force is the released revision's, as
+the rest of the pipeline is. `Releases.live_access/1` compares the saved
+block with that revision's (read back with `Revisions.fetch_whole/3` only
+when the two revisions differ) and answers `:saved`, `:not_released` or
+`{:revision, number, block}`; the flow's state reads it when it is built
+(`FlowState.build/3`, so again after a save) and the editor when it is
+handed a pipeline, and `AccessFields.live_note/1` turns it into the
+**Saved, not live yet** callout. An export writes
+`access_proxy_user_names` beside `access_proxy_users`, which the importer
+uses to re-point an id the target tenant does not have
+(<<programmatic-surfaces>>).
+
 [[pipeline-nesting]]
 ==== How matched pipelines nest
 
