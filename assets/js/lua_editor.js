@@ -19,6 +19,7 @@ import {
   highlightSpecialChars,
   drawSelection,
   hoverTooltip,
+  tooltips,
   Decoration,
   MatchDecorator,
   ViewPlugin,
@@ -105,6 +106,11 @@ const base = EditorView.theme({
     border: "1px solid var(--lua-editor-border)",
     borderRadius: "0.25rem",
   },
+  // The completion list is as wide as the editor (tooltipExtension puts it
+  // at the editor's left edge); a row too long for it ends in an ellipsis
+  // and shows its whole text on hover (completionRowTitles).
+  ".cm-tooltip.cm-tooltip-autocomplete": { width: "var(--alternera-completion-width, auto)" },
+  ".cm-tooltip.cm-tooltip-autocomplete > ul": { maxWidth: "none", minWidth: "0" },
   ".cm-lua-hover": { maxWidth: "28rem", padding: "0.25rem 0.5rem", lineHeight: "1.1rem" },
   ".cm-lua-hover-head": {
     fontFamily:
@@ -844,6 +850,7 @@ function create({
 }) {
   const readOnlyConf = new Compartment();
   const themeConf = new Compartment();
+  const tooltipConf = new Compartment();
   let fieldTree = buildFieldTree(fields);
   let pipelineSchema = schema || {};
 
@@ -876,6 +883,7 @@ function create({
         ]),
         base,
         themeConf.of(themeExtension(isDark)),
+        tooltipConf.of(tooltipExtension()),
         readOnlyConf.of(readOnlyExtension(readOnly)),
         // The editable area's name: a visible label's id, or, with none on the
         // page, the name its stand-in textarea had. An explicit tab stop keeps
@@ -918,6 +926,11 @@ function create({
   };
 
   parent.addEventListener("keydown", stopEscape);
+
+  // A fullscreen element shows nothing outside it, so the tooltips move
+  // into it while one is shown and back to <body> after.
+  const onFullscreen = () => view.dispatch({ effects: tooltipConf.reconfigure(tooltipExtension()) });
+  document.addEventListener("fullscreenchange", onFullscreen);
 
   return {
     view,
@@ -1027,10 +1040,49 @@ function create({
     },
     destroy() {
       parent.removeEventListener("keydown", stopEscape);
+      document.removeEventListener("fullscreenchange", onFullscreen);
       view.destroy();
     },
   };
 }
+
+// The completion list and the hover docs are drawn outside the editor, in
+// <body>: an ancestor that clips (the Script step's source box, whose
+// bottom-edge resize needs overflow: hidden; a modal panel) would otherwise
+// cut them down to a strip. In fullscreen they go in the fullscreen element.
+//
+// The space they may take is the editor's width and the window's height. The
+// completion list is given the editor's width, so it lines up with the
+// editor's edges; only the focused editor shows one, so the width can live
+// on <html>.
+function tooltipExtension() {
+  return tooltips({
+    parent: document.fullscreenElement || document.body,
+    tooltipSpace(view) {
+      const box = view.dom.getBoundingClientRect();
+      document.documentElement.style.setProperty("--alternera-completion-width", `${box.width}px`);
+      return { top: 0, bottom: window.innerHeight, left: box.left, right: box.right };
+    },
+  });
+}
+
+// A completion row cut short by the list's width gets its whole text
+// (label and detail) as its title, set on hover since the list redraws its
+// rows as it filters.
+function completionRowTitles(event) {
+  const row = event.target.closest?.(".cm-tooltip-autocomplete li");
+  if (!row) return;
+  if (row.scrollWidth <= row.clientWidth) {
+    row.removeAttribute("title");
+    return;
+  }
+  const parts = Array.from(row.querySelectorAll(".cm-completionLabel, .cm-completionDetail"), (el) =>
+    el.textContent.trim(),
+  );
+  row.title = parts.filter(Boolean).join(" ");
+}
+
+document.addEventListener("mouseover", completionRowTitles);
 
 function readOnlyExtension(flag) {
   return [EditorState.readOnly.of(flag), EditorView.editable.of(!flag)];
