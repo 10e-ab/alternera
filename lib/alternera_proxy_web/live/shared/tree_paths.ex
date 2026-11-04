@@ -92,4 +92,48 @@ defmodule AlterneraProxyWeb.Live.Shared.TreePaths do
     |> Enum.reject(&(&1 != root and subtree?(&1, root)))
     |> MapSet.new()
   end
+
+  @doc """
+  The group at `path` in a tree of `{:group, %{path: …, children: …}}` nodes,
+  or nil when the path names a leaf or no longer exists.
+  """
+  @spec find_group(list(), String.t()) :: map() | nil
+  def find_group(nodes, path) do
+    Enum.find_value(nodes, fn
+      {:group, group} ->
+        cond do
+          group.path == path -> group
+          subtree?(path, group.path) -> find_group(group.children, path)
+          true -> nil
+        end
+
+      _ ->
+        nil
+    end)
+  end
+
+  @doc """
+  What else opens when `group` opens: `{group_paths, leaf}`.
+
+  A level the rows have no value for (`missing?: true`, shown as "(no app)")
+  says nothing, so opening a group whose only child is such a level opens
+  that level too, and so on down until a level with a real choice in it. When
+  the walk passed through at least one missing level (or started on one) and
+  ends on a single leaf, that leaf comes back as `leaf` so the caller can open
+  it in whatever way its tree opens a row; otherwise `leaf` is nil.
+
+  A group with a real value as its only child is not walked into: that level
+  says something, and the user opens it.
+  """
+  @spec missing_chain(map()) :: {[String.t()], tuple() | nil}
+  def missing_chain(group), do: walk_missing(group.children, Map.get(group, :missing?, false))
+
+  defp walk_missing([{:group, %{missing?: true} = group}], _passed?) do
+    {paths, leaf} = walk_missing(group.children, true)
+    {[group.path | paths], leaf}
+  end
+
+  defp walk_missing([{:group, _group}], _passed?), do: {[], nil}
+  defp walk_missing([leaf], true), do: {[], leaf}
+  defp walk_missing(_children, _passed?), do: {[], nil}
 end

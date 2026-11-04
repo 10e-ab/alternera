@@ -92,4 +92,63 @@ defmodule AlterneraProxyWeb.Live.Shared.TreePathsTest do
       assert TreePaths.collapse_children(set, "0") == MapSet.new(["0"])
     end
   end
+
+  describe "missing_chain/1" do
+    defp group(path, children, missing? \\ false),
+      do: {:group, %{path: path, missing?: missing?, children: children}}
+
+    defp group_map({:group, group}), do: group
+
+    test "walks through levels with no value down to a single leaf" do
+      leaf = {:pipeline, :p, "2.0.0.r0"}
+      tree = group("2", [group("2.0", [group("2.0.0", [leaf], true)], true)])
+
+      assert TreePaths.missing_chain(group_map(tree)) == {["2.0", "2.0.0"], leaf}
+    end
+
+    test "stops at the first level with a real choice in it" do
+      tree =
+        group("2", [
+          group("2.0", [group("2.0.0", [], false), group("2.0.1", [], true)], true)
+        ])
+
+      assert TreePaths.missing_chain(group_map(tree)) == {["2.0"], nil}
+    end
+
+    test "does not walk into a missing level that has siblings" do
+      tree = group("2", [group("2.0", []), group("2.1", [], true)])
+
+      assert TreePaths.missing_chain(group_map(tree)) == {[], nil}
+    end
+
+    test "does not walk into a single real value" do
+      tree = group("2", [group("2.0", [group("2.0.0", [], true)])])
+
+      assert TreePaths.missing_chain(group_map(tree)) == {[], nil}
+    end
+
+    test "a single leaf opens only at the end of a missing chain" do
+      leaf = {:test, :t, "2.t0"}
+
+      assert TreePaths.missing_chain(group_map(group("2", [leaf]))) == {[], nil}
+      assert TreePaths.missing_chain(group_map(group("2", [leaf], true))) == {[], leaf}
+    end
+
+    test "several leaves under the chain stay closed" do
+      tree = group("2", [group("2.0", [{:test, :a, "2.0.t0"}, {:test, :b, "2.0.t1"}], true)])
+
+      assert TreePaths.missing_chain(group_map(tree)) == {["2.0"], nil}
+    end
+  end
+
+  describe "find_group/2" do
+    test "finds a nested group by path and ignores leaves" do
+      inner = group("0.10", [])
+      tree = [group("0", [group("0.1", []), inner, {:pipeline, :p, "0.r0"}])]
+
+      assert {:group, TreePaths.find_group(tree, "0.10")} == inner
+      assert TreePaths.find_group(tree, "0.r0") == nil
+      assert TreePaths.find_group(tree, "9") == nil
+    end
+  end
 end

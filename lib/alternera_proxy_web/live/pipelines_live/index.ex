@@ -1214,7 +1214,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
       if MapSet.member?(labels_expanded, path) do
         MapSet.delete(labels_expanded, path)
       else
-        MapSet.put(labels_expanded, path)
+        MapSet.union(labels_expanded, MapSet.new([path | missing_chain_paths(socket, path)]))
       end
 
     socket = assign(socket, :labels_expanded, labels_expanded)
@@ -2780,6 +2780,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
             ^expanded -> :unchanged
             next -> apply_expanded(socket, next)
           end
+        end
+    end
+  end
+
+  # Opening a group also opens the "(no …)" levels under it and, at the end
+  # of such a chain, the one pipeline there (see `TreePaths.missing_chain/1`).
+  # A pipeline row opens by its path joining the same set.
+  defp missing_chain_paths(socket, path) do
+    case TreePaths.find_group(socket.assigns.labels_tree || [], path) do
+      nil ->
+        []
+
+      group ->
+        case TreePaths.missing_chain(group) do
+          {paths, {:pipeline, _pipeline, leaf_path}} -> paths ++ [leaf_path]
+          {paths, _} -> paths
         end
     end
   end
