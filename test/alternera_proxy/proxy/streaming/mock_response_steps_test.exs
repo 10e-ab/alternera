@@ -105,6 +105,21 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseStepsTest do
     })
   end
 
+  # A response step that reads the status the mock answered with.
+  defp status_steps(tenant) do
+    create_pipeline(tenant, %{
+      on_send: [
+        %{
+          "plugin" => "transform",
+          "settings" => %{
+            "source" => %{"in" => "response_status"},
+            "target" => %{"in" => "response_headers", "name" => "X-Status"}
+          }
+        }
+      ]
+    })
+  end
+
   defp create_mock(tenant, attrs \\ %{}) do
     {:ok, mock} =
       Test
@@ -328,6 +343,15 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseStepsTest do
       assert body == ~s({"a":1})
     end
 
+    test "the response steps read the status the mock answered with", ctx do
+      status_steps(ctx.tenant)
+      create_mock(ctx.tenant, %{status_code: 201})
+
+      {head, _body} = h1_fetch(ctx.tenant, ctx.authority)
+      assert head =~ ~r/^HTTP\/1\.1 201/
+      assert head =~ ~r/\r\nx-status: 201/i
+    end
+
     test "a body step rewrites the mock's body with a new Content-Length", ctx do
       response_steps(ctx.tenant, [body_op("json_set", %{"field" => "b", "value" => "2"})])
       allow_transformations(ctx.tenant)
@@ -483,6 +507,14 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseStepsTest do
       assert header(headers, "x-trace-echo") == "t-1"
       assert header(headers, "x-a") == "1"
       assert body == ~s({"a":1})
+    end
+
+    test "the response steps read the status the mock answered with", ctx do
+      status_steps(ctx.tenant)
+      create_mock(ctx.tenant, %{status_code: 201})
+
+      {"201", headers, _body} = h2_fetch(ctx)
+      assert header(headers, "x-status") == "201"
     end
 
     test "a body step rewrites the mock's body", ctx do

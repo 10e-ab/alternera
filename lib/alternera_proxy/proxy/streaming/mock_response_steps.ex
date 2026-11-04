@@ -65,8 +65,14 @@ defmodule AlterneraProxy.Proxy.Streaming.MockResponseSteps do
           {map() | nil, headers(), binary() | term()}
   def apply(%ExchangeMetadata{pipelines: [_ | _] = applied} = meta, headers, body, opts)
       when Body.is_body(body) do
+    # The status goes with the head: a step reads it, a Close reports it.
     {new_headers, outcomes, exchange} =
-      ResponsePipelineTransforms.apply_recorded(headers, applied, exchange_of(meta))
+      ResponsePipelineTransforms.apply_recorded(
+        headers,
+        applied,
+        exchange_of(meta),
+        Keyword.get(opts, :status)
+      )
 
     meta =
       meta
