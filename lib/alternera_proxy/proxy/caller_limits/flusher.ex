@@ -104,10 +104,13 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Flusher do
   # Takes each row's pending count out of the table, leaving what was
   # counted since the read, and moves it into the shared total in the same
   # update, so the requests in flight to the database still count against
-  # the quota until the write answers with the new total.
+  # the quota until the write answers with the new total. Clamped at 0: a
+  # refused request's take-back (`Quota.count/4`) between the read and
+  # this update would otherwise leave -1 and hide the next real request;
+  # clamped, that one request is counted once too many, towards refusing.
   defp take(table, rows) do
     for {key, pending, _shared} <- rows do
-      :ets.update_counter(table, key, [{2, -pending}, {3, pending}])
+      :ets.update_counter(table, key, [{2, -pending, 0, 0}, {3, pending}])
       {key, pending}
     end
   end
