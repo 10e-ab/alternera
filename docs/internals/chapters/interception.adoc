@@ -3809,6 +3809,9 @@ owner but answers `:store_unavailable` whatever the mode: the call may
 have run there, and running it here as well would count it twice. A call
 that raises, throws or exits on an owner that answered is logged and
 answers `:store_unavailable`, without marking the owner or running here.
+An owner still on a release without the called function (a rolling
+upgrade) answers `undef` this way: its keys fail, each call paying the
+round trip, until it is upgraded or leaves.
 Of the calls to every member below, only the same three transport
 failures mark a node. Once `:pg` drops a stopped
 node, which a closed connection does at once and a silent one after the
