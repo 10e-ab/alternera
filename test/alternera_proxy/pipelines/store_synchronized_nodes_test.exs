@@ -143,6 +143,26 @@ defmodule AlterneraProxy.Pipelines.StoreSynchronizedNodesTest do
     assert :ets.lookup(Store.Table.entries(), {tenant, ref(), key}) == []
   end
 
+  test "a value holding a body file is refused, since its owner may be another node",
+       %{tenant: tenant, nodes: nodes} do
+    seed(nodes, tenant, :fail)
+    value = %{"status" => 200, "body" => {:file, "/nonexistent/body", 3}}
+
+    assert {:error, :store_invalid_value} = Store.put(tenant, ref(), "r", value, put_opts())
+
+    assert {:error, :store_invalid_value} =
+             Store.update(tenant, ref(), "r", {:replace, value}, limits: @limits)
+
+    assert {:error, :store_invalid_value} =
+             Store.update(tenant, ref(), "r", {:increment, 1},
+               limits: @limits,
+               create_if_missing: true,
+               initial: value
+             )
+
+    assert :ok = Store.put(tenant, ref(), "r", %{"status" => 200}, put_opts())
+  end
+
   test "merged pages take a prefix of each node's page, so the cursor skips no row" do
     row = fn seq, age -> %{seq: seq, age_s: age, key: "s#{seq}"} end
 

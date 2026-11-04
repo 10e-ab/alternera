@@ -51,7 +51,8 @@ The outputs go where the step's To list (`targets`) says; `value` is the
 default output, so a single target row writes it. Any operation can fail
 with `store_value_too_large` (over the store's limits) or
 `store_invalid_value` (a bad name or key, a put or update of a key that
-starts with `$cache/`, or a value that is not plain data). Every one of
+starts with `$cache/`, a value that is not plain data, or, in a
+synchronized store, a value holding a body kept in a file). Every one of
 these error types can be caught by name in a
 [try](pipelines.md#choice-and-try), for example to fall back when a
 cached token is missing.

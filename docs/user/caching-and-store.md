@@ -178,6 +178,9 @@ What it promises, and what it does not:
   it every time.
 - Cache containers and the response cache keep their entries per
   instance even in a synchronized store.
+- A value holding a request or response body that is kept in a file (a
+  large body) cannot be stored: the file is on one instance's disk, so
+  the step fails with `store_invalid_value`.
 
 **When the owner is unreachable** chooses what a call for one of its keys
 does until that instance answers again or leaves the cluster:

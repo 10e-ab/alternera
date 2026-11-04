@@ -3793,7 +3793,11 @@ each node. A hit or a miss is counted on the node that answered.
 Keys under `$cache/` and writes of kind `:cache` or `:response` stay on
 the caller's node whatever the mode: their value may name a body file on
 this node's disk. `delete_prefix/3` serves only those keys and stays
-local too.
+local too. A write of kind `:value` whose value holds a body file
+(`{:file, path, size}` under `"body"`), a put, a replace, a merge or an
+`initial`, is refused with `:store_invalid_value` in any store that is
+not local: its owner may be another node, which has no such file and
+would release it on eviction (`kept_here/4`).
 
 A remote call that cannot reach the owner (`{:erpc, :noconnection}`,
 `{:erpc, :notsup}`) is logged and marks the owner

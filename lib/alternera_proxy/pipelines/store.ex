@@ -212,6 +212,7 @@ defmodule AlterneraProxy.Pipelines.Store do
     # steps did (`Store.Delta`), not a value a step or script gave.
     with {:ok, ets_key, readable} <- key_parts(tenant, store_ref, key),
          :ok <- if(kind == :cache, do: :ok, else: plain(value)),
+         :ok <- if(kind == :value, do: kept_here(tenant, store_ref, key, [value]), else: :ok),
          {:ok, ttl_ms} <- ttl_ms(opts),
          {:ok, age_ms} <- age_ms(opts) do
       entry = Writer.entry(ets_key, readable, kind, value)
@@ -224,7 +225,8 @@ defmodule AlterneraProxy.Pipelines.Store do
 
       message = {:put, ets_key, entry, write_opts, limits(tenant, store_ref, opts)}
 
-      # A cache's entry may hold a body file on this node's disk.
+      # A cache's entry may hold a body file on this node's disk
+      # (`kept_here/4` refuses a value holding one outside a local store).
       if kind == :value,
         do: on_owner(tenant, store_ref, key, :call, [tenant, message]),
         else: call(tenant, message)
@@ -250,6 +252,7 @@ defmodule AlterneraProxy.Pipelines.Store do
     with {:ok, ets_key, readable} <- key_parts(tenant, store_ref, key),
          :ok <- valid_mode(mode),
          :ok <- plain(Keyword.get(opts, :initial)),
+         :ok <- kept_here(tenant, store_ref, key, [mode_value(mode), Keyword.get(opts, :initial)]),
          {:ok, ttl_ms} <- ttl_ms(opts) do
       write_opts = %{
         create_if_missing: Keyword.get(opts, :create_if_missing, false),
@@ -710,6 +713,21 @@ defmodule AlterneraProxy.Pipelines.Store do
         {:error, :store_unavailable}
     end
   end
+
+  # A value whose body is a file (`{:file, path, size}`) names a file on
+  # this node's disk. Only a local store keeps it here: a synchronized
+  # key's owner may be another node, which has no such file and would
+  # release it on eviction. A synchronized store refuses it.
+  defp kept_here(tenant, store_ref, key, values) do
+    if Enum.any?(values, &Writer.entry_file(%{value: &1})) and not CacheKey.reserved?(key) and
+         Limits.mode(tenant, store_ref) != :local,
+       do: {:error, :store_invalid_value},
+       else: :ok
+  end
+
+  defp mode_value({:replace, value}), do: value
+  defp mode_value({:merge, map}), do: map
+  defp mode_value(_increment), do: nil
 
   defp place(tenant, store_ref, key) do
     with {:synchronized, on_unavailable} <- Limits.mode(tenant, store_ref),
