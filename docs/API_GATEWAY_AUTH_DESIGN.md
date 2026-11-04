@@ -4,7 +4,7 @@ Design note, 2026-11-03. Status: steps 1 to 5 built (groups and the
 `caller_group` condition; API keys and the reverse sites' sign-in policy;
 access blocks on pipelines; JWTs of trusted issuers and client
 certificates at the reverse door; the caller assertion, see "Order of
-work"); step 6 proposed. Written against the code
+work"); step 6 in part (see there). Written against the code
 at cc31da703.
 
 ## The goal
@@ -203,8 +203,14 @@ password, IP and client certificate sign-in keep working without it.
    condition. Decided: one key per tenant, the key set on the web port, a
    step rather than a site setting. A Call step's pipeline still does not
    check its access block: the calling pipeline chose to call it.
-6. Later: the built-in client credentials token endpoint, token
-   introspection (RFC 7662), token exchange, an external policy step.
+6. In part, researched in `docs/API_GATEWAY_AUTH_STEP6_RESEARCH.md`.
+   Built: `${caller.*}` in templates and a script's `req.caller`; `act`
+   in the caller assertion, naming the proxy user a Request step acts as;
+   the tenant's client credentials token endpoint
+   (`POST /oauth/<tenant_id>/token`, `Proxy.AccessToken`) with the
+   `tenant_token` sign-in method at reverse sites. Waiting for a tenant
+   that needs them: an external policy step, token introspection
+   (RFC 7662) and token exchange.
 
 ## Open questions
 
