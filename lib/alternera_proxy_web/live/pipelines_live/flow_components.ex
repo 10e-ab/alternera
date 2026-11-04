@@ -3588,12 +3588,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   defp pair_title(%{role: :close, id: id}), do: "Closes #{id}, the step in Before it pairs with"
 
-  defp pair_text(%{pair: %{role: :opener}, plugin: "response_cache"}, _graph),
-    do:
-      "A hit skips to After below its Close; on a miss the After steps above the Close run inside."
-
-  defp pair_text(%{pair: %{role: :opener}}, _graph),
-    do: "Holds until its Close in After: the After steps above the Close run inside."
+  defp pair_text(%{pair: %{role: :opener}, plugin: plugin}, _graph),
+    do: "#{ExchangePairs.opener_holds(plugin)} The After steps above the Close run inside."
 
   defp pair_text(%{pair: %{role: :close, id: id}}, graph) do
     {kind, settings} =

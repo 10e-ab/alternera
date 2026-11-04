@@ -135,6 +135,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
   def close_lands(_kind, _on_refusal), do: nil
 
   @doc """
+  What a step of `kind` that opens the rest of the exchange says about it:
+  a Response cache's hits skip to After below its Close; the others hold
+  until their Close.
+  """
+  @spec opener_holds(String.t() | nil) :: String.t()
+  def opener_holds("response_cache"), do: "A hit skips to After below its Close."
+  def opener_holds(_kind), do: "Holds until its Close in After."
+
+  @doc """
   Whether a step's On failure select is offered: not on a step that opens
   the rest of the exchange while it fails on failure (`nil` or `"fail"`),
   where On refusal (a Response cache's On miss) stands in for it and "go

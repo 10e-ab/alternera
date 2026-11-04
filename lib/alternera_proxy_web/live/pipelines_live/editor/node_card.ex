@@ -804,9 +804,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.NodeCard do
     <p id={"#{@dom}-pair-line"} class="mb-2 ml-5 text-xs text-gray-600 dark:text-gray-300">
       <%= case @pair.role do %>
         <% :opener -> %>
-          {if @pair.kind == "response_cache",
-            do: "A hit skips to After below its Close.",
-            else: "Holds until its Close in After."}
+          {ExchangePairs.opener_holds(@pair.kind)}
           <button
             :if={@pair.partner}
             type="button"
