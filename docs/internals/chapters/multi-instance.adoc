@@ -187,11 +187,19 @@ what it had before: `SettingsCache`'s periodic reload.
   per listener start, so a client resumes only on the node that issued its
   ticket and pays a full handshake on any other.
 * MCP sessions are node-local ETS; an MCP client must stick to one node.
-* The pipeline store (`Pipelines.Store`) keeps its entries in node-local
-  ETS: a key can hold different values on two nodes, a delete or a clear
-  reaches only the node that ran it, and a counter counts per node. The
-  stores' settings (`Pipelines.StoreConfig`) are rows, shared; a node sees
-  a changed row when its 30-second copy ages out. A cache container fills
+* A local pipeline store (`Pipelines.Store`) keeps its entries in
+  node-local ETS: a key can hold different values on two nodes, a delete
+  or a clear reaches only the node that ran it, and a counter counts per
+  node. A synchronized store (licensed) gives each key one owner node over
+  `:pg` and a hash ring, so a key holds one value and a counter counts once
+  across the connected cluster (<<pipeline-store>>). It is still in
+  memory: a node that stops loses the keys it owned, keys that move when a
+  node joins or leaves start empty on their new owner, and during a
+  netsplit each side owns every key it sees, so a limit counts per side.
+  Its limits hold per owner node. The stores' settings
+  (`Pipelines.StoreConfig`) are rows, shared; a change reaches every
+  connected node's cached copy through PubSub, and an unconnected node's
+  when its 30-second copy ages out. A cache container fills
   per node too, and its single flight (`Store.Flight`) is node-local: two
   nodes that miss the same key both fill it. A save drops a container's own
   entries on every node without a broadcast: the entries carry the version

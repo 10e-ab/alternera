@@ -1,0 +1,208 @@
+defmodule AlterneraProxy.Pipelines.StoreSynchronizedNodesTest do
+  @moduledoc """
+  A synchronized pipeline store on three real BEAM nodes: this one and two
+  `:peer` nodes running the store and nothing else of the application
+  (`AlterneraProxy.Pipelines.StoreRingPeer`). Each key has one owner among the three,
+  so the tests use many keys to land on every owner.
+  """
+
+  # async: false — turns this VM into a distributed node, and sets the
+  # application's :features env for the calls the peers make here.
+  use ExUnit.Case, async: false
+
+  alias AlterneraProxy.Pipelines.Store
+  alias AlterneraProxy.Pipelines.Store.Limits
+  alias AlterneraProxy.Pipelines.Store.Ring
+  alias AlterneraProxy.Pipelines.StoreRingPeer
+
+  @store "shared"
+  @limits Limits.new(%{})
+
+  setup_all do
+    {_, 0} = System.cmd("epmd", ["-daemon"])
+    was_alive = Node.alive?()
+
+    unless was_alive do
+      # Long names on loopback: a short name needs the machine's hostname to
+      # resolve, which CI and a laptop do not promise.
+      name = :"store_ring_test_#{System.unique_integer([:positive])}@127.0.0.1"
+      {:ok, _} = :net_kernel.start([name, :longnames])
+    end
+
+    on_exit(fn -> unless was_alive, do: :net_kernel.stop() end)
+    :ok
+  end
+
+  setup do
+    features = Application.get_env(:alternera_proxy, :features)
+    Application.put_env(:alternera_proxy, :features, %{synchronized_store: true})
+
+    on_exit(fn ->
+      if features,
+        do: Application.put_env(:alternera_proxy, :features, features),
+        else: Application.delete_env(:alternera_proxy, :features)
+    end)
+
+    a = start_peer()
+    b = start_peer()
+    nodes = [node(), a, b]
+    Enum.each(nodes, &await_members(&1, nodes))
+    %{tenant: Ecto.UUID.generate(), nodes: nodes, a: a, b: b}
+  end
+
+  test "increments from every node add up to one count", %{tenant: tenant, nodes: nodes} do
+    seed(nodes, tenant, :fail)
+
+    nodes
+    |> Enum.flat_map(fn n ->
+      for _ <- 1..30, do: Task.async(fn -> at(n, :update, [tenant, ref(), "count", inc()]) end)
+    end)
+    |> Task.await_many(10_000)
+    |> Enum.each(&assert {:ok, _value, _meta} = &1)
+
+    for n <- nodes, do: assert({:ok, 90, _meta} = at(n, :get, [tenant, ref(), "count"]))
+  end
+
+  test "every node sees one value per key, and if_absent refuses a second writer",
+       %{tenant: tenant, nodes: [here, a, b] = nodes} do
+    seed(nodes, tenant, :fail)
+    keys = for i <- 1..30, do: "event-#{i}"
+
+    for key <- keys, do: assert(:ok = at(a, :put, [tenant, ref(), key, key, put_opts()]))
+
+    for key <- keys do
+      assert {:error, :store_key_exists} =
+               at(b, :put, [tenant, ref(), key, "again", put_opts(if_absent: true)])
+
+      assert {:ok, ^key, _meta} = at(here, :get, [tenant, ref(), key])
+    end
+
+    owners = keys |> Enum.map(&Ring.owner({tenant, @store, &1})) |> Enum.uniq() |> Enum.sort()
+    assert owners == Enum.sort(nodes), "the keys should land on every node"
+
+    assert {:ok, true} = at(b, :delete, [tenant, ref(), "event-1"])
+    for n <- nodes, do: assert(:miss = at(n, :get, [tenant, ref(), "event-1"]))
+  end
+
+  test "entries, stats, list_keys and clear cover every node",
+       %{tenant: tenant, nodes: [here, a, _b] = nodes} do
+    seed(nodes, tenant, :fail)
+    for i <- 1..24, do: :ok = at(a, :put, [tenant, ref(), "k#{i}", i, put_opts()])
+
+    assert {:ok, listed, %{truncated: false}} = Store.entries(tenant, ref(), limit: 100)
+    assert length(listed) == 24
+    assert {:ok, ten, %{truncated: true}} = Store.entries(tenant, ref(), limit: 10)
+    assert length(ten) == 10
+
+    assert %{entries: 24} = Store.stats(tenant, ref())
+
+    pages = list_all(tenant, nil, [])
+    assert pages |> Enum.map(& &1.key) |> Enum.sort() == Enum.sort(for i <- 1..24, do: "k#{i}")
+
+    assert {:ok, 24} = at(here, :clear, [tenant, ref()])
+    assert %{entries: 0} = Store.stats(tenant, ref())
+  end
+
+  test "a stopped owner fails its keys, or keeps them locally with on_unavailable: :local",
+       %{tenant: tenant, nodes: [here, a, b] = nodes} do
+    seed(nodes, tenant, :fail)
+    other = Ecto.UUID.generate()
+    seed(nodes, other, :local)
+
+    key = Enum.find(1..200, &(Ring.owner({tenant, @store, "k#{&1}"}) == b)) |> then(&"k#{&1}")
+
+    local_key =
+      Enum.find(1..200, &(Ring.owner({other, @store, "k#{&1}"}) == b)) |> then(&"k#{&1}")
+
+    :peer.stop(Process.get({:peer, b}))
+    await_down(b)
+
+    # While `b` is still a member (or just marked unreachable), the call
+    # fails at once or keeps the key here; once `:pg` drops `b`, the key
+    # has a new owner and starts empty.
+    result = at(here, :update, [tenant, ref(), key, inc()])
+    assert result == {:error, :store_unavailable} or match?({:ok, 1, _meta}, result)
+
+    assert {:ok, 1, _meta} = at(here, :update, [other, ref(), local_key, inc()])
+
+    Enum.each([here, a], &await_members(&1, [here, a]))
+    assert {:ok, _count, _meta} = at(a, :update, [tenant, ref(), key, inc()])
+  end
+
+  # -- helpers ----------------------------------------------------------------
+
+  defp ref, do: {:named, @store}
+  defp inc, do: {:increment, 1}
+
+  defp put_opts(extra \\ []), do: [limits: @limits] ++ extra
+
+  # `Store` called on node `n`; `update` with resolved limits, as a
+  # synchronized write carries them.
+  defp at(n, :update, [tenant, ref, key, mode]),
+    do: at(n, :update, [tenant, ref, key, mode, [limits: @limits, create_if_missing: true]])
+
+  defp at(n, fun, args) when n == node(), do: apply(Store, fun, args)
+  defp at(n, fun, args), do: :erpc.call(n, Store, fun, args)
+
+  defp seed(nodes, tenant, on_unavailable) do
+    for n <- nodes do
+      if n == node(),
+        do: StoreRingPeer.seed_mode(tenant, @store, on_unavailable),
+        else: :ok = :erpc.call(n, StoreRingPeer, :seed_mode, [tenant, @store, on_unavailable])
+    end
+  end
+
+  defp list_all(tenant, cursor, acc) do
+    page = Store.list_keys(tenant, ref(), limit: 5, after: cursor)
+    acc = acc ++ page.keys
+    if page.next, do: list_all(tenant, page.next, acc), else: acc
+  end
+
+  defp start_peer do
+    {:ok, peer, node} =
+      :peer.start_link(%{
+        name: :peer.random_name(),
+        host: ~c"127.0.0.1",
+        longnames: true,
+        connection: :standard_io,
+        args: Enum.flat_map(:code.get_path(), &[~c"-pa", &1])
+      })
+
+    on_exit(fn ->
+      try do
+        :peer.stop(peer)
+      catch
+        :exit, _ -> :ok
+      end
+    end)
+
+    Node.connect(node)
+    :ok = :erpc.call(node, StoreRingPeer, :boot, [node()])
+    Process.put({:peer, node}, peer)
+    node
+  end
+
+  defp await_members(n, expected, attempts \\ 200) do
+    members = if n == node(), do: Ring.members(), else: :erpc.call(n, Ring, :members, [])
+
+    cond do
+      Enum.sort(members) == Enum.sort(expected) ->
+        :ok
+
+      attempts == 0 ->
+        flunk("#{n} sees #{inspect(members)}, not #{inspect(expected)}")
+
+      true ->
+        Process.sleep(20)
+        await_members(n, expected, attempts - 1)
+    end
+  end
+
+  defp await_down(n, attempts \\ 200) do
+    cond do
+      n not in Node.list() -> :ok
+      attempts == 0 -> flunk("#{n} did not stop")
+      true -> Process.sleep(20) && await_down(n, attempts - 1)
+    end
+  end
+end

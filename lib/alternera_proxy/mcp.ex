@@ -954,9 +954,10 @@ defmodule AlterneraProxy.Mcp do
 
     tool :list_store_keys, AlterneraProxy.Mcp.StoreTools, :list_store_keys do
       description """
-      The keys of one named store on this instance, oldest first: each key, its size, age and
-      seconds left to live (null: never expires). Page with limit and after (the previous page's
-      next).
+      The keys of one named store on this instance (every instance for a synchronized store),
+      oldest first: each key, its size, age and seconds left to live (null: never expires). Page
+      with limit and the previous page's next, as after when it is a number or cursor when it is
+      text.
       """
     end
 
@@ -968,20 +969,23 @@ defmodule AlterneraProxy.Mcp do
     end
 
     tool :delete_store_entry, AlterneraProxy.Mcp.StoreTools, :delete_store_entry do
-      description "Delete one key of a named store on the instance that answers (other instances keep theirs)."
+      description "Delete one key of a named store on the instance that answers (other instances keep theirs), or everywhere for a synchronized store."
     end
 
     tool :clear_store, AlterneraProxy.Mcp.StoreTools, :clear_store do
-      description "Delete every key of a named store on the instance that answers (other instances keep theirs)."
+      description "Delete every key of a named store on the instance that answers (other instances keep theirs), or on every instance for a synchronized store."
     end
 
     tool :update_store_config, AlterneraProxy.Mcp.StoreTools, :update_store_config do
       description """
       Set a named store's settings, shared by every instance: default_ttl_seconds (0 never
       expires), max_entries and max_bytes (when reached, the entries read least recently go
-      first), max_value_bytes, secret (values never recorded or shown) and description. Only the
-      arguments passed change; null sets a limit back to the tenant's default. The tenant's own
-      caps (update_tenant_store) bound every store.
+      first), max_value_bytes, secret (values never recorded or shown), description, kind (local:
+      each instance keeps its own entries; synchronized: one value per key across the cluster,
+      licensed) and on_unavailable (for a synchronized store whose owning instance cannot be
+      reached: fail, or local to keep the key on this instance meanwhile). Only the arguments
+      passed change; null sets a limit back to the tenant's default. The tenant's own caps
+      (update_tenant_store) bound every store.
       """
     end
 

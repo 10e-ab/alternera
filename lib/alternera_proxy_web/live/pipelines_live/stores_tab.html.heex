@@ -2,6 +2,7 @@
   <div class="flex justify-between items-start gap-4">
     <p id="pipelines-stores-instance-note" class="text-sm text-gray-600 dark:text-gray-300">
       Entries on this instance ({@instance_id}); other instances keep their own and a restart empties them.
+      A synchronized store counts its entries on every instance.
     </p>
     <div class="flex items-center gap-2 shrink-0">
       <button
@@ -253,6 +254,15 @@
                 >
                   secret
                 </span>
+                <.alternera_badge
+                  :if={synchronized?(store.config)}
+                  id={"pipelines-store-synchronized-#{dom_key(store.name)}"}
+                  color="sky"
+                  class="ml-2"
+                  title="One value per key across the cluster"
+                >
+                  synchronized
+                </.alternera_badge>
                 <div
                   :if={store.config && store.config.description}
                   class="text-xs text-gray-500 dark:text-gray-300 font-sans"
@@ -559,6 +569,104 @@
                   class="alternera-check"
                 /> Secret: never show or record this store's values
               </label>
+              <%!-- The segmented buttons set these hidden fields. --%>
+              <input
+                type="hidden"
+                id={@config_form[:kind].id}
+                name={@config_form[:kind].name}
+                value={@config_form[:kind].value}
+              />
+              <input
+                type="hidden"
+                id={@config_form[:on_unavailable].id}
+                name={@config_form[:on_unavailable].name}
+                value={@config_form[:on_unavailable].value}
+              />
+              <div id="pipelines-store-config-kind-field">
+                <div
+                  id="pipelines-store-config-kind-label"
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                >
+                  Kind
+                </div>
+                <div
+                  id="pipelines-store-config-kind"
+                  role="radiogroup"
+                  aria-labelledby="pipelines-store-config-kind-label"
+                  class="alternera-segmented"
+                >
+                  <button
+                    :for={{value, text} <- [{"local", "Local"}, {"synchronized", "Synchronized"}]}
+                    type="button"
+                    id={"pipelines-store-config-kind-#{value}"}
+                    role="radio"
+                    aria-checked={to_string(@config_form[:kind].value == value)}
+                    disabled={choice_disabled?("kind", value, @synchronized_licensed)}
+                    phx-click="set_config_choice"
+                    phx-value-field="kind"
+                    phx-value-choice={value}
+                    phx-target={@myself}
+                    class="alternera-segment px-3"
+                  >
+                    {text}
+                  </button>
+                </div>
+                <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+                  <%= if @config_form[:kind].value == "synchronized" do %>
+                    One value per key across the cluster: each key has one owner instance, and every instance reads and writes it there.
+                  <% else %>
+                    Each proxy instance keeps its own entries.
+                  <% end %>
+                </p>
+              </div>
+              <div
+                :if={@config_form[:kind].value == "synchronized"}
+                id="pipelines-store-config-on-unavailable-field"
+              >
+                <div
+                  id="pipelines-store-config-on-unavailable-label"
+                  class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                >
+                  When the owner is unreachable
+                </div>
+                <div
+                  id="pipelines-store-config-on-unavailable"
+                  role="radiogroup"
+                  aria-labelledby="pipelines-store-config-on-unavailable-label"
+                  class="alternera-segmented"
+                >
+                  <button
+                    :for={{value, text} <- [{"fail", "Fail"}, {"local", "Keep locally"}]}
+                    type="button"
+                    id={"pipelines-store-config-on-unavailable-#{value}"}
+                    role="radio"
+                    aria-checked={to_string(@config_form[:on_unavailable].value == value)}
+                    disabled={choice_disabled?("on_unavailable", value, @synchronized_licensed)}
+                    phx-click="set_config_choice"
+                    phx-value-field="on_unavailable"
+                    phx-value-choice={value}
+                    phx-target={@myself}
+                    class="alternera-segment px-3"
+                  >
+                    {text}
+                  </button>
+                </div>
+                <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+                  <%= if @config_form[:on_unavailable].value == "local" do %>
+                    This instance keeps the key itself until the owner is back, so counts and seen-lists are per instance meanwhile.
+                  <% else %>
+                    The step fails with store_unavailable.
+                  <% end %>
+                </p>
+              </div>
+              <.callout
+                :if={not @synchronized_licensed}
+                id="pipelines-store-config-synchronized-unlicensed"
+                kind={:info}
+                size={:sm}
+              >
+                A synchronized store needs the synchronized store licence. A store that is synchronized can still be set back to Local.
+              </.callout>
               <div>
                 <label
                   for={@config_form[:description].id}
@@ -574,7 +682,14 @@
                 />
               </div>
             </fieldset>
-            <.callout :if={@config_error} kind={:error} size={:sm}>{@config_error}</.callout>
+            <.callout
+              :if={@config_error}
+              id="pipelines-store-config-error"
+              kind={:error}
+              size={:sm}
+            >
+              {@config_error}
+            </.callout>
             <div :if={@can_write} class="flex justify-end mt-2">
               <button
                 type="submit"

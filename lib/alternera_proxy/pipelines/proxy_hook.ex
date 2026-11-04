@@ -258,6 +258,10 @@ defmodule AlterneraProxy.Pipelines.ProxyHook do
       # bodies an earlier run spilled). Spec 062; the tables are the
       # application's.
       Store.writers_child_spec(),
+      # Which node owns a synchronized store's key: its `:pg` scope, then
+      # the ring, which joins once the writers above can answer.
+      Store.Ring.pg_child_spec(),
+      Store.Ring,
       # The cache containers' single flights (a partition per key).
       Flight.child_spec_partitioned(),
       Store.Sweeper

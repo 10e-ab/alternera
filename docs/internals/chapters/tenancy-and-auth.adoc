@@ -1197,6 +1197,13 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
   Without the feature the tabs show the
   stored values read-only or disabled, and a save keeps them as stored.
 
+| `synchronized_store`
+| Writing a `StoreConfig` with `kind: :synchronized` or `on_unavailable:
+  :local` (policy; setting them back to `:local` and `:fail` is never
+  gated); the MCP `update_store_config` tool checks the feature itself.
+  Without it `Store.Limits.mode/2` answers `:local`, so a stored
+  synchronized store works as a local one at once (<<pipeline-store>>).
+
 | `protocol_bridging`
 | Writing `protocol_bridging` or `allowed_protocol_bridges` to a
   non-default value. The engine enforces whatever is stored, so a lapsed

@@ -1,8 +1,9 @@
 defmodule AlterneraProxy.Pipelines.Store do
   @moduledoc """
   The pipeline store (spec 062): named key-value stores per tenant, kept
-  in memory on this proxy instance. They are not shared with other
-  instances and are empty after a restart (D1). Store steps
+  in memory and empty after a restart (D1). A store is local (each proxy
+  instance keeps its own entries) unless its `StoreConfig` row makes it
+  synchronized (see "Synchronized stores" below). Store steps
   (`Plugins.Store`), Lua `store.*` (`Plugins.Script.Lua`), cache
   containers, the stores view and the MCP store tools all go through this
   module; nothing else touches its tables (`Store.Table`).
@@ -33,6 +34,35 @@ defmodule AlterneraProxy.Pipelines.Store do
   A pipeline test run passes a **scoped tenant** (`Store.Scope`): the same
   store under a key of its own, with its tenant's limits (spec 067).
 
+  ## Synchronized stores
+
+  A named store whose mode is `{:synchronized, on_unavailable}`
+  (`Store.Limits.mode/2`) has one owner node per key (`Store.Ring`). An
+  operation on one key runs on its owner: here when this node owns it,
+  else through one `:erpc.call/5` to the same function on the owner (the
+  `*_here` functions below), with the 5 s timeout of a local call. The
+  owner's writer serialises the key as it does a local one. What crosses
+  the wire is data: the entry, the write options and the resolved
+  `Store.Limits`. Limits are resolved in the caller, where the database
+  and a test's sandbox are, and apply per owner, so a store holds up to
+  its limits on each node.
+
+  An owner that cannot be reached is logged and marked
+  (`Store.Ring.mark_unreachable/1`); for 2 s after, calls for its keys do
+  not try it. With `on_unavailable: :fail` they answer
+  `:store_unavailable`; with `:local` they run here instead, so the key
+  is counted per node until the owner is back, and the sweeper keeps
+  those rows while the owner stays marked.
+
+  Some things stay on this node whatever the mode: a cache container's
+  or a response cache's entries (keys under `$cache/`, kinds `:cache` and
+  `:response`, which may hold a body file on this node's disk), a
+  pipeline test run's scoped tenant, and the counters a read bumps on
+  the node that answers it. Operations on many keys (`clear/2`,
+  `drop_store/2`, `drop_tenant/1`, `entries/3`, `list_keys/3`,
+  `stats/2`) ask every member node and merge the answers; a node that
+  does not answer is logged and left out.
+
   Errors are atoms: `:store_key_not_found`, `:store_key_exists`,
   `:store_value_too_large`, `:store_invalid_value`,
   `:store_type_mismatch` and `:store_unavailable` (a writer that did not
@@ -41,9 +71,11 @@ defmodule AlterneraProxy.Pipelines.Store do
 
   require Logger
 
+  alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.Store.Limits
   alias AlterneraProxy.Pipelines.Store.Ops
   alias AlterneraProxy.Pipelines.Store.ResponseFill
+  alias AlterneraProxy.Pipelines.Store.Ring
   alias AlterneraProxy.Pipelines.Store.Scope
   alias AlterneraProxy.Pipelines.Store.Table
   alias AlterneraProxy.Pipelines.Store.Writer
@@ -114,25 +146,31 @@ defmodule AlterneraProxy.Pipelines.Store do
           {:ok, map()} | :miss | {:error, :store_invalid_value}
   def lookup(tenant, store_ref, key) do
     with {:ok, ets_key} <- ets_key(tenant, store_ref, key) do
-      now_ms = System.monotonic_time(:millisecond)
+      on_owner(tenant, store_ref, key, :lookup_here, [tenant, store_ref, ets_key])
+    end
+  end
 
-      case :ets.lookup(Table.entries(), ets_key) do
-        [{^ets_key, entry, last_read, _seq, expires_at, indexed_at}] when expires_at >= now_ms ->
-          touch(ets_key, last_read, indexed_at)
-          Table.bump({tenant, store_ref}, hits: 1)
+  @doc false
+  # `lookup/3` on the node that owns the key.
+  def lookup_here(tenant, store_ref, ets_key) do
+    now_ms = System.monotonic_time(:millisecond)
 
-          {:ok,
-           %{
-             value: entry.value,
-             kind: entry.kind,
-             bytes: entry.bytes,
-             age_s: div(max(now_ms - entry.written_at, 0), 1000)
-           }}
+    case :ets.lookup(Table.entries(), ets_key) do
+      [{^ets_key, entry, last_read, _seq, expires_at, indexed_at}] when expires_at >= now_ms ->
+        touch(ets_key, last_read, indexed_at)
+        Table.bump({tenant, store_ref}, hits: 1)
 
-        _absent_or_expired ->
-          Table.bump({tenant, store_ref}, misses: 1)
-          :miss
-      end
+        {:ok,
+         %{
+           value: entry.value,
+           kind: entry.kind,
+           bytes: entry.bytes,
+           age_s: div(max(now_ms - entry.written_at, 0), 1000)
+         }}
+
+      _absent_or_expired ->
+        Table.bump({tenant, store_ref}, misses: 1)
+        :miss
     end
   end
 
@@ -173,7 +211,7 @@ defmodule AlterneraProxy.Pipelines.Store do
          :ok <- if(kind == :cache, do: :ok, else: plain(value)),
          {:ok, ttl_ms} <- ttl_ms(opts),
          {:ok, age_ms} <- age_ms(opts) do
-      entry = entry(ets_key, readable, kind, value)
+      entry = Writer.entry(ets_key, readable, kind, value)
 
       write_opts = %{
         if_absent: Keyword.get(opts, :if_absent, false),
@@ -181,7 +219,12 @@ defmodule AlterneraProxy.Pipelines.Store do
         age_ms: age_ms
       }
 
-      call(tenant, {:put, ets_key, entry, write_opts, limits(tenant, store_ref, opts)})
+      message = {:put, ets_key, entry, write_opts, limits(tenant, store_ref, opts)}
+
+      # A cache's entry may hold a body file on this node's disk.
+      if kind == :value,
+        do: on_owner(tenant, store_ref, key, :call, [tenant, message]),
+        else: call(tenant, message)
     end
   end
 
@@ -211,8 +254,10 @@ defmodule AlterneraProxy.Pipelines.Store do
         ttl_ms: ttl_ms
       }
 
-      build = fn value -> entry(ets_key, readable, :value, value) end
-      call(tenant, {:update, ets_key, mode, write_opts, limits(tenant, store_ref, opts), build})
+      message =
+        {:update, ets_key, mode, write_opts, limits(tenant, store_ref, opts), {readable, :value}}
+
+      on_owner(tenant, store_ref, key, :call, [tenant, message])
     end
   end
 
@@ -248,14 +293,31 @@ defmodule AlterneraProxy.Pipelines.Store do
   @spec delete(tenant(), store_ref(), String.t()) :: {:ok, boolean()} | {:error, error()}
   def delete(tenant, store_ref, key) do
     with {:ok, ets_key, _readable} <- key_parts(tenant, store_ref, key) do
-      call(tenant, {:delete, ets_key})
+      on_owner(tenant, store_ref, key, :call, [tenant, {:delete, ets_key}])
     end
   end
 
   @doc "Removes every entry of one store: `{:ok, count}`."
   @spec clear(tenant(), store_ref()) :: {:ok, non_neg_integer()} | {:error, error()}
   def clear(tenant, store_ref) do
-    with :ok <- valid_ref(store_ref), do: call(tenant, {:clear, tenant, store_ref})
+    with :ok <- valid_ref(store_ref) do
+      tenant
+      |> everywhere(store_ref, :call, [tenant, {:clear, tenant, store_ref}])
+      |> sum_counts()
+    end
+  end
+
+  @doc """
+  Removes every entry of one store on every member node, whatever its
+  mode: a store whose kind changed starts empty in the new one
+  (`StoreConfig`), so no node's old rows become another node's values.
+  """
+  @spec clear_on_every_node(tenant(), store_ref()) ::
+          {:ok, non_neg_integer()} | {:error, error()}
+  def clear_on_every_node(tenant, store_ref) do
+    with :ok <- valid_ref(store_ref) do
+      Ring.members() |> on_nodes(:call, [tenant, {:clear, tenant, store_ref}]) |> sum_counts()
+    end
   end
 
   @doc """
@@ -265,7 +327,11 @@ defmodule AlterneraProxy.Pipelines.Store do
   """
   @spec drop_store(tenant(), store_ref()) :: :ok | {:error, error()}
   def drop_store(tenant, store_ref) do
-    with :ok <- valid_ref(store_ref), do: call(tenant, {:drop_store, tenant, store_ref})
+    with :ok <- valid_ref(store_ref) do
+      tenant
+      |> everywhere(store_ref, :call, [tenant, {:drop_store, tenant, store_ref}])
+      |> all_ok()
+    end
   end
 
   @doc """
@@ -277,7 +343,42 @@ defmodule AlterneraProxy.Pipelines.Store do
 
   @doc "Removes every entry and counter of `tenant` (tenant deletion, a test run's scope)."
   @spec drop_tenant(tenant()) :: :ok | {:error, error()}
-  def drop_tenant(tenant), do: call(tenant, {:drop_tenant, tenant})
+  def drop_tenant(tenant) do
+    # A synchronized store's keys may live on any member; a test run's
+    # scope never leaves this node.
+    nodes = if Scope.scoped?(tenant), do: [node()], else: Ring.members()
+    nodes |> on_nodes(:call, [tenant, {:drop_tenant, tenant}]) |> all_ok()
+  end
+
+  @doc """
+  Drops the rows of the synchronized store `store_ref` that this node
+  holds but does not own: keys the ring moved to another node when a
+  member joined, and rows a `:local` fallback wrote, once their owner has
+  answered again (`Store.Ring.keep_fallback?/1`). Cache entries stay.
+  `{:ok, count}`; a local store drops nothing.
+  """
+  @spec drop_unowned(tenant(), store_ref()) :: {:ok, non_neg_integer()} | {:error, error()}
+  def drop_unowned(tenant, {:named, name} = store_ref) do
+    case Limits.mode(tenant, store_ref) do
+      :local ->
+        {:ok, 0}
+
+      {:synchronized, _on_unavailable} ->
+        keys =
+          for k <-
+                :ets.select(Table.by_store(), [{{{tenant, store_ref, :_}, :"$1"}, [], [:"$1"]}]),
+              [{_key, %{kind: :value} = entry, _r, _s, _e, _i}] <-
+                [:ets.lookup(Table.entries(), {tenant, store_ref, k})],
+              not CacheKey.reserved?(entry.readable_key),
+              owner = Ring.owner({tenant, name, k}),
+              owner != node() and not Ring.keep_fallback?(owner),
+              do: {tenant, store_ref, k}
+
+        if keys == [], do: {:ok, 0}, else: call(tenant, {:drop_keys, keys})
+    end
+  end
+
+  def drop_unowned(_tenant, _store_ref), do: {:ok, 0}
 
   @doc false
   # The Sweeper's removal of expired rows, through their tenant's writer.
@@ -285,9 +386,16 @@ defmodule AlterneraProxy.Pipelines.Store do
 
   # -- listing --------------------------------------------------------------
 
-  @doc "The counters of one store."
+  @doc "The counters of one store: of every member node for a synchronized one."
   @spec stats(tenant(), store_ref()) :: map()
-  def stats(tenant, store_ref), do: Table.read_stats({tenant, store_ref})
+  def stats(tenant, store_ref) do
+    tenant
+    |> everywhere(store_ref, :stats_here, [tenant, store_ref])
+    |> Enum.reduce(fn more, acc -> Map.merge(acc, more, fn _k, a, b -> a + b end) end)
+  end
+
+  @doc false
+  def stats_here(tenant, store_ref), do: Table.read_stats({tenant, store_ref})
 
   @doc "The counters of the whole tenant (no hit or miss counts)."
   @spec tenant_stats(tenant()) :: map()
@@ -301,7 +409,7 @@ defmodule AlterneraProxy.Pipelines.Store do
       {{{tenant, :"$1"}, :_, :_, :_, :_, :_, :_, :_}, [{:"=/=", :"$1", :tenant}], [:"$1"]}
     ])
     |> Enum.sort()
-    |> Enum.map(&%{ref: &1, stats: stats(tenant, &1)})
+    |> Enum.map(&%{ref: &1, stats: stats_here(tenant, &1)})
   end
 
   @doc """
@@ -322,7 +430,8 @@ defmodule AlterneraProxy.Pipelines.Store do
 
   @doc """
   The keys of one store, oldest first. Options: `:limit` (default 100,
-  at most 1000) and `:after`, the `next` cursor of a previous page.
+  at most 1000) and `:after`, the `next` cursor of a previous page: a
+  number for a local store, text for a synchronized one.
   Each key: `key` (readable), `stored_key`, `kind`, `bytes`,
   `disk_bytes`, `age_s` and `ttl_s` (nil: never expires).
   """
@@ -330,12 +439,70 @@ defmodule AlterneraProxy.Pipelines.Store do
   def list_keys(tenant, store_ref, opts \\ []) do
     limit = opts |> Keyword.get(:limit, 100) |> max(1) |> min(1000)
 
-    from =
-      case Keyword.get(opts, :after) do
-        seq when is_integer(seq) -> seq
-        _none_or_bad -> 0
-      end
+    case Limits.mode(tenant, store_ref) do
+      :local ->
+        from = if is_integer(opts[:after]), do: opts[:after], else: 0
+        page = list_keys_here(tenant, store_ref, from, limit)
+        %{keys: Enum.map(page.keys, &Map.delete(&1, :seq)), next: page.next}
 
+      {:synchronized, _on_unavailable} ->
+        list_keys_everywhere(tenant, store_ref, opts[:after], limit)
+    end
+  end
+
+  # A page of each member, oldest first by age, `limit` of them in all.
+  # The cursor names, for each node, the last sequence number taken from
+  # it (sequence numbers are per node), as text: `node=seq,node=seq`.
+  defp list_keys_everywhere(tenant, store_ref, cursor, limit) do
+    cursor = parse_cursor(cursor)
+
+    pages =
+      Ring.members()
+      |> Enum.map(&{&1, [tenant, store_ref, Map.get(cursor, &1, 0), limit]})
+      |> on_each_node(:list_keys_here)
+
+    rows =
+      for {node, page} <- pages, key <- page.keys do
+        Map.put(key, :node, node)
+      end
+      |> Enum.sort_by(& &1.age_s, :desc)
+
+    {taken, rest} = Enum.split(rows, limit)
+    more? = rest != [] or Enum.any?(pages, fn {_node, page} -> page.next != nil end)
+
+    next =
+      if more? and taken != [],
+        do: taken |> Enum.reduce(cursor, &Map.put(&2, &1.node, &1.seq)) |> format_cursor(),
+        else: nil
+
+    %{keys: Enum.map(taken, &Map.drop(&1, [:seq, :node])), next: next}
+  end
+
+  defp format_cursor(cursor), do: Enum.map_join(cursor, ",", fn {n, seq} -> "#{n}=#{seq}" end)
+
+  # A node that is not known here (an atom that does not exist) cannot be
+  # a member, so its part of the cursor is dropped.
+  defp parse_cursor(text) when is_binary(text) do
+    for part <- String.split(text, ",", trim: true),
+        [name, seq] <- [String.split(part, "=", parts: 2)],
+        {seq, ""} <- [Integer.parse(seq)],
+        n = existing_node(name),
+        n != nil,
+        into: %{},
+        do: {n, seq}
+  end
+
+  defp parse_cursor(_none), do: %{}
+
+  defp existing_node(name) do
+    String.to_existing_atom(name)
+  rescue
+    ArgumentError -> nil
+  end
+
+  @doc false
+  # One node's page of `list_keys/3`, each key with its `seq`.
+  def list_keys_here(tenant, store_ref, from, limit) do
     now_ms = System.monotonic_time(:millisecond)
 
     spec = [{{{tenant, store_ref, :"$1"}, :"$2"}, [{:>, :"$1", from}], [{{:"$1", :"$2"}}]}]
@@ -348,11 +515,12 @@ defmodule AlterneraProxy.Pipelines.Store do
       end
 
     keys =
-      for {_seq, k} <- rows,
+      for {seq, k} <- rows,
           [{_key, entry, _read, _s, expires_at, _indexed}] <- [
             :ets.lookup(Table.entries(), {tenant, store_ref, k})
           ] do
         %{
+          seq: seq,
           key: entry.readable_key,
           stored_key: k,
           kind: entry.kind,
@@ -377,16 +545,21 @@ defmodule AlterneraProxy.Pipelines.Store do
           {:ok, non_neg_integer() | nil} | :miss | {:error, :store_invalid_value}
   def lifetime_ms(tenant, store_ref, key) do
     with {:ok, ets_key} <- ets_key(tenant, store_ref, key) do
-      case :ets.lookup(Table.entries(), ets_key) do
-        [{^ets_key, _entry, _read, _seq, :infinity, _indexed}] ->
-          {:ok, nil}
+      on_owner(tenant, store_ref, key, :lifetime_here, [ets_key])
+    end
+  end
 
-        [{^ets_key, entry, _read, _seq, expires_at, _indexed}] ->
-          {:ok, expires_at - entry.written_at}
+  @doc false
+  def lifetime_here(ets_key) do
+    case :ets.lookup(Table.entries(), ets_key) do
+      [{^ets_key, _entry, _read, _seq, :infinity, _indexed}] ->
+        {:ok, nil}
 
-        [] ->
-          :miss
-      end
+      [{^ets_key, entry, _read, _seq, expires_at, _indexed}] ->
+        {:ok, expires_at - entry.written_at}
+
+      [] ->
+        :miss
     end
   end
 
@@ -413,35 +586,60 @@ defmodule AlterneraProxy.Pipelines.Store do
 
     with :ok <- valid_ref(store_ref),
          true <- is_binary(tenant) and is_binary(prefix) do
-      now_ms = System.monotonic_time(:millisecond)
-      spec = [{{{tenant, store_ref, :_}, :"$1"}, [], [:"$1"]}]
-
-      {found, truncated} =
-        Table.by_store()
-        |> :ets.select(spec)
-        |> Enum.reduce_while({[], 0}, fn k, {acc, count} ->
-          case :ets.lookup(Table.entries(), {tenant, store_ref, k}) do
-            [{_key, entry, _read, _seq, expires_at, _indexed}] when expires_at >= now_ms ->
-              cond do
-                not String.starts_with?(entry.readable_key, prefix) -> {:cont, {acc, count}}
-                count == limit -> {:halt, {acc, :more}}
-                true -> {:cont, {[listed(entry, now_ms) | acc], count + 1}}
-              end
-
-            _expired_or_gone ->
-              {:cont, {acc, count}}
-          end
-        end)
-        |> then(fn
-          {acc, :more} -> {acc, true}
-          {acc, _count} -> {acc, false}
-        end)
-
-      Table.bump({tenant, store_ref}, hits: 1)
-      {:ok, Enum.reverse(found), %{truncated: truncated}}
+      if CacheKey.reserved?(prefix) do
+        entries_here(tenant, store_ref, prefix, limit)
+      else
+        tenant
+        |> everywhere(store_ref, :entries_here, [tenant, store_ref, prefix, limit])
+        |> merge_entries(limit)
+      end
     else
       _invalid -> {:error, :store_invalid_value}
     end
+  end
+
+  # Oldest written first across the nodes, cut at `limit`.
+  defp merge_entries([one], _limit), do: one
+
+  defp merge_entries(answers, limit) do
+    {found, truncated} =
+      Enum.reduce(answers, {[], false}, fn {:ok, found, meta}, {acc, truncated} ->
+        {found ++ acc, truncated or meta.truncated}
+      end)
+
+    {taken, rest} = found |> Enum.sort_by(& &1.age_s, :desc) |> Enum.split(limit)
+    {:ok, taken, %{truncated: truncated or rest != []}}
+  end
+
+  @doc false
+  # One node's `entries/3`.
+  def entries_here(tenant, store_ref, prefix, limit) do
+    now_ms = System.monotonic_time(:millisecond)
+    spec = [{{{tenant, store_ref, :_}, :"$1"}, [], [:"$1"]}]
+
+    {found, truncated} =
+      Table.by_store()
+      |> :ets.select(spec)
+      |> Enum.reduce_while({[], 0}, fn k, {acc, count} ->
+        case :ets.lookup(Table.entries(), {tenant, store_ref, k}) do
+          [{_key, entry, _read, _seq, expires_at, _indexed}] when expires_at >= now_ms ->
+            cond do
+              not String.starts_with?(entry.readable_key, prefix) -> {:cont, {acc, count}}
+              count == limit -> {:halt, {acc, :more}}
+              true -> {:cont, {[listed(entry, now_ms) | acc], count + 1}}
+            end
+
+          _expired_or_gone ->
+            {:cont, {acc, count}}
+        end
+      end)
+      |> then(fn
+        {acc, :more} -> {acc, true}
+        {acc, _count} -> {acc, false}
+      end)
+
+    Table.bump({tenant, store_ref}, hits: 1)
+    {:ok, Enum.reverse(found), %{truncated: truncated}}
   end
 
   defp listed(entry, now_ms),
@@ -451,9 +649,121 @@ defmodule AlterneraProxy.Pipelines.Store do
       age_s: div(max(now_ms - entry.written_at, 0), 1000)
     }
 
+  # -- where an operation runs ---------------------------------------------
+
+  # Runs `fun(args)` of this module on the node that owns `key` of
+  # `store_ref` (see the moduledoc).
+  defp on_owner(tenant, store_ref, key, fun, args) do
+    case place(tenant, store_ref, key) do
+      :here ->
+        apply(__MODULE__, fun, args)
+
+      {:owner, owner, on_unavailable} ->
+        remote(owner, fun, args, on_unavailable)
+
+      {:unreachable, :local} ->
+        apply(__MODULE__, fun, args)
+
+      {:unreachable, :fail} ->
+        {:error, :store_unavailable}
+    end
+  end
+
+  defp place(tenant, store_ref, key) do
+    with {:synchronized, on_unavailable} <- Limits.mode(tenant, store_ref),
+         false <- CacheKey.reserved?(key),
+         {:named, name} = store_ref,
+         {_t, _r, stored} = stored_key(tenant, store_ref, key),
+         owner when owner != node() <- Ring.owner({tenant, name, stored}) do
+      if Ring.reachable?(owner),
+        do: {:owner, owner, on_unavailable},
+        else: {:unreachable, on_unavailable}
+    else
+      _local_or_here -> :here
+    end
+  end
+
+  defp stored_key(tenant, store_ref, key) do
+    {:ok, ets_key, _readable} = key_parts(tenant, store_ref, key)
+    ets_key
+  end
+
+  defp remote(owner, fun, args, on_unavailable) do
+    :erpc.call(owner, __MODULE__, fun, args, @call_timeout)
+  catch
+    class, reason ->
+      Ring.mark_unreachable(owner)
+
+      Logger.error(
+        "Pipeline store: the owner #{owner} of a synchronized key did not answer " <>
+          "(#{if on_unavailable == :local, do: "keeping the key on this node", else: "failing the call"}): " <>
+          Exception.format_banner(class, reason)
+      )
+
+      if on_unavailable == :local,
+        do: apply(__MODULE__, fun, args),
+        else: {:error, :store_unavailable}
+  end
+
+  # Runs `fun(args)` here, and on every other member node for a
+  # synchronized store: the answers of the nodes that answered.
+  defp everywhere(tenant, store_ref, fun, args) do
+    nodes =
+      case Limits.mode(tenant, store_ref) do
+        :local -> [node()]
+        {:synchronized, _on_unavailable} -> Ring.members()
+      end
+
+    on_nodes(nodes, fun, args)
+  end
+
+  defp on_nodes(nodes, fun, args) do
+    nodes |> Enum.map(&{&1, args}) |> on_each_node(fun) |> Enum.map(&elem(&1, 1))
+  end
+
+  # `[{node, args}]` → `[{node, answer}]`, this node in-process and the
+  # others in parallel; a node that fails is logged and left out.
+  defp on_each_node(calls, fun) do
+    {here, others} = Enum.split_with(calls, fn {n, _args} -> n == node() end)
+    local = for {n, args} <- here, do: {n, apply(__MODULE__, fun, args)}
+
+    remote =
+      others
+      |> Enum.map(fn {n, args} -> {n, :erpc.send_request(n, __MODULE__, fun, args)} end)
+      |> Enum.flat_map(fn {n, request} ->
+        try do
+          [{n, :erpc.receive_response(request, @call_timeout)}]
+        catch
+          class, reason ->
+            Ring.mark_unreachable(n)
+
+            Logger.error(
+              "Pipeline store: node #{n} did not answer #{fun}, left out: " <>
+                Exception.format_banner(class, reason)
+            )
+
+            []
+        end
+      end)
+
+    local ++ remote
+  end
+
+  defp sum_counts(answers) do
+    Enum.reduce_while(answers, {:ok, 0}, fn
+      {:ok, n}, {:ok, total} -> {:cont, {:ok, total + n}}
+      {:error, _reason} = error, _acc -> {:halt, error}
+    end)
+  end
+
+  defp all_ok(answers), do: Enum.find(answers, :ok, &(&1 != :ok))
+
   # -- internals ------------------------------------------------------------
 
-  defp call(tenant, message) do
+  @doc false
+  # A call to this node's writer of `tenant`; the owner side of a
+  # synchronized write.
+  def call(tenant, message) do
     GenServer.call({:via, PartitionSupervisor, {@writers, tenant}}, message, @call_timeout)
   catch
     :exit, reason ->
@@ -469,25 +779,6 @@ defmodule AlterneraProxy.Pipelines.Store do
       %Limits{} = limits -> limits
       nil -> Limits.resolve(tenant, store_ref, Keyword.get(opts, :overrides, %{}))
     end
-  end
-
-  defp entry({_tenant, _ref, stored_key}, readable, kind, value) do
-    bytes = :erlang.external_size(value) + byte_size(stored_key)
-
-    disk_bytes =
-      case Writer.entry_file(%{value: value}) do
-        {:file, _path, size} -> size
-        nil -> 0
-      end
-
-    %{
-      readable_key: readable,
-      kind: kind,
-      value: value,
-      bytes: bytes,
-      disk_bytes: disk_bytes,
-      written_at: 0
-    }
   end
 
   defp ets_key(tenant, store_ref, key) do

@@ -35,7 +35,9 @@ Every entry has a lifetime. Without one it gets the store's default
 of 0 never expires. An entry is gone the moment its lifetime ends.
 Entries live in memory on the proxy instance that wrote them, and a
 restart empties every store; see
-[several proxy instances](#several-proxy-instances).
+[several proxy instances](#several-proxy-instances), and
+[synchronized stores](#synchronized-stores) for one value per key across
+them.
 
 Pipelines reach a store with the [Store](plugin-store.md) step, whose
 page lists the operations (get, put, update, delete, list, invalidate),
@@ -112,8 +114,8 @@ tenant's totals.
 
 Opening a named store lists its keys and looks a key up (a secret
 store's value is never shown). A tenant admin can also delete a key,
-clear the store, and set its lifetime, limits, description and
-**Secret** flag. **New store** creates a store by name with any of those
+clear the store, and set its lifetime, limits, description,
+**Secret** flag and **Kind** ([synchronized stores](#synchronized-stores)). **New store** creates a store by name with any of those
 settings (a blank one keeps the tenant's default); it opens empty, and a
 name that already exists is refused rather than overwritten. The
 settings are kept in the database and shared by every instance; the
@@ -143,6 +145,51 @@ the pipeline calls.
 
 A cache container behaves the same way: each instance fills its own
 entries, and requests wait only for a fill on their own instance.
+
+When a count or a "seen this before" marker must hold across instances,
+make the store [synchronized](#synchronized-stores).
+
+## Synchronized stores [pro]
+
+A store whose **Kind** is **Synchronized** keeps one value per key across
+the cluster: every key has one owning instance, and every instance reads
+and writes the key there. A counter counts once however the load balancer
+spreads the requests, and a put that refuses a key already there refuses
+it on every instance, so a repeated event is handled once. The instances
+must be clustered with each other (the operator sets that up); alone, an
+instance owns every key and the store behaves as a local one. Making a
+store synchronized needs licensing; without it the setting cannot be
+chosen, and a synchronized store whose licence lapses works as a local
+one until it is set back.
+
+What it promises, and what it does not:
+
+- The entries are still in memory. An instance that stops loses the keys
+  it owned.
+- When an instance joins or leaves the cluster, some keys get a new owner
+  and start empty there: a counter starts again from zero, and a marker
+  is gone.
+- If the network splits the cluster in two, each side owns every key it
+  sees until the split heals, so a limit counts per side.
+- The limits (entries, memory) hold per instance: each instance keeps its
+  share of the keys within them.
+- A read or a write of a key another instance owns crosses the network,
+  so it takes a little longer than a local one, and a large value crosses
+  it every time.
+- Cache containers and the response cache keep their entries per
+  instance even in a synchronized store.
+
+**When the owner is unreachable** chooses what a call for one of its keys
+does until that instance answers again or leaves the cluster:
+
+- **Fail** (the default): the step fails with `store_unavailable`, which
+  a try or On error can catch. Nothing is counted twice.
+- **Keep locally**: the instance that got the request keeps the key
+  itself meanwhile. A rate limit keeps roughly working, but the count or
+  the marker is per instance for that time, as in a local store.
+
+Changing a store's kind starts it empty: its entries are not copied to
+the new kind.
 
 ## Cache containers
 

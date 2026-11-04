@@ -19,6 +19,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
   key, clear store and the settings form. A blank settings field stores
   nil, which falls back to the tenant's Store and cache settings.
 
+  The settings form also picks the store's `kind` (Local / Synchronized)
+  and, for a synchronized store, its `on_unavailable` (Fail / Keep
+  locally), as segmented controls whose buttons set the form's hidden
+  fields (`set_config_choice`). Either away from its default needs the
+  `synchronized_store` licence: without it those options show disabled
+  with a notice, and a store that is already synchronized can still be
+  set back to Local, which the resource's policy allows.
+
   New store (tenant admins only) creates a StoreConfig row by name, with
   the same settings fields, before anything writes to the store; a name
   that already has a row is refused rather than overwritten, and the new
@@ -56,7 +64,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   @keys_page 50
-  @config_fields ~w(default_ttl_seconds max_entries max_value_bytes max_bytes secret description)
+  @config_fields ~w(default_ttl_seconds max_entries max_value_bytes max_bytes secret description kind on_unavailable)
+  # The choices of the settings form's segmented controls, by form field:
+  # each posted string maps to its atom here, so user input never reaches
+  # `String.to_atom/1`. The first of each is the attribute's default, which
+  # needs no licence.
+  @choices %{
+    "kind" => [{"local", :local}, {"synchronized", :synchronized}],
+    "on_unavailable" => [{"fail", :fail}, {"local", :local}]
+  }
   # Form ids prefix their inputs' DOM ids, which would otherwise be the
   # bare `lookup_key` / `config_max_entries` on a page full of forms.
   @lookup_form_id "pipelines-store-lookup"
@@ -98,6 +114,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
       |> assign(:can_write, PipelineWriteAccess.granted?(access))
       |> assign(:tenant_id, assigns.tenant_id)
       |> assign(:return_to, Map.get(assigns, :return_to))
+      |> assign(:synchronized_licensed, synchronized_licensed?())
 
     socket =
       if tenant_changed?,
@@ -260,6 +277,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
     {:noreply, assign(socket, :config_form, config_form(params))}
   end
 
+  # A segmented control's button: sets one hidden field of the settings
+  # form, keeping what the other fields hold. A non-default choice needs
+  # the licence; its button is disabled without it, and this refuses it too.
+  # The choice travels as `choice`, not `value`: a clicked button sends its
+  # own (empty) `value` property under that name, over `phx-value-value`.
+  def handle_event("set_config_choice", %{"field" => field, "choice" => value}, socket) do
+    with %Phoenix.HTML.Form{params: params} <- socket.assigns.config_form,
+         {:ok, choice} <- parse_choice(field, value),
+         :ok <- choice_allowed(field, choice, socket.assigns.synchronized_licensed) do
+      {:noreply, assign(socket, :config_form, config_form(Map.put(params, field, value)))}
+    else
+      nil ->
+        {:noreply, socket}
+
+      {:error, message} ->
+        Logger.warning("StoresTab refused #{field}=#{inspect(value)}: #{message}")
+        {:noreply, assign(socket, :config_error, message)}
+    end
+  end
+
   def handle_event("save_config", %{"config" => params}, socket) do
     with_write(socket, "change a store's settings", fn socket ->
       save_config(socket, params)
@@ -394,12 +431,56 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
             text -> text
           end
 
-        {:ok, Map.merge(attrs, %{secret: params["secret"] == "true", description: description})}
+        attrs = Map.merge(attrs, %{secret: params["secret"] == "true", description: description})
+        put_choices(attrs, params)
 
       error ->
         error
     end
   end
+
+  # `kind` and `on_unavailable`, when the form posts them (New store does
+  # not, and keeps the defaults); a value outside the choices is refused.
+  defp put_choices(attrs, params) do
+    Enum.reduce_while(Map.keys(@choices), {:ok, attrs}, fn field, {:ok, acc} ->
+      case Map.fetch(params, field) do
+        :error ->
+          {:cont, {:ok, acc}}
+
+        {:ok, value} ->
+          case parse_choice(field, value) do
+            {:ok, choice} -> {:cont, {:ok, Map.put(acc, String.to_existing_atom(field), choice)}}
+            {:error, message} -> {:halt, {:error, message}}
+          end
+      end
+    end)
+  end
+
+  defp parse_choice(field, value) do
+    with {:ok, choices} <- Map.fetch(@choices, field),
+         {_string, atom} <- List.keyfind(choices, value, 0) do
+      {:ok, atom}
+    else
+      _ -> {:error, "#{choice_label(field)} cannot be #{inspect(value)}"}
+    end
+  end
+
+  defp choice_allowed(_field, _choice, true), do: :ok
+
+  defp choice_allowed(field, choice, false) do
+    {_string, default} = @choices |> Map.fetch!(field) |> hd()
+
+    if choice == default,
+      do: :ok,
+      else: {:error, "A synchronized store needs the synchronized store licence"}
+  end
+
+  defp choice_label("kind"), do: "Kind"
+  defp choice_label("on_unavailable"), do: "When the owner is unreachable"
+  defp choice_label(_field), do: "This setting"
+
+  defp synchronized_licensed?,
+    do: AlterneraProxy.Licensing.feature_enabled?(:synchronized_store)
 
   defp parse_number(nil), do: {:ok, nil}
 
@@ -566,6 +647,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
 
         case {field, value} do
           {"secret", value} -> {field, to_string(value == true)}
+          {"kind", nil} -> {field, "local"}
+          {"on_unavailable", nil} -> {field, "fail"}
           {_field, nil} -> {field, ""}
           {_field, value} -> {field, to_string(value)}
         end
@@ -652,4 +735,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
   defp ttl_left(seconds), do: "#{format_integer(seconds)} s"
 
   defp selected_store(stores, name), do: Enum.find(stores, &(&1.name == name))
+
+  # Whether a segmented option is offered: the default always, the other
+  # only under the synchronized store licence.
+  defp choice_disabled?(field, value, licensed) do
+    {:ok, choice} = parse_choice(field, value)
+    choice_allowed(field, choice, licensed) != :ok
+  end
+
+  defp synchronized?(%{kind: :synchronized}), do: true
+  defp synchronized?(_config), do: false
 end

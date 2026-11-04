@@ -95,26 +95,18 @@ repositories"). Do them right after the visibility flip.
 ### Features
 - [ ] Time matching even for exchanges that do not match anything
 - [ ] External notification delivery (email/webhook/Slack alerts on cert expiry, rate-limit trips, cleanup failures) + user-configurable notification preferences/thresholds. Gate via Licensing (new licensed feature flag).
-- [ ] Clustered and persistent pipeline stores, Pro features (gate via
-  Licensing). Today `Pipelines.Store` is node-local ETS, empty after a
-  restart: a counter counts per node, so a limit of 120 a minute let 226
-  through on two nodes, and a seen-list misses a repeat that lands on the
-  other node or after a restart (Alternera Store findings F23 and F6). Give
-  a store a kind in `Pipelines.StoreConfig`, next to today's node-local one:
-  - **Synchronized:** in memory, one value per key across the cluster. Each
-    key belongs to one node (hashed over the cluster's members) and every
-    operation on it runs in that node's `Store.Writer`, so increments and
-    `if_absent` stay atomic. Fast, no database; entries on a node that
-    stops are lost, and a membership change moves keys to new owners
-    empty. For limits, counters and short-lived dedupe.
-  - **Persistent:** entries in Postgres, shared by every node and kept
-    through restarts, with the same per-key atomicity (increment as an
-    upsert returning the count, `if_absent` as an insert that skips an
-    existing key, TTL as an expiry column the sweeper clears). About a
-    database round trip per operation; follows the database outage
-    policy. For dedupe that must survive a restart and state worth keeping.
-  Node-local stays the default, and cache containers stay node-local. The
-  Store step, Lua `store.*` and the MCP tools keep one API across the three
+- [ ] Persistent pipeline stores, a Pro feature (gate via Licensing). The
+  synchronized kind (one owner node per key, in memory) is built
+  (`docs/SYNCHRONIZED_STORE_DESIGN.md`); a store that must survive a
+  restart still has nowhere to go, so a seen-list misses a repeat after a
+  restart (Alternera Store finding F6). Add `:persistent` to
+  `StoreConfig.kind`: entries shared by every node and kept through
+  restarts, with the same per-key atomicity (increment returning the
+  count, `if_absent` refusing an existing key, TTL an expiry the sweeper
+  clears). Candidates: Postgres (an upsert per operation, follows the
+  database outage policy) or EKV (SQLite on each node, CASPaxos for
+  compare-and-swap; needs a majority of voters and a data volume, 0.x).
+  The Store step, Lua `store.*` and the MCP tools keep one API across the
   kinds. Update the per-node list in `multi-instance.adoc` and the Store
   guide page with it.
 
