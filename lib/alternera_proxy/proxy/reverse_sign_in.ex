@@ -51,6 +51,7 @@ defmodule AlterneraProxy.Proxy.ReverseSignIn do
   """
 
   alias AlterneraProxy.Accounts.ProxyUserApiKey
+  alias AlterneraProxy.Plugin.Variables
   alias AlterneraProxy.Proxy.AccessToken
   alias AlterneraProxy.Proxy.ApiKeySignIn
   alias AlterneraProxy.Proxy.JwtSignIn
@@ -145,8 +146,15 @@ defmodule AlterneraProxy.Proxy.ReverseSignIn do
     end
   end
 
-  defp caller(%{proxy_user_id: id}) when is_binary(id), do: {:proxy_user, id}
-  defp caller(identity), do: {:subject, identity[:trusted_issuer_id], identity[:subject]}
+  defp caller(identity), do: caller_key(identity, nil)
+
+  @doc """
+  The key of the caller `auth_info` names, the client address `client_ip`
+  for one that did not sign in: `Plugin.Variables.caller_key/2`, the same a
+  template reads as `${caller.key}`.
+  """
+  @spec caller_key(map() | nil, String.t() | tuple() | nil) :: String.t() | nil
+  defdelegate caller_key(auth_info, client_ip), to: Variables
 
   defp accepted(reverse) do
     reverse

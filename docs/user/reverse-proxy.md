@@ -291,9 +291,14 @@ A step's templates read the caller as variables, and a script as
 | `${caller.issuer}` | The `iss` of that token |
 | `${caller.groups}` | Its groups, joined with a comma |
 | `${caller.scopes}` | The token's scopes, joined with a comma |
+| `${caller.key}` | One name per caller: `user:<id>` for a proxy user, whichever credential it signed in with, or `subject:<issuer id>:<subject>` for a token caller mapped to none |
 
 A caller signed in with a token of the tenant is its proxy user, so
 `${caller.subject}` and `${caller.issuer}` read empty for it.
+`${caller.key}` is the one to count or cache by: two callers of one issuer
+mapped to no proxy user share no `${caller.id}`, but each has a key of its
+own. A subject longer than 500 bytes is shortened in the key to
+`sha256:` and its digest.
 
 Each reads empty when the caller has no such value, and all of them for
 an anonymous caller. Nothing a client sends in a header can set them. A

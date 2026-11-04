@@ -633,11 +633,22 @@ signs in, or one that does not:
 |===
 
 A credential that is presented and does not sign in refuses the request
-whatever else it presents, and two that sign in as different callers (by
-proxy user, or by issuer and subject for a JWT caller with none) refuse it
-too. A method the site does not accept is not looked at. Only the
+whatever else it presents, and two that sign in as different callers (two
+caller keys) refuse it too. A method the site does not accept is not looked at. Only the
 `:tenant_token` method reads the `client_auth` licence, and refuses its
 tokens without it; the others obey a stored policy with or without it.
+
+[[caller-key]]
+The caller key (`ReverseSignIn.caller_key/2`, which delegates to the SDK's
+`Plugin.Variables.caller_key/2` so that a template can read it as
+`${caller.key}`) names one caller from its `auth_info`:
+`user:<proxy_user_id>` for a proxy user, whichever credential and at either
+door; `subject:<trusted_issuer_id>:<subject>` for a JWT caller mapped to
+none, a subject over 500 bytes (the cap a mapped one has) replaced by
+`sha256:<hex>` of it; otherwise `address:<client_ip>`, or nil without an
+address. An internal replay (`method: "internal"`) has none. The request
+fact `:caller` carries the key only for a caller that signed in; an
+anonymous caller has no `:caller`, and so reads `${caller.key}` empty.
 
 A refusal says whose failure it is. A method answers `{:error, detail}`
 when the credential does not sign in (an unknown, revoked or expired key, a
@@ -896,8 +907,8 @@ pipelines see it, so `Proxy.CallerGroups` stamps the user's groups for
 (<<pipeline-access>>), and a step's templates and a script's `req.caller`
 read the caller through the request fact `:caller`
 (`Plugin.Variables.request_fact/2`, `${caller.<field>}`: `id`, `name`,
-`method`, `subject` and `issuer` for a JWT caller, `groups` and `scopes`;
-nil, read as empty, unless the caller is a proxy user or an unmapped JWT
+`method`, `subject` and `issuer` for a JWT caller, `groups`, `scopes` and
+`key`, the <<caller-key,caller key>>; nil, read as empty, unless the caller is a proxy user or an unmapped JWT
 caller, the same test as the access block's). On the response side a
 Rewrite reads it from the request as forwarded, with `client_cert`
 (`Transform.Head`'s response facts); the mock and test matchers see it; and the
