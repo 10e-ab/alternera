@@ -191,7 +191,10 @@ defmodule AlterneraProxyWeb.Components.AlterneraExpandableTree do
       <%= if entry.kind == :group do %>
         <%!-- data-tree-path: the live lists pulse a collapsed group when a
              record under it changed (ListChangeMarks, spec 061). --%>
-        <div class="flex items-center group/node rounded-lg" data-tree-path={entry.path}>
+        <div
+          class="flex items-center group/node rounded-lg hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors"
+          data-tree-path={entry.path}
+        >
           <button
             type="button"
             id={"#{@id_prefix}-group-toggle-#{dom_path(entry.path)}"}
@@ -202,7 +205,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraExpandableTree do
             aria-label={"#{if entry.expanded?, do: "Collapse", else: "Expand"} group: #{Enum.join(@trail ++ [group_label(entry.group)], " › ")}"}
             aria-expanded={to_string(entry.expanded?)}
             class={[
-              "flex-1 flex items-center gap-2 px-3 py-2 text-left hover:bg-gray-50 dark:hover:bg-gray-700/50 rounded-lg transition-colors",
+              "flex-1 flex items-center gap-2 px-3 py-2 text-left rounded-lg",
               @depth == 0 && "text-sm font-semibold",
               @depth > 0 && "text-sm"
             ]}
