@@ -167,7 +167,7 @@ The response side runs the same way since 2026-11-03: the response head's
 steps (`response_head_through_steps/4`), a buffered response body's steps
 (`rewrite_buffered_response/6`) and On error for an upstream failure
 after promotion (`after_promotion_failure/6`) start a task through
-`Streaming.PhaseTask.start/1` (`start_phase/6`) and the loop goes on. The
+`Streaming.PhaseTask.start/1` (`start_phase/7`) and the loop goes on. The
 stream's entry carries `pending_phase`: the task, a timer at the decision
 bound (`{:pipeline_task, token, :bound}`) and what to do with the answer, a
 function of the state and the answer as `PhaseTask.settle/3` gives it,
@@ -194,10 +194,48 @@ at most 4 MiB) bounds the queue; a bridge stream pauses its translator past
 (`signal_phase_flow/2`). A client reset, GOAWAY or close stops the task
 and drops its answer (`stop_pending_phase/2`). With
 `@max_pending_phases` (32) phases pending on the connection, a phase runs
-in a task the loop waits for (`PhaseTask.phase/3`), as every one did
-before; so do a held request body's steps and the two On error calls
-outside `after_promotion_failure/6` (an upstream stream that could not be
-opened, which has no stream entry yet, and a bridge pool at capacity). The connection's idle timeout does not close it
+in a task the loop waits for (`PhaseTask.run/2`), as every one did
+before.
+
+The request side's phases before the upstream is dialled take the same
+path since 2026-11-04: the pipelines again on a held body at END_STREAM
+(`apply_pipelines_to_held_stream/5`), a held body's request steps
+(`rewrite_held_request_body/5`, whose held-bytes claim is released once
+they are done) and On error for a dial that failed
+(`refuse_holder_open/7`); so does On error for a bridge pool at capacity
+(`start_on_error/6`). The client has sent its whole request by then, so
+nothing of its queues behind them. So do the response steps on a mock's
+or a pipeline's answer (`MockResponseSteps.apply/4`, which
+`serve_mock_stream/7` starts when an applied pipeline has response or
+response-body steps and the stop is neither an upstream failure nor
+fail-closed; `send_local_answer/5` sends what they return, and a step
+that stopped the exchange is answered as `mock_after_steps/3` answers
+one). A stream whose dial failed, and one whose answer is in its steps,
+has no entry with an upstream and takes one for the wait
+(`enter_answer_wait/4`, marked `answer_wait?`): a reset releases it and
+records the request, whatever body the client still sends is credited
+and dropped, and the client's END_STREAM meanwhile is read back when the
+wait ends (`leave_answer_wait/3`). Credit the client grants the stream
+while it waits adds to the initial send window when the answer is sent
+(`pace_answer/4`), since a WINDOW_UPDATE on a stream with no send window
+yet stores just its increment. A request pass that ends without an answer is
+answered as the decision is (`settle_request_pass/4`): a step's timeout
+or a death as a decision that failed closed, the bound as one that timed
+out. The pipelines on a body that cannot be held (no `content-length`,
+over the cap, a coding the buffer cannot decode) run in the decision's
+own task (`decide_stream/5`, which answers `{:body_unread, outcome}`). A
+phase an upstream's end started (`ends_upstream?`: On error after a
+bridge failure) exempts its stream from the bridge translator's
+lost-notification warning, since the translator exits while it runs.
+
+Two things still run in the loop. The pipelines on a held body that
+went over its hold while the client still sends it
+(`do_flush_deferred_overcap/4`) run in a task the loop waits for, since
+what arrives goes into the held entry. The walk without the body of a
+held stream over its hold (`BodyRewrite.unheld/5`, `refused/5`) runs in
+the codec's own process, with no task for the watchdog to kill.
+
+The connection's idle timeout does not close it
 while a decision, a mock or a phase is pending in its task: each sends
 nothing until it answers, and the decision bound ends its wait.
 
@@ -566,7 +604,8 @@ If a pipeline that fired carries a body condition, `decide/4` answers
 `:read_body`. H1 reads the body there, before dialling, up to
 `body_match_max_bytes`; H2 holds the stream (`body_match: :pipelines` on the
 deferred entry) and applies nothing until END_STREAM. Then the pipelines
-are applied again with the decoded body (`Pipelines.BodyMatch.with_body/4`)
+are applied again with the decoded body (`Pipelines.BodyMatch.with_body/4`;
+on H2 in a task the loop does not wait for, <<h2-pending-phase>>)
 and the tests are matched once, through `TestExecutor`, on the same body.
 A body that is not read (a declared length over the cap; on H2 no
 `content-length` or a coding the buffer cannot decode) fails the body
@@ -2171,8 +2210,8 @@ head's steps, a held request or response body's steps, On error for an
 upstream failure) run in a task too: on HTTP/1.1 one the connection
 process waits for (`Streaming.PhaseTask.phase/3`), on HTTP/2 one the
 codec does not wait for, with the stream's upstream events queued behind
-it (<<h2-pending-phase>>), except a held request body's steps and the
-cases that section lists, which the loop waits for. An On
+it (<<h2-pending-phase>>), except the cases that section lists, which
+the loop waits for or runs itself. An On
 error stopped at a step's timeout answers nothing, and the proxy's own
 answer to the upstream failure stands. Every such task is bounded by the
 decision bound (`PhaseTask.bound_ms/0`:
@@ -5577,8 +5616,8 @@ Where each codec applies it, and records it:
   it as `original_response` unless a response step already did. The
   buffered head goes out with the names the forwarder's response header
   list has, which are lower case.
-* H2 request: `rewrite_held_request_body/4` returns the held headers with
-  the new value; the stream records the headers it opens with, and
+* H2 request: `rewrite_held_request_body/5` gives its continuation the
+  held headers with the new value; the stream records the headers it opens with, and
   `keep_original_request/4` stores `original_request` as on H1.
 * H2 response: `rewrite_buffered_response/5` puts it into the HEADERS it
   sends; `record_response_content_type/5` updates the captured headers and
@@ -7043,7 +7082,8 @@ pipeline meta, the mock's header list and its whole body, after
 (<<serving-a-compressed-mock>>): the H1 pool forwarder in
 `mock_response_after_steps/3`, which `serve_url_header_mock/3` (after the
 request body is drained) and `serve_body_matcher_mock/4` call, and the
-holder codec in `serve_mock_stream/6`. No other path serves a mock with
+holder codec in `serve_mock_stream/7`, in a phase task
+(<<h2-pending-phase>>). No other path serves a mock with
 pipelines in play: the H1-to-H2 bridge and the reverse ingress hand a
 request to these two before a mock is matched, and the fully mocked
 CONNECT island (`Proxy.Connect`) runs no pipelines.

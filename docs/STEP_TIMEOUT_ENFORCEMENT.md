@@ -762,11 +762,11 @@ bound. Decisions taken while building:
   nothing, and the 30 s default would have closed a connection whose
   only stream was in a slow step. The request decision had the same gap
   since PR #576.
-- **Still waited for:** a held request body's steps, the two On error
-  calls outside `after_promotion_failure/6` (an upstream stream that
-  could not be opened, which has no stream entry to queue on yet, and a
-  bridge pool at capacity, answered 503 by its own path), and every
-  phase past the cap.
+- **Still waited for** at the time: a held request body's steps, the
+  two On error calls outside `after_promotion_failure/6` (an upstream
+  stream that could not be opened, which has no stream entry to queue on
+  yet, and a bridge pool at capacity, answered 503 by its own path), and
+  every phase past the cap. The next section moves the first three.
 
 Tests: `h2_pending_decision_test.exs` gained the response-side cases (a
 stream whose head or body steps wait does not hold the next one, the
@@ -774,3 +774,63 @@ body queued meanwhile follows whole, a reset while they wait, a body
 step killed at its timeout, steps past the idle timeout); the three
 concurrency cases fail with the cap set to 0, which forces the old
 waiting path.
+
+## The HTTP/2 request phases before the dial (2026-11-04)
+
+The codec's loop also ran the request side's work between the decision
+and the dial. That work moves to tasks the loop does not wait for, on
+the same `start_phase/7`:
+
+- **The pipelines on a held body.** A body condition holds the stream to
+  END_STREAM, and the pipelines then ran again in the codec's own
+  process (`pipelines_with_body/5`): no task, so the watchdog could not
+  kill a step there and a slow one held every stream. They now run in a
+  task (`apply_pipelines_to_held_stream/5`), and a pass that ends without
+  an answer is answered as the decision is (`settle_request_pass/4`),
+  which is why `start_phase/7` takes a `settle:` option.
+- **The pipelines on a body that cannot be held** (no `content-length`,
+  over the cap) ran in the loop right after the decision. The decision's
+  task runs them itself (`decide_stream/5`).
+- **A held body's request steps** (`rewrite_held_request_body/5`). The
+  held-bytes claim, released when the flush returned, is released in the
+  continuation, once the steps are done; a stream released meanwhile
+  gives it back with its other claims.
+- **On error for a dial that failed.** The stream has no entry before
+  promotion, so it takes one with no upstream for the wait
+  (`enter_answer_wait/4`): a reset releases it and records the request,
+  and the body the client still sends is credited and dropped.
+- **On error for a bridge pool at capacity** (`start_on_error/6`,
+  replacing `on_error_stop/5`). Its translator exits while the phase
+  runs, so a phase an upstream's end started is marked `ends_upstream?`
+  and its stream is not reported as a lost notification;
+  `after_promotion_failure/6` takes the same mark.
+- **The response steps on a mock's or a pipeline's answer**
+  (`MockResponseSteps.apply/4`). `serve_mock_stream/7` is split: it starts
+  the steps in a phase task when an applied pipeline has response or
+  response-body steps (`answer_steps?/2`), the stream waiting in the same
+  entry as a failed dial (`enter_answer_wait/4`), and
+  `send_local_answer/5` sends what they return. A client's END_STREAM
+  that arrives meanwhile is read back when the wait ends. The move broke
+  a paced answer (a cache hit's file body): a WINDOW_UPDATE the client
+  sent during the wait was stored as the stream's whole send window and
+  `pace_answer/4` then overwrote it with the initial window, so the
+  credit was lost and the answer stalled; it now adds the initial window
+  to what is there.
+
+Left in the loop: the pipelines on a held body that went over its hold
+while the client still sends it (`do_flush_deferred_overcap/4`, now in a
+task the loop waits for, so the watchdog can kill a step there); the
+walk without the body of a stream over its hold (`BodyRewrite.unheld/5`,
+`refused/5`), which still runs in the codec's process.
+
+Tests: `h2_pending_decision_test.exs` gained a held body whose pipelines
+wait, a body that cannot be held, a held body's steps that wait and one
+killed at its timeout, and On error for a failed dial with a reset while
+it runs; and a mock whose answer's response steps wait, one past its
+timeout and a reset while they run. Those that test the wait itself fail
+with the cap set to 0 (the timeout ones pass either way, since a waited
+step is killed too); the unheld body's fails with its pass moved back to
+the loop. The test's
+`Sleeper` returned `{:ok, message, %{}}` from its head callbacks, which
+is not a step result and only passed under `policy: :continue`; it
+returns `{:cont, message}` now.
