@@ -557,6 +557,13 @@ defmodule AlterneraProxyWeb.Router do
     get "/:tenant_id/jwks.json", CallerKeysController, :show
   end
 
+  # A tenant's token endpoint (client credentials): clients call it with no
+  # session or CSRF token, so it sits outside every pipeline as the key set
+  # does (TokenController).
+  scope "/oauth", AlterneraProxyWeb do
+    post "/:tenant_id/token", TokenController, :create
+  end
+
   # Webhook routes: the `:api` pipeline requires an API key (or session
   # user); the scenario token in the path is then resolved only inside the
   # caller's tenants — see WebhookController.

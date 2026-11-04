@@ -424,6 +424,17 @@ defmodule AlterneraProxy.Mcp.AdminTools do
         default []
       end
 
+      argument :token_scopes, {:array, :string} do
+        description """
+        The scopes the tenant's token endpoint may grant this user (at most
+        32, each 1 to 128 printable characters without space, " or \\). A
+        token request naming no scope gets all of them. Default none.
+        Requires the client_auth licence.
+        """
+
+        default []
+      end
+
       argument :all_reverse_sites, :boolean do
         description """
         Whether this user's API keys sign in at every reverse site of the
@@ -457,6 +468,7 @@ defmodule AlterneraProxy.Mcp.AdminTools do
             relay_client_address: input.arguments[:relay_client_address] || false,
             pipelines_may_act_as: input.arguments[:pipelines_may_act_as] || false,
             groups: input.arguments[:groups] || [],
+            token_scopes: input.arguments[:token_scopes] || [],
             all_reverse_sites: input.arguments[:all_reverse_sites] || false,
             reverse_site_ids: input.arguments[:reverse_site_ids] || []
           }
@@ -559,6 +571,15 @@ defmodule AlterneraProxy.Mcp.AdminTools do
         conditions match (omitted = leave unchanged, [] = none). Same form
         as on create_proxy_user. Setting any requires the client_auth
         licence; clearing them never does.
+        """
+      end
+
+      argument :token_scopes, {:array, :string} do
+        description """
+        Replaces the scopes the tenant's token endpoint may grant this user
+        (omitted = leave unchanged, [] = none). Same form as on
+        create_proxy_user. Setting any requires the client_auth licence;
+        clearing them never does.
         """
       end
 
@@ -2406,12 +2427,13 @@ defmodule AlterneraProxy.Mcp.AdminTools do
     end)
   end
 
-  # Groups, the reverse sites a user's API keys sign in at, and a user with
-  # no forward methods (a reverse-only client) are the licensed client auth.
+  # Groups, token scopes, the reverse sites a user's API keys sign in at,
+  # and a user with no forward methods (a reverse-only client) are the
+  # licensed client auth.
   # These tools run with authorize?: false, so ProxyUser's policy over them
   # does not apply here: gate explicitly. As in the policy, writing a value
   # back to its default, or the value the user already has, stays free.
-  @client_auth_attributes [:groups, :all_reverse_sites, :reverse_site_ids]
+  @client_auth_attributes [:groups, :token_scopes, :all_reverse_sites, :reverse_site_ids]
 
   defp client_auth_gated(user, attrs) do
     gated = Enum.filter(@client_auth_attributes, &client_auth_change?(user, attrs, &1))
@@ -2484,6 +2506,7 @@ defmodule AlterneraProxy.Mcp.AdminTools do
       relay_client_address: user.relay_client_address,
       pipelines_may_act_as: user.pipelines_may_act_as,
       groups: user.groups,
+      token_scopes: user.token_scopes,
       all_reverse_sites: user.all_reverse_sites,
       reverse_site_ids: user.reverse_site_ids,
       mock_version: user.mock_version,

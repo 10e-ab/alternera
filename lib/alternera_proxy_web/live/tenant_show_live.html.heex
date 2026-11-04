@@ -321,7 +321,14 @@
             tenant={@tenant}
             current_user={@current_user}
           />
-          <%!-- The keys an Assert caller step signs with, for upstreams to check. --%>
+          <%!-- Where clients get the tenant's own tokens, for sites that accept them. --%>
+          <.live_component
+            module={TokenEndpointSection}
+            id="token-endpoint-section"
+            tenant={@tenant}
+            current_user={@current_user}
+          />
+          <%!-- The keys an Assert caller step and the token endpoint sign with. --%>
           <.live_component
             module={CallerAssertionKeysTab}
             id="caller-assertion-keys-tab"

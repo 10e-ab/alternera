@@ -625,13 +625,17 @@ defmodule AlterneraProxy.Mcp.SettingsTools do
 
     action :update_tenant_reverse_proxy, :map do
       description """
-      Update reverse-proxy enablement and per-tenant site limit.
+      Update reverse-proxy enablement, per-tenant site limit and the token
+      endpoint's token lifetime.
 
       Fields: reverse_proxy_enabled (boolean; turning it on requires the
       reverse_proxy licensed feature), max_reverse_sites (integer; enforced
       when new sites are created — lowering it below the current site count
       succeeds and existing sites keep serving, but no new sites can be
-      added until the count is back under the limit).
+      added until the count is back under the limit),
+      access_token_lifetime_s (integer, 60 to 3600; how long an access token
+      from the tenant's token endpoint stays valid; changing it requires the
+      client_auth licence).
       """
 
       argument :reverse_proxy_enabled, :boolean do
@@ -640,6 +644,10 @@ defmodule AlterneraProxy.Mcp.SettingsTools do
 
       argument :max_reverse_sites, :integer do
         description "Max reverse sites for this tenant (enforced at site creation time)"
+      end
+
+      argument :access_token_lifetime_s, :integer do
+        description "Seconds an access token from the tenant's token endpoint stays valid (60 to 3600)"
       end
 
       run fn input, context ->

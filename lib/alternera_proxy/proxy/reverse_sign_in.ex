@@ -3,7 +3,8 @@ defmodule AlterneraProxy.Proxy.ReverseSignIn do
   Signs a request in at a reverse site by the site's policy (`sign_in`) and
   the methods it accepts (`sign_in_methods`): an API key
   (`Proxy.ApiKeySignIn`), a JWT from a trusted issuer (`Proxy.JwtSignIn`),
-  or the client certificate of the TLS connection
+  an access token from the tenant's own token endpoint
+  (`Proxy.AccessToken`), or the client certificate of the TLS connection
   (`ProxyClientCertStore.match_at_reverse_site/2`). Both codecs ask it once
   per request, before pipelines, mocks or the upstream see the request:
   `H1PoolForwarder` (and so a WebSocket upgrade) and `H2HolderCodec` per
@@ -21,10 +22,10 @@ defmodule AlterneraProxy.Proxy.ReverseSignIn do
   | `:optional` | goes on, anonymous | signed in, credential removed | 401 |
   | `:required` | 401 | signed in, credential removed | 401 |
 
-  The credential that signed in is removed, except a token at a site with
-  `pass_token_upstream`, which goes on for an upstream that checks it
-  itself; a client certificate belongs to the connection and has nothing
-  to remove.
+  The credential that signed in is removed, except a trusted issuer's token
+  at a site with `pass_token_upstream`, which goes on for an upstream that
+  checks it itself; the tenant's own tokens always go. A client
+  certificate belongs to the connection and has nothing to remove.
 
   A credential that is presented and fails is refused, never taken for
   anonymous, whatever else the request presents. Two that sign in as
@@ -37,11 +38,12 @@ defmodule AlterneraProxy.Proxy.ReverseSignIn do
   """
 
   alias AlterneraProxy.Accounts.ProxyUserApiKey
+  alias AlterneraProxy.Proxy.AccessToken
   alias AlterneraProxy.Proxy.ApiKeySignIn
   alias AlterneraProxy.Proxy.JwtSignIn
   alias AlterneraProxy.SSL.ProxyClientCertStore
 
-  @methods [:api_key, :jwt, :client_certificate]
+  @methods [:api_key, :jwt, :tenant_token, :client_certificate]
 
   @typedoc """
   * `:open` — the site does not sign callers in; nothing changes.
@@ -126,6 +128,13 @@ defmodule AlterneraProxy.Proxy.ReverseSignIn do
     end
   end
 
+  defp attempt(:tenant_token, reverse, headers, tenant_id) do
+    case AccessToken.check(reverse, bearer(headers), tenant_id) do
+      {:ok, identity} -> {:ok, identity, ["authorization"]}
+      other -> other
+    end
+  end
+
   defp attempt(:client_certificate, reverse, _headers, tenant_id) do
     case Map.get(reverse, :client_certificate_der) do
       der when is_binary(der) -> certificate(der, reverse.site_id, tenant_id)
@@ -185,7 +194,7 @@ defmodule AlterneraProxy.Proxy.ReverseSignIn do
           header -> ~s(ApiKey realm="api", header="#{header}")
         end
 
-      :jwt ->
+      method when method in [:jwt, :tenant_token] ->
         ~s(Bearer realm="api")
 
       :client_certificate ->
@@ -215,7 +224,7 @@ defmodule AlterneraProxy.Proxy.ReverseSignIn do
         do: List.keydelete(headers, ApiKeySignIn.key_header(reverse), 0),
         else: headers
 
-    if :jwt in methods and jwt_shaped?(bearer(headers)),
+    if (:jwt in methods or :tenant_token in methods) and jwt_shaped?(bearer(headers)),
       do: List.keydelete(headers, "authorization", 0),
       else: headers
   end

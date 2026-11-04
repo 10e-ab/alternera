@@ -24,6 +24,12 @@ defmodule AlterneraProxy.Proxy.ApiKeySignIn do
   entries, so a revoked key stops on the next request on this node. A key
   that is not found is not cached: the table holds only keys that exist.
   A failed read is logged and refuses the request.
+
+  The tenant's token endpoint takes a key as a client secret through
+  `resolve_client/2`, and a token it minted names its key, which
+  `key_by_id/3` checks at sign-in, so revoking a key stops its tokens
+  within the same cache lifetime. Those are cached under `{:key_id, id}`
+  in the same table.
   """
 
   require Logger
@@ -138,6 +144,57 @@ defmodule AlterneraProxy.Proxy.ApiKeySignIn do
     end
   end
 
+  @typedoc "A key and its proxy user, as the token endpoint and token sign-in read them."
+  @type client :: %{
+          key_id: String.t(),
+          proxy_user_id: String.t(),
+          display_name: String.t(),
+          tenant_id: String.t(),
+          token_scopes: [String.t()],
+          all_reverse_sites: boolean(),
+          reverse_site_ids: [String.t()]
+        }
+
+  @doc """
+  The key `key` as a client secret at tenant `tenant_id`'s token endpoint:
+  the key and its proxy user when the key is known, active, not expired, its
+  user active and of the tenant, and the tenant enabled. The sites the user
+  may sign in at are the caller's to check.
+  """
+  @spec resolve_client(String.t(), String.t()) :: {:ok, client()} | {:error, String.t()}
+  def resolve_client(key, tenant_id) when is_binary(key) do
+    hash = ProxyUserApiKey.hash(key)
+
+    with {:ok, entry} <- cached(hash),
+         :ok <- usable(entry, nil, tenant_id) do
+      {:ok, client(entry)}
+    end
+  end
+
+  @doc """
+  The key with id `key_id`, which a token names, checked as `attempt/3`
+  checks a presented key at the site `site_id` of tenant `tenant_id`.
+  """
+  @spec key_by_id(String.t(), String.t(), String.t()) :: {:ok, client()} | {:error, String.t()}
+  def key_by_id(key_id, site_id, tenant_id) when is_binary(key_id) do
+    with {:ok, entry} <- cached({:key_id, key_id}),
+         :ok <- usable(entry, site_id, tenant_id) do
+      {:ok, client(entry)}
+    end
+  end
+
+  defp client(entry) do
+    Map.take(entry, [
+      :key_id,
+      :proxy_user_id,
+      :display_name,
+      :tenant_id,
+      :token_scopes,
+      :all_reverse_sites,
+      :reverse_site_ids
+    ])
+  end
+
   defp resolve(key, site_id, tenant_id) do
     hash = ProxyUserApiKey.hash(key)
 
@@ -156,13 +213,26 @@ defmodule AlterneraProxy.Proxy.ApiKeySignIn do
 
   defp usable(entry, site_id, tenant_id) do
     cond do
-      entry.tenant_id != tenant_id -> {:error, "key #{entry.key_id} is another tenant's"}
-      entry.tenant_disabled -> {:error, "key #{entry.key_id}: tenant disabled"}
-      not entry.key_active -> {:error, "key #{entry.key_id} is turned off"}
-      expired?(entry.expires_at) -> {:error, "key #{entry.key_id} expired"}
-      not entry.user_active -> {:error, "key #{entry.key_id}: proxy user inactive"}
-      not site_allowed?(entry, site_id) -> {:error, "key #{entry.key_id}: site not allowed"}
-      true -> :ok
+      entry.tenant_id != tenant_id ->
+        {:error, "key #{entry.key_id} is another tenant's"}
+
+      entry.tenant_disabled ->
+        {:error, "key #{entry.key_id}: tenant disabled"}
+
+      not entry.key_active ->
+        {:error, "key #{entry.key_id} is turned off"}
+
+      expired?(entry.expires_at) ->
+        {:error, "key #{entry.key_id} expired"}
+
+      not entry.user_active ->
+        {:error, "key #{entry.key_id}: proxy user inactive"}
+
+      site_id && not site_allowed?(entry, site_id) ->
+        {:error, "key #{entry.key_id}: site not allowed"}
+
+      true ->
+        :ok
     end
   end
 
@@ -172,18 +242,22 @@ defmodule AlterneraProxy.Proxy.ApiKeySignIn do
   defp site_allowed?(%{all_reverse_sites: true}, _site_id), do: true
   defp site_allowed?(%{reverse_site_ids: ids}, site_id), do: site_id in ids
 
-  defp cached(hash) do
+  # Keyed by the key's hash, or by `{:key_id, id}` for a token's key.
+  defp cached(cache_key) do
     now = System.monotonic_time(:millisecond)
 
-    case table?() && :ets.lookup(@table, hash) do
-      [{^hash, entry, expires_at}] when expires_at > now -> {:ok, entry}
-      _ -> load(hash, now)
+    case table?() && :ets.lookup(@table, cache_key) do
+      [{^cache_key, entry, expires_at}] when expires_at > now -> {:ok, entry}
+      _ -> load(cache_key, now)
     end
   end
 
-  defp load(hash, now) do
-    ProxyUserApiKey
-    |> Ash.Query.filter(key_hash == ^hash)
+  defp key_query({:key_id, id}), do: Ash.Query.filter(ProxyUserApiKey, id == ^id)
+  defp key_query(hash), do: Ash.Query.filter(ProxyUserApiKey, key_hash == ^hash)
+
+  defp load(cache_key, now) do
+    cache_key
+    |> key_query()
     |> Ash.Query.load(proxy_user: [:tenant])
     |> Ash.read(actor: AlterneraProxy.SystemActor.new(), authorize?: false)
     |> case do
@@ -191,7 +265,8 @@ defmodule AlterneraProxy.Proxy.ApiKeySignIn do
         entry = entry_of(key)
 
         if table?(),
-          do: :ets.insert(@table, {hash, entry, now + Defaults.client_api_key_cache_ttl_ms()})
+          do:
+            :ets.insert(@table, {cache_key, entry, now + Defaults.client_api_key_cache_ttl_ms()})
 
         {:ok, entry}
 
@@ -222,7 +297,8 @@ defmodule AlterneraProxy.Proxy.ApiKeySignIn do
       user_active: user.active,
       tenant_disabled: user.tenant.disabled == true,
       all_reverse_sites: user.all_reverse_sites,
-      reverse_site_ids: user.reverse_site_ids || []
+      reverse_site_ids: user.reverse_site_ids || [],
+      token_scopes: user.token_scopes || []
     }
   end
 

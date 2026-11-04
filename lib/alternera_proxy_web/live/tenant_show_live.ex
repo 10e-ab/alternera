@@ -35,6 +35,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     SettingsTab,
     SslVerificationTab,
     StorageTab,
+    TokenEndpointSection,
     TrustedIssuersTab,
     VariablesTab
   }
@@ -860,6 +861,10 @@ defmodule AlterneraProxyWeb.TenantShowLive do
   end
 
   def handle_info({:caller_assertion_keys_tab_notify, msg}, socket) do
+    handle_component_notification(socket, msg)
+  end
+
+  def handle_info({:token_endpoint_section_notify, msg}, socket) do
     handle_component_notification(socket, msg)
   end
 

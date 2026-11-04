@@ -104,9 +104,12 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
     end
   end
 
-  # The token's header and claims, unverified, when it is shaped as a JWT:
-  # what picks the issuer and its key.
-  defp peek(token) do
+  @doc """
+  The token's header and claims, unverified, when it is shaped as a JWT:
+  what picks the issuer and its key. `:absent` otherwise.
+  """
+  @spec peek(String.t()) :: {:ok, map(), map()} | :absent
+  def peek(token) do
     with [header, payload, _signature] <- String.split(token, "."),
          {:ok, header} <- decode_segment(header),
          {:ok, claims} <- decode_segment(payload) do
@@ -220,19 +223,31 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
       false
   end
 
-  defp check_claims(issuer, claims) do
+  @doc """
+  Checks `exp` (required, not past) and `nbf` (when present, not ahead),
+  each with 60 seconds of leeway for clocks apart.
+  """
+  @spec check_time(map()) :: :ok | {:error, String.t()}
+  def check_time(claims) do
     now = System.system_time(:second)
 
     cond do
-      not is_number(claims["exp"]) ->
-        {:error, "no exp"}
+      not is_number(claims["exp"]) -> {:error, "no exp"}
+      claims["exp"] + @leeway_s <= now -> {:error, "expired"}
+      is_number(claims["nbf"]) and claims["nbf"] - @leeway_s > now -> {:error, "not valid yet"}
+      true -> :ok
+    end
+  end
 
-      claims["exp"] + @leeway_s <= now ->
-        {:error, "expired"}
+  defp check_claims(issuer, claims) do
+    case check_time(claims) do
+      :ok -> check_subject_claims(issuer, claims)
+      error -> error
+    end
+  end
 
-      is_number(claims["nbf"]) and claims["nbf"] - @leeway_s > now ->
-        {:error, "not valid yet"}
-
+  defp check_subject_claims(issuer, claims) do
+    cond do
       not audience?(claims["aud"], issuer.audiences) ->
         {:error, "aud names none of the issuer's audiences"}
 

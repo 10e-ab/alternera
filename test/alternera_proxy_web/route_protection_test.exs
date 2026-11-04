@@ -178,7 +178,11 @@ defmodule AlterneraProxyWeb.RouteProtectionTest do
     # First-run setup is deliberately unauthenticated (LiveUserAuth
     # :live_no_user). Once the installation is claimed it redirects to
     # /sign-in, so the reachable answer depends on installation state.
-    {:get, "/setup"}
+    {:get, "/setup"},
+    # A tenant's token endpoint: clients call it with no session, and their
+    # credentials are in the form (TokenController). An empty anonymous
+    # request is answered 400 invalid_request, never 401 or 403.
+    {:post, "/oauth/:tenant_id/token"}
   ]
 
   @classified @sign_in_routes ++ @api_routes ++ @public_routes ++ @open_routes

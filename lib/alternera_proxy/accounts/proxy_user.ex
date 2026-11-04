@@ -67,6 +67,7 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
       :auth_methods,
       :auth_match,
       :groups,
+      :token_scopes,
       :all_reverse_sites,
       :reverse_site_ids,
       :pipelines_may_act_as,
@@ -154,6 +155,7 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
         :auth_methods,
         :auth_match,
         :groups,
+        :token_scopes,
         :all_reverse_sites,
         :reverse_site_ids,
         :test_control_headers,
@@ -221,6 +223,7 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
         :auth_methods,
         :auth_match,
         :groups,
+        :token_scopes,
         :all_reverse_sites,
         :reverse_site_ids,
         :test_control_headers,
@@ -351,14 +354,14 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
       authorize_if always()
     end
 
-    # Groups (what `caller_group` conditions match on) and the reverse
-    # sites a user may sign in at are part of the licensed client auth.
-    # Moving them back to their defaults stays free, so a lapsed
-    # installation can still empty them.
+    # Groups (what `caller_group` conditions match on), the scopes the
+    # token endpoint may grant and the reverse sites a user may sign in at
+    # are part of the licensed client auth. Moving them back to their
+    # defaults stays free, so a lapsed installation can still empty them.
     policy [
       action_type([:create, :update]),
       {AlterneraProxy.Policies.ChangingAnyAttribute,
-       attributes: [:groups, :all_reverse_sites, :reverse_site_ids]}
+       attributes: [:groups, :token_scopes, :all_reverse_sites, :reverse_site_ids]}
     ] do
       forbid_unless {AlterneraProxy.Policies.FeatureEnabled, feature: :client_auth}
       authorize_if always()
@@ -497,6 +500,24 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
       `caller_group` condition matches a request whose proxy user is in the
       group it names. Spaces around a name are trimmed; a name in any other
       form is refused, not rewritten.
+      """
+    end
+
+    attribute :token_scopes, {:array, :string} do
+      allow_nil? false
+      default []
+      public? true
+
+      constraints max_length: 32,
+                  items: [match: ~r/^[\x21\x23-\x5B\x5D-\x7E]{1,128}$/, max_length: 128]
+
+      description """
+      The scopes the tenant's token endpoint may grant this proxy user, at
+      most 32, each 1 to 128 printable characters with no space, `"` or
+      `\\`. A token request that names no scope gets all of them; one
+      that names a scope not listed is refused (`invalid_scope`). A
+      pipeline's access block and `caller_scope` condition read the scopes
+      of a token that signed the caller in.
       """
     end
 

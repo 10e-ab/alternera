@@ -138,7 +138,8 @@ defmodule AlterneraProxy.ExportImport.SettingsRoundTripTest do
     default_search_organize_by: ["host", "status"],
     # reverse proxy
     reverse_proxy_enabled: true,
-    max_reverse_sites: 3
+    max_reverse_sites: 3,
+    access_token_lifetime_s: 900
   }
 
   test "the fixture names every Tenant settings field exactly once" do

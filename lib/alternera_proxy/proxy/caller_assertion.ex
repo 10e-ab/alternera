@@ -185,11 +185,16 @@ defmodule AlterneraProxy.Proxy.CallerAssertion do
   defp scope([_ | _] = scopes), do: Enum.join(scopes, " ")
   defp scope(_other), do: nil
 
-  @doc "Signs `claims` with the tenant's key, creating the key on first use."
-  @spec sign(String.t(), map()) :: {:ok, String.t()} | {:error, String.t()}
-  def sign(tenant_id, claims) do
+  @doc """
+  Signs `claims` with the tenant's key, creating the key on first use. The
+  header's `typ` is `typ`: `JWT` for an assertion, `at+jwt` for an access
+  token of the tenant's token endpoint (`Proxy.AccessToken`), so neither
+  is taken for the other (RFC 8725 §3.11).
+  """
+  @spec sign(String.t(), map(), String.t()) :: {:ok, String.t()} | {:error, String.t()}
+  def sign(tenant_id, claims, typ \\ "JWT") do
     with {:ok, %{kid: kid, jwk: jwk}} <- signing_key(tenant_id) do
-      header = %{"alg" => @algorithm, "kid" => kid, "typ" => "JWT"}
+      header = %{"alg" => @algorithm, "kid" => kid, "typ" => typ}
       {_meta, token} = jwk |> JOSE.JWT.sign(header, claims) |> JOSE.JWS.compact()
       {:ok, token}
     end

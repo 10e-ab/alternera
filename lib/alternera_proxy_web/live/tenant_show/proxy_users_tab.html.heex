@@ -624,6 +624,13 @@
             id_prefix="create_proxy_user"
           />
 
+          <.token_scopes_field
+            :if={@client_auth_licensed?}
+            form={@create_proxy_user_form}
+            name="create_proxy_user_form"
+            id_prefix="create_proxy_user"
+          />
+
           <.reverse_sites_field
             :if={@client_auth_licensed?}
             form={@create_proxy_user_form}
@@ -731,6 +738,13 @@
             />
 
             <.groups_field
+              :if={@client_auth_licensed?}
+              form={@edit_proxy_user_form}
+              name="edit_proxy_user_form"
+              id_prefix="edit_proxy_user"
+            />
+
+            <.token_scopes_field
               :if={@client_auth_licensed?}
               form={@edit_proxy_user_form}
               name="edit_proxy_user_form"
