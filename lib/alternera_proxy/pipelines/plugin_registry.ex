@@ -56,6 +56,7 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
     AlterneraProxy.Plugins.ForEach,
     AlterneraProxy.Plugins.Return,
     AlterneraProxy.Plugins.Throttle,
+    AlterneraProxy.Plugins.RateLimit,
     AlterneraProxy.Plugins.CircuitBreaker,
     AlterneraProxy.Plugins.ResponseCache,
     AlterneraProxy.Plugins.Close,

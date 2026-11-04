@@ -241,7 +241,8 @@ defmodule AlterneraProxyWeb.UserDocsGeneratedTest do
         settings_html = section_html(page.html, heading_id)
 
         for field <- fields do
-          row = Enum.find(rows(settings_html), &(&1 =~ code(field.key)))
+          # By the key's own cell: another key's description may name it.
+          row = Enum.find(rows(settings_html), &(&1 =~ ">" <> code(field.key) <> "</td>"))
           assert row, "no row for #{meta.id} #{field.key}"
           assert row =~ cell(if field.required, do: "yes", else: "no")
 

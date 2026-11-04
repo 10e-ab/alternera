@@ -288,6 +288,12 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
         "A Throttle step, or a Request step's call inside a Throttle, got no turn within the throttle's wait or the step's time; nothing was sent. error.status is 429, and the answer's Retry-After says when a turn frees."
     },
     %{
+      type: "rate_limited",
+      source: "step",
+      description:
+        "A Rate limit step's key was over its rate; nothing was sent. error.status is 429, and the answer's Retry-After says when the key may pass again."
+    },
+    %{
       type: "circuit_open",
       source: "step",
       description:

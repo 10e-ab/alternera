@@ -104,7 +104,7 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
   `body_too_large`, 413 for a request body and 502 for a response body;
   for `pipelines_unavailable`, 503 (the proxy could not read the tenant's
   pipelines, and the client may retry), as for `circuit_open`; 429 or 503
-  for `throttled`; 504 for `cache_miss` (as a cache answers a request for
+  for `throttled`; 429 for `rate_limited`; 504 for `cache_miss` (as a cache answers a request for
   `only-if-cached` it cannot serve); for `forbidden`, 403 (a pipeline's
   access block refused the caller, `Pipelines.Access`); 502 otherwise.
   """
@@ -128,6 +128,7 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
        do: status == 503
 
   defp keeps_status?(%Error{type: "throttled"}, status), do: status in [429, 503]
+  defp keeps_status?(%Error{type: "rate_limited"}, status), do: status == 429
   defp keeps_status?(%Error{type: "forbidden"}, status), do: status == 403
   defp keeps_status?(%Error{type: "cache_miss"}, status), do: status == 504
 
@@ -181,6 +182,9 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
 
   def sentence("throttled", _status),
     do: "The pipeline's call was held back to spare the upstream."
+
+  def sentence("rate_limited", _status),
+    do: "Too many requests; try again later."
 
   def sentence("circuit_open", _status),
     do: "The upstream keeps failing; the pipeline is not calling it for now."
