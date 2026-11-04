@@ -31,7 +31,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.AccessFields do
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
 
   @help "Empty: anyone may run this pipeline. Otherwise a caller outside it is answered 403, " <>
-          "and no other pipeline runs instead."
+          "and no other pipeline runs instead. A Call step that runs this pipeline does not " <>
+          "check it: the calling pipeline was checked."
 
   @doc "The help line under the block's heading."
   def help, do: @help
