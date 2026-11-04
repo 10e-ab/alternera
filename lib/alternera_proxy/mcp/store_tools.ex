@@ -2,12 +2,13 @@ defmodule AlterneraProxy.Mcp.StoreTools do
   @moduledoc """
   MCP tools for the pipeline store (spec 062, `Pipelines.Store`): list
   the current tenant's stores, read, delete and clear entries, and set a
-  store's limits and secret flag (`Pipelines.StoreConfig`).
+  store's limits, secret flag and kind (`Pipelines.StoreConfig`).
 
   Entries live in memory on one proxy instance: every answer names the
   instance (`InstanceIdentity.id/0`) and says so, since another instance
-  behind the same load balancer holds other entries. Store configs are in
-  the database and shared.
+  behind the same load balancer holds other entries, unless the store is
+  synchronized (one value per key across the cluster). Store configs are
+  in the database and shared.
 
   A value from a store marked secret is never returned: only its kind and
   size.
@@ -19,6 +20,7 @@ defmodule AlterneraProxy.Mcp.StoreTools do
 
   alias AlterneraProxy.ErrorMessage
   alias AlterneraProxy.InstanceIdentity
+  alias AlterneraProxy.Licensing
   alias AlterneraProxy.Mcp.ErrorLog
   alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.Store.Limits
@@ -26,6 +28,7 @@ defmodule AlterneraProxy.Mcp.StoreTools do
   alias AlterneraProxy.Pipelines.StoreConfig
 
   @per_instance "Entries are kept in memory on this proxy instance only, and are lost when it restarts."
+  @synchronized "A synchronized store: one value per key across the cluster's instances, kept in memory on the instance that owns the key and lost when it restarts."
 
   actions do
     action :list_stores, :map do
@@ -53,7 +56,12 @@ defmodule AlterneraProxy.Mcp.StoreTools do
         constraints min: 1, max: 1000
       end
 
-      argument :after, :integer, description: "The `next` of the previous page"
+      argument :after, :integer,
+        description: "The `next` of the previous page, when it is a number (a local store)"
+
+      argument :cursor, :string,
+        description: "The `next` of the previous page, when it is text (a synchronized store)"
+
       run fn input, context -> list_keys(input.arguments, context) end
     end
 
@@ -73,7 +81,7 @@ defmodule AlterneraProxy.Mcp.StoreTools do
     end
 
     action :update_store_config, :map do
-      description "Set a store's limits and secret flag (shared by every instance). Only the arguments you pass change; null clears a limit back to the tenant default."
+      description "Set a store's limits, secret flag and kind (shared by every instance). Only the arguments you pass change; null clears a limit back to the tenant default."
 
       argument :store, :string, allow_nil?: false, description: "The store name"
 
@@ -87,6 +95,17 @@ defmodule AlterneraProxy.Mcp.StoreTools do
       argument :max_bytes, :integer, description: "Memory budget of the store"
       argument :secret, :boolean, description: "Never record or show the store's values"
       argument :description, :string, description: "What the store is for (up to 500 characters)"
+
+      argument :kind, :atom,
+        constraints: [one_of: [:local, :synchronized]],
+        description:
+          "local: each proxy instance keeps its own entries; synchronized: one value per key across the cluster (needs the synchronized_store licence)"
+
+      argument :on_unavailable, :atom,
+        constraints: [one_of: [:fail, :local]],
+        description:
+          "For a synchronized store, when the instance that owns a key cannot be reached: fail (store_unavailable) or local (keep the key on this instance until the owner is back)"
+
       run fn input, context -> update_config(input.arguments, context) end
     end
   end
@@ -176,7 +195,7 @@ defmodule AlterneraProxy.Mcp.StoreTools do
              store: store,
              key: key,
              found: false,
-             note: @per_instance
+             note: note(tenant, ref)
            }}
 
         {:error, reason} ->
@@ -191,7 +210,7 @@ defmodule AlterneraProxy.Mcp.StoreTools do
       page =
         Store.list_keys(tenant, ref,
           limit: arguments[:limit] || 100,
-          after: arguments[:after] || 0
+          after: arguments[:cursor] || arguments[:after] || 0
         )
 
       {:ok, Map.merge(page, %{instance: InstanceIdentity.id(), store: arguments.store})}
@@ -211,7 +230,7 @@ defmodule AlterneraProxy.Mcp.StoreTools do
              store: store,
              key: key,
              deleted: deleted,
-             note: @per_instance
+             note: note(tenant, ref)
            }}
 
         {:error, reason} ->
@@ -226,7 +245,12 @@ defmodule AlterneraProxy.Mcp.StoreTools do
       case Store.clear(tenant, ref) do
         {:ok, count} ->
           {:ok,
-           %{instance: InstanceIdentity.id(), store: store, deleted: count, note: @per_instance}}
+           %{
+             instance: InstanceIdentity.id(),
+             store: store,
+             deleted: count,
+             note: note(tenant, ref)
+           }}
 
         {:error, reason} ->
           write_error("clear a store", reason)
@@ -240,12 +264,15 @@ defmodule AlterneraProxy.Mcp.StoreTools do
     :max_value_bytes,
     :max_bytes,
     :secret,
-    :description
+    :description,
+    :kind,
+    :on_unavailable
   ]
 
   defp update_config(arguments, context) do
     with {:ok, tenant} <- tenant(context),
-         {:ok, _ref} <- ref(arguments.store) do
+         {:ok, _ref} <- ref(arguments.store),
+         :ok <- synchronized_licensed(arguments) do
       attrs = Map.take(arguments, @config_fields)
       opts = [actor: Map.get(context, :actor), tenant: tenant]
 
@@ -268,6 +295,21 @@ defmodule AlterneraProxy.Mcp.StoreTools do
           {:error,
            "Failed to update the settings of store #{arguments.store}: #{ErrorMessage.human(error)}"}
       end
+    end
+  end
+
+  # The tools may run as the system actor, which the StoreConfig policy
+  # lets through: the licence is checked here too. Setting the defaults
+  # back is never gated.
+  defp synchronized_licensed(arguments) do
+    non_default? =
+      arguments[:kind] not in [nil, :local] or arguments[:on_unavailable] not in [nil, :fail]
+
+    if non_default? and not Licensing.feature_enabled?(:synchronized_store) do
+      Logger.warning("update_store_config refused: a synchronized store needs the licence")
+      {:error, "A synchronized store needs the synchronized_store licence"}
+    else
+      :ok
     end
   end
 
@@ -302,6 +344,13 @@ defmodule AlterneraProxy.Mcp.StoreTools do
   end
 
   defp config_map(config), do: Map.take(config, @config_fields)
+
+  defp note(tenant, ref) do
+    case Limits.mode(tenant, ref) do
+      :local -> @per_instance
+      {:synchronized, _on_unavailable} -> @synchronized
+    end
+  end
 
   defp write_error(what, reason) do
     Logger.error("Store tool could not #{what}: #{inspect(reason)}")

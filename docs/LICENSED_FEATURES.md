@@ -118,6 +118,7 @@ Every feature falls into one of three categories:
 | `configuration_plugin` | Config surface + runtime | The Configuration plugin: a pipeline step that sets `retry_policy`, `timeout_ms` or `protocol_preference` for the requests the pipeline matches; adding or changing such a step, and running it | Pipelines match and run their Rewrite and Transform steps as before; the Add step picker omits Configuration; stored Configuration steps (from a licensed period or the API) are kept, shown read-only, and skipped as `:unlicensed`; import drops them with a warning |
 | `masking_access` | Config surface + read path | The `view_unmasked` flag on a membership and on an API key, and the tenant setting `allow_filter_on_masked_data` | Masking works as before and administrators see recorded values; stored flags are kept but ignored; the search setting is ignored and every search matches stored values |
 | `client_auth` | Config surface + runtime | Groups on proxy users and the `caller_group` pipeline condition that matches them (`Proxy.CallerGroups`), and the `caller_scope` condition on a token's scopes; API keys, trusted issuers and token subjects, where a proxy user may sign in, proxy users with no forward methods, the sign-in policy and methods of reverse sites, and access blocks on pipelines (data-layer policies, proxy-users and reverse-sites tabs, pipeline editor, MCP) | No groups, keys, issuers, subjects, sites, sign-in policy or access block can be set; stored ones can be cleared, keys and issuers turned off and deleted. Every caller has no groups, so a stored `caller_group` condition matches nothing. A stored sign-in policy, existing keys and stored access blocks keep working: a lapse does not open a protected API |
+| `synchronized_store` | Config surface + runtime | A pipeline store's `kind: :synchronized` and its `on_unavailable` (`Pipelines.StoreConfig` policy, Stores tab, MCP `update_store_config`), and the routing of its keys to one owner node (`Store.Limits.mode/2`) | No store can be made synchronized; a stored one can be set back to local. A synchronized store whose licence lapses works as a local one at once: each node keeps its own entries |
 | `assistant` | Free (in `@free_features`) | The assistant sidebar, its System card, the conversation key and the assistant MCP tools (`Assistant.Availability.licensed?/0`) | Free: a super admin chats with the assistant once a backend is set up on the System tab |
 
 ## Per-feature detail
@@ -802,6 +803,27 @@ more than its one administrator.
   searches stored values whatever it has stored; its one user is an
   administrator, who searches stored values in any case, and its API keys
   below that role read masked but search unrestricted.
+
+### `synchronized_store` — Config surface + runtime
+
+A synchronized pipeline store (`docs/SYNCHRONIZED_STORE_DESIGN.md`): one
+owner node per key across the cluster, so a counter or a seen-list holds for
+every node.
+
+**Free tier:** stores are local. A store set to synchronized before a lapse
+is routed as local from the next call (`Store.Limits.mode/2` reads the
+feature), and can be set back to local; its `on_unavailable` is ignored.
+
+**Enforcement:**
+- `lib/alternera_proxy/pipelines/store_config.ex` — policy
+  `forbid_unless :synchronized_store` on a create or update that sets `kind`
+  or `on_unavailable` away from its default
+- `lib/alternera_proxy/pipelines/store/limits.ex` — `mode/2` answers `:local`
+  without the feature
+- `lib/alternera_proxy/mcp/store_tools.ex` — `synchronized_licensed/1`, since
+  the tools may run as the system actor
+- `lib/alternera_proxy_web/live/pipelines_live/stores_tab.ex` — the
+  non-default choices are disabled, with a notice, and refused on submit
 
 ### `assistant` — Free (flag retained)
 

@@ -3762,8 +3762,11 @@ entries and broadcasts `{:variables_changed, tenant_id}` on
 the node. Store steps (`Plugins.Store`), Lua's `store` table
 (`Plugins.Script.StoreApi`), the Stores tab of the Pipelines page
 (`PipelinesLive.StoresTab`) and the MCP store tools (`Mcp.StoreTools`)
-all call it; nothing else touches its tables. The entries are not in the database: they are per node and gone
-after a restart. The stores' settings are (`Pipelines.StoreConfig`, below).
+all call it; nothing else touches its tables. The entries are not in the
+database: they are in memory and gone after a restart. A store is local
+(each node keeps its own entries) unless its `StoreConfig` row makes it
+synchronized (one owner node per key, below). The stores' settings are in
+the database (`Pipelines.StoreConfig`, below).
 
 *Tables.* `Store.Table.init/0` runs in `Application.start/2`, so the
 tables outlive the processes that write them:
@@ -3801,11 +3804,93 @@ the store's `StoreConfig` row, the tenant's `store` settings group, then
 100 000 entries per tenant). The tenant's two caps bound every store's
 own values. StoreConfig rows are cached per tenant in
 `:pipeline_store_limits` for 30 s. Every change to a row drops the cache
-on that node at once; other nodes see the change when their copy ages
-out. A failed read keeps the last good copy for 5 s more, or, with no
+on that node at once and broadcasts `{:store_configs_changed, tenant_id}`
+on the PubSub topic `"pipeline_store_configs"`, on which each node's
+`Store.Ring` drops its own copy (`Limits.broadcast_invalidate/1`). A failed read keeps the last good copy for 5 s more, or, with no
 copy, treats every store of the tenant as secret for 5 s: the secret
 flag fails closed, and an outage does not send every write to the
 database.
+
+*Synchronized stores.* `Limits.mode/2` reads a store's mode from the
+same cache: `{:synchronized, on_unavailable}` for a named store whose row
+has `kind: :synchronized` while the `synchronized_store` licence is on,
+else `:local`. A cache container's own entries, a test run's scoped
+tenant and a store with no row are always local; so is a lapsed
+licence.
+
+`Store.Ring`, started after the writers, joins the `:pg` group `:members`
+of the scope `:alternera_store_ring` and monitors it. On every change it
+sets the members' nodes on an `ExHashRing.Ring` (`:alternera_store_hash_ring`).
+`Ring.owner/1` hashes `tenant <> 0 <> name <> 0 <> stored_key` and reads
+that ring's ETS table in the caller; with no ring, or alone, every key is
+this node's. Membership comes from `:pg`, not from node monitoring, so a
+node that is connected but still starting owns nothing.
+
+An operation on one key (`lookup/3`, `put/5` of a `:value`, `update/5`,
+`delete/3`, `lifetime_ms/3`) runs on the owner: in place when this node
+owns the key, else as one `:erpc.call/5` with the 5 s call timeout to a
+public `*_here` function or `Store.call/2` on the owner, whose writer
+serialises the key as it does a local one. The message is data:
+`update/5` sends `{readable_key, kind}`, and the writer builds the entry
+(`Writer.entry/4`). Limits are resolved in the caller and travel in the
+message, and they hold per owner, so a store keeps up to its limits on
+each node. A hit or a miss is counted on the node that answered.
+
+Keys under `$cache/` and writes of kind `:cache` or `:response` stay on
+the caller's node whatever the mode: their value may name a body file on
+this node's disk. `delete_prefix/3` serves only those keys and stays
+local too. A write of kind `:value` whose value holds a body file
+(`{:file, path, size}` under `"body"`), a put, a replace, a merge or an
+`initial`, is refused with `:store_invalid_value` in any store that is
+not local: its owner may be another node, which has no such file and
+would release it on eviction (`kept_here/4`).
+
+A remote call that cannot reach the owner (`{:erpc, :noconnection}`,
+`{:erpc, :notsup}`) is logged and marks the owner
+(`Ring.mark_unreachable/1`); for 2 s after, calls for its keys do not
+try it (`Ring.reachable?/1`). With `on_unavailable: :fail` they answer
+`:store_unavailable`; with `:local` they run on this node, so the key is
+counted here until the owner answers again. A timeout also marks the
+owner but answers `:store_unavailable` whatever the mode: the call may
+have run there, and running it here as well would count it twice. A call
+that raises, throws or exits on an owner that answered is logged and
+answers `:store_unavailable`, without marking the owner or running here.
+An owner still on a release without the called function (a rolling
+upgrade) answers `undef` this way: its keys fail, each call paying the
+round trip, until it is upgraded or leaves.
+Of the calls to every member below, only the same three transport
+failures mark a node. Once `:pg` drops a stopped
+node, which a closed connection does at once and a silent one after the
+distribution tick time, its keys have new owners and start empty: rows
+are never handed over.
+
+A change of a store's kind clears it on every member
+(`Store.clear_on_every_node/2`), but each node routes by its cached
+`StoreConfig` until the `Limits` broadcast reaches it. A write routed by
+the old kind in that window can land after the clear: on a node that no
+longer owns the key once the store turned synchronized, where the
+sweeper's `drop_unowned/0` removes it, or on the old owner once it
+turned local, where it stays that node's value until it expires or is
+evicted.
+
+`clear/2`, `drop_store/2`, `drop_tenant/1`, `entries/3`, `list_keys/3`
+and `stats/2` ask every member (`:erpc.send_request/4`, then
+`receive_response/2` with the same timeout) and merge the answers: counts
+are summed, entries sorted by age and cut at the limit, and a node that
+does not answer is logged and left out. `list_keys/3` of a synchronized
+store pages with a text cursor, `node=seq,…`, the last sequence number
+taken from each node. A read re-indexes its row under a new sequence
+number, so a node's rows in age order are not in sequence order; the
+merge takes, row by row, the oldest of each node's next row in sequence
+order, so the rows taken from a node are a prefix of its page and the
+cursor skips none. `list_stores/1` and `tenant_stats/1` stay this
+node's.
+
+In a cluster the sweeper's pass also runs `Store.drop_unowned/2` for each
+named store this node holds rows of: it drops the `:value` rows whose key
+another node owns, unless that owner failed a call within the last 60 s
+(`Ring.keep_fallback?/1`), which keeps a `:local` fallback's rows while
+their owner is out. Alone, a node skips this and reads no settings.
 
 *Eviction.* Before inserting, the writer removes the key's current row.
 Then, while the store, or the tenant, would be over its entry count or

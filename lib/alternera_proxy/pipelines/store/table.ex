@@ -79,12 +79,17 @@ defmodule AlterneraProxy.Pipelines.Store.Table do
   @doc "The stats row `key` as a map (zeros when there is none)."
   @spec read_stats(term()) :: map()
   def read_stats(key) do
-    {_key, entries, bytes, disk_bytes, evictions, hits, misses, bypasses} =
-      case :ets.lookup(@stats, key) do
-        [row] -> row
-        [] -> empty_stats(key)
-      end
+    case :ets.lookup(@stats, key) do
+      [row] -> stats_map(row)
+      [] -> zero_stats()
+    end
+  end
 
+  @doc "A stats map of zeros."
+  @spec zero_stats() :: map()
+  def zero_stats, do: stats_map(empty_stats(nil))
+
+  defp stats_map({_key, entries, bytes, disk_bytes, evictions, hits, misses, bypasses}) do
     %{
       entries: entries,
       bytes: bytes,

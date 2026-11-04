@@ -40,10 +40,28 @@ defmodule AlterneraProxy.Pipelines.Store.Writer do
   def handle_call({:put, key, entry, opts, limits}, _from, state),
     do: {:reply, do_put(key, entry, opts, limits), state}
 
-  def handle_call({:update, key, mode, opts, limits, build}, _from, state),
-    do: {:reply, do_update(key, mode, opts, limits, build), state}
+  def handle_call({:update, key, mode, opts, limits, shape}, _from, state),
+    do: {:reply, do_update(key, mode, opts, limits, shape), state}
 
   def handle_call({:delete, key}, _from, state), do: {:reply, {:ok, remove(key, :deleted)}, state}
+
+  # Rows of a synchronized store this node no longer owns (`Store.Sweeper`).
+  # `[{key, seq}]`: rows found on a node that does not own them
+  # (`Store.drop_unowned/2`). A row written or read since has a new `seq`
+  # and stays: a write that fell back here meanwhile is not lost, and the
+  # next sweep looks at it again.
+  def handle_call({:drop_keys, keys}, _from, state) do
+    dropped =
+      Enum.count(keys, fn {key, seq} ->
+        match?(
+          [{_key, _entry, _read, ^seq, _expires_at, _indexed}],
+          :ets.lookup(Table.entries(), key)
+        ) and
+          remove(key, :deleted)
+      end)
+
+    {:reply, {:ok, dropped}, state}
+  end
 
   def handle_call({:clear, tenant, store_ref}, _from, state) do
     keys =
@@ -135,9 +153,10 @@ defmodule AlterneraProxy.Pipelines.Store.Writer do
 
   # -- update -----------------------------------------------------------------
 
-  # `build` turns the new value into an entry (it measures it): the caller
-  # validated `mode`, the writer applies it to what is stored now.
-  defp do_update({tenant, store_ref, _k} = key, mode, opts, limits, build) do
+  # The caller validated `mode`; the writer applies it to what is stored
+  # now and builds the entry from `{readable_key, kind}`. That is data, not
+  # a function, so the message can come from another node.
+  defp do_update({tenant, store_ref, _k} = key, mode, opts, limits, {readable, kind}) do
     now_ms = System.monotonic_time(:millisecond)
 
     {current, old_expiry} =
@@ -157,7 +176,7 @@ defmodule AlterneraProxy.Pipelines.Store.Writer do
           true -> old_expiry
         end
 
-      entry = %{build.(value) | written_at: now_ms}
+      entry = %{entry(key, readable, kind, value) | written_at: now_ms}
 
       case write(tenant, store_ref, key, entry, expires_at, limits) do
         :ok -> {:ok, value, %{created: created}}
@@ -354,6 +373,31 @@ defmodule AlterneraProxy.Pipelines.Store.Writer do
 
   @doc false
   def entry_file(%{value: value}), do: value_file(value)
+
+  @doc """
+  The entry of `value` under the store key `{tenant, store_ref,
+  stored_key}`, measured: what a write inserts (its `written_at` is set
+  when it is written).
+  """
+  @spec entry(tuple(), String.t(), atom(), term()) :: map()
+  def entry({_tenant, _ref, stored_key}, readable, kind, value) do
+    bytes = :erlang.external_size(value) + byte_size(stored_key)
+
+    disk_bytes =
+      case entry_file(%{value: value}) do
+        {:file, _path, size} -> size
+        nil -> 0
+      end
+
+    %{
+      readable_key: readable,
+      kind: kind,
+      value: value,
+      bytes: bytes,
+      disk_bytes: disk_bytes,
+      written_at: 0
+    }
+  end
 
   defp value_file(%{} = value) when not is_struct(value) do
     case Map.get(value, "body", Map.get(value, :body)) do

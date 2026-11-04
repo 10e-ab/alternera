@@ -6,6 +6,9 @@ defmodule AlterneraProxy.Pipelines.StoreConfigTest do
   """
   use AlterneraProxy.DataCase, async: true
 
+  alias AlterneraProxy.Licensing
+  alias AlterneraProxy.Pipelines.Store
+  alias AlterneraProxy.Pipelines.Store.Limits
   alias AlterneraProxy.Pipelines.StoreConfig
   alias AlterneraProxy.TestHelpers
 
@@ -157,6 +160,92 @@ defmodule AlterneraProxy.Pipelines.StoreConfigTest do
 
       assert [] = StoreConfig.list_for_tenant!(tenant.id, actor: outsider, tenant: tenant.id)
       assert {:error, %Ash.Error.Forbidden{}} = make(tenant, "nope", %{}, actor: outsider)
+    end
+  end
+
+  describe "kind" do
+    setup do
+      features = Application.get_env(:alternera_proxy, :features, %{})
+      %{features: features}
+    end
+
+    defp licensed(features, on?) do
+      Licensing.put_test_override(:features, Map.put(features, :synchronized_store, on?))
+    end
+
+    test "defaults to local, failing when unavailable", %{tenant: tenant} do
+      assert {:ok, %{kind: :local, on_unavailable: :fail}} = make(tenant, "plain")
+      assert {:error, _} = make(tenant, "bad", %{kind: :elsewhere})
+      assert {:error, _} = make(tenant, "bad2", %{on_unavailable: :retry})
+    end
+
+    test "synchronized needs the synchronized_store licence; local never does",
+         %{tenant: tenant, features: features} do
+      admin = member(tenant, "tenant_admin")
+
+      licensed(features, false)
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               make(tenant, "s", %{kind: :synchronized}, actor: admin)
+
+      assert {:error, %Ash.Error.Forbidden{}} =
+               make(tenant, "s", %{on_unavailable: :local}, actor: admin)
+
+      licensed(features, true)
+
+      assert {:ok, config} =
+               make(tenant, "s", %{kind: :synchronized, on_unavailable: :local}, actor: admin)
+
+      licensed(features, false)
+
+      assert {:ok, %{kind: :local, on_unavailable: :fail}} =
+               StoreConfig.update(config, %{kind: :local, on_unavailable: :fail},
+                 actor: admin,
+                 tenant: tenant.id
+               )
+    end
+
+    test "a store whose kind changes starts empty", %{tenant: tenant, features: features} do
+      licensed(features, true)
+      limits = Limits.new(%{})
+      ref = {:named, "moving"}
+
+      :ok = Store.put(tenant.id, ref, "k", 1, limits: limits)
+      {:ok, config} = make(tenant, "moving", %{kind: :synchronized})
+      assert :miss = Store.get(tenant.id, ref, "k")
+
+      :ok = Store.put(tenant.id, ref, "k", 2, limits: limits)
+
+      {:ok, config} =
+        StoreConfig.update(config, %{description: "same kind"},
+          authorize?: false,
+          tenant: tenant.id
+        )
+
+      assert {:ok, 2, _meta} = Store.get(tenant.id, ref, "k")
+
+      {:ok, _config} =
+        StoreConfig.update(config, %{kind: :local}, authorize?: false, tenant: tenant.id)
+
+      assert :miss = Store.get(tenant.id, ref, "k")
+    end
+
+    test "Store.Limits.mode follows the row and the licence", %{
+      tenant: tenant,
+      features: features
+    } do
+      licensed(features, true)
+      {:ok, _} = make(tenant, "sync", %{kind: :synchronized, on_unavailable: :local})
+      {:ok, _} = make(tenant, "here")
+
+      assert {:synchronized, :local} = Limits.mode(tenant.id, {:named, "sync"})
+      assert :local = Limits.mode(tenant.id, {:named, "here"})
+      assert :local = Limits.mode(tenant.id, {:named, "no-row"})
+      assert :local = Limits.mode(tenant.id, {:private, "p", "1", "c"})
+      assert :local = Limits.mode(Store.Scope.new(tenant.id), {:named, "sync"})
+
+      licensed(features, false)
+      assert :local = Limits.mode(tenant.id, {:named, "sync"})
     end
   end
 

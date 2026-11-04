@@ -16,13 +16,16 @@ defmodule AlterneraProxy.Pipelines.Store.Limits do
   the database reads it may do happen where the request is (and where a
   test's sandbox is). The StoreConfig rows of a tenant are cached in ETS
   for #{30} seconds; `invalidate/1`, called by every change to a row,
-  drops them at once on this instance. Another instance sees a change
-  when its copy ages out: limits are not on any request's critical
-  correctness path.
+  drops them at once on this instance and, through PubSub
+  (`broadcast_invalidate/1`, heard by `Store.Ring`), on the others, so a
+  store's `kind` does not route a key two ways for long.
+
+  `mode/2` reads the same cache: whether a store is local or synchronized.
   """
 
   require Logger
 
+  alias AlterneraProxy.Licensing
   alias AlterneraProxy.Pipelines.Store.Scope
   alias AlterneraProxy.Pipelines.StoreConfig
   alias AlterneraProxy.Settings
@@ -141,6 +144,60 @@ defmodule AlterneraProxy.Pipelines.Store.Limits do
     if :ets.whereis(@table) != :undefined, do: :ets.delete(@table, tenant_id)
     :ok
   end
+
+  @invalidate_topic "pipeline_store_configs"
+
+  @doc "The PubSub topic `broadcast_invalidate/1` uses."
+  def invalidate_topic, do: @invalidate_topic
+
+  @doc """
+  Drops the cached rows of `tenant_id` here and asks every other node to
+  drop theirs (`Store.Ring` listens): what a change to a row calls.
+  """
+  @spec broadcast_invalidate(binary()) :: :ok
+  def broadcast_invalidate(tenant_id) do
+    invalidate(tenant_id)
+
+    Phoenix.PubSub.broadcast_from(
+      AlterneraProxy.PubSub,
+      self(),
+      @invalidate_topic,
+      {:store_configs_changed, tenant_id}
+    )
+  end
+
+  @typedoc """
+  How a store's entries are kept: `:local` on each instance, or one owner
+  per key across the cluster with what to do while that owner is out of
+  reach.
+  """
+  @type mode :: :local | {:synchronized, :fail | :local}
+
+  @doc """
+  The mode of `store_ref`. Only a named store with a `StoreConfig` row of
+  kind `:synchronized` is synchronized, and only while the
+  `synchronized_store` licence is on: a lapse makes it local again. A
+  cache container's own entries, a pipeline test run's scoped tenant and a
+  store whose rows cannot be read are local.
+  """
+  @spec mode(binary(), term()) :: mode()
+  def mode(tenant_id, {:named, _name} = store_ref) when is_binary(tenant_id) do
+    if Scope.scoped?(tenant_id) do
+      :local
+    else
+      case config_for(tenant_id, store_ref) do
+        %{kind: :synchronized, on_unavailable: on_unavailable} ->
+          if Licensing.feature_enabled?(:synchronized_store),
+            do: {:synchronized, on_unavailable},
+            else: :local
+
+        _local_none_or_unavailable ->
+          :local
+      end
+    end
+  end
+
+  def mode(_tenant_id, _store_ref), do: :local
 
   # The StoreConfig row of a named store, through the cache: a row, nil
   # (no row) or `:unavailable` (the rows could not be read). A private

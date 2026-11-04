@@ -2,14 +2,20 @@ defmodule AlterneraProxy.Pipelines.StoreConfig do
   @moduledoc """
   The settings of one named pipeline store (spec 062).
 
-  The entries of a store live in memory on each proxy instance; this row is
-  the part that is shared by all instances: the store's name, its default
-  time to live, its limits and whether its keys and values are secret. A
-  store with no row works with the tenant defaults
+  The entries of a store live in memory; this row is the part that is
+  shared by all instances: the store's name, its default time to live, its
+  limits, whether its keys and values are secret, and its `kind`. A store
+  with no row is local and works with the tenant defaults
   (`AlterneraProxy.Settings.store_settings/1`).
 
+  A `:local` store keeps its entries on each instance apart. A
+  `:synchronized` store has one owner instance per key across the cluster
+  (`Pipelines.Store.Ring`); `on_unavailable` says what a call does while
+  that owner cannot be reached. Setting either away from its default needs
+  the `synchronized_store` licence; setting it back never does.
+
   Every write invalidates the limits cache of
-  `AlterneraProxy.Pipelines.Store.Limits` for the tenant, on this instance.
+  `AlterneraProxy.Pipelines.Store.Limits` for the tenant, on every instance.
   """
 
   use Ash.Resource,
@@ -18,6 +24,9 @@ defmodule AlterneraProxy.Pipelines.StoreConfig do
     data_layer: AshPostgres.DataLayer,
     authorizers: [Ash.Policy.Authorizer]
 
+  require Logger
+
+  alias AlterneraProxy.Pipelines.Store
   alias AlterneraProxy.Pipelines.Store.Limits
 
   @writable_fields [
@@ -27,7 +36,9 @@ defmodule AlterneraProxy.Pipelines.StoreConfig do
     :max_value_bytes,
     :max_bytes,
     :secret,
-    :description
+    :description,
+    :kind,
+    :on_unavailable
   ]
 
   postgres do
@@ -121,6 +132,16 @@ defmodule AlterneraProxy.Pipelines.StoreConfig do
       authorize_if always()
     end
 
+    # A synchronized store is licensed. Setting it back to the defaults
+    # stays free, so a lapsed installation can still make a store local.
+    policy [
+      action_type([:create, :update]),
+      {AlterneraProxy.Policies.ChangingAnyAttribute, attributes: [:kind, :on_unavailable]}
+    ] do
+      forbid_unless {AlterneraProxy.Policies.FeatureEnabled, feature: :synchronized_store}
+      authorize_if always()
+    end
+
     # Any tenant member may read store configs.
     policy action_type(:read) do
       authorize_if {AlterneraProxy.Checks.ApiKeyRole,
@@ -189,6 +210,24 @@ defmodule AlterneraProxy.Pipelines.StoreConfig do
       description "Mask the keys and values of this store in recordings and views"
     end
 
+    attribute :kind, :atom do
+      allow_nil? false
+      default :local
+      public? true
+      constraints one_of: [:local, :synchronized]
+
+      description "Where the entries live: local (each proxy instance keeps its own) or synchronized (one owner instance per key across the cluster, so every instance sees one value). Synchronized needs the synchronized_store licence"
+    end
+
+    attribute :on_unavailable, :atom do
+      allow_nil? false
+      default :fail
+      public? true
+      constraints one_of: [:fail, :local]
+
+      description "What a synchronized store does when the instance that owns a key cannot be reached: fail (the step fails with store_unavailable) or local (this instance keeps the key itself until the owner is back, so the count or the seen-list is per instance meanwhile)"
+    end
+
     attribute :description, :string do
       public? true
       constraints max_length: 500
@@ -209,10 +248,32 @@ defmodule AlterneraProxy.Pipelines.StoreConfig do
   end
 
   @doc false
-  def invalidate_limits(_changeset, {:ok, record}, _context) do
-    Limits.invalidate(record.tenant_id)
+  # The new settings reach every node; a store whose kind changed starts
+  # empty in its new kind (`Store.clear_on_every_node/2`).
+  def invalidate_limits(changeset, {:ok, record}, _context) do
+    Limits.broadcast_invalidate(record.tenant_id)
+    if kind_changed?(changeset, record), do: clear_store(record)
     {:ok, record}
   end
 
   def invalidate_limits(_changeset, {:error, error}, _context), do: {:error, error}
+
+  # A store with no row is local, so a new row or a removed one changes
+  # the kind when it is (or was) synchronized.
+  defp kind_changed?(%{action_type: :create}, record), do: record.kind != :local
+  defp kind_changed?(%{action_type: :destroy}, record), do: record.kind != :local
+  defp kind_changed?(%{data: %{kind: before}}, record), do: before != record.kind
+
+  defp clear_store(record) do
+    case Store.clear_on_every_node(record.tenant_id, {:named, record.name}) do
+      {:ok, _count} ->
+        :ok
+
+      {:error, reason} ->
+        Logger.error(
+          "Pipeline store: could not empty #{record.name} (tenant #{record.tenant_id}) " <>
+            "after its kind changed: #{inspect(reason)}"
+        )
+    end
+  end
 end

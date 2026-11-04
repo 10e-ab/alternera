@@ -256,6 +256,126 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTabTest do
              )
   end
 
+  describe "a synchronized store" do
+    alias AlterneraProxy.Licensing
+
+    defp stored(tenant, name) do
+      {:ok, config} =
+        StoreConfig.get_by_name(tenant.id, name, authorize?: false, tenant: tenant.id)
+
+      config
+    end
+
+    test "with the licence an admin makes a store synchronized and the list says so", ctx do
+      Licensing.put_test_override(:features, %{synchronized_store: true})
+      put!(ctx.tenant, "shared", "k", "v")
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      open(view, "shared")
+
+      assert has_element?(view, "#pipelines-store-config-kind-local[aria-checked=true]")
+      refute has_element?(view, "#pipelines-store-config-kind-synchronized[disabled]")
+      refute has_element?(view, "#pipelines-store-config-on-unavailable-field")
+      refute has_element?(view, "#pipelines-store-config-synchronized-unlicensed")
+
+      view |> element("#pipelines-store-config-kind-synchronized") |> render_click()
+
+      assert has_element?(view, "#pipelines-store-config-kind-synchronized[aria-checked=true]")
+      assert has_element?(view, "#pipelines-store-config-on-unavailable-fail[aria-checked=true]")
+
+      view |> element("#pipelines-store-config-on-unavailable-local") |> render_click()
+      view |> form("#pipelines-store-config-form") |> render_submit()
+
+      config = stored(ctx.tenant, "shared")
+      assert config.kind == :synchronized
+      assert config.on_unavailable == :local
+
+      assert has_element?(view, "#pipelines-store-synchronized-#{StoresTab.dom_key("shared")}")
+      # The reopened form shows the stored values.
+      assert has_element?(view, "#pipelines-store-config-kind-synchronized[aria-checked=true]")
+      assert has_element?(view, "#pipelines-store-config-on-unavailable-local[aria-checked=true]")
+    end
+
+    test "a local store shows no synchronized badge", ctx do
+      put!(ctx.tenant, "plain", "k", "v")
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+
+      assert has_element?(view, row("plain"))
+      refute has_element?(view, "#pipelines-store-synchronized-#{StoresTab.dom_key("plain")}")
+    end
+
+    test "without the licence Synchronized is disabled and a posted one is refused", ctx do
+      Licensing.put_test_override(:features, %{synchronized_store: false})
+      put!(ctx.tenant, "solo", "k", "v")
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      open(view, "solo")
+
+      assert has_element?(view, "#pipelines-store-config-kind-synchronized[disabled]")
+      refute has_element?(view, "#pipelines-store-config-kind-local[disabled]")
+      assert has_element?(view, "#pipelines-store-config-synchronized-unlicensed")
+
+      # The click handler refuses it as well as the disabled button.
+      view
+      |> element("#pipelines-store-config-kind-local")
+      |> render_click(%{"choice" => "synchronized"})
+
+      assert has_element?(view, "#pipelines-store-config-kind-local[aria-checked=true]")
+
+      # A crafted post is refused by the resource.
+      view
+      |> with_target(@tab)
+      |> render_submit("save_config", %{"config" => %{"kind" => "synchronized"}})
+
+      assert has_element?(view, "#pipelines-store-config-error")
+      assert stored(ctx.tenant, "solo") == nil
+    end
+
+    test "a value outside the choices is refused", ctx do
+      Licensing.put_test_override(:features, %{synchronized_store: true})
+      put!(ctx.tenant, "odd", "k", "v")
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      open(view, "odd")
+
+      view
+      |> with_target(@tab)
+      |> render_submit("save_config", %{"config" => %{"kind" => "everywhere"}})
+
+      assert has_element?(view, "#pipelines-store-config-form", "Kind cannot be")
+      assert stored(ctx.tenant, "odd") == nil
+    end
+
+    test "without the licence a synchronized store can still be set back to Local", ctx do
+      Licensing.put_test_override(:features, %{synchronized_store: false})
+
+      {:ok, _} =
+        StoreConfig.upsert(
+          ctx.tenant.id,
+          "lapsed",
+          %{kind: :synchronized, on_unavailable: :local},
+          authorize?: false,
+          tenant: ctx.tenant.id
+        )
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      assert has_element?(view, "#pipelines-store-synchronized-#{StoresTab.dom_key("lapsed")}")
+      open(view, "lapsed")
+
+      assert has_element?(
+               view,
+               "#pipelines-store-config-kind-synchronized[aria-checked=true][disabled]"
+             )
+
+      view |> element("#pipelines-store-config-kind-local") |> render_click()
+      refute has_element?(view, "#pipelines-store-config-on-unavailable-field")
+      view |> form("#pipelines-store-config-form") |> render_submit()
+
+      assert stored(ctx.tenant, "lapsed").kind == :local
+      refute has_element?(view, "#pipelines-store-synchronized-#{StoresTab.dom_key("lapsed")}")
+    end
+  end
+
   describe "New store" do
     defp new_store(view, params) do
       view |> element("#pipelines-stores-new") |> render_click()

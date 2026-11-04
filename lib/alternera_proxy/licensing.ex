@@ -86,6 +86,7 @@ defmodule AlterneraProxy.Licensing do
     collaborative_editing
     assistant
     client_auth
+    synchronized_store
   )a
 
   # Features enabled by default even on the free tier. They keep their flag —
@@ -195,6 +196,8 @@ defmodule AlterneraProxy.Licensing do
       "Several users and agents editing one pipeline at the same time; without it, one editor and any number of watchers.",
     client_auth:
       "Client sign-in at reverse sites with API keys, tokens from trusted identity providers and client certificates, groups on proxy users, pipeline conditions that match the caller's groups, and access blocks that say who may run a pipeline.",
+    synchronized_store:
+      "Synchronized pipeline stores: one value per key across the cluster's proxy instances, so a counter or a seen-list holds for the whole cluster.",
     assistant:
       "The assistant sidebar: a super admin chats with an AI agent, on the coding agent installed on the proxy's machine or on a model API, which works through the proxy's own tools."
   }

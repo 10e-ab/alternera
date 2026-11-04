@@ -197,6 +197,8 @@ defmodule AlterneraProxy.MixProject do
       {:warpath, "~> 0.6"},
       {:sweet_xml, "~> 0.7"},
       {:dns_cluster, "~> 0.3.0"},
+      # The owner node of a synchronized pipeline store key (`Pipelines.Store.Ring`).
+      {:ex_hash_ring, "~> 7.0"},
       {:bandit, "~> 1.5"},
       {:tz, "~> 0.28"},
       # Log rotation is handled by Erlang's built-in :logger_std_h handlers

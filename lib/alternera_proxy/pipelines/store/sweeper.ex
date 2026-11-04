@@ -20,6 +20,9 @@ defmodule AlterneraProxy.Pipelines.Store.Sweeper do
     * It drops a pipeline test run's private store (`Store.Scope`) older
       than #{10} minutes: a run drops its own when it ends, so one still
       there is a crashed run's (spec 067).
+    * In a cluster, it drops the rows of synchronized stores this node
+      does not own (`Store.drop_unowned/2`): keys the ring moved away, and
+      a `:local` fallback's rows once their owner answers again.
   """
 
   use GenServer
@@ -29,6 +32,7 @@ defmodule AlterneraProxy.Pipelines.Store.Sweeper do
   alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.Pipelines.Engine
   alias AlterneraProxy.Pipelines.Store
+  alias AlterneraProxy.Pipelines.Store.Ring
   alias AlterneraProxy.Pipelines.Store.Scope
   alias AlterneraProxy.Pipelines.Store.Table
 
@@ -100,6 +104,7 @@ defmodule AlterneraProxy.Pipelines.Store.Sweeper do
     sweep()
     sweep_loaded_versions(:all)
     drop_stale_scopes(System.system_time(:millisecond))
+    drop_unowned()
     schedule()
     {:noreply, state}
   end
@@ -181,6 +186,36 @@ defmodule AlterneraProxy.Pipelines.Store.Sweeper do
           Logger.error("Pipeline store: could not drop #{scoped}: #{inspect(reason)}")
       end
     end)
+  end
+
+  @doc """
+  Runs `Store.drop_unowned/2` for every named store this node holds rows
+  of. Alone, a node owns every key, so there is nothing to do and no
+  store settings are read.
+  """
+  @spec drop_unowned() :: :ok
+  def drop_unowned do
+    if match?([_, _ | _], Ring.members()) do
+      Table.stats()
+      |> :ets.select([
+        {{{:"$1", {:named, :"$2"}}, :_, :_, :_, :_, :_, :_, :_}, [], [{{:"$1", :"$2"}}]}
+      ])
+      |> Enum.reject(fn {tenant, _name} -> Scope.scoped?(tenant) end)
+      |> Enum.each(fn {tenant, name} ->
+        case Store.drop_unowned(tenant, {:named, name}) do
+          {:ok, _count} ->
+            :ok
+
+          {:error, reason} ->
+            Logger.error(
+              "Pipeline store: could not drop the rows of #{name} (tenant #{tenant}) " <>
+                "this node does not own: #{inspect(reason)}"
+            )
+        end
+      end)
+    end
+
+    :ok
   end
 
   defp schedule, do: Process.send_after(self(), :sweep, @interval_ms)
