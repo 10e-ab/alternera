@@ -336,10 +336,15 @@ defmodule AlterneraProxy.Pipelines.Store.ResponseFill do
     |> binary_part(0, 22)
   end
 
+  # A Response cache step's fill carries the head as it reached its Close
+  # (`Pipelines.Runner`'s `keep_fill/3`); every other is kept with the
+  # head the door opened the copy with.
   defp put(target, fill, body) do
+    head = Map.get(target, :head) || fill.head
+
     value = %{
-      "status" => fill.head.status,
-      "headers" => fill.head.headers |> end_to_end() |> pairs(),
+      "status" => head.status,
+      "headers" => head.headers |> end_to_end() |> pairs(),
       "body" => body,
       "trailers" => pairs(fill.trailers)
     }

@@ -169,6 +169,8 @@ defmodule AlterneraProxy.Pipelines.ProxyHook do
   @impl true
   defdelegate abandon_response_fills(exchange), to: Runner
   @impl true
+  defdelegate store_local_fills(exchange, body), to: Runner
+  @impl true
   defdelegate open_fill(fills, head), to: ResponseFill, as: :open
   @impl true
   defdelegate feed_fill(fill, bytes), to: ResponseFill, as: :feed

@@ -40,6 +40,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
       runs the dry run again.
     * `preview_open_inputs`: the bar's Inputs button, the Request end
       selected whatever was, as a click on it does.
+    * `flow_ignore_cache` and `flow_clear_caches`: the bar's Ignore cached
+      entries switch and Clear cached responses, shown when the pipeline
+      has a response cache (`FlowState.toggle_ignore_cache/1`,
+      `FlowState.clear_response_caches/1`); each runs the dry run again.
     * `flow_test_pick` (`id`) and `flow_tests_run`: the
       Tests mode (`FlowTests`); the host starts the run.
     * `flow_execution_pick`, `flow_execution_connect` and
@@ -98,6 +102,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
              preview_inputs_change preview_inputs_reset preview_context_add
              preview_context_remove preview_request_change preview_request_header_add
              preview_request_header_remove preview_open_inputs preview_sampling preview_full_body
+             flow_ignore_cache flow_clear_caches
              flow_test_accept flow_test_delete flow_test_history flow_test_staleness
              flow_tests_run_saved flow_tests_save_preview flow_tests_dismiss
              flow_tests_schedule flow_tests_schedule_change flow_tests_schedule_save
@@ -466,6 +471,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
 
   def handle("preview_open_inputs", _params, state, user),
     do: FlowState.select(state, "request", user)
+
+  def handle("flow_ignore_cache", _params, state, _user), do: FlowState.toggle_ignore_cache(state)
+
+  def handle("flow_clear_caches", _params, state, _user),
+    do: FlowState.clear_response_caches(state)
 
   def handle("preview_sampling", %{"sampling" => %{} = params}, state, _user),
     do: state |> FlowInputs.set_sampling(params) |> FlowState.dry_run_again()

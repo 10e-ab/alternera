@@ -32,6 +32,7 @@ defmodule AlterneraProxy.PluginContractTest do
       %{"calls" => 2, "per_ms" => 1000, "on_refusal" => "skip_to_after"}
     ],
     "circuit_breaker" => [%{}, %{"failures" => 2, "on_refusal" => "skip_to_after"}],
+    "response_cache" => [%{}, %{"key" => "${path}", "ttl" => 60, "on_miss" => "fail"}],
     "close" => [%{"of" => "throttle-1"}],
     "store" => [
       %{"operation" => "get", "store" => "s", "key" => "k"},
@@ -78,9 +79,9 @@ defmodule AlterneraProxy.PluginContractTest do
         case plugin.__plugin__().id do
           id when id in ["configuration", "authorize", "assert_caller"] -> [:request]
           pivot when pivot in ["continue", "upstream"] -> [:pivot]
-          # A Throttle or Circuit breaker step opens in Before, its Close
-          # closes in After (`Pipelines.FlowCheck`).
-          opener when opener in ["throttle", "circuit_breaker"] -> [:request]
+          # A Throttle, Circuit breaker or Response cache step opens in
+          # Before, its Close closes in After (`Pipelines.FlowCheck`).
+          opener when opener in ["throttle", "circuit_breaker", "response_cache"] -> [:request]
           "close" -> [:response]
           _other -> [:request, :response, :on_error]
         end

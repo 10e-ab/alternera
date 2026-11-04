@@ -28,8 +28,10 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
     "lib/alternera_proxy/export_import/pipeline_text.ex" => 2,
     "lib/alternera_proxy/pipelines/callers.ex" => 2,
     # The third: a Close stands at After's top level, paired with its
-    # Throttle or Circuit breaker step; the pairing is the runner's own.
-    "lib/alternera_proxy/pipelines/flow_check.ex" => 3,
+    # Throttle, Circuit breaker or Response cache step; the pairing is the
+    # runner's own. The fourth: a Response cache step's key is warned
+    # about as a cache container's is, from the stored settings.
+    "lib/alternera_proxy/pipelines/flow_check.ex" => 4,
     "lib/alternera_proxy/pipelines/for_each_skips.ex" => 2,
     "lib/alternera_proxy/pipelines/preview.ex" => 2,
     "lib/alternera_proxy/pipelines/preview_upstream.ex" => 1,

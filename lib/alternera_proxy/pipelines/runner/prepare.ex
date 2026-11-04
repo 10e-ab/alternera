@@ -205,19 +205,24 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   # variant per entry (`response?`).
   defp cache_containers(lists) when is_map(lists) do
     for {node, _path} <- Node.flatten(stored_nodes(lists), ""),
-        is_map(node) and Node.type(node) == :cache,
+        is_map(node),
+        response_step?(node) or Node.type(node) == :cache,
         id = Node.id(node),
         into: %{} do
-      response? = Flow.pivot_cache?(node)
+      # A Response cache step keeps its key and store in its settings.
+      response_step? = response_step?(node)
+      source = if response_step?, do: node_get(node, "settings") || %{}, else: node
 
       {id,
        %{
-         key: node_get(node, "key") || CacheKey.default(),
-         store: node_get(node, "store"),
-         response?: response?
+         key: node_get(source, "key") || CacheKey.default(),
+         store: node_get(source, "store"),
+         response?: response_step? or Flow.pivot_cache?(node)
        }}
     end
   end
+
+  defp response_step?(node), do: node_get(node, "plugin") == "response_cache"
 
   # A Store step's invalidate names a container of its own pipeline: it
   # gets the container's key template and store (`Plugins.Store`).
@@ -251,6 +256,25 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   end
 
   defp with_cache_target(step, _identity), do: step
+
+  # A Response cache step (`Plugins.ResponseCache`): its cache is named
+  # and versioned as a container's is (`response_cache/3`), by the step's
+  # id and the pipeline's version, so a save that changes the steps leaves
+  # the old entries unreachable.
+  # Its prepared settings are a response cache's (`Plugins.ResponseCache.init/1`).
+  defp with_response_cache(%{opts: %{type: :cache, on_miss: _on_miss} = cache} = step, identity) do
+    cache = %{
+      cache
+      | id: step.id || step.path,
+        path: step.path,
+        version: Map.get(identity, :cache_version) || "0",
+        dry_run?: Map.get(identity, :dry_run?) == true
+    }
+
+    %{step | opts: cache}
+  end
+
+  defp with_response_cache(step, _identity), do: step
 
   # The steps of the sections a call runs (`flow.call`) may each be the
   # last that produces a value, the call's result (`run_callee/4`): each
@@ -941,6 +965,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
         description: node_get(node, "description")
       })
       |> with_cache_target(ctx.identity)
+      |> with_response_cache(ctx.identity)
       |> with_inline_callee(node, path, ctx)
       |> stranded(ctx)
 

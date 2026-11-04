@@ -285,6 +285,12 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
       source: "step",
       description:
         "A Circuit breaker step, or a Request step's call inside a Circuit breaker, was refused because the circuit is open after repeated failures; nothing was sent. error.status is 503, and the answer's Retry-After says when the circuit lets a trial through."
+    },
+    %{
+      type: "cache_miss",
+      source: "step",
+      description:
+        "A Response cache step with on_miss \"fail\" found no stored response for the request; nothing was sent. error.status is 504, as for a request that asks for only-if-cached."
     }
   ]
 

@@ -47,7 +47,7 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
   # The plugins this module has a rule for. A plugin missing here writes
   # every part (fail-safe), and `SecretPartsTest` fails until someone
   # decides its parts.
-  @known ~w(rewrite transform set script map validate request respond fail configuration authorize assert_caller call for_each return throttle circuit_breaker close continue upstream store)
+  @known ~w(rewrite transform set script map validate request respond fail configuration authorize assert_caller call for_each return throttle circuit_breaker response_cache close continue upstream store)
 
   @doc "The plugin ids this module has a rule of their own for."
   @spec known_plugins() :: [String.t()]
@@ -125,6 +125,7 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
               "return",
               "throttle",
               "circuit_breaker",
+              "response_cache",
               "close",
               "continue",
               "upstream",
@@ -175,6 +176,7 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
               "return",
               "throttle",
               "circuit_breaker",
+              "response_cache",
               "close",
               "continue",
               "upstream"

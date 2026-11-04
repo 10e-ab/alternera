@@ -1,0 +1,161 @@
+defmodule AlterneraProxy.Plugins.ResponseCache do
+  @moduledoc """
+  Caches the response of the rest of the exchange: in Before, the step
+  looks the request up in a store (`Pipelines.Store`); a hit answers at
+  once with the stored response and skips to After below the step's Close
+  (`Plugins.Close`), and a miss runs on through the Implementation and the
+  After steps above the Close, where the Close keeps the response as it
+  reached it.
+
+      %{"id" => "catalog-cache", "plugin" => "response_cache",
+        "settings" => %{"key" => "${method} ${path}", "ttl" => 60}}
+
+  The settings are a response cache container's (`key`, `ttl`, `store`,
+  `wait_ms`, `skip_lookup_when`, `store_when`, `limits`, `response`), all
+  on the step; the Close takes only `of`. `on_miss`: `"run"` (the
+  default) runs on, `"fail"` raises `cache_miss` (504) on a miss, and
+  does not wait for a fill in flight. The runner does the lookup, the
+  single flight and the store (`{:look_up_response, cache}`,
+  `Pipelines.Runner`). A dry run reads entries but never writes one nor
+  leads a flight; a pipeline test reads and writes its own store. It stands
+  in Before only, with its Close in After (`Pipelines.FlowCheck`).
+  """
+
+  use AlterneraProxy.Plugin,
+    id: "response_cache",
+    name: "Response cache",
+    description:
+      "Caches the response of the rest of the exchange: a hit answers here and skips to After below its Close; a miss runs on and its Close in After keeps the response. Before only.",
+    feature: nil
+
+  alias AlterneraProxy.Pipelines.Store.CacheKey
+
+  @default_statuses [200, 203, 204, 301, 404, 410]
+  @setting_keys ~w(key ttl store wait_ms skip_lookup_when store_when limits response on_miss)
+  @limit_keys ~w(max_entries max_value_bytes max_bytes max_body_bytes spill_threshold_bytes)
+  @on_miss ~w(run fail)
+
+  @doc "The keys a step's settings may hold."
+  @spec setting_keys() :: [String.t()]
+  def setting_keys, do: @setting_keys
+
+  @doc "What a miss does: run on, or fail `cache_miss`."
+  @spec on_miss_values() :: [String.t()]
+  def on_miss_values, do: @on_miss
+
+  @doc "The statuses a response cache keeps unless its `response.statuses` says otherwise."
+  @spec default_statuses() :: [100..599]
+  def default_statuses, do: @default_statuses
+
+  # The shape is checked here; the key, the bounds, the store name and the
+  # conditions as a container's are (`Pipelines.FlowCheck`), on a save.
+  @impl true
+  def init(settings) when is_map(settings) or is_nil(settings) do
+    settings = Map.new(settings || %{}, fn {key, value} -> {to_string(key), value} end)
+
+    case Map.keys(settings) -- @setting_keys do
+      [] ->
+        case Map.get(settings, "on_miss", "run") do
+          on_miss when on_miss in @on_miss -> {:ok, config(settings, on_miss)}
+          _other -> {:error, ["on_miss is \"run\" or \"fail\""]}
+        end
+
+      unknown ->
+        {:error, ["unknown setting(s): #{unknown |> Enum.sort() |> Enum.join(", ")}"]}
+    end
+  end
+
+  def init(_settings), do: {:error, ["settings must be an object"]}
+
+  # The shape the runner reads a response cache in (`Runner.Prepare`'s
+  # `response_cache/3` builds a container's the same way); `id`, `path`
+  # and `version` come from the step when the pipeline is prepared.
+  defp config(settings, on_miss) do
+    response = Map.get(settings, "response") || %{}
+
+    %{
+      type: :cache,
+      id: nil,
+      path: nil,
+      disabled: false,
+      waits?: false,
+      key: Map.get(settings, "key") || CacheKey.default(),
+      ttl: whole(Map.get(settings, "ttl")),
+      store: Map.get(settings, "store"),
+      skip_lookup_when: List.wrap(Map.get(settings, "skip_lookup_when")),
+      store_when: Map.get(settings, "store_when"),
+      wait_ms: whole(Map.get(settings, "wait_ms")),
+      limits: limits(Map.get(settings, "limits")),
+      version: "0",
+      dry_run?: false,
+      body_phase: nil,
+      on_miss: on_miss,
+      response: %{
+        statuses: rule(response, "statuses", @default_statuses),
+        cache_authorized: rule(response, "cache_authorized", false) == true,
+        allow_set_cookie: rule(response, "allow_set_cookie", false) == true,
+        status_header: rule(response, "status_header", false) == true
+      }
+    }
+  end
+
+  defp rule(response, key, default) when is_map(response) do
+    case Map.fetch(response, key) do
+      {:ok, value} -> value
+      :error -> Map.get(response, String.to_existing_atom(key), default)
+    end
+  end
+
+  defp rule(_response, _key, default), do: default
+
+  defp whole(value) when is_integer(value) and value >= 0, do: value
+  defp whole(_value), do: nil
+
+  defp limits(%{} = limits) do
+    for {key, value} <- limits,
+        key = to_string(key),
+        key in @limit_keys,
+        is_integer(value),
+        into: %{},
+        do: {key, value}
+  end
+
+  defp limits(_none), do: %{}
+
+  @impl true
+  def requirements(_opts), do: [:request]
+
+  @impl true
+  def sides, do: [:request]
+
+  # The key reads the request head, the variables and the steps before it.
+  @impl true
+  def exchange?(_opts), do: true
+
+  # `{:look_up_response, cache}`: the runner looks it up (`Pipelines.Runner`).
+  @impl true
+  def request(_request, opts, _context), do: {:look_up_response, opts}
+
+  @impl true
+  def editor, do: {:builtin, :response_cache}
+
+  @impl true
+  def describe(settings) do
+    settings = settings || %{}
+
+    ttl =
+      case Map.get(settings, "ttl") do
+        ttl when is_integer(ttl) -> ", kept #{ttl} s"
+        _none -> ""
+      end
+
+    case Map.get(settings, "key") do
+      key when is_binary(key) and key != "" -> "Response cache by #{key}#{ttl}"
+      _default -> "Response cache#{ttl}"
+    end
+  end
+
+  @impl true
+  def raises(%{"on_miss" => "fail"}), do: ["cache_miss"]
+  def raises(_settings), do: []
+end

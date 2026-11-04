@@ -234,6 +234,8 @@ defmodule AlterneraProxy.Pipelines.Preview do
   answered and no step moved to another host or port gets the proxy's own
   404 there, so the upstream node is `"no_upstream"` and the response side
   shows that 404 with no step run on it, as on traffic.
+  `:ignore_cache`, true to run every response cache lookup as a miss that
+  reads no entry (a preview never writes one either way).
   `:inputs`, `%{start: vars, inner: vars}`
   (`Pipelines.PreviewInputs.values/2`), stand in for the pipelines the
   preview does not run: `start` are the variables the steps begin with,
@@ -302,6 +304,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
       |> with_recorded_outputs(Keyword.get(opts, :recorded_outputs))
       |> with_called_drafts(Keyword.get(opts, :called_drafts), tenant_id)
       |> with_trace_steps(Keyword.get(opts, :trace_steps, false))
+      |> with_ignore_cache(Keyword.get(opts, :ignore_cache, false))
 
     {request_result, request_handled} =
       prepared
@@ -973,6 +976,11 @@ defmodule AlterneraProxy.Pipelines.Preview do
   # (`mask/3`). The flow view's preview asks for it.
   defp with_trace_steps(request, true), do: Map.put(request, :pipeline_trace_steps, true)
   defp with_trace_steps(request, _no), do: request
+
+  # `:ignore_cache`: every response cache lookup misses, and reads no entry
+  # (`Runner`'s `ignore_cache?`), so the preview shows the way a miss goes.
+  defp with_ignore_cache(request, true), do: Map.put(request, :pipeline_ignore_cache, true)
+  defp with_ignore_cache(request, _no), do: request
 
   # An outer pipeline with a draft among `:called_drafts` (a wrapper open
   # beside the previewed one) runs as the draft, keeping the stored one's

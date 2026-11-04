@@ -103,7 +103,9 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
   `http_status`, an upstream 4xx as it is and anything else 502; for
   `body_too_large`, 413 for a request body and 502 for a response body;
   for `pipelines_unavailable`, 503 (the proxy could not read the tenant's
-  pipelines, and the client may retry); for `forbidden`, 403 (a pipeline's
+  pipelines, and the client may retry), as for `circuit_open`; 429 or 503
+  for `throttled`; 504 for `cache_miss` (as a cache answers a request for
+  `only-if-cached` it cannot serve); for `forbidden`, 403 (a pipeline's
   access block refused the caller, `Pipelines.Access`); 502 otherwise.
   """
   @spec status(Error.t()) :: 100..599
@@ -127,6 +129,7 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
 
   defp keeps_status?(%Error{type: "throttled"}, status), do: status in [429, 503]
   defp keeps_status?(%Error{type: "forbidden"}, status), do: status == 403
+  defp keeps_status?(%Error{type: "cache_miss"}, status), do: status == 504
 
   defp keeps_status?(%Error{}, _status), do: false
 
@@ -180,6 +183,9 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
 
   def sentence("circuit_open", _status),
     do: "The upstream keeps failing; the pipeline is not calling it for now."
+
+  def sentence("cache_miss", _status),
+    do: "The response is not in the pipeline's cache, and the pipeline answers from it only."
 
   def sentence(_type, _status), do: nil
 

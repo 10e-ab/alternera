@@ -456,17 +456,20 @@ defmodule AlterneraProxy.Plugin do
              }}
 
   @typedoc """
-  The results only the Throttle and Circuit breaker steps and their Close
-  return (`Plugins.ExchangeGuard`, `Plugins.Close`): a step in Before holds
-  the passes it took, or refused with `on_refusal: skip_to_after` answers
-  with its refusal and skips to After below its Close; a Close in After
-  gives back what the step `of` holds. The runner owns what they mean
-  (`Pipelines.Runner`'s `held/3`, `skipped_to_after/5`, `released/3`).
+  The results only the Throttle, Circuit breaker and Response cache steps
+  and their Close return (`Plugins.ExchangeGuard`, `Plugins.ResponseCache`,
+  `Plugins.Close`): a step in Before holds the passes it took, or refused
+  with `on_refusal: skip_to_after` answers with its refusal and skips to
+  After below its Close; a Response cache step asks the runner to look its
+  response up; a Close in After gives back what the step `of` holds. The
+  runner owns what they mean (`Pipelines.Runner`'s `held/3`,
+  `skipped_to_after/5`, `looked_up/3`, `released/3`).
   """
   @type exchange_guard_result ::
           {:hold, list()}
           | {:release, String.t()}
           | {:skip_to_after, atom() | String.t(), String.t(), map()}
+          | {:look_up_response, map()}
 
   @typedoc """
   What `raises/1` answers: error types (slugs, `Plugin.Error.valid_type?/1`),

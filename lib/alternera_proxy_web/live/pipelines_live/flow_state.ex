@@ -33,8 +33,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.ResponseCacheStores
   alias AlterneraProxy.Pipelines.Revisions
   alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxyWeb.Components.CacheOutcome
   alias AlterneraProxyWeb.Components.ExchangeChanges
   alias AlterneraProxyWeb.EditingFeedback
   alias AlterneraProxyWeb.Live.Shared.PipelineEditorHost
@@ -120,6 +122,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           can_write?: boolean(),
           can_replay?: boolean(),
           show_wrappers?: boolean(),
+          ignore_cache?: boolean(),
           draft:
             %{
               session: pid(),
@@ -450,6 +453,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       can_replay?:
         not historical? and TestWriteAccess.granted?(TestWriteAccess.check(user, tenant_id)),
       show_wrappers?: false,
+      # The Preview's "Ignore cached entries" (`toggle_ignore_cache/1`).
+      ignore_cache?: false,
       selected: nil,
       deleted?: false,
       draft: draft && Map.delete(draft, :document),
@@ -750,6 +755,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           %{
             fresh
             | show_wrappers?: state.show_wrappers?,
+              ignore_cache?: ignore_cache?(state),
               show_calls?: state.show_calls?,
               call_overrides: state.call_overrides,
               show_result?: state.show_result?,
@@ -1343,7 +1349,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
     put_dry(
       preview,
-      PreviewSetup.run_with(pipeline, preview.setup, user, state.tenant_id, values, sample)
+      PreviewSetup.run_with(pipeline, preview.setup, user, state.tenant_id, values, sample,
+        ignore_cache: ignore_cache?(state)
+      )
     )
   end
 
@@ -1443,6 +1451,87 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   @spec dry_run_again(t()) :: t()
   def dry_run_again(state), do: redo_dry_run(state, nil)
 
+  # ── response caches in the Preview ──────────────────────────────────
+
+  @doc "Whether the Preview ignores cached responses (`Preview`'s `:ignore_cache`)."
+  @spec ignore_cache?(t()) :: boolean()
+  def ignore_cache?(state), do: Map.get(state, :ignore_cache?, false) == true
+
+  @doc """
+  The Preview's "Ignore cached entries" switched: every response cache
+  lookup of the dry run misses and reads nothing, or reads again; the
+  dry run is due again.
+  """
+  @spec toggle_ignore_cache(t()) :: t()
+  def toggle_ignore_cache(state),
+    do: state |> Map.put(:ignore_cache?, not ignore_cache?(state)) |> dry_run_again()
+
+  @doc """
+  Whether the pipeline as drawn has a response cache: a Response cache
+  step (`Plugins.ResponseCache`) or a cache around the Upstream step
+  (`Pipelines.Flow.pivot_cache?/1`).
+  """
+  @spec response_caches?(t()) :: boolean()
+  def response_caches?(state), do: has_response_cache?(state.drawn_from)
+
+  @doc "Whether the saved pipeline has a response cache whose entries Clear empties."
+  @spec saved_response_caches?(t()) :: boolean()
+  def saved_response_caches?(state),
+    do: not new?(state.pipeline) and has_response_cache?(state.pipeline)
+
+  defp has_response_cache?(pipeline) do
+    pipeline
+    |> Flow.sections()
+    |> Enum.flat_map(fn {name, nodes} -> Node.flatten(nodes, name) end)
+    |> Enum.any?(fn {node, _path} ->
+      is_map(node) and
+        (Flow.pivot_cache?(node) or
+           Map.get(node, "plugin", Map.get(node, :plugin)) == "response_cache")
+    end)
+  end
+
+  @doc """
+  Clears the entries of the saved pipeline's response caches on this
+  instance (`Pipelines.ResponseCacheStores`), for a user who may write
+  the pipeline, and runs the Preview again; the notice says how many were
+  removed, or why none were.
+  """
+  @spec clear_response_caches(t()) :: t()
+  def clear_response_caches(%{can_write?: true} = state) do
+    caches =
+      ResponseCacheStores.caches(to_string(state.pipeline.id), Flow.sections(state.pipeline))
+
+    case ResponseCacheStores.clear(state.tenant_id, caches) do
+      {:ok, removed} ->
+        Logger.info(
+          "Pipeline flow: cleared #{removed} cached responses of pipeline #{state.pipeline.id}"
+        )
+
+        %{state | edit_notice: {:info, cleared_message(removed)}} |> dry_run_again()
+
+      {:error, reason} ->
+        Logger.error(
+          "Pipeline flow: the cached responses of pipeline #{state.pipeline.id} were not cleared: " <>
+            inspect(reason)
+        )
+
+        %{state | edit_notice: {:error, "The cached responses could not be cleared."}}
+    end
+  end
+
+  def clear_response_caches(state) do
+    Logger.warning(
+      "Pipeline flow: refused to clear the cached responses of pipeline #{state.pipeline.id}: " <>
+        "the user may not write it"
+    )
+
+    %{state | edit_notice: {:error, "You may not change this pipeline."}}
+  end
+
+  defp cleared_message(0), do: "No cached responses to clear on this instance."
+  defp cleared_message(1), do: "Cleared 1 cached response on this instance."
+  defp cleared_message(n), do: "Cleared #{n} cached responses on this instance."
+
   @doc """
   A dry run to start, when one is due (the drawn pipeline changed since
   the last): `{state, fun}` with the Preview marked updating, for the
@@ -1457,9 +1546,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     tenant_id = state.tenant_id
     {values, _sample} = FlowInputs.run_values(state, pipeline, user)
     {sample, preview} = FlowInputs.take_sample(preview)
+    opts = [ignore_cache: ignore_cache?(state)]
 
     fun = fn ->
-      {generation, PreviewSetup.run_with(pipeline, setup, user, tenant_id, values, sample)}
+      {generation, PreviewSetup.run_with(pipeline, setup, user, tenant_id, values, sample, opts)}
     end
 
     preview = %{preview | dry_due?: false, dry_gen: generation, updating?: true}
@@ -1807,9 +1897,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   # in the body phase is "responded". A dry run lists the step once per
   # phase instead (`PreviewSetup.outcomes/1`): `outcomes/1` keeps the first
   # of those that was not skipped the same way.
+  # A Response cache step says its lookup (hit, miss, bypass) and its
+  # Close whether it kept the response, as a cache container does
+  # (`CacheOutcome.step/3`).
   defp shown_outcome(step) do
     outcome = phase_outcome(step)
-    %{outcome: outcome, label: outcome_label(outcome, step), time_us: step_time_us(step)}
+
+    case CacheOutcome.step(step_field(step, :plugin), outcome, step_field(step, :summary)) do
+      %{outcome: cached, label: label} ->
+        %{outcome: cached, label: label, time_us: step_time_us(step)}
+
+      nil ->
+        %{outcome: outcome, label: outcome_label(outcome, step), time_us: step_time_us(step)}
+    end
   end
 
   # The time beside the outcome is the step's, every phase it ran in
