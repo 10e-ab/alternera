@@ -2163,7 +2163,10 @@ on HTTP/2 the request-phase decision is a task the codec does not wait
 for (<<h2-pending-decision>>), monitored since 2026-11-02; on HTTP/1.1
 the connection process starts the decision in a task and waits for it
 (`H1PoolForwarder.decide_in_task/2`), since it has one request in flight
-and nothing to serve meanwhile. The response-side phases (the response
+and nothing to serve meanwhile. Both doors name the connection process as
+the exchange's owner (`pipeline_owner` on the request), so a flight the
+decision leads, a cache step's or a response cache's, is led by the
+connection and outlives the task. The response-side phases (the response
 head's steps, a held request or response body's steps, On error for an
 upstream failure) run in a task too: on HTTP/1.1 one the connection
 process waits for (`Streaming.PhaseTask.phase/3`), on HTTP/2 one the
@@ -3969,7 +3972,9 @@ a task. Later callers park in a `GenServer.call` for at most
 (the server monitors it) or runs past its lead time (the larger of the
 wait and the pipeline's deadline): they run uncached and store nothing.
 A caller whose wait ends first runs uncached (`wait_timeout`). A leader
-is `{pid, exchange id}`; a process never waits on a flight it leads for
+is `{pid, exchange id}`, the pid the request's `pipeline_owner` (the
+connection that runs the decision in a task, `Runner.flight_owner/1`),
+else the caller's own; a process never waits on a flight it leads for
 another exchange (an HTTP/2 connection serves many streams), it gets
 `:go` at once. A phase whose walk stops (an answer, an uncaught error)
 before a fill's last phase abandons the fills it leaves open

@@ -3550,13 +3550,19 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   # The process a flight is led by: the one that serves the exchange and
   # completes the fill as the response arrives. That is this process, unless
-  # the request names another as `pipeline_owner`: the HTTP/2 codec runs the
-  # request-phase decision in a task of its own and names itself, so the
-  # flight outlives the task, its waiters are released by the codec's
-  # `release_stream/3` (`Flight.release/1` under the codec's pid), and the
-  # response-side fill, which runs in the codec, finds the flight it leads.
-  defp flight_owner(%{msg: %{pipeline_owner: pid}}) when is_pid(pid), do: pid
+  # the request names another as `pipeline_owner`: both doors run the
+  # request-phase decision in a task of its own and name themselves, so the
+  # flight outlives the task, its waiters are released by the HTTP/2
+  # codec's `release_stream/3` (`Flight.release/1` under the codec's pid),
+  # and the response-side fill, which runs in the door, finds the flight it
+  # leads. A response cache's flight is led the same way
+  # (`join_response_flight/3`), so a miss that comes while the first
+  # response is still streaming waits for its entry.
+  defp flight_owner(%{msg: request}), do: request_owner(request)
   defp flight_owner(_frame), do: self()
+
+  defp request_owner(%{pipeline_owner: pid}) when is_pid(pid), do: pid
+  defp request_owner(_request), do: self()
 
   defp join_flight(node, frame, target) do
     flight_key = {target.tenant, target.ref, target.entry_key}
@@ -4007,7 +4013,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   defp join_response_flight(cache, request, target) do
     flight_key = {target.tenant, target.ref, target.entry_key}
-    leader = {self(), Map.get(request, :id) || make_ref()}
+    leader = {request_owner(request), Map.get(request, :id) || make_ref()}
     wait_ms = cache.wait_ms || Store.settings(target.tenant).cache_wait_ms
     wait_ms = Flight.wait_ms(wait_ms, nil)
 
