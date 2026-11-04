@@ -69,7 +69,10 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Quota do
     used = pending + shared(table, row_key)
 
     if used > limit.requests do
-      :ets.update_counter(table, row_key, {2, -1})
+      # Clamped at 0: a flush between the count and this take-back has
+      # already moved the one into `shared`, and a negative pending would
+      # hide the next real request from the database.
+      :ets.update_counter(table, row_key, {2, -1, 0, 0})
       answer(used - 1, limit.requests, window_end, now)
     else
       {:ok, state(limit.requests - used, window_end, now)}
