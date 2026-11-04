@@ -256,3 +256,5 @@ Settled with the user on 2026-11-04:
    not copied: a change to the row's kind (a new synchronized row, or one
    removed) clears the store on every member node
    (`Store.clear_on_every_node/2`), so no node's old rows become values.
+   A write routed by the old kind before a node hears of the change can
+   still land after the clear; the internals guide says where it ends up.

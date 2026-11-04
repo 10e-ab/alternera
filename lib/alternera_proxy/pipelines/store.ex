@@ -525,8 +525,7 @@ defmodule AlterneraProxy.Pipelines.Store do
     for part <- String.split(text, ",", trim: true),
         [name, seq] <- [String.split(part, "=", parts: 2)],
         {seq, ""} <- [Integer.parse(seq)],
-        n = existing_node(name),
-        n != nil,
+        n when n != nil <- [existing_node(name)],
         into: %{},
         do: {n, seq}
   end

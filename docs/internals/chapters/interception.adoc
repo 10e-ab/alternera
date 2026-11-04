@@ -3811,6 +3811,15 @@ node, which a closed connection does at once and a silent one after the
 distribution tick time, its keys have new owners and start empty: rows
 are never handed over.
 
+A change of a store's kind clears it on every member
+(`Store.clear_on_every_node/2`), but each node routes by its cached
+`StoreConfig` until the `Limits` broadcast reaches it. A write routed by
+the old kind in that window can land after the clear: on a node that no
+longer owns the key once the store turned synchronized, where the
+sweeper's `drop_unowned/0` removes it, or on the old owner once it
+turned local, where it stays that node's value until it expires or is
+evicted.
+
 `clear/2`, `drop_store/2`, `drop_tenant/1`, `entries/3`, `list_keys/3`
 and `stats/2` ask every member (`:erpc.send_request/4`, then
 `receive_response/2` with the same timeout) and merge the answers: counts
