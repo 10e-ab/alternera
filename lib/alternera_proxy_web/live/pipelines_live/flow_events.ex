@@ -18,7 +18,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
       `flow_add_path_label` adds the path label a new pipeline is offered.
     * `flow_add_at` (a **+** on the canvas: `list`, `index`), then
       `flow_add_filter` and `flow_add` (`picked`) in the picker;
-      `flow_add_error_switch`: On error's Add a Choice per error
+      `flow_add_error_switch`: On error's Add a Choice per error (with a
+      `type`, a row's + branch: that error's branch alone)
       (`OnErrorRaises`); `flow_move`
       (`path`, `list`, `index`: a step dropped on a place, from the
       `FlowCanvas` hook), `flow_move_by` (`path`, `step` -1 or 1) and
@@ -226,6 +227,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
 
   def handle("flow_add", %{"picked" => picked}, state, user) when is_binary(picked),
     do: FlowEditing.add(state, picked, user)
+
+  def handle("flow_add_error_switch", %{"type" => type}, state, user)
+      when is_binary(type) and type != "",
+      do: FlowEditing.add_error_switch(state, user, type)
 
   def handle("flow_add_error_switch", _params, state, user),
     do: FlowEditing.add_error_switch(state, user)

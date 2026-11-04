@@ -4,7 +4,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaisesTest do
   in the Parallel editor and on the canvas: a row per type with its
   status and the steps that raise it, the handled badge, the others row,
   the any-step line, and the button that adds a Choice per error, then
-  only the branches for new ones.
+  only the branches for new ones, or one row's branch alone.
   """
 
   use AlterneraProxyWeb.ConnCase, async: true
@@ -129,6 +129,38 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaisesTest do
       assert has_element?(view, "#{list}-type-validation-handled")
     end
 
+    test "with the choice there, a row's + branch adds that error's branch alone",
+         %{conn: conn, pipeline: pipeline, key: key} do
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      list = "#pipeline-on_error-raises"
+
+      # No choice yet: the rows have no button of their own.
+      refute has_element?(view, "#{list}-type-no_route-add")
+      view |> element("#{list}-switch") |> render_click()
+      [choice] = on_error(key)
+      refute has_element?(view, "#{list}-type-no_route-add")
+
+      for plugin <- ["validate", "request"] do
+        view
+        |> element("#pipeline-add-step-before")
+        |> render_change(%{
+          "_target" => ["add_step", "before"],
+          "add_step" => %{"before" => plugin}
+        })
+      end
+
+      assert has_element?(view, "#{list}-type-validation-add", "+ branch")
+      assert has_element?(view, "#{list}-type-http_status-add")
+      view |> element("#{list}-type-validation-add") |> render_click()
+
+      assert [choice2] = on_error(key)
+      assert branch_types(choice2) == branch_types(choice) ++ ["validation"]
+      assert has_element?(view, "#{list}-type-validation-handled")
+      refute has_element?(view, "#{list}-type-validation-add")
+      assert has_element?(view, "#{list}-type-http_status-add")
+      assert has_element?(view, "#{list}-switch")
+    end
+
     test "a step the list names brings its card into view", %{conn: conn, pipeline: pipeline} do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
 
@@ -191,6 +223,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaisesTest do
       assert [choice2] = on_error(key)
       assert branch_types(choice2) == branch_types(choice) ++ ["validation"]
       assert Enum.all?(choice2["branches"], &match?(%{"_eid" => _}, &1))
+    end
+
+    test "a row's + branch adds that error's branch alone",
+         %{conn: conn, pipeline: pipeline, key: key} do
+      view = open(conn, pipeline)
+      render_hook(view, "select_node", %{"path" => "pipeline"})
+      list = "#pipeline-flow-on_error-raises"
+
+      view |> element("#{list}-switch") |> render_click()
+      [choice] = on_error(key)
+      settle(view)
+
+      for plugin <- ["validate", "request"] do
+        render_hook(view, "flow_add_at", %{"list" => "before", "index" => "1"})
+        render_hook(view, "flow_add", %{"picked" => plugin})
+      end
+
+      settle(view)
+      view |> element("#{list}-type-validation-add") |> render_click()
+
+      assert [choice2] = on_error(key)
+      assert branch_types(choice2) == branch_types(choice) ++ ["validation"]
+      settle(view)
+      refute has_element?(view, "#{list}-type-validation-add")
+      assert has_element?(view, "#{list}-type-http_status-add")
     end
   end
 end

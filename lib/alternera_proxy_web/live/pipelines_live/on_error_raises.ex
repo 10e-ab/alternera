@@ -16,7 +16,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaises do
   choice that switches on error types (`switch/1`: enabled, at its top
   level, every condition of its branches an `error` condition on the
   type), the button adds the branches for the new types to that choice
-  instead, never removing one. The Parallel editor changes its tree
+  instead, never removing one. Once that choice is there, each type not
+  handled yet also has a **+ branch** button of its own on its row, which
+  adds the branch for that type alone (`only/2`; the click carries the
+  type as `phx-value-type`). The Parallel editor changes its tree
   (`tree_change/2`, `Editor.Events`' `add_error_switch`), the canvas
   sends the session's operations (`ops/1`, `FlowEditing.add_error_switch/2`):
   either way an ordinary draft change. A read-only editor shows the list
@@ -100,6 +103,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaises do
 
   defp field(map, key), do: Map.get(map, key, Map.get(map, String.to_existing_atom(key)))
 
+  @doc """
+  `summary` narrowed to one type: `missing` holds `type` alone when it is
+  among the types not handled yet, else nothing (a click on a row whose
+  type a branch handles by now adds nothing). A nil `type` keeps every
+  missing type, the list's own button.
+  """
+  @spec only(summary(), String.t() | nil) :: summary()
+  def only(summary, nil), do: summary
+
+  def only(%{missing: missing} = summary, type) when is_binary(type),
+    do: %{summary | missing: Enum.filter(missing, &(&1 == type))}
+
   @doc "The condition a branch for `type` holds: the error's type equals it."
   @spec condition(String.t()) :: map()
   def condition(type),
@@ -164,11 +179,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaises do
   document `doc` (`Editing.Document`): an `insert_node` of a new choice,
   or an `add_branch` and an `add_condition` per new type on its switch,
   the editing ids given from the document's counter so the condition
-  names its branch. `{:error, message}` when there is nothing to add.
+  names its branch. `type` narrows it to that one type (`only/2`).
+  `{:error, message}` when there is nothing to add.
   """
-  @spec ops(map()) :: {:ok, [map()]} | {:error, String.t()}
-  def ops(doc) do
-    case summary(doc) do
+  @spec ops(map(), String.t() | nil) :: {:ok, [map()]} | {:error, String.t()}
+  def ops(doc, type \\ nil) do
+    case doc |> summary() |> only(type) do
+      %{missing: []} when is_binary(type) ->
+        {:error, "The error #{type} has its branch already."}
+
       %{missing: []} ->
         {:error, "Every error listed has its branch already."}
 
@@ -215,7 +234,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaises do
   `source_attrs` turns a step that raises (`%{id, path,
   plugin}`) into the attributes of the button that brings it into view,
   or nil to show it as text; `switch_attrs` are the attributes of the
-  Add button, nil for a read-only editor (no button).
+  Add button, nil for a read-only editor (no button). A row's **+ branch**
+  button takes the same attributes plus `phx-value-type`.
   """
   attr :id, :string, required: true
   attr :summary, :map, required: true
@@ -284,6 +304,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaises do
               >
                 → {entry.status}
               </span>
+              <button
+                :if={@switch_attrs && @summary.switch && not entry.handled?}
+                type="button"
+                id={"#{@id}-type-#{EditorTree.dom(entry.type)}-add"}
+                class="alternera-btn alternera-btn-outline alternera-btn-xs"
+                phx-value-type={entry.type}
+                title={"Add a branch for #{entry.type} to On error's choice"}
+                {@switch_attrs}
+              >
+                + branch
+              </button>
               <.alternera_badge
                 :if={entry.handled?}
                 id={"#{@id}-type-#{EditorTree.dom(entry.type)}-handled"}
