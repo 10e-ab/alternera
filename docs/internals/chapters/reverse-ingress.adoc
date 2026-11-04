@@ -639,6 +639,30 @@ too. A method the site does not accept is not looked at. Only the
 `:tenant_token` method reads the `client_auth` licence, and refuses its
 tokens without it; the others obey a stored policy with or without it.
 
+A refusal says whose failure it is. A method answers `{:error, detail}`
+when the credential does not sign in (an unknown, revoked or expired key, a
+signature that does not verify, a token of the wrong type or audience, a
+certificate of no proxy user) and `{:unavailable, detail}` when the proxy
+could not check it: a key, issuer or subject mapping that could not be read
+(`ApiKeySignIn`, `JwtSignIn`'s cache), an issuer's key set that cannot be
+had (`JwksCache`), the tenant's own key set, or the `client_auth` licence a
+tenant token needs. `check/3` returns `{:failed, detail}` when any method
+answered an error, and `{:refuse, detail}` for nothing presented where the
+site requires it, two callers, or only unavailable checks. Both are 401.
+
+Only `{:failed, detail}` counts: the codecs record it against the client
+address in `Proxy.AuthRateLimiter` (the reverse context's `client_ip`, else
+the codec's; both are the socket's peer, as the reverse ports read no PROXY
+header, so behind a balancer every caller shares its address), the limiter the
+forward door counts wrong passwords in, with the same
+`failed_auth_max_attempts` (10) and `failed_auth_block_duration_ms`
+(60,000). At a site that signs callers in (`ReverseSignIn.signs_in?/1`), a
+blocked address is answered 429 with `Retry-After` until the block ends
+(`AuthRateLimiter.blocked_for_ms/1`, rounded up to whole seconds, at least
+one) before its credential is looked at, so a caller guessing keys pays for
+each wrong one. A proxy that cannot check credentials blocks nobody, and an
+`:open` site never consults the limiter. The limiter counts per node.
+
 ==== API keys
 
 `Proxy.ApiKeySignIn.attempt/3` reads a key from `api_key_header`, or else
@@ -897,7 +921,11 @@ header, under the tenant's redaction. An API key is always removed.
   request without a body keeps the connection open; one with a body is
   answered `Connection: close` with its body unread, so a caller that has
   not signed in cannot make the proxy read an upload. A WebSocket
-  handshake takes the same path.
+  handshake takes the same path. A blocked address gets
+  `serve_sign_in_blocked/3` instead, through the same
+  `serve_sign_in_refusal/6`: 429 with `Retry-After`, body `Too Many
+  Requests`, recorded as `{:proxy_refused, :sign_in_blocked}`; it is not
+  logged per request, since the limiter logs the block once.
 * `H2HolderCodec.sign_in_stream/5` runs after the outage check of
   `dispatch_valid_stream/5`. A signed-in stream carries its `auth_info` in
   its arrival and then its pending meta, and every read of the caller for
@@ -906,7 +934,8 @@ header, under the tenant's redaction. An API key is always removed.
   `refuse_unauthenticated/6`: 401 on the stream through
   `send_bridge_refused/5`, recorded through `emit_bridge_refusal_recording/3`,
   and `RST_STREAM(NO_ERROR)` after it while the client is still sending.
-  The connection carries on.
+  A blocked address gets `refuse_sign_in_blocked/6`, the 429 the HTTP/1.1
+  door sends, the same way. The connection carries on.
 
 === Write errors
 

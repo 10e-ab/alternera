@@ -22,6 +22,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyJwtCertSignInTest do
   import AlterneraProxy.TestHelpers, only: [assert_eventually: 1, create_proxy_user: 2]
 
   alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Proxy.AuthRateLimiter
   alias AlterneraProxy.Proxy.CallerAssertion
   alias AlterneraProxy.Proxy.JwtSignIn
   alias AlterneraProxy.SecureIngressTestHelpers
@@ -148,6 +149,30 @@ defmodule AlterneraProxy.Integration.ReverseProxyJwtCertSignInTest do
 
         refute headers =~ token
       end)
+    end
+
+    test "a forged token counts against the address, a key set out of reach does not", ctx do
+      assert {:ok, %{status: 401}} =
+               h1_request(ctx.http_port, "GET", "/jwt-forged-counted", [
+                 {"Host", ctx.host},
+                 {"Authorization", "Bearer " <> token(signing_key(), ctx.claims)}
+               ])
+
+      assert AuthRateLimiter.get_failure_count("127.0.0.1") == 1
+
+      JwtSignIn.clear()
+      Stub.stub(fn _req -> {:ok, %{status: 503, headers: [], body: "down"}} end)
+
+      for _ <- 1..12 do
+        assert {:ok, %{status: 401}} =
+                 h1_request(ctx.http_port, "GET", "/jwt-idp-down", [
+                   {"Host", ctx.host},
+                   {"Authorization", "Bearer " <> token(ctx.key, ctx.claims)}
+                 ])
+      end
+
+      assert AuthRateLimiter.get_failure_count("127.0.0.1") == 1
+      refute AuthRateLimiter.blocked?("127.0.0.1")
     end
 
     test "a pipeline's access block reads the token's scopes", ctx do
@@ -342,7 +367,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyJwtCertSignInTest do
                ~s(ClientCertificate realm="api")
     end
 
-    test "a certificate registered to no one is refused", ctx do
+    test "a certificate registered to no one is refused and counted", ctx do
       stranger = MtlsFixtures.stranger_client()
 
       assert {:ok, %{status: 401}} =
@@ -351,6 +376,8 @@ defmodule AlterneraProxy.Integration.ReverseProxyJwtCertSignInTest do
                  path: "/cert-stranger",
                  ssl: [certs_keys: [%{cert: stranger.cert_der, key: stranger.key}]]
                )
+
+      assert AuthRateLimiter.get_failure_count("127.0.0.1") == 1
     end
 
     test "a site that does not accept certificates does not look at one", ctx do

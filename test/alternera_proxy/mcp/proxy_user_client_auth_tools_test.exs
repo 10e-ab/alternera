@@ -141,7 +141,7 @@ defmodule AlterneraProxy.Mcp.ProxyUserClientAuthToolsTest do
     assert {:ok, %{active: false}} =
              run(:update_proxy_user_api_key, %{api_key_id: key_id, active: false}, tenant, actor)
 
-    assert {:refuse, _} = ReverseSignIn.check(reverse, bearer, tenant.id)
+    assert {:failed, _} = ReverseSignIn.check(reverse, bearer, tenant.id)
 
     assert {:ok, %{deleted: true}} =
              run(:delete_proxy_user_api_key, %{api_key_id: key_id}, tenant, actor)

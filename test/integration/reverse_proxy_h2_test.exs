@@ -33,6 +33,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
 
   alias AlterneraProxy.JwtTestHelpers
   alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Proxy.AuthRateLimiter
   alias AlterneraProxy.Proxy.ConnectionTracker
   alias AlterneraProxy.Proxy.JwtSignIn
   alias AlterneraProxy.Proxy.Streaming.H2FrameRouter
@@ -820,6 +821,57 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
                  exchange_rows(ctx.tenant.id, "/h2-bad-key", "status_code, request_headers::text")
 
         refute bad_headers =~ ctx.key
+      end)
+    end
+
+    test "ten streams with keys that do not sign in block the address: 429", ctx do
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      request = fn pair, sid, path, extra ->
+        send_request(
+          sock,
+          pair,
+          sid,
+          [
+            {":method", "GET"},
+            {":scheme", "https"},
+            {":authority", ctx.host_a},
+            {":path", path}
+          ] ++ extra
+        )
+      end
+
+      pair = request.(pair, 1, "/h2-uncounted", [])
+      assert {"401", _body, ps, pair} = read_response(sock, ps, pair, 1)
+      assert AuthRateLimiter.get_failure_count("127.0.0.1") == 0
+
+      {ps, pair} =
+        Enum.reduce(1..10, {ps, pair}, fn n, {ps, pair} ->
+          sid = 1 + 2 * n
+
+          pair =
+            request.(pair, sid, "/h2-guess", [{"authorization", "Bearer " <> ctx.key <> "x"}])
+
+          assert {"401", _body, ps, pair} = read_response(sock, ps, pair, sid)
+          {ps, pair}
+        end)
+
+      pair = request.(pair, 23, "/h2-blocked", [{"authorization", "Bearer " <> ctx.key}])
+      assert {"429", headers, _ps, _pair} = read_response_head(sock, ps, pair, 23)
+      assert String.to_integer(header_value(headers, "retry-after")) in 1..60
+      refute_receive {:upstream_h1_head, _}, 200
+      :ssl.close(sock)
+
+      assert_eventually(fn ->
+        assert [[429, "proxy_refused", "sign_in_blocked", "not_called", headers]] =
+                 exchange_rows(
+                   ctx.tenant.id,
+                   "/h2-blocked",
+                   "status_code, termination, termination_reason, upstream, request_headers::text"
+                 )
+
+        refute headers =~ ctx.key
       end)
     end
 

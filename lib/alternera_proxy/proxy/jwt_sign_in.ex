@@ -88,10 +88,14 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
   @doc """
   The answer for the bearer `token` at `reverse` (`site_id`,
   `trusted_issuer_ids`) of tenant `tenant_id`: `:absent` when it is no JWT of
-  an issuer the site trusts, `{:ok, identity}` or `{:error, detail}`.
+  an issuer the site trusts, `{:ok, identity}`, `{:error, detail}` when it
+  does not sign in, or `{:unavailable, detail}` when the proxy could not
+  check it: the issuer, its key set or the token's subject mapping could
+  not be read. An unavailable check is not the caller's failure, and
+  `Proxy.ReverseSignIn` does not count it against the address.
   """
   @spec check(map(), String.t() | nil, String.t()) ::
-          :absent | {:ok, identity()} | {:error, String.t()}
+          :absent | {:ok, identity()} | {:error, String.t()} | {:unavailable, String.t()}
   def check(_reverse, nil, _tenant_id), do: :absent
 
   def check(reverse, token, tenant_id) do
@@ -100,6 +104,7 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
       case verify(issuer, header, token) do
         {:ok, claims} -> sign_in(issuer, claims, reverse.site_id)
         {:error, detail} -> {:error, "token of issuer #{issuer.id}: #{detail}"}
+        {:unavailable, detail} -> {:unavailable, "token of issuer #{issuer.id}: #{detail}"}
       end
     end
   end
@@ -144,9 +149,9 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
         {:ok, _other} ->
           {:cont, acc}
 
-        {:error, detail} ->
-          Logger.error("[JwtSignIn] trusted issuer #{id} could not be read: #{inspect(detail)}")
-          {:cont, if(acc == :absent, do: {:error, detail}, else: acc)}
+        {:unavailable, detail} ->
+          Logger.error("[JwtSignIn] trusted issuer #{id} could not be read: #{detail}")
+          {:cont, if(acc == :absent, do: {:unavailable, detail}, else: acc)}
       end
     end)
     |> case do
@@ -160,10 +165,19 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
     kid = header["kid"]
 
     with :ok <- allowed_alg(alg),
-         {:ok, keys} <- JwksCache.keys(issuer, kid),
+         {:ok, keys} <- issuer_keys(issuer, kid),
          {:ok, claims} <- verify_with(keys, alg, kid, token),
          :ok <- access_token_type(header, claims) do
       check_claims(issuer, claims)
+    end
+  end
+
+  # A key set that cannot be had (`JwksCache` logs why) is the proxy's
+  # failure, not the caller's.
+  defp issuer_keys(issuer, kid) do
+    case JwksCache.keys(issuer, kid) do
+      {:ok, keys} -> {:ok, keys}
+      {:error, detail} -> {:unavailable, detail}
     end
   end
 
@@ -300,8 +314,8 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
            }}
         end
 
-      {:error, detail} ->
-        {:error, detail}
+      {:unavailable, detail} ->
+        {:unavailable, detail}
     end
   end
 
@@ -465,7 +479,7 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
                 "refused: #{inspect(error)}"
             )
 
-            {:error, "lookup failed"}
+            {:unavailable, "lookup failed"}
         end
     end
   rescue
@@ -475,7 +489,7 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
           "refused: #{Exception.message(error)}"
       )
 
-      {:error, "lookup failed"}
+      {:unavailable, "lookup failed"}
   end
 
   defp table?, do: :ets.info(@table, :size) != :undefined

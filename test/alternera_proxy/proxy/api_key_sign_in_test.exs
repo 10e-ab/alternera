@@ -122,17 +122,17 @@ defmodule AlterneraProxy.Proxy.ApiKeySignInTest do
 
       assert ReverseSignIn.check(reverse, [], ctx.tenant.id) == :anonymous
       assert ReverseSignIn.check(reverse, bearer("upstream-token"), ctx.tenant.id) == :anonymous
-      assert {:refuse, _} = ReverseSignIn.check(reverse, bearer(ctx.key <> "x"), ctx.tenant.id)
+      assert {:failed, _} = ReverseSignIn.check(reverse, bearer(ctx.key <> "x"), ctx.tenant.id)
     end
 
     test "another tenant's site refuses the key", ctx do
       other = TestHelpers.create_tenant()
-      assert {:refuse, _} = ReverseSignIn.check(ctx.reverse, bearer(ctx.key), other.id)
+      assert {:failed, _} = ReverseSignIn.check(ctx.reverse, bearer(ctx.key), other.id)
     end
 
     test "a site the user may not sign in at refuses it, all sites accepts it", ctx do
       elsewhere = %{ctx.reverse | site_id: Ecto.UUID.generate()}
-      assert {:refuse, _} = ReverseSignIn.check(elsewhere, bearer(ctx.key), ctx.tenant.id)
+      assert {:failed, _} = ReverseSignIn.check(elsewhere, bearer(ctx.key), ctx.tenant.id)
 
       {:ok, _} =
         ctx.user
@@ -149,14 +149,14 @@ defmodule AlterneraProxy.Proxy.ApiKeySignInTest do
       assert {:signed_in, _, _} = ReverseSignIn.check(ctx.reverse, bearer(ctx.key), ctx.tenant.id)
 
       assert {:ok, _} = update_key(ctx.key_record, ctx.admin, ctx.tenant, %{active: false})
-      assert {:refuse, _} = ReverseSignIn.check(ctx.reverse, bearer(ctx.key), ctx.tenant.id)
+      assert {:failed, _} = ReverseSignIn.check(ctx.reverse, bearer(ctx.key), ctx.tenant.id)
     end
 
     test "deleting a key applies on the next request", ctx do
       assert {:signed_in, _, _} = ReverseSignIn.check(ctx.reverse, bearer(ctx.key), ctx.tenant.id)
 
       assert :ok = Ash.destroy(ctx.key_record, actor: ctx.admin, tenant: ctx.tenant.id)
-      assert {:refuse, _} = ReverseSignIn.check(ctx.reverse, bearer(ctx.key), ctx.tenant.id)
+      assert {:failed, _} = ReverseSignIn.check(ctx.reverse, bearer(ctx.key), ctx.tenant.id)
     end
 
     test "an inactive proxy user refuses its keys", ctx do
@@ -168,7 +168,7 @@ defmodule AlterneraProxy.Proxy.ApiKeySignInTest do
         )
         |> Ash.update(actor: ctx.admin, tenant: ctx.tenant.id)
 
-      assert {:refuse, _} = ReverseSignIn.check(ctx.reverse, bearer(ctx.key), ctx.tenant.id)
+      assert {:failed, _} = ReverseSignIn.check(ctx.reverse, bearer(ctx.key), ctx.tenant.id)
     end
 
     test "an expired key is refused", ctx do
@@ -177,7 +177,7 @@ defmodule AlterneraProxy.Proxy.ApiKeySignInTest do
           expires_at: DateTime.add(DateTime.utc_now(), -1, :second)
         })
 
-      assert {:refuse, _} =
+      assert {:failed, _} =
                ReverseSignIn.check(
                  ctx.reverse,
                  bearer(key.__metadata__.plaintext_key),

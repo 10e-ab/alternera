@@ -4,7 +4,9 @@ defmodule AlterneraProxy.Integration.ReverseProxySignInTest do
   `H1PoolForwarder.forward_admitted_request/2`): the site's `sign_in`
   policy, the key removed before the upstream and the recording see it, a
   refusal answered 401 and recorded as `proxy_refused` / `unauthenticated`,
-  and the answer decided per request on a keep-alive connection. The
+  ten failed sign-ins from an address answered 429 (`sign_in_blocked`) until
+  the block lapses, and the answer decided per request on a keep-alive
+  connection. The
   HTTP/2 door's twin is in `ReverseProxyH2Test`.
   """
 
@@ -22,6 +24,7 @@ defmodule AlterneraProxy.Integration.ReverseProxySignInTest do
 
   alias AlterneraProxy.Accounts.ProxyUserApiKey
   alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Proxy.AuthRateLimiter
   alias AlterneraProxy.TrafficRepo
 
   setup do
@@ -191,6 +194,75 @@ defmodule AlterneraProxy.Integration.ReverseProxySignInTest do
       end
     end
 
+    test "ten keys that do not sign in block the address: 429, even for a good key", ctx do
+      for n <- 1..10 do
+        assert {:ok, %{status: 401}} =
+                 h1_request(ctx.http_port, "GET", "/guess-#{n}", [
+                   {"Host", ctx.host},
+                   {"Authorization", "Bearer " <> ctx.key <> "x"}
+                 ])
+      end
+
+      assert {:ok, blocked} =
+               h1_request(ctx.http_port, "GET", "/blocked", [
+                 {"Host", ctx.host},
+                 {"Authorization", "Bearer " <> ctx.key}
+               ])
+
+      assert blocked.status == 429
+      assert blocked.body == "Too Many Requests"
+      assert String.to_integer(header_value(blocked.headers, "retry-after")) in 1..60
+      assert upstream_request_count(ctx.upstream) == 0
+
+      assert_eventually(fn ->
+        assert [[429, "proxy_refused", "sign_in_blocked", "not_called", headers]] =
+                 exchange_rows(
+                   ctx.tenant.id,
+                   "/blocked",
+                   "status_code, termination, termination_reason, upstream, request_headers::text"
+                 )
+
+        refute headers =~ ctx.key
+      end)
+    end
+
+    test "a request without a key is refused but not counted", ctx do
+      for _ <- 1..12 do
+        assert {:ok, %{status: 401}} =
+                 h1_request(ctx.http_port, "GET", "/no-key-again", [{"Host", ctx.host}])
+      end
+
+      assert AuthRateLimiter.get_failure_count("127.0.0.1") == 0
+
+      assert {:ok, %{status: 200}} =
+               h1_request(ctx.http_port, "GET", "/after-no-keys", [
+                 {"Host", ctx.host},
+                 {"Authorization", "Bearer " <> ctx.key}
+               ])
+    end
+
+    test "the block lapses", ctx do
+      shorten_block!(300)
+
+      for _ <- 1..10 do
+        assert {:ok, %{status: 401}} =
+                 h1_request(ctx.http_port, "GET", "/lapse-guess", [
+                   {"Host", ctx.host},
+                   {"Authorization", "Bearer " <> ctx.key <> "x"}
+                 ])
+      end
+
+      signed_in = fn ->
+        h1_request(ctx.http_port, "GET", "/lapsed", [
+          {"Host", ctx.host},
+          {"Authorization", "Bearer " <> ctx.key}
+        ])
+      end
+
+      assert {:ok, %{status: 429}} = signed_in.()
+      assert_eventually(fn -> assert {:ok, %{status: 200}} = signed_in.() end)
+    end
+
     test "the caller's groups are matched by a pipeline", ctx do
       insert_pipeline(%{
         tenant_id: ctx.tenant.id,
@@ -342,6 +414,14 @@ defmodule AlterneraProxy.Integration.ReverseProxySignInTest do
     end
   end
 
+  test "an open site does not refuse a blocked address", ctx do
+    for _ <- 1..10, do: AuthRateLimiter.record_failure("127.0.0.1")
+    assert AuthRateLimiter.blocked?("127.0.0.1")
+
+    assert {:ok, %{status: 200}} =
+             h1_request(ctx.http_port, "GET", "/open-blocked", [{"Host", ctx.host}])
+  end
+
   test "an open site passes the key through untouched", ctx do
     assert {:ok, %{status: 200}} =
              h1_request(ctx.http_port, "GET", "/open", [
@@ -351,6 +431,18 @@ defmodule AlterneraProxy.Integration.ReverseProxySignInTest do
 
     assert [forwarded] = upstream_requests(ctx.upstream)
     assert forwarded =~ ctx.key
+  end
+
+  # The limiter reads its block duration from :persistent_term on each failure.
+  defp shorten_block!(ms) do
+    key = {AuthRateLimiter, :block_duration_ms}
+    original = :persistent_term.get(key, nil)
+
+    on_exit(fn ->
+      if original, do: :persistent_term.put(key, original), else: :persistent_term.erase(key)
+    end)
+
+    :persistent_term.put(key, ms)
   end
 
   defp put_client_auth_feature do
