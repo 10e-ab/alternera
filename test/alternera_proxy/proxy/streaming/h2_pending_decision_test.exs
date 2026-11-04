@@ -29,6 +29,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
   import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
 
   alias AlterneraProxy.Pipelines
+  alias AlterneraProxy.Proxy.HeldBytesBudget
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Testing.{Test, TestMatcher}
 
@@ -491,6 +492,26 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
 
     {conn, "200", "echo:", _headers} = read_response(conn, 3)
     {_conn, "200", "echo:held", _headers} = read_response(conn, 1)
+  end
+
+  test "a client reset while a held body's steps run releases its hold", ctx do
+    put_sleeper(ctx.tenant, ctx.pipeline, side: :request_body, policy: :continue)
+    conn = connect(ctx.tenant.id)
+    conn = send_request(conn, 1, post_headers(ctx.authority, "/slow"), "held")
+    Process.sleep(100)
+    # The body's claim is kept while its steps run.
+    assert HeldBytesBudget.claimants() != []
+    :ok = :gen_tcp.send(conn.sock, encode_frame(0x3, 0, 1, <<0x8::32>>))
+
+    conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
+    {conn, "200", "echo:", _headers} = read_response(conn, 3)
+    assert HeldBytesBudget.claimants() == []
+
+    # The steps' late outcome is dropped and the connection serves on.
+    Process.sleep(@sleep_ms)
+    assert HeldBytesBudget.claimants() == []
+    conn = send_request(conn, 5, get_headers(ctx.authority, "/fast"))
+    {_conn, "200", "echo:", _headers} = read_response(conn, 5)
   end
 
   test "a held body step past its timeout is stopped and the stream answered", ctx do
