@@ -255,6 +255,31 @@ defmodule AlterneraProxy.Plugins.RequestTest do
       assert call.parent_exchange_id == "exchange-1"
     end
 
+    test "the call is made for the exchange's signed-in caller, and for no one without one" do
+      script([{:ok, 200, "ok"}, {:ok, 200, "ok"}])
+
+      caller = %{
+        method: :api_key,
+        proxy_user_id: "caller-1",
+        display_name: "Orders app",
+        api_key_id: "key-1",
+        groups: ["partners"]
+      }
+
+      run(settings(), Map.put(@request, :auth_info, caller))
+      assert_received {:called, call}
+
+      assert call.on_behalf_of == %{
+               method: :api_key,
+               proxy_user_id: "caller-1",
+               display_name: "Orders app",
+               groups: ["partners"]
+             }
+
+      run(settings(), Map.put(@request, :auth_info, %{method: :reverse_site}))
+      assert_received {:called, %{on_behalf_of: nil}}
+    end
+
     test "trace_context: send and off decide; the default follows the tenant (off)" do
       script([{:ok, 200, "ok"}, {:ok, 200, "ok"}, {:ok, 200, "ok"}])
 

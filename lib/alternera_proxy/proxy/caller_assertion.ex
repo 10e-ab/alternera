@@ -18,7 +18,20 @@ defmodule AlterneraProxy.Proxy.CallerAssertion do
     * `token_iss` and `token_sub`, when it signed in with a token: the
       issuer that vouched for it and the subject it named;
     * `groups` and `scope` (space-separated), when it has any;
+    * `act`, when a pipeline acts for the caller: see below;
     * `iat`, `nbf`, `exp` and a random `jti`.
+
+  A Request step's call goes to the forward side as the proxy user the step
+  names (`Proxy.ForwardCall`), and carries the caller of the exchange that
+  made it as `on_behalf_of` in the call's `auth_info` (`on_behalf_of/1`),
+  nested once per call when a call makes another. An assertion in such a
+  call names the original caller, the innermost signed-in one: `sub` and the
+  claims above are that caller's, and `act` names the proxy users that act
+  for it, as token exchange does (RFC 8693 §4.1): `{"sub": <the call's
+  proxy user>}`, with the user of the call that made it nested as its own
+  `act`, and so on outwards. A call made for an anonymous caller carries no
+  `on_behalf_of` and is the pipeline's own: `sub` is its proxy user and
+  there is no `act`.
 
   The tenant's signing key is read once and cached in the ETS table
   `:proxy_caller_signing_keys` for `client_api_key_cache_ttl_ms`; a tenant
@@ -84,7 +97,7 @@ defmodule AlterneraProxy.Proxy.CallerAssertion do
   """
   @spec claims(map() | nil, String.t(), String.t(), pos_integer()) :: map() | nil
   def claims(auth_info, tenant_id, audience, lifetime_s) do
-    auth_info = auth_info || %{}
+    {auth_info, actors} = principal(auth_info || %{}, [])
     proxy_user_id = Map.get(auth_info, :proxy_user_id)
     subject = Map.get(auth_info, :subject)
 
@@ -110,8 +123,54 @@ defmodule AlterneraProxy.Proxy.CallerAssertion do
         |> put_present("token_sub", subject)
         |> put_present("groups", non_empty(Map.get(auth_info, :groups)))
         |> put_present("scope", scope(Map.get(auth_info, :scopes)))
+        |> put_present("act", act(actors))
     end
   end
+
+  @identity_keys [
+    :method,
+    :proxy_user_id,
+    :display_name,
+    :subject,
+    :token_iss,
+    :groups,
+    :scopes,
+    :on_behalf_of
+  ]
+
+  @doc """
+  What a Request step's call carries of the caller `auth_info` describes
+  (`ForwardCall`'s `on_behalf_of`): its identity, with the caller it acts
+  for in turn, or `nil` for an anonymous caller. Signed in is the access
+  block's test (`Pipelines.Access`): a proxy user, or a JWT caller with a
+  subject.
+  """
+  @spec on_behalf_of(map() | nil) :: map() | nil
+  def on_behalf_of(%{proxy_user_id: id} = auth_info) when is_binary(id),
+    do: identity(auth_info)
+
+  def on_behalf_of(%{method: :jwt, subject: subject} = auth_info) when is_binary(subject),
+    do: identity(auth_info)
+
+  def on_behalf_of(_auth_info), do: nil
+
+  defp identity(auth_info) do
+    auth_info |> Map.take(@identity_keys) |> Map.reject(fn {_key, value} -> value == nil end)
+  end
+
+  # The caller an assertion names, and the proxy users acting for it: the
+  # first to act for it first, the call's own user last.
+  defp principal(%{on_behalf_of: %{} = caller} = auth_info, actors),
+    do: principal(caller, [Map.get(auth_info, :proxy_user_id) | actors])
+
+  defp principal(auth_info, actors), do: {auth_info, Enum.reject(actors, &is_nil/1)}
+
+  # `act` names the current actor; the one before it is nested inside.
+  defp act([]), do: nil
+
+  defp act(actors),
+    do:
+      Enum.reduce(actors, nil, fn actor, inner -> put_present(%{"sub" => actor}, "act", inner) end)
 
   # The issuer that vouched for a token caller, by its `iss`.
   defp token_issuer(%{method: :jwt, token_iss: iss}) when is_binary(iss), do: iss
@@ -126,11 +185,16 @@ defmodule AlterneraProxy.Proxy.CallerAssertion do
   defp scope([_ | _] = scopes), do: Enum.join(scopes, " ")
   defp scope(_other), do: nil
 
-  @doc "Signs `claims` with the tenant's key, creating the key on first use."
-  @spec sign(String.t(), map()) :: {:ok, String.t()} | {:error, String.t()}
-  def sign(tenant_id, claims) do
+  @doc """
+  Signs `claims` with the tenant's key, creating the key on first use. The
+  header's `typ` is `typ`: `JWT` for an assertion, `at+jwt` for an access
+  token of the tenant's token endpoint (`Proxy.AccessToken`), so neither
+  is taken for the other (RFC 8725 §3.11).
+  """
+  @spec sign(String.t(), map(), String.t()) :: {:ok, String.t()} | {:error, String.t()}
+  def sign(tenant_id, claims, typ \\ "JWT") do
     with {:ok, %{kid: kid, jwk: jwk}} <- signing_key(tenant_id) do
-      header = %{"alg" => @algorithm, "kid" => kid, "typ" => "JWT"}
+      header = %{"alg" => @algorithm, "kid" => kid, "typ" => typ}
       {_meta, token} = jwk |> JOSE.JWT.sign(header, claims) |> JOSE.JWS.compact()
       {:ok, token}
     end

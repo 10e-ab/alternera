@@ -418,9 +418,11 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
       allow_nil? false
       default [:api_key]
       public? true
-      constraints min_length: 1, items: [one_of: [:api_key, :jwt, :client_certificate]]
 
-      description "How callers sign in when sign_in is optional or required: api_key (a proxy user's API key), jwt (a token from one of trusted_issuer_ids) and client_certificate (a proxy user's registered certificate, asked for in the TLS handshake). A credential of a method not listed is not looked at."
+      constraints min_length: 1,
+                  items: [one_of: [:api_key, :jwt, :tenant_token, :client_certificate]]
+
+      description "How callers sign in when sign_in is optional or required: api_key (a proxy user's API key), jwt (a token from one of trusted_issuer_ids), tenant_token (an access token from the tenant's own token endpoint, minted for this site) and client_certificate (a proxy user's registered certificate, asked for in the TLS handshake). A credential of a method not listed is not looked at."
     end
 
     attribute :trusted_issuer_ids, {:array, :uuid} do

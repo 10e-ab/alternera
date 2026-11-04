@@ -18,6 +18,11 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
   tenant connection slot, no `SelfLoopGuard` exemption. The handler is
   started pre-authenticated, as the CONNECT tunnel starts it, with an
   `auth_info` built from the granted proxy user (`method: "pipeline"`).
+  The caller of the exchange that made the call, when one signed in, rides
+  along as its `on_behalf_of` (`Proxy.CallerAssertion.on_behalf_of/1`):
+  the forward side's pipelines, conditions and templates see the proxy
+  user the call is made as, and an Assert caller step names the original
+  caller with that user in `act`.
 
   What the handler is told through its `:forward_call` option:
 
@@ -83,6 +88,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
           optional(:redact_credentials) => boolean(),
           optional(:send_traceparent?) => boolean(),
           optional(:secret_token) => String.t() | nil,
+          optional(:on_behalf_of) => map() | nil,
           optional(:depth) => non_neg_integer()
         }
 
@@ -261,8 +267,11 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
   # method the call is recorded under. A call that carries an auth profile's
   # token (`redact_credentials`, a Request step with `authorize`) is recorded
   # with its credentials redacted, as the token fetch itself is
-  # (`Proxy.CredentialRedaction`).
+  # (`Proxy.CredentialRedaction`). The caller the call is made for, when
+  # one signed in, is `on_behalf_of`.
   defp auth_info(user, call) do
+    on_behalf_of = Map.get(call, :on_behalf_of)
+
     %{
       method: "pipeline",
       redact_credentials: Map.get(call, :redact_credentials) == true,
@@ -274,6 +283,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
       spy_version: user.spy_version,
       compiled_pipelines_version: user.compiled_pipelines_version
     }
+    |> then(&if(on_behalf_of, do: Map.put(&1, :on_behalf_of, on_behalf_of), else: &1))
   end
 
   defp serve(call, uri, user, depth, exchange_id, deadline, read) do

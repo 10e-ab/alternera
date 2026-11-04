@@ -517,7 +517,8 @@ defmodule AlterneraProxy.ExportImport.Exporter do
       },
       "reverse_proxy" => %{
         "reverse_proxy_enabled" => tenant.reverse_proxy_enabled,
-        "max_reverse_sites" => tenant.max_reverse_sites
+        "max_reverse_sites" => tenant.max_reverse_sites,
+        "access_token_lifetime_s" => tenant.access_token_lifetime_s
       }
     }
   end

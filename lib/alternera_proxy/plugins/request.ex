@@ -132,6 +132,7 @@ defmodule AlterneraProxy.Plugins.Request do
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugin.Template
   alias AlterneraProxy.Plugins.Request.ContentCoding
+  alias AlterneraProxy.Proxy.CallerAssertion
   alias AlterneraProxy.Proxy.ForwardCall
   alias AlterneraProxy.Proxy.RecordedBody
   alias AlterneraProxy.Settings
@@ -977,6 +978,10 @@ defmodule AlterneraProxy.Plugins.Request do
          # (`Testing.AuthTokenFetcher`): `with_token/3` will not wait for the
          # token it is fetching.
          token_fetch: token_fetch(view),
+         # The exchange's signed-in caller, which the call is made for: an
+         # Assert caller step on the forward side names it, with the step's
+         # proxy user in `act` (`Proxy.CallerAssertion`).
+         on_behalf_of: CallerAssertion.on_behalf_of(request_field(view, :auth_info)),
          secrets:
            SecretParts.of_call(
              opts.origin <> opts.path,

@@ -212,8 +212,13 @@ defmodule AlterneraProxy.Accounts.Tenant do
   # `max_reverse_sites`, remains allowed even when unlicensed).
   @reverse_proxy_fields [
     :reverse_proxy_enabled,
-    :max_reverse_sites
+    :max_reverse_sites,
+    :access_token_lifetime_s
   ]
+
+  # The lifetime of the token endpoint's access tokens is licensed client
+  # auth; moving it back to the default stays free.
+  @client_auth_fields [:access_token_lifetime_s]
 
   @testing_fields [
     :strip_mock_response_headers,
@@ -526,7 +531,8 @@ defmodule AlterneraProxy.Accounts.Tenant do
     update :update_reverse_proxy do
       accept @reverse_proxy_fields
       require_atomic? false
-      description "Update reverse-proxy enablement and per-tenant site limit"
+
+      description "Update reverse-proxy enablement, the per-tenant site limit and the token endpoint's token lifetime"
 
       change {AlterneraProxy.Proxy.SiteCache.RefreshChange, []}
     end
@@ -575,6 +581,14 @@ defmodule AlterneraProxy.Accounts.Tenant do
     # themselves are changing to a non-default value (reverting to :any / []
     # stays free), since `:update` mixes them with unrelated protocol
     # settings.
+    policy [
+      action_type(:update),
+      {AlterneraProxy.Policies.ChangingAnyAttribute, attributes: @client_auth_fields}
+    ] do
+      forbid_unless {AlterneraProxy.Policies.FeatureEnabled, feature: :client_auth}
+      authorize_if always()
+    end
+
     policy [
       action_type(:update),
       {AlterneraProxy.Policies.ChangingAnyAttribute, attributes: @protocol_bridging_fields}
@@ -1076,6 +1090,15 @@ defmodule AlterneraProxy.Accounts.Tenant do
       constraints min: 0
 
       description "Most reverse-proxy sites this tenant may create. It is checked when a site is created, so lowering it leaves existing sites serving."
+    end
+
+    attribute :access_token_lifetime_s, :integer do
+      allow_nil? false
+      default 600
+      public? true
+      constraints min: 60, max: 3600
+
+      description "How long an access token from the tenant's token endpoint stays valid, in seconds: 60 to 3600, 600 by default. A client asks for a new one when it runs out; there are no refresh tokens. Needs the client_auth licence to change."
     end
 
     # Partition-based retention (weeks) for table partitioning

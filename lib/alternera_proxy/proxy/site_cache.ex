@@ -151,6 +151,23 @@ defmodule AlterneraProxy.Proxy.SiteCache do
   end
 
   @doc """
+  The exact hostnames the tenant `tenant_id` is served under, each with its
+  entry, sorted by hostname. Wildcard rows are left out: they name no one
+  host.
+  """
+  @spec exact_hosts(String.t()) :: [{String.t(), entry()}]
+  def exact_hosts(tenant_id) do
+    if table_exists?(@vhosts_table) do
+      @vhosts_table
+      |> :ets.match_object({:_, %{tenant_id: tenant_id}})
+      |> Enum.filter(fn {host, _entry} -> is_binary(host) end)
+      |> Enum.sort_by(&elem(&1, 0))
+    else
+      []
+    end
+  end
+
+  @doc """
   The four-layer gating state machine (data-model.md "State transitions"):
   a site is served iff installation flag AND license AND tenant switch AND
   site switch are all true.

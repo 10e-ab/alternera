@@ -188,6 +188,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
                relay_client_address_change(form_params)
                |> Map.merge(pipelines_grant_change(form_params, socket))
                |> Map.merge(groups_change(form_params))
+               |> Map.merge(token_scopes_change(form_params))
                |> Map.merge(reverse_sites_change(form_params))
              ),
              actor: current_user,
@@ -257,6 +258,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
           "pipelines_may_act_as" => to_string(proxy_user.pipelines_may_act_as == true),
           "relay_client_address" => to_string(proxy_user.relay_client_address == true),
           "groups" => Enum.join(proxy_user.groups || [], ", "),
+          "token_scopes" => Enum.join(proxy_user.token_scopes || [], " "),
           "all_reverse_sites" => to_string(proxy_user.all_reverse_sites == true),
           "reverse_site_ids" => proxy_user.reverse_site_ids || []
         }
@@ -359,6 +361,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
                  relay_client_address_change(form_params)
                  |> Map.merge(pipelines_grant_change(form_params, socket))
                  |> Map.merge(groups_change(form_params))
+                 |> Map.merge(token_scopes_change(form_params))
                  |> Map.merge(reverse_sites_change(form_params))
                ),
                actor: current_user,
@@ -998,6 +1001,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
       "pipelines_may_act_as" => "false",
       "relay_client_address" => "false",
       "groups" => "",
+      "token_scopes" => "",
       "all_reverse_sites" => "false",
       "reverse_site_ids" => []
     }
@@ -1056,6 +1060,21 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
       text when is_binary(text) ->
         if AlterneraProxy.Licensing.feature_enabled?(:client_auth),
           do: %{groups: parse_groups(text)},
+          else: %{}
+
+      _ ->
+        %{}
+    end
+  end
+
+  # What a submit changes about `token_scopes`, gated as `groups_change/1`.
+  # Space- or comma-separated, the first of each kept; the resource refuses a
+  # scope in another form.
+  defp token_scopes_change(form_params) do
+    case form_params["token_scopes"] do
+      text when is_binary(text) ->
+        if AlterneraProxy.Licensing.feature_enabled?(:client_auth),
+          do: %{token_scopes: text |> String.split([" ", ","], trim: true) |> Enum.uniq()},
           else: %{}
 
       _ ->
@@ -1674,6 +1693,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
         :relay_client_address,
         :pipelines_may_act_as,
         :groups,
+        :token_scopes,
         :all_reverse_sites,
         :reverse_site_ids,
         :mock_version,
@@ -1825,6 +1845,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
         # Prefills the Groups field, and has to be loaded for an edit of it
         # to land, for the same reason as the pins below.
         :groups,
+        :token_scopes,
         :all_reverse_sites,
         :reverse_site_ids,
         # The pins must be loaded for a CLEAR to land: Ash drops a change to
@@ -2208,6 +2229,43 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
       />
       <p id={"#{@id_prefix}_groups_hint"} class="mt-1 text-xs text-gray-500 dark:text-gray-300">
         {groups_hint()}
+      </p>
+    </div>
+    """
+  end
+
+  attr :form, :map, required: true
+  attr :name, :string, required: true
+  attr :id_prefix, :string, required: true
+
+  # The Token scopes field of the create and edit modals, rendered like
+  # Groups only while `@client_auth_licensed?` holds.
+  defp token_scopes_field(assigns) do
+    ~H"""
+    <div id={"#{@id_prefix}_token_scopes_field"}>
+      <label
+        for={"#{@id_prefix}_token_scopes"}
+        class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+      >
+        Token scopes
+      </label>
+      <input
+        type="text"
+        id={"#{@id_prefix}_token_scopes"}
+        name={"#{@name}[token_scopes]"}
+        value={@form["token_scopes"]}
+        class="alternera-input mt-1 block w-full font-mono"
+        placeholder="e.g., orders:read orders:write"
+        autocomplete="off"
+        aria-describedby={"#{@id_prefix}_token_scopes_hint"}
+      />
+      <p
+        id={"#{@id_prefix}_token_scopes_hint"}
+        class="mt-1 text-xs text-gray-500 dark:text-gray-300"
+      >
+        The scopes the tenant's token endpoint may grant this user, separated by spaces or
+        commas; a token request that names none gets them all. At most 32, without quotes or
+        backslashes.
       </p>
     </div>
     """

@@ -315,7 +315,8 @@ the MCP tools can still clear them.
 A proxy user can also be the caller of an API the tenant publishes on a
 [reverse site](reverse-proxy.md#asking-callers-to-sign-in), where
 licensing covers client authentication. It signs in there with an
-[API key](#api-keys), a [token from a trusted issuer](#token-subjects) or
+[API key](#api-keys), a token the tenant's token endpoint minted from
+one of its keys, a [token from a trusted issuer](#token-subjects) or
 its [access certificate](#access-certificates), whichever the site
 accepts. A user meant only for that ticks no forward method in the form:
 the hint under the methods says such a user signs in only at reverse
@@ -353,6 +354,17 @@ does not open those sites. Over the MCP tools the fields are
 method), and the keys have `list_proxy_user_api_keys`,
 `create_proxy_user_api_key` (the reply carries the key, once),
 `update_proxy_user_api_key` and `delete_proxy_user_api_key`.
+
+A key is also the user's client secret at the tenant's
+[token endpoint](reverse-proxy.md#tokens-from-the-tenant), which trades
+it for a short-lived access token. **Token scopes**, in the user's form,
+lists the scopes such a token may carry, separated by spaces or commas:
+at most 32, each without spaces, quotes or backslashes. A token request
+that names none gets them all, and one that names a scope not listed is
+refused. A pipeline's
+[access settings](pipelines.md#who-may-run-a-pipeline) read them as they
+read a trusted issuer's scopes. Over the MCP tools the field is
+`token_scopes`.
 
 #### Token subjects
 

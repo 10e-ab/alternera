@@ -248,6 +248,48 @@ defmodule AlterneraProxy.Integration.ReverseProxyJwtCertSignInTest do
         refute headers =~ assertion
       end)
     end
+
+    test "a template reads the caller that signed in", ctx do
+      insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "name the caller",
+        host_pattern: ctx.host,
+        enabled: true,
+        priority: 10,
+        on_receive: [
+          %{
+            "id" => "name",
+            "plugin" => "rewrite",
+            "settings" => %{
+              "rewrites" => [
+                %{
+                  "type" => "headers",
+                  "set" => %{
+                    "X-Caller" =>
+                      "${caller.id}|${caller.method}|${caller.subject}|" <>
+                        "${caller.groups}|${caller.scopes}"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      })
+
+      Pipelines.Engine.clear_cache(ctx.tenant.id)
+      token = token(ctx.key, Map.put(ctx.claims, "scope", "orders:read orders:write"))
+
+      assert {:ok, %{status: 200}} =
+               h1_request(ctx.http_port, "GET", "/named", [
+                 {"Host", ctx.host},
+                 {"Authorization", "Bearer " <> token}
+               ])
+
+      assert [forwarded] = upstream_requests(ctx.upstream)
+
+      assert forwarded =~
+               "X-Caller: #{ctx.user.id}|jwt|orders-client|partners|orders:read,orders:write"
+    end
   end
 
   describe "a site that signs callers in with client certificates" do

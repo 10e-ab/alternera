@@ -528,6 +528,16 @@
             <% end %>
 
             <.callout
+              :if={method_checked?(@site_form, "tenant_token")}
+              id="reverse-site-tenant-token-note"
+              kind={:info}
+              size={:sm}
+            >
+              Clients get the token from the Token endpoint section below, naming this site's
+              URL as resource. Only proxy users who may sign in at this site get one.
+            </.callout>
+
+            <.callout
               :if={method_checked?(@site_form, "client_certificate")}
               id="reverse-site-client-certificate-note"
               kind={:info}

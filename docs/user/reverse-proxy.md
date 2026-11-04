@@ -247,6 +247,9 @@ except a token caller the issuer lets in without one:
   provider the site trusts (see [Trusted issuers](#trusted-issuers)),
   sent as `Authorization: Bearer <token>`. Only a token whose issuer the
   site trusts counts.
+- **Token from this tenant's token endpoint**: an access token a client
+  got from the tenant's own [token endpoint](#tokens-from-the-tenant) for
+  this site, sent as `Authorization: Bearer <token>`.
 - **Client certificate**: a proxy user's
   [access certificate](members-and-proxy-users.md#access-certificates).
   The site then asks for a certificate when a client connects over TLS; a
@@ -254,7 +257,7 @@ except a token caller the issuer lets in without one:
   carrying no credential. A request over plain HTTP carries none.
 
 Under Optional, a bearer token that is neither a key nor a token of a
-trusted issuer is meant for the upstream and goes there as it came. A
+trusted issuer or of the tenant is meant for the upstream and goes there as it came. A
 credential that is presented and does not sign in is refused, whatever
 else the request carries, and so are two credentials of different
 callers.
@@ -265,18 +268,38 @@ certificate registered, on and within its validity), its proxy user is
 active and may sign in at this site, and the tenant is enabled. The
 request then goes on without the header the key or token came in: no
 pipeline, recording or upstream sees it. **Pass the token on to the
-upstream**, under the token method, keeps a token that signed in in its
+upstream**, under the trusted issuers' token method, keeps a token that signed in in its
 `Authorization` header, for an upstream that checks the same token
 itself; pipelines and the recording then see it as any `Authorization`
-header, under the tenant's redaction settings. An API key is never passed
-on. To tell an upstream who the caller is without passing a credential,
+header, under the tenant's redaction settings. An API key and a token of
+the tenant are never passed on. To tell an upstream who the caller is without passing a credential,
 use an [Assert caller](plugin-assert_caller.md) step. Its pipelines see the caller, so
 a [Caller Group](pipelines.md#conditions) condition matches the caller's
 groups, a pipeline's
 [access settings](pipelines.md#who-may-run-a-pipeline) refuse a caller
 they do not name or that lacks a scope, and the exchange records **Auth
-Method** (`api_key`, `jwt` or `client_certificate`) and the proxy user. A
-request that does not sign in gets `401 Unauthorized` before any
+Method** (`api_key`, `jwt`, `tenant_token` or `client_certificate`) and the proxy user.
+A step's templates read the caller as variables, and a script as
+`req.caller` (nil for an anonymous caller):
+
+| Variable | Value |
+|---|---|
+| `${caller.id}` | The proxy user's id; empty for a token caller mapped to none |
+| `${caller.name}` | The proxy user's name, or the token's subject |
+| `${caller.method}` | How it signed in: `api_key`, `jwt`, `tenant_token`, `client_certificate`, or the forward door's method |
+| `${caller.subject}` | The token's subject, for a caller that signed in with a token |
+| `${caller.issuer}` | The `iss` of that token |
+| `${caller.groups}` | Its groups, joined with a comma |
+| `${caller.scopes}` | The token's scopes, joined with a comma |
+
+A caller signed in with a token of the tenant is its proxy user, so
+`${caller.subject}` and `${caller.issuer}` read empty for it.
+
+Each reads empty when the caller has no such value, and all of them for
+an anonymous caller. Nothing a client sends in a header can set them. A
+pipeline on the forward door reads its proxy user the same way.
+
+A request that does not sign in gets `401 Unauthorized` before any
 pipeline, mock or test sees it, with a `WWW-Authenticate` header naming
 each method the site accepts (`Bearer realm="api"` for a key in
 `Authorization` or a token, `ApiKey realm="api", header="api-key"` for a
@@ -296,7 +319,7 @@ licence lapses, and its credentials keep signing in: a protected API does
 not open by itself. Changing the policy then needs the licence, except
 going back to Open. Over the MCP tools the fields are `sign_in` (`open`,
 `optional`, `required`), `sign_in_methods` (`api_key`, `jwt`,
-`client_certificate`), `api_key_header`, `trusted_issuer_ids` and
+`tenant_token`, `client_certificate`), `api_key_header`, `trusted_issuer_ids` and
 `pass_token_upstream` on `create_reverse_site` and `update_reverse_site`.
 
 A change to a key, a token subject, a trusted issuer or a proxy user
@@ -353,6 +376,60 @@ also removes its token subjects. Creating an issuer, or changing what it
 trusts, needs the licence; renaming, turning off and deleting do not.
 Over the MCP tools: `list_trusted_issuers`, `create_trusted_issuer`,
 `update_trusted_issuer`, `delete_trusted_issuer`.
+
+#### Tokens from the tenant
+
+A client that should not send its API key with every request can trade
+it for a short-lived access token at the tenant's token endpoint, an
+OAuth 2.0 client credentials endpoint. **Token endpoint**, below the
+trusted issuers, shows its URL, `/oauth/<tenant id>/token` on the
+proxy's web address, which clients must be able to reach. The client
+posts a form:
+
+```
+POST /oauth/<tenant id>/token
+Content-Type: application/x-www-form-urlencoded
+Authorization: Basic <base64 of client_id:client_secret>
+
+grant_type=client_credentials&scope=orders:read&resource=https://api.example.com
+```
+
+- `client_id` is the proxy user's id and `client_secret` one of its
+  [API keys](members-and-proxy-users.md#api-keys), sent with HTTP Basic or
+  as `client_id` and `client_secret` in the form, not both.
+- `resource` is the URL of the site the token is for; a path on it makes
+  no difference. Without it the token is for the only site the client
+  may get one for, and the request is refused when there are several.
+  A site qualifies when it is served, asks callers to sign in, ticks
+  **Token from this tenant's token endpoint** and is one of the proxy
+  user's sites.
+- `scope` lists the scopes wanted, separated by spaces. Each must be one
+  of the proxy user's **Token scopes**; without `scope` the token gets
+  all of them.
+
+The answer is `{"access_token": …, "token_type": "Bearer",
+"expires_in": 600, "scope": …}`, never cached. A refusal is an OAuth
+error: `401` with `invalid_client` for credentials that do not sign in,
+`400` with `invalid_scope`, `invalid_target` (no site fits),
+`unsupported_grant_type` or `invalid_request`. Failed client
+authentication counts towards the same per-address block as failed proxy
+sign-ins.
+
+The token is a JWT signed with the tenant's
+[caller assertion key](plugin-assert_caller.md), so an upstream can
+verify it from the same key set, and names its type as an access token:
+an `Alternera-Caller` assertion is never taken for one. It lives
+**Token lifetime** seconds, 600 by default and between 60 and 3600, set
+in the same section; a client asks again when it runs out. It signs in
+only at the site it was minted for, and only while the API key it was
+minted with still signs in there: turning the key off, deleting it,
+turning the proxy user off or taking the site from its list stops its
+tokens within 30 seconds. Its scopes are those the proxy user still has.
+The endpoint, and signing in with its tokens, need the licence: without
+it the endpoint answers `unauthorized_client` and a token is refused.
+Over the MCP tools the lifetime is `access_token_lifetime_s` on
+`update_tenant_reverse_proxy`, and the scopes `token_scopes` on
+`create_proxy_user` and `update_proxy_user`.
 
 ### Editing, disabling and deleting a site
 

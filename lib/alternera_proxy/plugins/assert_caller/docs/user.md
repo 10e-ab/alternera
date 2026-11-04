@@ -57,6 +57,7 @@ The token carries:
 | `token_iss`, `token_sub` | For a caller that signed in with a token: its issuer and subject |
 | `groups` | The caller's groups, when it has any |
 | `scope` | The caller's scopes, space-separated, when it has any |
+| `act` | For a call a pipeline made for the caller, who acts for it (see below) |
 | `iat`, `nbf`, `exp`, `jti` | When it was made, from when and until when it is valid, and a random id |
 
 `sub` alone does not tell a proxy user from a token caller: the subject
@@ -65,6 +66,20 @@ and an issuer can write one that looks like a proxy user's id. An
 upstream that grants by identity reads `proxy_user_id` for a proxy
 user, and `token_iss` with `token_sub` for a token caller, never `sub`
 on its own.
+
+A pipeline's [Request](plugin-request.md) step calls a service as a proxy
+user that **Pipelines may act as**, and the forward-side pipelines of that
+service run on the call. An Assert caller step there names the caller the
+call was made for, not that proxy user: `sub` and the claims above are
+the original caller's, and `act` names the proxy user acting for it, as
+`{"sub": "<proxy user id>"}`. When that call makes another, the second
+call's user is `act` and the first's is nested inside it,
+`{"sub": "<second>", "act": {"sub": "<first>"}}`, the way token exchange
+(RFC 8693) writes a chain of actors. A call made for an anonymous caller
+is the pipeline's own: `sub` is the proxy user and there is no `act`. The
+forward-side pipelines' conditions, access settings and `${caller.…}`
+variables see the proxy user the call is made as, which is whose
+credentials they add.
 
 The upstream fetches the public keys from
 `https://<proxy>/.well-known/alternera/<tenant id>/jwks.json`, the

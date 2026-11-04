@@ -597,7 +597,9 @@ A site's `sign_in` (`:open`, the default, `:optional` or `:required`) says
 whether its callers sign in, and `sign_in_methods` (default `[:api_key]`)
 how: `:api_key` (`Accounts.ProxyUserApiKey`, read from `api_key_header`,
 nil by default), `:jwt` (a token from one of the site's
-`trusted_issuer_ids`, `Accounts.TrustedIssuer`) and `:client_certificate`
+`trusted_issuer_ids`, `Accounts.TrustedIssuer`), `:tenant_token` (an
+access token of the tenant's own token endpoint, <<tenant-tokens>>) and
+`:client_certificate`
 (a proxy user's registered certificate, `SSL.ProxyClientCertificate`).
 `SiteCache` keeps them in the entry and `Ingress` puts them in the codec's
 `reverse` context, so an edit applies to the next connection, like the
@@ -633,8 +635,9 @@ signs in, or one that does not:
 A credential that is presented and does not sign in refuses the request
 whatever else it presents, and two that sign in as different callers (by
 proxy user, or by issuer and subject for a JWT caller with none) refuse it
-too. A method the site does not accept is not looked at. The check does not
-read the `client_auth` licence.
+too. A method the site does not accept is not looked at. Only the
+`:tenant_token` method reads the `client_auth` licence, and refuses its
+tokens without it; the others obey a stored policy with or without it.
 
 ==== API keys
 
@@ -750,8 +753,21 @@ that header the client sent. The claims are `iss`
 `EndpointConfig.url/1`, plus `/.well-known/alternera/<tenant_id>`), `aud`
 (the step's `audience`), `sub` (`proxy_user_id`, else the token's
 `subject`), `auth_method`, `proxy_user_id`, `token_iss` and `token_sub`
-for a JWT caller, `groups` and `scope` when non-empty, `iat`, `nbf`, `exp`
+for a JWT caller, `groups` and `scope` when non-empty, `act` for a call
+made for a caller (below), `iat`, `nbf`, `exp`
 (`lifetime_seconds` later, 60 by default, 5 to 3600) and a random `jti`.
+A Request step's call carries the calling exchange's caller as
+`on_behalf_of` in its `auth_info` (`CallerAssertion.on_behalf_of/1`, set
+by `Plugins.Request` and put there by `ForwardCall`; nil, and left out,
+for an anonymous caller), so a call made by a call nests one inside the
+other. `CallerAssertion.claims/4` follows `on_behalf_of` to the innermost
+caller and fills every claim above from it; the proxy users of the calls
+on the way become `act` (RFC 8693 §4.1): `{"sub": <the call's user>}`,
+the user of the call before it nested inside as its own `act`. A call
+made for no signed-in caller is the pipeline's own: its user is `sub` and
+there is no `act`. Only the assertion reads `on_behalf_of`: the forward
+side's conditions, access blocks and `${caller.<field>}` see the call's
+proxy user.
 A request with neither a proxy user nor a subject is anonymous: the step
 fails with `unauthenticated` and status 401, or with `anonymous: skip`
 goes on without the header. The header goes into the exchange's
@@ -782,6 +798,66 @@ dropped, and every set only when that frees too little, so a loop over
 random ids neither grows the table without bound nor pushes out the
 tenants' own sets.
 
+[[tenant-tokens]]
+==== Tokens of the tenant
+
+`POST /oauth/:tenant_id/token` (`AlterneraProxyWeb.TokenController`,
+outside every router pipeline, as the key set is) is an OAuth 2.0 client
+credentials endpoint (RFC 6749 §4.4). It reads only an
+`application/x-www-form-urlencoded` body, never the query string:
+`grant_type` must be `client_credentials`, and the client authenticates
+with HTTP Basic (each part form-decoded, RFC 6749 §2.3.1) or with
+`client_id` and `client_secret` in the body; both at once is
+`invalid_request`. A blocked address (`Proxy.AuthRateLimiter.blocked?/1`)
+gets 429 before anything is read, and every `invalid_client` counts as a
+failure against it. Every answer carries `Cache-Control: no-store`;
+`invalid_client` is 401 with `WWW-Authenticate: Basic realm="token"`,
+`server_error` 500, the other errors 400, each logged with the address
+and never the secret. A tenant id that is no UUID is 404.
+
+`Proxy.AccessToken.issue/2` refuses with `unauthorized_client` without the
+`client_auth` licence. The secret is an API key resolved by
+`ApiKeySignIn.resolve_client/2` (the hash cache above, the same checks
+without the site), and `client_id` must be its proxy user's id. The
+requested `scope`, split on spaces, must lie within the user's
+`token_scopes` (`invalid_scope` otherwise); none requested grants them
+all. The audience comes from `resource`, an `http` or `https` URL with no
+fragment: its host goes through `SiteCache.match/1`, and the site must be
+the tenant's, not `:open`, list `:tenant_token` and be one the user may
+sign in at. The token's `aud` is the URL's origin (scheme, lower-cased
+host, a non-default port). Without `resource`, the sites the user may get
+a token for are read from `SiteCache.exact_hosts/1`; exactly one gives
+`https://<its first exact hostname>`, none or several are
+`invalid_target`. A site absent from the cache (disabled, or behind a
+gate) is no target.
+
+The token is signed by `CallerAssertion.sign/3` with the tenant's caller
+key and `typ` `at+jwt` (RFC 9068), with `iss` `CallerAssertion.issuer/1`,
+`sub` and `client_id` the proxy user's id, `aud`, `scope` when non-empty,
+`iat`, `nbf`, `exp` (`Tenant.access_token_lifetime_s` later, 600 by
+default, 60 to 3600), a random `jti` and `alternera_key_id`, the API key's
+id. Assertions keep `typ` `JWT`, which is what keeps the two apart: they
+share issuer, key and `sub`.
+
+At a site that accepts `:tenant_token`, `AccessToken.check/3` takes a
+bearer token (not an API key) as presented when `JwtSignIn.peek/1` reads
+it and its `iss` is the tenant's issuer; any other goes to the other
+methods. It signs in when the licence holds, `typ` is `at+jwt` or
+`application/at+jwt` (case aside), `alg` is `ES256`, the key the token's
+`kid` names in `CallerAssertion.key_set/1` verifies it, `exp` and `nbf`
+hold with the leeway of `JwtSignIn.check_time/1`, an `aud` whose host
+`SiteCache.match/1` resolves to this site, and
+`ApiKeySignIn.key_by_id/3` finds the key `alternera_key_id` names still
+signing in at the site as the user `sub` names. That lookup is cached in
+`:proxy_api_key_sign_in` under `{:key_id, id}` and dropped with the user's
+other entries, so a revoked key, a user turned off or a site taken from
+the user stops its tokens within `client_api_key_cache_ttl_ms`. The
+identity is `method: :tenant_token`, the proxy user, `api_key_id`, and the
+token's scopes the user still has in `token_scopes`. The `Authorization`
+header is always removed; `pass_token_upstream` is the `:jwt` method's
+only. A key the cached key set lacks, made on another node within its five
+seconds, refuses the token until the entry expires.
+
 ==== In the codecs
 
 A request that signs in carries the connection's `auth_info` (`method:
@@ -791,9 +867,16 @@ A request that signs in carries the connection's `auth_info` (`method:
 `trusted_issuer_id`, `token_iss`, `subject`, `scopes` and, unmapped,
 `groups`. The
 pipelines see it, so `Proxy.CallerGroups` stamps the user's groups for
-`caller_group` conditions, `caller_scope` conditions read the scopes and
+`caller_group` conditions, `caller_scope` conditions read the scopes,
 `Pipelines.Access` reads groups and scopes
-(<<pipeline-access>>); the mock and test matchers see it; and the
+(<<pipeline-access>>), and a step's templates and a script's `req.caller`
+read the caller through the request fact `:caller`
+(`Plugin.Variables.request_fact/2`, `${caller.<field>}`: `id`, `name`,
+`method`, `subject` and `issuer` for a JWT caller, `groups` and `scopes`;
+nil, read as empty, unless the caller is a proxy user or an unmapped JWT
+caller, the same test as the access block's). On the response side a
+Rewrite reads it from the request as forwarded, with `client_cert`
+(`Transform.Head`'s response facts); the mock and test matchers see it; and the
 recording carries `auth_method` and the user. The headers the credentials
 were in are removed from the head first, so no step, recording or upstream
 sees them, except `Authorization` at a site with `pass_token_upstream`

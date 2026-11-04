@@ -1221,7 +1221,9 @@ does not name `sdk:`.
   a plain map walked by key, a path that leads nowhere as nothing; and
   `${allowed_methods}`, see <<allowed-methods>>), which
   returns a value without `${` as it is. On the response the request
-  facts `${path}`, `${method}`, `${request_id}` and `${client_ip}` come
+  facts `${path}`, `${method}`, `${request_id}`, `${client_ip}`,
+  `${client_cert.<field>}` and `${caller.<field>}` (read from its
+  `auth_info`) come
   from the view's request, the request as forwarded, which
   `Head.apply_response/6` puts beside the response for the resolve and
   takes off again; a response step asks for the view only when a value
@@ -2575,7 +2577,9 @@ port, its acceptor, the Authenticator and the tenant's connection slot
 are not involved: the handler is started pre-authenticated, as the
 CONNECT tunnel starts it, with `auth_info` built from the user as the
 Authenticator builds it for a proxy user (`method: "pipeline"`, `ip:
-"127.0.0.1"`, the user's id, display name and version pins), and
+"127.0.0.1"`, the user's id, display name and version pins, and the
+calling exchange's signed-in caller as `on_behalf_of`, which only an
+Assert caller step reads, <<reverse-ingress>>), and
 `upstream_scheme` the URL's. Everything the forward side does to a
 client's request therefore happens to the call: forward-side pipelines
 matched on host and proxy user (they add the service's credentials),

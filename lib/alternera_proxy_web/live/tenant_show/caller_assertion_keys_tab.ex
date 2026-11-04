@@ -3,7 +3,8 @@ defmodule AlterneraProxyWeb.TenantShow.CallerAssertionKeysTab do
   LiveComponent for the tenant's caller assertion keys
   (`AlterneraProxy.Proxy.CallerAssertion`): the keys an Assert caller step
   signs its `Alternera-Caller` token with, and where an upstream finds
-  them to check it.
+  them to check it. The token endpoint signs its access tokens with the
+  same keys (`Proxy.AccessToken`).
 
   Rendered as a section of the Reverse Sites tab, after Trusted issuers. It
   shows the tenant's issuer (the token's `iss`) and key set URL, each with
@@ -101,7 +102,7 @@ defmodule AlterneraProxyWeb.TenantShow.CallerAssertionKeysTab do
     <div id="caller-assertion-keys-tab">
       <.alternera_section
         title="Caller assertion keys"
-        description="Upstreams verify the Alternera-Caller token an Assert caller step adds with these keys."
+        description="Upstreams verify the Alternera-Caller token an Assert caller step adds with these keys. The token endpoint signs its access tokens with them too."
       >
         <:action>
           <.alternera_button
@@ -110,7 +111,7 @@ defmodule AlterneraProxyWeb.TenantShow.CallerAssertionKeysTab do
             variant="secondary"
             phx-click="rotate_key"
             phx-target={@myself}
-            data-confirm="Make a new signing key? The old one stops signing and stays published for a day."
+            data-confirm="Make a new signing key? The old one stops signing and stays published for a day, so tokens it signed keep working."
           >
             <.icon name="hero-arrow-path" class="w-4 h-4 mr-1" /> Rotate key
           </.alternera_button>

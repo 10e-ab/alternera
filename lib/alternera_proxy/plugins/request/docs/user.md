@@ -143,6 +143,13 @@ saving a step that names another one, or a user of another tenant or an
 inactive one, is refused. A grant removed later fails the step with
 `not_found`.
 
+The forward side sees the call as that proxy user: its conditions,
+access settings and `${caller.…}` variables read the proxy user, not the
+caller of the exchange that made the call. The call still carries that
+caller, so an [Assert caller](plugin-assert_caller.md) step on the
+forward side tells the service who the call is for, with the proxy user
+as the one acting for it.
+
 A call's exchange links to the exchange whose pipeline made it, and back:
 in the [HTTP](app:/monitor?monitor_tab=http) tab the call shows **Called
 by**, and the exchange that made calls shows **N calls**
