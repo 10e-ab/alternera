@@ -323,6 +323,94 @@ defmodule AlterneraProxy.Integration.ReverseProxyJwtCertSignInTest do
     end
   end
 
+  # A site that both verifies certificates against its own CA bundle
+  # (`ReverseSite.client_certificate`) and signs callers in by certificate:
+  # the chain is verified in the handshake first, and the request is then
+  # signed in by fingerprint as at a site without a bundle.
+  describe "a site with a client CA bundle that signs callers in with certificates" do
+    setup ctx do
+      ca = new_ca("Partner CA")
+      registered = issue(ca, "/O=Acme/CN=orders")
+      SecureIngressTestHelpers.register_cert!(ctx.tenant, ctx.user, cert_pem: registered.pem)
+      SecureIngressTestHelpers.refresh_cert_store!()
+      on_exit(fn -> SecureIngressTestHelpers.refresh_cert_store!() end)
+
+      site =
+        update_reverse_site!(ctx.site, %{
+          client_certificate: :required,
+          client_ca_pem: ca.pem,
+          sign_in: :required,
+          sign_in_methods: [:client_certificate]
+        })
+
+      %{site: site, ca: ca, partner: registered}
+    end
+
+    test "a registered certificate from the bundle's CA signs its proxy user in", ctx do
+      assert {:ok, %{status: 200, body: "upstream-ok"}} =
+               bundle_request(ctx, ctx.partner, "/bundle-signed-in")
+
+      user_id = ctx.user.id
+
+      assert_eventually(fn ->
+        assert [[200, "client_certificate", ^user_id]] =
+                 exchange_rows(
+                   ctx.tenant.id,
+                   "/bundle-signed-in",
+                   "status_code, auth_method, proxy_user_id::text"
+                 )
+      end)
+    end
+
+    test "a certificate the bundle verifies but no one registered is answered 401", ctx do
+      unregistered = issue(ctx.ca, "/O=Acme/CN=billing")
+
+      assert {:ok, %{status: 401}} = bundle_request(ctx, unregistered, "/bundle-unregistered")
+      assert upstream_requests(ctx.upstream) == []
+    end
+
+    test "a registered certificate from another CA is refused in the handshake", ctx do
+      other = issue(new_ca("Other CA"), "/CN=orders")
+      SecureIngressTestHelpers.register_cert!(ctx.tenant, ctx.user, cert_pem: other.pem)
+      SecureIngressTestHelpers.refresh_cert_store!()
+
+      assert {:error, _reason} = bundle_request(ctx, other, "/bundle-other-ca")
+      assert upstream_requests(ctx.upstream) == []
+    end
+
+    test "a client without a certificate is refused in the handshake", ctx do
+      assert {:error, _reason} =
+               tls_h1_request(ctx.tls_port, sni: ctx.host, path: "/bundle-none")
+
+      assert upstream_requests(ctx.upstream) == []
+    end
+  end
+
+  defp bundle_request(ctx, client, path) do
+    tls_h1_request(ctx.tls_port,
+      sni: ctx.host,
+      path: path,
+      ssl: [cert: client.der, key: {:ECPrivateKey, X509.PrivateKey.to_der(client.key)}]
+    )
+  end
+
+  defp new_ca(name) do
+    key = X509.PrivateKey.new_ec(:secp256r1)
+    cert = X509.Certificate.self_signed(key, "/CN=#{name}", template: :root_ca)
+    %{key: key, cert: cert, pem: X509.Certificate.to_pem(cert)}
+  end
+
+  defp issue(ca, subject) do
+    key = X509.PrivateKey.new_ec(:secp256r1)
+
+    cert =
+      key
+      |> X509.PublicKey.derive()
+      |> X509.Certificate.new(subject, ca.cert, ca.key)
+
+    %{key: key, der: X509.Certificate.to_der(cert), pem: X509.Certificate.to_pem(cert)}
+  end
+
   defp put_client_auth_feature do
     original = Application.fetch_env(:alternera_proxy, :features)
 
