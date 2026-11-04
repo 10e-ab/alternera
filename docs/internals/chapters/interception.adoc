@@ -3795,11 +3795,18 @@ the caller's node whatever the mode: their value may name a body file on
 this node's disk. `delete_prefix/3` serves only those keys and stays
 local too.
 
-A failed remote call is logged and marks the owner
+A remote call that cannot reach the owner (`{:erpc, :noconnection}`,
+`{:erpc, :notsup}`) is logged and marks the owner
 (`Ring.mark_unreachable/1`); for 2 s after, calls for its keys do not
 try it (`Ring.reachable?/1`). With `on_unavailable: :fail` they answer
 `:store_unavailable`; with `:local` they run on this node, so the key is
-counted here until the owner answers again. Once `:pg` drops a stopped
+counted here until the owner answers again. A timeout also marks the
+owner but answers `:store_unavailable` whatever the mode: the call may
+have run there, and running it here as well would count it twice. A call
+that raises, throws or exits on an owner that answered is logged and
+answers `:store_unavailable`, without marking the owner or running here.
+Of the calls to every member below, only the same three transport
+failures mark a node. Once `:pg` drops a stopped
 node, which a closed connection does at once and a silent one after the
 distribution tick time, its keys have new owners and start empty: rows
 are never handed over.

@@ -52,7 +52,10 @@ defmodule AlterneraProxy.Pipelines.Store do
   not try it. With `on_unavailable: :fail` they answer
   `:store_unavailable`; with `:local` they run here instead, so the key
   is counted per node until the owner is back, and the sweeper keeps
-  those rows while the owner stays marked.
+  those rows while the owner stays marked. A timeout marks the owner but
+  always answers `:store_unavailable`, since the call may have run
+  there; a call that fails on an owner that answered is not the owner's
+  failure and is neither retried here nor marked.
 
   Some things stay on this node whatever the mode: a cache container's
   or a response cache's entries (keys under `$cache/`, kinds `:cache` and
@@ -688,21 +691,44 @@ defmodule AlterneraProxy.Pipelines.Store do
     ets_key
   end
 
+  # Only a failure to reach the owner marks it unreachable, and only one
+  # that says the call never ran there (no connection, no `:erpc` on the
+  # node) may run the call here instead. A timeout marks the owner but
+  # fails the call: it may have been applied there, and an increment
+  # applied twice would count twice. An exception, a throw or an exit
+  # raised on a healthy owner is that call's failure, not the owner's.
   defp remote(owner, fun, args, on_unavailable) do
     :erpc.call(owner, __MODULE__, fun, args, @call_timeout)
   catch
-    class, reason ->
+    :error, {:erpc, reason} when reason in [:noconnection, :notsup] ->
       Ring.mark_unreachable(owner)
 
       Logger.error(
-        "Pipeline store: the owner #{owner} of a synchronized key did not answer " <>
-          "(#{if on_unavailable == :local, do: "keeping the key on this node", else: "failing the call"}): " <>
-          Exception.format_banner(class, reason)
+        "Pipeline store: the owner #{owner} of a synchronized key could not be reached " <>
+          "(#{reason}; #{if on_unavailable == :local, do: "keeping the key on this node", else: "failing the call"})"
       )
 
       if on_unavailable == :local,
         do: apply(__MODULE__, fun, args),
         else: {:error, :store_unavailable}
+
+    :error, {:erpc, :timeout} ->
+      Ring.mark_unreachable(owner)
+
+      Logger.error(
+        "Pipeline store: the owner #{owner} of a synchronized key did not answer #{fun} " <>
+          "within #{@call_timeout} ms; failing the call, which may have been applied there"
+      )
+
+      {:error, :store_unavailable}
+
+    class, reason ->
+      Logger.error(
+        "Pipeline store: #{fun} failed on #{owner}, the owner of a synchronized key: " <>
+          Exception.format_banner(class, reason)
+      )
+
+      {:error, :store_unavailable}
   end
 
   # Runs `fun(args)` here, and on every other member node for a
@@ -735,7 +761,7 @@ defmodule AlterneraProxy.Pipelines.Store do
           [{n, :erpc.receive_response(request, @call_timeout)}]
         catch
           class, reason ->
-            Ring.mark_unreachable(n)
+            if transport_failure?(class, reason), do: Ring.mark_unreachable(n)
 
             Logger.error(
               "Pipeline store: node #{n} did not answer #{fun}, left out: " <>
@@ -748,6 +774,11 @@ defmodule AlterneraProxy.Pipelines.Store do
 
     local ++ remote
   end
+
+  defp transport_failure?(:error, {:erpc, reason}),
+    do: reason in [:noconnection, :notsup, :timeout]
+
+  defp transport_failure?(_class, _reason), do: false
 
   defp sum_counts(answers) do
     Enum.reduce_while(answers, {:ok, 0}, fn

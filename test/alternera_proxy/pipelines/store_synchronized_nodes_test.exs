@@ -129,6 +129,20 @@ defmodule AlterneraProxy.Pipelines.StoreSynchronizedNodesTest do
     assert {:ok, _count, _meta} = at(a, :update, [tenant, ref(), key, inc()])
   end
 
+  test "a call that raises on a healthy owner fails, and neither runs here nor marks the owner",
+       %{tenant: tenant, nodes: [here, _a, b] = nodes} do
+    seed(nodes, tenant, :local)
+    key = Enum.find(1..200, &(Ring.owner({tenant, @store, "k#{&1}"}) == b)) |> then(&"k#{&1}")
+
+    # Without its entries table, every store call on `b` raises; `b` itself
+    # still answers.
+    true = :erpc.call(b, :ets, :delete, [Store.Table.entries()])
+
+    assert {:error, :store_unavailable} = at(here, :update, [tenant, ref(), key, inc()])
+    assert Ring.reachable?(b)
+    assert :ets.lookup(Store.Table.entries(), {tenant, ref(), key}) == []
+  end
+
   # -- helpers ----------------------------------------------------------------
 
   defp ref, do: {:named, @store}
