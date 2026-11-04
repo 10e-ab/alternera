@@ -8,7 +8,8 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTab do
   the server certificates: an issuer is only useful named by a site
   (`ReverseSite.trusted_issuer_ids`). On every successful write the parent
   LiveView `send_update`s `ReverseSitesTab` so the site form's issuer list
-  stays in step.
+  stays in step. `UsagePlansTab` has the parent ask for a reload of the
+  plans the form offers for unmapped callers (`reload_usage_plans`).
 
   Licensing: creating an issuer, or changing what it trusts, needs the
   `client_auth` licence. Without it the list still shows, an issuer can be
@@ -21,6 +22,7 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTab do
   require Logger
 
   alias AlterneraProxy.Accounts.TrustedIssuer
+  alias AlterneraProxyWeb.TenantShow.UsagePlansTab
 
   @impl true
   def mount(socket) do
@@ -28,6 +30,7 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTab do
      socket
      |> assign(:issuers, [])
      |> assign(:issuers_by_id, %{})
+     |> assign(:usage_plans, [])
      |> assign(:show_issuer_modal, false)
      |> assign(:editing_issuer, nil)
      |> assign(:issuer_form, default_form())
@@ -36,6 +39,12 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTab do
   end
 
   @impl true
+  # Usage plans are managed in a sibling section (`UsagePlansTab`): the
+  # form's plan list follows it.
+  def update(%{reload_usage_plans: true}, socket) do
+    {:ok, reload_usage_plans(socket)}
+  end
+
   def update(%{tenant: tenant, current_user: current_user}, socket) do
     socket =
       socket
@@ -44,7 +53,7 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTab do
 
     socket =
       if Map.get(socket.assigns, :tenant_id) != tenant.id do
-        socket |> assign(:tenant_id, tenant.id) |> reload_issuers()
+        socket |> assign(:tenant_id, tenant.id) |> reload_issuers() |> reload_usage_plans()
       else
         socket
       end
@@ -98,7 +107,7 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTab do
 
   def handle_event("save_issuer", %{"issuer_form" => params}, socket) do
     licensed = socket.assigns.client_auth_licensed
-    attrs = issuer_attrs(params, licensed)
+    attrs = issuer_attrs(params, licensed, socket.assigns.usage_plans)
 
     case socket.assigns.editing_issuer do
       nil when not licensed ->
@@ -179,6 +188,14 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTab do
   def audiences_text(audiences) when is_list(audiences), do: Enum.join(audiences, ", ")
   def audiences_text(_none), do: ""
 
+  @doc "The list's note for an issuer that signs in unmapped subjects, with their plan."
+  def unmapped_text(plans, issuer) do
+    case UsagePlansTab.plan_name(plans, issuer.unmapped_usage_plan_id) do
+      nil -> "Signs in unmapped subjects"
+      plan -> "Signs in unmapped subjects, plan #{plan}"
+    end
+  end
+
   # Private helpers
 
   defp write(socket, params, fun, success) do
@@ -237,6 +254,14 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTab do
     |> assign(:issuers_by_id, Map.new(issuers, &{&1.id, &1}))
   end
 
+  defp reload_usage_plans(socket) do
+    assign(
+      socket,
+      :usage_plans,
+      UsagePlansTab.load_plans(socket.assigns.tenant_id, socket.assigns.current_user)
+    )
+  end
+
   defp default_form do
     %{
       "name" => "",
@@ -246,7 +271,8 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTab do
       "subject_claim" => "sub",
       "scope_claim" => "scope",
       "groups_claim" => "",
-      "accept_unmapped_subjects" => "false"
+      "accept_unmapped_subjects" => "false",
+      "unmapped_usage_plan_id" => ""
     }
   end
 
@@ -259,15 +285,16 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTab do
       "subject_claim" => issuer.subject_claim,
       "scope_claim" => issuer.scope_claim,
       "groups_claim" => issuer.groups_claim || "",
-      "accept_unmapped_subjects" => to_string(issuer.accept_unmapped_subjects)
+      "accept_unmapped_subjects" => to_string(issuer.accept_unmapped_subjects),
+      "unmapped_usage_plan_id" => issuer.unmapped_usage_plan_id || ""
     }
   end
 
   # Without the licence only the name is sent: the trust fields are disabled
   # in the form, and the policy refuses a change to them.
-  defp issuer_attrs(params, false), do: %{name: trim(params["name"])}
+  defp issuer_attrs(params, false, _plans), do: %{name: trim(params["name"])}
 
-  defp issuer_attrs(params, true) do
+  defp issuer_attrs(params, true, plans) do
     %{
       name: trim(params["name"]),
       issuer: trim(params["issuer"]),
@@ -276,7 +303,8 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTab do
       subject_claim: trim(params["subject_claim"]),
       scope_claim: trim(params["scope_claim"]),
       groups_claim: params["groups_claim"] |> trim() |> blank_to_nil(),
-      accept_unmapped_subjects: params["accept_unmapped_subjects"] == "true"
+      accept_unmapped_subjects: params["accept_unmapped_subjects"] == "true",
+      unmapped_usage_plan_id: UsagePlansTab.known_plan_id(params["unmapped_usage_plan_id"], plans)
     }
   end
 

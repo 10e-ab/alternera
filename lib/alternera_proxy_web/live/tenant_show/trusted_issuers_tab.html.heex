@@ -51,7 +51,7 @@
           id={"trusted-issuer-unmapped-#{issuer.id}"}
           class="mt-0.5 text-xs text-gray-500 dark:text-gray-300"
         >
-          Signs in unmapped subjects
+          {unmapped_text(@usage_plans, issuer)}
         </div>
       </:col>
       <:col :let={issuer} label="Audiences" class="w-56 flex-shrink-0">
@@ -236,6 +236,17 @@
           checked={@issuer_form["accept_unmapped_subjects"] == "true"}
           disabled={!@client_auth_licensed}
           help="Such a caller exists only for the request, with the groups its token names. Off: its token is refused with 401. A mapped subject signs in as its proxy user, with that user's groups."
+        />
+
+        <.alternera_select
+          id="trusted-issuer-unmapped-usage-plan"
+          label="Plan for unmapped callers"
+          name="issuer_form[unmapped_usage_plan_id]"
+          value={@issuer_form["unmapped_usage_plan_id"]}
+          options={UsagePlansTab.plan_options(@usage_plans)}
+          prompt="No plan"
+          disabled={!@client_auth_licensed}
+          help="The usage plan each caller this issuer signs in with no proxy user is counted against, by its subject. A mapped subject is on its proxy user's plan. Add plans in the Usage plans section below."
         />
       </form>
     </:body>

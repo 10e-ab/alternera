@@ -904,6 +904,14 @@ defmodule AlterneraProxy.Mcp do
       description "Delete a usage plan that nothing is assigned to."
     end
 
+    tool :get_caller_usage, AlterneraProxy.Mcp.UsagePlanTools, :get_caller_usage do
+      description "Show what one caller has used of its usage plan's quota today and this month, per site."
+    end
+
+    tool :reset_caller_usage, AlterneraProxy.Mcp.UsagePlanTools, :reset_caller_usage do
+      description "Start one caller's rate and quota again on every node, at every site."
+    end
+
     tool :get_caller_assertion_keys, AlterneraProxy.Mcp.AdminTools, :get_caller_assertion_keys do
       description "Show the issuer and key set URL upstreams verify caller assertions with, and the key that signs now."
     end

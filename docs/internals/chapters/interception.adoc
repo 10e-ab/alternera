@@ -1068,9 +1068,11 @@ reserved; the runner treats a halt as an invalid result.
 configured list. The
 shipped plugins, `shipped/0`, are `Plugins.Rewrite`, `Plugins.Transform`,
 `Plugins.Set`, `Plugins.Script`, `Plugins.Configuration`, `Plugins.Authorize`,
-`Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`, `Plugins.ForEach`, `Plugins.Return`,
-`Plugins.Validate`, `Plugins.Store`, `Plugins.Request`, `Plugins.Continue` and
-`Plugins.Upstream`, in that order. The experimental ones,
+`Plugins.AssertCaller`, `Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`,
+`Plugins.ForEach`, `Plugins.Return`, `Plugins.Throttle`, `Plugins.RateLimit`
+(xref:plugins.adoc#rate-limit-plugin[Rate limit]), `Plugins.CircuitBreaker`,
+`Plugins.ResponseCache`, `Plugins.Close`, `Plugins.Validate`, `Plugins.Store`,
+`Plugins.Request`, `Plugins.Continue` and `Plugins.Upstream`, in that order. The experimental ones,
 `Plugins.Map` today, are in the code base with their tests but not
 shipped: they are installed only while the application env key
 `:alternera_proxy, :experimental_plugins` is `true`, which no config file

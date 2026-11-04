@@ -62,7 +62,9 @@ defmodule AlterneraProxy.Proxy.Streaming.TerminationTest do
     :protocol_error,
     :no_upstream,
     :unauthenticated,
-    :sign_in_blocked
+    :sign_in_blocked,
+    :rate_limited,
+    :quota_exceeded
   ]
 
   @proxy_error_reasons [

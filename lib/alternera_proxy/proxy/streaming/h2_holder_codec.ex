@@ -50,6 +50,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   }
 
   alias AlterneraProxy.Proxy.AuthRateLimiter
+  alias AlterneraProxy.Proxy.CallerLimits
   alias AlterneraProxy.Proxy.AuthRenewal
   alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.BridgePolicy
@@ -1362,12 +1363,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     else
       case ReverseSignIn.check(state.reverse, decoded, state.tenant_id) do
         result when result in [:open, :anonymous] ->
-          dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival)
+          limited_stream(state, sid, decoded, end_stream?, arrival, client_ip)
 
         {:signed_in, identity, drop} ->
           arrival = Map.put(arrival, :auth_info, Map.merge(state.auth_info || %{}, identity))
           decoded = Enum.reject(decoded, &(elem(&1, 0) in drop))
-          dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival)
+          limited_stream(state, sid, decoded, end_stream?, arrival, client_ip)
 
         {:failed, detail} ->
           AuthRateLimiter.record_failure(client_ip)
@@ -1376,6 +1377,49 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         {:refuse, detail} ->
           refuse_unauthenticated(state, sid, decoded, end_stream?, arrival, detail)
       end
+    end
+  end
+
+  # The stream's caller against its usage plan at this site
+  # (`Proxy.CallerLimits`), as at the HTTP/1.1 door: over its rate or quota
+  # it is answered 429 with `Retry-After` and the RateLimit fields before
+  # any pipeline; one that passes carries the fields in its pending meta to
+  # its response head (`put_caller_limit_fields/3`) when the site asks.
+  defp limited_stream(state, sid, decoded, end_stream?, arrival, client_ip) do
+    auth_info = Map.get(arrival, :auth_info) || state.auth_info
+
+    case CallerLimits.check(state.tenant_id, state.reverse || :forward, auth_info, client_ip) do
+      :unlimited ->
+        dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival)
+
+      {:ok, [_ | _] = fields}
+      when is_map(state.reverse) and state.reverse.rate_limit_fields == true ->
+        arrival = Map.put(arrival, :caller_limit_fields, fields)
+        dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival)
+
+      {:ok, _fields} ->
+        dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival)
+
+      {:refuse, reason, _retry_after_ms, fields} ->
+        refuse_sign_in(state, sid, decoded, end_stream?, arrival, {
+          429,
+          @sign_in_blocked_body,
+          fields,
+          reason
+        })
+    end
+  end
+
+  # The fields a passing stream carries, on its final response head; the
+  # upstream's own RateLimit fields give way to them.
+  defp put_caller_limit_fields(state, sid, decoded) do
+    with [_ | _] = fields <- Map.get(pending_meta_for(state, sid), :caller_limit_fields),
+         status when is_binary(status) <- find_pseudo(decoded, ":status"),
+         false <- String.starts_with?(status, "1") do
+      names = Enum.map(fields, &elem(&1, 0))
+      Enum.reject(decoded, &(elem(&1, 0) in names)) ++ fields
+    else
+      _ -> decoded
     end
   end
 
@@ -3433,7 +3477,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       trace_id: Map.get(arrival, :trace_id),
       trace_flags: Map.get(arrival, :trace_flags),
       tracestate: Map.get(arrival, :tracestate),
-      auth_info: Map.get(arrival, :auth_info)
+      auth_info: Map.get(arrival, :auth_info),
+      caller_limit_fields: Map.get(arrival, :caller_limit_fields)
     }
 
     %{state | pending_meta: Map.put(state.pending_meta, sid, entry)}
@@ -5664,7 +5709,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   defp do_emit_response_headers(state, sid, decoded, end_stream?) do
     {state, decoded_with_spy} = maybe_apply_spy_headers(state, sid, decoded, <<>>)
     state = capture_response_headers_in_rec(state, sid, decoded)
-    decoded_with_spy = put_server_timing(state, sid, decoded_with_spy)
+
+    decoded_with_spy =
+      state
+      |> put_server_timing(sid, decoded_with_spy)
+      |> then(&put_caller_limit_fields(state, sid, &1))
 
     # Contract (see "End-of-stream handling" above send_data_with_flow_control):
     # an end-of-stream HEADERS on a stream whose earlier response DATA is
@@ -6045,7 +6094,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     {state, decoded} =
       maybe_apply_spy_headers(state, sid, decoded, spy_view(entry, sent_bin || body_bin))
 
-    decoded = put_server_timing(state, sid, decoded)
+    decoded = put_caller_limit_fields(state, sid, put_server_timing(state, sid, decoded))
 
     # The rewrite (and the spy evaluation above) updated the stream entry in
     # `state` — its rule meta now carries the outcome and the rewritten body

@@ -423,6 +423,15 @@
               name="site_form[pass_token_upstream]"
               value={@site_form["pass_token_upstream"]}
             />
+            <%!-- An open site counts no one: the plans and the switch are
+                 kept, the anonymous plan only for going back to Optional
+                 (a save while Open clears it). --%>
+            <input
+              :for={key <- ~w(default_usage_plan_id anonymous_usage_plan_id rate_limit_fields)}
+              type="hidden"
+              name={"site_form[#{key}]"}
+              value={@site_form[key]}
+            />
           <% else %>
             <fieldset id="reverse-site-sign-in-methods" class="space-y-1 border-0 p-0 m-0 min-w-0">
               <legend class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
@@ -546,6 +555,52 @@
               The TLS handshake asks the caller for a certificate. The certificates that sign in
               are the proxy users' registered client certificates. A plain HTTP request carries none.
             </.callout>
+
+            <div id="reverse-site-usage-plans" class="space-y-3">
+              <.alternera_select
+                id="reverse-site-default-usage-plan"
+                label="Plan for signed-in callers"
+                name="site_form[default_usage_plan_id]"
+                value={@site_form["default_usage_plan_id"]}
+                options={UsagePlansTab.plan_options(@usage_plans)}
+                prompt="No plan"
+                help="The usage plan of a caller that signs in here with no plan of its own: a proxy user without one, or an issuer's unmapped caller when the issuer names none. Add plans in the Usage plans section below."
+              />
+
+              <%= if @site_form["sign_in"] == "optional" do %>
+                <.alternera_select
+                  id="reverse-site-anonymous-usage-plan"
+                  label="Plan for anonymous callers"
+                  name="site_form[anonymous_usage_plan_id]"
+                  value={@site_form["anonymous_usage_plan_id"]}
+                  options={UsagePlansTab.plan_options(@usage_plans)}
+                  prompt="No plan"
+                  help="The usage plan of a request that comes without a credential, counted by its client address."
+                />
+              <% else %>
+                <%!-- Kept for going back to Optional; a save under Required
+                     clears it. --%>
+                <input
+                  type="hidden"
+                  name="site_form[anonymous_usage_plan_id]"
+                  value={@site_form["anonymous_usage_plan_id"]}
+                />
+              <% end %>
+
+              <div>
+                <.enabled_switch
+                  id="reverse-site-rate-limit-fields"
+                  name="site_form[rate_limit_fields]"
+                  checked={@site_form["rate_limit_fields"] == "true"}
+                >
+                  Send RateLimit fields
+                </.enabled_switch>
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+                  Responses to a caller on a plan carry RateLimit-Policy and RateLimit, saying what
+                  it has left. They name no plan and no caller.
+                </p>
+              </div>
+            </div>
           <% end %>
         </div>
 
@@ -569,6 +624,24 @@
             id="reverse-site-sign-in-unlicensed-pass-token"
           >
             Tokens go on to the upstream.
+          </span>
+          <span
+            :if={@editing_site.default_usage_plan_id}
+            id="reverse-site-sign-in-unlicensed-default-plan"
+          >
+            Plan for signed-in callers: {UsagePlansTab.plan_name(
+              @usage_plans,
+              @editing_site.default_usage_plan_id
+            )}.
+          </span>
+          <span
+            :if={@editing_site.anonymous_usage_plan_id}
+            id="reverse-site-sign-in-unlicensed-anonymous-plan"
+          >
+            Plan for anonymous callers: {UsagePlansTab.plan_name(
+              @usage_plans,
+              @editing_site.anonymous_usage_plan_id
+            )}.
           </span>
           This policy stays in force; changing it needs the client auth licence.
         </.callout>

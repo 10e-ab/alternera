@@ -236,4 +236,29 @@ defmodule AlterneraProxy.Mcp.UsagePlanToolsTest do
                ctx
              )
   end
+
+  test "a caller's usage is shown and reset; reset needs no licence", ctx do
+    alias AlterneraProxy.Proxy.CallerLimits.Quota
+
+    user = TestHelpers.create_proxy_user(ctx.tenant, %{auth_methods: []})
+    key = {ctx.tenant.id, "forward", "user:" <> user.id}
+    limit = %{requests: 10, period: :day}
+    on_exit(fn -> AlterneraProxy.Proxy.CallerLimits.forget(ctx.tenant.id, "user:" <> user.id) end)
+
+    for _ <- 1..3, do: {:ok, _} = Quota.count(Quota.table(), key, limit, DateTime.utc_now())
+
+    assert {:ok, %{usage: [%{bucket: "forward", period: :day, used: 3}]}} =
+             run(UsagePlanTools, :get_caller_usage, %{proxy_user_id: user.id}, ctx)
+
+    set_licence(false)
+
+    assert {:ok, %{reset: true}} =
+             run(UsagePlanTools, :reset_caller_usage, %{caller_key: "user:" <> user.id}, ctx)
+
+    assert {:ok, %{usage: []}} =
+             run(UsagePlanTools, :get_caller_usage, %{proxy_user_id: user.id}, ctx)
+
+    assert {:error, message} = run(UsagePlanTools, :get_caller_usage, %{caller_key: "x"}, ctx)
+    assert inspect(message) =~ "caller_key must start"
+  end
 end

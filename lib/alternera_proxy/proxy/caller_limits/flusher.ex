@@ -102,10 +102,12 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Flusher do
   end
 
   # Takes each row's pending count out of the table, leaving what was
-  # counted since the read.
+  # counted since the read, and moves it into the shared total in the same
+  # update, so the requests in flight to the database still count against
+  # the quota until the write answers with the new total.
   defp take(table, rows) do
     for {key, pending, _shared} <- rows do
-      :ets.update_counter(table, key, {2, -pending})
+      :ets.update_counter(table, key, [{2, -pending}, {3, pending}])
       {key, pending}
     end
   end
@@ -127,13 +129,23 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Flusher do
               "kept for the next flush: #{inspect(error)}"
           )
 
+          # Kept as pending again. Not idempotent: a write that timed out
+          # here but committed is counted twice next flush, which errs
+          # towards refusing.
           Enum.each(chunk, fn {key, pending} ->
-            :ets.update_counter(table, key, {2, pending}, {key, 0, 0})
+            restore(table, key, pending)
           end)
 
           written
       end
     end)
+  end
+
+  defp restore(table, key, pending) do
+    :ets.update_counter(table, key, [{2, pending}, {3, -pending}])
+  rescue
+    # The row went (its window ended and was dropped): count it afresh.
+    ArgumentError -> :ets.update_counter(table, key, {2, pending}, {key, 0, 0})
   end
 
   defp upsert(chunk, now) do

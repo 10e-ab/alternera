@@ -11,6 +11,11 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Quota do
   below the quota, and adds one to `pending`. A refused request adds
   nothing.
 
+  Counting adds one and takes it back when the sum went over, so under a
+  burst of concurrent requests at the limit one that would pass can be
+  refused for that instant; the quota errs towards refusing and never lets
+  more through than it allows.
+
   So the quota is exact on one node and, in a cluster, behind by what the
   other nodes counted since the last flush (5 seconds by default). A node
   that just started has no shared total until its first flush.

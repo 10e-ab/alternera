@@ -50,6 +50,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   alias AlterneraProxy.Proxy.AuthRenewal
   alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.BridgePolicy
+  alias AlterneraProxy.Proxy.CallerLimits
   alias AlterneraProxy.Proxy.CertificateErrorRecorder
   alias AlterneraProxy.Proxy.ConnectionRecorder
   alias AlterneraProxy.Proxy.ConnectionTracker
@@ -665,6 +666,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # address in `AuthRateLimiter`, as a wrong password does at the forward
   # door, and an address blocked for too many is answered 429 before its
   # credential is looked at, so guessing keys costs the guesser.
+  #
+  # A caller that goes on is counted against its usage plan
+  # (`limited_request/3`) before anything else runs.
   defp forward_admitted_request(%{reverse: %{} = reverse} = state, parsed) do
     state = %{state | auth_info: Map.get(state, :connection_auth_info, state.auth_info)}
     client_ip = Map.get(reverse, :client_ip) || state.client_ip
@@ -674,12 +678,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     else
       case ReverseSignIn.check(reverse, parsed.headers, state.tenant_id) do
         result when result in [:open, :anonymous] ->
-          admitted_request(state, parsed)
+          limited_request(state, parsed, client_ip)
 
         {:signed_in, identity, drop} ->
           state = %{state | auth_info: Map.merge(state.auth_info || %{}, identity)}
           parsed = put_request_head(parsed, Enum.reject(parsed.headers, &(elem(&1, 0) in drop)))
-          admitted_request(state, parsed)
+          limited_request(state, parsed, client_ip)
 
         {:failed, detail} ->
           AuthRateLimiter.record_failure(client_ip)
@@ -691,7 +695,51 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     end
   end
 
-  defp forward_admitted_request(state, parsed), do: admitted_request(state, parsed)
+  # The forward door: only a proxy user's own plan applies, counted in the
+  # `forward` bucket (`Proxy.CallerLimits`).
+  defp forward_admitted_request(state, parsed),
+    do: limited_request(state, parsed, state.client_ip)
+
+  # The caller's usage plan at this site (`Proxy.CallerLimits`): a caller
+  # over its rate or quota is answered 429 with `Retry-After` and the
+  # RateLimit fields, before any pipeline, mock or upstream; one that
+  # passes carries the fields to its response when the site asks for them
+  # (`put_caller_limit_fields/2`).
+  defp limited_request(state, parsed, client_ip) do
+    scope = Map.get(state, :reverse) || :forward
+
+    case CallerLimits.check(state.tenant_id, scope, state.auth_info, client_ip) do
+      :unlimited ->
+        admitted_request(state, parsed)
+
+      {:ok, fields} ->
+        admitted_request(state, put_caller_limit_fields(state, parsed, fields))
+
+      {:refuse, reason, _retry_after_ms, fields} ->
+        serve_caller_limited(state, parsed, reason, fields)
+    end
+  end
+
+  defp put_caller_limit_fields(%{reverse: %{rate_limit_fields: true}}, parsed, [_ | _] = fields),
+    do: Map.put(parsed, :caller_limit_fields, fields)
+
+  defp put_caller_limit_fields(_state, parsed, _fields), do: parsed
+
+  # The upstream's own RateLimit fields give way to the caller's: they
+  # describe the plan this proxy enforces.
+  defp add_caller_limit_fields(
+         %{caller_limit_fields: fields} = parsed,
+         resp_headers,
+         raw_resp_head
+       ) do
+    names = Enum.map(fields, &elem(&1, 0))
+    headers = Enum.reject(resp_headers, &(elem(&1, 0) in names)) ++ fields
+    head = rebuild_resp_head(raw_resp_head, restore_response_header_case(parsed, headers))
+    {headers, head}
+  end
+
+  defp add_caller_limit_fields(_parsed, resp_headers, raw_resp_head),
+    do: {resp_headers, raw_resp_head}
 
   defp admitted_request(state, parsed) do
     # RFC 7231 §5.1.1: `Expect: 100-continue` makes the client
@@ -6312,6 +6360,21 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     serve_sign_in_refusal(state, parsed, 429, headers, @sign_in_blocked_body, :sign_in_blocked)
   end
 
+  # The 429 of a caller over its usage plan (`Proxy.CallerLimits`), with
+  # `Retry-After` and the RateLimit fields whatever the site's
+  # `rate_limit_fields`: a refused caller needs to know when to come back.
+  # Answered as the sign-in refusals are, before any pipeline; logged at
+  # debug only, since a caller over its rate sends many. Recorded as
+  # `proxy_refused` / `rate_limited` or `quota_exceeded`.
+  defp serve_caller_limited(state, parsed, reason, fields) do
+    Logger.debug(
+      "[H1PoolForwarder] #{reason} (tenant=#{inspect(state.tenant_id)} " <>
+        "site=#{inspect(get_in(state, [:reverse, :site_id]))}) -> 429"
+    )
+
+    serve_sign_in_refusal(state, parsed, 429, fields, @sign_in_blocked_body, reason)
+  end
+
   defp serve_sign_in_refusal(state, parsed, status, extra_headers, body, reason) do
     keep_alive? = parsed.keep_alive? and not request_has_body?(parsed)
 
@@ -6790,7 +6853,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
            trace_id: Map.get(parsed, :trace_id) || Map.get(parsed, :exchange_record_id),
            # A reverse site's `Server-Timing`, written by the translator,
            # which sends the response head on this leg.
-           server_timing: bridge_server_timing(state, parsed)
+           server_timing: bridge_server_timing(state, parsed),
+           caller_limit_fields: Map.get(parsed, :caller_limit_fields, [])
          ) do
       {:ok, handle} ->
         if has_body? do
@@ -9005,6 +9069,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
     {parsed, status, resp_headers, raw_resp_head} =
       maybe_apply_response_transformations(parsed, status, resp_headers, raw_resp_head)
+
+    {resp_headers, raw_resp_head} = add_caller_limit_fields(parsed, resp_headers, raw_resp_head)
 
     acc =
       acc

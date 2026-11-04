@@ -987,7 +987,9 @@ what was loaded.
 caller mapped to no proxy user, its issuer's; at a site, for a caller that
 signed in, the site's default; at an `:optional` site, for one that did
 not, the anonymous plan. An `:open` site limits no one, and the forward door
-reads only a proxy user's plan.
+reads only a proxy user's plan. The forward door's check runs where its
+requests are parsed, so a request decrypted inside a `CONNECT` tunnel is
+counted and a tunnel relayed without decrypting is not.
 
 `Proxy.CallerLimits.check/5` counts one request under the
 <<caller-key,caller key>> (an internal replay has none and is not counted)
@@ -1023,6 +1025,24 @@ answers `:unlimited`, `{:ok, fields}` or `{:refuse, :rate_limited |
   flushed, and once an hour rows of windows that ended more than
   `caller_quota_retention_days` (90) ago are deleted. Each tick that wrote
   or read emits `[:alternera_proxy, :caller_limits, :flush]`.
+
+Both codecs call it right after sign-in, for a request that goes on
+(`:open`, `:anonymous` or signed in), with the reverse context as the
+scope and the sign-in address, before any pipeline, mock or dial. A
+refusal goes through the sign-in refusal path with its fields: 429, body
+`Too Many Requests`, recorded as `{:proxy_refused, :rate_limited}` or
+`{:proxy_refused, :quota_exceeded}` in `awaiting_response_head`, logged
+at debug only (`H1PoolForwarder.serve_caller_limited/4`;
+`H2HolderCodec.limited_stream/6` through `refuse_sign_in/6`). A request
+that passes at a site with `rate_limit_fields` carries its fields to its
+final response head, in place of the upstream's fields of the same names:
+in `parsed` on the HTTP/1.1 pool path (`add_caller_limit_fields/3`, after
+the response steps), as the `:caller_limit_fields` option of the
+HTTP/1.1-to-HTTP/2 bridge, and in the stream's pending meta in the
+holder codec (`put_caller_limit_fields/3`, beside `Server-Timing`). An answer
+from a mock or a pipeline's Respond step on the HTTP/1.1 door carries
+none. Each refusal emits `[:alternera_proxy, :caller_limits,
+:refused]`.
 
 `CallerLimits.Fields` writes what a check found in the shape of the IETF
 draft's `RateLimit-Policy` and `RateLimit` fields, a `"rate"` and a

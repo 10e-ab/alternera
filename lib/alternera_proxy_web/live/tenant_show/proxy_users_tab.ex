@@ -26,6 +26,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
   alias AlterneraProxy.SSL.ProxyClientCertificate
   alias AlterneraProxy.Testing.{TestsRuntime, TestsStorage}
   alias AlterneraProxyWeb.Live.Shared.{CompiledVersions, Pagination}
+  alias AlterneraProxyWeb.TenantShow.UsagePlansTab
 
   @impl true
   def mount(socket) do
@@ -62,6 +63,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
       |> assign(:jwt_subject_form, default_jwt_subject_form())
       |> assign(:jwt_subject_error, nil)
       |> assign(:reverse_sites, [])
+      |> assign(:usage_plans, [])
       |> assign(:available_versions, %{})
       |> assign(:active_versions, %{})
       |> assign(:pipeline_available_versions, [])
@@ -133,6 +135,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
       |> assign_client_auth_licensed()
       |> assign_can_grant_pipelines()
       |> assign_reverse_sites()
+      |> assign_usage_plans()
       |> assign(:show_create_proxy_user_modal, true)
       |> assign(:create_proxy_user_form, default_create_proxy_user_form())
       |> assign(:create_proxy_user_error, nil)
@@ -190,6 +193,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
                |> Map.merge(groups_change(form_params))
                |> Map.merge(token_scopes_change(form_params))
                |> Map.merge(reverse_sites_change(form_params))
+               |> Map.merge(usage_plan_change(form_params, socket.assigns.usage_plans))
              ),
              actor: current_user,
              tenant: tenant.id
@@ -260,7 +264,8 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
           "groups" => Enum.join(proxy_user.groups || [], ", "),
           "token_scopes" => Enum.join(proxy_user.token_scopes || [], " "),
           "all_reverse_sites" => to_string(proxy_user.all_reverse_sites == true),
-          "reverse_site_ids" => proxy_user.reverse_site_ids || []
+          "reverse_site_ids" => proxy_user.reverse_site_ids || [],
+          "usage_plan_id" => proxy_user.usage_plan_id || ""
         }
 
         assignable = offerable_certificates(socket, proxy_user.id)
@@ -271,6 +276,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
           |> assign_client_auth_licensed()
           |> assign_can_grant_pipelines()
           |> assign_reverse_sites()
+          |> assign_usage_plans()
           |> assign(:editing_proxy_user, proxy_user)
           # Certificates already bound to this user start checked, so saving
           # without touching them is a no-op rather than a mass unbind.
@@ -363,6 +369,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
                  |> Map.merge(groups_change(form_params))
                  |> Map.merge(token_scopes_change(form_params))
                  |> Map.merge(reverse_sites_change(form_params))
+                 |> Map.merge(usage_plan_change(form_params, socket.assigns.usage_plans))
                ),
                actor: current_user,
                tenant: tenant.id
@@ -1003,7 +1010,8 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
       "groups" => "",
       "token_scopes" => "",
       "all_reverse_sites" => "false",
-      "reverse_site_ids" => []
+      "reverse_site_ids" => [],
+      "usage_plan_id" => ""
     }
   end
 
@@ -1110,6 +1118,38 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
       Map.merge(all_change, ids_change)
     else
       %{}
+    end
+  end
+
+  # What a submit changes about the user's usage plan, gated as
+  # `groups_change/1`: the select is rendered only while licensing covers
+  # `:client_auth`, a submit without the key leaves the stored plan alone,
+  # and the licence is read again here. "" (No plan) clears it; a plan the
+  # modal did not list (deleted since) is none too.
+  defp usage_plan_change(form_params, plans) do
+    case form_params["usage_plan_id"] do
+      id when is_binary(id) ->
+        if AlterneraProxy.Licensing.feature_enabled?(:client_auth),
+          do: %{usage_plan_id: UsagePlansTab.known_plan_id(id, plans)},
+          else: %{}
+
+      _ ->
+        %{}
+    end
+  end
+
+  # The tenant's usage plans, offered by the Usage plan field. Read when a
+  # modal opens, and only while the field is shown, so a plan made in the
+  # Usage plans section shows at the next open.
+  defp assign_usage_plans(socket) do
+    if socket.assigns.client_auth_licensed? do
+      assign(
+        socket,
+        :usage_plans,
+        UsagePlansTab.load_plans(socket.assigns.tenant.id, socket.assigns.current_user)
+      )
+    else
+      assign(socket, :usage_plans, [])
     end
   end
 
@@ -1848,6 +1888,9 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
         :token_scopes,
         :all_reverse_sites,
         :reverse_site_ids,
+        # Prefills the Usage plan select, and has to be loaded for No plan
+        # to land, for the same reason as the pins below.
+        :usage_plan_id,
         # The pins must be loaded for a CLEAR to land: Ash drops a change to
         # nil on an attribute the record was read without, so with these
         # unselected "Tenant Default" reported success and wrote nothing.
@@ -2335,6 +2378,29 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
           <span class="text-sm text-gray-700 dark:text-gray-300">{site.name}</span>
         </label>
       </div>
+    </div>
+    """
+  end
+
+  attr :form, :map, required: true
+  attr :name, :string, required: true
+  attr :id_prefix, :string, required: true
+  attr :usage_plans, :list, required: true
+
+  # The usage plan of the create and edit modals. The call sites render it
+  # only while `@client_auth_licensed?` holds; `usage_plan_change/2` reads it.
+  defp usage_plan_field(assigns) do
+    ~H"""
+    <div id={"#{@id_prefix}_usage_plan_field"}>
+      <.alternera_select
+        id={"#{@id_prefix}_usage_plan"}
+        label="Usage plan"
+        name={"#{@name}[usage_plan_id]"}
+        value={@form["usage_plan_id"]}
+        options={UsagePlansTab.plan_options(@usage_plans)}
+        prompt="No plan"
+        help="How much this user may send, at the forward door and at each reverse site, counted apart per site. No plan: a reverse site's plan for signed-in callers applies there. Plans are made in the Usage plans section of the Reverse Sites tab."
+      />
     </div>
     """
   end

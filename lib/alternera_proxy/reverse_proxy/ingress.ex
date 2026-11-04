@@ -532,6 +532,8 @@ defmodule AlterneraProxy.ReverseProxy.Ingress do
             api_key_header: Map.get(entry, :api_key_header),
             trusted_issuer_ids: Map.get(entry, :trusted_issuer_ids, []),
             pass_token_upstream: Map.get(entry, :pass_token_upstream, false),
+            # Whether a response carries the caller's RateLimit fields.
+            rate_limit_fields: Map.get(entry, :rate_limit_fields, false),
             # The certificate the client presented in the TLS handshake, DER,
             # asked for only at a site that accepts one (`Listener`).
             client_certificate_der: Map.get(meta, :client_certificate_der),

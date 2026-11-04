@@ -19,8 +19,15 @@ defmodule AlterneraProxy.Mcp.UsagePlanTools do
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.Mcp.ErrorLog
   alias AlterneraProxy.Policies.LoosensUsagePlan
+  alias AlterneraProxy.Proxy.CallerLimits
 
   @limit_fields UsagePlan.limit_fields()
+
+  @caller_args_doc """
+  Name the caller by proxy_user_id, or by caller_key as `${caller.key}`
+  reads it: user:<proxy_user_id>, subject:<trusted_issuer_id>:<subject>, or
+  address:<ip> for an anonymous one.
+  """
 
   actions do
     action :list_usage_plans, :map do
@@ -210,6 +217,52 @@ defmodule AlterneraProxy.Mcp.UsagePlanTools do
         end)
       end
     end
+
+    action :get_caller_usage, :map do
+      description """
+                  Show what one caller has used of its quota today and this month, per
+                  site (bucket site:<reverse_site_id>) and at the forward proxy port
+                  (bucket forward), summed over every node up to the last few seconds.
+                  """ <> @caller_args_doc
+
+      argument :proxy_user_id, :uuid, description: "UUID of a proxy user"
+      argument :caller_key, :string, description: "The caller key, as ${caller.key} reads it"
+
+      run fn input, context ->
+        with_context(context, "get_caller_usage", fn tenant_id, _opts ->
+          with {:ok, key} <- caller_key(input.arguments),
+               {:ok, rows} <- CallerLimits.usage(tenant_id, key) do
+            {:ok, %{caller_key: key, usage: rows}}
+          else
+            {:error, message} when is_binary(message) -> {:error, message}
+            {:error, error} -> {:error, "Failed to read the usage: #{inspect(error)}"}
+          end
+        end)
+      end
+    end
+
+    action :reset_caller_usage, :map do
+      description """
+                  Start one caller again: forget its rate on every node and delete what
+                  it has used of today's and this month's quota, at every site and the
+                  forward proxy port. Changes no plan; never needs a licence.
+                  """ <> @caller_args_doc
+
+      argument :proxy_user_id, :uuid, description: "UUID of a proxy user"
+      argument :caller_key, :string, description: "The caller key, as ${caller.key} reads it"
+
+      run fn input, context ->
+        with_context(context, "reset_caller_usage", fn tenant_id, _opts ->
+          with {:ok, key} <- caller_key(input.arguments),
+               {:ok, rows} <- CallerLimits.reset(tenant_id, key) do
+            {:ok, %{caller_key: key, reset: true, rows_deleted: rows}}
+          else
+            {:error, message} when is_binary(message) -> {:error, message}
+            {:error, error} -> {:error, "Failed to reset the usage: #{inspect(error)}"}
+          end
+        end)
+      end
+    end
   end
 
   policies do
@@ -217,12 +270,17 @@ defmodule AlterneraProxy.Mcp.UsagePlanTools do
       authorize_if always()
     end
 
-    policy action(:list_usage_plans) do
+    policy action([:list_usage_plans, :get_caller_usage]) do
       authorize_if {AlterneraProxy.Checks.ApiKeyRole,
                     roles: [:tenant_admin, :test_admin, :log_viewer]}
     end
 
-    policy action([:create_usage_plan, :update_usage_plan, :delete_usage_plan]) do
+    policy action([
+             :create_usage_plan,
+             :update_usage_plan,
+             :delete_usage_plan,
+             :reset_caller_usage
+           ]) do
       authorize_if {AlterneraProxy.Checks.ApiKeyRole, roles: [:tenant_admin]}
     end
   end
@@ -253,6 +311,16 @@ defmodule AlterneraProxy.Mcp.UsagePlanTools do
       do: Map.merge(attrs, %{quota_requests: nil, quota_period: nil}),
       else: attrs
   end
+
+  defp caller_key(%{proxy_user_id: id}) when is_binary(id), do: {:ok, "user:" <> id}
+
+  defp caller_key(%{caller_key: key}) when is_binary(key) do
+    if String.starts_with?(key, ["user:", "subject:", "address:"]),
+      do: {:ok, key},
+      else: {:error, "caller_key must start with user:, subject: or address:"}
+  end
+
+  defp caller_key(_arguments), do: {:error, "Give proxy_user_id or caller_key"}
 
   defp licence_gate(plan, attrs) do
     new = &Map.get(attrs, &1, Map.get(plan, &1))

@@ -84,8 +84,10 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Rate do
     do: attempt(table, key, interval, tolerance, burst, now, attempts - 1)
 
   # Sixteen lost races in a row: a key this hot is over its rate anyway.
+  # Logged at debug: a caller flooding one key would otherwise write a
+  # warning per request; the refusal itself is counted by `CallerLimits`.
   defp retry(_table, key, interval, tolerance, burst, now, _attempts) do
-    Logger.warning("[CallerLimits.Rate] gave up on a contended key #{inspect(key)}")
+    Logger.debug("[CallerLimits.Rate] gave up on a contended key #{inspect(key)}")
 
     {:refuse, max(ceil_div(interval, 1000), 1),
      state(now + interval, now, interval, tolerance, burst)}
