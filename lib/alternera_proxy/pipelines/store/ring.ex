@@ -46,18 +46,24 @@ defmodule AlterneraProxy.Pipelines.Store.Ring do
   def pg_child_spec, do: %{id: @scope, start: {:pg, :start_link, [@scope]}}
 
   @doc """
-  The node that owns `key` (any term; it is hashed as its external
-  form). This node when there is no ring yet.
+  The node that owns the key `{tenant, store name, stored key}`, all three
+  text, hashed together. This node when there is no ring yet.
   """
-  @spec owner(term()) :: node()
-  def owner(key) do
-    case ExHashRing.Ring.find_node(@hash_ring, ring_key(key)) do
-      {:ok, name} -> owner_node(name)
+  @spec owner({String.t(), String.t(), String.t()}) :: node()
+  def owner({tenant, name, key})
+      when is_binary(tenant) and is_binary(name) and is_binary(key) do
+    case find_node(ring_key(tenant, name, key)) do
+      {:ok, owner} -> owner_node(owner)
       {:error, _no_ring_or_empty} -> node()
     end
+  end
+
+  # Only the lookup is rescued: its table is not there yet before this
+  # process started.
+  defp find_node(hashed) do
+    ExHashRing.Ring.find_node(@hash_ring, hashed)
   rescue
-    # The ring's table is not there yet (before this process started).
-    ArgumentError -> node()
+    ArgumentError -> {:error, :no_ring}
   end
 
   # A member joined through `:pg`, so this VM has connected to it and its
@@ -114,8 +120,8 @@ defmodule AlterneraProxy.Pipelines.Store.Ring do
     end
   end
 
-  # Keys are hashed as text: a tenant, a store name and a key.
-  defp ring_key({tenant, name, key}), do: [tenant, 0, name, 0, key] |> IO.iodata_to_binary()
+  # A tenant, a store name and a key, apart by NUL bytes.
+  defp ring_key(tenant, name, key), do: IO.iodata_to_binary([tenant, 0, name, 0, key])
 
   # -- server -----------------------------------------------------------------
 
