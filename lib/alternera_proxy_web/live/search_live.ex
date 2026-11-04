@@ -6489,11 +6489,13 @@ defmodule AlterneraProxyWeb.SearchLive do
   end
 
   # The labels the targets' `tree_group_value/2` give a row with no value for
-  # the key ("(no host)", "(unknown)"): such a level is walked through when
-  # its parent opens (`TreePaths.missing_chain/1`).
-  defp missing_group_value?("(no " <> _), do: true
-  defp missing_group_value?("(unknown)"), do: true
-  defp missing_group_value?(_value), do: false
+  # the key: such a level is walked through when its parent opens
+  # (`TreePaths.missing_chain/1`). Exact labels, not a "(no " prefix, so a
+  # real value that happens to read like one is not taken for missing; a
+  # target that adds a new label adds it here.
+  @missing_group_values ["(no host)", "(no url)", "(unknown)", "(none)"]
+
+  defp missing_group_value?(value), do: value in @missing_group_values
 
   # Content-keyed stable path segment: keeps expand state attached to the same
   # logical group across rebuilds (resort, add/remove keys, page changes).

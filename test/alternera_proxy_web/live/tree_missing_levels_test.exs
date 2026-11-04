@@ -115,6 +115,27 @@ defmodule AlterneraProxyWeb.TreeMissingLevelsTest do
       assert param(path, "search_tree_exchanges") |> MapSet.size() == 1
       assert has_element?(view, "#search-tree-exchange-details-#{exchange.id}")
     end
+
+    test "a host whose only path is a real value opens one level", %{conn: conn, tenant: tenant} do
+      host = "real.example.test"
+
+      # Two exchanges, so the path level stays a group rather than a lone row.
+      create_http_exchange(tenant, %{url: "https://#{host}/one?q=1"})
+      create_http_exchange(tenant, %{url: "https://#{host}/one?q=2"})
+
+      {:ok, view, _html} = live(conn, "/search")
+      render_click(view, "set_view_mode", %{"mode" => "tree"})
+      assert_patch(view)
+
+      toggle =
+        "#search-tree-group-toggle-g" <>
+          Integer.to_string(:erlang.phash2({"host", host}, 1_000_000_000), 36)
+
+      path = expand(view, toggle)
+
+      assert param(path, "search_tree_expanded") |> MapSet.size() == 1
+      refute path =~ "search_tree_exchanges"
+    end
   end
 
   defp expand(view, selector) do
