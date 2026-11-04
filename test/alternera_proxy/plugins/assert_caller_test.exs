@@ -45,6 +45,13 @@ defmodule AlterneraProxy.Plugins.AssertCallerTest do
     scopes: ["orders:read", "orders:write"]
   }
 
+  # A Request step's call as `ForwardCall` signs it in: its proxy user, and
+  # the caller it is made for, when one signed in.
+  defp forward_call(proxy_user_id, on_behalf_of) do
+    %{method: "pipeline", proxy_user_id: proxy_user_id, display_name: proxy_user_id}
+    |> then(&if(on_behalf_of, do: Map.put(&1, :on_behalf_of, on_behalf_of), else: &1))
+  end
+
   defp verify!(tenant_id, token) do
     {:ok, %{"keys" => keys}} = CallerAssertion.key_set(tenant_id)
     %JOSE.JWS{fields: %{"kid" => kid}} = JOSE.JWT.peek_protected(token)
@@ -123,6 +130,70 @@ defmodule AlterneraProxy.Plugins.AssertCallerTest do
       assert claims["scope"] == "orders:read orders:write"
       assert claims["auth_method"] == "jwt"
       assert claims["exp"] - claims["iat"] == 10
+    end
+
+    test "a caller that signed in itself has no act", ctx do
+      assert {:cont, request, _extras} =
+               AssertCaller.request(request(@proxy_user), opts(), %{tenant_id: ctx.tenant_id})
+
+      refute Map.has_key?(verify!(ctx.tenant_id, request.headers["alternera-caller"]), "act")
+    end
+
+    test "a call made for a caller names it, with the call's proxy user in act", ctx do
+      call = forward_call("acting-user", CallerAssertion.on_behalf_of(@unmapped))
+
+      assert {:cont, request, extras} =
+               AssertCaller.request(request(call), opts(), %{tenant_id: ctx.tenant_id})
+
+      claims = verify!(ctx.tenant_id, request.headers["alternera-caller"])
+
+      assert claims["sub"] == "svc-billing"
+      assert claims["auth_method"] == "jwt"
+      assert claims["token_iss"] == "https://idp.example.com/"
+      assert claims["groups"] == ["ops"]
+      assert claims["scope"] == "orders:read orders:write"
+      refute Map.has_key?(claims, "proxy_user_id")
+      assert claims["act"] == %{"sub" => "acting-user"}
+      assert extras.summary.caller == "svc-billing"
+    end
+
+    test "a call made by a call nests the earlier actor inside act", ctx do
+      first = forward_call("first-user", CallerAssertion.on_behalf_of(@proxy_user))
+      second = forward_call("second-user", CallerAssertion.on_behalf_of(first))
+
+      assert {:cont, request, _extras} =
+               AssertCaller.request(request(second), opts(), %{tenant_id: ctx.tenant_id})
+
+      claims = verify!(ctx.tenant_id, request.headers["alternera-caller"])
+
+      assert claims["sub"] == @proxy_user.proxy_user_id
+      assert claims["proxy_user_id"] == @proxy_user.proxy_user_id
+      assert claims["auth_method"] == "api_key"
+      assert claims["act"] == %{"sub" => "second-user", "act" => %{"sub" => "first-user"}}
+    end
+
+    test "a call made for an anonymous caller is the pipeline's own", ctx do
+      assert CallerAssertion.on_behalf_of(%{method: :reverse_site}) == nil
+      assert CallerAssertion.on_behalf_of(%{method: :jwt, subject: nil}) == nil
+      first = forward_call("first-user", nil)
+
+      assert {:cont, request, _extras} =
+               AssertCaller.request(request(first), opts(), %{tenant_id: ctx.tenant_id})
+
+      claims = verify!(ctx.tenant_id, request.headers["alternera-caller"])
+      assert claims["sub"] == "first-user"
+      assert claims["auth_method"] == "pipeline"
+      refute Map.has_key?(claims, "act")
+
+      # A call that call makes acts for that pipeline's user.
+      second = forward_call("second-user", CallerAssertion.on_behalf_of(first))
+
+      assert {:cont, request, _extras} =
+               AssertCaller.request(request(second), opts(), %{tenant_id: ctx.tenant_id})
+
+      claims = verify!(ctx.tenant_id, request.headers["alternera-caller"])
+      assert claims["sub"] == "first-user"
+      assert claims["act"] == %{"sub" => "second-user"}
     end
 
     test "a header the client sent is replaced, in any case", ctx do

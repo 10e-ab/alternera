@@ -22,6 +22,7 @@ defmodule AlterneraProxy.Proxy.ForwardCallTest do
   alias AlterneraProxy.Pipelines.SecretParts
   alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Plugin.Body
+  alias AlterneraProxy.Proxy.CallerAssertion
   alias AlterneraProxy.Proxy.ForwardCall
   alias AlterneraProxy.Proxy.HeldBytesBudget
   alias AlterneraProxy.Proxy.InternalHttpClient
@@ -404,6 +405,71 @@ defmodule AlterneraProxy.Proxy.ForwardCallTest do
     assert call_row.id == response.exchange_id
     assert call_row.parent_exchange_id == call.parent_exchange_id
     assert port_row.parent_exchange_id == nil
+  end
+
+  ## ── the caller the call is made for ───────────────────────────────────
+
+  test "an Assert caller step on the forward side names the original caller, the user in act",
+       ctx do
+    put_client_auth_feature()
+    on_exit(&CallerAssertion.clear/0)
+
+    credentials_pipeline(ctx, [
+      set_header("X-Caller", "${caller.id}|${caller.method}"),
+      %{"plugin" => "assert_caller", "settings" => %{"audience" => "orders-service"}}
+    ])
+
+    caller = %{
+      method: :jwt,
+      proxy_user_id: nil,
+      display_name: "svc-7",
+      subject: "svc-7",
+      token_iss: "https://login.example.com/",
+      scopes: ["orders:read"],
+      trusted_issuer_id: "not carried"
+    }
+
+    on_behalf_of = CallerAssertion.on_behalf_of(caller)
+    refute Map.has_key?(on_behalf_of, :trusted_issuer_id)
+
+    assert {{:ok, %{status: 200}}, _call} =
+             via_call(ctx, "/for-a-caller", %{on_behalf_of: on_behalf_of})
+
+    upstream =
+      receive do
+        {:upstream_request, request} -> request
+      after
+        5_000 -> flunk("the upstream got no request")
+      end
+
+    # The forward side's pipelines see the proxy user the call is made as.
+    assert String.downcase(upstream) =~ "x-caller: #{ctx.user.id}|pipeline"
+
+    [_, assertion] = Regex.run(~r/alternera-caller: ([^\r\n]+)/i, upstream)
+    {:ok, %{"keys" => [key]}} = CallerAssertion.key_set(ctx.tenant.id)
+
+    assert {true, %JOSE.JWT{fields: claims}, _} =
+             JOSE.JWT.verify_strict(JOSE.JWK.from_map(key), ["ES256"], assertion)
+
+    assert claims["sub"] == "svc-7"
+    assert claims["auth_method"] == "jwt"
+    assert claims["token_iss"] == "https://login.example.com/"
+    assert claims["scope"] == "orders:read"
+    assert claims["act"] == %{"sub" => ctx.user.id}
+  end
+
+  defp put_client_auth_feature do
+    original = Application.fetch_env(:alternera_proxy, :features)
+
+    on_exit(fn ->
+      case original do
+        {:ok, value} -> Application.put_env(:alternera_proxy, :features, value)
+        :error -> Application.delete_env(:alternera_proxy, :features)
+      end
+    end)
+
+    features = Map.new(Application.get_env(:alternera_proxy, :features, %{}))
+    Application.put_env(:alternera_proxy, :features, Map.put(features, :client_auth, true))
   end
 
   ## ── the trace (spec 054) ──────────────────────────────────────────────

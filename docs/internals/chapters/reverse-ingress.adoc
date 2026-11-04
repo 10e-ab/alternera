@@ -750,8 +750,21 @@ that header the client sent. The claims are `iss`
 `EndpointConfig.url/1`, plus `/.well-known/alternera/<tenant_id>`), `aud`
 (the step's `audience`), `sub` (`proxy_user_id`, else the token's
 `subject`), `auth_method`, `proxy_user_id`, `token_iss` and `token_sub`
-for a JWT caller, `groups` and `scope` when non-empty, `iat`, `nbf`, `exp`
+for a JWT caller, `groups` and `scope` when non-empty, `act` for a call
+made for a caller (below), `iat`, `nbf`, `exp`
 (`lifetime_seconds` later, 60 by default, 5 to 3600) and a random `jti`.
+A Request step's call carries the calling exchange's caller as
+`on_behalf_of` in its `auth_info` (`CallerAssertion.on_behalf_of/1`, set
+by `Plugins.Request` and put there by `ForwardCall`; nil, and left out,
+for an anonymous caller), so a call made by a call nests one inside the
+other. `CallerAssertion.claims/4` follows `on_behalf_of` to the innermost
+caller and fills every claim above from it; the proxy users of the calls
+on the way become `act` (RFC 8693 §4.1): `{"sub": <the call's user>}`,
+the user of the call before it nested inside as its own `act`. A call
+made for no signed-in caller is the pipeline's own: its user is `sub` and
+there is no `act`. Only the assertion reads `on_behalf_of`: the forward
+side's conditions, access blocks and `${caller.<field>}` see the call's
+proxy user.
 A request with neither a proxy user nor a subject is anonymous: the step
 fails with `unauthenticated` and status 401, or with `anonymous: skip`
 goes on without the header. The header goes into the exchange's
