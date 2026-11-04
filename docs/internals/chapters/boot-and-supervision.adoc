@@ -220,7 +220,7 @@ ifndef::env-github[]
 flowchart TB
     subgraph PS["Proxy.Supervisor · rest_for_one"]
         direction LR
-        RBT["RecordingBufferTables"] --> ISL["RecordingAndCleanup<br/>Supervisor"] --> INT["PoolManager<br/>Pipelines.Engine<br/>pipeline and test runtimes<br/>RateLimitManager"] --> BUD["Http2HandlerRegistry<br/>MemoryPressure<br/>StreamBudget<br/>HeldBytesBudget<br/>SettingsCache"] --> ADM["ConnectionAdmission<br/>AuthRateLimiter · InternalAuth<br/>AuthTokenCache<br/>Store writers · Store.Ring<br/>Store flights · Store.Sweeper<br/>ConnectionReaper<br/>AcceptWorkerSupervisor"] --> UPS["H2 and H1 registries,<br/>supervisors and sweeper<br/>(H1Dialer pools: off by default)"] --> LSN["HttpProxyServer<br/>:8888"]
+        RBT["RecordingBufferTables"] --> ISL["RecordingAndCleanup<br/>Supervisor"] --> INT["PoolManager<br/>Pipelines.Engine<br/>pipeline and test runtimes<br/>RateLimitManager"] --> BUD["Http2HandlerRegistry<br/>MemoryPressure<br/>StreamBudget<br/>HeldBytesBudget<br/>SettingsCache"] --> ADM["ConnectionAdmission<br/>AuthRateLimiter · InternalAuth<br/>AuthTokenCache<br/>Store writers · Store.Ring<br/>Store.ReadCache<br/>Store flights · Store.Sweeper<br/>ConnectionReaper<br/>AcceptWorkerSupervisor"] --> UPS["H2 and H1 registries,<br/>supervisors and sweeper<br/>(H1Dialer pools: off by default)"] --> LSN["HttpProxyServer<br/>:8888"]
     end
     subgraph ISLAND["RecordingAndCleanupSupervisor · one_for_one"]
         direction LR
@@ -263,11 +263,14 @@ Reading the children in start order:
   values.
 . The pipeline store's writers (`Pipelines.Store.Writers`, a
   `PartitionSupervisor`), the `:pg` scope `:alternera_store_ring` and
-  `Store.Ring`, the cache containers' flights (`Pipelines.Store.Flights`,
+  `Store.Ring`, `Store.ReadCache` (persistent stores' read copies and
+  counts), the cache containers' flights (`Pipelines.Store.Flights`,
   another) and `Store.Sweeper` start before the listener, so the first
   Store step or cache finds them. `Store.Ring` follows the writers so that
-  a node joins the synchronized stores' owners only once it can answer. Their tables
-  belong to the application process, so a restart here loses no entries;
+  a node joins the synchronized stores' owners only once it can answer.
+  `Store.ReadCache` owns its own two tables, so a restart of it starts
+  them empty: reads go to the database until they fill again. The other
+  tables belong to the application process, so a restart here loses no entries;
   a restarted flight partition loses its flights, and their waiters run
   uncached. The sweeper's start removes
   the `tenants/*/cache` directories an earlier run left under the body

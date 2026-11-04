@@ -20,7 +20,8 @@ defmodule AlterneraProxy.Pipelines.Store.Limits do
   (`broadcast_invalidate/1`, heard by `Store.Ring`), on the others, so a
   store's `kind` does not route a key two ways for long.
 
-  `mode/2` reads the same cache: whether a store is local or synchronized.
+  `mode/2` reads the same cache: whether a store is local, synchronized or
+  persistent.
   """
 
   require Logger
@@ -167,18 +168,24 @@ defmodule AlterneraProxy.Pipelines.Store.Limits do
   end
 
   @typedoc """
-  How a store's entries are kept: `:local` on each instance, or one owner
-  per key across the cluster with what to do while that owner is out of
-  reach.
+  How a store's entries are kept: `:local` on each instance; one owner
+  per key across the cluster, with what to do while that owner is out of
+  reach; or in the database, with what to do when the store is full and
+  how long an instance may answer a read from its own copy.
   """
-  @type mode :: :local | {:synchronized, :fail | :local}
+  @type mode ::
+          :local
+          | {:synchronized, :fail | :local}
+          | {:persistent, %{when_full: :refuse | :evict, read_cache_ms: non_neg_integer()}}
 
   @doc """
   The mode of `store_ref`. Only a named store with a `StoreConfig` row of
   kind `:synchronized` is synchronized, and only while the
-  `synchronized_store` licence is on: a lapse makes it local again. A
-  cache container's own entries, a pipeline test run's scoped tenant and a
-  store whose rows cannot be read are local.
+  `synchronized_store` licence is on; likewise kind `:persistent` and the
+  `persistent_store` licence. A lapse makes the store local again (a
+  persistent store's rows stay in the database, unread, until it is
+  persistent again). A cache container's own entries, a pipeline test
+  run's scoped tenant and a store whose rows cannot be read are local.
   """
   @spec mode(binary(), term()) :: mode()
   def mode(tenant_id, {:named, _name} = store_ref) when is_binary(tenant_id) do
@@ -189,6 +196,12 @@ defmodule AlterneraProxy.Pipelines.Store.Limits do
         %{kind: :synchronized, on_unavailable: on_unavailable} ->
           if Licensing.feature_enabled?(:synchronized_store),
             do: {:synchronized, on_unavailable},
+            else: :local
+
+        %{kind: :persistent} = config ->
+          if Licensing.feature_enabled?(:persistent_store),
+            do:
+              {:persistent, %{when_full: config.when_full, read_cache_ms: config.read_cache_ms}},
             else: :local
 
         _local_none_or_unavailable ->

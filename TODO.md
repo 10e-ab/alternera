@@ -95,20 +95,6 @@ repositories"). Do them right after the visibility flip.
 ### Features
 - [ ] Time matching even for exchanges that do not match anything
 - [ ] External notification delivery (email/webhook/Slack alerts on cert expiry, rate-limit trips, cleanup failures) + user-configurable notification preferences/thresholds. Gate via Licensing (new licensed feature flag).
-- [ ] Persistent pipeline stores, a Pro feature (gate via Licensing). The
-  synchronized kind (one owner node per key, in memory) is built
-  (`docs/SYNCHRONIZED_STORE_DESIGN.md`); a store that must survive a
-  restart still has nowhere to go, so a seen-list misses a repeat after a
-  restart (Alternera Store finding F6). Add `:persistent` to
-  `StoreConfig.kind`: entries shared by every node and kept through
-  restarts, with the same per-key atomicity (increment returning the
-  count, `if_absent` refusing an existing key, TTL an expiry the sweeper
-  clears). Candidates: Postgres (an upsert per operation, follows the
-  database outage policy) or EKV (SQLite on each node, CASPaxos for
-  compare-and-swap; needs a majority of voters and a data volume, 0.x).
-  The Store step, Lua `store.*` and the MCP tools keep one API across the
-  kinds. Update the per-node list in `multi-instance.adoc` and the Store
-  guide page with it.
 
 ## Live shared editing (spec 055, phase 5 not started)
 - [ ] Phase 5 (optional): broadcast draft changes on `"editing:changes"`

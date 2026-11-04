@@ -8,8 +8,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
 
   Entries live in memory on each instance and a restart empties them, so
   every number here is this instance's: the tab says which one
-  (`InstanceIdentity.id/0`). The settings rows are in the database and
-  shared by every instance.
+  (`InstanceIdentity.id/0`); a synchronized or a persistent store's
+  counts are the cluster's, and a persistent store keeps its entries in
+  the database through restarts. The settings rows are in the database
+  and shared by every instance.
 
   The named stores are the union of the stores this instance holds
   entries or counters for and the StoreConfig rows. Opening one lists its
@@ -19,13 +21,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
   key, clear store and the settings form. A blank settings field stores
   nil, which falls back to the tenant's Store and cache settings.
 
-  The settings form also picks the store's `kind` (Local / Synchronized)
-  and, for a synchronized store, its `on_unavailable` (Fail / Keep
-  locally), as segmented controls whose buttons set the form's hidden
-  fields (`set_config_choice`). Either away from its default needs the
-  `synchronized_store` licence: without it those options show disabled
-  with a notice, and a store that is already synchronized can still be
-  set back to Local, which the resource's policy allows.
+  The settings form also picks the store's `kind` (Local / Synchronized /
+  Persistent), for a synchronized store its `on_unavailable` (Fail / Keep
+  locally) and for a persistent one its `when_full` (Refuse / Evict), as
+  segmented controls whose buttons set the form's hidden fields
+  (`set_config_choice`), and a persistent store's `read_cache_ms` as a
+  number (0..60000). Synchronized and Keep locally need the
+  `synchronized_store` licence, Persistent and Evict the
+  `persistent_store` licence: without one its options show disabled with
+  a notice, and a store that already has a licensed kind can still be set
+  back to Local, which the resource's policy allows.
 
   New store (tenant admins only) creates a StoreConfig row by name, with
   the same settings fields, before anything writes to the store; a name
@@ -64,15 +69,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
 
   @keys_page 50
-  @config_fields ~w(default_ttl_seconds max_entries max_value_bytes max_bytes secret description kind on_unavailable)
+  @config_fields ~w(default_ttl_seconds max_entries max_value_bytes max_bytes secret description kind on_unavailable when_full read_cache_ms)
   # The choices of the settings form's segmented controls, by form field:
   # each posted string maps to its atom here, so user input never reaches
   # `String.to_atom/1`. The first of each is the attribute's default, which
   # needs no licence.
   @choices %{
-    "kind" => [{"local", :local}, {"synchronized", :synchronized}],
-    "on_unavailable" => [{"fail", :fail}, {"local", :local}]
+    "kind" => [{"local", :local}, {"synchronized", :synchronized}, {"persistent", :persistent}],
+    "on_unavailable" => [{"fail", :fail}, {"local", :local}],
+    "when_full" => [{"refuse", :refuse}, {"evict", :evict}]
   }
+  # The licence each non-default choice needs.
+  @choice_licences %{
+    {"kind", :synchronized} => :synchronized_store,
+    {"kind", :persistent} => :persistent_store,
+    {"on_unavailable", :local} => :synchronized_store,
+    {"when_full", :evict} => :persistent_store
+  }
+  @read_cache_ms_max 60_000
   # Form ids prefix their inputs' DOM ids, which would otherwise be the
   # bare `lookup_key` / `config_max_entries` on a page full of forms.
   @lookup_form_id "pipelines-store-lookup"
@@ -114,7 +128,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
       |> assign(:can_write, PipelineWriteAccess.granted?(access))
       |> assign(:tenant_id, assigns.tenant_id)
       |> assign(:return_to, Map.get(assigns, :return_to))
-      |> assign(:synchronized_licensed, synchronized_licensed?())
+      |> assign(:synchronized_licensed, feature?(:synchronized_store))
+      |> assign(:persistent_licensed, feature?(:persistent_store))
+      |> then(&assign(&1, :licences, licences(&1.assigns)))
 
     socket =
       if tenant_changed?,
@@ -285,7 +301,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
   def handle_event("set_config_choice", %{"field" => field, "choice" => value}, socket) do
     with %Phoenix.HTML.Form{params: params} <- socket.assigns.config_form,
          {:ok, choice} <- parse_choice(field, value),
-         :ok <- choice_allowed(field, choice, socket.assigns.synchronized_licensed) do
+         :ok <- choice_allowed(field, choice, licences(socket.assigns)) do
       {:noreply, assign(socket, :config_form, config_form(Map.put(params, field, value)))}
     else
       nil ->
@@ -432,7 +448,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
           end
 
         attrs = Map.merge(attrs, %{secret: params["secret"] == "true", description: description})
-        put_choices(attrs, params)
+
+        with {:ok, attrs} <- put_choices(attrs, params) do
+          put_read_cache_ms(attrs, params)
+        end
 
       error ->
         error
@@ -456,6 +475,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
     end)
   end
 
+  # Posted only while the form shows a persistent store; absent, the
+  # stored value stays. Blank is the attribute's default.
+  defp put_read_cache_ms(attrs, %{"read_cache_ms" => value}) do
+    case parse_number(value) do
+      {:ok, nil} ->
+        {:ok, Map.put(attrs, :read_cache_ms, 1_000)}
+
+      {:ok, ms} when ms in 0..@read_cache_ms_max ->
+        {:ok, Map.put(attrs, :read_cache_ms, ms)}
+
+      _other ->
+        {:error, "Read cache must be a whole number of milliseconds from 0 to 60000"}
+    end
+  end
+
+  defp put_read_cache_ms(attrs, _params), do: {:ok, attrs}
+
   defp parse_choice(field, value) do
     with {:ok, choices} <- Map.fetch(@choices, field),
          {_string, atom} <- List.keyfind(choices, value, 0) do
@@ -465,22 +501,38 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
     end
   end
 
-  defp choice_allowed(_field, _choice, true), do: :ok
+  # `licences` maps each licence to whether this install has it.
+  defp choice_allowed(field, choice, licences) do
+    case Map.fetch(@choice_licences, {field, choice}) do
+      :error ->
+        :ok
 
-  defp choice_allowed(field, choice, false) do
-    {_string, default} = @choices |> Map.fetch!(field) |> hd()
+      {:ok, licence} ->
+        if Map.get(licences, licence, false),
+          do: :ok,
+          else: {:error, licence_message(licence)}
+    end
+  end
 
-    if choice == default,
-      do: :ok,
-      else: {:error, "A synchronized store needs the synchronized store licence"}
+  defp licence_message(:synchronized_store),
+    do: "A synchronized store needs the synchronized store licence"
+
+  defp licence_message(:persistent_store),
+    do: "A persistent store needs the persistent store licence"
+
+  defp licences(assigns) do
+    %{
+      synchronized_store: assigns.synchronized_licensed,
+      persistent_store: assigns.persistent_licensed
+    }
   end
 
   defp choice_label("kind"), do: "Kind"
   defp choice_label("on_unavailable"), do: "When the owner is unreachable"
+  defp choice_label("when_full"), do: "When full"
   defp choice_label(_field), do: "This setting"
 
-  defp synchronized_licensed?,
-    do: AlterneraProxy.Licensing.feature_enabled?(:synchronized_store)
+  defp feature?(feature), do: AlterneraProxy.Licensing.feature_enabled?(feature)
 
   defp parse_number(nil), do: {:ok, nil}
 
@@ -525,10 +577,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
       |> Enum.uniq()
       |> Enum.sort()
       |> Enum.map(fn name ->
+        config = Map.get(configs, name)
+
         %{
           name: name,
-          stats: Map.merge(@empty_stats, Map.get(named, name) || %{}),
-          config: Map.get(configs, name)
+          stats: Map.merge(@empty_stats, store_stats(tenant_id, name, named, config)),
+          config: config
         }
       end)
 
@@ -593,6 +647,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
     end
   end
 
+  # A synchronized or persistent store's counts are the cluster's, not
+  # this instance's.
+  defp store_stats(tenant_id, name, _named, %{kind: kind}) when kind != :local,
+    do: Store.stats(tenant_id, {:named, name})
+
+  defp store_stats(_tenant_id, name, named, _config), do: Map.get(named, name) || %{}
+
   defp configs(tenant_id, user) do
     case StoreConfig.list_for_tenant(tenant_id, actor: user, tenant: tenant_id) do
       {:ok, rows} ->
@@ -649,6 +710,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
           {"secret", value} -> {field, to_string(value == true)}
           {"kind", nil} -> {field, "local"}
           {"on_unavailable", nil} -> {field, "fail"}
+          {"when_full", nil} -> {field, "refuse"}
+          {"read_cache_ms", nil} -> {field, "1000"}
           {_field, nil} -> {field, ""}
           {_field, value} -> {field, to_string(value)}
         end
@@ -736,13 +799,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
 
   defp selected_store(stores, name), do: Enum.find(stores, &(&1.name == name))
 
-  # Whether a segmented option is offered: the default always, the other
-  # only under the synchronized store licence.
-  defp choice_disabled?(field, value, licensed) do
+  # Whether a segmented option is offered: the default always, the others
+  # only under their licence.
+  defp choice_disabled?(field, value, licences) do
     {:ok, choice} = parse_choice(field, value)
-    choice_allowed(field, choice, licensed) != :ok
+    choice_allowed(field, choice, licences) != :ok
   end
 
   defp synchronized?(%{kind: :synchronized}), do: true
   defp synchronized?(_config), do: false
+
+  defp persistent?(%{kind: :persistent}), do: true
+  defp persistent?(_config), do: false
 end

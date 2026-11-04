@@ -368,8 +368,9 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     roughly oldest written first, plus count and truncated. Outputs value
     (default), found, age, written, created, deleted, count, truncated,
     through "target" or "targets". Other
-    errors: store_value_too_large, store_invalid_value,
-    store_type_mismatch; a try catches each by name. In a preview writes
+    errors: store_value_too_large, store_full (a new key in a full
+    persistent store), store_invalid_value, store_type_mismatch; a try
+    catches each by name. In a preview writes
     do not happen and the summary says skipped: "dry_run". Examples: a
     per-client counter {"operation": "update", "store": "counters", "key":
     "hits:${client_ip}", "mode": "increment", "create_if_missing": true,

@@ -23,6 +23,11 @@ defmodule AlterneraProxy.Pipelines.Store.Sweeper do
     * In a cluster, it drops the rows of synchronized stores this node
       does not own (`Store.drop_unowned/2`): keys the ring moved away, and
       a `:local` fallback's rows once their owner answers again.
+    * While the `persistent_store` licence is on, it deletes the expired
+      rows of persistent stores (`Store.Persistent.sweep_expired/0`). Every
+      node does; two at once only race on rows both would delete. The test
+      suite turns this off (`sweep_persistent: false`): the sweeper's
+      process has no sandbox connection.
   """
 
   use GenServer
@@ -30,8 +35,10 @@ defmodule AlterneraProxy.Pipelines.Store.Sweeper do
   require Logger
 
   alias AlterneraProxy.BodyStorage
+  alias AlterneraProxy.Licensing
   alias AlterneraProxy.Pipelines.Engine
   alias AlterneraProxy.Pipelines.Store
+  alias AlterneraProxy.Pipelines.Store.Persistent
   alias AlterneraProxy.Pipelines.Store.Ring
   alias AlterneraProxy.Pipelines.Store.Scope
   alias AlterneraProxy.Pipelines.Store.Table
@@ -105,6 +112,7 @@ defmodule AlterneraProxy.Pipelines.Store.Sweeper do
     sweep_loaded_versions(:all)
     drop_stale_scopes(System.system_time(:millisecond))
     drop_unowned()
+    sweep_persistent()
     schedule()
     {:noreply, state}
   end
@@ -213,6 +221,18 @@ defmodule AlterneraProxy.Pipelines.Store.Sweeper do
             )
         end
       end)
+    end
+
+    :ok
+  end
+
+  defp sweep_persistent do
+    config = Application.get_env(:alternera_proxy, __MODULE__, [])
+
+    if Keyword.get(config, :sweep_persistent, true) and
+         Licensing.feature_enabled?(:persistent_store) do
+      # An error is logged where it happens.
+      Persistent.sweep_expired()
     end
 
     :ok

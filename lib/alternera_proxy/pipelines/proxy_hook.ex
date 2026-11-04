@@ -262,6 +262,8 @@ defmodule AlterneraProxy.Pipelines.ProxyHook do
       # the ring, which joins once the writers above can answer.
       Store.Ring.pg_child_spec(),
       Store.Ring,
+      # This node's copy of persistent stores' recent reads and counts.
+      Store.ReadCache,
       # The cache containers' single flights (a partition per key).
       Flight.child_spec_partitioned(),
       Store.Sweeper

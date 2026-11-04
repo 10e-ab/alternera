@@ -2,17 +2,19 @@ defmodule AlterneraProxy.Pipelines.StoreConfig do
   @moduledoc """
   The settings of one named pipeline store (spec 062).
 
-  The entries of a store live in memory; this row is the part that is
-  shared by all instances: the store's name, its default time to live, its
-  limits, whether its keys and values are secret, and its `kind`. A store
-  with no row is local and works with the tenant defaults
-  (`AlterneraProxy.Settings.store_settings/1`).
+  This row is the part of a store that is shared by all instances: the
+  store's name, its default time to live, its limits, whether its keys and
+  values are secret, and its `kind`. A store with no row is local and works
+  with the tenant defaults (`AlterneraProxy.Settings.store_settings/1`).
 
-  A `:local` store keeps its entries on each instance apart. A
+  A `:local` store keeps its entries in memory on each instance apart. A
   `:synchronized` store has one owner instance per key across the cluster
   (`Pipelines.Store.Ring`); `on_unavailable` says what a call does while
-  that owner cannot be reached. Setting either away from its default needs
-  the `synchronized_store` licence; setting it back never does.
+  that owner cannot be reached. A `:persistent` store keeps its entries in
+  the database (`Pipelines.StoreEntry`, `Pipelines.Store.Persistent`);
+  `when_full` and `read_cache_ms` are its own. Making a store synchronized
+  needs the `synchronized_store` licence, making it persistent the
+  `persistent_store` licence; making it local again never needs either.
 
   Every write invalidates the limits cache of
   `AlterneraProxy.Pipelines.Store.Limits` for the tenant, on every instance.
@@ -38,7 +40,9 @@ defmodule AlterneraProxy.Pipelines.StoreConfig do
     :secret,
     :description,
     :kind,
-    :on_unavailable
+    :on_unavailable,
+    :when_full,
+    :read_cache_ms
   ]
 
   postgres do
@@ -132,13 +136,38 @@ defmodule AlterneraProxy.Pipelines.StoreConfig do
       authorize_if always()
     end
 
-    # A synchronized store is licensed. Setting it back to the defaults
-    # stays free, so a lapsed installation can still make a store local.
+    # Synchronized and persistent stores are licensed. Setting a store
+    # back to local stays free, so a lapsed installation can still make a
+    # store local.
     policy [
       action_type([:create, :update]),
-      {AlterneraProxy.Policies.ChangingAnyAttribute, attributes: [:kind, :on_unavailable]}
+      {AlterneraProxy.Policies.ChangingAttributeTo, attribute: :kind, values: [:synchronized]}
     ] do
       forbid_unless {AlterneraProxy.Policies.FeatureEnabled, feature: :synchronized_store}
+      authorize_if always()
+    end
+
+    policy [
+      action_type([:create, :update]),
+      {AlterneraProxy.Policies.ChangingAnyAttribute, attributes: [:on_unavailable]}
+    ] do
+      forbid_unless {AlterneraProxy.Policies.FeatureEnabled, feature: :synchronized_store}
+      authorize_if always()
+    end
+
+    policy [
+      action_type([:create, :update]),
+      {AlterneraProxy.Policies.ChangingAttributeTo, attribute: :kind, values: [:persistent]}
+    ] do
+      forbid_unless {AlterneraProxy.Policies.FeatureEnabled, feature: :persistent_store}
+      authorize_if always()
+    end
+
+    policy [
+      action_type([:create, :update]),
+      {AlterneraProxy.Policies.ChangingAnyAttribute, attributes: [:when_full, :read_cache_ms]}
+    ] do
+      forbid_unless {AlterneraProxy.Policies.FeatureEnabled, feature: :persistent_store}
       authorize_if always()
     end
 
@@ -188,7 +217,8 @@ defmodule AlterneraProxy.Pipelines.StoreConfig do
     attribute :max_entries, :integer do
       public? true
       constraints min: 1
-      description "Most entries the store holds (nil = tenant default)"
+
+      description "Most entries the store holds on one instance, or in all for a persistent store (nil = tenant default)"
     end
 
     attribute :max_value_bytes, :integer do
@@ -200,7 +230,8 @@ defmodule AlterneraProxy.Pipelines.StoreConfig do
     attribute :max_bytes, :integer do
       public? true
       constraints min: 1
-      description "Most bytes the store holds on one instance (nil = tenant default)"
+
+      description "Most bytes the store holds on one instance, or in all for a persistent store (nil = tenant default)"
     end
 
     attribute :secret, :boolean do
@@ -214,9 +245,9 @@ defmodule AlterneraProxy.Pipelines.StoreConfig do
       allow_nil? false
       default :local
       public? true
-      constraints one_of: [:local, :synchronized]
+      constraints one_of: [:local, :synchronized, :persistent]
 
-      description "Where the entries live: local (each proxy instance keeps its own) or synchronized (one owner instance per key across the cluster, so every instance sees one value). Synchronized needs the synchronized_store licence"
+      description "Where the entries live: local (each proxy instance keeps its own in memory), synchronized (in memory, one owner instance per key across the cluster, so every instance sees one value) or persistent (in the database, shared by every instance and kept through restarts). Synchronized needs the synchronized_store licence, persistent the persistent_store licence"
     end
 
     attribute :on_unavailable, :atom do
@@ -226,6 +257,24 @@ defmodule AlterneraProxy.Pipelines.StoreConfig do
       constraints one_of: [:fail, :local]
 
       description "What a synchronized store does when the instance that owns a key cannot be reached: fail (the step fails with store_unavailable) or local (this instance keeps the key itself until the owner is back, so the count or the seen-list is per instance meanwhile)"
+    end
+
+    attribute :when_full, :atom do
+      allow_nil? false
+      default :refuse
+      public? true
+      constraints one_of: [:refuse, :evict]
+
+      description "What a persistent store does with a new key when it holds max_entries or max_bytes: refuse (the write fails with store_full; keys that are there can still be changed) or evict (the entries that expire soonest, then the oldest, are removed first)"
+    end
+
+    attribute :read_cache_ms, :integer do
+      allow_nil? false
+      default 1_000
+      public? true
+      constraints min: 0, max: 60_000
+
+      description "How long, in milliseconds, each instance may answer a read of a persistent store from its own copy before asking the database again (0 = always ask). A write elsewhere normally reaches every copy at once; this is the bound when it does not"
     end
 
     attribute :description, :string do

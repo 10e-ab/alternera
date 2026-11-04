@@ -46,7 +46,8 @@ defmodule AlterneraProxy.Plugins.Store do
       it removed any). Outputs `deleted` and `key`.
 
   A value over the store's limits fails with `store_value_too_large`, a
-  bad name, key or value with `store_invalid_value`. All the error types
+  new key in a full persistent store that refuses them with `store_full`,
+  a bad name, key or value with `store_invalid_value`. All the error types
   can be caught by name in a try.
 
   ## Outputs
@@ -694,6 +695,9 @@ defmodule AlterneraProxy.Plugins.Store do
   defp describe_error(:store_value_too_large, store, _key),
     do: "the value is over the limits of store #{store}"
 
+  defp describe_error(:store_full, store, _key),
+    do: "store #{store} is full and refuses new keys"
+
   defp describe_error(:store_invalid_value, store, _key),
     do: "store #{store} cannot hold this key or value (plain data and a non-empty key only)"
 
@@ -868,7 +872,7 @@ defmodule AlterneraProxy.Plugins.Store do
     own =
       case Map.get(settings, "operation") do
         "get" -> if Map.has_key?(settings, "default"), do: [], else: ["store_key_not_found"]
-        "put" -> if Map.get(settings, "if_absent") == true, do: ["store_key_exists"], else: []
+        "put" -> put_raises(settings)
         "update" -> update_raises(settings)
         _other -> []
       end
@@ -878,10 +882,15 @@ defmodule AlterneraProxy.Plugins.Store do
 
   def raises(_settings), do: []
 
+  defp put_raises(settings) do
+    exists = if Map.get(settings, "if_absent") == true, do: ["store_key_exists"], else: []
+    exists ++ ["store_full"]
+  end
+
   defp update_raises(settings) do
     missing =
       if Map.get(settings, "create_if_missing") == true, do: [], else: ["store_key_not_found"]
 
-    missing ++ ["store_type_mismatch"]
+    missing ++ ["store_type_mismatch", "store_full"]
   end
 end

@@ -165,6 +165,7 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
   def sentence("store_key_not_found", _status), do: "A stored value was not found."
   def sentence("store_key_exists", _status), do: "A stored value already exists."
   def sentence("store_value_too_large", _status), do: "A stored value is too large."
+  def sentence("store_full", _status), do: "A store is full."
   def sentence("store_invalid_value", _status), do: "A value could not be stored."
   def sentence("store_type_mismatch", _status), do: "A stored value has the wrong type."
   def sentence("store_unavailable", _status), do: "The store did not answer in time."

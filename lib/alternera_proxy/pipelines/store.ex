@@ -3,7 +3,7 @@ defmodule AlterneraProxy.Pipelines.Store do
   The pipeline store (spec 062): named key-value stores per tenant, kept
   in memory and empty after a restart (D1). A store is local (each proxy
   instance keeps its own entries) unless its `StoreConfig` row makes it
-  synchronized (see "Synchronized stores" below). Store steps
+  synchronized or persistent (see the sections below). Store steps
   (`Plugins.Store`), Lua `store.*` (`Plugins.Script.Lua`), cache
   containers, the stores view and the MCP store tools all go through this
   module; nothing else touches its tables (`Store.Table`).
@@ -66,8 +66,19 @@ defmodule AlterneraProxy.Pipelines.Store do
   `stats/2`) ask every member node and merge the answers; a node that
   does not answer is logged and left out.
 
+  ## Persistent stores
+
+  A named store whose mode is `{:persistent, settings}` keeps its entries
+  in the database (`Store.Persistent`): every operation on a key, and
+  `clear/2`, `entries/3`, `list_keys/3`, `delete_prefix/3` and the entry
+  counts of `stats/2`, go there instead of to ETS. Its `$cache/` keys
+  (a response cache's entries) and a cache container's private entries
+  stay in memory on this node, as above. Hits and misses are counted on
+  the node that answers.
+
   Errors are atoms: `:store_key_not_found`, `:store_key_exists`,
-  `:store_value_too_large`, `:store_invalid_value`,
+  `:store_value_too_large`, `:store_full` (a persistent store that refuses
+  new keys when full), `:store_invalid_value`,
   `:store_type_mismatch` and `:store_unavailable` (a writer that did not
   answer; logged).
   """
@@ -77,6 +88,8 @@ defmodule AlterneraProxy.Pipelines.Store do
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.Store.Limits
   alias AlterneraProxy.Pipelines.Store.Ops
+  alias AlterneraProxy.Pipelines.Store.Persistent
+  alias AlterneraProxy.Pipelines.Store.ReadCache
   alias AlterneraProxy.Pipelines.Store.ResponseFill
   alias AlterneraProxy.Pipelines.Store.Ring
   alias AlterneraProxy.Pipelines.Store.Scope
@@ -99,6 +112,7 @@ defmodule AlterneraProxy.Pipelines.Store do
           :store_key_not_found
           | :store_key_exists
           | :store_value_too_large
+          | :store_full
           | :store_invalid_value
           | :store_type_mismatch
           | :store_unavailable
@@ -111,6 +125,7 @@ defmodule AlterneraProxy.Pipelines.Store do
       :store_key_not_found,
       :store_key_exists,
       :store_value_too_large,
+      :store_full,
       :store_invalid_value,
       :store_type_mismatch,
       :store_unavailable
@@ -148,10 +163,28 @@ defmodule AlterneraProxy.Pipelines.Store do
   @spec lookup(tenant(), store_ref(), String.t()) ::
           {:ok, map()} | :miss | {:error, :store_invalid_value}
   def lookup(tenant, store_ref, key) do
-    with {:ok, ets_key} <- ets_key(tenant, store_ref, key) do
-      on_owner(tenant, store_ref, key, :lookup_here, [tenant, store_ref, ets_key])
+    with {:ok, {_t, _r, stored} = ets_key} <- ets_key(tenant, store_ref, key) do
+      case persistent(tenant, store_ref, key) do
+        {:persistent, name, settings} ->
+          tenant |> Persistent.lookup(name, stored, settings) |> counted(tenant, store_ref)
+
+        :memory ->
+          on_owner(tenant, store_ref, key, :lookup_here, [tenant, store_ref, ets_key])
+      end
     end
   end
+
+  defp counted({:ok, _entry} = hit, tenant, store_ref) do
+    Table.bump({tenant, store_ref}, hits: 1)
+    hit
+  end
+
+  defp counted(:miss, tenant, store_ref) do
+    Table.bump({tenant, store_ref}, misses: 1)
+    :miss
+  end
+
+  defp counted(error, _tenant, _store_ref), do: error
 
   @doc false
   # `lookup/3` on the node that owns the key.
@@ -223,13 +256,30 @@ defmodule AlterneraProxy.Pipelines.Store do
         age_ms: age_ms
       }
 
-      message = {:put, ets_key, entry, write_opts, limits(tenant, store_ref, opts)}
+      limits = limits(tenant, store_ref, opts)
+      message = {:put, ets_key, entry, write_opts, limits}
 
       # A cache's entry may hold a body file on this node's disk
       # (`kept_here/4` refuses a value holding one outside a local store).
-      if kind == :value,
-        do: on_owner(tenant, store_ref, key, :call, [tenant, message]),
-        else: call(tenant, message)
+      case {kind, persistent(tenant, store_ref, key)} do
+        {:value, {:persistent, name, settings}} ->
+          Persistent.put(
+            tenant,
+            name,
+            elem(ets_key, 2),
+            readable,
+            value,
+            write_opts,
+            limits,
+            settings
+          )
+
+        {:value, :memory} ->
+          on_owner(tenant, store_ref, key, :call, [tenant, message])
+
+        {_cache, _where} ->
+          call(tenant, message)
+      end
     end
   end
 
@@ -260,10 +310,17 @@ defmodule AlterneraProxy.Pipelines.Store do
         ttl_ms: ttl_ms
       }
 
-      message =
-        {:update, ets_key, mode, write_opts, limits(tenant, store_ref, opts), {readable, :value}}
+      limits = limits(tenant, store_ref, opts)
 
-      on_owner(tenant, store_ref, key, :call, [tenant, message])
+      case persistent(tenant, store_ref, key) do
+        {:persistent, name, settings} ->
+          {_t, _r, stored} = ets_key
+          Persistent.update(tenant, name, stored, readable, mode, write_opts, limits, settings)
+
+        :memory ->
+          message = {:update, ets_key, mode, write_opts, limits, {readable, :value}}
+          on_owner(tenant, store_ref, key, :call, [tenant, message])
+      end
     end
   end
 
@@ -298,33 +355,56 @@ defmodule AlterneraProxy.Pipelines.Store do
   @doc "Removes `key`: `{:ok, true}` when it was there, `{:ok, false}` when not."
   @spec delete(tenant(), store_ref(), String.t()) :: {:ok, boolean()} | {:error, error()}
   def delete(tenant, store_ref, key) do
-    with {:ok, ets_key, _readable} <- key_parts(tenant, store_ref, key) do
-      on_owner(tenant, store_ref, key, :call, [tenant, {:delete, ets_key}])
+    with {:ok, {_t, _r, stored} = ets_key, _readable} <- key_parts(tenant, store_ref, key) do
+      case persistent(tenant, store_ref, key) do
+        {:persistent, name, _settings} -> Persistent.delete(tenant, name, stored)
+        :memory -> on_owner(tenant, store_ref, key, :call, [tenant, {:delete, ets_key}])
+      end
     end
   end
 
   @doc "Removes every entry of one store: `{:ok, count}`."
   @spec clear(tenant(), store_ref()) :: {:ok, non_neg_integer()} | {:error, error()}
   def clear(tenant, store_ref) do
-    with :ok <- valid_ref(store_ref) do
-      tenant
-      |> everywhere(store_ref, :call, [tenant, {:clear, tenant, store_ref}])
-      |> sum_counts()
+    with :ok <- valid_ref(store_ref),
+         {:ok, in_memory} <-
+           tenant
+           |> everywhere(store_ref, :call, [tenant, {:clear, tenant, store_ref}])
+           |> sum_counts() do
+      case persistent_store(tenant, store_ref) do
+        {:persistent, name, _settings} ->
+          with {:ok, rows} <- Persistent.clear(tenant, name), do: {:ok, in_memory + rows}
+
+        :memory ->
+          {:ok, in_memory}
+      end
     end
   end
 
   @doc """
-  Removes every entry of one store on every member node, whatever its
-  mode: a store whose kind changed starts empty in the new one
-  (`StoreConfig`), so no node's old rows become another node's values.
+  Removes every entry of one store on every member node and in the
+  database, whatever its mode: a store whose kind changed starts empty in
+  the new one (`StoreConfig`), so no node's old rows, and no persistent
+  rows, become values of the new kind.
   """
   @spec clear_on_every_node(tenant(), store_ref()) ::
           {:ok, non_neg_integer()} | {:error, error()}
   def clear_on_every_node(tenant, store_ref) do
-    with :ok <- valid_ref(store_ref) do
-      Ring.members() |> on_nodes(:call, [tenant, {:clear, tenant, store_ref}]) |> sum_counts()
+    with :ok <- valid_ref(store_ref),
+         {:ok, in_memory} <-
+           Ring.members()
+           |> on_nodes(:call, [tenant, {:clear, tenant, store_ref}])
+           |> sum_counts(),
+         {:ok, rows} <- clear_rows(tenant, store_ref) do
+      {:ok, in_memory + rows}
     end
   end
+
+  defp clear_rows(tenant, {:named, name}) do
+    if Scope.scoped?(tenant), do: {:ok, 0}, else: Persistent.clear(tenant, name)
+  end
+
+  defp clear_rows(_tenant, _private), do: {:ok, 0}
 
   @doc """
   Removes one store with its counters, so it is not listed any more: a
@@ -353,7 +433,12 @@ defmodule AlterneraProxy.Pipelines.Store do
     # A synchronized store's keys may live on any member; a test run's
     # scope never leaves this node.
     nodes = if Scope.scoped?(tenant), do: [node()], else: Ring.members()
-    nodes |> on_nodes(:call, [tenant, {:drop_tenant, tenant}]) |> all_ok()
+
+    # A persistent store's rows go with the tenant's row (a foreign key);
+    # the nodes' read copies are dropped here.
+    with :ok <- nodes |> on_nodes(:call, [tenant, {:drop_tenant, tenant}]) |> all_ok() do
+      ReadCache.drop_tenant(tenant)
+    end
   end
 
   @doc """
@@ -366,9 +451,6 @@ defmodule AlterneraProxy.Pipelines.Store do
   @spec drop_unowned(tenant(), store_ref()) :: {:ok, non_neg_integer()} | {:error, error()}
   def drop_unowned(tenant, {:named, name} = store_ref) do
     case Limits.mode(tenant, store_ref) do
-      :local ->
-        {:ok, 0}
-
       {:synchronized, _on_unavailable} ->
         keys =
           for k <-
@@ -381,6 +463,9 @@ defmodule AlterneraProxy.Pipelines.Store do
               do: {{tenant, store_ref, k}, seq}
 
         if keys == [], do: {:ok, 0}, else: call(tenant, {:drop_keys, keys})
+
+      _local_or_persistent ->
+        {:ok, 0}
     end
   end
 
@@ -392,17 +477,29 @@ defmodule AlterneraProxy.Pipelines.Store do
 
   # -- listing --------------------------------------------------------------
 
-  @doc "The counters of one store: of every member node for a synchronized one."
+  @doc """
+  The counters of one store: of every member node for a synchronized or
+  persistent one, a persistent one's entries and bytes counted in the
+  database.
+  """
   @spec stats(tenant(), store_ref()) :: map()
   def stats(tenant, store_ref) do
-    tenant
-    |> everywhere(store_ref, :stats_here, [tenant, store_ref])
-    # Zeros to start from: no member may answer (this node is a member
-    # while its ring runs, but not while it restarts).
-    |> Enum.reduce(Table.zero_stats(), fn more, acc ->
-      Map.merge(acc, more, fn _k, a, b -> a + b end)
-    end)
+    counters =
+      tenant
+      |> everywhere(store_ref, :stats_here, [tenant, store_ref])
+      # Zeros to start from: no member may answer (this node is a member
+      # while its ring runs, but not while it restarts).
+      |> Enum.reduce(Table.zero_stats(), &add_counts/2)
+
+    with {:persistent, name, _settings} <- persistent_store(tenant, store_ref),
+         {:ok, rows} <- Persistent.stats(tenant, name) do
+      add_counts(rows, counters)
+    else
+      _memory_or_unavailable -> counters
+    end
   end
+
+  defp add_counts(more, acc), do: Map.merge(acc, more, fn _k, a, b -> a + b end)
 
   @doc false
   def stats_here(tenant, store_ref), do: Table.read_stats({tenant, store_ref})
@@ -432,8 +529,12 @@ defmodule AlterneraProxy.Pipelines.Store do
           {:ok, non_neg_integer()} | {:error, error()}
   def delete_prefix(tenant, store_ref, prefix)
       when is_binary(tenant) and is_binary(prefix) and prefix != "" do
-    with :ok <- valid_ref(store_ref),
-         do: call(tenant, {:delete_prefix, tenant, store_ref, prefix})
+    with :ok <- valid_ref(store_ref) do
+      case persistent(tenant, store_ref, prefix) do
+        {:persistent, name, _settings} -> Persistent.delete_prefix(tenant, name, prefix)
+        :memory -> call(tenant, {:delete_prefix, tenant, store_ref, prefix})
+      end
+    end
   end
 
   def delete_prefix(_tenant, _store_ref, _prefix), do: {:error, :store_invalid_value}
@@ -441,7 +542,8 @@ defmodule AlterneraProxy.Pipelines.Store do
   @doc """
   The keys of one store, oldest first. Options: `:limit` (default 100,
   at most 1000) and `:after`, the `next` cursor of a previous page: a
-  number for a local store, text for a synchronized one.
+  number for a local store, text for a synchronized or persistent one
+  (persistent keys come in key order, not by age).
   Each key: `key` (readable), `stored_key`, `kind`, `bytes`,
   `disk_bytes`, `age_s` and `ttl_s` (nil: never expires).
   """
@@ -457,6 +559,10 @@ defmodule AlterneraProxy.Pipelines.Store do
 
       {:synchronized, _on_unavailable} ->
         list_keys_everywhere(tenant, store_ref, opts[:after], limit)
+
+      {:persistent, _settings} ->
+        {:named, name} = store_ref
+        Persistent.list_keys(tenant, name, opts[:after], limit)
     end
   end
 
@@ -589,8 +695,11 @@ defmodule AlterneraProxy.Pipelines.Store do
   @spec lifetime_ms(tenant(), store_ref(), String.t()) ::
           {:ok, non_neg_integer() | nil} | :miss | {:error, :store_invalid_value}
   def lifetime_ms(tenant, store_ref, key) do
-    with {:ok, ets_key} <- ets_key(tenant, store_ref, key) do
-      on_owner(tenant, store_ref, key, :lifetime_here, [ets_key])
+    with {:ok, {_t, _r, stored} = ets_key} <- ets_key(tenant, store_ref, key) do
+      case persistent(tenant, store_ref, key) do
+        {:persistent, name, _settings} -> Persistent.lifetime_ms(tenant, name, stored)
+        :memory -> on_owner(tenant, store_ref, key, :lifetime_here, [ets_key])
+      end
     end
   end
 
@@ -631,12 +740,19 @@ defmodule AlterneraProxy.Pipelines.Store do
 
     with :ok <- valid_ref(store_ref),
          true <- is_binary(tenant) and is_binary(prefix) do
-      if CacheKey.reserved?(prefix) do
-        entries_here(tenant, store_ref, prefix, limit)
-      else
-        tenant
-        |> everywhere(store_ref, :entries_here, [tenant, store_ref, prefix, limit])
-        |> merge_entries(limit)
+      cond do
+        CacheKey.reserved?(prefix) ->
+          entries_here(tenant, store_ref, prefix, limit)
+
+        match?({:persistent, _name, _settings}, persistent_store(tenant, store_ref)) ->
+          {:named, name} = store_ref
+          Table.bump({tenant, store_ref}, hits: 1)
+          Persistent.entries(tenant, name, prefix, limit)
+
+        true ->
+          tenant
+          |> everywhere(store_ref, :entries_here, [tenant, store_ref, prefix, limit])
+          |> merge_entries(limit)
       end
     else
       _invalid -> {:error, :store_invalid_value}
@@ -714,21 +830,6 @@ defmodule AlterneraProxy.Pipelines.Store do
     end
   end
 
-  # A value whose body is a file (`{:file, path, size}`) names a file on
-  # this node's disk. Only a local store keeps it here: a synchronized
-  # key's owner may be another node, which has no such file and would
-  # release it on eviction. A synchronized store refuses it.
-  defp kept_here(tenant, store_ref, key, values) do
-    if Enum.any?(values, &Writer.entry_file(%{value: &1})) and not CacheKey.reserved?(key) and
-         Limits.mode(tenant, store_ref) != :local,
-       do: {:error, :store_invalid_value},
-       else: :ok
-  end
-
-  defp mode_value({:replace, value}), do: value
-  defp mode_value({:merge, map}), do: map
-  defp mode_value(_increment), do: nil
-
   defp place(tenant, store_ref, key) do
     with {:synchronized, on_unavailable} <- Limits.mode(tenant, store_ref),
          false <- CacheKey.reserved?(key),
@@ -742,6 +843,37 @@ defmodule AlterneraProxy.Pipelines.Store do
       _local_or_here -> :here
     end
   end
+
+  # Whether `key` of `store_ref` lives in the database: a persistent
+  # store's, except its `$cache/` keys.
+  # A value whose body is a file (`{:file, path, size}`) names a file on
+  # this node's disk. Only a local store keeps it here: a synchronized
+  # key's owner may be another node, which has no such file and would
+  # release it on eviction, and a persistent store's row is read on every
+  # node. Those refuse it.
+  defp kept_here(tenant, store_ref, key, values) do
+    if Enum.any?(values, &Writer.entry_file(%{value: &1})) and not CacheKey.reserved?(key) and
+         Limits.mode(tenant, store_ref) != :local,
+       do: {:error, :store_invalid_value},
+       else: :ok
+  end
+
+  defp mode_value({:replace, value}), do: value
+  defp mode_value({:merge, map}), do: map
+  defp mode_value(_increment), do: nil
+
+  defp persistent(tenant, store_ref, key) do
+    if CacheKey.reserved?(key), do: :memory, else: persistent_store(tenant, store_ref)
+  end
+
+  defp persistent_store(tenant, {:named, name} = store_ref) when is_binary(tenant) do
+    case Limits.mode(tenant, store_ref) do
+      {:persistent, settings} -> {:persistent, name, settings}
+      _in_memory -> :memory
+    end
+  end
+
+  defp persistent_store(_tenant, _store_ref), do: :memory
 
   defp stored_key(tenant, store_ref, key) do
     {:ok, ets_key, _readable} = key_parts(tenant, store_ref, key)
@@ -794,7 +926,8 @@ defmodule AlterneraProxy.Pipelines.Store do
     nodes =
       case Limits.mode(tenant, store_ref) do
         :local -> [node()]
-        {:synchronized, _on_unavailable} -> Ring.members()
+        # A persistent store's counters and `$cache/` rows are per node.
+        _synchronized_or_persistent -> Ring.members()
       end
 
     on_nodes(nodes, fun, args)
