@@ -7,8 +7,8 @@ defmodule AlterneraProxy.Mcp.StoreTools do
   Entries live in memory on one proxy instance: every answer names the
   instance (`InstanceIdentity.id/0`) and says so, since another instance
   behind the same load balancer holds other entries, unless the store is
-  synchronized (one value per key across the cluster). Store configs are
-  in the database and shared.
+  synchronized (one value per key across the cluster) or persistent (in
+  the database). Store configs are in the database and shared.
 
   A value from a store marked secret is never returned: only its kind and
   size.
@@ -29,6 +29,7 @@ defmodule AlterneraProxy.Mcp.StoreTools do
 
   @per_instance "Entries are kept in memory on this proxy instance only, and are lost when it restarts."
   @synchronized "A synchronized store: one value per key across the cluster's instances, kept in memory on the instance that owns the key and lost when it restarts."
+  @persistent "A persistent store: its entries are in the database, shared by every instance and kept through restarts."
 
   actions do
     action :list_stores, :map do
@@ -60,7 +61,8 @@ defmodule AlterneraProxy.Mcp.StoreTools do
         description: "The `next` of the previous page, when it is a number (a local store)"
 
       argument :cursor, :string,
-        description: "The `next` of the previous page, when it is text (a synchronized store)"
+        description:
+          "The `next` of the previous page, when it is text (a synchronized or persistent store)"
 
       run fn input, context -> list_keys(input.arguments, context) end
     end
@@ -97,14 +99,24 @@ defmodule AlterneraProxy.Mcp.StoreTools do
       argument :description, :string, description: "What the store is for (up to 500 characters)"
 
       argument :kind, :atom,
-        constraints: [one_of: [:local, :synchronized]],
+        constraints: [one_of: [:local, :synchronized, :persistent]],
         description:
-          "local: each proxy instance keeps its own entries; synchronized: one value per key across the cluster (needs the synchronized_store licence)"
+          "local: each proxy instance keeps its own entries in memory; synchronized: one value per key across the cluster, in memory (needs the synchronized_store licence); persistent: in the database, shared and kept through restarts (needs the persistent_store licence)"
 
       argument :on_unavailable, :atom,
         constraints: [one_of: [:fail, :local]],
         description:
           "For a synchronized store, when the instance that owns a key cannot be reached: fail (store_unavailable) or local (keep the key on this instance until the owner is back)"
+
+      argument :when_full, :atom,
+        constraints: [one_of: [:refuse, :evict]],
+        description:
+          "For a persistent store holding max_entries or max_bytes: refuse a new key (store_full) or evict the entries that expire soonest, then the oldest"
+
+      argument :read_cache_ms, :integer,
+        constraints: [min: 0, max: 60_000],
+        description:
+          "For a persistent store: how long each instance may answer a read from its own copy, in milliseconds (0: always ask the database)"
 
       run fn input, context -> update_config(input.arguments, context) end
     end
@@ -149,11 +161,22 @@ defmodule AlterneraProxy.Mcp.StoreTools do
          instance: InstanceIdentity.id(),
          note: @per_instance,
          tenant: Store.tenant_stats(tenant),
-         stores: Enum.map(names, &store_summary(&1, Map.get(named, &1), Map.get(configs, &1))),
+         stores:
+           Enum.map(names, fn name ->
+             config = Map.get(configs, name)
+             store_summary(name, store_stats(tenant, name, Map.get(named, name), config), config)
+           end),
          cache_containers: private
        }}
     end
   end
+
+  # A synchronized or persistent store's counts are the cluster's, not
+  # this instance's.
+  defp store_stats(tenant, name, _here, %{kind: kind}) when kind != :local,
+    do: Store.stats(tenant, {:named, name})
+
+  defp store_stats(_tenant, _name, here, _config), do: here
 
   defp store_summary(name, stats, config) do
     %{
@@ -266,13 +289,15 @@ defmodule AlterneraProxy.Mcp.StoreTools do
     :secret,
     :description,
     :kind,
-    :on_unavailable
+    :on_unavailable,
+    :when_full,
+    :read_cache_ms
   ]
 
   defp update_config(arguments, context) do
     with {:ok, tenant} <- tenant(context),
          {:ok, _ref} <- ref(arguments.store),
-         :ok <- synchronized_licensed(arguments) do
+         :ok <- kind_licensed(arguments) do
       attrs = Map.take(arguments, @config_fields)
       opts = [actor: Map.get(context, :actor), tenant: tenant]
 
@@ -301,16 +326,29 @@ defmodule AlterneraProxy.Mcp.StoreTools do
   # The tools may run as the system actor, which the StoreConfig policy
   # lets through: the licence is checked here too. Setting the defaults
   # back is never gated.
-  defp synchronized_licensed(arguments) do
-    non_default? =
-      arguments[:kind] not in [nil, :local] or arguments[:on_unavailable] not in [nil, :fail]
+  defp kind_licensed(arguments) do
+    synchronized? =
+      arguments[:kind] == :synchronized or arguments[:on_unavailable] not in [nil, :fail]
 
-    if non_default? and not Licensing.feature_enabled?(:synchronized_store) do
-      Logger.warning("update_store_config refused: a synchronized store needs the licence")
-      {:error, "A synchronized store needs the synchronized_store licence"}
-    else
-      :ok
+    persistent? =
+      arguments[:kind] == :persistent or arguments[:when_full] not in [nil, :refuse] or
+        arguments[:read_cache_ms] not in [nil, 1_000]
+
+    cond do
+      synchronized? and not Licensing.feature_enabled?(:synchronized_store) ->
+        refuse_unlicensed("synchronized", :synchronized_store)
+
+      persistent? and not Licensing.feature_enabled?(:persistent_store) ->
+        refuse_unlicensed("persistent", :persistent_store)
+
+      true ->
+        :ok
     end
+  end
+
+  defp refuse_unlicensed(kind, feature) do
+    Logger.warning("update_store_config refused: a #{kind} store needs the #{feature} licence")
+    {:error, "A #{kind} store needs the #{feature} licence"}
   end
 
   # -- helpers --
@@ -349,6 +387,7 @@ defmodule AlterneraProxy.Mcp.StoreTools do
     case Limits.mode(tenant, ref) do
       :local -> @per_instance
       {:synchronized, _on_unavailable} -> @synchronized
+      {:persistent, _settings} -> @persistent
     end
   end
 

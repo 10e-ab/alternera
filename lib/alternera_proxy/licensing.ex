@@ -87,6 +87,7 @@ defmodule AlterneraProxy.Licensing do
     assistant
     client_auth
     synchronized_store
+    persistent_store
   )a
 
   # Features enabled by default even on the free tier. They keep their flag —
@@ -198,6 +199,8 @@ defmodule AlterneraProxy.Licensing do
       "Client sign-in at reverse sites with API keys, tokens from trusted identity providers and client certificates, groups on proxy users, pipeline conditions that match the caller's groups, and access blocks that say who may run a pipeline.",
     synchronized_store:
       "Synchronized pipeline stores: one value per key across the cluster's proxy instances, so a counter or a seen-list holds for the whole cluster.",
+    persistent_store:
+      "Persistent pipeline stores: entries kept in the database, shared by every proxy instance and kept through restarts.",
     assistant:
       "The assistant sidebar: a super admin chats with an AI agent, on the coding agent installed on the proxy's machine or on a model API, which works through the proxy's own tools."
   }

@@ -2,7 +2,7 @@
   <div class="flex justify-between items-start gap-4">
     <p id="pipelines-stores-instance-note" class="text-sm text-gray-600 dark:text-gray-300">
       Entries on this instance ({@instance_id}); other instances keep their own and a restart empties them.
-      A synchronized store counts its entries on every instance.
+      A synchronized store counts its entries on every instance; a persistent store keeps its entries in the database, shared by every instance and kept through restarts.
     </p>
     <div class="flex items-center gap-2 shrink-0">
       <button
@@ -262,6 +262,15 @@
                   title="One value per key across the cluster"
                 >
                   synchronized
+                </.alternera_badge>
+                <.alternera_badge
+                  :if={persistent?(store.config)}
+                  id={"pipelines-store-persistent-#{dom_key(store.name)}"}
+                  color="indigo"
+                  class="ml-2"
+                  title="Kept in the database, shared by every instance and kept through restarts"
+                >
+                  persistent
                 </.alternera_badge>
                 <div
                   :if={store.config && store.config.description}
@@ -582,6 +591,12 @@
                 name={@config_form[:on_unavailable].name}
                 value={@config_form[:on_unavailable].value}
               />
+              <input
+                type="hidden"
+                id={@config_form[:when_full].id}
+                name={@config_form[:when_full].name}
+                value={@config_form[:when_full].value}
+              />
               <div id="pipelines-store-config-kind-field">
                 <div
                   id="pipelines-store-config-kind-label"
@@ -596,12 +611,18 @@
                   class="alternera-segmented"
                 >
                   <button
-                    :for={{value, text} <- [{"local", "Local"}, {"synchronized", "Synchronized"}]}
+                    :for={
+                      {value, text} <- [
+                        {"local", "Local"},
+                        {"synchronized", "Synchronized"},
+                        {"persistent", "Persistent"}
+                      ]
+                    }
                     type="button"
                     id={"pipelines-store-config-kind-#{value}"}
                     role="radio"
                     aria-checked={to_string(@config_form[:kind].value == value)}
-                    disabled={choice_disabled?("kind", value, @synchronized_licensed)}
+                    disabled={choice_disabled?("kind", value, @licences)}
                     phx-click="set_config_choice"
                     phx-value-field="kind"
                     phx-value-choice={value}
@@ -612,10 +633,13 @@
                   </button>
                 </div>
                 <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-                  <%= if @config_form[:kind].value == "synchronized" do %>
-                    One value per key across the cluster: each key has one owner instance, and every instance reads and writes it there.
-                  <% else %>
-                    Each proxy instance keeps its own entries.
+                  <%= case @config_form[:kind].value do %>
+                    <% "synchronized" -> %>
+                      One value per key across the cluster: each key has one owner instance, and every instance reads and writes it there.
+                    <% "persistent" -> %>
+                      Entries are kept in the database, shared by every instance and kept through restarts. Each read and write is a database query, so it suits state that must survive a restart more than a hot per-request counter.
+                    <% _local -> %>
+                      Each proxy instance keeps its own entries.
                   <% end %>
                 </p>
               </div>
@@ -641,7 +665,7 @@
                     id={"pipelines-store-config-on-unavailable-#{value}"}
                     role="radio"
                     aria-checked={to_string(@config_form[:on_unavailable].value == value)}
-                    disabled={choice_disabled?("on_unavailable", value, @synchronized_licensed)}
+                    disabled={choice_disabled?("on_unavailable", value, @licences)}
                     phx-click="set_config_choice"
                     phx-value-field="on_unavailable"
                     phx-value-choice={value}
@@ -659,13 +683,86 @@
                   <% end %>
                 </p>
               </div>
+              <div
+                :if={@config_form[:kind].value == "persistent"}
+                id="pipelines-store-config-persistent-fields"
+                class="grid grid-cols-1 md:grid-cols-2 gap-x-4"
+              >
+                <div id="pipelines-store-config-when-full-field">
+                  <div
+                    id="pipelines-store-config-when-full-label"
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >
+                    When full
+                  </div>
+                  <div
+                    id="pipelines-store-config-when-full"
+                    role="radiogroup"
+                    aria-labelledby="pipelines-store-config-when-full-label"
+                    class="alternera-segmented"
+                  >
+                    <button
+                      :for={{value, text} <- [{"refuse", "Refuse"}, {"evict", "Evict"}]}
+                      type="button"
+                      id={"pipelines-store-config-when-full-#{value}"}
+                      role="radio"
+                      aria-checked={to_string(@config_form[:when_full].value == value)}
+                      disabled={choice_disabled?("when_full", value, @licences)}
+                      phx-click="set_config_choice"
+                      phx-value-field="when_full"
+                      phx-value-choice={value}
+                      phx-target={@myself}
+                      class="alternera-segment px-3"
+                    >
+                      {text}
+                    </button>
+                  </div>
+                  <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+                    <%= if @config_form[:when_full].value == "evict" do %>
+                      A new key removes the entries that expire soonest, then the oldest, to make room.
+                    <% else %>
+                      A new key fails with store_full; keys already there can still be written.
+                    <% end %>
+                  </p>
+                </div>
+                <div class="mb-2">
+                  <label
+                    for={@config_form[:read_cache_ms].id}
+                    class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                  >Read cache (ms)</label>
+                  <input
+                    type="number"
+                    id={@config_form[:read_cache_ms].id}
+                    name={@config_form[:read_cache_ms].name}
+                    value={@config_form[:read_cache_ms].value}
+                    min="0"
+                    max="60000"
+                    class="alternera-input w-full"
+                  />
+                  <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+                    How long an instance may answer a read from its own copy; 0 always asks the database.
+                  </p>
+                </div>
+              </div>
               <.callout
-                :if={not @synchronized_licensed}
-                id="pipelines-store-config-synchronized-unlicensed"
+                :if={not @synchronized_licensed or not @persistent_licensed}
+                id="pipelines-store-config-unlicensed"
                 kind={:info}
                 size={:sm}
               >
-                A synchronized store needs the synchronized store licence. A store that is synchronized can still be set back to Local.
+                <span
+                  :if={not @synchronized_licensed}
+                  id="pipelines-store-config-synchronized-unlicensed"
+                >
+                  A synchronized store needs the synchronized store licence.
+                </span>
+                <span
+                  :if={not @persistent_licensed}
+                  id="pipelines-store-config-persistent-unlicensed"
+                >
+                  A persistent store needs the persistent store licence.
+                </span>
+                A store of either kind can still be set back to Local.
               </.callout>
               <div>
                 <label

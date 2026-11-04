@@ -2,7 +2,7 @@
 title: The pipeline store and cache
 section: Traffic control
 order: 11
-summary: Named key-value stores a tenant's pipelines and scripts share, kept in memory on each proxy instance, for counters, flags, lookups and values one request leaves for the next; and the cache container, which runs its steps once and replays what they did.
+summary: Named key-value stores a tenant's pipelines and scripts share, kept in memory on each proxy instance or in the database, for counters, flags, lookups and values one request leaves for the next; and the cache container, which runs its steps once and replays what they did.
 verified: "0.1.0"
 ---
 
@@ -35,9 +35,10 @@ Every entry has a lifetime. Without one it gets the store's default
 of 0 never expires. An entry is gone the moment its lifetime ends.
 Entries live in memory on the proxy instance that wrote them, and a
 restart empties every store; see
-[several proxy instances](#several-proxy-instances), and
+[several proxy instances](#several-proxy-instances),
 [synchronized stores](#synchronized-stores) for one value per key across
-them.
+them, and [persistent stores](#persistent-stores) for entries kept in
+the database through restarts.
 
 Pipelines reach a store with the [Store](plugin-store.md) step, whose
 page lists the operations (get, put, update, delete, list, invalidate),
@@ -115,11 +116,12 @@ tenant's totals.
 Opening a named store lists its keys and looks a key up (a secret
 store's value is never shown). A tenant admin can also delete a key,
 clear the store, and set its lifetime, limits, description,
-**Secret** flag and **Kind** ([synchronized stores](#synchronized-stores)). **New store** creates a store by name with any of those
+**Secret** flag and **Kind** ([synchronized](#synchronized-stores) or
+[persistent](#persistent-stores) stores). **New store** creates a store by name with any of those
 settings (a blank one keeps the tenant's default); it opens empty, and a
 name that already exists is refused rather than overwritten. The
 settings are kept in the database and shared by every instance; the
-entries are not.
+entries are not, except a persistent store's.
 
 Cache containers with entries of their own are listed apart, by the
 pipeline's name (a link to its editor; hover for the full id), the
@@ -147,7 +149,8 @@ A cache container behaves the same way: each instance fills its own
 entries, and requests wait only for a fill on their own instance.
 
 When a count or a "seen this before" marker must hold across instances,
-make the store [synchronized](#synchronized-stores).
+make the store [synchronized](#synchronized-stores), or
+[persistent](#persistent-stores) when it must also outlive a restart.
 
 ## Synchronized stores [pro]
 
@@ -193,6 +196,51 @@ does until that instance answers again or leaves the cluster:
 
 Changing a store's kind starts it empty: its entries are not copied to
 the new kind.
+
+## Persistent stores [pro]
+
+A store whose **Kind** is **Persistent** keeps its entries in the
+database. Every instance reads and writes the same entries, and they are
+still there after a restart, so a "seen this before" marker can cover
+events days apart, and a quota can count per day or per month. Making a
+store persistent needs licensing; without it the setting cannot be
+chosen, and a persistent store whose licence lapses works as a local one,
+its entries left in the database unread, until it is set back.
+
+What to expect:
+
+- Each read and write is a database query, which takes longer than an
+  in-memory store's. A persistent store suits state that must survive a
+  restart; a counter read on every request is better in a
+  [synchronized](#synchronized-stores) or local store.
+- An increment or a put that refuses an existing key is atomic across
+  every instance, as in a synchronized store. Increments of one key wait
+  for each other.
+- The limits (entries, memory) hold for the whole store, not per
+  instance.
+- If the database does not answer, a step that uses the store fails with
+  `store_unavailable`, which a try or On error can catch.
+- A cached response's body that is kept in a file cannot be stored;
+  cache containers and the response cache keep their entries per
+  instance, in memory, even in a persistent store.
+
+**When full** chooses what a new key does when the store holds its most
+entries or bytes:
+
+- **Refuse** (the default): the step fails with `store_full`. A key that
+  is already there can still be written.
+- **Evict**: the entries that expire soonest, then the oldest, are
+  removed to make room. Writing a key that is already there removes
+  nothing.
+
+**Read cache (ms)** lets each instance answer a read from its own copy of
+an entry for that long (1000 by default; 0 always asks the database). A
+write on any instance normally reaches every copy at once; the setting
+bounds how old a read can be when it does not. Writes, increments and
+puts that refuse an existing key always go to the database.
+
+Changing a store's kind starts it empty here too: setting a persistent
+store back to local removes its entries from the database.
 
 ## Cache containers
 

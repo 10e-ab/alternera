@@ -41,8 +41,8 @@ lifetime applies.
 | Operation | What it does | Outputs | Fails with |
 |---|---|---|---|
 | get | Reads the key. A missing key gives **Default** when there is one; the default is not written back. | `value`, `found`, `age` | `store_key_not_found` (missing, no default) |
-| put | Writes the key, with an optional **TTL**. With **Only if absent** an existing key is left alone. | `written` | `store_key_exists` (only if absent) |
-| update | Changes the key atomically: **replace** (an existing key only), **increment** (add **By** to a number) or **merge** (an object's fields into a stored object). Increment and merge can **Create if missing** from an **Initial** value. Without a TTL the key keeps its expiry. | `value`, `created` | `store_key_not_found`, `store_type_mismatch` |
+| put | Writes the key, with an optional **TTL**. With **Only if absent** an existing key is left alone. | `written` | `store_key_exists` (only if absent), `store_full` (a new key in a full [persistent store](caching-and-store.md#persistent-stores) that refuses them) |
+| update | Changes the key atomically: **replace** (an existing key only), **increment** (add **By** to a number) or **merge** (an object's fields into a stored object). Increment and merge can **Create if missing** from an **Initial** value. Without a TTL the key keeps its expiry. | `value`, `created` | `store_key_not_found`, `store_type_mismatch`, `store_full` |
 | delete | Removes the key. A missing key is not an error. | `deleted` | — |
 | list | Returns the store's entries, roughly oldest written first (an entry read while its store was full can have moved to the end), as a list of `key`, `value` and `age`: those whose key starts with **Key prefix** (a template) when one is given, at most **Limit** (default 100, up to 1000). It takes no key. | `value`, `count`, `truncated` | — |
 | invalidate | Removes the entry a [cache container](caching-and-store.md#cache-containers) of the same pipeline would use. It takes no store or key: it names the **Cache** and gives **Inputs**, see [Invalidating an entry](caching-and-store.md#invalidating-an-entry). | `deleted`, `key` | — |
@@ -52,8 +52,8 @@ default output, so a single target row writes it. Any operation can fail
 with `store_value_too_large` (over the store's limits) or
 `store_invalid_value` (a bad name or key, a put or update of a key that
 starts with `$cache/`, a value that is not plain data, or, in a
-synchronized store, a value holding a body kept in a file). Every one of
-these error types can be caught by name in a
+synchronized or persistent store, a value holding a body kept in a
+file). Every one of these error types can be caught by name in a
 [try](pipelines.md#choice-and-try), for example to fall back when a
 cached token is missing.
 

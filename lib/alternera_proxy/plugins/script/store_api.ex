@@ -16,7 +16,7 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
   roughly oldest written first; the second value says more matched).
 
   A miss is nil and a failed condition is `false, err`: a script handles
-  them inline. Real failures (`store_value_too_large`,
+  them inline. Real failures (`store_value_too_large`, `store_full`,
   `store_invalid_value`, `store_type_mismatch`, `store_unavailable`) stop
   the script with `{:store_error, type, message}`, which the step fails
   with as an error of that type, so a try can catch it by name
@@ -307,6 +307,7 @@ defmodule AlterneraProxy.Plugins.Script.StoreApi do
     do: :luerl_lib.lua_error({:store_error, Atom.to_string(reason), message}, st)
 
   defp describe(:store_value_too_large), do: "the value is over the store's limits"
+  defp describe(:store_full), do: "the store is full and refuses new keys"
   defp describe(:store_invalid_value), do: "the store cannot hold this key or value"
   defp describe(:store_type_mismatch), do: "the stored value is not of the type the update needs"
   defp describe(:store_unavailable), do: "the store did not answer on this instance"

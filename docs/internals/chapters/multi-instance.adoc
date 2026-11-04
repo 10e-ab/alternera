@@ -200,7 +200,11 @@ what it had before: `SettingsCache`'s periodic reload.
   memory: a node that stops loses the keys it owned, keys that move when a
   node joins or leaves start empty on their new owner, and during a
   netsplit each side owns every key it sees, so a limit counts per side.
-  Its limits hold per owner node. The stores' settings
+  Its limits hold per owner node. A persistent store (licensed) keeps its
+  entries in the shared database (`Store.Persistent`), so they are the
+  same on every node and outlive restarts; each node may answer a read
+  from its own copy (`Store.ReadCache`) for the store's `read_cache_ms`,
+  and a write drops the copies over PubSub. The stores' settings
   (`Pipelines.StoreConfig`) are rows, shared; a change reaches every
   connected node's cached copy through PubSub, and an unconnected node's
   when its 30-second copy ages out. A cache container fills

@@ -200,6 +200,12 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
         "A value written to a store is over the store's value limit or its whole memory budget, an increment's result is too large for a number, or a value read in Lua is over the script's memory."
     },
     %{
+      type: "store_full",
+      source: "step",
+      description:
+        "A new key written to a persistent store that holds its most entries or bytes, when the store's When full setting is Refuse; a key that is there can still be written."
+    },
+    %{
       type: "store_invalid_value",
       source: "step",
       description:
@@ -214,7 +220,8 @@ defmodule AlterneraProxy.Pipelines.Runner.Error do
     %{
       type: "store_unavailable",
       source: "step",
-      description: "The store did not answer within 5 s on this proxy instance."
+      description:
+        "The store did not answer within 5 s on this proxy instance, the instance that owns a synchronized store's key could not be reached, or a persistent store's database did not answer within 2 s."
     },
     %{
       type: "validation",

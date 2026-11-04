@@ -79,6 +79,11 @@ config :alternera_proxy, AlterneraProxy.SSL.ProxyClientCertStore, refresh_interv
 config :alternera_proxy, AlterneraProxy.Proxy.WebSocketSessionStatsSweeper,
   sweep_interval_ms: :disabled
 
+# The pipeline store sweeper's pass over persistent stores would DELETE from
+# its own process, outside every test's sandbox connection. Tests call
+# Store.Persistent.sweep_expired/0 themselves.
+config :alternera_proxy, AlterneraProxy.Pipelines.Store.Sweeper, sweep_persistent: false
+
 # Same rationale again for the 029 endpoint-certificate boot provisioner: a
 # boot-time Task calling EndpointCertificateProvisioner.ensure_provisioned/1
 # would commit OUTSIDE the ExUnit sandbox and leak a row into the test DB —

@@ -3762,10 +3762,10 @@ entries and broadcasts `{:variables_changed, tenant_id}` on
 the node. Store steps (`Plugins.Store`), Lua's `store` table
 (`Plugins.Script.StoreApi`), the Stores tab of the Pipelines page
 (`PipelinesLive.StoresTab`) and the MCP store tools (`Mcp.StoreTools`)
-all call it; nothing else touches its tables. The entries are not in the
-database: they are in memory and gone after a restart. A store is local
-(each node keeps its own entries) unless its `StoreConfig` row makes it
-synchronized (one owner node per key, below). The stores' settings are in
+all call it; nothing else touches its tables. The entries are in memory
+and gone after a restart. A store is local (each node keeps its own
+entries) unless its `StoreConfig` row makes it synchronized (one owner
+node per key, below) or persistent (rows in the database, below). The stores' settings are in
 the database (`Pipelines.StoreConfig`, below).
 
 *Tables.* `Store.Table.init/0` runs in `Application.start/2`, so the
@@ -3892,6 +3892,66 @@ another node owns, unless that owner failed a call within the last 60 s
 (`Ring.keep_fallback?/1`), which keeps a `:local` fallback's rows while
 their owner is out. Alone, a node skips this and reads no settings.
 
+*Persistent stores.* `Limits.mode/2` answers `{:persistent, %{when_full,
+read_cache_ms}}` for a named store whose row has `kind: :persistent`
+while the `persistent_store` licence is on, else `:local`, with the same
+exceptions as above. `Store` then sends every operation on a key that is
+not under `$cache/`, and `clear/2`, `entries/3`, `list_keys/3`,
+`delete_prefix/3`, `lifetime_ms/3` and the entry and byte counts of
+`stats/2`, to `Store.Persistent`, which runs SQL on `Repo` against
+`pipeline_store_entries` (`Pipelines.StoreEntry`, primary key
+`(tenant_id, store, key)`, rows deleted with their tenant). The writers
+take no part: the database serialises a key.
+
+* A value is stored as `:erlang.term_to_binary/1` and read with
+  `Plug.Crypto.non_executable_binary_to_term(bin, [:safe])`, which
+  refuses new atoms and funs; `written_at` and `expires_at` are the
+  database's `now()`, so every node reads the same times. A value that
+  holds a body file (`{:file, path, size}`) is refused with
+  `:store_invalid_value`.
+* `put/5` is one `INSERT … ON CONFLICT DO UPDATE`; with `if_absent` the
+  update applies only to an expired row, so no row returned means
+  `:store_key_exists`. `update/5` locks the row (`SELECT … FOR UPDATE`),
+  applies `Store.Ops.apply/3` and writes in the same transaction. A
+  missing row is inserted with `ON CONFLICT DO NOTHING`; when another
+  node inserted it first the transaction rolls back and starts again (two
+  more tries, then `:store_unavailable`).
+* `max_value_bytes` bounds a value; `max_entries` and `max_bytes` bound
+  the whole store, the tenant's caps not at all. The counts come from
+  `Store.ReadCache.counts/1`, at most 10 s old, refreshed with a
+  `count(*)` when stale and adjusted by each insert, delete and eviction.
+  A new key in a full store answers `:store_full` with `when_full:
+  :refuse`; a key that is there is still written. With `:evict` a key
+  that is there is replaced the same way, evicting nothing; a new one
+  first deletes up to 10 other rows of the store in its transaction,
+  `ORDER BY expires_at NULLS LAST, written_at`, and counts them as
+  evictions.
+* Reads skip expired rows. With the licence on, `Store.Sweeper` deletes
+  them in each pass, 1 000 at a time and at most 10 batches
+  (`Persistent.sweep_expired/0`); `config/test.exs` turns that off
+  (`sweep_persistent: false`), since the sweeper has no sandbox
+  connection.
+* Every statement has a 2 000 ms timeout. An error is logged and answered
+  `:store_unavailable`.
+* `lookup/3` asks `Store.ReadCache` first: an ETS copy on each node,
+  `{key, entry | :absent, valid_until}`, kept for the store's
+  `read_cache_ms` (0 disables it) and never served past the entry's own
+  expiry. At most 10 000 entries; when full, the stale ones go, then all.
+  A value over 64 KiB is not kept. A write, a delete or a clear drops the
+  key or the store here and broadcasts the drop on
+  `"pipeline_store_read_cache"`, which each node's `ReadCache` process
+  applies. Each drop also bumps a generation on that node, of the store
+  (a key's or the store's drop) or of the tenant: a read takes both
+  (`ReadCache.token/1`) before it asks the database and keeps its answer
+  only while they are unchanged, checking again after the insert, so a
+  read that started before a write cannot put the old value back after
+  the write's drop.
+* A change of kind empties the store: `Store.clear_on_every_node/2`
+  clears every node's rows and deletes the store's database rows.
+
+Hits and misses are counted on the node that answered; `stats/2` adds
+every member's counters to the database's counts.
+
 *Eviction.* Before inserting, the writer removes the key's current row.
 Then, while the store, or the tenant, would be over its entry count or
 bytes, it takes the oldest indexed row of the store (or of the tenant).
@@ -3968,7 +4028,8 @@ computes what a write would return without writing:
 is not a `side_effect?` plugin, because a played saved output would
 replace a get's real read. Its errors are the store's types
 (`store_key_not_found`, `store_key_exists`, `store_value_too_large`,
-`store_invalid_value`, `store_type_mismatch`, `store_unavailable`, in
+`store_full`, `store_invalid_value`, `store_type_mismatch`,
+`store_unavailable`, in
 `Runner.Error.types/0`), so a try catches them by name. A put or an update of
 a key that starts with `$cache/` fails with `store_invalid_value`, in the
 step and in Lua alike (`CacheKey.reserved?/1`): those keys hold cache

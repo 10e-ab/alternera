@@ -376,6 +376,99 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTabTest do
     end
   end
 
+  describe "a persistent store" do
+    alias AlterneraProxy.Licensing
+
+    defp persisted(tenant, name) do
+      {:ok, config} =
+        StoreConfig.get_by_name(tenant.id, name, authorize?: false, tenant: tenant.id)
+
+      config
+    end
+
+    test "without the licence Persistent is disabled and the notice names its licence", ctx do
+      Licensing.put_test_override(:features, %{synchronized_store: true, persistent_store: false})
+      put!(ctx.tenant, "solo", "k", "v")
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      open(view, "solo")
+
+      assert has_element?(view, "#pipelines-store-config-kind-persistent[disabled]")
+      refute has_element?(view, "#pipelines-store-config-kind-synchronized[disabled]")
+      assert has_element?(view, "#pipelines-store-config-persistent-unlicensed")
+      refute has_element?(view, "#pipelines-store-config-synchronized-unlicensed")
+
+      # The click handler refuses it as well as the disabled button.
+      view
+      |> element("#pipelines-store-config-kind-local")
+      |> render_click(%{"choice" => "persistent"})
+
+      assert has_element?(view, "#pipelines-store-config-kind-local[aria-checked=true]")
+      refute has_element?(view, "#pipelines-store-config-persistent-fields")
+    end
+
+    test "with the licence an admin makes a store persistent and the list says so", ctx do
+      Licensing.put_test_override(:features, %{synchronized_store: true, persistent_store: true})
+
+      {:ok, _} =
+        StoreConfig.upsert(ctx.tenant.id, "durable", %{},
+          authorize?: false,
+          tenant: ctx.tenant.id
+        )
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      open(view, "durable")
+
+      refute has_element?(view, "#pipelines-store-config-kind-persistent[disabled]")
+      refute has_element?(view, "#pipelines-store-config-unlicensed")
+      refute has_element?(view, "#pipelines-store-config-persistent-fields")
+
+      view |> element("#pipelines-store-config-kind-persistent") |> render_click()
+
+      assert has_element?(view, "#pipelines-store-config-kind-persistent[aria-checked=true]")
+      refute has_element?(view, "#pipelines-store-config-on-unavailable-field")
+      assert has_element?(view, "#pipelines-store-config-when-full-refuse[aria-checked=true]")
+      assert has_element?(view, "#pipelines-store-config_read_cache_ms[value='1000']")
+
+      view |> element("#pipelines-store-config-when-full-evict") |> render_click()
+
+      view
+      |> form("#pipelines-store-config-form", config: %{read_cache_ms: "250"})
+      |> render_submit()
+
+      config = persisted(ctx.tenant, "durable")
+      assert config.kind == :persistent
+      assert config.when_full == :evict
+      assert config.read_cache_ms == 250
+
+      assert has_element?(view, "#pipelines-store-persistent-#{StoresTab.dom_key("durable")}")
+      refute has_element?(view, "#pipelines-store-synchronized-#{StoresTab.dom_key("durable")}")
+      # The reopened form shows the stored values.
+      assert has_element?(view, "#pipelines-store-config-when-full-evict[aria-checked=true]")
+      assert has_element?(view, "#pipelines-store-config_read_cache_ms[value='250']")
+    end
+
+    test "a read cache outside 0..60000 is refused on the form", ctx do
+      Licensing.put_test_override(:features, %{persistent_store: true})
+
+      {:ok, _} =
+        StoreConfig.upsert(ctx.tenant.id, "bounded", %{kind: :persistent},
+          authorize?: false,
+          tenant: ctx.tenant.id
+        )
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      open(view, "bounded")
+
+      view
+      |> form("#pipelines-store-config-form", config: %{read_cache_ms: "60001"})
+      |> render_submit()
+
+      assert has_element?(view, "#pipelines-store-config-error", "Read cache")
+      assert persisted(ctx.tenant, "bounded").read_cache_ms == 1_000
+    end
+  end
+
   describe "New store" do
     defp new_store(view, params) do
       view |> element("#pipelines-stores-new") |> render_click()
