@@ -151,6 +151,34 @@ defmodule AlterneraProxy.Proxy.ReverseSignInTest do
                check(ctx, bearer(token(ctx.key, claims(ctx, %{"aud" => ["x", "orders-api"]}))))
     end
 
+    test "typed as another kind of token is refused, typed as an access token or untyped signs in",
+         ctx do
+      for header <- [%{"typ" => "logout+jwt"}, %{"typ" => "secevent+jwt"}, %{"typ" => "dpop+jwt"}] do
+        assert {:refuse, detail} = check(ctx, bearer(token(ctx.key, claims(ctx), header))),
+               inspect(header)
+
+        assert detail =~ "not an access token"
+      end
+
+      for typ <- ["ID", "Refresh", "logout"] do
+        assert {:refuse, _} = check(ctx, bearer(token(ctx.key, claims(ctx, %{"typ" => typ})))),
+               typ
+      end
+
+      for header <- [
+            %{},
+            %{"typ" => "JWT"},
+            %{"typ" => "at+jwt"},
+            %{"typ" => "application/AT+JWT"}
+          ] do
+        assert {:signed_in, _, _} = check(ctx, bearer(token(ctx.key, claims(ctx), header))),
+               inspect(header)
+      end
+
+      assert {:signed_in, _, _} =
+               check(ctx, bearer(token(ctx.key, claims(ctx, %{"typ" => "Bearer"}))))
+    end
+
     test "signed by another key, with an HMAC or with alg none is refused", ctx do
       stranger = signing_key()
       assert {:refuse, _} = check(ctx, bearer(token(stranger, claims(ctx))))

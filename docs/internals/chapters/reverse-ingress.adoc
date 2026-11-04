@@ -673,6 +673,15 @@ presented token signs in when:
 * `exp` is a number and not more than 60 seconds past, `nbf`, when it is a
   number, is not more than 60 seconds ahead;
 * `aud`, a string or a list, names one of the issuer's `audiences`;
+* the header's `typ`, when it is a string, is `JWT` or `at+jwt` (case
+  ignored, an `application/` prefix allowed), and the payload's `typ`,
+  when it is a string, is not `ID`, `Refresh` or `Logout` (case ignored).
+  A token with neither passes. The check refuses a token that says it is
+  of another kind (a logout or security event token, an ID token a
+  provider types in the payload); it cannot tell an ID token typed plain
+  `JWT` from an access token, which many providers still type the same
+  way, so `audiences` naming the API rather than an application's client
+  id is what keeps those out;
 * the claim `subject_claim` names (`sub` by default) is a string;
 * the issuer is `active`;
 * the subject is mapped to a proxy user (`Accounts.ProxyUserJwtSubject`,
