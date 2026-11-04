@@ -3817,7 +3817,11 @@ and `stats/2` ask every member (`:erpc.send_request/4`, then
 are summed, entries sorted by age and cut at the limit, and a node that
 does not answer is logged and left out. `list_keys/3` of a synchronized
 store pages with a text cursor, `node=seq,…`, the last sequence number
-taken from each node. `list_stores/1` and `tenant_stats/1` stay this
+taken from each node. A read re-indexes its row under a new sequence
+number, so a node's rows in age order are not in sequence order; the
+merge takes, row by row, the oldest of each node's next row in sequence
+order, so the rows taken from a node are a prefix of its page and the
+cursor skips none. `list_stores/1` and `tenant_stats/1` stay this
 node's.
 
 In a cluster the sweeper's pass also runs `Store.drop_unowned/2` for each

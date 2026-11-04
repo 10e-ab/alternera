@@ -464,21 +464,57 @@ defmodule AlterneraProxy.Pipelines.Store do
       |> Enum.map(&{&1, [tenant, store_ref, Map.get(cursor, &1, 0), limit]})
       |> on_each_node(:list_keys_here)
 
-    rows =
-      for {node, page} <- pages, key <- page.keys do
-        Map.put(key, :node, node)
-      end
-      |> Enum.sort_by(& &1.age_s, :desc)
+    merge_pages(pages, cursor, limit)
+  end
 
-    {taken, rest} = Enum.split(rows, limit)
-    more? = rest != [] or Enum.any?(pages, fn {_node, page} -> page.next != nil end)
+  @doc false
+  # Merges the nodes' pages of `list_keys_here/4` into one page of at most
+  # `limit` rows. Each node's page is in its `seq` order, and the cursor
+  # keeps the last `seq` taken from each node, so the rows taken from a
+  # node must be a prefix of its page: a row left behind before one taken
+  # would never be listed. A read re-indexes its row under a new `seq`, so
+  # age order is not `seq` order; the merge takes, row by row, the oldest
+  # of the nodes' next rows, and only then sorts the page by age.
+  def merge_pages(pages, cursor, limit) do
+    queues = for {node, page} <- pages, do: {node, page.keys}
+    {taken, queues} = take_oldest(queues, limit, [])
+    taken = Enum.reverse(taken)
+    left? = Enum.any?(queues, fn {_node, keys} -> keys != [] end)
+    more? = left? or Enum.any?(pages, fn {_node, page} -> page.next != nil end)
 
     next =
       if more? and taken != [],
         do: taken |> Enum.reduce(cursor, &Map.put(&2, &1.node, &1.seq)) |> format_cursor(),
         else: nil
 
-    %{keys: Enum.map(taken, &Map.drop(&1, [:seq, :node])), next: next}
+    keys =
+      taken
+      |> Enum.sort_by(& &1.age_s, :desc)
+      |> Enum.map(&Map.drop(&1, [:seq, :node]))
+
+    %{keys: keys, next: next}
+  end
+
+  # Builds `taken` last-taken first; `merge_pages/3` reverses it, so a
+  # node's last row there is its highest `seq` taken.
+  defp take_oldest(queues, 0, taken), do: {taken, queues}
+
+  defp take_oldest(queues, left, taken) do
+    case Enum.filter(queues, fn {_node, keys} -> keys != [] end) do
+      [] ->
+        {taken, queues}
+
+      heads ->
+        {node, [row | _rest]} = Enum.max_by(heads, fn {_node, [row | _rest]} -> row.age_s end)
+
+        queues =
+          Enum.map(queues, fn
+            {^node, [_row | rest]} -> {node, rest}
+            other -> other
+          end)
+
+        take_oldest(queues, left - 1, [Map.put(row, :node, node) | taken])
+    end
   end
 
   defp format_cursor(cursor), do: Enum.map_join(cursor, ",", fn {n, seq} -> "#{n}=#{seq}" end)

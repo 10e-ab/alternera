@@ -143,6 +143,74 @@ defmodule AlterneraProxy.Pipelines.StoreSynchronizedNodesTest do
     assert :ets.lookup(Store.Table.entries(), {tenant, ref(), key}) == []
   end
 
+  test "merged pages take a prefix of each node's page, so the cursor skips no row" do
+    row = fn seq, age -> %{seq: seq, age_s: age, key: "s#{seq}"} end
+
+    # Node a's rows in `seq` order are not in age order (a read re-indexes
+    # a row under a new `seq`): the oldest comes last.
+    pages = [
+      {:a@host, %{keys: [row.(1, 5), row.(2, 1), row.(3, 9)], next: nil}},
+      {:b@host, %{keys: [row.(7, 4)], next: nil}}
+    ]
+
+    page = Store.merge_pages(pages, %{}, 2)
+    assert Enum.map(page.keys, & &1.key) == ["s1", "s7"]
+    assert page.next == "a@host=1,b@host=7"
+
+    # Paging on through every row lists each one once: with the cursor
+    # taken from the oldest row, `a=3`, rows 1 and 2 were never listed.
+    listed = page_through(pages, %{}, [])
+    assert Enum.sort(listed) == ["s1", "s2", "s3", "s7"]
+  end
+
+  defp page_through(pages, cursor, acc) do
+    left =
+      for {node, p} <- pages,
+          do: {node, %{p | keys: Enum.filter(p.keys, &(&1.seq > Map.get(cursor, node, 0)))}}
+
+    page = Store.merge_pages(left, cursor, 2)
+    acc = acc ++ Enum.map(page.keys, & &1.key)
+
+    case page.next do
+      nil ->
+        acc
+
+      next ->
+        cursor =
+          for part <- String.split(next, ","), into: %{} do
+            [n, seq] = String.split(part, "=")
+            {String.to_existing_atom(n), String.to_integer(seq)}
+          end
+
+        page_through(pages, cursor, acc)
+    end
+  end
+
+  # -- helpers ----------------------------------------------------------------
+
+  defp page_through(pages, cursor, acc) do
+    left =
+      for {node, p} <- pages,
+          do: {node, %{p | keys: Enum.filter(p.keys, &(&1.seq > Map.get(cursor, node, 0)))}}
+
+    page = Store.merge_pages(left, cursor, 2)
+    acc = acc ++ Enum.map(page.keys, & &1.key)
+
+    case page.next do
+      nil ->
+        acc
+
+      next ->
+        cursor =
+          for part <- String.split(next, ","), into: %{} do
+            [n, seq] = String.split(part, "=")
+            {String.to_existing_atom(n), String.to_integer(seq)}
+          end
+
+        page_through(pages, cursor, acc)
+    end
+  end
+
   # -- helpers ----------------------------------------------------------------
 
   defp ref, do: {:named, @store}
