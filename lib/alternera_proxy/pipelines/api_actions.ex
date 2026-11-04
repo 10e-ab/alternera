@@ -1293,7 +1293,17 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
     }
   end
 
-  @outcome_keys [:id, :path, :plugin, :outcome, :section, :phase, :error_type, :branch]
+  @outcome_keys [
+    :id,
+    :path,
+    :plugin,
+    :outcome,
+    :section,
+    :phase,
+    :error_type,
+    :branch,
+    :branch_name
+  ]
 
   defp step_outcome(outcome), do: Map.take(outcome, @outcome_keys)
 

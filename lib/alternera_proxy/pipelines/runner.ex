@@ -220,6 +220,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
           optional(:skipped_entries) => [String.t()],
           optional(:vars) => map(),
           optional(:branch) => non_neg_integer() | String.t() | nil,
+          optional(:branch_name) => String.t() | nil,
           optional(:caught) => map(),
           optional(:calls) => [map()]
         }
@@ -3343,7 +3344,8 @@ defmodule AlterneraProxy.Pipelines.Runner do
         :error ->
           branch = decide(node, frame)
           frame = %{frame | ex: %{frame.ex | decisions: Map.put(frame.ex.decisions, key, branch)}}
-          {branch, record_container(frame, node, :branched, %{branch: branch_label(branch)})}
+          extra = %{branch: branch_label(branch), branch_name: branch_name(node, branch)}
+          {branch, record_container(frame, node, :branched, extra)}
       end
 
     list =
@@ -3359,6 +3361,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp branch_label(index) when is_integer(index), do: index
   defp branch_label(:otherwise), do: "otherwise"
   defp branch_label(nil), do: nil
+
+  # The taken branch's name (`Runner.Prepare`: its description, else its
+  # id), nil for Otherwise, none taken, or a branch without either.
+  defp branch_name(node, index) when is_integer(index),
+    do: node.branches |> Enum.at(index) |> Map.get(:name)
+
+  defp branch_name(_node, _branch), do: nil
 
   defp decide(node, frame) do
     subject = subject(frame)

@@ -1930,7 +1930,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   # is why everything in it is faded.
   defp outcome_label("branched", step) do
     case step_field(step, :branch) do
-      index when is_integer(index) -> "branch #{index + 1}"
+      index when is_integer(index) -> named_branch(index, step_field(step, :branch_name))
       "otherwise" -> "otherwise"
       nil -> "no branch held"
       other -> to_string(other)
@@ -2458,4 +2458,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       _other -> false
     end
   end
+
+  # A taken branch by its place and, when it has one, its name (its
+  # description, else its id; the first line, cut at 60 characters).
+  defp named_branch(index, name) when is_binary(name) and name != "" do
+    line = name |> String.split("\n", parts: 2) |> hd() |> String.trim()
+
+    line =
+      if String.length(line) > 60, do: String.slice(line, 0, 59) <> "…", else: line
+
+    "branch #{index + 1} · #{line}"
+  end
+
+  defp named_branch(index, _name), do: "branch #{index + 1}"
 end

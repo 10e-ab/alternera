@@ -442,6 +442,7 @@ defmodule AlterneraProxyWeb.Components.PipelineStepOutcomesTest do
             path: "on_receive/0",
             outcome: :branched,
             branch: 1,
+            branch_name: "POST requests",
             summary: %{}
           },
           %{
@@ -500,7 +501,7 @@ defmodule AlterneraProxyWeb.Components.PipelineStepOutcomesTest do
              |> LazyHTML.query("#steps-1[data-step-outcome='branched'][data-depth='0']")
              |> Enum.count() == 1
 
-      assert text(doc, "#steps-1-note") =~ "branch 2"
+      assert text(doc, "#steps-1-note") =~ "branch 2 · POST requests"
       assert doc |> LazyHTML.query("#steps-2[data-depth='1'].ml-4") |> Enum.count() == 1
       assert text(doc, "#steps-3") =~ "guard · Try"
       assert text(doc, "#steps-3-note") =~ "catch 1 caught timeout"
