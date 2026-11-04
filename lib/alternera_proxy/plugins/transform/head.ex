@@ -70,7 +70,8 @@ defmodule AlterneraProxy.Plugins.Transform.Head do
   `${error.<name>}` (`HttpUtils.resolve_variables/2`), `tenant_vars`
   the tenant's variables, for `{{NAME}}` and `{{secret.NAME}}`
   (`Pipelines.TenantVars`), and `request` the request as forwarded, for
-  `${path}`, `${method}`, `${request_id}` and `${client_ip}`: without it
+  `${path}`, `${method}`, `${request_id}`, `${client_ip}`,
+  `${client_cert.<field>}` and `${caller.<field>}`: without it
   they read `HttpUtils.request_fact/2`'s fallbacks.
   """
   @spec apply_response(map(), [prepared()], map(), term(), map() | nil, map() | nil) :: map()
@@ -123,10 +124,21 @@ defmodule AlterneraProxy.Plugins.Transform.Head do
   end
 
   # The request facts a response value may name, from the request as
-  # forwarded, the pipeline's path values (`${path.<name>}`) and the
+  # forwarded, the pipeline's path values (`${path.<name>}`), the
+  # client certificate and the caller (`${client_cert.<field>}`,
+  # `${caller.<field>}`, the latter read from `auth_info`) and the
   # context the pipeline sees (`${context.<name>}`, spec 063, which
   # `Plugins.Rewrite` puts with them); `${timestamp}` needs none.
-  @response_facts [:path, :method, :request_id, :client_ip, :path_params, :pipeline_context]
+  @response_facts [
+    :path,
+    :method,
+    :request_id,
+    :client_ip,
+    :client_cert,
+    :auth_info,
+    :path_params,
+    :pipeline_context
+  ]
 
   defp request_facts(request) when is_map(request), do: Map.take(request, @response_facts)
   defp request_facts(nil), do: %{}

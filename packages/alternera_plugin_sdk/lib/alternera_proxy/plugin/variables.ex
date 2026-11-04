@@ -23,7 +23,9 @@ defmodule AlterneraProxy.Plugin.Variables do
   @doc """
   Resolves variable placeholders in strings with request data:
   `${client_ip}`, `${request_id}`, `${timestamp}`, `${method}` and
-  `${path}`; `${path.<name>}`, the value the pipeline's path template
+  `${path}`; `${client_cert.<field>}` and `${caller.<field>}`, a field of
+  the verified client certificate or of the signed-in caller
+  (`request_fact/2`); `${path.<name>}`, the value the pipeline's path template
   matched for `{name}` (`data[:path_params]`, `Pipelines.PathParams`),
   percent-decoded, nothing for a name it did not match;
   `${allowed_methods}`, the methods of the pipelines that
@@ -103,6 +105,7 @@ defmodule AlterneraProxy.Plugin.Variables do
     |> String.replace("${method}", fn _ -> request_fact(:method, data) end)
     |> String.replace("${path}", fn _ -> request_fact(:path, data) end)
     |> substitute_client_cert(data)
+    |> substitute_caller(data)
     |> substitute_allowed_methods(data)
     |> substitute_path_params(data[:path_params])
     |> substitute_outputs_and_inputs(
@@ -128,6 +131,28 @@ defmodule AlterneraProxy.Plugin.Variables do
           {_key, nil} -> ""
           {_key, text} -> to_string(text)
           nil -> ""
+        end
+      end)
+    else
+      value
+    end
+  end
+
+  @caller_field ~r/\$\{caller\.([a-z_]{1,32})\}/
+
+  # `${caller.<field>}`: a field of the signed-in caller
+  # (`request_fact(:caller, …)`); nothing for an anonymous caller, nor for a
+  # field it does not have. `groups` and `scopes` read as their names
+  # joined with a comma, as a certificate's `sans` do.
+  defp substitute_caller(value, data) do
+    if String.contains?(value, "${caller.") do
+      caller = request_fact(:caller, data) || %{}
+
+      Regex.replace(@caller_field, value, fn _whole, field ->
+        case Map.get(caller, field) do
+          names when is_list(names) -> Enum.join(names, ",")
+          nil -> ""
+          text -> text
         end
       end)
     else
@@ -217,10 +242,11 @@ defmodule AlterneraProxy.Plugin.Variables do
   defp as_text({:ok, other}), do: Jason.encode!(other)
   defp as_text(:error), do: ""
 
-  @request_facts [:path, :method, :request_id, :timestamp, :client_ip, :client_cert]
+  @request_facts [:path, :method, :request_id, :timestamp, :client_ip, :client_cert, :caller]
 
   @typedoc "A request fact `request_fact/2` reads."
-  @type request_fact :: :path | :method | :request_id | :timestamp | :client_ip | :client_cert
+  @type request_fact ::
+          :path | :method | :request_id | :timestamp | :client_ip | :client_cert | :caller
 
   @doc "The request facts, in the order a script's `req` lists them (`Plugins.Script`)."
   @spec request_facts() :: [request_fact()]
@@ -237,7 +263,15 @@ defmodule AlterneraProxy.Plugin.Variables do
   `generate_request_id/0`, `"GET"` or `"/"`. `:client_cert` is the
   verified client certificate's identity a reverse site asked for, a map
   of `subject`, `issuer`, `common_name`, `sans`, `serial`, `fingerprint`
-  and `not_after`, or `nil` without one.
+  and `not_after`, or `nil` without one. `:caller` is the caller the
+  request signed in as, read from its `auth_info`, or `nil` for an
+  anonymous one: a map of `id` (the proxy user), `name`, `method` (how it
+  signed in: `api_key`, `jwt`, `client_certificate`, or the forward door's
+  method), `subject` and `issuer` (the token's, for a token caller), and
+  `groups` and `scopes` (lists), each left out when the caller has none.
+  A caller has signed in when it is a proxy user, at either door, or a
+  token caller mapped to none, as for a pipeline's access block
+  (`Pipelines.Access`).
   """
   @spec request_fact(request_fact(), map() | nil) ::
           String.t() | integer() | map() | nil
@@ -247,9 +281,40 @@ defmodule AlterneraProxy.Plugin.Variables do
   def request_fact(:method, request), do: fact(request, :method) || "GET"
   def request_fact(:path, request), do: fact(request, :path) || "/"
   def request_fact(:client_cert, request), do: fact(request, :client_cert)
+  def request_fact(:caller, request), do: caller(fact(request, :auth_info))
 
   defp fact(request, key) when is_map(request), do: Map.get(request, key)
   defp fact(nil, _key), do: nil
+
+  defp caller(%{} = auth_info) do
+    proxy_user_id = text(Map.get(auth_info, :proxy_user_id))
+    subject = if Map.get(auth_info, :method) == :jwt, do: text(Map.get(auth_info, :subject))
+
+    if proxy_user_id || subject do
+      %{
+        "id" => proxy_user_id,
+        "name" => text(Map.get(auth_info, :display_name)),
+        "method" => text(Map.get(auth_info, :method)),
+        "subject" => subject,
+        "issuer" => subject && text(Map.get(auth_info, :token_iss)),
+        "groups" => names(Map.get(auth_info, :groups)),
+        "scopes" => names(Map.get(auth_info, :scopes))
+      }
+      |> Map.reject(fn {_key, value} -> value == nil end)
+    end
+  end
+
+  defp caller(_auth_info), do: nil
+
+  defp text(value) when is_binary(value) and value != "", do: value
+
+  defp text(value) when is_atom(value) and value not in [nil, true, false],
+    do: Atom.to_string(value)
+
+  defp text(_value), do: nil
+
+  defp names([_ | _] = list), do: Enum.filter(list, &is_binary/1)
+  defp names(_value), do: nil
 
   # A variable's name, then an optional path after a dot (a name holds no
   # dot, so the first dot starts the path).

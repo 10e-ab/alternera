@@ -1683,7 +1683,10 @@ What each one does exactly:
   templates: `${client_ip}`, `${request_id}`, `${timestamp}` (Unix
   seconds), `${method}`, `${path}`, `${client_cert.<field>}` (the verified
   [client certificate](reverse-proxy.md#client-certificates) of a reverse
-  site that asks for one), `${path.<name>}` (a
+  site that asks for one), `${caller.<field>}` (the
+  [signed-in caller](reverse-proxy.md#asking-callers-to-sign-in):
+  `id`, `name`, `method`, `subject`, `issuer`, `groups`, `scopes`),
+  `${path.<name>}` (a
   [path template](#path-templates) value),
   [`${allowed_methods}`](#answering-405-when-the-path-takes-another-method)
   (empty on the response), `${var.<name>}` and `${var.<name>.<path>}`

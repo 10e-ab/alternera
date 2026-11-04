@@ -791,9 +791,16 @@ A request that signs in carries the connection's `auth_info` (`method:
 `trusted_issuer_id`, `token_iss`, `subject`, `scopes` and, unmapped,
 `groups`. The
 pipelines see it, so `Proxy.CallerGroups` stamps the user's groups for
-`caller_group` conditions, `caller_scope` conditions read the scopes and
+`caller_group` conditions, `caller_scope` conditions read the scopes,
 `Pipelines.Access` reads groups and scopes
-(<<pipeline-access>>); the mock and test matchers see it; and the
+(<<pipeline-access>>), and a step's templates and a script's `req.caller`
+read the caller through the request fact `:caller`
+(`Plugin.Variables.request_fact/2`, `${caller.<field>}`: `id`, `name`,
+`method`, `subject` and `issuer` for a JWT caller, `groups` and `scopes`;
+nil, read as empty, unless the caller is a proxy user or an unmapped JWT
+caller, the same test as the access block's). On the response side a
+Rewrite reads it from the request as forwarded, with `client_cert`
+(`Transform.Head`'s response facts); the mock and test matchers see it; and the
 recording carries `auth_method` and the user. The headers the credentials
 were in are removed from the head first, so no step, recording or upstream
 sees them, except `Authorization` at a site with `pass_token_upstream`

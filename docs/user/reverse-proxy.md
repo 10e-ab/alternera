@@ -275,8 +275,25 @@ a [Caller Group](pipelines.md#conditions) condition matches the caller's
 groups, a pipeline's
 [access settings](pipelines.md#who-may-run-a-pipeline) refuse a caller
 they do not name or that lacks a scope, and the exchange records **Auth
-Method** (`api_key`, `jwt` or `client_certificate`) and the proxy user. A
-request that does not sign in gets `401 Unauthorized` before any
+Method** (`api_key`, `jwt` or `client_certificate`) and the proxy user.
+A step's templates read the caller as variables, and a script as
+`req.caller` (nil for an anonymous caller):
+
+| Variable | Value |
+|---|---|
+| `${caller.id}` | The proxy user's id; empty for a token caller mapped to none |
+| `${caller.name}` | The proxy user's name, or the token's subject |
+| `${caller.method}` | How it signed in: `api_key`, `jwt`, `client_certificate`, or the forward door's method |
+| `${caller.subject}` | The token's subject, for a caller that signed in with a token |
+| `${caller.issuer}` | The `iss` of that token |
+| `${caller.groups}` | Its groups, joined with a comma |
+| `${caller.scopes}` | The token's scopes, joined with a comma |
+
+Each reads empty when the caller has no such value, and all of them for
+an anonymous caller. Nothing a client sends in a header can set them. A
+pipeline on the forward door reads its proxy user the same way.
+
+A request that does not sign in gets `401 Unauthorized` before any
 pipeline, mock or test sees it, with a `WWW-Authenticate` header naming
 each method the site accepts (`Bearer realm="api"` for a key in
 `Authorization` or a token, `ApiKey realm="api", header="api-key"` for a

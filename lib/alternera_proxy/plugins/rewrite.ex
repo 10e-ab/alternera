@@ -99,7 +99,8 @@ defmodule AlterneraProxy.Plugins.Rewrite do
   end
 
   # A value may name an exchange variable (`${var.<name>}`), a request
-  # fact (`${path}`, `${method}`, `${request_id}`, `${client_ip}`) or a
+  # fact (`${path}`, `${method}`, `${request_id}`, `${client_ip}`,
+  # `${client_cert.<field>}`, `${caller.<field>}`) or a
   # path value (`${path.<name>}`), or the context the pipeline sees
   # (`${context.<name>}`, spec 063). On the
   # request both ride on the request itself; on the response they come
@@ -155,7 +156,9 @@ defmodule AlterneraProxy.Plugins.Rewrite do
     "${path.",
     "${method}",
     "${request_id}",
-    "${client_ip}"
+    "${client_ip}",
+    "${client_cert.",
+    "${caller."
   ]
 
   defp names_variable?(text) when is_binary(text), do: String.contains?(text, @exchange_names)
