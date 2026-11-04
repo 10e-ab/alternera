@@ -4,7 +4,7 @@ defmodule AlterneraProxy.Proxy.CallerLimits.FlusherTest do
   sets every row's shared total to the sum: two nodes' tables add up. A
   failed write keeps the counts. Old windows are swept.
   """
-  use AlterneraProxy.DataCase, async: false
+  use AlterneraProxy.DataCase, async: true
 
   alias AlterneraProxy.Proxy.CallerLimits.Flusher
   alias AlterneraProxy.Proxy.CallerLimits.Quota

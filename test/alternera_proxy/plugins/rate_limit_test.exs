@@ -5,7 +5,7 @@ defmodule AlterneraProxy.Plugins.RateLimitTest do
   `rate_limited` with status 429 and `Retry-After`, a bucket of the step's
   own, and a dry run and a pipeline test that count nothing.
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   alias AlterneraProxy.Pipelines.ErrorAnswer
   alias AlterneraProxy.Pipelines.Runner
