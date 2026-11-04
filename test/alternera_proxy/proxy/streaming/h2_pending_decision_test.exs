@@ -451,6 +451,25 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
     {_conn, "200", "echo:held", _headers} = read_response(conn, 1)
   end
 
+  test "a client reset while a held body's rules run releases the stream", ctx do
+    tenant = body_matching_tenant()
+    slow_pipeline(tenant, [@path_slow, @body_held])
+    conn = connect(tenant.id)
+    conn = send_request(conn, 1, post_headers(ctx.authority, "/slow"), "held")
+    # The decision on the head is done; the body's pass is sleeping.
+    Process.sleep(@sleep_ms + 200)
+    :ok = :gen_tcp.send(conn.sock, encode_frame(0x3, 0, 1, <<0x8::32>>))
+
+    conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
+    {conn, "200", "echo:", _headers} = read_response(conn, 3)
+
+    # The pass's late outcome is dropped and the connection serves on.
+    Process.sleep(@sleep_ms)
+    assert %{held_bytes: 0, claims: 0} = HeldBytesBudget.stats()
+    conn = send_request(conn, 5, get_headers(ctx.authority, "/fast"))
+    {_conn, "200", "echo:", _headers} = read_response(conn, 5)
+  end
+
   test "a held body's rules past the bound are stopped and the stream answered", ctx do
     tenant = body_matching_tenant()
     slow_pipeline(tenant, [@path_slow, @body_held])
