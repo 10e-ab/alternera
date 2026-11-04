@@ -208,31 +208,6 @@ defmodule AlterneraProxy.Pipelines.StoreSynchronizedNodesTest do
 
   # -- helpers ----------------------------------------------------------------
 
-  defp page_through(pages, cursor, acc) do
-    left =
-      for {node, p} <- pages,
-          do: {node, %{p | keys: Enum.filter(p.keys, &(&1.seq > Map.get(cursor, node, 0)))}}
-
-    page = Store.merge_pages(left, cursor, 2)
-    acc = acc ++ Enum.map(page.keys, & &1.key)
-
-    case page.next do
-      nil ->
-        acc
-
-      next ->
-        cursor =
-          for part <- String.split(next, ","), into: %{} do
-            [n, seq] = String.split(part, "=")
-            {String.to_existing_atom(n), String.to_integer(seq)}
-          end
-
-        page_through(pages, cursor, acc)
-    end
-  end
-
-  # -- helpers ----------------------------------------------------------------
-
   defp ref, do: {:named, @store}
   defp inc, do: {:increment, 1}
 
