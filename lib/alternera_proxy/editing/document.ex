@@ -7,7 +7,8 @@ defmodule AlterneraProxy.Editing.Document do
   A document is the pipeline in its stored shape, string keys, the fields
   the `:update` action accepts: `"name"`, `"description"`,
   `"host_pattern"`, `"priority"`, `"enabled"`, `"private"`, `"deadline_ms"`,
-  `"body_max_bytes"`, `"over_limit"`, `"failure_log_level"`, `"conditions"`, `"labels"`,
+  `"body_max_bytes"`, `"over_limit"`, `"failure_log_level"`, `"access_groups"`,
+  `"access_proxy_users"`, `"access_scopes"` (the access block, `Pipelines.Access`), `"conditions"`, `"labels"`,
   `"parameters"` (the declared parameters, call and wrapper ones,
   `Pipelines.Declarations`, set as a whole with `set_parameters`),
   `"context"` (the context it owns, `Pipelines.ContextDeclarations`, set
@@ -73,6 +74,9 @@ defmodule AlterneraProxy.Editing.Document do
   @type reason :: :gone | {:invalid, String.t()}
 
   @meta_fields ~w(name description host_pattern priority enabled private deadline_ms body_max_bytes over_limit failure_log_level)
+  # Set with `set_meta` too; stored only when the document has them, so a
+  # draft written before the access block leaves the stored one as it is.
+  @access_fields ~w(access_groups access_proxy_users access_scopes)
   @node_fields ~w(step_id description enabled on_error timeout_ms)
   @branch_fields ~w(step_id description)
   @catch_fields ~w(errors then)
@@ -83,7 +87,7 @@ defmodule AlterneraProxy.Editing.Document do
 
   @doc "The fields `set_meta` may set."
   @spec meta_fields() :: [String.t()]
-  def meta_fields, do: @meta_fields
+  def meta_fields, do: @meta_fields ++ @access_fields
 
   @doc "The fields `set_node` may set."
   @spec node_fields() :: [String.t()]
@@ -120,7 +124,8 @@ defmodule AlterneraProxy.Editing.Document do
   def from_stored(pipeline) when is_map(pipeline) do
     fields =
       Map.new(
-        @meta_fields ++ ~w(conditions labels parameters context source_exchange_id),
+        @meta_fields ++
+          @access_fields ++ ~w(conditions labels parameters context source_exchange_id),
         fn field ->
           {field, read(pipeline, field)}
         end
@@ -136,6 +141,9 @@ defmodule AlterneraProxy.Editing.Document do
       |> Map.merge(sections)
       |> Map.update!("conditions", &condition_list/1)
       |> Map.update!("labels", &(&1 || %{}))
+      |> Map.update!("access_groups", &(&1 || []))
+      |> Map.update!("access_proxy_users", &(&1 || []))
+      |> Map.update!("access_scopes", &(&1 || []))
       |> Map.update!("parameters", &parameter_list/1)
       |> Map.update!("context", &parameter_list/1)
       |> Map.put(@seq, 0)
@@ -161,6 +169,9 @@ defmodule AlterneraProxy.Editing.Document do
           "body_max_bytes" => nil,
           "over_limit" => "refuse",
           "failure_log_level" => "debug",
+          "access_groups" => [],
+          "access_proxy_users" => [],
+          "access_scopes" => [],
           "conditions" => [],
           "labels" => %{},
           "parameters" => [],
@@ -192,6 +203,11 @@ defmodule AlterneraProxy.Editing.Document do
         do: Map.put(stored, :parameters, parameter_list(doc["parameters"])),
         else: stored
     end)
+    |> Map.merge(
+      for field <- @access_fields, Map.has_key?(doc, field), into: %{} do
+        {String.to_existing_atom(field), doc[field] || []}
+      end
+    )
     |> then(fn stored ->
       if Map.has_key?(doc, "context"),
         do: Map.put(stored, :context, parameter_list(doc["context"])),
@@ -541,8 +557,15 @@ defmodule AlterneraProxy.Editing.Document do
     {:ok, Map.put(doc, field, op["value"]), op}
   end
 
+  defp run(doc, "set_meta", %{"field" => field, "value" => value} = op)
+       when field in @access_fields do
+    if is_list(value) and Enum.all?(value, &is_binary/1),
+      do: {:ok, Map.put(doc, field, value), op},
+      else: {:error, {:invalid, "#{field} must be a list of strings"}}
+  end
+
   defp run(_doc, "set_meta", _op),
-    do: {:error, {:invalid, "set_meta takes a field in #{Enum.join(@meta_fields, ", ")}"}}
+    do: {:error, {:invalid, "set_meta takes a field in #{Enum.join(meta_fields(), ", ")}"}}
 
   defp run(doc, "set_label", %{"key" => key} = op) when is_binary(key) and key != "" do
     {:ok, Map.update(doc, "labels", %{key => op["value"]}, &Map.put(&1 || %{}, key, op["value"])),

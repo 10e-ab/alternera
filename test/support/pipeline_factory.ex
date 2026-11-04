@@ -269,7 +269,17 @@ defmodule AlterneraProxy.PipelineFactory do
     |> Map.merge(
       Map.take(
         attrs,
-        @section_keys ++ [:deadline_ms, :body_max_bytes, :over_limit, :parameters, :context]
+        @section_keys ++
+          [
+            :deadline_ms,
+            :body_max_bytes,
+            :over_limit,
+            :parameters,
+            :context,
+            :access_groups,
+            :access_proxy_users,
+            :access_scopes
+          ]
       )
     )
     |> with_given_flow(attrs)

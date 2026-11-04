@@ -612,4 +612,51 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
       assert ["Released", "Other"] == Enum.map(Engine.tenant_pipelines(ctx.tenant.id), & &1.name)
     end
   end
+
+  describe "live_access/1" do
+    setup do
+      features = Map.new(AlterneraProxy.Licensing.configured_features())
+
+      AlterneraProxy.Licensing.put_test_override(
+        :features,
+        Map.put(features, :client_auth, true)
+      )
+
+      :ok
+    end
+
+    defp reread(pipeline, ctx),
+      do: Ash.get!(Pipeline, pipeline.id, tenant: ctx.tenant.id, authorize?: false)
+
+    test "the saved block is live while release control is off", ctx do
+      updated = update!(ctx.pipeline, %{access_groups: ["partners"]}, ctx)
+      assert Releases.live_access(updated) == :saved
+    end
+
+    test "a saved block waits for the release, which then makes it live", ctx do
+      turn_on!(ctx)
+      updated = update!(ctx.pipeline, %{access_groups: ["partners"]}, ctx) |> reread(ctx)
+
+      assert {:revision, 1, %{access_groups: [], access_proxy_users: [], access_scopes: []}} =
+               Releases.live_access(updated)
+
+      {:ok, _release} = release(ctx)
+      assert Releases.live_access(reread(updated, ctx)) == :saved
+    end
+
+    test "a save that leaves the block alone has nothing to say", ctx do
+      ctx.pipeline |> update!(%{access_groups: ["partners"]}, ctx)
+      turn_on!(ctx)
+
+      updated = ctx.pipeline |> reread(ctx) |> update!(%{priority: 7}, ctx) |> reread(ctx)
+      refute updated.revision == updated.released_revision
+      assert Releases.live_access(updated) == :saved
+    end
+
+    test "a pipeline no release holds says so", ctx do
+      turn_on!(ctx)
+      fresh = create!(ctx.tenant, ctx.user, "Fresh", %{access_groups: ["ops"]}) |> reread(ctx)
+      assert Releases.live_access(fresh) == :not_released
+    end
+  end
 end

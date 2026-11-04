@@ -93,7 +93,8 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
   # The steps that open the rest of the exchange in Before, each with its Close in After.
   @openers ~w(throttle circuit_breaker)
-  @match_types ~w(path method header headers query protocol port client_ip proxy_user url boolean)
+  @match_types ~w(path method header headers query protocol port client_ip proxy_user caller_group
+                  caller_scope url boolean)
   @var_operators ~w(equals not_equals exists not_empty contains regex)
   @status_operators ~w(equals in_list class range)
   @error_fields ~w(type message step_id status target attempt outputs step request response cause)

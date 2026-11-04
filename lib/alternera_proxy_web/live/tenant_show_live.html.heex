@@ -314,6 +314,19 @@
             tenant={@tenant}
             current_user={@current_user}
           />
+          <%!-- Trusted issuers are named by a site for sign-in by token. --%>
+          <.live_component
+            module={TrustedIssuersTab}
+            id="trusted-issuers-tab"
+            tenant={@tenant}
+            current_user={@current_user}
+          />
+          <%!-- The keys an Assert caller step signs with, for upstreams to check. --%>
+          <.live_component
+            module={CallerAssertionKeysTab}
+            id="caller-assertion-keys-tab"
+            tenant={@tenant}
+          />
         </div>
       <% end %>
     <% "variables" -> %>

@@ -69,9 +69,10 @@ in one environment is what goes live in the next.
 3. Upload the file under **Import**. There is no mode to pick: a
    pipeline the target has by id or name is updated, and a new one is
    created. The preview warns about a Call whose pipeline is neither in
-   the file nor on the target, and a Request step whose proxy user the
-   target does not have. Those steps fail when they run, so import what
-   they need first.
+   the file nor on the target, a Request step whose proxy user the
+   target does not have, and an access block that names a proxy user the
+   target does not have. Those steps fail when they run, and the block
+   refuses that caller, so import or create what they need first.
 4. The release appears on the target as **Ready**, marked **imported**.
    Pick it under **Preview traffic gets**, make a **New token (30
    days)**, and try it on real traffic.
@@ -140,10 +141,11 @@ A pipeline file reads in the editor's order: at every level what it is
 conditions, a branch's `when`), then its configuration, and last the
 steps it holds (`before`, `implementation`, `after`, `on_error`; a
 choice's `branches` and `otherwise`). A step's `configuration` and the
-labels stay alphabetical. Two names travel beside the ids they explain:
-a Call step's `pipeline_name` and a [Request](plugin-request.md) step's
-`proxy_user_name`; [the import](#importing) uses them when the target
-lacks the id.
+labels stay alphabetical. Names travel beside the ids they explain:
+a Call step's `pipeline_name`, a [Request](plugin-request.md) step's
+`proxy_user_name` and an access block's `access_proxy_user_names` (each
+of its `access_proxy_users` ids to its proxy user's name);
+[the import](#importing) uses them when the target lacks the id.
 
 Settings are grouped by the field groups the tenant page shows, one
 section each, so a file reads alongside the
@@ -273,6 +275,12 @@ The preview also warns about what the target cannot satisfy:
   exported id and fails until you pick its proxy user in the editor. An
   id the tenant has is kept, even when that user may not act for
   pipelines.
+- An access block's proxy user that the target lacks by id becomes the
+  target's one proxy user of that name, so a block naming a system user
+  such as `billing-service` lets in that environment's `billing-service`.
+  With none or several of that name, the block keeps the exported id,
+  which lets no caller in, and the preview says so (`Pipeline "<name>"
+  lets in proxy user "<user>", who is not found here`).
 - A pipeline from an older format that the import converted is named
   with the row it took ([format versions](#format-versions)).
 

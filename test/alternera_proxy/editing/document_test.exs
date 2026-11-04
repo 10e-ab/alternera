@@ -602,14 +602,18 @@ defmodule AlterneraProxy.Editing.DocumentTest do
     end
   end
 
+  # The access block's fields take a list of strings.
+  defp meta_value("access_" <> _ = field), do: ["v-#{field}"]
+  defp meta_value(field), do: "v-#{field}"
+
   describe "metadata, labels and the linked exchange" do
     test "set_meta for every field, last write wins" do
       doc =
         Enum.reduce(Document.meta_fields(), doc(), fn field, doc ->
-          apply!(doc, %{"type" => "set_meta", "field" => field, "value" => "v-#{field}"})
+          apply!(doc, %{"type" => "set_meta", "field" => field, "value" => meta_value(field)})
         end)
 
-      for field <- Document.meta_fields(), do: assert(doc[field] == "v-#{field}")
+      for field <- Document.meta_fields(), do: assert(doc[field] == meta_value(field))
 
       doc =
         doc

@@ -285,7 +285,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
 
   # The pipeline's fields its attributes describe, and the lists.
   defp attribute_fields do
-    ~w(private host_pattern deadline_ms body_max_bytes over_limit failure_log_level labels parameters
+    ~w(private host_pattern deadline_ms body_max_bytes over_limit failure_log_level access_groups
+       access_proxy_users access_scopes labels parameters
        context before implementation after on_error)
     |> Enum.map(fn key ->
       attribute = Info.attribute(Pipeline, String.to_existing_atom(key))

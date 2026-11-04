@@ -230,6 +230,18 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
         description "The level the proxy's log records a failure of this pipeline's steps at: off, debug (default), info, warning or error. Every failure is in the pipeline's execution either way; a step that crashed is logged as an error whatever this says"
       end
 
+      argument :access_groups, {:array, :string} do
+        description "The access block, by group: once picked, the pipeline runs only for a caller signed in as a proxy user in one of these groups (or named in access_proxy_users); anyone else is answered 403 forbidden, with no fall-through to another pipeline. Omit, with access_proxy_users, for a pipeline anyone may run. Needs the client_auth licence"
+      end
+
+      argument :access_proxy_users, {:array, :uuid} do
+        description "The access block, by proxy user id: these proxy users may run the pipeline whatever their groups. Needs the client_auth licence"
+      end
+
+      argument :access_scopes, {:array, :string} do
+        description "The access block, by scope: a caller must carry every one of these scopes, from the token it signed in with (a JWT's scope claim), as well as pass access_groups and access_proxy_users when those are set. Needs the client_auth licence"
+      end
+
       argument :labels, :map do
         description ~s(Key-value labels for organizing and filtering pipelines, e.g. {"team": "payments"})
         default %{}
@@ -267,6 +279,9 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
             body_max_bytes: input.arguments[:body_max_bytes],
             over_limit: input.arguments[:over_limit],
             failure_log_level: input.arguments[:failure_log_level],
+            access_groups: input.arguments[:access_groups],
+            access_proxy_users: input.arguments[:access_proxy_users],
+            access_scopes: input.arguments[:access_scopes],
             labels: input.arguments[:labels] || %{}
           }
 
@@ -430,6 +445,18 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
 
       argument :failure_log_level, :string do
         description "Replacement level for logging this pipeline's step failures: off, debug, info, warning or error; omit to keep it"
+      end
+
+      argument :access_groups, {:array, :string} do
+        description "Replacement groups of the access block (the whole list; [] for none); omit to keep them. Setting any needs the client_auth licence, emptying it does not"
+      end
+
+      argument :access_proxy_users, {:array, :uuid} do
+        description "Replacement proxy user ids of the access block (the whole list; [] for none); omit to keep them. Setting any needs the client_auth licence, emptying it does not"
+      end
+
+      argument :access_scopes, {:array, :string} do
+        description "Replacement scopes of the access block (the whole list; [] for none); omit to keep them. Setting any needs the client_auth licence, emptying it does not"
       end
 
       argument :labels, :map do
@@ -1760,6 +1787,9 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       body_max_bytes: rule.body_max_bytes,
       over_limit: rule.over_limit,
       failure_log_level: rule.failure_log_level,
+      access_groups: rule.access_groups,
+      access_proxy_users: rule.access_proxy_users,
+      access_scopes: rule.access_scopes,
       inserted_at: rule.inserted_at,
       updated_at: rule.updated_at
     }
@@ -1839,6 +1869,9 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       body_max_bytes: rule.body_max_bytes,
       over_limit: rule.over_limit,
       failure_log_level: rule.failure_log_level,
+      access_groups: rule.access_groups,
+      access_proxy_users: rule.access_proxy_users,
+      access_scopes: rule.access_scopes,
       labels: rule.labels,
       source_exchange_id: rule.source_exchange_id,
       inserted_at: rule.inserted_at,

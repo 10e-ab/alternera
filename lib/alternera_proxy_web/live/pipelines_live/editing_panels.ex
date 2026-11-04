@@ -58,6 +58,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditingPanels do
     "body_max_bytes" => "Body limit (bytes)",
     "over_limit" => "Over the limit",
     "failure_log_level" => "Log failures",
+    "access_groups" => "Access groups",
+    "access_proxy_users" => "Access proxy users",
+    "access_scopes" => "Access scopes",
     "source_exchange_id" => "Connected exchange",
     # A test's (`Testing.TestDocument`).
     "type" => "Type",

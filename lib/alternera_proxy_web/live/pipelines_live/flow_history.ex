@@ -45,7 +45,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistory do
   @page_param "pipelines_history_page"
 
   @meta_fields ~w(name description priority enabled deadline_ms body_max_bytes over_limit
-                  failure_log_level labels parameters context)a
+                  failure_log_level access_groups access_proxy_users access_scopes labels parameters
+                  context)a
+
+  # A version saved before the access block existed has none: the same as
+  # an empty one.
+  @access_fields ~w(access_groups access_proxy_users access_scopes)a
 
   @type version :: %{
           id: String.t(),
@@ -392,6 +397,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistory do
 
   defp parent(path), do: path |> String.split("/") |> Enum.drop(-1) |> Enum.join("/")
 
+  defp field(map, key) when key in @access_fields, do: Map.get(map, key) || []
   defp field(map, key), do: Map.get(map, key)
 
   # The pipeline as the export writes it, without its tests: they are not

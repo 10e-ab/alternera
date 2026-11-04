@@ -68,6 +68,8 @@ defmodule AlterneraProxy.Matching.VocabularyTest do
                  "port",
                  "client_ip",
                  "proxy_user",
+                 "caller_group",
+                 "caller_scope",
                  "boolean",
                  "request_body",
                  "request_body_json",
@@ -156,6 +158,19 @@ defmodule AlterneraProxy.Matching.VocabularyTest do
       user = "5b0c3a1e-4a3f-4c1d-9d59-2b7f6f0f1a11"
       c = %{"type" => "proxy_user", "value" => user}
       assert_both(c, base_request(%{auth_info: %{proxy_user_id: user}}), true)
+      assert_both(c, base_request(), false)
+    end
+
+    test "caller_group" do
+      c = %{"type" => "caller_group", "value" => "partners"}
+      assert_both(c, base_request(%{auth_info: %{groups: ["ops", "partners"]}}), true)
+      assert_both(c, base_request(), false)
+    end
+
+    test "caller_scope" do
+      c = %{"type" => "caller_scope", "value" => "orders:write"}
+      assert_both(c, base_request(%{auth_info: %{scopes: ["orders:read", "orders:write"]}}), true)
+      assert_both(c, base_request(%{auth_info: %{scopes: ["Orders:Write"]}}), false)
       assert_both(c, base_request(), false)
     end
 

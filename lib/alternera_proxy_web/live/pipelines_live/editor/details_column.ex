@@ -4,7 +4,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
   the steps: the source exchange and last match (`ActivityLinks`), the
   Connected Exchange box, the pipeline's own fields (name, description,
   priority, deadline, body limit, what over the limit does, how failures
-  are logged), its labels, the Parameters and Context panels, where it
+  are logged), its access block (`AccessFields`), its labels, the Parameters and Context panels, where it
   nests, and its match conditions.
 
   A function component inside the editor's form: its fields post with the
@@ -19,6 +19,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
   alias AlterneraProxy.Pipelines.PathLabel
   alias AlterneraProxyWeb.Components.ConditionEditor
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
+  alias AlterneraProxyWeb.PipelinesLive.Editor.AccessFields
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
   alias AlterneraProxyWeb.PipelinesLive.Editor.Layout
   alias AlterneraProxyWeb.PipelinesLive.Editor.Panels
@@ -55,6 +56,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
   attr :nesting_pipelines, :list, required: true
   attr :condition_types, :list, required: true
   attr :proxy_user_options, :list, required: true
+  attr :access_roster, :map, required: true, doc: "`AccessFields.roster/2`"
+  attr :client_auth_licensed, :boolean, required: true
+  attr :access_live, :any, default: :saved, doc: "`Releases.live_access/1`"
   attr :body_matching_enabled, :boolean, required: true
   attr :body_match_max_bytes, :integer, required: true
   attr :tenant_id, :string, required: true
@@ -373,6 +377,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
           </p>
         </div>
 
+        <%!-- Who may run the pipeline once it is picked (`AccessFields`). --%>
+        <AccessFields.fields
+          dom_prefix={@dom_prefix}
+          groups={access_value(@form, :access_groups)}
+          proxy_users={access_value(@form, :access_proxy_users)}
+          scopes={access_value(@form, :access_scopes)}
+          roster={@access_roster}
+          licensed={@client_auth_licensed}
+          live={@access_live}
+          read_only={@read_only}
+          clear_event="clear_access"
+          target={@myself}
+          collab={@collab}
+          errors={
+            for field <- [:access_groups, :access_scopes, :access_proxy_users],
+                {message, opts} <- Keyword.get_values(@form.errors, field),
+                do: access_error(field, message, opts)
+          }
+        />
+
         <%!-- Labels Section --%>
         <div class="border-t border-gray-200 dark:border-gray-700 pt-4">
           <div class="flex items-center justify-between mb-3">
@@ -603,6 +627,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
       </div>
     </div>
     """
+  end
+
+  # The block as the form holds it: the cast value, else the pipeline's.
+  defp access_value(form, field) do
+    case Ecto.Changeset.get_field(form.source, field) do
+      list when is_list(list) -> list
+      _none -> []
+    end
+  end
+
+  defp access_error(field, message, opts) do
+    text =
+      Enum.reduce(opts, message, fn {key, value}, text ->
+        String.replace(text, "%{#{key}}", to_string(value))
+      end)
+
+    label =
+      case field do
+        :access_groups -> "Groups"
+        :access_scopes -> "Scopes"
+        :access_proxy_users -> "Proxy users"
+      end
+
+    "#{label}: #{text}"
   end
 
   # The time of the saved pipeline's copy of its linked exchange, while the

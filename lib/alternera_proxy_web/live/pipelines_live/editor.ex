@@ -53,6 +53,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   alias AlterneraProxy.Pipelines.PreviewInputs
   alias AlterneraProxy.Pipelines.PreviewUpstream
   alias AlterneraProxy.Pipelines.Private
+  alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Pipelines.StepEditing
   alias AlterneraProxy.Pipelines.TenantVars
@@ -63,6 +64,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   alias AlterneraProxyWeb.EditingFeedback
   alias AlterneraProxyWeb.NotificationHelpers
   alias AlterneraProxyWeb.PipelinesLive.EditingPanels
+  alias AlterneraProxyWeb.PipelinesLive.Editor.AccessFields
   alias AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
   alias AlterneraProxyWeb.PipelinesLive.Editor.Events
@@ -367,6 +369,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       |> assign_new(:proxy_user_options, fn ->
         ProxyUserCondition.options(assigns[:tenant_id], assigns[:current_user])
       end)
+      # The access block's fields (`Editor.AccessFields`): the proxy users
+      # they offer, and whether the licence lets them set a block.
+      |> assign_new(:access_roster, fn ->
+        AccessFields.roster(socket_tenant_id, assigns[:current_user])
+      end)
+      |> assign(:client_auth_licensed, AccessFields.licensed?())
+      # Whether the saved block is the one callers meet (`Releases.live_access/1`).
+      |> assign(:access_live, access_live(given))
       |> assign_new(:granted_proxy_users, fn ->
         ProxyUser.granted_proxy_users(socket_tenant_id)
       end)
@@ -780,6 +790,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   # Where the pipeline's requests come in, for the mode control
   # (`SiteUpstream.site/3`): read when the editor opens and when the host
   # pattern changes.
+  # A pipeline not saved yet has no release to be behind.
+  defp access_live(%{id: id, tenant_id: tenant_id} = pipeline)
+       when is_binary(id) and is_binary(tenant_id) do
+    if String.starts_with?(id, "new:"), do: :saved, else: Releases.live_access(pipeline)
+  end
+
+  defp access_live(_pipeline), do: :saved
+
   defp read_site(tenant_id, pipeline) do
     SiteUpstream.site(tenant_id, Map.get(pipeline, :host_pattern))
   end
@@ -1192,6 +1210,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
                   nesting_pipelines={@nesting_pipelines}
                   condition_types={@condition_types}
                   proxy_user_options={@proxy_user_options}
+                  access_roster={@access_roster}
+                  client_auth_licensed={@client_auth_licensed}
+                  access_live={@access_live}
                   body_matching_enabled={@body_matching_enabled}
                   body_match_max_bytes={@body_match_max_bytes}
                   tenant_id={@tenant_id}

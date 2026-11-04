@@ -18,6 +18,7 @@ defmodule AlterneraProxy.Pipelines.Engine do
   alias AlterneraProxy.Pipelines.StepOutcomes
   alias AlterneraProxy.Pipelines.StepVars
   alias AlterneraProxy.Pipelines.WireSecrets
+  alias AlterneraProxy.Proxy.CallerGroups
   alias AlterneraProxy.Proxy.RecordingRetry
   alias AlterneraProxy.Proxy.RecordingTasks
   alias AlterneraProxy.TrafficRepo
@@ -308,6 +309,11 @@ defmodule AlterneraProxy.Pipelines.Engine do
   # Direct pipeline evaluation without GenServer serialization
   # This is the hot path - must be fast and concurrent
   defp do_apply_pipelines_direct(request, tenant_id, start_time, opts) do
+    # The caller's groups, for `caller_group` conditions (`Proxy.CallerGroups`):
+    # read here, past the host fast path, so a request no pipeline can match
+    # never looks them up.
+    request = CallerGroups.stamp(request)
+
     metadata = %{
       tenant_id: tenant_id,
       request_method: request[:method],

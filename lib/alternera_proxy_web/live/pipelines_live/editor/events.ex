@@ -133,7 +133,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
 
   # Each family's event names, as its clauses match them.
   @session_events ~w(editing_blur editing_confirm_resolve editing_cursor editing_discard editing_discard_ask editing_discard_cancel editing_discard_close editing_focus editing_mark_open editing_mark_seen editing_overwrite editing_start_editing editing_take_theirs toggle_activity_all toggle_change_diff)
-  @fields_events ~w(add_context add_label add_parameter add_path_label context_change declare_parameters parameter_change remove_context remove_label remove_parameter save set_host_mode update_label_value update_new_label validate)
+  @fields_events ~w(add_context add_label add_parameter add_path_label clear_access context_change declare_parameters parameter_change remove_context remove_label remove_parameter save set_host_mode update_label_value update_new_label validate)
   @steps_events ~w(reveal_node add_error_switch add_branch add_catch add_condition add_container add_node_condition add_otherwise add_step cache_upstream drop_node fold_section move_node remove_branch remove_catch remove_condition remove_node remove_otherwise restore_folds set_branch_description set_branch_id set_cache_field set_cache_rule set_catch_errors set_guard_field set_guard_on set_catch_then set_step_description set_step_id set_step_on_error set_step_timeout toggle_otherwise_collapsed toggle_part_collapsed toggle_section_collapsed toggle_step_collapsed toggle_step_enabled uncache_upstream update_condition update_condition_field update_condition_operator)
   @run_events ~w(forget_step_output run_step use_recorded_call)
   @tests_events ~w(toggle_tests tests_run_all tests_run tests_accept tests_delete save_pipeline_test
@@ -690,6 +690,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
      |> assign(form: to_form(changeset), form_params: form_params)
      |> follow_host_default(previous, changeset)
      |> PreviewRuntime.refresh_preview()}
+  end
+
+  # The access block emptied (`AccessFields`): what an install without the
+  # client auth licence may still do to a stored block.
+  defp fields_event("clear_access", _params, socket) do
+    form_params =
+      Map.merge(socket.assigns.form_params, %{
+        "access_groups" => [],
+        "access_proxy_users" => [],
+        "access_scopes" => []
+      })
+
+    changeset =
+      socket.assigns.pipeline
+      |> Save.build_changeset(form_params)
+      |> Map.put(:action, :validate)
+
+    {:noreply, assign(socket, form: to_form(changeset), form_params: form_params)}
   end
 
   defp fields_event("save", %{"pipeline" => pipeline_params} = params, socket) do

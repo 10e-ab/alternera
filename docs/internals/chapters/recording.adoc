@@ -1358,7 +1358,7 @@ ctx: the H1 forwarder's `emit_mock_recording/3`, and
 `emit_answer_recording/5` with no connection and no termination; the
 holder codec for a `mock_served?` stream, which a pipeline's answer on
 the request is too) or for a `refused_capacity`, `refused_policy`,
-`refused_address` or `no_upstream` refusal, decided before the dial; `replaced` for a completed exchange a
+`refused_address`, `no_upstream` or `unauthenticated` refusal, decided before the dial; `replaced` for a completed exchange a
 pipeline answered (`answered_by` `"pipeline"`) after the dial; `called` for any other completed one;
 and NULL for a client abort, a proxy error or another refusal, where the
 termination already says it. A dial that failed before an HTTP/2 stream
@@ -1495,6 +1495,11 @@ that module first, never at an emit site:
 | `proxy_refused`
 | An answer-only reverse site (no upstream) answered 404 to a request no
   pipeline answered or moved to another host.
+
+| `unauthenticated`
+| `proxy_refused`
+| A reverse site that signs callers in answered 401 to a request that did
+  not sign in (<<reverse-sign-in>>), before any pipeline ran.
 
 | `idle_timeout`
 | `proxy_error`

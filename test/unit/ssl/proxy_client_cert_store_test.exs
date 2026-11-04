@@ -56,6 +56,8 @@ defmodule AlterneraProxy.SSL.ProxyClientCertStoreTest do
                 :cert_active,
                 :proxy_user_active,
                 :auth_methods,
+                :all_reverse_sites,
+                :reverse_site_ids,
                 :auth_match,
                 # Per-user version pins ride in the entry so the accept path
                 # stays ETS-only (no DB read in handler processes).

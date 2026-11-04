@@ -100,9 +100,10 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   deadline and match. A step's settings are written `configuration`, the
   editor's word for them (format version 6). A call step carries the called
   pipeline's name (`pipeline_name`) next to its id, and a Request step its
-  proxy user's display name (`proxy_user_name`) next to `proxy_user_id`, so
-  an import into another tenant can find the pipeline or user it means
-  (`Importer`). `names` maps pipeline ids to names and `users` proxy user
+  proxy user's display name (`proxy_user_name`) next to `proxy_user_id`, and
+  an access block the names of its proxy users (`access_proxy_user_names`, id
+  to name) next to `access_proxy_users`, so an import into another tenant can
+  find the pipeline or user it means (`Importer`). `names` maps pipeline ids to names and `users` proxy user
   ids to display names (an archive passes the tenant's, `pipeline_names/1`
   and `proxy_user_names/1`); without them the names are read. `opts`:
   `:scope` (a `t:AlterneraProxy.DataMasker.scope/0`, default `:unmasked`),
@@ -135,6 +136,8 @@ defmodule AlterneraProxy.ExportImport.Exporter do
     # Only a private pipeline says so (`Pipelines.Private`): the export
     # of any other stays as it was.
     |> then(&if Map.get(rule, :private) == true, do: Map.put(&1, "private", true), else: &1)
+    # Only a pipeline with an access block writes it (`Pipelines.Access`).
+    |> put_access(rule, names.users)
     |> Map.merge(declarations(rule))
     |> with_tests(rule, Keyword.get(opts, :scope, :unmasked), Keyword.get(opts, :tests))
   end
@@ -158,6 +161,28 @@ defmodule AlterneraProxy.ExportImport.Exporter do
 
   # What the pipeline declares (spec 059): its parameters, call and
   # wrapper ones, and the context it owns (spec 063).
+  defp put_access(doc, rule, users) do
+    [:access_groups, :access_proxy_users, :access_scopes]
+    |> Enum.reduce(doc, fn key, doc ->
+      case Map.get(rule, key) do
+        [_ | _] = list -> Map.put(doc, Atom.to_string(key), list)
+        _ -> doc
+      end
+    end)
+    |> put_access_user_names(users)
+  end
+
+  # The proxy users' names, only those found: a user deleted since keeps
+  # just its id.
+  defp put_access_user_names(%{"access_proxy_users" => ids} = doc, users) do
+    case Map.new(for id <- ids, name = Map.get(users, to_string(id)), do: {to_string(id), name}) do
+      names when map_size(names) == 0 -> doc
+      names -> Map.put(doc, "access_proxy_user_names", names)
+    end
+  end
+
+  defp put_access_user_names(doc, _users), do: doc
+
   defp declarations(rule),
     do: %{
       "parameters" => Map.get(rule, :parameters) || [],
@@ -287,10 +312,11 @@ defmodule AlterneraProxy.ExportImport.Exporter do
     |> read_user_names("the proxy users of tenant #{tenant_id}")
   end
 
-  # The display names of the proxy users a pipeline's Request steps act as,
-  # read from its tenant; none for a pipeline without one.
+  # The display names of the proxy users a pipeline's Request steps act as
+  # and its access block names, read from its tenant; none for a pipeline
+  # without one.
   defp step_user_names(rule) do
-    ids =
+    step_ids =
       rule
       |> flow_steps()
       |> Enum.flat_map(fn
@@ -300,6 +326,10 @@ defmodule AlterneraProxy.ExportImport.Exporter do
         _ ->
           []
       end)
+
+    ids =
+      (step_ids ++ Enum.map(Map.get(rule, :access_proxy_users) || [], &to_string/1))
+      |> Enum.uniq()
       |> Enum.flat_map(fn id ->
         case Ecto.UUID.cast(id) do
           {:ok, uuid} -> [uuid]
@@ -503,7 +533,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
     head: ~w(format_version resource_type id name description enabled private type plugin
              host_pattern conditions errors when
              priority deadline_ms body_max_bytes over_limit failure_log_level
-             labels parameters context configuration timeout_ms then
+             access_groups access_proxy_users access_scopes labels parameters context configuration timeout_ms then
              output path operator value),
     tail: ~w(branches steps otherwise catches before implementation after on_error tests),
     plain: ~w(configuration labels)

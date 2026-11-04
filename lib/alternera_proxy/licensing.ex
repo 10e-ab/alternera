@@ -85,6 +85,7 @@ defmodule AlterneraProxy.Licensing do
     masking_access
     collaborative_editing
     assistant
+    client_auth
   )a
 
   # Features enabled by default even on the free tier. They keep their flag —
@@ -192,6 +193,8 @@ defmodule AlterneraProxy.Licensing do
       "Lets a member or an API key below the administrator role be granted the right to see masked values as recorded, and lets a tenant keep searches from matching the values it masks.",
     collaborative_editing:
       "Several users and agents editing one pipeline at the same time; without it, one editor and any number of watchers.",
+    client_auth:
+      "Client sign-in at reverse sites with API keys, tokens from trusted identity providers and client certificates, groups on proxy users, pipeline conditions that match the caller's groups, and access blocks that say who may run a pipeline.",
     assistant:
       "The assistant sidebar: a super admin chats with an AI agent, on the coding agent installed on the proxy's machine or on a model API, which works through the proxy's own tools."
   }

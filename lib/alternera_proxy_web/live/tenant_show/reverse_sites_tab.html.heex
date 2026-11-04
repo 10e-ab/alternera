@@ -92,6 +92,18 @@
             {client_certificate_label(site.client_certificate)}
           </.alternera_badge>
         </div>
+        <%!-- Shown with or without the licence: a stored policy is obeyed
+             either way. --%>
+        <div :if={site.sign_in != :open} class="mt-1">
+          <.alternera_badge
+            id={"site-sign-in-#{site.id}"}
+            color={if site.sign_in == :required, do: "indigo", else: "sky"}
+            variant="small"
+            title={"Callers sign in with: #{sign_in_methods_label(site.sign_in_methods)}"}
+          >
+            Sign-in: {site.sign_in}
+          </.alternera_badge>
+        </div>
       </:col>
       <:col :let={site} label="Upstream" class="w-56 flex-shrink-0">
         <div class="font-mono text-gray-700 dark:text-gray-300 truncate">
@@ -347,6 +359,209 @@
           placeholder="No cap"
           help="Most client connections this site holds open at once. Empty means no cap of its own; the tenant's connection quota still applies."
         />
+
+        <%!-- Sign-in is licensed client auth: the controls show only
+             with the licence, since the policy refuses a change without it. A
+             stored policy is obeyed regardless, so an edit shows it read-only. --%>
+        <div :if={@client_auth_licensed} id="reverse-site-sign-in" class="space-y-3">
+          <span
+            id="reverse-site-sign-in-label"
+            class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+          >
+            Sign-in
+          </span>
+          <div
+            role="radiogroup"
+            aria-labelledby="reverse-site-sign-in-label"
+            class="alternera-segmented"
+          >
+            <button
+              :for={{mode, label} <- sign_in_options()}
+              type="button"
+              id={"reverse-site-sign-in-#{mode}"}
+              role="radio"
+              aria-checked={to_string(@site_form["sign_in"] == mode)}
+              phx-click="set_sign_in"
+              phx-value-mode={mode}
+              phx-target={@myself}
+              class="alternera-segment px-3"
+            >
+              {label}
+            </button>
+          </div>
+          <input type="hidden" name="site_form[sign_in]" value={@site_form["sign_in"]} />
+          <p id="reverse-site-sign-in-help" class="text-sm text-gray-600 dark:text-gray-400">
+            {sign_in_help(@site_form["sign_in"])}
+          </p>
+
+          <%!-- While Open the methods, the header and the issuers are hidden
+               fields, so going back to Optional or Required brings them back. --%>
+          <input type="hidden" name="site_form[sign_in_methods][]" value="" />
+          <input type="hidden" name="site_form[trusted_issuer_ids][]" value="" />
+          <%= if @site_form["sign_in"] == "open" do %>
+            <input
+              :for={method <- List.wrap(@site_form["sign_in_methods"])}
+              :if={method != ""}
+              type="hidden"
+              name="site_form[sign_in_methods][]"
+              value={method}
+            />
+            <input
+              :for={id <- List.wrap(@site_form["trusted_issuer_ids"])}
+              :if={id != ""}
+              type="hidden"
+              name="site_form[trusted_issuer_ids][]"
+              value={id}
+            />
+            <input
+              type="hidden"
+              name="site_form[api_key_header]"
+              value={@site_form["api_key_header"]}
+            />
+            <input
+              type="hidden"
+              name="site_form[pass_token_upstream]"
+              value={@site_form["pass_token_upstream"]}
+            />
+          <% else %>
+            <fieldset id="reverse-site-sign-in-methods" class="space-y-1 border-0 p-0 m-0 min-w-0">
+              <legend class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                How callers sign in
+              </legend>
+              <label
+                :for={{method, label} <- sign_in_method_options()}
+                class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300"
+              >
+                <input
+                  type="checkbox"
+                  id={"reverse-site-sign-in-method-#{method}"}
+                  name="site_form[sign_in_methods][]"
+                  value={method}
+                  checked={method_checked?(@site_form, method)}
+                  class="alternera-check"
+                />
+                {label}
+              </label>
+              <p class="text-xs text-gray-500 dark:text-gray-400">
+                At least one. A credential of a method not ticked is not looked at.
+              </p>
+            </fieldset>
+
+            <%= if method_checked?(@site_form, "api_key") do %>
+              <.alternera_input
+                id="reverse-site-api-key-header"
+                label="Key header"
+                type="text"
+                name="site_form[api_key_header]"
+                value={@site_form["api_key_header"]}
+                placeholder="Authorization: Bearer"
+                maxlength={100}
+                class="font-mono"
+                help="The request header the caller's API key is read from, in lower case. Leave empty to read Authorization: Bearer <key>."
+              />
+            <% else %>
+              <input
+                type="hidden"
+                name="site_form[api_key_header]"
+                value={@site_form["api_key_header"]}
+              />
+            <% end %>
+
+            <%= if method_checked?(@site_form, "jwt") do %>
+              <fieldset
+                id="reverse-site-trusted-issuers"
+                class="space-y-1 border-0 p-0 m-0 min-w-0"
+              >
+                <legend class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+                  Trusted issuers
+                </legend>
+                <p
+                  :if={@trusted_issuers == []}
+                  id="reverse-site-no-trusted-issuers"
+                  class="text-sm text-gray-600 dark:text-gray-400"
+                >
+                  This tenant trusts no issuer yet. Add one in the Trusted issuers section below.
+                </p>
+                <label
+                  :for={issuer <- @trusted_issuers}
+                  class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 min-w-0"
+                >
+                  <input
+                    type="checkbox"
+                    id={"reverse-site-trusted-issuer-#{issuer.id}"}
+                    name="site_form[trusted_issuer_ids][]"
+                    value={issuer.id}
+                    checked={issuer.id in List.wrap(@site_form["trusted_issuer_ids"])}
+                    class="alternera-check"
+                  />
+                  <span class="font-medium">{issuer.name}</span>
+                  <code class="font-mono text-xs text-gray-500 dark:text-gray-400 truncate">
+                    {issuer.issuer}
+                  </code>
+                  <.alternera_badge :if={!issuer.active} color="gray" variant="small">
+                    Off
+                  </.alternera_badge>
+                </label>
+              </fieldset>
+              <%!-- Unticked posts the hidden "false". --%>
+              <input type="hidden" name="site_form[pass_token_upstream]" value="false" />
+              <.alternera_checkbox
+                id="reverse-site-pass-token-upstream"
+                label="Pass the token on to the upstream"
+                name="site_form[pass_token_upstream]"
+                checked={@site_form["pass_token_upstream"] == "true"}
+                help="For an upstream that checks the same token itself. Off: the proxy removes it before pipelines and the upstream see the request."
+              />
+            <% else %>
+              <input
+                :for={id <- List.wrap(@site_form["trusted_issuer_ids"])}
+                :if={id != ""}
+                type="hidden"
+                name="site_form[trusted_issuer_ids][]"
+                value={id}
+              />
+              <input
+                type="hidden"
+                name="site_form[pass_token_upstream]"
+                value={@site_form["pass_token_upstream"]}
+              />
+            <% end %>
+
+            <.callout
+              :if={method_checked?(@site_form, "client_certificate")}
+              id="reverse-site-client-certificate-note"
+              kind={:info}
+              size={:sm}
+            >
+              The TLS handshake asks the caller for a certificate. The certificates that sign in
+              are the proxy users' registered client certificates. A plain HTTP request carries none.
+            </.callout>
+          <% end %>
+        </div>
+
+        <.callout
+          :if={
+            !@client_auth_licensed && @editing_site &&
+              @editing_site.sign_in != :open
+          }
+          id="reverse-site-sign-in-unlicensed"
+          kind={:info}
+        >
+          <:title>Sign-in: {@editing_site.sign_in}</:title>
+          {sign_in_help(to_string(@editing_site.sign_in))}
+          <span id="reverse-site-sign-in-unlicensed-methods">
+            Callers sign in with: {sign_in_methods_label(@editing_site.sign_in_methods)}.
+          </span>
+          <span
+            :if={
+              @editing_site.pass_token_upstream && :jwt in (@editing_site.sign_in_methods || [])
+            }
+            id="reverse-site-sign-in-unlicensed-pass-token"
+          >
+            Tokens go on to the upstream.
+          </span>
+          This policy stays in force; changing it needs the client auth licence.
+        </.callout>
 
         <.alternera_checkbox
           label="Enabled"

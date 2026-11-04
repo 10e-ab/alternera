@@ -97,6 +97,14 @@ defmodule AlterneraProxy.Matching do
   @spec request_proxy_user_id(map()) :: String.t() | nil
   defdelegate request_proxy_user_id(request), to: Conditions
 
+  @doc "See `AlterneraProxy.Matching.Conditions.request_caller_groups/1`."
+  @spec request_caller_groups(map()) :: [String.t()]
+  defdelegate request_caller_groups(request), to: Conditions
+
+  @doc "See `AlterneraProxy.Matching.Conditions.request_caller_scopes/1`."
+  @spec request_caller_scopes(map()) :: [String.t()]
+  defdelegate request_caller_scopes(request), to: Conditions
+
   @doc "The operator a stored operator means (`\"matches\"` resolved)."
   @spec canonical_operator(String.t() | nil, term()) :: term()
   defdelegate canonical_operator(type, operator), to: Conditions

@@ -593,6 +593,12 @@ never matched what its author meant (a path `ends_with`). `=` is taken
 as `equals`; no operator takes the default; the body types and the
 legacy aliases are not checked (`:any`). Stored conditions are not
 checked again until a write changes them.
+A `proxy_user` condition's value must be a UUID, and a `caller_group`
+condition's a group name in the form `ProxyUser.groups` stores
+(`^[a-z0-9][a-z0-9._-]{0,63}$`); a `caller_scope` condition's value is
+one scope in the grammar `Pipeline.access_scopes` takes (printable ASCII
+other than space, `"` and `\`, at most 128); any other could never equal
+what the request carries.
 
 ==== Tests
 
@@ -1907,6 +1913,62 @@ pipeline sets `deadline_ms`. `handled/1` reads the types that On error's
 choice branches name in an `error` condition on `type`. The body limits
 (`body_too_large`, `body_unavailable`, `memory_limit`) depend on the
 exchange and are not listed.
+
+[[pipeline-access]]
+==== A pipeline's access block
+
+A pipeline's `access_groups`, `access_proxy_users` and `access_scopes`
+are its access block (`Pipelines.Access`): who may run it once it is
+picked. All three empty allow anyone. Otherwise `Access.allows?/2` lets a
+caller through when it has signed in (its `auth_info` names a
+`proxy_user_id`, or it is a JWT caller with a `subject` and no proxy user,
+<<reverse-sign-in>>) and:
+
+* when `access_groups` or `access_proxy_users` is set, the request's
+  `auth_info` names a proxy user in `access_proxy_users`, or its `groups`
+  (stamped by `Proxy.CallerGroups` in `Engine.do_apply_pipelines_direct/4`,
+  or from the token of an unmapped JWT caller) meet `access_groups`;
+* when `access_scopes` is set, its `scopes` hold every one of them. Only a
+  JWT caller carries scopes.
+
+An anonymous request is never let through by a block.
+
+The check sits at the start of `cascade_step/2`, after the path values and
+the cascade list are put, so both modes run it: the interpreted cascade
+and the compiled modules' `evaluate_cascade/1` call the same function. The
+compiled payload carries the three lists (`Compiler`, and
+`Evaluator.normalize_compiled_pipeline/1` for a payload rebuilt from an
+older module, which has none and so allows anyone until the tenant
+recompiles; saving the pipeline recompiles it).
+
+A refused caller runs none of the pipeline's steps: `cascade_step/2`
+returns the request unchanged, the applied pipeline with a `:error`
+result of type `forbidden` (`Access.forbidden/1`, status 403, the
+`ErrorAnswer.sentence/2` message) marked `refused: true`, and
+`continue?` false, so no lower-priority pipeline runs. `finish_cascade/2`
+matches `refused` before the error clause and puts the summary on the
+request with its fail-closed answer (`with_fail_closed_type/4`) without
+calling `handle_error/5`: an On error that answered would undo the
+block. `ErrorAnswer.status/1` keeps 403 for `forbidden`. Pipelines
+entered before it in a Continue cascade keep their outcomes.
+
+A Call step's pipeline is not checked; the pipeline that calls it was.
+Setting a block needs the `client_auth` licence (a `ChangingAnyAttribute`
+policy on `Pipeline`, emptying it stays free); a stored block applies
+whatever the licence, and without it `CallerGroups.groups_for/1` gives
+every caller no groups, so a block by groups refuses everyone.
+
+Under release control the block in force is the released revision's, as
+the rest of the pipeline is. `Releases.live_access/1` compares the saved
+block with that revision's (read back with `Revisions.fetch_whole/3` only
+when the two revisions differ) and answers `:saved`, `:not_released` or
+`{:revision, number, block}`; the flow's state reads it when it is built
+(`FlowState.build/3`, so again after a save) and the editor when it is
+handed a pipeline, and `AccessFields.live_note/1` turns it into the
+**Saved, not live yet** callout. An export writes
+`access_proxy_user_names` beside `access_proxy_users`, which the importer
+uses to re-point an id the target tenant does not have
+(<<programmatic-surfaces>>).
 
 [[pipeline-nesting]]
 ==== How matched pipelines nest
@@ -4244,6 +4306,22 @@ most 10,000 verdicts between two invalidations
 :host_has_pipelines, :count}` that the same `select_delete` resets): a
 forward proxy sees as many hosts as its clients visit, and past the bound
 the answer is still computed, only not written down. Otherwise
+`Proxy.CallerGroups.stamp/1` first puts the caller's groups into the
+request's `auth_info` under `:groups`, which the `caller_group` condition
+reads (`Matching.Conditions.request_caller_groups/1`): the groups of its
+proxy user, read from `ProxyUser` and cached per user in the ETS table
+`:proxy_caller_groups_cache` for `auth_cache_ttl_ms`, or `[]` without a
+proxy user or without the `client_auth` licence. It runs here, past the
+fast path, so a request no pipeline can match never looks them up, and
+it leaves a request that already carries `:groups` as it is. The doors
+that build `auth_info` do not carry the groups, and neither does a mock
+or spy match or a preview, so a `caller_group` condition there matches
+nothing; the test editor does not offer the type. The `caller_scope`
+condition needs no stamp: it reads `auth_info.scopes`
+(`Matching.Conditions.request_caller_scopes/1`), which `Proxy.JwtSignIn`
+puts there from the token's scope claim at the reverse door, and which
+any other sign-in leaves out, so it matches nothing there; the test
+editor leaves it out with `caller_group`. Then
 `Pipelines.Evaluator` evaluates the tenant's pipelines
 through the compiled module when one is active for the version the
 request is pinned to, or through the interpreter, and

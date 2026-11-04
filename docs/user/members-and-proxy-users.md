@@ -290,6 +290,87 @@ Three further switches, all off by default:
   because whoever writes a pipeline can then send requests with that
   user's reach. Turning it off takes effect on the next call.
 
+### Groups
+
+**Groups**, where licensing covers client authentication, puts the user
+in named groups, which a pipeline's
+[Caller Group](pipelines.md#conditions) condition matches: a pipeline
+for `partners` applies to the requests of every user in `partners`,
+without naming each user. Type the names separated by commas; they are
+saved trimmed, in lower case and each once. A name takes lower-case
+letters, digits, `.`, `_` and `-`, starts with a letter or digit and is
+at most 64 characters, and a user takes at most 32; a name in another
+form is refused with a message naming it, and nothing is saved. Leave
+the field empty for no groups. A change applies to the user's next
+request.
+
+The list shows a user's groups under its badges. Without the licence
+the field is not shown, saving a user leaves its stored groups as they
+are, and no request is in any group, so a Caller Group condition
+matches nothing; the list still shows the stored groups, and the API and
+the MCP tools can still clear them.
+
+### Signing in at reverse sites [pro]
+
+A proxy user can also be the caller of an API the tenant publishes on a
+[reverse site](reverse-proxy.md#asking-callers-to-sign-in), where
+licensing covers client authentication. It signs in there with an
+[API key](#api-keys), a [token from a trusted issuer](#token-subjects) or
+its [access certificate](#access-certificates), whichever the site
+accepts. A user meant only for that ticks no forward method in the form:
+the hint under the methods says such a user signs in only at reverse
+sites, and the list shows it with a **Reverse sites only** badge. Without
+the licence a user needs at least one method.
+
+**Reverse sites**, in the same form, says where the user signs in this
+way: **All reverse sites**, or the sites ticked in the list under it.
+None ticked means nowhere. A site still decides for itself whether it
+asks callers to sign in, and how. The list row shows "API keys: 2 ·
+Sites: all" (or `none`, or the number of sites).
+
+#### API keys
+
+The **Manage API keys and token subjects** button in the row opens
+**API Keys and Token Subjects for** the user. **Create
+key** takes a **Name**, what the key is for, and an optional **Expires**
+date; a key with an expiry stops signing in at the end of that day
+(UTC). The new key is shown once, under "Copy the key … now", with a
+copy button: only a hash of it is stored, so it cannot be shown again.
+**I have copied it** closes the box. A key is `alternera_ck_` followed
+by 32 characters; the list shows its first characters, its state
+(**Active**, **Off** or **Expired**), and when it was created and
+expires. **Turn off** stops a key and
+**Turn on** brings it back; **Delete** removes it after asking. A
+change applies to the next request on the node that made it, and on the
+other nodes within 30 seconds.
+
+Without the licence no key can be created, but the button stays on a
+user that has keys, and they can still be turned off and deleted. Keys
+that exist keep signing in at the sites that ask for them, so a lapse
+does not open those sites. Over the MCP tools the fields are
+`all_reverse_sites` and `reverse_site_ids` on `create_proxy_user` and
+`update_proxy_user` (an empty `auth_methods` for a user with no forward
+method), and the keys have `list_proxy_user_api_keys`,
+`create_proxy_user_api_key` (the reply carries the key, once),
+`update_proxy_user_api_key` and `delete_proxy_user_api_key`.
+
+#### Token subjects
+
+A caller that already has an identity provider signs in with the access
+token the provider gives it, at a site that trusts that provider (a
+[trusted issuer](reverse-proxy.md#trusted-issuers)). The token names its
+caller in a claim, its subject; mapping that subject to a proxy user makes
+the token sign in as the user, with the user's groups. **Token
+subjects**, below the keys in the same box, lists the user's mappings,
+each an issuer and a subject; **Add subject** takes the issuer and the
+subject's value, and the bin icon removes one after asking. One subject of one issuer maps to one proxy
+user. A change applies as an API key's does.
+
+Without the licence no mapping can be added; those that exist can still
+be removed, and keep signing in. Over the MCP tools:
+`list_proxy_user_jwt_subjects`, `create_proxy_user_jwt_subject` and
+`delete_proxy_user_jwt_subject`.
+
 ### Regenerating a lost password
 
 **Regenerate password** in the row mints a new password, shown once in
@@ -338,7 +419,9 @@ is never listed.
 
 ## Authentication methods
 
-A proxy user has one or more methods and a **Method Matching** rule:
+A proxy user has one or more methods and a **Method Matching** rule (or,
+where licensing covers client authentication, none: such a user signs
+in only at [reverse sites](#signing-in-at-reverse-sites)):
 
 | Method                 | Evidence                                                                          |
 |------------------------|-----------------------------------------------------------------------------------|
@@ -409,6 +492,12 @@ sits above the list on the
 [**Proxy Users**](app:/tenants/{tenant}?tenants_tab=proxy) tab, because
 certificates are registered first and assigned to a proxy user
 afterwards; an **Unassigned** certificate authenticates as nobody.
+
+The same certificate also signs its proxy user in at a
+[reverse site](reverse-proxy.md#asking-callers-to-sign-in) that accepts
+client certificates, where the user may sign in at reverse sites
+([above](#signing-in-at-reverse-sites)); the user's forward methods do
+not matter there.
 
 ### Registering or generating a certificate
 

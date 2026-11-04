@@ -126,6 +126,57 @@ defmodule AlterneraProxy.Pipelines.Releases do
       SettingsCache.get_setting(tenant_id, :release_control, false) == true
   end
 
+  @access_fields [:access_groups, :access_proxy_users, :access_scopes]
+
+  @doc """
+  What callers of `pipeline` meet now when its saved access block
+  (`Pipelines.Access`) is not yet live: `:saved` when the saved block is in
+  force (release control off, or the live revision has the same block),
+  `:not_released` when no active release holds the pipeline, so nothing of
+  it runs, or `{:revision, number, block}` with the live revision's block
+  (`access_groups`, `access_proxy_users`, `access_scopes`). `:error` when
+  the live revision cannot be read (logged).
+  """
+  @spec live_access(map()) ::
+          :saved | :not_released | {:revision, pos_integer(), map()} | :error
+  def live_access(%{tenant_id: tenant_id, id: id} = pipeline) do
+    released = Map.get(pipeline, :released_revision)
+
+    cond do
+      not control?(tenant_id) -> :saved
+      is_nil(released) -> :not_released
+      released == Map.get(pipeline, :revision) -> :saved
+      true -> live_block(tenant_id, id, released, access_block(pipeline))
+    end
+  end
+
+  def live_access(_pipeline), do: :saved
+
+  defp live_block(tenant_id, id, released, saved) do
+    case Revisions.fetch_whole(tenant_id, id, released) do
+      {:ok, live, _saved_at} ->
+        case access_block(live) do
+          ^saved -> :saved
+          block -> {:revision, released, block}
+        end
+
+      {:error, error} ->
+        Logger.error(
+          "Failed to read released revision #{released} of pipeline #{id} for its access block: " <>
+            inspect(error)
+        )
+
+        :error
+    end
+  end
+
+  defp access_block(pipeline),
+    do:
+      Map.new(
+        @access_fields,
+        &{&1, Enum.map(Map.get(pipeline, &1) || [], fn v -> to_string(v) end)}
+      )
+
   defp candidate?(settings, token, request, tenant_id) do
     replay_pass_valid?(token, tenant_id) or token_valid?(settings, token) or
       request_proxy_user(request) in (Map.get(settings, :release_preview_proxy_user_ids) || [])

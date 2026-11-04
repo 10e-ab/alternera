@@ -138,6 +138,9 @@ defmodule AlterneraProxy.Pipelines.SecretPartsTest do
       "configuration" => %{},
       # Authorize takes no settings.
       "authorize" => %{},
+      # Assert caller's audience is no template: a secret reference in it
+      # is sent as written, never resolved.
+      "assert_caller" => %{"audience" => "{{secret.TOKEN}}"},
       "call" => %{},
       "for_each" => %{},
       "return" => %{"value" => "{{secret.TOKEN}}"},

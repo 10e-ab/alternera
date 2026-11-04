@@ -524,6 +524,16 @@
                 >
                   private
                 </span>
+                <%!-- A stream row: the pill written out (`<.alternera_badge>`
+                     cannot go here). --%>
+                <span
+                  :if={access_restricted?(pipeline)}
+                  id={"pipeline-access-#{pipeline.id}"}
+                  class="alternera-pill alternera-pill-indigo"
+                  title={access_title(pipeline)}
+                >
+                  access
+                </span>
                 <code class="text-xs dark:bg-gray-700 px-2 py-1 rounded truncate block">
                   {pipeline.host_pattern}
                 </code>

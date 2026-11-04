@@ -617,6 +617,9 @@ defmodule AlterneraProxy.Settings.Defaults do
 
   def auth_cache_ttl_ms, do: cache_ttl(:auth_cache_ttl_ms, 300_000)
   def api_key_cache_ttl_ms, do: cache_ttl(:api_key_cache_ttl_ms, 60_000)
+  def client_api_key_cache_ttl_ms, do: cache_ttl(:client_api_key_cache_ttl_ms, 30_000)
+  def client_jwks_cache_ttl_ms, do: cache_ttl(:client_jwks_cache_ttl_ms, 600_000)
+  def client_jwks_max_stale_ms, do: cache_ttl(:client_jwks_max_stale_ms, 3_600_000)
   def settings_refresh_ms, do: cache_ttl(:settings_refresh_ms, 300_000)
   def tenant_membership_cache_ttl_ms, do: cache_ttl(:tenant_membership_cache_ttl_ms, 300_000)
   # Short-lived memoization of DB records while rendering monitor rows

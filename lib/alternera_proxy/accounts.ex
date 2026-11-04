@@ -24,6 +24,10 @@ defmodule AlterneraProxy.Accounts do
     resource AlterneraProxy.Accounts.ApiKey
     resource AlterneraProxy.Accounts.ProxyUser
     resource AlterneraProxy.Accounts.ProxyIpAddress
+    resource AlterneraProxy.Accounts.ProxyUserApiKey
+    resource AlterneraProxy.Accounts.ProxyUserJwtSubject
+    resource AlterneraProxy.Accounts.TrustedIssuer
+    resource AlterneraProxy.Accounts.CallerSigningKey
     resource AlterneraProxy.Accounts.Notification
     resource AlterneraProxy.Accounts.InstallationSettings
   end

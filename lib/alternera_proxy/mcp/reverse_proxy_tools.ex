@@ -163,6 +163,28 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
         constraints min: 1
       end
 
+      argument :sign_in, :atom do
+        description "Whether callers sign in: open (default; no one does), optional (a caller may; a request without a credential goes on anonymous) or required (a request without one that signs in is answered 401). Under optional and required a credential that does not sign in is answered 401. How they sign in is sign_in_methods. Changing it needs the client_auth licensed feature"
+        constraints one_of: [:open, :optional, :required]
+      end
+
+      argument :api_key_header, :string do
+        description "The request header the API key is read from, lower case (max 100 characters). Omit or null to read Authorization: Bearer <key>. Changing it needs the client_auth licensed feature"
+      end
+
+      argument :sign_in_methods, {:array, :atom} do
+        description "How callers sign in under optional and required: any of api_key (a proxy user's API key), jwt (a token from one of trusted_issuer_ids) and client_certificate (a proxy user's registered client certificate, asked for in the TLS handshake). Default [api_key]. Changing it needs the client_auth licensed feature"
+        constraints items: [one_of: [:api_key, :jwt, :client_certificate]]
+      end
+
+      argument :trusted_issuer_ids, {:array, :uuid} do
+        description "The trusted issuers (list_trusted_issuers) whose tokens sign callers in, for the jwt method; the whole list. Changing it needs the client_auth licensed feature"
+      end
+
+      argument :pass_token_upstream, :boolean do
+        description "Whether a token that signed a caller in (jwt) goes on to the upstream in Authorization, for an upstream that checks it itself. Default false: the proxy removes it. Changing it needs the client_auth licensed feature"
+      end
+
       run fn input, context ->
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
@@ -184,17 +206,25 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
               :server_certificate_id,
               :max_concurrent_connections,
               :client_certificate,
-              :client_ca_pem
+              :client_ca_pem,
+              :sign_in,
+              :sign_in_methods,
+              :api_key_header,
+              :trusted_issuer_ids,
+              :pass_token_upstream
             ])
             |> Map.reject(fn {_k, v} -> is_nil(v) end)
+            |> Map.reject(fn {k, v} -> k == :api_key_header and v == "" end)
 
-          case Ash.create(ReverseSite, attrs, opts) do
-            {:ok, site} ->
-              {:ok, format_site(load_hostnames(site, opts))}
+          with :ok <- require_client_auth_license(attrs, nil) do
+            case Ash.create(ReverseSite, attrs, opts) do
+              {:ok, site} ->
+                {:ok, format_site(load_hostnames(site, opts))}
 
-            {:error, error} ->
-              Logger.error("Failed to create reverse site: #{inspect(error)}")
-              {:error, "Failed to create reverse site: #{ErrorMessage.detailed(error)}"}
+              {:error, error} ->
+                Logger.error("Failed to create reverse site: #{inspect(error)}")
+                {:error, "Failed to create reverse site: #{ErrorMessage.detailed(error)}"}
+            end
           end
         rescue
           error ->
@@ -282,6 +312,28 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
         constraints min: 1
       end
 
+      argument :sign_in, :atom do
+        description "Whether callers sign in: open (no one does), optional (a caller may; a request without a credential goes on anonymous) or required (a request without one that signs in is answered 401). Under optional and required a credential that does not sign in is answered 401. How they sign in is sign_in_methods. Changing it needs the client_auth licensed feature"
+        constraints one_of: [:open, :optional, :required]
+      end
+
+      argument :api_key_header, :string do
+        description "The request header the API key is read from, lower case (max 100 characters). Send null or an empty string to read Authorization: Bearer <key>; leave it out to keep the current value. Changing it needs the client_auth licensed feature"
+      end
+
+      argument :sign_in_methods, {:array, :atom} do
+        description "How callers sign in under optional and required: any of api_key (a proxy user's API key), jwt (a token from one of trusted_issuer_ids) and client_certificate (a proxy user's registered client certificate, asked for in the TLS handshake). Default [api_key]. Changing it needs the client_auth licensed feature"
+        constraints items: [one_of: [:api_key, :jwt, :client_certificate]]
+      end
+
+      argument :trusted_issuer_ids, {:array, :uuid} do
+        description "The trusted issuers (list_trusted_issuers) whose tokens sign callers in, for the jwt method; the whole list. Changing it needs the client_auth licensed feature"
+      end
+
+      argument :pass_token_upstream, :boolean do
+        description "Whether a token that signed a caller in (jwt) goes on to the upstream in Authorization, for an upstream that checks it itself. Default false: the proxy removes it. Changing it needs the client_auth licensed feature"
+      end
+
       run fn input, context ->
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
@@ -303,10 +355,16 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
               :server_certificate_id,
               :max_concurrent_connections,
               :client_certificate,
-              :client_ca_pem
+              :client_ca_pem,
+              :sign_in,
+              :sign_in_methods,
+              :api_key_header,
+              :trusted_issuer_ids,
+              :pass_token_upstream
             ])
             |> Map.reject(fn {_k, v} -> is_nil(v) end)
             |> keep_explicit_cap_nil(input.arguments)
+            |> keep_explicit_key_header_nil(input.arguments)
             |> clear_upstream_on_explicit_nil(input.arguments)
 
           case Ash.get(ReverseSite, input.arguments[:reverse_site_id], get_opts(opts)) do
@@ -314,13 +372,15 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
               {:error, "Reverse site not found"}
 
             {:ok, site} ->
-              case Ash.update(site, attrs, Keyword.put(opts, :action, :update)) do
-                {:ok, updated} ->
-                  {:ok, format_site(load_hostnames(updated, opts))}
+              with :ok <- require_client_auth_license(attrs, site) do
+                case Ash.update(site, attrs, Keyword.put(opts, :action, :update)) do
+                  {:ok, updated} ->
+                    {:ok, format_site(load_hostnames(updated, opts))}
 
-                {:error, error} ->
-                  Logger.error("Failed to update reverse site: #{inspect(error)}")
-                  {:error, "Failed to update reverse site: #{ErrorMessage.detailed(error)}"}
+                  {:error, error} ->
+                    Logger.error("Failed to update reverse site: #{inspect(error)}")
+                    {:error, "Failed to update reverse site: #{ErrorMessage.detailed(error)}"}
+                end
               end
 
             {:error, error} ->
@@ -676,6 +736,41 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
     end
   end
 
+  # ReverseSite's client_auth gate on its sign-in attributes is a policy,
+  # and these tools run with authorize?: false, so it is enforced here. Only
+  # a change to a non-default value is refused: setting a site back to open
+  # (or the header back to nil) stays free, as does resending the stored
+  # value. `site` is nil on create, where the default is the comparison.
+  @client_auth_attributes [
+    :sign_in,
+    :sign_in_methods,
+    :api_key_header,
+    :trusted_issuer_ids,
+    :pass_token_upstream
+  ]
+
+  defp require_client_auth_license(attrs, site) do
+    licensed? = AlterneraProxy.Licensing.feature_enabled?(:client_auth)
+
+    gated =
+      Enum.filter(@client_auth_attributes, fn attr ->
+        Map.has_key?(attrs, attr) and
+          AlterneraProxy.Licensing.sets_non_default?(ReverseSite, attr, attrs[attr]) and
+          (is_nil(site) or Map.get(site, attr) != attrs[attr])
+      end)
+
+    if licensed? or gated == [] do
+      :ok
+    else
+      Logger.warning(
+        "Refused reverse site #{(site && site.id) || "create"} via MCP: setting #{Enum.join(gated, ", ")} needs the :client_auth feature, which is not licensed"
+      )
+
+      {:error,
+       "feature_not_licensed: the client_auth feature is not licensed for this installation"}
+    end
+  end
+
   # The :hostnames aggregate is not loaded on freshly written records.
   defp load_hostnames(site, opts) do
     case Ash.load(site, :hostnames, opts) do
@@ -709,6 +804,11 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
       max_concurrent_connections: site.max_concurrent_connections,
       client_certificate: site.client_certificate,
       client_ca_pem: site.client_ca_pem,
+      sign_in: site.sign_in,
+      sign_in_methods: site.sign_in_methods,
+      api_key_header: site.api_key_header,
+      trusted_issuer_ids: site.trusted_issuer_ids,
+      pass_token_upstream: site.pass_token_upstream,
       inserted_at: site.inserted_at,
       updated_at: site.updated_at
     }
@@ -720,6 +820,16 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
     if Map.has_key?(arguments, :max_concurrent_connections) and
          is_nil(arguments.max_concurrent_connections) do
       Map.put(attrs, :max_concurrent_connections, nil)
+    else
+      attrs
+    end
+  end
+
+  # A null or empty key header is a write back to the default
+  # (Authorization: Bearer); an omitted argument keeps the stored header.
+  defp keep_explicit_key_header_nil(attrs, arguments) do
+    if Map.has_key?(arguments, :api_key_header) and arguments.api_key_header in [nil, ""] do
+      Map.put(attrs, :api_key_header, nil)
     else
       attrs
     end

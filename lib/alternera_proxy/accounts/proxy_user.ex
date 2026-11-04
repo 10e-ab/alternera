@@ -66,6 +66,9 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
       :active,
       :auth_methods,
       :auth_match,
+      :groups,
+      :all_reverse_sites,
+      :reverse_site_ids,
       :pipelines_may_act_as,
       :mock_version,
       :spy_version,
@@ -150,6 +153,9 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
         :active,
         :auth_methods,
         :auth_match,
+        :groups,
+        :all_reverse_sites,
+        :reverse_site_ids,
         :test_control_headers,
         :relay_client_address,
         :pipelines_may_act_as,
@@ -214,6 +220,9 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
         :active,
         :auth_methods,
         :auth_match,
+        :groups,
+        :all_reverse_sites,
+        :reverse_site_ids,
         :test_control_headers,
         :relay_client_address,
         :pipelines_may_act_as,
@@ -342,6 +351,19 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
       authorize_if always()
     end
 
+    # Groups (what `caller_group` conditions match on) and the reverse
+    # sites a user may sign in at are part of the licensed client auth.
+    # Moving them back to their defaults stays free, so a lapsed
+    # installation can still empty them.
+    policy [
+      action_type([:create, :update]),
+      {AlterneraProxy.Policies.ChangingAnyAttribute,
+       attributes: [:groups, :all_reverse_sites, :reverse_site_ids]}
+    ] do
+      forbid_unless {AlterneraProxy.Policies.FeatureEnabled, feature: :client_auth}
+      authorize_if always()
+    end
+
     # Letting pipelines call the forward side as this user lends the user's
     # reach (its forward-side pipelines, its allowed hosts, its attribution)
     # to whoever writes a pipeline, so only a tenant admin may change the
@@ -434,13 +456,15 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
       allow_nil? false
       default [:password]
       public? true
-      constraints items: [one_of: [:password, :ip, :client_cert]], min_length: 1
+      constraints items: [one_of: [:password, :ip, :client_cert]]
 
       description """
-      Authentication methods enabled for this proxy user: :password (basic
-      auth credentials), :ip (allowlisted source IP), and/or :client_cert
-      (mTLS client certificate bound to this user). Combined with
-      `auth_match` to determine how multiple selected methods combine.
+      Authentication methods enabled for this proxy user on the forward
+      proxy port: :password (basic auth credentials), :ip (allowlisted
+      source IP), and/or :client_cert (mTLS client certificate bound to this
+      user). Combined with `auth_match` to determine how multiple selected
+      methods combine. None means the user does not sign in at the forward
+      door at all: a client of reverse sites only, through its API keys.
       """
     end
 
@@ -455,6 +479,49 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
       selected method authenticates the request (logical OR); :all means
       every selected method must pass AND resolve to the same proxy user
       (logical AND).
+      """
+    end
+
+    attribute :groups, {:array, :string} do
+      allow_nil? false
+      default []
+      public? true
+
+      constraints max_length: 32,
+                  items: [match: ~r/^[a-z0-9][a-z0-9._-]{0,63}$/, max_length: 64]
+
+      description """
+      The groups this proxy user belongs to: names the tenant chooses, each
+      lower-case letters, digits, `.`, `_` and `-`, starting with a letter or
+      digit, at most 64 characters; at most 32 groups. A pipeline's
+      `caller_group` condition matches a request whose proxy user is in the
+      group it names. Spaces around a name are trimmed; a name in any other
+      form is refused, not rewritten.
+      """
+    end
+
+    attribute :all_reverse_sites, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description """
+      Whether this user's API keys sign in at every reverse site of the
+      tenant that accepts sign-in. Off: only at the sites in
+      `reverse_site_ids`.
+      """
+    end
+
+    attribute :reverse_site_ids, {:array, :uuid} do
+      allow_nil? false
+      default []
+      public? true
+      constraints max_length: 100
+
+      description """
+      The reverse sites this user's API keys sign in at, when
+      `all_reverse_sites` is off. An id that names no site of the tenant
+      opens nothing.
       """
     end
 
@@ -526,6 +593,7 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
     has_many :http_exchanges, AlterneraProxy.Proxy.HttpExchange
     has_many :ip_addresses, AlterneraProxy.Accounts.ProxyIpAddress
     has_many :client_certificates, AlterneraProxy.SSL.ProxyClientCertificate
+    has_many :api_keys, AlterneraProxy.Accounts.ProxyUserApiKey
   end
 
   calculations do

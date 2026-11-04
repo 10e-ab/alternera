@@ -19,6 +19,7 @@ defmodule AlterneraProxy.PluginContractTest do
   # answer goes.
   @fixtures %{
     "call" => [%{"pipeline_id" => "00000000-0000-0000-0000-000000000002"}],
+    "assert_caller" => [%{"audience" => "orders-service"}],
     "for_each" => [
       %{
         "pipeline_id" => "00000000-0000-0000-0000-000000000002",
@@ -71,11 +72,11 @@ defmodule AlterneraProxy.PluginContractTest do
     refute "response_transform" in ids
   end
 
-  test "Configuration and Authorize stand on the request side only, the pivots at the pivot, the paired steps on their sides; every other plugin anywhere" do
+  test "Configuration, Authorize and Assert caller stand on the request side only, the pivots at the pivot, the paired steps on their sides; every other plugin anywhere" do
     for plugin <- PluginRegistry.all() do
       expected =
         case plugin.__plugin__().id do
-          id when id in ["configuration", "authorize"] -> [:request]
+          id when id in ["configuration", "authorize", "assert_caller"] -> [:request]
           pivot when pivot in ["continue", "upstream"] -> [:pivot]
           # A Throttle or Circuit breaker step opens in Before, its Close
           # closes in After (`Pipelines.FlowCheck`).

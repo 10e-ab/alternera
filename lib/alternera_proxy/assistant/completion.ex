@@ -40,7 +40,8 @@ defmodule AlterneraProxy.Assistant.Completion do
   You complete text in the pipeline editor of Alternera Proxy, an HTTP proxy.
   The document is one pipeline written as YAML. Its fields: name,
   description, enabled, host_pattern, conditions, priority, deadline_ms,
-  body_max_bytes, over_limit, failure_log_level, labels, parameters, context,
+  body_max_bytes, over_limit, failure_log_level, access_groups,
+  access_proxy_users, access_scopes, labels, parameters, context,
   and four lists of steps: before (on the request), implementation (where the
   response comes from: one continue or upstream step, or steps that make a
   response), after (on the response) and on_error. A step is

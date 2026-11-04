@@ -18,6 +18,9 @@ defmodule AlterneraProxy.Pipelines.CompiledPayloadShapeTest do
   alias AlterneraProxy.Pipelines
 
   @shape_keys [
+    :access_groups,
+    :access_proxy_users,
+    :access_scopes,
     :body_conditions,
     :body_max_bytes,
     :cache_version,

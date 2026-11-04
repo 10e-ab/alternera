@@ -153,6 +153,9 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
         :body_max_bytes,
         :over_limit,
         :failure_log_level,
+        :access_groups,
+        :access_proxy_users,
+        :access_scopes,
         :labels,
         :source_exchange_id
       ]
@@ -292,6 +295,9 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
         :body_max_bytes,
         :over_limit,
         :failure_log_level,
+        :access_groups,
+        :access_proxy_users,
+        :access_scopes,
         :labels,
         :source_exchange_id
       ]
@@ -621,6 +627,17 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
       authorize_if always()
     end
 
+    # The access block is part of the licensed client auth. Emptying it
+    # stays free, so a lapsed installation can still open a pipeline.
+    policy [
+      action_type([:create, :update]),
+      {AlterneraProxy.Policies.ChangingAnyAttribute,
+       attributes: [:access_groups, :access_proxy_users, :access_scopes]}
+    ] do
+      forbid_unless {AlterneraProxy.Policies.FeatureEnabled, feature: :client_auth}
+      authorize_if always()
+    end
+
     # The read-only capabilities (validate, preview, match test, describe):
     # any enabled member of the tenant, whatever the role, as for reads.
     policy action_type(:action) do
@@ -816,6 +833,37 @@ defmodule AlterneraProxy.Pipelines.Pipeline do
       public? true
 
       description "The level at which the proxy's log records a failure of one of this pipeline's steps: off, debug (default), info, warning or error. A failure is the pipeline's outcome, recorded in its execution either way: a Fail step, a status outside a Request step's success statuses, an input that does not convert, a script error, a deadline. A step that crashed is a fault of the proxy and is logged as an error whatever this says."
+    end
+
+    # The access block (`Pipelines.Access`): who may run the pipeline once it
+    # is picked. All three empty: anyone.
+    attribute :access_groups, {:array, :string} do
+      allow_nil? false
+      default []
+      public? true
+
+      constraints max_length: 32,
+                  items: [match: ~r/^[a-z0-9][a-z0-9._-]{0,63}$/, max_length: 64]
+
+      description "Groups whose callers may run this pipeline: a caller signed in as a proxy user in one of them (ProxyUser.groups) is allowed. With access_proxy_users, the pipeline's access block; both empty (default): anyone may run it. A caller the block does not allow is answered 403 forbidden when the pipeline is picked, before any of its steps runs and without falling through to another pipeline. Each name lower-case letters, digits, ., _ and -, at most 64 characters; at most 32."
+    end
+
+    attribute :access_proxy_users, {:array, :uuid} do
+      allow_nil? false
+      default []
+      public? true
+      constraints max_length: 100
+
+      description "Proxy users (by id) who may run this pipeline, whatever their groups. With access_groups, the pipeline's access block; both empty (default): anyone may run it. An id that names no proxy user of the tenant allows no one."
+    end
+
+    attribute :access_scopes, {:array, :string} do
+      allow_nil? false
+      default []
+      public? true
+      constraints max_length: 32, items: [match: ~r/^[\x21\x23-\x5B\x5D-\x7E]{1,128}$/]
+
+      description "Scopes a caller must all carry to run this pipeline, from the token it signed in with (a JWT's scope claim, TrustedIssuer.scope_claim). Checked as well as access_groups and access_proxy_users when those are set; on its own, any signed-in caller with the scopes may run it. A caller signed in another way carries none. Each scope 1 to 128 printable characters, no space, quote or backslash (RFC 6749); at most 32."
     end
 
     # Which saved state of the pipeline this is: 1 when created, one more

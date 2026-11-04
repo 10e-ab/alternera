@@ -613,6 +613,8 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
     * `:sni` — hostname string, or `:none` to omit SNI entirely (default `:none`)
     * `:alpn` — advertised protocols (default `["http/1.1"]`)
     * `:timeout` — handshake timeout ms (default 3_000)
+    * `:ssl` — further `:ssl.connect/4` options, appended (a client
+      certificate: `certs_keys:`)
 
   Uses `verify: :verify_none` (self-signed fixtures). Returns
   `{:ok, client}` or the `:ssl.connect/4` error (aborted handshakes show up

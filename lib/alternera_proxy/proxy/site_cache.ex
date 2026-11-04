@@ -79,6 +79,8 @@ defmodule AlterneraProxy.Proxy.SiteCache do
           send_request_start: boolean(),
           send_server_timing: boolean(),
           max_concurrent_connections: pos_integer() | nil,
+          sign_in: :open | :optional | :required,
+          api_key_header: String.t() | nil,
           cert_id: String.t() | nil,
           hostname: String.t()
         }
@@ -406,6 +408,14 @@ defmodule AlterneraProxy.Proxy.SiteCache do
       # The site's own connection cap, nil for none. `Ingress` reads it when
       # it admits a connection, so an edit applies to the next connection.
       max_concurrent_connections: site.max_concurrent_connections,
+      # Read per request by `Proxy.ReverseSignIn`, through the codec's
+      # `reverse` context; `sign_in_methods` also by the TLS listener, which
+      # asks for a client certificate when it names `:client_certificate`.
+      sign_in: site.sign_in,
+      sign_in_methods: site.sign_in_methods,
+      api_key_header: site.api_key_header,
+      trusted_issuer_ids: site.trusted_issuer_ids,
+      pass_token_upstream: site.pass_token_upstream,
       cert_id: site.server_certificate_id,
       # What the TLS listener asks a client for (`:off`, `:optional`,
       # `:required`) and the CA certificates, as DER, it verifies one

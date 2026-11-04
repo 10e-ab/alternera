@@ -60,7 +60,8 @@ defmodule AlterneraProxy.Proxy.Streaming.TerminationTest do
     :refused_address,
     :refused_capacity,
     :protocol_error,
-    :no_upstream
+    :no_upstream,
+    :unauthenticated
   ]
 
   @proxy_error_reasons [

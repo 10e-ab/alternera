@@ -11,7 +11,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
   changed and removed, and the declared parameters and context are the
   editor's own panels (`Editor.Panels`), each change sent to the draft
   whole (`FlowEditing.change_rows/4`). The match is listed, with a link
-  to the Match box, where it is edited.
+  to the Match box, where it is edited. The access block
+  (`Editor.AccessFields`) is a form of its own, each change a `set_meta`
+  as well, cleared with `flow_clear_access` where the licence lapsed.
 
   On top, the **Connected exchange**, as the editor's Details column has it:
   the exchange the pipeline links (the draft's), with Copy and Show (a
@@ -34,6 +36,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
   alias AlterneraProxy.Pipelines.PathLabel
   alias AlterneraProxyWeb.Components.HostPatternField
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
+  alias AlterneraProxyWeb.PipelinesLive.Editor.AccessFields
   alias AlterneraProxyWeb.PipelinesLive.Editor.Panels
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
@@ -85,12 +88,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
         context_rows: FlowEditing.current_rows(pipeline, :context),
         editing?: assigns.flow.editing?,
         can_edit?: FlowEditing.can_edit?(assigns.flow),
+        access_groups: List.wrap(field(pipeline, "access_groups")),
+        access_proxy_users: List.wrap(field(pipeline, "access_proxy_users")),
+        access_scopes: List.wrap(field(pipeline, "access_scopes")),
         # A new pipeline without a path label is offered its path
         # condition's pattern (`PathLabel`), as in the editor; nothing is
         # added unasked.
         suggested_path:
           (assigns.flow.editing? and FlowState.new?(assigns.flow)) &&
             PathLabel.suggest(List.wrap(field(pipeline, "conditions")), field(pipeline, "labels"))
+      )
+
+    restricted? =
+      assigns.access_groups != [] or assigns.access_proxy_users != [] or
+        assigns.access_scopes != []
+
+    assigns =
+      assign(assigns,
+        access_licensed: AccessFields.licensed?(),
+        # Read for the fields, and for the names of a block's users.
+        access_roster:
+          if(assigns.editing? or restricted?,
+            do: AccessFields.roster(assigns.flow.tenant_id, assigns.current_user),
+            else: %{users: [], groups: []}
+          )
       )
 
     ~H"""
@@ -233,6 +254,59 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
               {label(@values["failure_log_level"] || "debug", log_level_options())}
             </:item>
           </.alternera_detail_list>
+        <% end %>
+
+        <%!-- Who may run the pipeline once it is picked: its own form, as
+             each change is a `set_meta` (`AccessFields`). --%>
+        <%= if @editing? do %>
+          <%!-- Keyed by `edit_gen`, as the settings form above. --%>
+          <div id={"#{@id}-pipeline-access-fields-#{@flow.edit_gen}"}>
+            <.form
+              for={%{}}
+              as={:pipeline}
+              id={"#{@id}-pipeline-access-form"}
+              phx-change="flow_set_meta"
+              phx-submit="flow_set_meta"
+              phx-target={@target}
+            >
+              <AccessFields.fields
+                dom_prefix={"#{@id}-"}
+                groups={@access_groups}
+                proxy_users={@access_proxy_users}
+                scopes={@access_scopes}
+                roster={@access_roster}
+                licensed={@access_licensed}
+                clear_event="flow_clear_access"
+                target={@target}
+                variant="flow"
+                live={@flow.access_live}
+              />
+            </.form>
+          </div>
+        <% else %>
+          <section id={"#{@id}-pipeline-access"}>
+            <h3 class="alternera-flow-details-heading">Access</h3>
+            <AccessFields.live_note
+              id={"#{@id}-pipeline-access-live"}
+              live={@flow.access_live}
+              roster={@access_roster}
+            />
+            <.alternera_detail_list layout="rows" size="xs">
+              <:item label="Groups">{list_text(@access_groups, "anyone")}</:item>
+              <:item :if={@access_scopes != []} label="Scopes">
+                <span class="font-mono">{Enum.join(@access_scopes, " ")}</span>
+              </:item>
+              <:item label="Proxy users">
+                {list_text(user_names(@access_proxy_users, @access_roster), "anyone")}
+              </:item>
+            </.alternera_detail_list>
+            <p
+              :if={@access_groups == [] and @access_proxy_users == [] and @access_scopes == []}
+              class="mt-1 text-xs text-gray-500 dark:text-gray-400"
+            >
+              Anyone may run this pipeline.
+            </p>
+          </section>
         <% end %>
 
         <section id={"#{@id}-pipeline-labels"}>
@@ -546,8 +620,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowPipelinePanel do
     |> Enum.reject(&(&1 in declared))
   end
 
-  defp list_text([]), do: "none"
-  defp list_text(names), do: Enum.join(names, ", ")
+  defp list_text(names, empty \\ "none")
+  defp list_text([], empty), do: empty
+  defp list_text(names, _empty), do: Enum.join(names, ", ")
+
+  # A block's proxy users by name, an id the roster does not name as itself.
+  defp user_names(ids, roster) do
+    by_id = Map.new(roster.users, &{&1.id, &1.label})
+    Enum.map(ids, &Map.get(by_id, &1, &1))
+  end
 
   # Declared parameters and context entries, by name.
   defp names(list) when is_list(list) do

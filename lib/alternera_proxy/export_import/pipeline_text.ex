@@ -31,8 +31,9 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
   alias AlterneraProxy.YamlText
 
   @fields ~w(name description enabled private host_pattern conditions priority deadline_ms
-             body_max_bytes over_limit failure_log_level labels parameters context)
-  @collections ~w(conditions labels parameters context)
+             body_max_bytes over_limit failure_log_level access_groups access_proxy_users
+             access_scopes labels parameters context)
+  @collections ~w(conditions access_groups access_proxy_users access_scopes labels parameters context)
   @containers ~w(choice try cache throttle circuit_breaker)
 
   # A Script step's compile error, which names the line of its source.

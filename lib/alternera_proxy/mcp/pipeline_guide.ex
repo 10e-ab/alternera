@@ -202,6 +202,21 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     On an installation without the auth_profiles licence feature a new or
     changed authorize step is refused, and stored ones are not applied.
     """,
+    "assert_caller" => """
+    settings: {"audience": "<what the upstream calls itself>" (required),
+               "lifetime_seconds": 5..3600 (60), "header": "Alternera-Caller",
+               "anonymous": "fail|skip"}
+    Request side only. Adds a short-lived ES256 JWT the tenant signs, naming
+    the signed-in caller: sub (proxy user id, or an unmapped token caller's
+    subject), auth_method, proxy_user_id, token_iss/token_sub, groups,
+    scope, aud = audience, iss = the tenant's issuer. The upstream verifies
+    it against the key set get_caller_assertion_keys names. A header of the
+    same name the client sent is removed; the header written is redacted in
+    the recording. An anonymous caller fails with unauthenticated (401), or
+    goes on without the header with "anonymous": "skip".
+    On an installation without the client_auth licence feature a new or
+    changed assert_caller step is refused, and stored ones are not applied.
+    """,
     "respond" => """
     settings: {"status": 200 or "${error.status}", "headers": [{"name": ..., "value": ...}],
                "body": "<template>" | "body_from": <location>,
@@ -725,6 +740,16 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     proxy's log records it at the pipeline's "failure_log_level": "off",
     "debug" (default), "info", "warning" or "error". A step that crashed
     is logged as an error whatever it says.
+
+    #### Access block
+    "access_groups" (group names) and "access_proxy_users" (proxy user ids)
+    say who may run a pipeline once it is picked: a caller signed in as a
+    proxy user in one of the groups, or named. Anyone else, an anonymous
+    caller too, is answered 403 with error type "forbidden" before any of
+    its steps runs; no On error or catch sees it, and no lower-priority
+    pipeline runs instead. Both empty (default): anyone. Setting them needs
+    the client_auth licence. A condition picks a pipeline; an access block
+    refuses, so use it where a miss must not reach another pipeline.
 
     #### Tenant variables
     A template may name the tenant's variables: {{NAME}} a plain one,

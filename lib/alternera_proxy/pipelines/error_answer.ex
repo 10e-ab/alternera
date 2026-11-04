@@ -103,7 +103,8 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
   `http_status`, an upstream 4xx as it is and anything else 502; for
   `body_too_large`, 413 for a request body and 502 for a response body;
   for `pipelines_unavailable`, 503 (the proxy could not read the tenant's
-  pipelines, and the client may retry); 502 otherwise.
+  pipelines, and the client may retry); for `forbidden`, 403 (a pipeline's
+  access block refused the caller, `Pipelines.Access`); 502 otherwise.
   """
   @spec status(Error.t()) :: 100..599
   def status(%Error{status: status} = error) when is_integer(status) do
@@ -125,6 +126,7 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
        do: status == 503
 
   defp keeps_status?(%Error{type: "throttled"}, status), do: status in [429, 503]
+  defp keeps_status?(%Error{type: "forbidden"}, status), do: status == 403
 
   defp keeps_status?(%Error{}, _status), do: false
 
@@ -143,6 +145,7 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
   def sentence("script_error", _status), do: "A pipeline script failed."
   def sentence("crashed", _status), do: "A pipeline step failed unexpectedly."
   def sentence("pipelines_unavailable", _status), do: "The pipelines could not be read."
+  def sentence("forbidden", _status), do: "The caller may not use this resource."
   def sentence("memory_limit", _status), do: "A pipeline step ran out of memory."
   def sentence("body_too_large", _status), do: "The body is too large for the pipeline."
   def sentence("body_unavailable", _status), do: "The pipeline could not read the body."

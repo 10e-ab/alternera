@@ -52,6 +52,8 @@ defmodule AlterneraProxy.SSL.ProxyClientCertStore do
           proxy_user_active: boolean(),
           auth_methods: [atom()],
           auth_match: :any | :all,
+          all_reverse_sites: boolean(),
+          reverse_site_ids: [binary()],
           valid_from: DateTime.t(),
           valid_until: DateTime.t(),
           compiled_pipelines_version: integer() | nil,
@@ -96,6 +98,36 @@ defmodule AlterneraProxy.SSL.ProxyClientCertStore do
     # Table missing (store not started). A presented cert that cannot be
     # checked must fail closed, loudly — silently accepting would defeat
     # the auth method; silently :unknown forever would be undebuggable.
+    ArgumentError ->
+      Logger.error("[ProxyClientCertStore] ETS table missing — is the store supervised?")
+      {:error, :unknown}
+  end
+
+  @doc """
+  Resolve a client certificate presented at reverse site `site_id`
+  (`Proxy.ReverseSignIn`). As `match/1`, but the forward door's method list
+  (`auth_methods`) does not apply: the reverse door asks instead whether the
+  proxy user may sign in at the site (`all_reverse_sites`,
+  `reverse_site_ids`), and `:site_not_allowed` when not.
+  """
+  @spec match_at_reverse_site(binary(), binary()) ::
+          {:ok, entry()} | {:error, match_error() | :site_not_allowed}
+  def match_at_reverse_site(peer_der, site_id) when is_binary(peer_der) do
+    fingerprint = X509.fingerprint(peer_der)
+
+    case :ets.lookup(@table, fingerprint) do
+      [] ->
+        {:error, :unknown}
+
+      [{^fingerprint, entry}] ->
+        with {:ok, entry} <- evaluate(%{entry | auth_methods: [:client_cert]}) do
+          if Map.get(entry, :all_reverse_sites) == true or
+               site_id in Map.get(entry, :reverse_site_ids, []),
+             do: {:ok, entry},
+             else: {:error, :site_not_allowed}
+        end
+    end
+  rescue
     ArgumentError ->
       Logger.error("[ProxyClientCertStore] ETS table missing — is the store supervised?")
       {:error, :unknown}
@@ -350,23 +382,49 @@ defmodule AlterneraProxy.SSL.ProxyClientCertStore do
   end
 
   defp to_row(cert) do
-    proxy_user = cert.proxy_user
+    row =
+      Map.merge(
+        %{
+          proxy_user_id: cert.proxy_user_id,
+          tenant_id: cert.tenant_id,
+          cert_active: cert.active,
+          valid_from: cert.valid_from,
+          valid_until: cert.valid_until
+        },
+        proxy_user_fields(cert.proxy_user)
+      )
 
-    {cert.fingerprint_sha256,
-     %{
-       proxy_user_id: cert.proxy_user_id,
-       tenant_id: cert.tenant_id,
-       display_name: proxy_user && proxy_user.display_name,
-       cert_active: cert.active,
-       proxy_user_active: (proxy_user && proxy_user.active) == true,
-       auth_methods: (proxy_user && proxy_user.auth_methods) || [],
-       auth_match: (proxy_user && proxy_user.auth_match) || :any,
-       valid_from: cert.valid_from,
-       valid_until: cert.valid_until,
-       compiled_pipelines_version: proxy_user && proxy_user.compiled_pipelines_version,
-       mock_version: proxy_user && proxy_user.mock_version,
-       spy_version: proxy_user && proxy_user.spy_version
-     }}
+    {cert.fingerprint_sha256, row}
+  end
+
+  # The certificate's proxy user as the row carries it; a certificate whose
+  # user is gone gets the fields of an inactive user with no methods.
+  defp proxy_user_fields(nil) do
+    %{
+      display_name: nil,
+      proxy_user_active: false,
+      auth_methods: [],
+      auth_match: :any,
+      all_reverse_sites: false,
+      reverse_site_ids: [],
+      compiled_pipelines_version: nil,
+      mock_version: nil,
+      spy_version: nil
+    }
+  end
+
+  defp proxy_user_fields(proxy_user) do
+    %{
+      display_name: proxy_user.display_name,
+      proxy_user_active: proxy_user.active == true,
+      auth_methods: proxy_user.auth_methods || [],
+      auth_match: proxy_user.auth_match || :any,
+      all_reverse_sites: proxy_user.all_reverse_sites == true,
+      reverse_site_ids: proxy_user.reverse_site_ids || [],
+      compiled_pipelines_version: proxy_user.compiled_pipelines_version,
+      mock_version: proxy_user.mock_version,
+      spy_version: proxy_user.spy_version
+    }
   end
 
   defp refresh_interval_ms do
