@@ -242,7 +242,10 @@ the server sends with the guide and checks that it names every plugin,
 location kind and error type. The guide's headings are level four,
 because the generated tool reference nests each tool's description under
 a level-three heading. `describe_pipelines` returns the same facts as
-data.
+data. `list_pipeline_plugins` is the short form of its plugin list
+(`Catalogue.installed/0`): one row per installed plugin with its `source`
+(`PluginRegistry.source/1`: `built_in`, `configured` or `experimental`)
+and the OTP application and version its module belongs to.
 
 The allowlist is also narrowed per request. `McpNormalizeInput`, the plug
 the router forwards to, drops the seven scenario tools from it while

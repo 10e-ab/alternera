@@ -114,6 +114,20 @@ defmodule AlterneraProxy.Pipelines.PluginRegistry do
     |> Enum.uniq()
   end
 
+  @doc """
+  Where an installed `plugin` comes from: `:built_in` (shipped),
+  `:experimental` (shipped but installed only with `:experimental_plugins`
+  set) or `:configured` (the `:plugins` application key).
+  """
+  @spec source(module()) :: :built_in | :experimental | :configured
+  def source(plugin) when is_atom(plugin) do
+    cond do
+      plugin in @shipped -> :built_in
+      plugin in @experimental -> :experimental
+      true -> :configured
+    end
+  end
+
   @doc "The plugin with this id, or `:error` when none is installed."
   @spec fetch(String.t()) :: {:ok, module()} | :error
   def fetch(id) when is_binary(id) do

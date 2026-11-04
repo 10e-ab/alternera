@@ -292,6 +292,7 @@ defmodule AlterneraProxyWeb.Router do
         :use_recorded_pipeline_call,
         :match_test_pipelines,
         :describe_pipelines,
+        :list_pipeline_plugins,
         :get_pipeline_guide,
         # Pipeline releases tools
         :list_pipeline_releases,
