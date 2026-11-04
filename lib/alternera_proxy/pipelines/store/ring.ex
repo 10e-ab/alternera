@@ -52,12 +52,28 @@ defmodule AlterneraProxy.Pipelines.Store.Ring do
   @spec owner(term()) :: node()
   def owner(key) do
     case ExHashRing.Ring.find_node(@hash_ring, ring_key(key)) do
-      {:ok, name} -> String.to_existing_atom(name)
+      {:ok, name} -> owner_node(name)
       {:error, _no_ring_or_empty} -> node()
     end
   rescue
     # The ring's table is not there yet (before this process started).
     ArgumentError -> node()
+  end
+
+  # A member joined through `:pg`, so this VM has connected to it and its
+  # name is an atom already. Should the ring ever hold a name this VM has
+  # not seen, the key is kept here, which routes it differently from the
+  # other nodes: say so rather than doing it silently.
+  defp owner_node(name) do
+    String.to_existing_atom(name)
+  rescue
+    ArgumentError ->
+      Logger.error(
+        "Pipeline store: the ring names #{name} as a key's owner, a node this one " <>
+          "has never seen; keeping the key on this node"
+      )
+
+      node()
   end
 
   @doc "The member nodes, this one included."
