@@ -510,6 +510,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
     # The steps' late outcome is dropped and the connection serves on.
     Process.sleep(@sleep_ms)
     assert HeldBytesBudget.claimants() == []
+    # Given back once: nothing is left counted (a second release is a no-op).
+    assert %{held_bytes: 0, claims: 0} = HeldBytesBudget.stats()
     conn = send_request(conn, 5, get_headers(ctx.authority, "/fast"))
     {_conn, "200", "echo:", _headers} = read_response(conn, 5)
   end
