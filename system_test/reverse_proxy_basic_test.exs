@@ -233,8 +233,14 @@ defmodule AlterneraProxy.SystemTest.ReverseProxyBasicTest do
   @hostname "alternera-systest.local"
   @unknown_hostname "alternera-nope.example"
 
-  @reverse_http_port String.to_integer(System.get_env("REVERSE_PROXY_HTTP_PORT", "8080"))
-  @reverse_tls_port String.to_integer(System.get_env("REVERSE_PROXY_TLS_PORT", "8443"))
+  @reverse_http_port String.to_integer(
+                       System.get_env("ALTERNERA_REVERSE_PROXY_HTTP_PORT") ||
+                         System.get_env("REVERSE_PROXY_HTTP_PORT", "8080")
+                     )
+  @reverse_tls_port String.to_integer(
+                      System.get_env("ALTERNERA_REVERSE_PROXY_TLS_PORT") ||
+                        System.get_env("REVERSE_PROXY_TLS_PORT", "8443")
+                    )
   @phoenix_host System.get_env("PHOENIX_HOST", "127.0.0.1")
   @phoenix_port String.to_integer(System.get_env("PHOENIX_PORT", "4000"))
   @json_api_base "http://#{@phoenix_host}:#{@phoenix_port}/api/json"
@@ -699,8 +705,17 @@ end
 alias AlterneraProxy.SystemTest.ReverseProxyBasicTest
 alias AlterneraProxy.SystemTest.SystemTestHelper
 
-reverse_http_port = String.to_integer(System.get_env("REVERSE_PROXY_HTTP_PORT", "8080"))
-reverse_tls_port = String.to_integer(System.get_env("REVERSE_PROXY_TLS_PORT", "8443"))
+reverse_http_port =
+  String.to_integer(
+    System.get_env("ALTERNERA_REVERSE_PROXY_HTTP_PORT") ||
+      System.get_env("REVERSE_PROXY_HTTP_PORT", "8080")
+  )
+
+reverse_tls_port =
+  String.to_integer(
+    System.get_env("ALTERNERA_REVERSE_PROXY_TLS_PORT") ||
+      System.get_env("REVERSE_PROXY_TLS_PORT", "8443")
+  )
 
 skip = fn message ->
   IO.puts("""
@@ -728,7 +743,7 @@ unless port_reachable?.(reverse_http_port) do
   skip.(
     "reverse proxy not enabled on target server — plain listener not reachable on " <>
       "127.0.0.1:#{reverse_http_port}. Start the server with ALTERNERA_REVERSE_PROXY_ENABLED=true " <>
-      "(+ the :reverse_proxy license) or set REVERSE_PROXY_HTTP_PORT/REVERSE_PROXY_TLS_PORT " <>
+      "(+ the :reverse_proxy license) or set ALTERNERA_REVERSE_PROXY_HTTP_PORT/ALTERNERA_REVERSE_PROXY_TLS_PORT " <>
       "to match its configuration."
   )
 end

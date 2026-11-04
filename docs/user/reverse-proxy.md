@@ -17,7 +17,7 @@ with direction `reverse`.
 
 The listeners are installation-wide and off by default. They open only
 when the operator sets `ALTERNERA_REVERSE_PROXY_ENABLED=true` (ports
-`REVERSE_PROXY_TLS_PORT`, default 8443, and `REVERSE_PROXY_HTTP_PORT`,
+`ALTERNERA_REVERSE_PROXY_TLS_PORT`, default 8443, and `ALTERNERA_REVERSE_PROXY_HTTP_PORT`,
 default 8080) and the `reverse_proxy` feature is licensed at boot. Then
 four gates decide whether a site is served — the installation flag,
 licensing, the tenant's switch and the site's own switch — and a site

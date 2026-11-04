@@ -6,7 +6,7 @@
       "runtimeExecutable": "bash",
       "runtimeArgs": [
         "-c",
-        "export PATH=$HOME/.asdf/shims:/opt/homebrew/bin:$PATH && mix deps.get --only dev && npm install --prefix assets && ALTERNERA_PROXY_PORT=8890 REVERSE_PROXY_HTTP_PORT=18080 REVERSE_PROXY_TLS_PORT=18443 ALTERNERA_PROXY_PRO=true mix phx.server"
+        "export PATH=$HOME/.asdf/shims:/opt/homebrew/bin:$PATH && mix deps.get --only dev && npm install --prefix assets && ALTERNERA_PROXY_PORT=8890 ALTERNERA_REVERSE_PROXY_HTTP_PORT=18080 ALTERNERA_REVERSE_PROXY_TLS_PORT=18443 ALTERNERA_PROXY_PRO=true mix phx.server"
       ],
       "port": 4009,
       "autoPort": true
@@ -26,7 +26,7 @@
       "runtimeExecutable": "bash",
       "runtimeArgs": [
         "-c",
-        "export PATH=$HOME/.asdf/shims:/opt/homebrew/bin:$PATH && mix deps.get --only dev && npm install --prefix assets && PORT=4011 ALTERNERA_PROXY_PORT=8892 REVERSE_PROXY_HTTP_PORT=18085 REVERSE_PROXY_TLS_PORT=18448 ALTERNERA_PROXY_PRO=true mix phx.server"
+        "export PATH=$HOME/.asdf/shims:/opt/homebrew/bin:$PATH && mix deps.get --only dev && npm install --prefix assets && PORT=4011 ALTERNERA_PROXY_PORT=8892 ALTERNERA_REVERSE_PROXY_HTTP_PORT=18085 ALTERNERA_REVERSE_PROXY_TLS_PORT=18448 ALTERNERA_PROXY_PRO=true mix phx.server"
       ],
       "port": 4011,
       "autoPort": false

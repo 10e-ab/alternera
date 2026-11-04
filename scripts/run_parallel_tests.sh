@@ -71,8 +71,8 @@ for i in $(seq 1 "$PARTITIONS"); do
   (
     MIX_TEST_PARTITION="$i" \
       ELIXIR_ERL_OPTIONS="+S $SCHEDULERS +sbwt none +sbwtdcpu none +sbwtdio none" \
-      REVERSE_PROXY_HTTP_PORT="$((HTTP_PORT_BASE + i * 10))" \
-      REVERSE_PROXY_TLS_PORT="$((TLS_PORT_BASE + i * 10))" \
+      ALTERNERA_REVERSE_PROXY_HTTP_PORT="$((HTTP_PORT_BASE + i * 10))" \
+      ALTERNERA_REVERSE_PROXY_TLS_PORT="$((TLS_PORT_BASE + i * 10))" \
       mix test --no-compile --partitions "$PARTITIONS" "$@" \
       >"$OUT_DIR/partition_$i.txt" 2>&1
   ) &
