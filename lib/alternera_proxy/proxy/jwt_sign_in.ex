@@ -16,6 +16,13 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
   * `exp` is present and not past, and `nbf`, when present, is not ahead,
     each with 60 seconds of leeway for clocks apart;
   * `aud` names one of the issuer's `audiences`;
+  * it is not typed as another kind of token: a header `typ`, when present,
+    is `JWT` or `at+jwt` (`application/` before it allowed, case ignored),
+    and a payload `typ`, as some providers write, is not `ID`, `Refresh` or
+    `Logout`. An untyped token passes: many providers still type an access
+    token plain `JWT`, as they type an ID token, so the audience check is
+    what keeps an ID token out (an issuer's `audiences` name the API, never
+    an app's client id);
   * the claim `subject_claim` names is a string;
   * the subject is mapped to a proxy user (`ProxyUserJwtSubject`) who is
     active and may sign in at the site, or the issuer accepts unmapped
@@ -46,6 +53,8 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
   @table :proxy_jwt_sign_in
   @leeway_s 60
   @algorithms ~w(RS256 RS384 RS512 PS256 PS384 PS512 ES256 ES384 ES512 EdDSA)
+  @header_types ~w(jwt at+jwt)
+  @other_payload_types ~w(id refresh logout)
 
   @typedoc "What the request carries once signed in, merged into `auth_info`."
   @type identity :: %{
@@ -149,9 +158,30 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
 
     with :ok <- allowed_alg(alg),
          {:ok, keys} <- JwksCache.keys(issuer, kid),
-         {:ok, claims} <- verify_with(keys, alg, kid, token) do
+         {:ok, claims} <- verify_with(keys, alg, kid, token),
+         :ok <- access_token_type(header, claims) do
       check_claims(issuer, claims)
     end
+  end
+
+  # The header was read before the signature was checked; the signature
+  # covers it, so by now it is the issuer's.
+  defp access_token_type(header, claims) do
+    cond do
+      is_binary(header["typ"]) and media_type(header["typ"]) not in @header_types ->
+        {:error, "typ #{inspect(header["typ"])} is not an access token"}
+
+      is_binary(claims["typ"]) and String.downcase(claims["typ"]) in @other_payload_types ->
+        {:error, "payload typ #{inspect(claims["typ"])} is not an access token"}
+
+      true ->
+        :ok
+    end
+  end
+
+  # RFC 7515 §4.1.9: compared case-insensitively, `application/` optional.
+  defp media_type(typ) do
+    typ |> String.downcase() |> String.replace_prefix("application/", "")
   end
 
   defp allowed_alg(alg) when alg in @algorithms, do: :ok

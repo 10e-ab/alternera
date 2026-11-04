@@ -317,7 +317,9 @@ issuers its form ticks. An issuer has:
   `jwks_uri`). It must be `https://`; `http://` is accepted only on the
   proxy's own machine.
 - **Audiences**: the `aud` values a token must name one of: what the
-  provider calls your API.
+  provider calls your API. Never put an application's client id here: a
+  provider gives the sign-in token it hands that application (its ID
+  token) the client id as its audience, so that token would sign in too.
 - **Subject claim**: the claim that names the caller, `sub` by default.
   A token a service gets with its own client credentials often names it
   in `client_id` or `azp` instead.
@@ -332,8 +334,10 @@ issuers its form ticks. An issuer has:
 A token is accepted when it is signed with one of the provider's keys
 (an RSA, elliptic-curve or Ed25519 signature; a token with no signature
 or a shared-secret one is refused), it has an expiry that has not passed
-and has started, with a minute's leeway for clocks apart, and it names
-one of the audiences. The proxy sets no limit of its own on how long a
+and has started, with a minute's leeway for clocks apart, it names
+one of the audiences, and it does not say it is another kind of token
+than an access token (a `typ` of, say, `logout+jwt`, or `ID` in the
+token's claims). The proxy sets no limit of its own on how long a
 token lives: one that expires in a year signs in for a year, so keep the
 provider's token lifetime short. The proxy fetches the key set through the tenant's
 own outbound traffic, so it is recorded like any other request, and uses
