@@ -150,7 +150,9 @@ defmodule AlterneraProxy.Proxy.CallerLimits do
   @doc """
   What `caller_key` has used in `tenant_id`'s windows that have not ended,
   per bucket and period: the total the database holds (every node's counts
-  up to its last flush) plus what this node counted since.
+  up to its last flush) plus what this node counted since. It can read
+  one high: a request refused just after a flush took its count is
+  already in the database total.
   """
   @spec usage(String.t(), String.t(), DateTime.t()) ::
           {:ok,
@@ -218,7 +220,9 @@ defmodule AlterneraProxy.Proxy.CallerLimits do
   windows that have not ended and tells every node to forget its own
   (`{:caller_limits_reset, tenant_id, caller_key}` on the caller limits
   topic, which `CallerLimits.Plans` takes on each node). The caller gets a
-  full burst and an unused quota in every bucket.
+  full burst and an unused quota in every bucket. Not atomic across
+  nodes: a flush already under way on another node can write back the
+  counts it took before the broadcast arrived.
   """
   @spec reset(String.t(), String.t(), DateTime.t()) :: {:ok, non_neg_integer()} | {:error, term()}
   def reset(tenant_id, caller_key, now \\ DateTime.utc_now()) do

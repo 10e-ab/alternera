@@ -11,8 +11,8 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Rate do
   once after a quiet spell, and then one every `T`. A refused request
   changes nothing, and waits `TAT − τ − now`.
 
-  Times are monotonic microseconds: the state never leaves this node
-  (`CallerLimits` asks the key's owner in a cluster). The write is a
+  Times are monotonic microseconds: the state never leaves this node, so
+  in a cluster each node holds a caller to the rate on its own. The write is a
   compare-and-swap (`:ets.select_replace/2` on the TAT read), retried when
   another process moved the key in between, so concurrent callers of one
   key never pass more than the rate allows.
