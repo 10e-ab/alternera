@@ -1371,8 +1371,8 @@ that answered (`handled_by`), `ran` when one lists handlers tried
 An On error that ran on an upstream failure and did not answer must leave
 its trace for `ran`: the H1 forwarder's `on_error_answer/7` returns
 `{:none, parsed}` with the handler's outcomes and stop recorded on
-`parsed`, the holder codec's `on_error_stop/5` returns `{:ran, stop,
-outcomes}` for its callers to record, and the H1→H2 translator puts the
+`parsed`, the holder codec's `start_on_error/6` gives `{:ran, stop,
+outcomes}` to its caller's continuation to record, and the H1→H2 translator puts the
 stop on its summary as `on_error_stop`, which the owner records
 (`put_bridge_stop/2`). The holder codec's refusal row
 (`emit_bridge_refusal_recording/3`) carries the request's pipeline meta,

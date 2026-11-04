@@ -1444,6 +1444,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       :read_body ->
         state = stash_pending_meta(state, sid, nil, nil, decoded, arrival)
         dispatch_pipelines_body(state, sid, decoded)
+
+      {:body_unread, outcome} ->
+        state = stash_pending_meta(state, sid, nil, nil, decoded, arrival)
+        dispatch_body_unread(state, sid, decoded, outcome)
     end
   end
 
@@ -1466,8 +1470,25 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # bridge translator is paused past `@bridge_pause_high_water` as for its
   # send queue. With `@max_pending_phases` phases pending, a phase runs as
   # it did before, in a task the loop waits for (`PhaseTask.phase/3`).
+  #
+  # The request side's phases before the upstream is dialled go the same
+  # way: the rules again on a held body (`apply_pipelines_to_held_stream/5`),
+  # a held body's steps (`rewrite_held_request_body/5`) and On error for a
+  # dial that failed (`refuse_holder_open/7`). Their client has sent its
+  # whole request, or what it still sends goes nowhere, so nothing of the
+  # client's queues behind them. The rules on a body that cannot be held
+  # run in the decision's own task (`decide_stream/5`). The loop still
+  # waits for the rules on a body that went over its hold while the client
+  # sends it (`apply_pipelines_to_held_stream/4`).
+  #
+  # `opts`: `settle:`, how the task's result is answered when not as
+  # `PhaseTask.settle/3` answers it (a request pass answers as a decision
+  # does, `settle_request_pass/4`); `ends_upstream?: true` for a phase an
+  # upstream's end started (On error after a bridge failure), whose
+  # translator exits while it runs (`warn_if_translator_still_referenced/2`).
+  defp start_phase(state, sid, exchange, label, phase, continue, opts \\ []) do
+    settle = Keyword.get(opts, :settle, &PhaseTask.settle(&1, exchange, label))
 
-  defp start_phase(state, sid, exchange, label, phase, continue) do
     with true <- Map.has_key?(state.streams, sid),
          true <- map_size(state.phase_monitors) < @max_pending_phases,
          {:ok, task} <- PhaseTask.start(phase) do
@@ -1477,9 +1498,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       pending = %{
         task: task,
         timer: timer,
-        exchange: exchange,
         label: label,
+        settle: settle,
         continue: continue,
+        ends_upstream?: Keyword.get(opts, :ends_upstream?, false),
         queue: [],
         bytes: 0
       }
@@ -1492,7 +1514,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       }
     else
       false ->
-        continue.(state, PhaseTask.phase(exchange, label, phase))
+        continue.(state, settle.(PhaseTask.run(phase, label)))
 
       {:error, reason} ->
         Logger.error(
@@ -1500,7 +1522,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
             "waiting for it in the loop"
         )
 
-        continue.(state, PhaseTask.phase(exchange, label, phase))
+        continue.(state, settle.(PhaseTask.run(phase, label)))
     end
   end
 
@@ -1534,7 +1556,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     entry = Map.fetch!(state.streams, sid)
     {pending, entry} = Map.pop!(entry, :pending_phase)
     state = forget_phase_task(%{state | streams: Map.put(state.streams, sid, entry)}, pending)
-    state = pending.continue.(state, PhaseTask.settle(result, pending.exchange, pending.label))
+    state = pending.continue.(state, pending.settle.(result))
     replay_phase_queue(state, sid, pending)
   end
 
@@ -1688,7 +1710,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
     decide = fn ->
       enter_task_context(context)
-      outcome = decide_outcome(request, tenant_id, end_stream?, opts, decoded)
+      outcome = decide_stream(request, tenant_id, end_stream?, opts, decoded)
       send(codec, {:pipeline_decision, sid, token, outcome})
     end
 
@@ -2204,40 +2226,43 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # `content-length`, over the cap, a coding the buffer cannot decode) is not
   # read: the rules are applied with body conditions failing, and the stream
   # carries on as one whose body was never wanted, tests included.
+  #
+  # The rules for a body that is not read run where the decision ran, in its
+  # task (`decide_stream/5`); they run here only for a decision made inline
+  # or a cap that changed in between.
   defp dispatch_pipelines_body(state, sid, decoded) do
     cap = TestHook.cap_bytes(state.tenant_id)
 
-    if body_deferrable?(decoded, false, cap) and request_encoding(decoded) != :unsupported do
+    if body_holdable?(decoded, cap) do
       defer_phase_b(state, sid, decoded, cap, :pipelines)
     else
-      emit_body_match_skipped(state, decoded, cap)
-      {headers, state} = apply_pipelines_without_body(state, sid, decoded, false)
-      pending = pending_meta_for(state, sid)
-
-      case LocalAnswer.request_stop(pending.metadata) do
-        nil ->
-          {match, lookup_us, mode} =
-            match_without_body(state, headers, pending.original_decoded, pending.record_id)
-
-          state = add_test_matching(state, sid, lookup_us, mode)
-          dispatch_match(state, sid, headers, false, match)
-
-        stop ->
-          serve_pipeline_answer(state, sid, headers, false, stop)
-      end
+      outcome = pipelines_with_body(state, decoded, false, :unavailable, stream_ids(state, sid))
+      dispatch_body_unread(state, sid, decoded, outcome)
     end
   end
 
-  # The rules for a stream whose body is not read: body conditions fail.
-  # Updates the rule meta stashed at HEADERS time and returns the headers the
-  # stream goes on with.
-  defp apply_pipelines_without_body(state, sid, decoded, end_stream?) do
-    put_pipeline_outcome(
-      state,
-      sid,
-      decoded,
-      pipelines_with_body(state, decoded, end_stream?, :unavailable, stream_ids(state, sid))
-    )
+  defp body_holdable?(decoded, cap),
+    do: body_deferrable?(decoded, false, cap) and request_encoding(decoded) != :unsupported
+
+  # The rules for a stream whose body is not read (body conditions fail)
+  # came back with `outcome`: it updates the rule meta stashed at HEADERS
+  # time, and the stream goes on with the headers it leaves.
+  defp dispatch_body_unread(state, sid, decoded, outcome) do
+    emit_body_match_skipped(state, decoded, TestHook.cap_bytes(state.tenant_id))
+    {headers, state} = put_pipeline_outcome(state, sid, decoded, outcome)
+    pending = pending_meta_for(state, sid)
+
+    case LocalAnswer.request_stop(pending.metadata) do
+      nil ->
+        {match, lookup_us, mode} =
+          match_without_body(state, headers, pending.original_decoded, pending.record_id)
+
+        state = add_test_matching(state, sid, lookup_us, mode)
+        dispatch_match(state, sid, headers, false, match)
+
+      stop ->
+        serve_pipeline_answer(state, sid, headers, false, stop)
+    end
   end
 
   defp put_pipeline_outcome(state, sid, decoded, outcome) do
@@ -3000,14 +3025,15 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         SpyInjection.body_cap(state.tenant_id)
       )
 
-  # Rewrite a held body before it is flushed: returns the headers and body to
-  # send. The recording keeps the body the client sent. A body that cannot be
-  # rewritten goes as it came. Either way the pipeline execution says what
-  # happened.
-  defp rewrite_held_request_body(state, sid, headers, buffered) do
+  # Rewrite a held body before it is flushed: `continue` is given the headers
+  # and body to send. The recording keeps the body the client sent. A body
+  # that cannot be rewritten goes as it came. Either way the pipeline
+  # execution says what happened. The steps run in a task the loop does not
+  # wait for (`start_phase/7`).
+  defp rewrite_held_request_body(state, sid, headers, buffered, continue) do
     case request_transformations(state, sid) do
       [] ->
-        {state, headers, buffered}
+        continue.(state, headers, buffered)
 
       transformations ->
         if AlterneraProxy.Settings.body_transformations_enabled?(state.tenant_id) do
@@ -3030,50 +3056,63 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
             )
           end
 
-          case PhaseTask.phase(
-                 exchange,
-                 "[H2HolderCodec] the request body steps of stream #{sid}",
-                 rewrite
-               ) do
-            {:stopped, stopped} ->
-              {put_pending_exchange(state, sid, stopped), headers, buffered}
+          label = "[H2HolderCodec] the request body steps of stream #{sid}"
 
-            {:ok, {:ok, new_body, rewritten, skipped, new_type, new_exchange}} ->
-              changes = head_changes(exchange, new_exchange, :request)
+          start_phase(state, sid, exchange, label, rewrite, fn state, outcome ->
+            {state, headers, body} =
+              held_request_rewritten(state, sid, headers, buffered, exchange, outcome)
 
-              new_headers =
-                headers
-                |> put_content_length(body_bytes(new_body))
-                |> BodyRewrite.put_content_type(new_type)
-                |> ExchangeHeads.apply(changes, lowercase_names: true)
-
-              state =
-                state
-                |> hold_rewritten(sid, rewritten)
-                |> record_request_body_outcome(sid, {:applied, skipped})
-                |> put_rewritten_request_meta(sid, rewritten, new_type || content_type)
-                |> keep_original_request(sid, headers, :head)
-                |> put_pending_exchange(sid, new_exchange)
-
-              {state, new_headers, new_body}
-
-            {:ok, {:unchanged, skipped, new_exchange}} ->
-              changes = head_changes(exchange, new_exchange, :request)
-
-              state =
-                state
-                |> record_request_body_outcome(sid, {:unchanged, skipped})
-                |> keep_original_request(sid, headers, if(changes == [], do: nil, else: :head))
-                |> put_pending_exchange(sid, new_exchange)
-
-              {state, ExchangeHeads.apply(headers, changes, lowercase_names: true), buffered}
-
-            {:ok, {:skip, reason}} ->
-              {skip_request_body_rewrite(state, sid, headers, reason), headers, buffered}
-          end
+            continue.(state, headers, body)
+          end)
         else
-          held_but_off(state, sid, headers, buffered, transformations)
+          {state, headers, buffered} =
+            held_but_off(state, sid, headers, buffered, transformations)
+
+          continue.(state, headers, buffered)
         end
+    end
+  end
+
+  # What a held body's steps came back with, as the headers and body to send.
+  defp held_request_rewritten(state, sid, headers, buffered, exchange, outcome) do
+    content_type = h2_header_value(headers, "content-type")
+
+    case outcome do
+      {:stopped, stopped} ->
+        {put_pending_exchange(state, sid, stopped), headers, buffered}
+
+      {:ok, {:ok, new_body, rewritten, skipped, new_type, new_exchange}} ->
+        changes = head_changes(exchange, new_exchange, :request)
+
+        new_headers =
+          headers
+          |> put_content_length(body_bytes(new_body))
+          |> BodyRewrite.put_content_type(new_type)
+          |> ExchangeHeads.apply(changes, lowercase_names: true)
+
+        state =
+          state
+          |> hold_rewritten(sid, rewritten)
+          |> record_request_body_outcome(sid, {:applied, skipped})
+          |> put_rewritten_request_meta(sid, rewritten, new_type || content_type)
+          |> keep_original_request(sid, headers, :head)
+          |> put_pending_exchange(sid, new_exchange)
+
+        {state, new_headers, new_body}
+
+      {:ok, {:unchanged, skipped, new_exchange}} ->
+        changes = head_changes(exchange, new_exchange, :request)
+
+        state =
+          state
+          |> record_request_body_outcome(sid, {:unchanged, skipped})
+          |> keep_original_request(sid, headers, if(changes == [], do: nil, else: :head))
+          |> put_pending_exchange(sid, new_exchange)
+
+        {state, ExchangeHeads.apply(headers, changes, lowercase_names: true), buffered}
+
+      {:ok, {:skip, reason}} ->
+        {skip_request_body_rewrite(state, sid, headers, reason), headers, buffered}
     end
   end
 
@@ -3383,7 +3422,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # The translator exits `:normal` while its pid is still referenced — that is
   # the expected mid-drain state, not a lost notification, so don't alarm.
   # Nor is a notification queued behind the stream's pending phase
-  # (`queue_behind_phase/4`): its replay releases the entry.
+  # (`queue_behind_phase/4`), or one whose On error is the pending phase
+  # (`ends_upstream?`): the replay, or the phase's answer, releases the
+  # entry.
   defp warn_if_translator_still_referenced(state, pid) do
     leaked? =
       Enum.any?(state.streams, fn {sid, entry} ->
@@ -3401,6 +3442,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
     :ok
   end
+
+  defp translator_end_queued?(%{pending_phase: %{ends_upstream?: true}}), do: true
 
   defp translator_end_queued?(%{pending_phase: %{queue: queue}}) do
     Enum.any?(queue, fn
@@ -3869,23 +3912,23 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         flush_deferred_to_upstream(state, sid, entry, trailers, body_received_mono)
 
       {:ok, %{deferred?: true} = entry} ->
-        {state, entry, body, body_match} = complete_held_body(state, sid, entry)
+        complete_held_body(state, sid, entry, fn state, entry, body, body_match ->
+          case LocalAnswer.request_stop(entry.metadata) do
+            nil ->
+              dispatch_held_stream(
+                state,
+                sid,
+                entry,
+                body,
+                body_match,
+                trailers,
+                body_received_mono
+              )
 
-        case LocalAnswer.request_stop(entry.metadata) do
-          nil ->
-            dispatch_held_stream(
-              state,
-              sid,
-              entry,
-              body,
-              body_match,
-              trailers,
-              body_received_mono
-            )
-
-          stop ->
-            serve_held_answer(state, sid, entry.deferred_headers, stop, {body, body_match})
-        end
+            stop ->
+              serve_held_answer(state, sid, entry.deferred_headers, stop, {body, body_match})
+          end
+        end)
 
       _ ->
         state
@@ -3990,12 +4033,13 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  # The held body, decoded, and how the tests are to treat it. A body the
-  # buffer could not decode was not read as far as matching goes: body
-  # conditions fail rather than being evaluated against nothing. A stream
-  # held for the rules has them applied here, and the tests are matched on
-  # the same body (`:evaluate`) unless it could not be read.
-  defp complete_held_body(state, sid, entry) do
+  # The held body, decoded, and how the tests are to treat it, given to
+  # `continue` with the entry. A body the buffer could not decode was not
+  # read as far as matching goes: body conditions fail rather than being
+  # evaluated against nothing. A stream held for the rules has them applied
+  # here, and the tests are matched on the same body (`:evaluate`) unless it
+  # could not be read.
+  defp complete_held_body(state, sid, entry, continue) do
     {body, body_match} =
       case InspectionBuffer.complete(entry.inspection_buffer) do
         {:ok, decoded} -> {decoded, Map.get(entry, :body_match, :evaluate)}
@@ -4004,34 +4048,66 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
     case {entry.body_match, body_match} do
       {:pipelines, :unavailable} ->
-        {state, entry} = apply_pipelines_to_held_stream(state, sid, entry, :unavailable)
-        {state, entry, body, :unavailable}
+        apply_pipelines_to_held_stream(state, sid, entry, :unavailable, fn state, entry ->
+          continue.(state, entry, body, :unavailable)
+        end)
 
       {:pipelines, _} ->
-        {state, entry} = apply_pipelines_to_held_stream(state, sid, entry, {:ok, body})
-        {state, entry, body, :evaluate}
+        apply_pipelines_to_held_stream(state, sid, entry, {:ok, body}, fn state, entry ->
+          continue.(state, entry, body, :evaluate)
+        end)
 
       _ ->
-        {state, entry, body, body_match}
+        continue.(state, entry, body, body_match)
     end
   end
 
-  # Apply the rules to a stream held for them (`body_match: :pipelines`), and
-  # carry on with the headers they leave and their meta.
-  defp apply_pipelines_to_held_stream(state, sid, entry, match_body) do
-    outcome =
-      pipelines_with_body(
-        state,
-        entry.deferred_headers,
-        false,
-        match_body,
-        stream_ids(state, sid)
-      )
+  # Apply the rules to a stream held for them (`body_match: :pipelines`), in
+  # a task the loop does not wait for (`start_phase/7`), and carry on with
+  # the headers they leave and their meta. The task's end answers as a
+  # decision's does (`settle_request_pass/4`).
+  defp apply_pipelines_to_held_stream(state, sid, entry, match_body, continue) do
+    {phase, settle, label} = held_pass(state, sid, entry, match_body)
 
-    {headers, state} = put_pipeline_outcome(state, sid, entry.deferred_headers, outcome)
+    start_phase(
+      state,
+      sid,
+      nil,
+      label,
+      phase,
+      fn state, outcome ->
+        {state, entry} = put_held_pass(state, sid, entry.deferred_headers, outcome)
+        continue.(state, entry)
+      end,
+      settle: settle
+    )
+  end
+
+  # The same pass on a stream whose body went over its hold while the client
+  # still sends it (`do_flush_deferred_overcap/4`): what arrives goes into
+  # the held entry, so the loop waits for the task.
+  defp apply_pipelines_to_held_stream(state, sid, entry, match_body) do
+    {phase, settle, label} = held_pass(state, sid, entry, match_body)
+    put_held_pass(state, sid, entry.deferred_headers, settle.(PhaseTask.run(phase, label)))
+  end
+
+  defp held_pass(state, sid, entry, match_body) do
+    ids = stream_ids(state, sid)
+    decoded = entry.deferred_headers
+    request = pipeline_request_for(state, decoded, false, ids)
+    tenant_id = state.tenant_id
+    opts = pipeline_opts(state, ids)
+    label = "[H2HolderCodec] the request steps on the held body of stream #{sid}"
+
+    {fn -> body_outcome(request, tenant_id, match_body, opts, decoded) end,
+     &settle_request_pass(&1, request, decoded, label), label}
+  end
+
+  defp put_held_pass(state, sid, decoded, outcome) do
+    {headers, state} = put_pipeline_outcome(state, sid, decoded, outcome)
 
     entry = %{
-      entry
+      Map.fetch!(state.streams, sid)
       | deferred_headers: headers,
         metadata: pending_meta_for(state, sid).metadata
     }
@@ -4039,13 +4115,58 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     {%{state | streams: Map.put(state.streams, sid, entry)}, entry}
   end
 
-  defp flush_deferred_to_upstream(state, sid, entry, trailers, body_received_mono) do
-    result = do_flush_deferred_to_upstream(state, sid, entry, trailers, body_received_mono)
-    HeldBytesBudget.release(Map.get(entry, :request_held_claim))
-    result
+  # A request pass's task, ended, as the decision's end is answered
+  # (`decision_down/4`): its outcome; a step's timeout that killed it, or a
+  # death, as a decision that failed closed; the bound passing as one that
+  # timed out. The stream answers it as a stop the steps made.
+  defp settle_request_pass(result, request, decoded, label) do
+    case result do
+      {:ok, outcome} ->
+        outcome
+
+      {:raised, kind, reason, stacktrace} ->
+        Logger.warning(
+          "[H2HolderCodec] Pipelines.Engine error: " <>
+            Exception.format(kind, reason, stacktrace)
+        )
+
+        {:unchanged, empty_metadata()}
+
+      {:died, pid, reason} ->
+        tracked =
+          case PipelineHook.stopped_decision(pid, request) do
+            {:ok, tracked} ->
+              tracked
+
+            :none ->
+              Logger.error("#{label} exited: #{inspect(reason, limit: 10)}; answering 502")
+
+              PipelineHook.decision_failed(
+                request,
+                "crashed",
+                "the pipeline decision process exited: #{inspect(reason, limit: 5)}"
+              )
+          end
+
+        pipeline_outcome({:unchanged, tracked, []}, decoded, request)
+
+      :bound ->
+        tracked =
+          PipelineHook.decision_failed(
+            request,
+            "timeout",
+            "the pipelines did not decide the request in time"
+          )
+
+        pipeline_outcome({:unchanged, tracked, []}, decoded, request)
+    end
   end
 
-  defp do_flush_deferred_to_upstream(state, sid, entry, trailers, body_received_mono) do
+  # The claim on the held bytes goes once the body is handed on: after its
+  # steps (`flush_received/6`), which may run after this returns, or here
+  # when it cannot be read. A stream released meanwhile gives it back with
+  # the rest of its claims (`release_held_claims/1`).
+  defp flush_deferred_to_upstream(state, sid, entry, trailers, body_received_mono) do
     case received_body(entry) do
       {:ok, received} ->
         # The spool is now the received body: it is released with the
@@ -4060,6 +4181,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
         flush_received(state, sid, entry, received, trailers, body_received_mono)
 
       {:error, :spool_failed} ->
+        HeldBytesBudget.release(Map.get(entry, :request_held_claim))
         state = send_inbound_rst(state, sid, @h2_internal_error)
         release_stream(state, sid, termination: {:proxy_error, :internal_error})
     end
@@ -4071,27 +4193,29 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   defp received_body(entry), do: {:ok, IO.iodata_to_binary(Enum.reverse(entry.deferred_data))}
 
   defp flush_received(state, sid, entry, received, trailers, body_received_mono) do
-    {state, headers, buffered} =
-      rewrite_held_request_body(state, sid, entry.deferred_headers, received)
+    rewrite_held_request_body(state, sid, entry.deferred_headers, received, fn state,
+                                                                               headers,
+                                                                               buffered ->
+      HeldBytesBudget.release(Map.get(entry, :request_held_claim))
+      state = hold_rewritten(state, sid, buffered)
 
-    state = hold_rewritten(state, sid, buffered)
+      # A request body step answered or failed: no upstream contact.
+      case PipelineHook.stop(pending_exchange(state, sid)) do
+        nil ->
+          flush_rewritten_to_upstream(
+            state,
+            sid,
+            headers,
+            buffered,
+            received,
+            trailers,
+            body_received_mono
+          )
 
-    # A request body step answered or failed: no upstream contact.
-    case PipelineHook.stop(pending_exchange(state, sid)) do
-      nil ->
-        flush_rewritten_to_upstream(
-          state,
-          sid,
-          headers,
-          buffered,
-          received,
-          trailers,
-          body_received_mono
-        )
-
-      stop ->
-        serve_held_answer(state, sid, headers, stop)
-    end
+        stop ->
+          serve_held_answer(state, sid, headers, stop)
+      end
+    end)
   end
 
   defp flush_rewritten_to_upstream(
@@ -4384,13 +4508,30 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   defp run_pipeline_engine(state, decoded_headers, end_stream?, ids) do
     pipeline_request = pipeline_request_for(state, decoded_headers, end_stream?, ids)
 
-    decide_outcome(
+    decide_stream(
       pipeline_request,
       state.tenant_id,
       end_stream?,
       pipeline_opts(state, ids),
       decoded_headers
     )
+  end
+
+  # The decision, and, when a rule's body condition decides on a body that
+  # cannot be held (`dispatch_pipelines_body/3`), the rules again with body
+  # conditions failing, in the same process: `{:body_unread, outcome}`.
+  defp decide_stream(pipeline_request, tenant_id, end_stream?, opts, decoded_headers) do
+    case decide_outcome(pipeline_request, tenant_id, end_stream?, opts, decoded_headers) do
+      :read_body ->
+        if body_holdable?(decoded_headers, TestHook.cap_bytes(tenant_id)),
+          do: :read_body,
+          else:
+            {:body_unread,
+             body_outcome(pipeline_request, tenant_id, :unavailable, opts, decoded_headers)}
+
+      outcome ->
+        outcome
+    end
   end
 
   # The engine's decision for a request, as `continue_decided/6` takes it.
@@ -4426,10 +4567,17 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
        do: {:unchanged, empty_metadata()}
 
   defp pipelines_with_body(state, decoded_headers, end_stream?, match_body, ids) do
-    pipeline_request = pipeline_request_for(state, decoded_headers, end_stream?, ids)
+    state
+    |> pipeline_request_for(decoded_headers, end_stream?, ids)
+    |> body_outcome(state.tenant_id, match_body, pipeline_opts(state, ids), decoded_headers)
+  end
 
+  # The rules on a request whose body is `match_body`, in whatever process
+  # runs them: the loop, the decision's task or a held body's
+  # (`apply_pipelines_to_held_stream/5`).
+  defp body_outcome(pipeline_request, tenant_id, match_body, opts, decoded_headers) do
     pipeline_request
-    |> PipelineHook.with_body(state.tenant_id, match_body, pipeline_opts(state, ids))
+    |> PipelineHook.with_body(tenant_id, match_body, opts)
     |> pipeline_outcome(decoded_headers, pipeline_request)
   rescue
     e ->
@@ -6591,27 +6739,71 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
     body_bin = mock_body_binary(body)
     state = watch_answer(state, sid, request_headers, mock_test_meta)
-
-    %{
-      metadata: metadata,
-      spy_info: spy_info,
-      original_decoded: original_decoded,
-      arrived_at: arrived_at,
-      arrived_mono: arrived_mono
-    } = pending_meta_for(state, sid)
+    pending = pending_meta_for(state, sid)
+    answer = {status, normalize_mock_headers(mock_headers), body_bin}
 
     # The matched pipelines' response steps run on the mock's answer as on
     # an upstream's (`MockResponseSteps`); the recording keeps the mock's
     # own body as the response body. A pipeline's answer goes the same way;
     # a failure closed goes through no step (`serve_pipeline_answer/5`).
-    {metadata, status, regular_headers, served_body, body_bin} =
-      mock_response_steps(
-        state,
-        metadata,
-        request_headers,
-        {status, normalize_mock_headers(mock_headers), body_bin},
-        stop
+    # They run in a task the loop does not wait for (`start_phase/7`), on
+    # an entry with no upstream (`enter_answer_wait/4`), when a step is
+    # there to run.
+    env = %{tenant_id: state.tenant_id, cap: inspection_cap_bytes(state)}
+    steps = fn -> mock_response_steps(env, pending.metadata, request_headers, answer, stop) end
+    served = {request_headers, mock_test_meta, stop}
+
+    if answer_steps?(pending.metadata, stop) do
+      exchange = ExchangeMetadata.exchange(pending.metadata)
+      label = "[H2HolderCodec] the response steps on the answer to stream #{sid}"
+
+      continue = fn state, outcome ->
+        {state, end_stream?} = leave_answer_wait(state, sid, inbound_end_stream?)
+        result = answer_steps_result(outcome, pending.metadata, answer)
+        send_local_answer(state, sid, served, end_stream?, result)
+      end
+
+      state
+      |> enter_answer_wait(sid, request_headers, pending)
+      |> start_phase(sid, exchange, label, steps, continue)
+    else
+      send_local_answer(state, sid, served, inbound_end_stream?, steps.())
+    end
+  end
+
+  defp answer_steps?(%ExchangeMetadata{pipelines: [_ | _] = applied}, stop) do
+    not match?(%{upstream_failure: true}, stop) and
+      not match?({:fail_closed, _answer}, LocalAnswer.for_stop(stop)) and
+      (PipelineHook.needs_phase?(applied, :response) or
+         PipelineHook.needs_phase?(applied, :response_body))
+  end
+
+  defp answer_steps?(_metadata, _stop), do: false
+
+  # What the answer's steps came back with: a step stopped at its timeout
+  # leaves the exchange with the stop, whose answer goes instead
+  # (`mock_after_steps/3`).
+  defp answer_steps_result({:ok, result}, _metadata, _answer), do: result
+
+  defp answer_steps_result({:stopped, stopped}, metadata, {status, headers, body}),
+    do:
+      mock_after_steps(
+        {ExchangeMetadata.update_exchange(metadata, stopped), headers, body},
+        status,
+        body
       )
+
+  # The answer, after its steps, to the client and the recording.
+  defp send_local_answer(state, sid, served, inbound_end_stream?, steps_result) do
+    {request_headers, mock_test_meta, stop} = served
+    {metadata, status, regular_headers, served_body, body_bin} = steps_result
+
+    %{
+      spy_info: spy_info,
+      original_decoded: original_decoded,
+      arrived_at: arrived_at,
+      arrived_mono: arrived_mono
+    } = pending_meta_for(state, sid)
 
     with_body? = answer_body?(h2_header_value(request_headers, ":method"), status)
     plan = answer_plan(stop, served_body, with_body?)
@@ -6758,10 +6950,15 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # An answer's body sent paced by the peer's window: the stream gets its
   # send window (a mock's has none: it is written at once), the trailers
   # wait behind the body (`maybe_emit_pending_trailers/2`).
+  # The credit a WINDOW_UPDATE gave the stream before its answer (while
+  # its decision, a mock or the answer's steps ran) adds to the initial
+  # window, as RFC 9113 §6.9.1 counts it.
   defp pace_answer(state, sid, body, trailers) do
+    initial = state.flow.initial_window_size
+
     flow = %{
       state.flow
-      | stream_send: Map.put(state.flow.stream_send, sid, state.flow.initial_window_size)
+      | stream_send: Map.update(state.flow.stream_send, sid, initial, &(&1 + initial))
     }
 
     state = %{state | flow: flow}
@@ -6801,13 +6998,13 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # that answered (the runner skips the others by `answered_at`), which may
   # answer or fail in turn; a failure closed through none. A stop is put on
   # the meta for the recorder.
-  defp mock_response_steps(state, metadata, request_headers, {status, headers, body}, stop) do
+  defp mock_response_steps(env, metadata, request_headers, {status, headers, body}, stop) do
     run_steps = fn meta, status, headers, body ->
       MockResponseSteps.apply(meta, headers, body,
-        tenant_id: state.tenant_id,
+        tenant_id: env.tenant_id,
         status: status,
         method: h2_header_value(request_headers, ":method"),
-        cap: inspection_cap_bytes(state),
+        cap: env.cap,
         label: "H2HolderCodec",
         lowercase_names: true
       )
@@ -7593,6 +7790,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     case Map.fetch(state.streams, sid) do
       {:ok, %{pending_decision: _pending} = entry} ->
         handle_pending_data(state, sid, entry, payload, end_stream?)
+
+      {:ok, %{answer_wait?: true}} ->
+        # A phase before the stream's answer runs (`enter_answer_wait/4`):
+        # the body, credited on receipt, has nowhere to go.
+        state
 
       entry ->
         dispatch_tracked_data(state, sid, end_stream?, payload, entry)
@@ -9340,31 +9542,84 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
         failure_body = upstream_failure_body(host, port, reason)
         pending = pending_meta_for(state, inbound_sid)
+        failure = {failure_type(reason), 502, failure_body, reason}
 
-        case on_error_stop(
-               pending.metadata,
-               failure_type(reason),
-               502,
-               failure_body,
-               reason
-             ) do
-          {:answered, stop, outcomes} ->
-            state
-            |> put_pending_response_outcomes(inbound_sid, outcomes)
-            |> serve_pipeline_answer(inbound_sid, decoded_headers, end_stream?, stop)
+        answer = fn state, handled ->
+          {state, end_stream?} = leave_answer_wait(state, inbound_sid, end_stream?)
 
-          not_answered ->
-            state
-            |> record_pending_handler(inbound_sid, not_answered)
-            |> refuse_unreachable(
-              inbound_sid,
-              decoded_headers,
-              {host, port, scheme},
-              reason,
-              failure_body
-            )
+          answer_dial_failure(
+            state,
+            inbound_sid,
+            decoded_headers,
+            end_stream?,
+            {{host, port, scheme}, reason, failure_body},
+            handled
+          )
+        end
+
+        if on_error_to_run?(pending.metadata) do
+          state
+          |> enter_answer_wait(inbound_sid, decoded_headers, pending)
+          |> start_on_error(inbound_sid, pending.metadata, failure, answer, [])
+        else
+          answer.(state, :none)
         end
     end
+  end
+
+  defp on_error_to_run?(%ExchangeMetadata{pipelines: [_ | _]}), do: true
+  defp on_error_to_run?(_metadata), do: false
+
+  # While a phase before the answer runs (On error for a dial that failed,
+  # the response steps on a mock's or a pipeline's answer), the stream holds
+  # an entry with no upstream, as a stream whose decision is pending does
+  # (`start_decision/5`): a reset releases it and records the request
+  # (`pending_recording/3`), and the request body the client still sends is
+  # credited and goes nowhere (`dispatch_inbound_data/4`). The answer goes
+  # out as for a stream never promoted, the entry gone.
+  defp enter_answer_wait(state, sid, decoded, pending) do
+    entry = %{
+      handle: nil,
+      ref: nil,
+      claimed?: false,
+      mock_served?: false,
+      deferred?: false,
+      answer_wait?: true,
+      rec: pending_recording(state, pending.original_decoded || decoded, pending),
+      metadata: pending.metadata,
+      spy_info: nil
+    }
+
+    %{state | streams: Map.put(state.streams, sid, entry)}
+  end
+
+  # The entry given up for the answer; a request the client ended while On
+  # error ran is answered as one that ended with its head (whose
+  # END_STREAM leaves the same mark, `mark_inbound_done/3`).
+  defp leave_answer_wait(state, sid, end_stream?) do
+    {%{state | streams: Map.delete(state.streams, sid)},
+     end_stream? or MapSet.member?(state.inbound_done_sids, sid)}
+  end
+
+  defp answer_dial_failure(
+         state,
+         sid,
+         decoded,
+         end_stream?,
+         _failure,
+         {:answered, stop, outcomes}
+       ) do
+    state
+    |> put_pending_response_outcomes(sid, outcomes)
+    |> serve_pipeline_answer(sid, decoded, end_stream?, stop)
+  end
+
+  defp answer_dial_failure(state, sid, decoded, _end_stream?, failure, not_answered) do
+    {target, reason, failure_body} = failure
+
+    state
+    |> record_pending_handler(sid, not_answered)
+    |> refuse_unreachable(sid, decoded, target, reason, failure_body)
   end
 
   defp refuse_unreachable(
@@ -9429,47 +9684,49 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     drop_pending_meta(state, inbound_sid)
   end
 
-  # An upstream failure reaches On error (`Pipelines.Runner.upstream_failure/5`):
+  # An upstream failure reaches On error (`Pipelines.Runner.upstream_failure/5`)
+  # in a task the loop does not wait for (`start_phase/7`), on the stream
+  # entry `sid` has; `continue` is given what it came back with.
   # `type` is `connection`, `tls`, `timeout` or `unavailable`, `status` the
   # status the proxy would answer with. `{:answered, stop, outcomes}` when
   # an On error answered (the stop marked `upstream_failure`, so no On
   # response runs on the answer; the handler's outcomes keyed by pipeline).
   # `{:ran, stop, outcomes}` when an On error ran and did not answer: the
   # caller answers as it would without pipelines and records the stop and
-  # the outcomes (`record_handler/3`). Else `:none`.
+  # the outcomes (`record_handler/3`). Else `:none`, given at once when no
+  # matched pipeline has an On error to run.
   # `termination` is the upstream failure: the stop carries it as
   # `upstream_termination`, and `release_stream/3` records it on the row
   # beside the pipeline's answer, however the stream ends.
-  defp on_error_stop(metadata, type, status, message, termination) do
-    {applied, exchange} =
-      case metadata do
-        %ExchangeMetadata{pipelines: applied, exchange: exchange} -> {applied, exchange}
-        nil -> {[], nil}
-      end
+  defp start_on_error(state, sid, metadata, failure, continue, opts) do
+    {type, status, message, termination} = failure
 
-    case applied do
-      [] ->
-        :none
+    case metadata do
+      %ExchangeMetadata{pipelines: [_ | _] = applied, exchange: exchange} ->
+        start_phase(
+          state,
+          sid,
+          exchange,
+          on_error_label(exchange),
+          on_error_phase(applied, type, message, status, exchange),
+          &continue.(&1, on_error_handled(&2, applied, termination)),
+          opts
+        )
 
-      [_ | _] ->
-        label = on_error_label(exchange)
-
-        exchange
-        |> PhaseTask.phase(label, on_error_phase(applied, type, message, status, exchange))
-        |> on_error_handled(applied, termination)
+      _no_on_error ->
+        continue.(state, :none)
     end
   end
 
-  # On error in a task of its own (`Streaming.PhaseTask`): waited for by
-  # `on_error_stop/5`, not waited for after promotion
-  # (`after_promotion_failure/6`).
+  # On error in a task of its own (`Streaming.PhaseTask`), not waited for
+  # (`start_on_error/6`, `after_promotion_failure/6`).
   defp on_error_phase(applied, type, message, status, exchange),
     do: fn -> PipelineHook.upstream_failure(applied, type, message, status, exchange) end
 
   defp on_error_label(exchange),
     do: "[H2HolderCodec] On error of exchange #{inspect(exchange && Map.get(exchange, :id))}"
 
-  # What On error came back with, as `on_error_stop/5` answers it. A
+  # What On error came back with, as `start_on_error/6` answers it. A
   # handler stopped at a step's timeout answers nothing: the proxy's own
   # answer to the upstream failure stands, as when no handler answers, and
   # the kill is logged (`Pipelines.StepWatchdog`).
@@ -9523,10 +9780,18 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       {type, status} = after_promotion_type(kind)
       phase = on_error_phase(applied, type, message, status, exchange)
 
-      start_phase(state, sid, exchange, on_error_label(exchange), phase, fn state, outcome ->
-        handled = on_error_handled(outcome, applied, termination)
-        promotion_failure_answer(state, sid, kind, handled, upstream_open?, fallback)
-      end)
+      start_phase(
+        state,
+        sid,
+        exchange,
+        on_error_label(exchange),
+        phase,
+        fn state, outcome ->
+          handled = on_error_handled(outcome, applied, termination)
+          promotion_failure_answer(state, sid, kind, handled, upstream_open?, fallback)
+        end,
+        ends_upstream?: true
+      )
     else
       _no_on_error -> fallback.(state)
     end
@@ -11654,25 +11919,16 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
 
     body = "upstream pool exhausted\r\n"
     meta = get_in(state.streams, [sid, :metadata])
+    failure = {"unavailable", 503, String.trim(body), reason}
 
-    case on_error_stop(meta, "unavailable", 503, String.trim(body), reason) do
-      {:answered, stop, outcomes} ->
-        state
-        |> update_stream_entry(sid, fn entry ->
-          Map.update(entry, :metadata, nil, &record_response_outcomes(&1, outcomes))
-        end)
-        |> answer_response_stream(sid, nil, stop, false)
-
-      {:ran, stop, outcomes} ->
-        state
-        |> update_stream_entry(sid, fn entry ->
-          Map.update(entry, :metadata, nil, &record_handler(&1, stop, outcomes))
-        end)
-        |> refuse_bridge_capacity(sid, body)
-
-      :none ->
-        refuse_bridge_capacity(state, sid, body)
-    end
+    start_on_error(
+      state,
+      sid,
+      meta,
+      failure,
+      &answer_bridge_capacity(&1, sid, body, &2),
+      ends_upstream?: true
+    )
   end
 
   # The inbound request body never completed — the client went silent
@@ -11711,6 +11967,26 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
           &refuse_bridge_failure(&1, sid, reason)
         )
   end
+
+  # What On error left for a bridge stream refused for capacity.
+  defp answer_bridge_capacity(state, sid, _body, {:answered, stop, outcomes}) do
+    state
+    |> update_stream_entry(sid, fn entry ->
+      Map.update(entry, :metadata, nil, &record_response_outcomes(&1, outcomes))
+    end)
+    |> answer_response_stream(sid, nil, stop, false)
+  end
+
+  defp answer_bridge_capacity(state, sid, body, {:ran, stop, outcomes}) do
+    state
+    |> update_stream_entry(sid, fn entry ->
+      Map.update(entry, :metadata, nil, &record_handler(&1, stop, outcomes))
+    end)
+    |> refuse_bridge_capacity(sid, body)
+  end
+
+  defp answer_bridge_capacity(state, sid, body, :none),
+    do: refuse_bridge_capacity(state, sid, body)
 
   # Map refusal reasons WE cause (`:no_capacity`) or upstream drain
   # (`:goaway`) to RST_STREAM(REFUSED_STREAM) so the request is retryable,
@@ -12712,7 +12988,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   #     was captured and whether the client had finished its request half.
   # A stream an On error answered after an upstream failure ends with that
   # failure as its termination unless `opts` names another
-  # (`on_error_stop/5`'s `upstream_termination`).
+  # (`on_error_handled/3`'s `upstream_termination`).
   defp release_stream(state, sid, opts \\ []) do
     case Map.pop(state.streams, sid) do
       {nil, _} ->

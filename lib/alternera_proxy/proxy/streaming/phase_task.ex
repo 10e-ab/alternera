@@ -9,12 +9,13 @@ defmodule AlterneraProxy.Proxy.Streaming.PhaseTask do
   The HTTP/1.1 forwarder runs the request decision and every
   response-side phase through `phase/3` and waits: its connection process
   serves one exchange. The HTTP/2 codec serves every stream of a
-  connection, so it waits only for a held request body's steps and when
-  `H2HolderCodec`'s cap on phases pending is reached; otherwise it starts
-  a response-side phase with `start/1` and goes on serving the other
-  streams, and turns what comes back (the task's `{:pipeline_task, token,
-  result}`, its `:DOWN`, or the bound passing) into the same answer with
-  `settle/3`. (The HTTP/2 request decision is a task of its own,
+  connection, so it waits (`run/2`) only for the rules on a body that went
+  over its hold and when `H2HolderCodec`'s cap on phases pending is
+  reached; otherwise it starts a phase with `start/1` and goes on serving
+  the other streams, and turns what comes back (the task's
+  `{:pipeline_task, token, result}`, its `:DOWN`, or the bound passing)
+  into the same answer with `settle/3`, or, for the rules on a held body,
+  as a decision's end is answered. (The HTTP/2 request decision is a task of its own,
   `H2HolderCodec.start_decision/5`.) The task copies a test's own
   settings-cache and engine instances, the mark that lets the watchdog
   kill it (`PipelineHook.decision_pdict_entries/0`) and the caller's log
