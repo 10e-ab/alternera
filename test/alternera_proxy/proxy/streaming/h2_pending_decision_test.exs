@@ -29,8 +29,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
   import AlterneraProxy.PipelineFactory, only: [insert_pipeline: 1]
 
   alias AlterneraProxy.Pipelines
-  alias AlterneraProxy.Proxy.HeldBytesBudget
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Proxy.HeldBytesBudget
+  alias AlterneraProxy.Proxy.Streaming.H2HpackCodecPair
   alias AlterneraProxy.Testing.{Test, TestMatcher}
 
   @sleep_ms 400
@@ -450,6 +451,25 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
     {_conn, "200", "echo:held", _headers} = read_response(conn, 1)
   end
 
+  test "a held body's rules past the bound are stopped and the stream answered", ctx do
+    tenant = body_matching_tenant()
+    slow_pipeline(tenant, [@path_slow, @body_held])
+    conn = connect(tenant.id)
+    conn = send_head(conn, 1, post_headers(ctx.authority, "/slow") ++ [{"content-length", "4"}])
+    # The decision on the head takes its time under the default bound; the
+    # body's pass, started at END_STREAM, gets 100 ms.
+    Process.sleep(@sleep_ms + 200)
+    Application.put_env(:alternera_proxy, :pipeline_decision_timeout_ms, 100)
+    on_exit(fn -> Application.delete_env(:alternera_proxy, :pipeline_decision_timeout_ms) end)
+    started = System.monotonic_time(:millisecond)
+    :ok = :gen_tcp.send(conn.sock, encode_frame(0x0, 0x1, 1, "held"))
+
+    {conn, "502", _body, _headers} = read_response(conn, 1)
+    assert System.monotonic_time(:millisecond) - started < @sleep_ms
+    conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
+    {_conn, "200", "echo:", _headers} = read_response(conn, 3)
+  end
+
   test "a body that cannot be held is matched in the decision's task", ctx do
     # No content-length: the body is not held, and the rules run again with
     # body conditions failing. The `/slow` pipeline matches on its head both
@@ -592,6 +612,20 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
     {_conn, "200", "echo:", _headers} = read_response(conn, 3)
   end
 
+  test "the body a client sends while a mock's answer is in its steps is dropped", ctx do
+    slow_mock(ctx.tenant, 0)
+    put_sleeper(ctx.tenant, ctx.pipeline, side: :response, policy: :continue)
+    conn = connect(ctx.tenant.id)
+    conn = send_head(conn, 1, post_headers(ctx.authority, "/slow") ++ [{"content-length", "8"}])
+    Process.sleep(100)
+    :ok = :gen_tcp.send(conn.sock, encode_frame(0x0, 0x0, 1, "late"))
+    :ok = :gen_tcp.send(conn.sock, encode_frame(0x0, 0x1, 1, "body"))
+
+    {conn, "200", "stored", _headers} = read_response(conn, 1)
+    conn = send_request(conn, 3, get_headers(ctx.authority, "/fast"))
+    {_conn, "200", "echo:", _headers} = read_response(conn, 3)
+  end
+
   test "a client reset while a mock's answer is in its steps is honoured", ctx do
     slow_mock(ctx.tenant, 0)
     put_sleeper(ctx.tenant, ctx.pipeline, side: :response, policy: :continue)
@@ -645,6 +679,14 @@ defmodule AlterneraProxy.Proxy.Streaming.H2PendingDecisionTest do
       end)
 
     :ets.insert(:pipelines_cache, {{tenant.id, :pipelines}, cached})
+  end
+
+  # A request head with no END_STREAM: the body follows in frames the
+  # test sends itself.
+  defp send_head(conn, sid, headers) do
+    {:ok, block, hpack} = H2HpackCodecPair.encode(conn.hpack, headers)
+    :ok = :gen_tcp.send(conn.sock, encode_frame(0x1, 0x4, sid, block))
+    %{conn | hpack: hpack}
   end
 
   # A loopback port nothing listens on: a dial to it is refused.

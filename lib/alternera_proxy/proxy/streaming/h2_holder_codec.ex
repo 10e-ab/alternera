@@ -4124,6 +4124,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       {:ok, outcome} ->
         outcome
 
+      # An engine that raised goes on unchanged, as the decision's does
+      # (`decide_outcome/5`) and the inline pass's (`body_outcome/5`): a
+      # step's own failure is its policy's, inside the engine, so only an
+      # engine bug lands here. A step's timeout or a death fails closed.
       {:raised, kind, reason, stacktrace} ->
         Logger.warning(
           "[H2HolderCodec] Pipelines.Engine error: " <>
@@ -9576,8 +9580,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # (`start_decision/5`): a reset releases it and records the request
   # (`pending_recording/3`), and the request body the client still sends is
   # credited and goes nowhere (`dispatch_inbound_data/4`). The answer goes
-  # out as for a stream never promoted, the entry gone.
-  defp enter_answer_wait(state, sid, decoded, pending) do
+  # out as for a stream never promoted, the entry gone. Every caller comes
+  # with no entry for the stream (a failed dial made none; a decision, a
+  # held stream or a deferred mock dropped theirs first), and the guard
+  # keeps it so: an entry replaced here would lose its pending phase.
+  defp enter_answer_wait(state, sid, decoded, pending)
+       when not is_map_key(state.streams, sid) do
     entry = %{
       handle: nil,
       ref: nil,
