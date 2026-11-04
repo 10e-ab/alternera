@@ -275,6 +275,27 @@ defmodule AlterneraProxy.Pipelines.StoreTest do
     end
   end
 
+  describe "dropping rows another node owns" do
+    # `Store.drop_unowned/2` scans, then asks the writer to drop: a row
+    # written between the two keeps its new value.
+    test "the writer drops a row only while its seq is the one scanned",
+         %{tenant: tenant, limits: limits} do
+      key = {tenant, ref(), "k"}
+      :ok = Store.put(tenant, ref(), "k", 1, limits: limits)
+
+      [{^key, _entry, _read, scanned, _expires, _indexed}] =
+        :ets.lookup(Store.Table.entries(), key)
+
+      :ok = Store.put(tenant, ref(), "k", 2, limits: limits)
+      assert {:ok, 0} = Store.call(tenant, {:drop_keys, [{key, scanned}]})
+      assert {:ok, 2, _meta} = Store.get(tenant, ref(), "k")
+
+      [{^key, _entry, _read, now, _expires, _indexed}] = :ets.lookup(Store.Table.entries(), key)
+      assert {:ok, 1} = Store.call(tenant, {:drop_keys, [{key, now}]})
+      assert :miss = Store.get(tenant, ref(), "k")
+    end
+  end
+
   describe "accounting" do
     test "the counters equal a scan after a mixed run", %{tenant: t, limits: l} do
       :rand.seed(:exsss, {1, 2, 3})

@@ -373,12 +373,12 @@ defmodule AlterneraProxy.Pipelines.Store do
         keys =
           for k <-
                 :ets.select(Table.by_store(), [{{{tenant, store_ref, :_}, :"$1"}, [], [:"$1"]}]),
-              [{_key, %{kind: :value} = entry, _r, _s, _e, _i}] <-
+              [{_key, %{kind: :value} = entry, _r, seq, _e, _i}] <-
                 [:ets.lookup(Table.entries(), {tenant, store_ref, k})],
               not CacheKey.reserved?(entry.readable_key),
               owner = Ring.owner({tenant, name, k}),
               owner != node() and not Ring.keep_fallback?(owner),
-              do: {tenant, store_ref, k}
+              do: {{tenant, store_ref, k}, seq}
 
         if keys == [], do: {:ok, 0}, else: call(tenant, {:drop_keys, keys})
     end

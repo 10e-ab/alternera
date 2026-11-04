@@ -147,6 +147,10 @@ addresses is in that answer, which matters on a host with several networks. The
 lookup is IPv4 only. If none is in the answer, `start` and `daemon` refuse to
 boot rather than run unclustered unnoticed, while other release commands such as
 `eval` carry on, because a one-off container need not hold a cluster address.
+The cookie is the cluster's only guard: a node that holds it can call any
+function of any member, the synchronized store's owner calls (`Store.call/2`
+and the `*_here` functions, reached over `:erpc`) among them, so it is kept
+as secret as the database password.
 Under Fly the file sets all of this itself. `deploy/ha-example/` clusters this
 way, over a Docker network alias. The license snapshot needs each node restarted.
 

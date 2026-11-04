@@ -46,8 +46,22 @@ defmodule AlterneraProxy.Pipelines.Store.Writer do
   def handle_call({:delete, key}, _from, state), do: {:reply, {:ok, remove(key, :deleted)}, state}
 
   # Rows of a synchronized store this node no longer owns (`Store.Sweeper`).
-  def handle_call({:drop_keys, keys}, _from, state),
-    do: {:reply, {:ok, Enum.count(keys, &remove(&1, :deleted))}, state}
+  # `[{key, seq}]`: rows found on a node that does not own them
+  # (`Store.drop_unowned/2`). A row written or read since has a new `seq`
+  # and stays: a write that fell back here meanwhile is not lost, and the
+  # next sweep looks at it again.
+  def handle_call({:drop_keys, keys}, _from, state) do
+    dropped =
+      Enum.count(keys, fn {key, seq} ->
+        match?(
+          [{_key, _entry, _read, ^seq, _expires_at, _indexed}],
+          :ets.lookup(Table.entries(), key)
+        ) and
+          remove(key, :deleted)
+      end)
+
+    {:reply, {:ok, dropped}, state}
+  end
 
   def handle_call({:clear, tenant, store_ref}, _from, state) do
     keys =
