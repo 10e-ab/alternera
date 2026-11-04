@@ -531,7 +531,7 @@ defmodule AlterneraProxy.Conformance.H2specRunner do
       {:error, reason} ->
         {:error,
          "reverse TLS listener not reachable on 127.0.0.1:#{port} (#{inspect(reason)}) — " <>
-           "start the target with REVERSE_PROXY_ENABLED=true or set CONFORMANCE_REVERSE_TLS_PORT"}
+           "start the target with ALTERNERA_REVERSE_PROXY_ENABLED=true or set CONFORMANCE_REVERSE_TLS_PORT"}
     end
   end
 

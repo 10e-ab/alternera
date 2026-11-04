@@ -681,7 +681,7 @@ config :alternera_proxy,
 # reverse listener supervisor is never started and no reverse ports are open,
 # regardless of tenant configuration or licensing. Licensed via the
 # :reverse_proxy feature (Licensing).
-# Runtime overrides: REVERSE_PROXY_ENABLED / REVERSE_PROXY_TLS_PORT /
+# Runtime overrides: ALTERNERA_REVERSE_PROXY_ENABLED / REVERSE_PROXY_TLS_PORT /
 # REVERSE_PROXY_HTTP_PORT / REVERSE_PROXY_ACCEPT_WORKERS.
 config :alternera_proxy, :reverse_proxy,
   enabled: false,

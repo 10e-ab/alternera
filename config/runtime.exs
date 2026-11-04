@@ -458,7 +458,14 @@ if proxy_overrides != [], do: config(:alternera_proxy, :proxy, proxy_overrides)
 # vars override them.
 reverse_proxy_overrides =
   [
-    if(val = System.get_env("REVERSE_PROXY_ENABLED"), do: {:enabled, val == "true"}),
+    # REVERSE_PROXY_ENABLED is the old name, still read so that an installation
+    # that sets it keeps its reverse listeners after the rename.
+    if(
+      val =
+        System.get_env("ALTERNERA_REVERSE_PROXY_ENABLED") ||
+          System.get_env("REVERSE_PROXY_ENABLED"),
+      do: {:enabled, val == "true"}
+    ),
     if(val = env_int.("REVERSE_PROXY_TLS_PORT"), do: {:tls_port, val}),
     if(val = env_int.("REVERSE_PROXY_HTTP_PORT"), do: {:http_port, val}),
     if(val = env_int.("REVERSE_PROXY_ACCEPT_WORKERS"), do: {:accept_workers, val})

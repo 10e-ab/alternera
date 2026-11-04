@@ -112,7 +112,7 @@ a finding to triage, never a gate.
 | `http-garden-forward` | the same corpus through the lenient forward parser, annotated with what the reverse door did | forward proxy `:8888` | same, plus host prerequisites (below) |
 
 ```bash
-# Against the local server (reverse proxy must be enabled: REVERSE_PROXY_ENABLED=true)
+# Against the local server (reverse proxy must be enabled: ALTERNERA_REVERSE_PROXY_ENABLED=true)
 TEST_TENANT_ID=<system-test-tenant-uuid> ./conformance/run_conformance.sh h2spec
 
 # Subset — h2spec takes spec sections, Autobahn takes case-id globs

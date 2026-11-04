@@ -359,7 +359,7 @@ defmodule AlterneraProxy.Conformance.AutobahnRunner do
       {:error, reason} ->
         {:error,
          "plain reverse listener not reachable on 127.0.0.1:#{port} (#{inspect(reason)}) — " <>
-           "start the target with REVERSE_PROXY_ENABLED=true or set " <>
+           "start the target with ALTERNERA_REVERSE_PROXY_ENABLED=true or set " <>
            "CONFORMANCE_REVERSE_HTTP_PORT"}
     end
   end

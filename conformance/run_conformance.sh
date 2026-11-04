@@ -17,7 +17,7 @@
 #
 # Suites:
 #   h2spec-reverse    HTTP/2 (RFC 7540) + HPACK (RFC 7541) — needs the TLS
-#                     reverse listener (REVERSE_PROXY_ENABLED=true) and h2spec
+#                     reverse listener (ALTERNERA_REVERSE_PROXY_ENABLED=true) and h2spec
 #                     or docker. Case patterns are spec sections ("http2/6.5").
 #   h2spec-forward    The same 147 assertions through the FORWARD proxy port
 #                     over h2c, each case annotated with what the reverse
@@ -460,7 +460,7 @@ doctor_targets() {
       ok "reverse $kind listener 127.0.0.1:$port"
     else
       bad "reverse $kind listener 127.0.0.1:$port not reachable ($who)"
-      fix "REVERSE_PROXY_ENABLED=true — a BOOT-time flag, so the server must restart"
+      fix "ALTERNERA_REVERSE_PROXY_ENABLED=true — a BOOT-time flag, so the server must restart"
     fi
   done
 }

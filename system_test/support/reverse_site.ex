@@ -42,7 +42,7 @@ defmodule AlterneraProxy.SystemTest.ReverseSite do
       {:error, reason} ->
         {:skip,
          "reverse listener 127.0.0.1:#{http_port()} unreachable (#{inspect(reason)}); " <>
-           "start the proxy with REVERSE_PROXY_ENABLED=true"}
+           "start the proxy with ALTERNERA_REVERSE_PROXY_ENABLED=true"}
     end
   end
 

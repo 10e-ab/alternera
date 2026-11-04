@@ -524,7 +524,7 @@ defmodule AlterneraProxy.Conformance.TestsslRunner do
 
       :reverse ->
         "the reverse TLS listener is not reachable on 127.0.0.1:#{port} " <>
-          "(#{inspect(reason)}) — start the target with REVERSE_PROXY_ENABLED=true or set " <>
+          "(#{inspect(reason)}) — start the target with ALTERNERA_REVERSE_PROXY_ENABLED=true or set " <>
           "CONFORMANCE_REVERSE_TLS_PORT"
     end
   end

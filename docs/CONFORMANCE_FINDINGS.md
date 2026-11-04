@@ -1943,7 +1943,7 @@ case should not be read as one.
   in its section; the others are the h2spec case descriptions.
 
 * **Suite verification** needs docker and the proxy running with the
-  reverse listener enabled (`REVERSE_PROXY_ENABLED=true`, TLS on `:8443`);
+  reverse listener enabled (`ALTERNERA_REVERSE_PROXY_ENABLED=true`, TLS on `:8443`);
   each finding's "Verify with" selects only its sections. Run the full
   `h2spec-reverse` suite once at the end and compare with the baseline in
   [CONFORMANCE_TESTING.md](CONFORMANCE_TESTING.md) (147 / 110 / 36 / 1

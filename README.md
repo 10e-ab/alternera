@@ -153,7 +153,7 @@ Settings come from `.env` (see `.env.example` for the full annotated list) and
 |---|---|---|
 | Web interface | `4000` | `PORT` |
 | HTTP proxy | `8888` | `ALTERNERA_PROXY_PORT` |
-| Reverse proxy | `8443` / `8080`, disabled | `REVERSE_PROXY_ENABLED`, `REVERSE_PROXY_TLS_PORT`, `REVERSE_PROXY_HTTP_PORT` |
+| Reverse proxy | `8443` / `8080`, disabled | `ALTERNERA_REVERSE_PROXY_ENABLED`, `REVERSE_PROXY_TLS_PORT`, `REVERSE_PROXY_HTTP_PORT` |
 | Database | `postgres:postgres@localhost:5432/alternera_proxy_dev` | `DB_*` or `DATABASE_URL` |
 
 Timeouts are tunable through `ALTERNERA_PROXY_INBOUND_*` and
