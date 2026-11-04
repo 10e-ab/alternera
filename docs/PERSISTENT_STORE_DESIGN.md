@@ -160,9 +160,11 @@ a database query only when it is not in the cache.
 - **Bounded staleness:** a broadcast can be lost (a node that is cut off, a
   restart in between), so every cached entry also lives at most
   `read_cache_ms` (a store setting, default 1,000 ms; 0 turns the cache off).
-  A read can be that old at worst. One more case reaches the same bound: a
-  read that started before a write and finishes after its broadcast puts
-  the old value back. The guide says so.
+  A read can be that old at worst. A read that started before a write and
+  finishes after its drop does not put the old value back: every drop
+  bumps its store's (or tenant's) generation on the node, and a read
+  caches its answer only while the generations it took before asking the
+  database are unchanged.
 - **Expiry:** a cached entry carries the row's `expires_at` and is not served
   after it, whatever `read_cache_ms` says.
 - **Size:** at most 10,000 entries per node, and no value over 64 KiB. When it is full, the entries past their
@@ -226,7 +228,8 @@ Settled with the user on 2026-11-04:
    is `:refuse` (default; a new key answers `:store_full`) or `:evict` (delete
    the rows that expire soonest, then the oldest). See [Limits](#limits).
 2. **Values are `bytea`**, written with `term_to_binary` and read with
-   `binary_to_term(bin, [:safe])`. Every value round-trips exactly, and updates
+   `Plug.Crypto.non_executable_binary_to_term(bin, [:safe])`, which refuses
+   new atoms and funs. Every value round-trips exactly, and updates
    keep one implementation, `Store.Ops`, at the cost of two round trips in a
    transaction per update and values that cannot be read in SQL.
 3. **Each node has a local read cache**, invalidated by PubSub on every write

@@ -10,9 +10,11 @@ defmodule AlterneraProxy.Pipelines.Store.ReadCache do
   its key here at once and, through PubSub, on every other node
   (`drop/1`, `drop_store/2`), so a copy is normally replaced within
   milliseconds; `read_cache_ms` bounds how old a read can be when a
-  broadcast is lost. A read that started before a write and finishes
-  after its broadcast can also put the old value back, for at most that
-  long.
+  broadcast is lost. A read takes its store's generation here
+  (`token/1`) before it asks the database and keeps what it got only
+  while no drop of that store or its tenant has bumped it since, so a
+  read that started before a write cannot put the old value back after
+  the write's drop.
 
   The copy holds at most #{10_000} entries and no value over #{64} KiB.
   When it is full, the entries past their `read_cache_ms` go first, then
@@ -34,6 +36,7 @@ defmodule AlterneraProxy.Pipelines.Store.ReadCache do
   @max_entries 10_000
   @max_value_bytes 64 * 1024
   @counts_ms 10_000
+  @generations :pipeline_store_read_cache_generations
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
@@ -65,16 +68,31 @@ defmodule AlterneraProxy.Pipelines.Store.ReadCache do
     end
   end
 
-  @doc "Remembers a read of `key` for `read_cache_ms` (0: not at all)."
-  @spec put(tuple(), found(), non_neg_integer()) :: :ok
-  def put(_key, _found, 0), do: :ok
-  def put(_key, %{bytes: bytes}, _ms) when bytes > @max_value_bytes, do: :ok
+  @doc """
+  The generation of `key`'s store and tenant here: a drop of a key of the
+  store, of the store or of the tenant bumps it. A read takes it before
+  asking the database and hands it to `put/4`.
+  """
+  @spec token(tuple()) :: {non_neg_integer(), non_neg_integer()}
+  def token({tenant, name, _key}), do: {generation(tenant), generation({tenant, name})}
 
-  def put(key, found, read_cache_ms) do
-    if table?(@entries) do
+  @doc """
+  Remembers a read of `key` for `read_cache_ms` (0: not at all), unless a
+  drop came since `token` was taken: then the read may hold a value a
+  write has replaced.
+  """
+  @spec put(tuple(), found(), non_neg_integer(), non_neg_integer()) :: :ok
+  def put(_key, _found, 0, _token), do: :ok
+  def put(_key, %{bytes: bytes}, _ms, _token) when bytes > @max_value_bytes, do: :ok
+
+  def put(key, found, read_cache_ms, token) do
+    if table?(@entries) and token(key) == token do
       now = now_ms()
       make_room(now)
       :ets.insert(@entries, {key, found, now + read_cache_ms})
+      # A drop between the check and the insert bumped the generation
+      # before deleting; whichever came first, the stale copy goes.
+      if token(key) != token, do: :ets.delete(@entries, key)
     end
 
     :ok
@@ -143,7 +161,7 @@ defmodule AlterneraProxy.Pipelines.Store.ReadCache do
 
   @impl true
   def init(_opts) do
-    for table <- [@entries, @counts], not table?(table) do
+    for table <- [@entries, @counts, @generations], not table?(table) do
       :ets.new(table, [:set, :public, :named_table, read_concurrency: true])
     end
 
@@ -152,7 +170,12 @@ defmodule AlterneraProxy.Pipelines.Store.ReadCache do
   end
 
   @impl true
-  def handle_info({:store_read_cache_drop, what}, state) do
+  # This node dropped its own copy before broadcasting; a second drop
+  # here would bump the generation again and fail a read that began after.
+  def handle_info({:store_read_cache_drop, from, _what}, state) when from == node(),
+    do: {:noreply, state}
+
+  def handle_info({:store_read_cache_drop, _from, what}, state) do
     drop_here(what)
     {:noreply, state}
   end
@@ -166,7 +189,7 @@ defmodule AlterneraProxy.Pipelines.Store.ReadCache do
       AlterneraProxy.PubSub,
       self(),
       @topic,
-      {:store_read_cache_drop, what}
+      {:store_read_cache_drop, node(), what}
     )
 
     :ok
@@ -176,6 +199,13 @@ defmodule AlterneraProxy.Pipelines.Store.ReadCache do
   end
 
   defp drop_here(what) do
+    # Bumped before the delete: see `put/4`.
+    case what do
+      {:key, {tenant, name, _key}} -> bump({tenant, name})
+      {:store, tenant, name} -> bump({tenant, name})
+      {:tenant, tenant} -> bump(tenant)
+    end
+
     if table?(@entries) do
       case what do
         {:key, key} ->
@@ -198,6 +228,22 @@ defmodule AlterneraProxy.Pipelines.Store.ReadCache do
     if :ets.info(@entries, :size) >= @max_entries do
       :ets.select_delete(@entries, [{{:_, :_, :"$1"}, [{:"=<", :"$1", now}], [true]}])
       if :ets.info(@entries, :size) >= @max_entries, do: :ets.delete_all_objects(@entries)
+    end
+  end
+
+  # One row per store and per tenant a drop has reached on this node; a
+  # tenant's drop removes its stores' rows, its own bump covering them.
+  defp generation(of) do
+    case lookup(@generations, of) do
+      [{^of, n}] -> n
+      [] -> 0
+    end
+  end
+
+  defp bump(of) do
+    if table?(@generations) do
+      :ets.update_counter(@generations, of, 1, {of, 0})
+      if is_binary(of), do: :ets.match_delete(@generations, {{of, :_}, :_})
     end
   end
 

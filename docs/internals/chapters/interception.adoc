@@ -3904,7 +3904,8 @@ not under `$cache/`, and `clear/2`, `entries/3`, `list_keys/3`,
 take no part: the database serialises a key.
 
 * A value is stored as `:erlang.term_to_binary/1` and read with
-  `binary_to_term(bin, [:safe])`; `written_at` and `expires_at` are the
+  `Plug.Crypto.non_executable_binary_to_term(bin, [:safe])`, which
+  refuses new atoms and funs; `written_at` and `expires_at` are the
   database's `now()`, so every node reads the same times. A value that
   holds a body file (`{:file, path, size}`) is refused with
   `:store_invalid_value`.
@@ -3938,8 +3939,12 @@ take no part: the database serialises a key.
   A value over 64 KiB is not kept. A write, a delete or a clear drops the
   key or the store here and broadcasts the drop on
   `"pipeline_store_read_cache"`, which each node's `ReadCache` process
-  applies. A read that started before a write can put the old value back
-  after the broadcast, for at most `read_cache_ms`.
+  applies. Each drop also bumps a generation on that node, of the store
+  (a key's or the store's drop) or of the tenant: a read takes both
+  (`ReadCache.token/1`) before it asks the database and keeps its answer
+  only while they are unchanged, checking again after the insert, so a
+  read that started before a write cannot put the old value back after
+  the write's drop.
 * A change of kind empties the store: `Store.clear_on_every_node/2`
   clears every node's rows and deletes the store's database rows.
 

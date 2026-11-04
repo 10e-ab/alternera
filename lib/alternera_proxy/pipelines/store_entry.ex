@@ -11,8 +11,8 @@ defmodule AlterneraProxy.Pipelines.StoreEntry do
   cost. It has no actions of its own.
 
   `value` is the entry's value in the external term format
-  (`:erlang.term_to_binary/1`), read back with `binary_to_term(bin,
-  [:safe])`; `value_bytes` is its size as the store's limits measure it.
+  (`:erlang.term_to_binary/1`), read back with
+  `Plug.Crypto.non_executable_binary_to_term(bin, [:safe])`; `value_bytes` is its size as the store's limits measure it.
   `written_at` and `expires_at` are the database's clock, so every
   instance reads the same times.
   """

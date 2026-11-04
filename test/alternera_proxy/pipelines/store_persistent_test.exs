@@ -266,6 +266,28 @@ defmodule AlterneraProxy.Pipelines.StorePersistentTest do
       assert {:ok, 3, _meta} = Store.get(tenant, @ref, "k")
     end
 
+    test "a cached entry is not served past its expiry, nor kept by a read a drop overtook",
+         %{tenant: tenant} do
+      now = System.os_time(:millisecond)
+      found = %{value: 1, bytes: 10, written_ms: now - 10, expires_ms: now - 1}
+
+      gone = {tenant, "kept", "gone"}
+      :ok = ReadCache.put(gone, found, 60_000, ReadCache.token(gone))
+      assert ReadCache.get(gone) == :miss
+
+      # A read took its token, then a write to the store dropped a key
+      # before the read's answer arrived: that answer may be the old value.
+      raced = {tenant, "kept", "raced"}
+      token = ReadCache.token(raced)
+      ReadCache.drop({tenant, "kept", "other"})
+      live = %{found | expires_ms: nil}
+      :ok = ReadCache.put(raced, live, 60_000, token)
+      assert ReadCache.get(raced) == :miss
+
+      :ok = ReadCache.put(raced, live, 60_000, ReadCache.token(raced))
+      assert {:hit, ^live} = ReadCache.get(raced)
+    end
+
     test "a missing key is remembered as absent", %{tenant: tenant} do
       persistent(tenant, %{read_cache_ms: 60_000})
       assert :miss = Store.get(tenant, @ref, "later")

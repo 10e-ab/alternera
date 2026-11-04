@@ -18,7 +18,8 @@ defmodule AlterneraProxy.Pipelines.Store.Persistent do
   starts again and finds the row.
 
   **Values** are written with `:erlang.term_to_binary/1` and read with
-  `binary_to_term(bin, [:safe])`. **Times** are the database's `now()`.
+  `Plug.Crypto.non_executable_binary_to_term(bin, [:safe])`. **Times**
+  are the database's `now()`.
 
   **Reads** go through this node's `Store.ReadCache` first, for the
   store's `read_cache_ms`; every write drops the key there and on every
@@ -67,6 +68,8 @@ defmodule AlterneraProxy.Pipelines.Store.Persistent do
         answer(found)
 
       :miss ->
+        token = ReadCache.token(cache_key)
+
         with {:ok, uuid} <- uuid(tenant),
              {:ok, rows} <-
                query(
@@ -76,7 +79,7 @@ defmodule AlterneraProxy.Pipelines.Store.Persistent do
                  {tenant, name, "read"}
                ),
              {:ok, found} <- found(rows, {tenant, name}) do
-          ReadCache.put(cache_key, found, settings.read_cache_ms)
+          ReadCache.put(cache_key, found, settings.read_cache_ms, token)
           answer(found)
         end
     end
@@ -626,7 +629,9 @@ defmodule AlterneraProxy.Pipelines.Store.Persistent do
   # -- values and times -----------------------------------------------------
 
   defp decode(bin, {tenant, name}) do
-    {:ok, :erlang.binary_to_term(bin, [:safe])}
+    # Plain data only: no new atoms, and no funs a damaged or hostile row
+    # could carry.
+    {:ok, Plug.Crypto.non_executable_binary_to_term(bin, [:safe])}
   rescue
     ArgumentError ->
       Logger.error(
