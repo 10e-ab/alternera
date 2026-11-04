@@ -42,7 +42,11 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
     ManageHostnames
   }
 
+  alias AlterneraProxy.Accounts.Changes.BroadcastCallerLimitsChanged
+  alias AlterneraProxy.Accounts.Validations.UsagePlanInTenant
+
   alias AlterneraProxy.Proxy.ReverseSite.Validations.{
+    AnonymousUsagePlan,
     ClientCertificateSettings,
     FeatureLicensed,
     HostnameCount,
@@ -67,6 +71,10 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
       # refuses to destroy a certificate while any site references it —
       # nilifying here would silently contradict that app-layer guard.
       reference :server_certificate, on_delete: :restrict
+      # NO ACTION, as `ProxyUser.usage_plan`: a tenant's deletion takes its
+      # sites and plans together; `UsagePlan` refuses deleting one in use.
+      reference :default_usage_plan, on_delete: :nothing
+      reference :anonymous_usage_plan, on_delete: :nothing
     end
 
     custom_indexes do
@@ -150,7 +158,10 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
         :sign_in_methods,
         :api_key_header,
         :trusted_issuer_ids,
-        :pass_token_upstream
+        :pass_token_upstream,
+        :default_usage_plan_id,
+        :anonymous_usage_plan_id,
+        :rate_limit_fields
       ]
 
       argument :hostnames, {:array, :string} do
@@ -166,11 +177,17 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
       validate {UpstreamAllOrNone, []}
       validate {UpstreamHostAllowed, []}
       validate {ClientCertificateSettings, []}
+      validate {AnonymousUsagePlan, []}
+
+      validate {UsagePlanInTenant, attributes: [:default_usage_plan_id, :anonymous_usage_plan_id]}
 
       change {EnforceSiteLimit, []}
       change {EnforceCertificateReference, []}
       change {ManageHostnames, []}
       change {RefreshChange, []}
+
+      change {BroadcastCallerLimitsChanged,
+              attributes: [:default_usage_plan_id, :anonymous_usage_plan_id]}
     end
 
     update :update do
@@ -196,7 +213,10 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
         :sign_in_methods,
         :api_key_header,
         :trusted_issuer_ids,
-        :pass_token_upstream
+        :pass_token_upstream,
+        :default_usage_plan_id,
+        :anonymous_usage_plan_id,
+        :rate_limit_fields
       ]
 
       argument :hostnames, {:array, :string} do
@@ -210,10 +230,16 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
       validate {UpstreamAllOrNone, []}
       validate {UpstreamHostAllowed, []}
       validate {ClientCertificateSettings, []}
+      validate {AnonymousUsagePlan, []}
+
+      validate {UsagePlanInTenant, attributes: [:default_usage_plan_id, :anonymous_usage_plan_id]}
 
       change {EnforceCertificateReference, []}
       change {ManageHostnames, []}
       change {RefreshChange, []}
+
+      change {BroadcastCallerLimitsChanged,
+              attributes: [:default_usage_plan_id, :anonymous_usage_plan_id, :sign_in]}
     end
 
     update :enable do
@@ -247,6 +273,7 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
       # `reverse_sites` blocker. See the `policies do ... end` block below
       # for the matching policy split.
       change {RefreshChange, []}
+      change {BroadcastCallerLimitsChanged, []}
     end
   end
 
@@ -284,7 +311,10 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
          :sign_in_methods,
          :api_key_header,
          :trusted_issuer_ids,
-         :pass_token_upstream
+         :pass_token_upstream,
+         :default_usage_plan_id,
+         :anonymous_usage_plan_id,
+         :rate_limit_fields
        ]}
     ] do
       forbid_unless {AlterneraProxy.Policies.FeatureEnabled, feature: :client_auth}
@@ -442,6 +472,14 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
       description "Whether a token that signed a caller in (the jwt method) goes on to the upstream in its Authorization header, for an upstream that checks the same token itself. Off: the proxy removes it, as it always removes an API key."
     end
 
+    attribute :rate_limit_fields, :boolean do
+      allow_nil? false
+      default false
+      public? true
+
+      description "Whether responses carry RateLimit-Policy and RateLimit fields, telling a caller with a usage plan what it has left. They name no plan and no caller."
+    end
+
     attribute :api_key_header, :string do
       allow_nil? true
       public? true
@@ -498,6 +536,22 @@ defmodule AlterneraProxy.Proxy.ReverseSite do
       allow_nil? true
       public? true
       attribute_writable? true
+    end
+
+    belongs_to :default_usage_plan, AlterneraProxy.Accounts.UsagePlan do
+      allow_nil? true
+      public? true
+      attribute_writable? true
+
+      description "The usage plan of a caller that signed in and has none of its own (neither its proxy user nor its issuer names one). Empty: such a caller is not limited."
+    end
+
+    belongs_to :anonymous_usage_plan, AlterneraProxy.Accounts.UsagePlan do
+      allow_nil? true
+      public? true
+      attribute_writable? true
+
+      description "The usage plan of a caller that did not sign in, counted by its address. Only where sign_in is optional."
     end
   end
 

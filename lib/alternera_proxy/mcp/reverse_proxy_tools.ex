@@ -185,6 +185,18 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
         description "Whether a token that signed a caller in (jwt) goes on to the upstream in Authorization, for an upstream that checks it itself. Default false: the proxy removes it. Changing it needs the client_auth licensed feature"
       end
 
+      argument :default_usage_plan_id, :uuid do
+        description "The usage plan (list_usage_plans) of a caller that signs in with no plan of its own; null for none. Setting one needs the client_auth licensed feature"
+      end
+
+      argument :anonymous_usage_plan_id, :uuid do
+        description "The usage plan of a caller that does not sign in, counted by its address; only where sign_in is optional; null for none. Setting one needs the client_auth licensed feature"
+      end
+
+      argument :rate_limit_fields, :boolean do
+        description "Whether responses carry RateLimit-Policy and RateLimit fields for callers with a usage plan. Default false. Turning it on needs the client_auth licensed feature"
+      end
+
       run fn input, context ->
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
@@ -211,7 +223,10 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
               :sign_in_methods,
               :api_key_header,
               :trusted_issuer_ids,
-              :pass_token_upstream
+              :pass_token_upstream,
+              :default_usage_plan_id,
+              :anonymous_usage_plan_id,
+              :rate_limit_fields
             ])
             |> Map.reject(fn {_k, v} -> is_nil(v) end)
             |> Map.reject(fn {k, v} -> k == :api_key_header and v == "" end)
@@ -334,6 +349,18 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
         description "Whether a token that signed a caller in (jwt) goes on to the upstream in Authorization, for an upstream that checks it itself. Default false: the proxy removes it. Changing it needs the client_auth licensed feature"
       end
 
+      argument :default_usage_plan_id, :uuid do
+        description "The usage plan (list_usage_plans) of a caller that signs in with no plan of its own; null for none. Setting one needs the client_auth licensed feature"
+      end
+
+      argument :anonymous_usage_plan_id, :uuid do
+        description "The usage plan of a caller that does not sign in, counted by its address; only where sign_in is optional; null for none. Setting one needs the client_auth licensed feature"
+      end
+
+      argument :rate_limit_fields, :boolean do
+        description "Whether responses carry RateLimit-Policy and RateLimit fields for callers with a usage plan. Default false. Turning it on needs the client_auth licensed feature"
+      end
+
       run fn input, context ->
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
@@ -360,11 +387,18 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
               :sign_in_methods,
               :api_key_header,
               :trusted_issuer_ids,
-              :pass_token_upstream
+              :pass_token_upstream,
+              :default_usage_plan_id,
+              :anonymous_usage_plan_id,
+              :rate_limit_fields
             ])
             |> Map.reject(fn {_k, v} -> is_nil(v) end)
             |> keep_explicit_cap_nil(input.arguments)
             |> keep_explicit_key_header_nil(input.arguments)
+            |> keep_explicit_nil(
+              [:default_usage_plan_id, :anonymous_usage_plan_id],
+              input.arguments
+            )
             |> clear_upstream_on_explicit_nil(input.arguments)
 
           case Ash.get(ReverseSite, input.arguments[:reverse_site_id], get_opts(opts)) do
@@ -746,7 +780,10 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
     :sign_in_methods,
     :api_key_header,
     :trusted_issuer_ids,
-    :pass_token_upstream
+    :pass_token_upstream,
+    :default_usage_plan_id,
+    :anonymous_usage_plan_id,
+    :rate_limit_fields
   ]
 
   defp require_client_auth_license(attrs, site) do
@@ -809,6 +846,9 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
       api_key_header: site.api_key_header,
       trusted_issuer_ids: site.trusted_issuer_ids,
       pass_token_upstream: site.pass_token_upstream,
+      default_usage_plan_id: site.default_usage_plan_id,
+      anonymous_usage_plan_id: site.anonymous_usage_plan_id,
+      rate_limit_fields: site.rate_limit_fields,
       inserted_at: site.inserted_at,
       updated_at: site.updated_at
     }
@@ -827,6 +867,15 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
 
   # A null or empty key header is a write back to the default
   # (Authorization: Bearer); an omitted argument keeps the stored header.
+  # A null sent for a plan clears it; one left out keeps the current plan.
+  defp keep_explicit_nil(attrs, keys, arguments) do
+    Enum.reduce(keys, attrs, fn key, attrs ->
+      if Map.has_key?(arguments, key) and is_nil(arguments[key]),
+        do: Map.put(attrs, key, nil),
+        else: attrs
+    end)
+  end
+
   defp keep_explicit_key_header_nil(attrs, arguments) do
     if Map.has_key?(arguments, :api_key_header) and arguments.api_key_header in [nil, ""] do
       Map.put(attrs, :api_key_header, nil)

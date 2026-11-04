@@ -86,8 +86,9 @@ its deps, so such a reference fails the compile
 (xref:appendix.adoc#appendix-boundaries[Boundaries]), and
 `Proxy.InterceptorsTest` reads every proxy module's BEAM import table as a
 second check, the one that also limits the SDK calls below. From the plugin SDK the proxy
-calls `Plugin.Body`, and reaches `Plugin.Variables` through the Kernel's
-`HttpUtils`; neither calls any of them, and what `Plugin.Variables` needs from pipelines it asks of
+calls `Plugin.Body` and `Plugin.Variables.caller_key/2` (the
+<<caller-key,caller key>>), and reaches the rest of `Plugin.Variables`
+through the Kernel's `HttpUtils`; neither calls any of them, and what `Plugin.Variables` needs from pipelines it asks of
 `Plugin.Host`. The dependency runs one way: pipelines and tests call the
 proxy, never the reverse. The one name left is in the `Proxy` Ash domain,
 whose resource list holds `Testing.Test`: AshAdmin is given that domain and

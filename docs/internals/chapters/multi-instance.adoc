@@ -176,6 +176,13 @@ what it had before: `SettingsCache`'s periodic reload.
   node, so the effective limit is the configured value times the node
   count, and a rate-limit passthrough flip is decided independently on
   each node.
+* A usage plan's rate (<<usage-plans>>) is counted per node, so a caller
+  that reaches two nodes gets the rate on each. Its quota is summed over
+  the nodes through `caller_quota_usage`, but each node checks against the
+  total of its last flush and its own counts since, so the cluster lets
+  through up to what the other nodes counted in one flush interval (five
+  seconds) past the quota. A change to a plan reaches the other nodes'
+  copies by broadcast once clustered, else within the 30-second reload.
 * Rate-limit counter persistence has no node dimension; two instances
   shutting down overwrite each other.
 * Endpoint certificate files. The secure ingress serves two PEM files

@@ -948,6 +948,94 @@ header, under the tenant's redaction. An API key is always removed.
   A blocked address gets `refuse_sign_in_blocked/6`, the 429 the HTTP/1.1
   door sends, the same way. The connection carries on.
 
+[[usage-plans]]
+=== Usage plans
+
+A usage plan (`Accounts.UsagePlan`, table `usage_plans`) limits how often
+one caller may call: a rate, `rate_requests` per `rate_per_seconds`
+(1 to 3,600) with `rate_burst` at once, the burst defaulting to the rate's
+requests; a quota, `quota_requests` per calendar `quota_period` (`:day` or
+`:month`, in UTC); or both. A plan is assigned to a proxy user
+(`ProxyUser.usage_plan_id`), to an issuer's callers that map to no proxy
+user (`TrustedIssuer.unmapped_usage_plan_id`) and to a site's callers
+(`ReverseSite.default_usage_plan_id` for one that signed in,
+`anonymous_usage_plan_id` for one that did not, which a validation allows
+only where `sign_in` is `:optional`). Each assignment is of the same tenant
+(`Accounts.Validations.UsagePlanInTenant`), and its foreign key is `NO
+ACTION`, so a plan in use is not deleted: `RefuseWhileAssigned` counts the
+four columns first and names what holds it. Creating a plan, loosening one
+(`Policies.LoosensUsagePlan`: a higher rate or burst, a larger quota, a day
+quota turned into a month one, a limit removed) and assigning one need the
+`client_auth` licence; tightening, deleting and unassigning do not. Plans
+are not exported, as the users, issuers and sites they are assigned to are
+not.
+
+`Proxy.CallerLimits.Plans` keeps a copy of every tenant's plans and
+assignments in the ETS table `:caller_limit_plans`, so a request reads it
+and never the database: a row `{tenant_id, :tenant}` for a tenant with any
+assignment, then one per assignment, `{tenant_id, :user | :issuer |
+:site_default | :site_anonymous, id}` to the plan. It loads every tenant at
+start, one tenant on `{:caller_limits_changed, tenant_id}` on the topic
+`"caller_limits:changes"`, which every write to a plan or an assignment
+broadcasts after its transaction
+(`Accounts.Changes.BroadcastCallerLimitsChanged`), and every tenant again
+every 30 seconds in case a broadcast was missed. A reload inserts the new
+rows before it deletes the ones that went; a failed one is logged and keeps
+what was loaded.
+
+`Plans.plan_for/4` picks the caller's plan: its proxy user's; for a JWT
+caller mapped to no proxy user, its issuer's; at a site, for a caller that
+signed in, the site's default; at an `:optional` site, for one that did
+not, the anonymous plan. An `:open` site limits no one, and the forward door
+reads only a proxy user's plan.
+
+`Proxy.CallerLimits.check/5` counts one request under the
+<<caller-key,caller key>> (an internal replay has none and is not counted)
+in a bucket, `site:<reverse_site_id>` or `forward`, so a plan limits a
+caller at each site apart. It peeks at the quota without counting, checks
+the rate, then counts the quota, so a request the rate refuses takes
+nothing of the quota and one the quota refuses nothing of the rate. It
+answers `:unlimited`, `{:ok, fields}` or `{:refuse, :rate_limited |
+:quota_exceeded, retry_after_ms, fields}`.
+
+* The rate (`CallerLimits.Rate`) is the generic cell rate algorithm: one
+  theoretical arrival time per key in monotonic microseconds, in the ETS
+  table `:caller_limit_rate`. A request passes when the TAT less the
+  tolerance `T × (burst − 1)` is not after now, `T` being
+  `rate_per_seconds / rate_requests`, and moves the TAT on by `T`; a
+  refusal moves nothing and waits until that holds. The write is a
+  compare-and-swap (`:ets.select_replace/2`), retried up to 16 times when
+  another request moved the key in between, then refused. A sweep every
+  minute drops keys whose TAT has passed, which hold a full burst.
+* The quota (`CallerLimits.Quota`) counts in the ETS table
+  `:caller_limit_quota`, a row per tenant, bucket, caller key, period and
+  window start holding what this node counted since its last flush and the
+  total the database held then. A request passes while the two together
+  are under the quota; a refused one counts nothing and waits until the
+  window ends.
+* `CallerLimits.Flusher` owns the quota table. Every
+  `caller_limits_flush_ms` (5,000) it takes each row's pending count out,
+  adds them to `caller_quota_usage` in one upsert per 500 rows (`used =
+  used + EXCLUDED.used ... RETURNING`), and sets each row's total to what
+  came back; rows with nothing pending are read back with one `SELECT`. A
+  failed write puts the counts back and logs an error, and the next tick
+  tries again. Rows of ended windows are dropped from the table once
+  flushed, and once an hour rows of windows that ended more than
+  `caller_quota_retention_days` (90) ago are deleted. Each tick that wrote
+  or read emits `[:alternera_proxy, :caller_limits, :flush]`.
+
+`CallerLimits.Fields` writes what a check found in the shape of the IETF
+draft's `RateLimit-Policy` and `RateLimit` fields, a `"rate"` and a
+`"quota"` item: `q` the burst or quota, `w` the plan's period or the
+window's length in seconds, `r` what is left, `t` the seconds until a full
+burst or the window's end. A refusal adds `Retry-After` in whole seconds,
+at least one. `ReverseSite.rate_limit_fields` (false by default) asks for
+the two fields on the responses a site passes.
+
+The three processes run under `CallerLimits.Supervisor`, after
+`AuthRateLimiter` in `Proxy.Supervisor`, one for one; each owns its table,
+so a restart starts it empty.
+
 === Write errors
 
 The site and certificate resources refuse a write with an error of their

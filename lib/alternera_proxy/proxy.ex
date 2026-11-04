@@ -23,6 +23,7 @@ defmodule AlterneraProxy.Proxy do
     resource AlterneraProxy.Proxy.CertificateError
     resource AlterneraProxy.Proxy.ReverseSite
     resource AlterneraProxy.Proxy.ReverseSiteHostname
+    resource AlterneraProxy.Proxy.CallerLimits.Usage
     resource AlterneraProxy.Testing.Test
 
     resource AlterneraProxy.Proxy.PassthroughStats

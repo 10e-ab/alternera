@@ -276,3 +276,12 @@ config :alternera_proxy, :monitoring, socket_monitor_notifications: false
 # starts one; at the production ten minutes they would fill
 # `Editing.SessionSupervisor`'s 200 children within a run.
 config :alternera_proxy, :editing_idle_ms, 100
+
+# Usage plans: the plan copy's boot load and broadcast reloads, and the quota
+# flusher's tick, would query outside every test's sandbox. Tests call
+# `CallerLimits.Plans.reload/1` and `CallerLimits.Flusher.flush/1` instead.
+config :alternera_proxy, :caller_limits,
+  caller_limits_flush_ms: 5_000,
+  caller_quota_retention_days: 90,
+  plans_autoload: false,
+  flusher_tick: false

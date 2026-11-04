@@ -26,6 +26,13 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
     repo AlterneraProxy.Repo
 
     migration_defaults auth_methods: "nil"
+
+    references do
+      # NO ACTION, checked at the end of the statement: a tenant's deletion
+      # cascades to its users and its plans together. `UsagePlan` refuses
+      # deleting a plan that is assigned, with the reason.
+      reference :usage_plan, on_delete: :nothing
+    end
   end
 
   json_api do
@@ -158,6 +165,7 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
         :token_scopes,
         :all_reverse_sites,
         :reverse_site_ids,
+        :usage_plan_id,
         :test_control_headers,
         :relay_client_address,
         :pipelines_may_act_as,
@@ -226,6 +234,7 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
         :token_scopes,
         :all_reverse_sites,
         :reverse_site_ids,
+        :usage_plan_id,
         :test_control_headers,
         :relay_client_address,
         :pipelines_may_act_as,
@@ -355,13 +364,13 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
     end
 
     # Groups (what `caller_group` conditions match on), the scopes the
-    # token endpoint may grant and the reverse sites a user may sign in at
-    # are part of the licensed client auth. Moving them back to their
+    # token endpoint may grant, the reverse sites a user may sign in at and
+    # its usage plan are part of the licensed client auth. Moving them back to their
     # defaults stays free, so a lapsed installation can still empty them.
     policy [
       action_type([:create, :update]),
       {AlterneraProxy.Policies.ChangingAnyAttribute,
-       attributes: [:groups, :token_scopes, :all_reverse_sites, :reverse_site_ids]}
+       attributes: [:groups, :token_scopes, :all_reverse_sites, :reverse_site_ids, :usage_plan_id]}
     ] do
       forbid_unless {AlterneraProxy.Policies.FeatureEnabled, feature: :client_auth}
       authorize_if always()
@@ -401,6 +410,10 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
   end
 
   changes do
+    change {AlterneraProxy.Accounts.Changes.BroadcastCallerLimitsChanged,
+            attributes: [:usage_plan_id]},
+           on: [:create, :update, :destroy]
+
     # Disabling, deleting, regenerating a password or editing a proxy user must
     # take effect on the next request, not up to auth_cache_ttl_ms later.
     # :regenerate is an update action, so it is covered by :update.
@@ -416,6 +429,12 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
     # :update.
     change AlterneraProxy.SSL.Changes.RefreshProxyClientCertStore,
       on: [:update, :destroy]
+  end
+
+  validations do
+    validate {AlterneraProxy.Accounts.Validations.UsagePlanInTenant,
+              attributes: [:usage_plan_id]},
+             on: [:create, :update]
   end
 
   multitenancy do
@@ -615,6 +634,14 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
     has_many :ip_addresses, AlterneraProxy.Accounts.ProxyIpAddress
     has_many :client_certificates, AlterneraProxy.SSL.ProxyClientCertificate
     has_many :api_keys, AlterneraProxy.Accounts.ProxyUserApiKey
+
+    belongs_to :usage_plan, AlterneraProxy.Accounts.UsagePlan do
+      allow_nil? true
+      public? true
+      attribute_writable? true
+
+      description "The usage plan this user's requests are counted against, at the forward door and at every reverse site. Empty: the site's default plan applies at a reverse site, and none at the forward door."
+    end
   end
 
   calculations do

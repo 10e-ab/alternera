@@ -16,8 +16,11 @@ defmodule AlterneraProxy.Accounts.TrustedIssuer do
   string or a list; `scp` is another common name) for a pipeline's access
   block.
 
-  Creating an issuer, or changing what it trusts, needs the `client_auth`
-  licence. Renaming one, turning it off and deleting it never do.
+  `unmapped_usage_plan_id` is the usage plan its unmapped callers are
+  counted against, each by its subject (`Proxy.CallerLimits`).
+
+  Creating an issuer, or changing what it trusts or its plan, needs the
+  `client_auth` licence. Renaming one, turning it off and deleting it never do.
   """
 
   use Ash.Resource,
@@ -33,7 +36,8 @@ defmodule AlterneraProxy.Accounts.TrustedIssuer do
     :subject_claim,
     :scope_claim,
     :groups_claim,
-    :accept_unmapped_subjects
+    :accept_unmapped_subjects,
+    :unmapped_usage_plan_id
   ]
 
   postgres do
@@ -42,6 +46,7 @@ defmodule AlterneraProxy.Accounts.TrustedIssuer do
 
     references do
       reference :tenant, on_delete: :delete
+      reference :unmapped_usage_plan, on_delete: :nothing
     end
   end
 
@@ -107,6 +112,16 @@ defmodule AlterneraProxy.Accounts.TrustedIssuer do
 
   changes do
     change AlterneraProxy.Accounts.Changes.ForgetTrustedIssuer, on: [:create, :update, :destroy]
+
+    change {AlterneraProxy.Accounts.Changes.BroadcastCallerLimitsChanged,
+            attributes: [:unmapped_usage_plan_id]},
+           on: [:create, :update, :destroy]
+  end
+
+  validations do
+    validate {AlterneraProxy.Accounts.Validations.UsagePlanInTenant,
+              attributes: [:unmapped_usage_plan_id]},
+             on: [:create, :update]
   end
 
   multitenancy do
@@ -199,6 +214,14 @@ defmodule AlterneraProxy.Accounts.TrustedIssuer do
     end
 
     has_many :subjects, AlterneraProxy.Accounts.ProxyUserJwtSubject
+
+    belongs_to :unmapped_usage_plan, AlterneraProxy.Accounts.UsagePlan do
+      allow_nil? true
+      public? true
+      attribute_writable? true
+
+      description "The usage plan of the callers this provider signs in with no proxy user, each counted by its subject. Empty: the site's default plan applies."
+    end
   end
 
   identities do
