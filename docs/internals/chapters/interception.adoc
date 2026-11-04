@@ -3921,7 +3921,8 @@ take no part: the database serialises a key.
   `Store.ReadCache.counts/1`, at most 10 s old, refreshed with a
   `count(*)` when stale and adjusted by each insert, delete and eviction.
   A new key in a full store answers `:store_full` with `when_full:
-  :refuse`; a key that is there is still written. With `:evict` the write
+  :refuse`; a key that is there is still written. With `:evict` a key
+  that is there is replaced the same way, evicting nothing; a new one
   first deletes up to 10 other rows of the store in its transaction,
   `ORDER BY expires_at NULLS LAST, written_at`, and counts them as
   evictions.

@@ -230,7 +230,8 @@ entries or bytes:
 - **Refuse** (the default): the step fails with `store_full`. A key that
   is already there can still be written.
 - **Evict**: the entries that expire soonest, then the oldest, are
-  removed to make room.
+  removed to make room. Writing a key that is already there removes
+  nothing.
 
 **Read cache (ms)** lets each instance answer a read from its own copy of
 an entry for that long (1000 by default; 0 always asks the database). A

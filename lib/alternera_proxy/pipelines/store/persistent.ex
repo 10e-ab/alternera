@@ -223,15 +223,13 @@ defmodule AlterneraProxy.Pipelines.Store.Persistent do
           not full?(uuid, store, bytes, limits) ->
             upsert(row, opts.if_absent, store)
 
+          # A key that is there is replaced without evicting: the write
+          # adds no entry. Only a new one makes room.
           settings.when_full == :evict ->
-            transaction(store, "write", fn ->
-              evict!(row, store)
-
-              case upsert(row, opts.if_absent, store) do
-                {:ok, new?} -> new?
-                {:error, reason} -> Repo.rollback(reason)
-              end
-            end)
+            case put_when_full(row, opts.if_absent, store) do
+              {:error, :store_full} -> evict_and_put(row, opts.if_absent, store)
+              replaced_or_error -> replaced_or_error
+            end
 
           true ->
             put_when_full(row, opts.if_absent, store)
@@ -246,6 +244,17 @@ defmodule AlterneraProxy.Pipelines.Store.Persistent do
 
       if match?({:ok, _new?}, result), do: :ok, else: result
     end
+  end
+
+  defp evict_and_put(row, if_absent, store) do
+    transaction(store, "write", fn ->
+      evict!(row, store)
+
+      case upsert(row, if_absent, store) do
+        {:ok, new?} -> new?
+        {:error, reason} -> Repo.rollback(reason)
+      end
+    end)
   end
 
   # One statement. With `if_absent` a live row stops it (no row returned);
@@ -268,8 +277,9 @@ defmodule AlterneraProxy.Pipelines.Store.Persistent do
     end
   end
 
-  # A full store that refuses new keys: only a key that is there may be
-  # written.
+  # A full store: only a key that is there may be written here, and
+  # `:store_full` says the key is new (a store that evicts then makes
+  # room).
   defp put_when_full(row, true = _if_absent, store) do
     case query(
            "SELECT 1 FROM #{@table} WHERE #{@pk} AND #{@live}",

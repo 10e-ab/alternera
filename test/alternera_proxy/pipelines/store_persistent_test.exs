@@ -242,6 +242,23 @@ defmodule AlterneraProxy.Pipelines.StorePersistentTest do
       assert %{evictions: evictions} = Store.stats(tenant, @ref)
       assert evictions >= 1
     end
+
+    test "evict replaces a key that is there without evicting another", %{tenant: tenant} do
+      persistent(tenant, %{max_entries: 2, when_full: :evict})
+      limits = fn -> Limits.resolve(tenant, @ref) end
+
+      :ok = Store.put(tenant, @ref, "a", 1, limits: limits.())
+      :ok = Store.put(tenant, @ref, "b", 1, limits: limits.())
+
+      assert :ok = Store.put(tenant, @ref, "a", 2, limits: limits.())
+
+      assert {:error, :store_key_exists} =
+               Store.put(tenant, @ref, "b", 3, limits: limits.(), if_absent: true)
+
+      assert {:ok, 2, _meta} = Store.get(tenant, @ref, "a")
+      assert {:ok, 1, _meta} = Store.get(tenant, @ref, "b")
+      assert %{evictions: 0} = Store.stats(tenant, @ref)
+    end
   end
 
   describe "read cache" do
