@@ -675,7 +675,10 @@ and up, and the total in grey; a last-level group with a single exchange
 is drawn as the row itself. A row shows the timestamp, method, status,
 URL without its query string and response time, and expands into the
 same detail view as the table, fetched again each time it is opened.
-The chevron expands a group one level. Holding Alt (Option on a Mac)
+The chevron expands a group one level; when the group's only child is a
+level with no value, such as **(no host)** or **(unknown)**, that level
+opens with it, down to the first real choice, and a lone row at the
+end opens too. Holding Alt (Option on a Mac)
 while clicking a group collapses everything open beneath it and leaves
 the group itself open; if nothing beneath is open, the same click
 expands one more level. On a row it collapses that row and its

@@ -2387,7 +2387,10 @@ sorts under the host it serves. The pipelines **Default Organize
 By** on the tenant's [**Tree views**](tenant-settings.md#tree-views)
 card replaces the `host` default, keeping only keys your pipelines
 carry. **+ Add level** nests another key
-below; pipelines without the key gather under **(no key)**. With more
+below; pipelines without the key gather under **(no key)**. Opening a
+group whose only child is such a **(no key)** level opens that level
+too, on down to the first level with a choice in it, and opens the
+pipeline at the bottom when it is the only one. With more
 than one key, drag a pill to change the nesting order. **Collapse
 all** folds the tree, and Alt-clicking a chevron folds or opens a whole
 branch. Each group has **Enable all**, **Disable all** and **Delete all**

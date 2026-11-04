@@ -580,6 +580,33 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
     end
   end
 
+  # Opening a group also opens the "(no …)" levels under it and, at the end
+  # of such a chain, the one test there (see `TreePaths.missing_chain/1`):
+  # `{paths, test | nil}`, the test still to be loaded like a clicked row.
+  defp missing_chain(socket, path) do
+    case TreePaths.find_group(socket.assigns[:labels_tree] || [], path) do
+      nil ->
+        {[], nil}
+
+      group ->
+        case TreePaths.missing_chain(group) do
+          {paths, {:test, test, leaf_path}} -> {paths ++ [leaf_path], test}
+          {paths, _} -> {paths, nil}
+        end
+    end
+  end
+
+  # What an opened test row shows: its executions and, for the diffs, the
+  # test reloaded with its update candidates.
+  defp load_expanded_test(socket, test_id) do
+    socket =
+      if Map.has_key?(socket.assigns.test_executions, test_id),
+        do: socket,
+        else: load_test_executions(socket, test_id)
+
+    load_tree_test_with_candidates(socket, test_id)
+  end
+
   defp apply_expanded(socket, expanded) do
     send(self(), {:tests_list_tab_expanded_changed, expanded})
     assign(socket, :labels_expanded, expanded)
@@ -1229,15 +1256,23 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
   defp do_handle_event("toggle_labels_node", %{"path" => path}, socket) do
     labels_expanded = socket.assigns.labels_expanded
 
-    labels_expanded =
+    {labels_expanded, leaf_test} =
       if MapSet.member?(labels_expanded, path) do
-        MapSet.delete(labels_expanded, path)
+        {MapSet.delete(labels_expanded, path), nil}
       else
-        MapSet.put(labels_expanded, path)
+        {paths, leaf_test} = missing_chain(socket, path)
+        {MapSet.union(labels_expanded, MapSet.new([path | paths])), leaf_test}
       end
 
     socket = assign(socket, :labels_expanded, labels_expanded)
     send(self(), {:tests_list_tab_expanded_changed, labels_expanded})
+
+    socket =
+      case leaf_test do
+        nil -> socket
+        test -> load_expanded_test(socket, to_string(test.id))
+      end
+
     {:noreply, socket}
   end
 
@@ -1257,13 +1292,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
 
     socket =
       if is_expanding do
-        socket =
-          if Map.has_key?(socket.assigns.test_executions, test_id),
-            do: socket,
-            else: load_test_executions(socket, test_id)
-
-        # Reload the test with update_candidates so the expanded view can show diffs
-        load_tree_test_with_candidates(socket, test_id)
+        load_expanded_test(socket, test_id)
       else
         assign(socket, :test_executions, Map.delete(socket.assigns.test_executions, test_id))
       end
@@ -4010,6 +4039,7 @@ defmodule AlterneraProxyWeb.Tests.TestsListTab do
          %{
            key: key,
            value: "(no #{key})",
+           missing?: true,
            path: path_string,
            count: length(without_key),
            children: children

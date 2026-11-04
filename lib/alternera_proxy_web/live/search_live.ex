@@ -1166,17 +1166,14 @@ defmodule AlterneraProxyWeb.SearchLive do
   def handle_event("toggle_tree_node", %{"path" => path}, socket) do
     expanded = socket.assigns.tree_expanded
 
-    expanded =
+    socket =
       if MapSet.member?(expanded, path) do
-        MapSet.delete(expanded, path)
+        assign(socket, :tree_expanded, MapSet.delete(expanded, path))
       else
-        MapSet.put(expanded, path)
+        expand_tree_node(socket, path)
       end
 
-    {:noreply,
-     socket
-     |> assign(:tree_expanded, expanded)
-     |> push_view_state_to_url()}
+    {:noreply, push_view_state_to_url(socket)}
   end
 
   def handle_event("toggle_tree_exchange", %{"id" => id}, socket) do
@@ -6481,6 +6478,7 @@ defmodule AlterneraProxyWeb.SearchLive do
            %{
              key: key,
              value: value,
+             missing?: missing_group_value?(value),
              path: path,
              count: length(group_exchanges),
              error_count: Enum.count(group_exchanges, &target.tree_error?/1),
@@ -6489,6 +6487,15 @@ defmodule AlterneraProxyWeb.SearchLive do
       end
     end)
   end
+
+  # The labels the targets' `tree_group_value/2` give a row with no value for
+  # the key: such a level is walked through when its parent opens
+  # (`TreePaths.missing_chain/1`). Exact labels, not a "(no " prefix, so a
+  # real value that happens to read like one is not taken for missing; a
+  # target that adds a new label adds it here.
+  @missing_group_values ["(no host)", "(no url)", "(unknown)", "(none)"]
+
+  defp missing_group_value?(value), do: value in @missing_group_values
 
   # Content-keyed stable path segment: keeps expand state attached to the same
   # logical group across rebuilds (resort, add/remove keys, page changes).
@@ -6703,6 +6710,40 @@ defmodule AlterneraProxyWeb.SearchLive do
 
       children ->
         {path, children}
+    end
+  end
+
+  # Opening a group also opens the "(no …)" levels under it and, at the end
+  # of such a chain, the one exchange there (see `TreePaths.missing_chain/1`),
+  # fetched like a clicked row.
+  defp expand_tree_node(socket, path) do
+    {paths, leaf} =
+      case TreePaths.find_group(socket.assigns.tree_nodes || [], path) do
+        nil -> {[], nil}
+        group -> TreePaths.missing_chain(group)
+      end
+
+    socket =
+      assign(
+        socket,
+        :tree_expanded,
+        MapSet.union(socket.assigns.tree_expanded, MapSet.new([path | paths]))
+      )
+
+    case leaf do
+      # Keyed as a click keys it: `phx-value-id` arrives as a string.
+      {:exchange, exchange, _leaf_path} ->
+        id = to_string(exchange.id)
+
+        socket
+        |> assign(
+          :tree_expanded_exchanges,
+          MapSet.put(socket.assigns.tree_expanded_exchanges, id)
+        )
+        |> maybe_fetch_tree_exchange_details(id)
+
+      _ ->
+        socket
     end
   end
 

@@ -54,7 +54,10 @@ your tests carry; without a usable key the tree groups by `host`, or by
 the first key alphabetically. **Organize by:** shows one pill per key,
 removable with its × and draggable when there are several; **+ Add
 level** nests another key, and tests without it gather under
-`(no <key>)`. **Collapse all** appears once a group is open, and
+`(no <key>)`. Opening a group whose only child is such a level opens
+that level too, on down to the first level with a choice in it, and
+opens the test at the bottom when it is the only one. **Collapse all**
+appears once a group is open, and
 Alt-clicking a chevron (Option on a Mac) collapses everything below a
 group or opens one more level. The tree always shows every matching
 test.
