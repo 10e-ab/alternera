@@ -30,10 +30,11 @@ defmodule AlterneraProxy.Mcp.StoreTools do
   @per_instance "Entries are kept in memory on this proxy instance only, and are lost when it restarts."
   @synchronized "A synchronized store: one value per key across the cluster's instances, kept in memory on the instance that owns the key and lost when it restarts."
   @persistent "A persistent store: its entries are in the database, shared by every instance and kept through restarts."
+  @list_note "A local store keeps its entries in memory on this proxy instance only, and loses them when it restarts. Each store's own note says how its entries are kept."
 
   actions do
     action :list_stores, :map do
-      description "The tenant's stores on this instance, with their counters and settings."
+      description "The tenant's stores, with their counters, settings and a note on how each keeps its entries (a local store's counters are this instance's)."
 
       run fn _input, context -> list_stores(context) end
     end
@@ -159,12 +160,13 @@ defmodule AlterneraProxy.Mcp.StoreTools do
       {:ok,
        %{
          instance: InstanceIdentity.id(),
-         note: @per_instance,
+         note: @list_note,
          tenant: Store.tenant_stats(tenant),
          stores:
            Enum.map(names, fn name ->
              config = Map.get(configs, name)
-             store_summary(name, store_stats(tenant, name, Map.get(named, name), config), config)
+             stats = store_stats(tenant, name, Map.get(named, name), config)
+             store_summary(name, stats, config, note(tenant, {:named, name}))
            end),
          cache_containers: private
        }}
@@ -178,9 +180,10 @@ defmodule AlterneraProxy.Mcp.StoreTools do
 
   defp store_stats(_tenant, _name, here, _config), do: here
 
-  defp store_summary(name, stats, config) do
+  defp store_summary(name, stats, config, note) do
     %{
       name: name,
+      note: note,
       stats:
         stats ||
           %{entries: 0, bytes: 0, disk_bytes: 0, evictions: 0, hits: 0, misses: 0, bypasses: 0},

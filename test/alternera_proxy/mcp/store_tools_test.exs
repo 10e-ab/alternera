@@ -49,6 +49,28 @@ defmodule AlterneraProxy.Mcp.StoreToolsTest do
     assert %{max_entries: 10} = Enum.find(result.stores, &(&1.name == "configured")).config
   end
 
+  test "list_stores says how each store keeps its entries", %{admin: admin, tenant: t} do
+    features = Application.get_env(:alternera_proxy, :features, %{})
+
+    AlterneraProxy.Licensing.put_test_override(
+      :features,
+      Map.merge(features, %{synchronized_store: true, persistent_store: true})
+    )
+
+    for {name, kind} <- [{"shared", :synchronized}, {"kept", :persistent}] do
+      {:ok, _} = StoreConfig.upsert(t.id, name, %{kind: kind}, authorize?: false, tenant: t.id)
+    end
+
+    assert {:ok, result} = run(:list_stores, %{}, admin, t)
+    assert result.note =~ "A local store"
+    notes = Map.new(result.stores, &{&1.name, &1.note})
+
+    assert notes["counters"] =~ "on this proxy instance only"
+    assert notes["shared"] =~ "A synchronized store"
+    assert notes["kept"] =~ "in the database"
+    refute notes["kept"] =~ "this proxy instance only"
+  end
+
   test "get_store_entry returns a value, but not a secret store's", %{viewer: viewer, tenant: t} do
     assert {:ok, %{found: true, value: 3}} =
              run(:get_store_entry, %{store: "counters", key: "hits"}, viewer, t)
