@@ -394,7 +394,11 @@ defmodule AlterneraProxy.Pipelines.Store do
   def stats(tenant, store_ref) do
     tenant
     |> everywhere(store_ref, :stats_here, [tenant, store_ref])
-    |> Enum.reduce(fn more, acc -> Map.merge(acc, more, fn _k, a, b -> a + b end) end)
+    # Zeros to start from: no member may answer (this node is a member
+    # while its ring runs, but not while it restarts).
+    |> Enum.reduce(Table.zero_stats(), fn more, acc ->
+      Map.merge(acc, more, fn _k, a, b -> a + b end)
+    end)
   end
 
   @doc false
