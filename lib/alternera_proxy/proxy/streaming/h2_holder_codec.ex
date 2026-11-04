@@ -50,10 +50,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   }
 
   alias AlterneraProxy.Proxy.AuthRateLimiter
-  alias AlterneraProxy.Proxy.CallerLimits
   alias AlterneraProxy.Proxy.AuthRenewal
   alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.BridgePolicy
+  alias AlterneraProxy.Proxy.CallerLimits
   alias AlterneraProxy.Proxy.CertificateErrorRecorder
   alias AlterneraProxy.Proxy.ConnectionRecorder
   alias AlterneraProxy.Proxy.ConnectionTracker

@@ -15,6 +15,8 @@ defmodule AlterneraProxy.Mcp.UsagePlanToolsTest do
   alias AlterneraProxy.Mcp.AdminTools
   alias AlterneraProxy.Mcp.ReverseProxyTools
   alias AlterneraProxy.Mcp.UsagePlanTools
+  alias AlterneraProxy.Proxy.CallerLimits
+  alias AlterneraProxy.Proxy.CallerLimits.Quota
   alias AlterneraProxy.ReverseProxyTestHelpers, as: RP
   alias AlterneraProxy.TestHelpers
 
@@ -238,12 +240,10 @@ defmodule AlterneraProxy.Mcp.UsagePlanToolsTest do
   end
 
   test "a caller's usage is shown and reset; reset needs no licence", ctx do
-    alias AlterneraProxy.Proxy.CallerLimits.Quota
-
     user = TestHelpers.create_proxy_user(ctx.tenant, %{auth_methods: []})
     key = {ctx.tenant.id, "forward", "user:" <> user.id}
     limit = %{requests: 10, period: :day}
-    on_exit(fn -> AlterneraProxy.Proxy.CallerLimits.forget(ctx.tenant.id, "user:" <> user.id) end)
+    on_exit(fn -> CallerLimits.forget(ctx.tenant.id, "user:" <> user.id) end)
 
     for _ <- 1..3, do: {:ok, _} = Quota.count(Quota.table(), key, limit, DateTime.utc_now())
 

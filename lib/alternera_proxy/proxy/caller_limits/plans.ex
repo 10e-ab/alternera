@@ -32,6 +32,7 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Plans do
   require Logger
 
   alias AlterneraProxy.Accounts.Changes.BroadcastCallerLimitsChanged
+  alias AlterneraProxy.Proxy.CallerLimits
   alias AlterneraProxy.Repo
 
   @table :caller_limit_plans
@@ -162,7 +163,7 @@ defmodule AlterneraProxy.Proxy.CallerLimits.Plans do
   # A caller reset on some node (`CallerLimits.reset/3`): this node's
   # counts of it go too.
   def handle_info({:caller_limits_reset, tenant_id, caller_key}, state) do
-    AlterneraProxy.Proxy.CallerLimits.forget(tenant_id, caller_key)
+    CallerLimits.forget(tenant_id, caller_key)
     {:noreply, state}
   end
 
