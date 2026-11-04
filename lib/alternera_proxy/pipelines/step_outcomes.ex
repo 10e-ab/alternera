@@ -34,6 +34,7 @@ defmodule AlterneraProxy.Pipelines.StepOutcomes do
     :type,
     :error_type,
     :branch,
+    :branch_name,
     :caught,
     :cache,
     :time_us,

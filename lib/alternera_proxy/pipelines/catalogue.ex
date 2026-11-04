@@ -145,6 +145,53 @@ defmodule AlterneraProxy.Pipelines.Catalogue do
   end
 
   @doc """
+  Every installed plugin (`PluginRegistry.all/0`), in registry order, as a
+  short row: its id, name, description, `source` (`built_in` for the ones
+  the proxy ships, `configured` for one installed from the `:plugins`
+  application key, `experimental` for one installed only while
+  `:experimental_plugins` is set), the OTP application and version it
+  comes from, its licence `feature` (nil when it has none) and whether
+  this installation may use it (`licensed`). `plugins/0` has the settings,
+  phases and outputs.
+  """
+  @spec installed() :: [map()]
+  def installed, do: Enum.map(PluginRegistry.all(), &installed_plugin/1)
+
+  defp installed_plugin(plugin) do
+    meta = plugin.__plugin__()
+    app = plugin_app(plugin)
+
+    %{
+      id: meta.id,
+      name: meta.name,
+      description: meta.description,
+      source: Atom.to_string(PluginRegistry.source(plugin)),
+      app: if(app, do: Atom.to_string(app)),
+      version: app_version(app),
+      feature: if(meta.feature, do: Atom.to_string(meta.feature)),
+      licensed: PluginRegistry.licensed?(plugin)
+    }
+  end
+
+  defp plugin_app(plugin) do
+    Code.ensure_loaded!(plugin)
+
+    case :application.get_application(plugin) do
+      {:ok, app} -> app
+      :undefined -> nil
+    end
+  end
+
+  defp app_version(nil), do: nil
+
+  defp app_version(app) do
+    case Application.spec(app, :vsn) do
+      nil -> nil
+      vsn -> to_string(vsn)
+    end
+  end
+
+  @doc """
   Whether a step of `plugin` stops itself at its time left and keeps its
   policy (Script, Call, For each, Request); any other step is stopped at
   its timeout with the process running it (`Pipelines.StepWatchdog`),

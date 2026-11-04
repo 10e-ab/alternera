@@ -1654,7 +1654,10 @@ branch is decided the first time the choice is reached and kept in the
 exchange's `decisions`, keyed by the pipeline's scope and the choice's id
 or path, so the body phase of the section follows the branch the head
 phase took even when a step changed what the condition read. The outcome
-is `:branched` with `branch` (an index, `"otherwise"` or nil).
+is `:branched` with `branch` (an index, `"otherwise"` or nil) and
+`branch_name`: the taken branch's description, else its id, else nil
+(`Runner.Prepare` keeps it on the prepared branch as `name`; nil for
+Otherwise and for no branch).
 
 A choice after a body step waits for the body, as a Respond or Fail
 does: `prepare_choice/4` sets `waits?` when `body_seen?` holds at its

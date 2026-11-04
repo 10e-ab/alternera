@@ -306,7 +306,9 @@ for later requests ([cache containers](caching-and-store.md#cache-containers)).
 A **choice** runs one of its branches. Each branch has **When**
 conditions and steps, and, behind its own **Id & description** toggle,
 an optional id (a [slug](#step-ids) no other branch of the choice has,
-shown after "Branch N") and description. The first branch whose
+shown after "Branch N") and description. The description titles the
+branch's lane on the canvas, and a run's record names the branch it
+took by its description, else its id. The first branch whose
 conditions all hold runs, else the **Otherwise** steps, if any; the
 steps after the choice run either way. A new branch starts with no
 condition: pick one from **Add condition...**. In the editor a branch's
@@ -815,7 +817,9 @@ branch of a Choice in On error already names is marked handled.
 listed type not handled yet, each with an **Error** condition on that
 type and no steps. When On error already holds a Choice that switches on
 error types, the button adds branches for the new types to it instead,
-and never removes one.
+and never removes one. With that Choice there, each type not handled
+yet also has a **+ branch** button on its own row, which adds the
+branch for that type alone.
 
 **One handler for many pipelines.** A pipeline that matches first, with
 a Continue, wraps every pipeline after it on the same host. Put its
@@ -3997,7 +4001,7 @@ not recorded.
 | `unlicensed`  | The plugin's gate is not licensed; the step did not run |
 | `unavailable` | The plugin is not installed, or the stored settings could not be prepared; the error is shown |
 | `failed`      | The step failed; its error type and message are shown. Under **on failure: go on** the exchange carried on without it, otherwise [the error was handled or the exchange failed closed](#when-a-step-fails) |
-| `branched`    | A choice; the branch it took (its number, `otherwise`, or none) |
+| `branched`    | A choice; the branch it took (its number and its description or id, `otherwise`, or none) |
 | `caught`      | A try's catch ran for a failure in it |
 | `called`      | A Call pipeline step; the called pipeline's step outcomes are listed under it |
 | `responded`   | A Respond step answered the exchange |

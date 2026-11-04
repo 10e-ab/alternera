@@ -76,6 +76,25 @@ defmodule AlterneraProxy.Pipelines.ChoiceTest do
            ] = result.outcomes
   end
 
+  test "the taken branch's name is recorded: its description, else its id" do
+    named = fn branch_fields ->
+      node = choice([{[header_is("X-Type", "priority")], [set("X-Branch", "priority")]}])
+      node = update_in(node, ["branches", Access.at(0)], &Map.merge(&1, branch_fields))
+
+      result =
+        Runner.run_request(pipeline(%{on_receive: [node]}), with_header("X-Type", "priority"))
+
+      [%{outcome: :branched, branch: 0} = entry | _] = result.outcomes
+      entry.branch_name
+    end
+
+    assert named.(%{"id" => "prio", "description" => "Priority customers"}) ==
+             "Priority customers"
+
+    assert named.(%{"id" => "prio"}) == "prio"
+    assert named.(%{}) == nil
+  end
+
   test "otherwise runs when no branch holds" do
     p =
       pipeline(%{

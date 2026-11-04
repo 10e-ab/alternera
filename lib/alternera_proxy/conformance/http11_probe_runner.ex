@@ -1103,7 +1103,7 @@ defmodule AlterneraProxy.Conformance.Http11ProbeRunner do
     case Keyword.fetch!(opts, :listener) do
       :reverse ->
         "nothing answered on the reverse listener (port #{port}). Is the target running with " <>
-          "REVERSE_PROXY_ENABLED=true, and is CONFORMANCE_REVERSE_HTTP_PORT right?"
+          "ALTERNERA_REVERSE_PROXY_ENABLED=true, and is CONFORMANCE_REVERSE_HTTP_PORT right?"
 
       :forward ->
         "nothing answered through the relay (port #{port}). The container reaches the host at " <>

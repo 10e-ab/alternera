@@ -740,7 +740,8 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
         {steps, seen} =
           prepare_list(node_get(branch, "steps"), path, "branch:#{index}", ctx, seen)
 
-        {%{when: List.wrap(node_get(branch, "when")), steps: steps}, seen}
+        {%{when: List.wrap(node_get(branch, "when")), steps: steps, name: branch_name(branch)},
+         seen}
       end)
 
     {otherwise, passed} =
@@ -758,6 +759,23 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
        otherwise: otherwise
      }, passed}
   end
+
+  # What a run record calls a branch beside its place (`branch_name` on a
+  # choice's `branched` entry): its description, else its id, else nil.
+  defp branch_name(branch) when is_map(branch) do
+    case Step.description(branch) do
+      nil ->
+        case node_get(branch, "id") do
+          id when is_binary(id) and id != "" -> id
+          _none -> nil
+        end
+
+      description ->
+        description
+    end
+  end
+
+  defp branch_name(_branch), do: nil
 
   # The steps an inline For each holds, prepared as a pipeline of their own
   # that the step's `callee/3` finds: the loop's iterations cannot tell it

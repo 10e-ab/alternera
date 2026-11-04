@@ -829,8 +829,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
 
   # On error's list's button (`OnErrorRaises`): a choice with a branch per
   # error not handled yet at the end of On error, or those branches added
-  # to the choice there that already switches on error types.
-  defp steps_event("add_error_switch", _params, socket) do
+  # to the choice there that already switches on error types. A row's
+  # + branch button carries its `type`: that type's branch alone.
+  defp steps_event("add_error_switch", params, socket) do
     sections = socket.assigns.sections
 
     summary =
@@ -838,6 +839,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
       |> Draft.stored_sections()
       |> EditorTree.with_ids(Editor.previous_sections(socket.assigns))
       |> OnErrorRaises.summary()
+      |> OnErrorRaises.only(error_type_param(params))
 
     case OnErrorRaises.tree_change(sections, summary) do
       {:ok, sections, key} ->
@@ -851,7 +853,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
       :none ->
         Editor.log(
           :warning,
-          "PipelinesLive.Editor ignored add_error_switch: every error has its branch"
+          "PipelinesLive.Editor ignored add_error_switch: every error has its branch " <>
+            inspect(params)
         )
 
         {:noreply, socket}
@@ -2388,6 +2391,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
       _other -> change_node(socket, nil, event, fun)
     end
   end
+
+  defp error_type_param(%{"type" => type}) when is_binary(type) and type != "", do: type
+  defp error_type_param(_params), do: nil
 
   defp set_branch_field(socket, key, value, field, event) when is_binary(value),
     do: change_part(socket, key, event, &Map.put(&1, field, value))

@@ -906,6 +906,19 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       run fn _input, _context -> {:ok, Catalogue.describe()} end
     end
 
+    action :list_pipeline_plugins, {:array, :map} do
+      description """
+      The pipeline plugins installed on this proxy, one short row each
+      (`Pipelines.Catalogue.installed/0`): id, name, description, source
+      (built_in, configured from the :plugins application key, or
+      experimental), the OTP application and version it comes from, its
+      licence feature and whether this installation may use it (licensed).
+      describe_pipelines has each plugin's settings, phases and outputs.
+      """
+
+      run fn _input, _context -> {:ok, Catalogue.installed()} end
+    end
+
     action :match_test_pipelines, :map do
       description """
       Run a request built from method, url and headers through the
@@ -1570,6 +1583,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
              :preview_pipeline,
              :match_test_pipelines,
              :describe_pipelines,
+             :list_pipeline_plugins,
              :get_pipeline_guide,
              :list_pipeline_releases,
              :export_pipeline_release

@@ -206,7 +206,7 @@ measure the origin while calling it the proxy, so the runner refuses
 Consequences (reverse suite):
 
 - The target must have the reverse proxy enabled
-  (`REVERSE_PROXY_ENABLED=true` + the `:reverse_proxy` licensed feature).
+  (`ALTERNERA_REVERSE_PROXY_ENABLED=true` + the `:reverse_proxy` licensed feature).
   The runner flips the System Test tenant's `reverse_proxy_enabled` on for
   the run and restores it.
 - **Local target only.** The proxy dials the suite's upstream back on
@@ -702,7 +702,7 @@ somewhere else.
    reader after a loopback alias instead of after the missing tool. It now
    returns a distinct "could not determine", warns, and lets the run
    proceed. Absence of a way to check is not a failed check.
-4. **`REVERSE_PROXY_ENABLED=true`** in `.env` — a boot-time flag, off by
+4. **`ALTERNERA_REVERSE_PROXY_ENABLED=true`** in `.env` — a boot-time flag, off by
    default, and the reverse suites' target (`:8443` *not reachable*).
 5. **`SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,http11probe,a`** in
    `.env` (the container reads `.env`, not a shell export). Without

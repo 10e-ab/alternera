@@ -94,6 +94,24 @@ defmodule AlterneraProxy.Mcp.PipelinesApiToolsTest do
       assert described == Catalogue.describe()
     end
 
+    test "list_pipeline_plugins lists every installed plugin with its source", %{
+      tenant: tenant
+    } do
+      assert {:ok, rows} = run(:list_pipeline_plugins, %{}, tenant, :log_viewer)
+      assert rows == Catalogue.installed()
+
+      ids = Enum.map(rows, & &1.id)
+      assert ids == Enum.map(Catalogue.plugins(), & &1.id)
+
+      rewrite = Enum.find(rows, &(&1.id == "rewrite"))
+      assert %{source: "built_in", app: "alternera_proxy", licensed: true} = rewrite
+      assert is_binary(rewrite.version)
+
+      # The test suite installs the experimental Map plugin, from its package.
+      assert %{source: "experimental", app: "alternera_plugin_map"} =
+               Enum.find(rows, &(&1.id == "map"))
+    end
+
     test "match_test_pipelines runs a request through the pipelines", %{tenant: tenant} do
       assert {:ok, %{pipelines: [], matched: nil, changes: ["The request was not changed"]}} =
                run(
@@ -105,7 +123,8 @@ defmodule AlterneraProxy.Mcp.PipelinesApiToolsTest do
     end
 
     test "every new tool is routed and allowed for every role" do
-      for tool <- ~w(validate_pipeline preview_pipeline match_test_pipelines describe_pipelines)a do
+      for tool <-
+            ~w(validate_pipeline preview_pipeline match_test_pipelines describe_pipelines list_pipeline_plugins)a do
         assert tool in tool_names()
       end
     end

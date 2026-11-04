@@ -14,8 +14,8 @@ defmodule AlterneraProxy.SystemTest.ReverseSite do
   site on the next run.
 
   Requests go to the reverse listeners directly, never through the forward
-  port: plain on `REVERSE_PROXY_HTTP_PORT` (8080) and TLS on
-  `REVERSE_PROXY_TLS_PORT` (8443), with Host and SNI set to the site host.
+  port: plain on `ALTERNERA_REVERSE_PROXY_HTTP_PORT` (8080) and TLS on
+  `ALTERNERA_REVERSE_PROXY_TLS_PORT` (8443), with Host and SNI set to the site host.
   """
 
   require Logger
@@ -25,8 +25,19 @@ defmodule AlterneraProxy.SystemTest.ReverseSite do
   @suite_tag "systest-047"
 
   @doc "The reverse listener ports."
-  def http_port, do: String.to_integer(System.get_env("REVERSE_PROXY_HTTP_PORT", "8080"))
-  def tls_port, do: String.to_integer(System.get_env("REVERSE_PROXY_TLS_PORT", "8443"))
+  def http_port,
+    do:
+      String.to_integer(
+        System.get_env("ALTERNERA_REVERSE_PROXY_HTTP_PORT") ||
+          System.get_env("REVERSE_PROXY_HTTP_PORT", "8080")
+      )
+
+  def tls_port,
+    do:
+      String.to_integer(
+        System.get_env("ALTERNERA_REVERSE_PROXY_TLS_PORT") ||
+          System.get_env("REVERSE_PROXY_TLS_PORT", "8443")
+      )
 
   @doc """
   `:ok` when the plain reverse listener accepts connections, else
@@ -42,7 +53,7 @@ defmodule AlterneraProxy.SystemTest.ReverseSite do
       {:error, reason} ->
         {:skip,
          "reverse listener 127.0.0.1:#{http_port()} unreachable (#{inspect(reason)}); " <>
-           "start the proxy with REVERSE_PROXY_ENABLED=true"}
+           "start the proxy with ALTERNERA_REVERSE_PROXY_ENABLED=true"}
     end
   end
 

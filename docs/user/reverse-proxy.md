@@ -16,8 +16,8 @@ pipelines, mocks, WebSocket relay — applies, and the exchanges are marked
 with direction `reverse`.
 
 The listeners are installation-wide and off by default. They open only
-when the operator sets `REVERSE_PROXY_ENABLED=true` (ports
-`REVERSE_PROXY_TLS_PORT`, default 8443, and `REVERSE_PROXY_HTTP_PORT`,
+when the operator sets `ALTERNERA_REVERSE_PROXY_ENABLED=true` (ports
+`ALTERNERA_REVERSE_PROXY_TLS_PORT`, default 8443, and `ALTERNERA_REVERSE_PROXY_HTTP_PORT`,
 default 8080) and the `reverse_proxy` feature is licensed at boot. Then
 four gates decide whether a site is served — the installation flag,
 licensing, the tenant's switch and the site's own switch — and a site
@@ -28,7 +28,7 @@ disabled tenant's sites are off the air the same way.
 
 The gates open in this order:
 
-1. The operator sets `REVERSE_PROXY_ENABLED=true` and, with the
+1. The operator sets `ALTERNERA_REVERSE_PROXY_ENABLED=true` and, with the
    `reverse_proxy` feature licensed, restarts: the listeners open only
    at boot.
 2. On the tenant's
@@ -578,7 +578,7 @@ JSON:API under `/tenants/:tenant_id/server-certificates`, with
 
 | Symptom | What to check |
 |---------|---------------|
-| Connection refused on port 8443 or 8080 | The listeners open only at boot, and only when `REVERSE_PROXY_ENABLED=true` is set and the `reverse_proxy` feature is licensed at that moment. Whoever runs the installation restarts it after changing either; the server log then carries one line per listener, `[ReverseProxy.Listener] tls listener bound on port 8443` and the same for `plain` on 8080. |
+| Connection refused on port 8443 or 8080 | The listeners open only at boot, and only when `ALTERNERA_REVERSE_PROXY_ENABLED=true` is set and the `reverse_proxy` feature is licensed at that moment. Whoever runs the installation restarts it after changing either; the server log then carries one line per listener, `[ReverseProxy.Listener] tls listener bound on port 8443` and the same for `plain` on 8080. |
 | The TLS handshake is cancelled and no certificate is presented | The SNI names no served site: a typo in the hostname, the site's own **Enabled** switch off, the tenant's **Reverse Proxy** switch off, the tenant disabled, the licence lapsed, or the site's **Server Certificate** set to **None**. Compare what the client sends with `openssl s_client -connect <proxy address>:8443 -servername api.example.com`. |
 | `421 Misdirected Request` | The `Host` header names a different site than the SNI or the connection's first request selected (a client reusing one connection for several hostnames), names no served site, or the request line carries a foreign authority. |
 | `405` | The client sent `CONNECT`. The reverse ports are not forward-proxy ports; a client configured to use them as an HTTP proxy belongs on the forward proxy port. |

@@ -262,11 +262,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   @doc """
   On error's list's button (`OnErrorRaises.ops/1`): a choice with a branch
   per error not handled yet at the end of On error, or those branches
-  added to the choice there that already switches on error types.
+  added to the choice there that already switches on error types; with a
+  `type`, that type's branch alone (a row's + branch button).
   """
-  @spec add_error_switch(FlowState.t(), term()) :: FlowState.t()
-  def add_error_switch(state, user) do
-    {_result, state} = try_ops(state, fn _state, doc -> OnErrorRaises.ops(doc) end, user)
+  @spec add_error_switch(FlowState.t(), term(), String.t() | nil) :: FlowState.t()
+  def add_error_switch(state, user, type \\ nil) do
+    {_result, state} = try_ops(state, fn _state, doc -> OnErrorRaises.ops(doc, type) end, user)
     state
   end
 

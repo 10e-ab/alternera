@@ -9,7 +9,7 @@
 # Creates a throwaway certificate + reverse site for `localhost` in
 # TEST_TENANT_ID (same fixtures the h2spec suite uses) and tears them down.
 # Needs the dashboard on :4000 (`.system_test_api_key`) and the proxy
-# running with REVERSE_PROXY_ENABLED=true. No docker.
+# running with ALTERNERA_REVERSE_PROXY_ENABLED=true. No docker.
 #
 #   TEST_TENANT_ID=<system-test-tenant-uuid> MIX_ENV=dev \
 #     mix run --no-deps-check --no-start scripts/h2_live_probe.exs

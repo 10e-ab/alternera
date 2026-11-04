@@ -170,6 +170,7 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :delete_pipeline,
     :validate_pipeline,
     :describe_pipelines,
+    :list_pipeline_plugins,
     :get_pipeline_guide,
     :match_test_pipelines,
     :forget_pipeline_step_output,

@@ -99,7 +99,7 @@ The full list, with every argument, is generated from the code on
 | Tests                     | `list_tests`, `create_test`, `create_test_from_exchange`                         | Writes need `test_admin` or above            |
 | Pipeline tests            | `list_pipeline_tests`, `create_pipeline_test`, `run_pipeline_tests`, `set_pipeline_test_schedule` | Reads any role; writes and runs `test_admin` or above |
 | Pipeline releases         | `list_pipeline_releases`, `create_pipeline_release`, `activate_pipeline_release`, `export_pipeline_release`, `discard_pipeline_release`, `new_release_preview_token`, `revoke_release_preview_token` | Reads any role; writes `tenant_admin`   |
-| Pipelines                 | `list_pipelines`, `get_pipeline_guide`, `describe_pipelines`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `run_pipeline_step`, `compile_pipelines` | Reads any role; writes and `run_pipeline_step` `tenant_admin` |
+| Pipelines                 | `list_pipelines`, `get_pipeline_guide`, `describe_pipelines`, `list_pipeline_plugins`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `run_pipeline_step`, `compile_pipelines` | Reads any role; writes and `run_pipeline_step` `tenant_admin` |
 | Stores                    | `list_stores`, `list_store_keys`, `get_store_entry`, `clear_store`, `update_store_config` | Reads any role; writes `tenant_admin`        |
 | Tenant settings           | `get_tenant_settings`, one `update_tenant_<group>` tool per settings group       | Reads any role; writes `tenant_admin`        |
 | Certificates              | `list_tenant_certificates`, `create_upstream_client_cert`, `generate_proxy_client_cert` | Reads any role; writes `tenant_admin`   |

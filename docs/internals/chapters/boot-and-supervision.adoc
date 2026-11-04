@@ -420,7 +420,7 @@ a restart anywhere in the forward `:rest_for_one` chain runs that
 listener's drain over the reverse connections too and ends them (see
 <<shutdown-drain>>). Its children are `SiteCache` and two `Listener` instances,
 `:plain` and `:tls`, on 8080 and 8443 by default and overridable through
-`REVERSE_PROXY_HTTP_PORT` and `REVERSE_PROXY_TLS_PORT`. Both read the one
+`ALTERNERA_REVERSE_PROXY_HTTP_PORT` and `ALTERNERA_REVERSE_PROXY_TLS_PORT`. Both read the one
 `:accept_workers` value, four by default, and each runs its own pool of that
 size. Each listener binds its port in its own `init/1`, so both ports are
 listening by the time the supervisor's `start_link/2` returns.

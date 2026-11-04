@@ -551,6 +551,16 @@ defmodule AlterneraProxy.Mcp do
       """
     end
 
+    tool :list_pipeline_plugins, AlterneraProxy.Mcp.PipelinesTools, :list_pipeline_plugins do
+      description """
+      List the pipeline plugins installed on this proxy: id, name,
+      description, source (built_in, configured or experimental), the
+      application and version each comes from, and whether this
+      installation's licence allows it. describe_pipelines has their
+      settings.
+      """
+    end
+
     # Editing a pipeline together with others (lease clients in a session)
     tool :list_editing_sessions, AlterneraProxy.Mcp.EditingTools, :list_editing_sessions do
       description """
