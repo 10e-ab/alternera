@@ -1042,8 +1042,13 @@ defmodule AlterneraProxy.Telemetry.PerformanceMetricsV2Test do
 
       tick_pool_stats()
 
-      assert %{min: 3, max: 3, count: 1} = tenant_window(tenant.id).stream_budget_active
-      assert %{min: 9, max: 9, count: 1} = tenant_window(other.id).stream_budget_active
+      # The server's own periodic tick may sample the pools too, so a
+      # window can hold more than this test's one sample; each reads the
+      # seeded count.
+      assert %{min: 3, max: 3, count: n, sum: sum} = tenant_window(tenant.id).stream_budget_active
+      assert n >= 1 and sum == 3 * n
+      assert %{min: 9, max: 9, count: m, sum: sum} = tenant_window(other.id).stream_budget_active
+      assert m >= 1 and sum == 9 * m
 
       # The global window folds EVERY tenant window, and earlier test files
       # leave live pools behind whose tenants sample as zero-claim gauges.
