@@ -2733,7 +2733,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     end
   end
 
-  defp declares_empty_body?(decoded), do: h2_header_value(decoded, "content-length") != nil
+  # A non-zero length on a stream that ended on its HEADERS was refused
+  # when it opened (`refuse_bodiless_request/3`); this is the `0` alone.
+  defp declares_empty_body?(decoded), do: request_content_length(decoded) == 0
 
   # The held stream of a request that ended on its HEADERS: fed nothing,
   # with END_STREAM (`handle_deferred_data/5`). A stream not held (the
