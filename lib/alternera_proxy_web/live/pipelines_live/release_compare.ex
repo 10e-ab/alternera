@@ -173,7 +173,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleaseCompare do
   defp setting(field, old, new),
     do: %{field: field, from: value(Map.get(old, field)), to: value(Map.get(new, field))}
 
-  @doc "A setting's value in a line: a scalar as it is, a list joined, anything else nil."
+  @doc """
+  A setting's value in a line: nil and an empty list as "none", a scalar as
+  it is, a list of scalars joined; a map or a list holding one is nil, which
+  the card shows as "changed".
+  """
   @spec value(term()) :: String.t() | nil
   def value(nil), do: "none"
 
