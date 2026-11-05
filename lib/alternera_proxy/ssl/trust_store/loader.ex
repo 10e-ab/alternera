@@ -50,7 +50,9 @@ defmodule AlterneraProxy.SSL.TrustStore.Loader do
   announced rebuilds, so it sees the caller's committed write and no
   earlier read can be installed after it. Without a running loader (a
   standalone start) the snapshot is read and put in place by the caller.
-  `:error` when the database cannot be read (logged by `TrustStore.load/0`).
+  `:error` when the database cannot be read (logged by `TrustStore.load/0`)
+  or the loader does not answer in time: the write is committed either way,
+  so the caller carries on and the periodic rebuild picks the change up.
   """
   @spec rebuild() :: :ok | :error
   def rebuild do
@@ -58,6 +60,14 @@ defmodule AlterneraProxy.SSL.TrustStore.Loader do
       nil -> reload(false)
       pid -> GenServer.call(pid, :rebuild, 30_000)
     end
+  catch
+    :exit, reason ->
+      Logger.error(
+        "[TrustStore] the loader did not rebuild after a write: #{inspect(reason)}; " <>
+          "the periodic rebuild will pick the change up"
+      )
+
+      :error
   end
 
   @impl true
