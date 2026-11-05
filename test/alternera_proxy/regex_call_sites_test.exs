@@ -25,6 +25,8 @@ defmodule AlterneraProxy.RegexCallSitesTest do
     "lib/alternera_proxy/pipelines/var_refs.ex" => "module attributes, passed to a helper",
     "lib/alternera_proxy/pipelines/store_refs.ex" => "module attributes, passed to a helper",
     "lib/alternera_proxy/pipelines/context_refs.ex" => "a module attribute, piped in",
+    "lib/alternera_proxy/pipelines/step_refs.ex" =>
+      "~r literals around an escaped step id, passed to a helper",
     "lib/alternera_proxy/pipelines/store/cache_key.ex" => "module attributes, passed to a helper",
     "lib/alternera_proxy/plugins/script/reads.ex" => "module attributes, passed to a helper",
     "lib/alternera_proxy/observatory/" => "parses the output of the project's own test runs",

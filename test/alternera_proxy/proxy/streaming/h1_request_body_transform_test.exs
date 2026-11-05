@@ -332,6 +332,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H1RequestBodyTransformTest do
                tenant,
                "GET /orders HTTP/1.1\r\nHost: {upstream}\r\nConnection: close\r\n\r\n"
              ) == "upstream"
+
+      _get = upstream_request()
+
+      # Nor is an empty one (`Content-Length: 0`).
+      assert post(tenant, "/orders", "") == "upstream"
+      assert {_head, ""} = split(upstream_request())
     end
   end
 
@@ -365,6 +371,32 @@ defmodule AlterneraProxy.Proxy.Streaming.H1RequestBodyTransformTest do
                }
              } =
                recorded.rewritten
+    end
+
+    # F29: `Content-Length: 0` declares a body, an empty one, so the steps
+    # run on it; a request with no framing header has none and they are
+    # skipped.
+    test "an empty body (Content-Length: 0) is one the steps run on", %{tenant: tenant} do
+      create_pipeline(tenant, [path_condition("/orders")], [
+        body_op("append", %{"value" => "!"}),
+        @holds
+      ])
+
+      tenant = allow_transformations(tenant)
+
+      assert post(tenant, "/orders", "") == "upstream"
+      {head, body} = split(upstream_request())
+      assert body == "!"
+      assert declared_length(head) == 1
+
+      assert request(
+               tenant,
+               "GET /orders HTTP/1.1\r\nHost: {upstream}\r\nConnection: close\r\n\r\n"
+             ) == "upstream"
+
+      {head, body} = split(upstream_request())
+      assert body == ""
+      refute head =~ ~r/content-length/i
     end
 
     test "a chunked body is forwarded with a Content-Length instead", %{tenant: tenant} do
