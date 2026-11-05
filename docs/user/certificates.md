@@ -385,6 +385,11 @@ fingerprint, with an optional name and reason; **Unblock** removes it.
 The certificates the installation blocks for every tenant are listed
 below, read-only.
 
+Neither list applies where the proxy checks no upstream certificate: in
+**No Verification**, for a host on the skip list, or in an HTTPS tunnel
+(`CONNECT`) the proxy passes through without decrypting it, because the
+tenant has no active [tenant CA](#tenant-ca).
+
 A change applies at once, and connections the proxy already holds open
 under the trust it takes away are retired as for a change of mode. Only
 a tenant admin can change either list; other members see them read-only.
