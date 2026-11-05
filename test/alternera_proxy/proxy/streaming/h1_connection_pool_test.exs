@@ -1,6 +1,7 @@
 defmodule AlterneraProxy.Proxy.Streaming.H1ConnectionPoolTest do
   use ExUnit.Case, async: false
 
+  alias AlterneraProxy.Proxy.PoolManager
   alias AlterneraProxy.Proxy.Streaming.{H1Connection, H1ConnectionPool, H1PoolRegistry}
 
   # ── helpers ────────────────────────────────────────────────────────────
@@ -512,8 +513,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ConnectionPoolTest do
 
       # Key includes the feature-026 `reverse_trusted?` element (false = the
       # normal/forward path) and ends with the tenant's pool generation (0
-      # until a settings save recreates the pools).
-      key = {nil, "127.0.0.1", port, :http, false, nil, 0}
+      # until a settings save recreates the pools; for no tenant, until a
+      # trust change retires every pool).
+      key = {nil, "127.0.0.1", port, :http, false, nil, PoolManager.generation(nil)}
 
       {:ok, pid} =
         H1ConnectionPool.acquire(nil, "127.0.0.1", port, :http, size: 1, max_overflow: 0)

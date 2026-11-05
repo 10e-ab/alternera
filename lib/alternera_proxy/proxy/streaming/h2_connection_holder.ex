@@ -345,6 +345,16 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ConnectionHolder do
     length(pids)
   end
 
+  @doc "The tenant ids with a holder on this node, without repeats (no `nil`)."
+  @spec pooled_tenant_ids() :: [String.t()]
+  def pooled_tenant_ids do
+    AlterneraProxy.Proxy.Streaming.H2HolderRegistry
+    |> Registry.select([
+      {{{:"$1", :_, :_, :_, :_, :_, :_}, :_, :_}, [{:is_binary, :"$1"}], [:"$1"]}
+    ])
+    |> Enum.uniq()
+  end
+
   @doc """
   Pids of the tenant's holders registered under a generation older than
   `generation` — the holders a recreation drains (`PoolManager`).

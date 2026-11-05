@@ -60,6 +60,7 @@ defmodule AlterneraProxy.Accounts.Tenant do
     :enable_response_decompression,
     :ssl_verification_mode,
     :ssl_skip_verification_hostnames,
+    :trusted_roots_dropped_policy,
     # Streaming inspection cap — operator-tunable.
     :body_inspect_max_bytes,
     # Operator switch + cap for matching tests on the request body.
@@ -960,6 +961,14 @@ defmodule AlterneraProxy.Accounts.Tenant do
       default :verify_peer
       public? true
       constraints one_of: [:verify_peer, :verify_peer_custom_ca, :verify_none]
+    end
+
+    attribute :trusted_roots_dropped_policy, :atom do
+      description "What happens, for this tenant, to a root Mozilla removed from its root store: inherit (as the installation says) or disable (turned off for this tenant). Set through AlterneraProxy.SSL.TrustStore.set_tenant_dropped_policy/3, which also turns off the removed roots the tenant trusts now."
+      default :inherit
+      allow_nil? false
+      public? true
+      constraints one_of: [:inherit, :disable]
     end
 
     attribute :ssl_skip_verification_hostnames, {:array, :string} do

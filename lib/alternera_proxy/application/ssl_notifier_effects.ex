@@ -22,4 +22,10 @@ defmodule AlterneraProxy.Application.SSLNotifierEffects do
 
   @impl true
   defdelegate retire_pools_everywhere(tenant_id, reason), to: PoolManager
+
+  @impl true
+  def retire_pools_on_node(:all, reason), do: PoolManager.retire_all_pools(reason)
+
+  def retire_pools_on_node(tenant_ids, reason) when is_list(tenant_ids),
+    do: Enum.each(tenant_ids, &PoolManager.retire_pools(&1, reason))
 end

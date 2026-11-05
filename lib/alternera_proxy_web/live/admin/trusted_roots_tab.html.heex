@@ -1,0 +1,522 @@
+<div id={@id} class="space-y-6">
+  <.callout :if={@read_error?} id={"#{@id}-read-error"} kind={:error}>
+    The trusted roots could not be read from the database. Upstream dials keep the list this
+    instance last loaded.
+  </.callout>
+
+  <%!-- Removed by Mozilla, still trusted: the flag, which opens the review --%>
+  <.callout :if={@flagged != []} id={"#{@id}-flagged"} kind={:error}>
+    <:title>
+      {if length(@flagged) == 1,
+        do: "A root Mozilla removed is still trusted",
+        else: "#{length(@flagged)} roots Mozilla removed are still trusted"}
+    </:title>
+    <p>
+      Mozilla removed them from its root store, and upstream dials on this instance still trust
+      them. Review them one by one: turn off the ones you do not need, and keep the ones you know
+      why you trust. A kept root is no longer flagged.
+    </p>
+    <button
+      type="button"
+      id={"#{@id}-review-flagged"}
+      phx-click="review_flagged"
+      phx-target={@myself}
+      class="alternera-btn alternera-btn-sm alternera-btn-primary mt-2"
+    >
+      Review
+    </button>
+  </.callout>
+
+  <%!-- Mozilla's removed roots: updates, the removed-root policy, the schedule --%>
+  <div
+    id={"#{@id}-source"}
+    data-palette-section="Trusted roots"
+    class="alternera-card overflow-hidden"
+  >
+    <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+      <h2 class="text-lg font-semibold text-gray-900 dark:text-white flex items-center gap-2">
+        Trusted roots <.help_link topic={:admin_trusted_roots} />
+      </h2>
+      <p class="mt-1 text-sm text-gray-600 dark:text-gray-300 max-w-3xl">
+        Upstream HTTPS connections are verified against the root store of the host the proxy runs
+        on, when the tenant verifies with trusted roots. Turn a root off here and no tenant trusts it
+        any more; connections already open under it are closed and dialled again. Mozilla's list
+        of removed roots is read beside it: a root of this store that Mozilla stopped trusting is
+        marked, and flagged or turned off. It adds no root.
+      </p>
+    </div>
+
+    <div class="px-6 py-4 space-y-5 text-sm text-gray-700 dark:text-gray-300">
+      <div class="flex flex-wrap items-start justify-between gap-4">
+        <div id={"#{@id}-removed-list"} class="space-y-1">
+          <%= if @settings && @settings.trusted_roots_removed_list_applied_at do %>
+            <p>
+              <span class="font-medium text-gray-900 dark:text-white">
+                Mozilla's list of removed roots
+              </span>
+              applied {TrustedRoots.format_time(
+                @settings.trusted_roots_removed_list_applied_at,
+                @timezone
+              )}.
+            </p>
+          <% else %>
+            <p>Mozilla's list of removed roots has not been checked yet.</p>
+          <% end %>
+          <p id={"#{@id}-counts"} class="flex flex-wrap gap-1.5">
+            <.alternera_badge color="sky">
+              {@counts.enabled - @counts.blocked} trusted
+            </.alternera_badge>
+            <.alternera_badge :if={@counts.disabled > 0} color="orange">
+              {@counts.disabled} turned off
+            </.alternera_badge>
+            <.alternera_badge :if={@counts.removed > 0} color="gray">
+              {@counts.removed} removed
+            </.alternera_badge>
+            <.alternera_badge :if={@blocked != []} color="red">
+              {length(@blocked)} blocked
+            </.alternera_badge>
+          </p>
+        </div>
+        <button
+          type="button"
+          id={"#{@id}-check-update"}
+          phx-click="check_update"
+          phx-target={@myself}
+          disabled={@checking?}
+          class="alternera-btn alternera-btn-secondary"
+        >
+          <.icon
+            name="hero-arrow-path"
+            class={["w-4 h-4", @checking? && "animate-spin"]}
+          />
+          {if @checking?, do: "Checking…", else: "Check for update"}
+        </button>
+      </div>
+
+      <.callout
+        :if={
+          (@settings && is_nil(@settings.trusted_roots_removed_list_applied_at)) and
+            not @read_error? and is_nil(@update)
+        }
+        id={"#{@id}-not-checked"}
+        kind={:info}
+      >
+        <:title>Mozilla's list of removed roots is not loaded</:title>
+        <p>
+          Until it is, nothing is marked or flagged when Mozilla stops trusting a root of this
+          store. Check for an update to load it.
+        </p>
+      </.callout>
+
+      <%!-- Result of Check for update --%>
+      <%= case @update do %>
+        <% {:error, message} -> %>
+          <.callout id={"#{@id}-update-error"} kind={:error}>
+            <:title>The check failed</:title>
+            {String.capitalize(message)}.
+          </.callout>
+        <% {:ok, summary} -> %>
+          <.callout id={"#{@id}-update-done"} kind={:success}>
+            <:title>Mozilla's list of removed roots is applied</:title>
+            <p>{TrustStore.describe_applied(summary)}</p>
+            <p :if={summary.removed != []} class="text-xs text-gray-500 dark:text-gray-400 mt-1">
+              The roots it names are shown under Removed by Mozilla below. Nothing was turned off
+              unless the setting below says to.
+            </p>
+            <button
+              type="button"
+              id={"#{@id}-dismiss-update"}
+              phx-click="dismiss_update"
+              phx-target={@myself}
+              class="alternera-btn alternera-btn-xs alternera-btn-secondary mt-2"
+            >
+              Dismiss
+            </button>
+          </.callout>
+        <% nil -> %>
+      <% end %>
+
+      <div id={"#{@id}-dropped-policy"} class="flex flex-wrap items-start gap-3">
+        <div
+          class="alternera-segmented"
+          role="radiogroup"
+          aria-label="When Mozilla removes a root in this store"
+        >
+          <button
+            :for={{value, label} <- [{"flag", "Flag it"}, {"disable", "Turn it off"}]}
+            type="button"
+            role="radio"
+            id={"#{@id}-policy-#{value}"}
+            aria-checked={
+              to_string(
+                !!(@settings && to_string(@settings.trusted_roots_dropped_policy) == value)
+              )
+            }
+            phx-click="set_dropped_policy"
+            phx-value-policy={value}
+            phx-target={@myself}
+            class="alternera-segment px-3"
+          >
+            {label}
+          </button>
+        </div>
+        <div class="text-xs text-gray-500 dark:text-gray-400 max-w-xl">
+          <p class="font-medium text-gray-900 dark:text-white text-sm">
+            When Mozilla removes a root in this store
+          </p>
+          <p>
+            Flag it: the root stays trusted, and a notification stays up while it does. Turn it off:
+            the root stops being trusted when the list is applied, and a notification says which; you
+            can turn it back on. Switching to Turn it off also turns off the removed roots trusted
+            now. A tenant can turn them off for itself on its SSL Verification tab.
+          </p>
+        </div>
+      </div>
+
+      <div id={"#{@id}-schedule"} class="flex flex-wrap items-start gap-3">
+        <div
+          class="alternera-segmented"
+          role="radiogroup"
+          aria-label="Check Mozilla's list of removed roots automatically"
+        >
+          <button
+            :for={
+              {value, label} <- [
+                {"off", "Off"},
+                {"daily", "Daily"},
+                {"weekly", "Weekly"},
+                {"monthly", "Monthly"}
+              ]
+            }
+            type="button"
+            role="radio"
+            id={"#{@id}-schedule-#{value}"}
+            aria-checked={
+              to_string(
+                !!(@settings && to_string(@settings.trusted_roots_check_interval) == value)
+              )
+            }
+            phx-click="set_schedule"
+            phx-value-interval={value}
+            phx-target={@myself}
+            disabled={value != "off" and not @schedule_licensed?}
+            class="alternera-segment px-3"
+          >
+            {label}
+          </button>
+        </div>
+        <div class="text-xs text-gray-500 dark:text-gray-400 max-w-xl">
+          <p class="font-medium text-gray-900 dark:text-white text-sm">Check automatically</p>
+          <p>
+            Downloads Mozilla's list of removed roots and applies it when it names a root not marked
+            yet, so a root Mozilla removes is flagged or turned off as set above. It never adds
+            trust.
+          </p>
+          <p :if={not @schedule_licensed?} id={"#{@id}-schedule-unlicensed"} class="mt-1">
+            A scheduled check needs a licence; Check for update works without one.
+          </p>
+          <p
+            :if={@settings && @settings.trusted_roots_last_checked_at}
+            id={"#{@id}-last-check"}
+            class="mt-1"
+          >
+            Last checked {TrustedRoots.format_time(
+              @settings.trusted_roots_last_checked_at,
+              @timezone
+            )}: {@settings.trusted_roots_last_check_result}
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <%!-- The host's store --%>
+  <div id={"#{@id}-roots"} data-palette-section="Roots" class="alternera-card overflow-hidden">
+    <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h3 class="text-base font-semibold text-gray-900 dark:text-white">Roots</h3>
+        <p class="text-xs text-gray-500 dark:text-gray-400">
+          The root store of this instance's host. Each instance reads its own; what you turn off
+          applies on every instance.
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-3">
+        <form
+          id={"#{@id}-search-form"}
+          phx-change="search"
+          phx-submit="search"
+          phx-target={@myself}
+        >
+          <input
+            type="search"
+            id={"#{@id}-search"}
+            name="search"
+            value={@search}
+            placeholder="Name, organization or fingerprint"
+            phx-debounce="200"
+            class="alternera-input-sm w-64"
+            autocomplete="off"
+          />
+        </form>
+        <div class="alternera-segmented" role="radiogroup" aria-label="Show roots">
+          <button
+            :for={
+              {value, label} <- [
+                {"in_use", "All"},
+                {"enabled", "Trusted"},
+                {"disabled", "Turned off"},
+                {"removed", "Removed"},
+                {"mozilla_removed", "Removed by Mozilla"}
+              ]
+            }
+            type="button"
+            role="radio"
+            id={"#{@id}-filter-#{value}"}
+            aria-checked={to_string(@filter == value)}
+            phx-click="filter"
+            phx-value-filter={value}
+            phx-target={@myself}
+            class="alternera-segment px-3"
+          >
+            {label}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <% review? = @filter == "mozilla_removed" %>
+    <div
+      :if={review? and @visible_roots != []}
+      id={"#{@id}-review-bar"}
+      class="px-6 py-3 border-b border-gray-200 dark:border-gray-700 flex flex-wrap items-center gap-3 text-sm text-gray-700 dark:text-gray-300"
+    >
+      <span id={"#{@id}-selected-count"}>{MapSet.size(@selected)} selected</span>
+      <button
+        type="button"
+        id={"#{@id}-select-visible"}
+        phx-click="select_visible"
+        phx-target={@myself}
+        class="text-blue-600 dark:text-blue-400 hover:underline"
+      >
+        Select all shown
+      </button>
+      <button
+        :if={MapSet.size(@selected) > 0}
+        type="button"
+        id={"#{@id}-clear-selection"}
+        phx-click="clear_selection"
+        phx-target={@myself}
+        class="text-blue-600 dark:text-blue-400 hover:underline"
+      >
+        Clear
+      </button>
+      <span class="flex-1"></span>
+      <button
+        type="button"
+        id={"#{@id}-review-keep"}
+        phx-click="review"
+        phx-value-decision="keep"
+        phx-target={@myself}
+        disabled={MapSet.size(@selected) == 0}
+        class="alternera-btn alternera-btn-sm alternera-btn-secondary"
+      >
+        Keep trusted
+      </button>
+      <button
+        type="button"
+        id={"#{@id}-review-disable"}
+        phx-click="review"
+        phx-value-decision="disable"
+        phx-target={@myself}
+        disabled={MapSet.size(@selected) == 0}
+        class="alternera-btn alternera-btn-sm alternera-btn-danger"
+      >
+        Turn off
+      </button>
+    </div>
+
+    <p
+      :if={@visible_roots == []}
+      id={"#{@id}-roots-empty"}
+      class="px-6 py-4 text-sm text-gray-500 dark:text-gray-400"
+    >
+      {if review? and @search == "",
+        do: "No root of this store is on Mozilla's list of removed roots.",
+        else: "No root matches."}
+    </p>
+    <div :if={@visible_roots != []} class="overflow-x-auto">
+      <table id={"#{@id}-roots-table"} class="alternera-table alternera-table-compact text-sm">
+        <thead>
+          <tr>
+            <th :if={review?} class="w-8"><span class="sr-only">Select</span></th>
+            <th class="w-16">Trusted</th>
+            <th>Root</th>
+            <th>Expires</th>
+            <th>SHA-256</th>
+            <th>Changed</th>
+            <th><span class="sr-only">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr
+            :for={root <- @visible_roots}
+            id={"#{@id}-root-#{root.fingerprint_sha256}"}
+            data-status={root.status}
+          >
+            <% blocked? = root.blocked? %>
+            <td :if={review?}>
+              <input
+                :if={root.mozilla_removed}
+                type="checkbox"
+                id={"#{@id}-select-#{root.fingerprint_sha256}"}
+                checked={MapSet.member?(@selected, root.fingerprint_sha256)}
+                phx-click="toggle_select"
+                phx-value-fingerprint={root.fingerprint_sha256}
+                phx-target={@myself}
+                aria-label={"Select #{root.label}"}
+                class="alternera-check"
+              />
+            </td>
+            <td>
+              <%!-- A blocked root is out of trust whatever its status: the
+                   switch shows that and waits for the block to go. --%>
+              <.switch_button
+                :if={root.status != :removed}
+                id={"#{@id}-toggle-#{root.fingerprint_sha256}"}
+                checked={root.status == :enabled and not blocked?}
+                disabled={blocked?}
+                aria-label={"Trust #{root.label}"}
+                phx-click="toggle_root"
+                phx-value-fingerprint={root.fingerprint_sha256}
+                phx-target={@myself}
+              />
+              <.alternera_badge :if={root.status == :removed} color="gray">
+                Removed
+              </.alternera_badge>
+            </td>
+            <td>
+              <div class={[
+                "font-medium",
+                if(root.status == :enabled and not blocked?,
+                  do: "text-gray-900 dark:text-white",
+                  else: "text-gray-500 dark:text-gray-400 line-through"
+                )
+              ]}>
+                {root.label}
+              </div>
+              <div :if={root.organization} class="text-xs text-gray-500 dark:text-gray-400">
+                {root.organization}
+              </div>
+              <div
+                :if={blocked?}
+                id={"#{@id}-root-blocked-#{root.fingerprint_sha256}"}
+                class="mt-1 flex items-center gap-1 text-xs text-gray-500 dark:text-gray-400"
+              >
+                <.alternera_badge color="orange">Blocked</.alternera_badge>
+                for every tenant; unblock it under Blocked certificates
+              </div>
+              <div
+                :if={root.mozilla_removed}
+                id={"#{@id}-mozilla-#{root.fingerprint_sha256}"}
+                class="mt-1 flex flex-wrap items-center gap-1 text-xs text-gray-500 dark:text-gray-400"
+              >
+                <.alternera_badge color="orange" title={removed_title(root)}>
+                  Removed by Mozilla
+                </.alternera_badge>
+                <span :if={root.mozilla_removed_in}>{root.mozilla_removed_in}</span>
+                <%= if link = removal_link(root.mozilla_removal_ref) do %>
+                  <a href={link} target="_blank" rel="noopener noreferrer" class="underline">
+                    bug
+                  </a>
+                <% else %>
+                  <span :if={root.mozilla_removal_ref}>{root.mozilla_removal_ref}</span>
+                <% end %>
+                <span
+                  :if={root.mozilla_kept}
+                  id={"#{@id}-kept-#{root.fingerprint_sha256}"}
+                  class="ml-1"
+                >
+                  · kept trusted{if root.mozilla_kept_by, do: " by #{root.mozilla_kept_by}"}
+                </span>
+              </div>
+            </td>
+            <td><TrustedRoots.expiry at={root.not_after} /></td>
+            <td>
+              <TrustedRoots.fingerprint
+                id={"#{@id}-fp-#{root.fingerprint_sha256}"}
+                fingerprint={root.fingerprint_sha256}
+              />
+            </td>
+            <td class="text-xs text-gray-500 dark:text-gray-400">
+              <%= if root.status_changed_at do %>
+                <div class="whitespace-nowrap">
+                  {TrustedRoots.format_time(root.status_changed_at, @timezone)}
+                </div>
+                <div :if={root.status_changed_by}>by {root.status_changed_by}</div>
+              <% else %>
+                —
+              <% end %>
+            </td>
+            <td class="text-right whitespace-nowrap">
+              <button
+                :if={root.status != :removed}
+                type="button"
+                id={"#{@id}-remove-#{root.fingerprint_sha256}"}
+                phx-click="remove_root"
+                phx-value-fingerprint={root.fingerprint_sha256}
+                phx-target={@myself}
+                class="alternera-btn alternera-btn-xs alternera-btn-danger-outline"
+              >
+                Remove
+              </button>
+              <button
+                :if={root.status == :removed}
+                type="button"
+                id={"#{@id}-restore-#{root.fingerprint_sha256}"}
+                phx-click="restore_root"
+                phx-value-fingerprint={root.fingerprint_sha256}
+                phx-target={@myself}
+                class="alternera-btn alternera-btn-xs alternera-btn-outline"
+              >
+                Restore
+              </button>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <%!-- Blocklist --%>
+  <div
+    id={"#{@id}-blocklist"}
+    data-palette-section="Blocked certificates"
+    class="alternera-card overflow-hidden"
+  >
+    <div class="px-6 py-4 border-b border-gray-200 dark:border-gray-700">
+      <h3 class="text-base font-semibold text-gray-900 dark:text-white">Blocked certificates</h3>
+      <p class="mt-1 text-sm text-gray-600 dark:text-gray-300 max-w-3xl">
+        A blocked certificate is refused wherever it appears in an upstream's chain (root,
+        intermediate or the server's own certificate), for every tenant and in every mode that
+        verifies. Paste the certificate, or its SHA-256 fingerprint when you do not have it.
+      </p>
+    </div>
+    <div class="px-6 py-4 space-y-5">
+      <TrustedRoots.blocklist_form
+        id={"#{@id}-block-form"}
+        form={@block_form}
+        submit="block"
+        change="block_change"
+        target={@myself}
+        error={@block_error}
+      />
+      <TrustedRoots.blocklist_table
+        id={"#{@id}-blocked"}
+        entries={@blocked}
+        unblock="unblock"
+        target={@myself}
+        timezone={@timezone}
+      />
+    </div>
+  </div>
+</div>

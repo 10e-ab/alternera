@@ -14,6 +14,9 @@ defmodule AlterneraProxyWeb.AdminLive do
     the form that verifies, saves and removes one. Plain function components
     whose `license_*` events this LiveView delegates back to the card; the
     tab id `license` is what `Workers.LicenseExpiryChecker` links to
+  - TrustedRootsTab: the roots upstream TLS dials trust and the certificates
+    they refuse (`AlterneraProxy.SSL.TrustStore`), marked by Mozilla's list of
+    removed roots, its update check and the scheduled check
   - SystemTab: installation-wide settings over `AlterneraProxy.SystemSettings`:
     the outbound email (SMTP) card, gated on `:multi_user` (which is also what
     the settings facade checks), and the assistant's card (spec 057). The tab

@@ -247,6 +247,36 @@ and `DELETE …/preview-token` revokes it. Members read and tenant admins
 write. Activating and a new token answer an error while the tenant's
 release control is off.
 
+### Trusted roots
+
+The [trusted roots](admin-users-and-tenants.md#trusted-roots) answer in
+the same plain JSON, their arguments flat under `data`. The
+installation's roots are under `/trusted-roots`, for a super admin of an
+installation with the Admin Panel (a key needs the `super_admin` role):
+
+| Route | What it does |
+|-------|--------------|
+| `GET /trusted-roots` | The roots of the host's store of the instance that answers (`status`, `search` narrow them), whether each is blocked, `removed_by_mozilla` (with `mozilla_removed_in` and `mozilla_removal_ref`), `removed_still_trusted`, and the settings |
+| `POST /trusted-roots/status` | Sets a root `enabled`, `disabled` or `removed`, by `fingerprint` |
+| `PATCH /trusted-roots/options` | `dropped_policy` (`flag`, `disable`) and `check_interval` (`off`, `daily`, `weekly`, `monthly`; a schedule is licensed) |
+| `POST /trusted-roots/review` | Decides about roots Mozilla removed, by `fingerprints`: `decision` `disable` (no tenant trusts them) or `keep` (trusted, no longer flagged) |
+| `GET /trusted-roots/blocked` | The blocklist |
+| `POST /trusted-roots/blocked` | Blocks `certificate`, a PEM certificate or its SHA-256, with `label` and `note` |
+| `DELETE /trusted-roots/blocked/:id` | Unblocks |
+| `POST /trusted-roots/check-update` | Downloads Mozilla's list of removed roots: `removed`, the roots it newly names (each with `trusted`), `restored`, the ones it no longer names, and its `sha256`; writes nothing |
+| `POST /trusted-roots/apply-update` | Applies it, given the `sha256` the check answered; refused when the list changed since. Adds no root; `disabled` names the roots the policy turned off for every tenant, `tenants_disabled` those turned off per tenant |
+
+A tenant's own narrowing is under `/tenants/:tenant_id/trusted-roots`:
+`GET` answers every root with `trusted` and, when it is not,
+`off_reason`, and `removed_by_mozilla`, the tenant's `dropped_policy`
+and both blocklists; `POST …/trust` (`fingerprint`, `trusted`) turns a
+root off or back on for the tenant; `PATCH …/options` sets
+`dropped_policy` (`inherit`, or `disable` to turn off for the tenant the
+roots Mozilla removed);
+`POST …/blocked` and `DELETE …/blocked/:id` keep its blocklist. Members
+read and tenant admins write, as on the
+[SSL Verification tab](certificates.md#trusted-roots-for-a-tenant).
+
 ### Pagination and filters
 
 Index routes that paginate take `page[limit]` and `page[offset]`

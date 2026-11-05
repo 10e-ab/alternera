@@ -1216,6 +1216,13 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
   store works in memory and its rows stay in `pipeline_store_entries`,
   unread, and the sweeper leaves expired rows alone (<<pipeline-store>>).
 
+| `scheduled_trust_updates`
+| `Workers.TrustedRootsUpdateChecker.run/2` returns `:not_licensed`
+  without it, and the Trusted roots tab disables the Daily, Weekly and
+  Monthly choices and refuses them on submit. A stored interval stays
+  stored; the check stops while the feature is off. Check for update, the
+  root switches and the blocklists need no licence (<<upstream-trust-store>>).
+
 | `protocol_bridging`
 | Writing `protocol_bridging` or `allowed_protocol_bridges` to a
   non-default value. The engine enforces whatever is stored, so a lapsed

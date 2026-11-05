@@ -470,6 +470,126 @@ error from 7), **License expired** through the grace period and after
 it, **License key rejected** for a stored key that fails; see
 [system notifications](system-notifications.md).
 
+## Trusted roots
+
+The [**Trusted roots**](app:/admin?admin_tab=trusted_roots) tab holds
+the certificate authorities the proxy trusts when it connects to an
+upstream over HTTPS, for every tenant whose
+[verification mode](certificates.md#ssl-verification) is **Verify with
+trusted roots**, and a blocklist that holds in every mode that verifies.
+Without `super_admin_bypass` the Admin Panel is out of reach, so a super
+admin finds the same cards at the top of a tenant's
+[**SSL Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification)
+tab instead.
+
+The roots are those of the store on the host the proxy runs on: the
+operating system's, or the file the proxy was pointed at. Each instance
+reads its own host's store, so instances on different hosts can list
+different roots; what you turn off or block applies on every instance.
+
+Mozilla's list of the roots it removed from its root store is read
+beside them. It adds no root, and a root Mozilla adds is never reported:
+what matters is a root your host still carries that Mozilla no longer
+trusts. Such a root is marked **Removed by Mozilla**, with the Firefox
+release and the bug that removed it, and is flagged or turned off as you
+choose below. Until the list is first checked the tab says so; **Check
+for update** loads it.
+
+Every change applies at once on every instance of the installation, and
+to connections already open: the proxy closes the upstream connections
+that were verified under trust that has just been taken away, requests
+in flight finish on them, and the next request dials again.
+
+### Turning a root off
+
+Each root in **Roots** has a switch. Switched off, no tenant trusts it,
+and a server whose chain ends at it fails verification with
+`unknown_ca`. **Remove** also hides it from the **All** view;
+**Restore**, under **Removed**, trusts it again. Search matches the
+root's name, organization or fingerprint; **Removed by Mozilla** shows
+the roots Mozilla removed. **Changed** shows who last turned a root off
+or on, and when. A root stays off through every update of Mozilla's
+list.
+
+### Blocking a certificate
+
+**Blocked certificates** refuses a certificate wherever it appears in an
+upstream's chain: a root, an intermediate CA or the server's own
+certificate. Paste the certificate in PEM form, or its SHA-256
+fingerprint (any case, with or without colons) when the certificate is
+not to hand, with an optional name and the reason. The block holds for
+every tenant, in **Verify with trusted roots** and **Verify with Custom
+CA Certificates** alike, including a tenant's own uploaded CAs. It does
+not reach a tenant set to **No Verification**, or a host on a tenant's
+skip list: those dial without verifying anything.
+
+Use the blocklist for an intermediate CA that has been compromised: its
+root stays trusted for every other chain. **Unblock** removes the entry.
+A blocked root is marked **Blocked** in the list, its switch off, until
+it is unblocked.
+
+### When Mozilla removes a root
+
+When Mozilla's list names a root your host's store holds, **When Mozilla
+removes a root in this store** decides what happens:
+
+- **Flag it** (the default): the root stays trusted. A red notice at the
+  top of the tab counts the flagged roots, and a
+  [system notification](system-notifications.md) names them while they
+  are still trusted. Review them as described below; a root turned off,
+  blocked or kept no longer counts. A root removed later raises it again.
+- **Turn it off**: the root stops being trusted when the list is applied,
+  marked as changed by "Mozilla's list", and a warning notification says
+  which roots went. You can switch one back on, and it stays on. Choosing
+  **Turn it off** also turns off the removed roots trusted now.
+
+Each tenant also gets its own notice, for the removed roots it still
+trusts, and can turn them off for itself on its
+[SSL Verification](certificates.md#trusted-roots-for-a-tenant) tab.
+
+### Reviewing removed roots
+
+**Review** on the red notice opens **Removed by Mozilla** with the
+flagged roots selected. Each row there has a checkbox: **Turn off** stops
+every tenant trusting the selected roots, and **Keep trusted** keeps
+trusting them on purpose, so they are no longer flagged and the row says
+who kept them. Decide root by root: select only the ones a decision is
+for. A kept root that Mozilla's list stops naming loses its mark and its
+keep together.
+
+### Updating from Mozilla
+
+**Check for update** downloads Mozilla's list of removed roots from the
+CCADB, the database the browser root programs share, and marks the roots
+it names at once: the table opens on **Removed by Mozilla**. A mark
+neither adds nor takes away trust; what happens next is the setting
+above, so under **Flag it** nothing is turned off until you review.
+The list has no published checksum; it is fetched over HTTPS. An
+installation without internet access can point
+`:trusted_roots_removed_url` at a mirror that serves the same CSV report.
+
+### Checking on a schedule [pro]
+
+**Check automatically** downloads Mozilla's list daily, weekly or
+monthly, with the `scheduled_trust_updates` feature, and applies it when
+it names a root not marked yet, so a root Mozilla removes is flagged or
+turned off as set above without anyone pressing **Check for update**. **Last checked**
+shows the time and the outcome of the last check, a failed download
+included.
+
+### From a program
+
+The same roots are on the [JSON:API](api.md#trusted-roots) under
+`/trusted-roots` and on [MCP](mcp.md#tools): `list_trusted_roots`,
+`set_trusted_root_status`, `set_trusted_roots_options`,
+`list_blocked_certificates`, `block_certificate`, `unblock_certificate`,
+`review_removed_roots`, `check_trusted_roots_update` and
+`apply_trusted_roots_update`. They
+need a super admin and an installation with the Admin Panel; a key needs
+the `super_admin` role. An update is applied only with the SHA-256 the
+check answered, so a program applies the list it reviewed, not a newer
+one published in between.
+
 ## System
 
 The [**System**](app:/admin?admin_tab=system) tab holds settings that

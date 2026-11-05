@@ -115,14 +115,14 @@ defmodule AlterneraProxy.SSL.CertificateVerifierTest do
       assert ssl_opts[:verify] == :verify_peer
     end
 
-    test "includes system CA certificates by default", %{tenant: tenant} do
+    test "includes the installation's trusted roots by default", %{tenant: tenant} do
       assert {:ok, ssl_opts} = CertificateVerifier.get_ssl_options(tenant.id, "api.example.com")
 
-      # Should have cacerts from system
+      # The trusted roots: the host's store, less what is turned off
       assert Keyword.has_key?(ssl_opts, :cacerts)
       cacerts = ssl_opts[:cacerts]
       assert is_list(cacerts)
-      # System CA bundle should have certificates
+      # The list is never empty
       assert cacerts != []
     end
 

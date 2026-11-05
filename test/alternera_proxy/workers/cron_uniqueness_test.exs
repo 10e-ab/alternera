@@ -33,6 +33,7 @@ defmodule AlterneraProxy.Workers.CronUniquenessTest do
     {AlterneraProxy.Workers.CertificateExpiryChecker, 4 * @hourly},
     {AlterneraProxy.Workers.ApiKeyExpiryChecker, 4 * @hourly},
     {AlterneraProxy.Workers.LicenseExpiryChecker, 4 * @hourly},
+    {AlterneraProxy.Workers.TrustedRootsUpdateChecker, 24 * @hourly},
     {AlterneraProxy.Observatory.ScheduleWorker, 60},
     {AlterneraProxy.Observatory.StuckRunCleanupWorker, 5 * 60},
     {AlterneraProxy.Workers.HealthCheckWorker, 5 * 60}

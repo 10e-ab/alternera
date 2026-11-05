@@ -1,7 +1,11 @@
 defmodule AlterneraProxyWeb.TenantShow.SslVerificationTab do
   @moduledoc """
   LiveComponent for managing SSL verification settings in tenant page.
-  Handles verification mode, hostname skip list, and CA certificates.
+  Handles verification mode, trusted roots, hostname skip list, and CA
+  certificates. The trusted roots are the tenant's own narrowing of the
+  installation's list (`AlterneraProxyWeb.TenantShow.TrustedRootsSection`),
+  or, for a super admin who cannot open the Admin Panel, the installation's
+  list itself (`AlterneraProxyWeb.Admin.TrustedRootsTab`).
   """
 
   use AlterneraProxyWeb, :live_component
@@ -51,6 +55,13 @@ defmodule AlterneraProxyWeb.TenantShow.SslVerificationTab do
       # rendered; the event asks again.
       |> assign(:can_manage_tenant_data, assigns[:can_manage_tenant_data] || false)
       |> assign(:show_extract_form, assigns[:show_extract_form] || false)
+      # The installation's trusted roots are managed here by a super admin
+      # who cannot open the Admin Panel (no `super_admin_bypass`).
+      |> assign(
+        :installation_trust_here?,
+        current_user.is_super_admin == true and
+          not AlterneraProxy.Licensing.feature_enabled?(:super_admin_bypass)
+      )
       |> assign(:extract_form_data, assigns[:extract_form_data] || %{})
 
     # Load CA certificates if not already loaded or if tenant changed
