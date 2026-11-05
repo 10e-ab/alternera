@@ -688,6 +688,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
       is_binary(selected) and
         (selected == assigns.pipeline_id or MapSet.member?(assigns.calls_back, selected))
 
+    inline? = assigns.plugin == "for_each" and inline?(settings)
+
     assigns =
       assign(assigns,
         selected: selected,
@@ -700,13 +702,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
         side: side(settings),
         outputs: outputs(assigns),
         for_each?: assigns.plugin == "for_each",
-        inline?: assigns.plugin == "for_each" and inline?(settings),
+        inline?: inline?,
         input_rows: inputs(settings),
         input_errors:
           input_errors(
             assigns.errors,
             settings,
-            assigns.plugin == "for_each" and inline?(settings),
+            inline?,
             Enum.map(fields, & &1.name)
           ),
         source_kinds: [
