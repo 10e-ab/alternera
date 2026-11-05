@@ -8,9 +8,11 @@ defmodule AlterneraProxy.Proxy.InterceptorsTest do
 
   @proxy ~r/^Elixir\.AlterneraProxy\.(Proxy|ReverseProxy)(\.|$)/
   @interceptors ~r/^Elixir\.AlterneraProxy\.(Pipelines|Plugins?|Testing|Review)(\.|$)/
-  # The SDK module the proxy calls: the body handle it spools and streams. It
-  # calls none of the above.
-  @sdk [AlterneraProxy.Plugin.Body]
+  # The SDK modules the proxy calls: the body handle it spools and streams,
+  # and `Plugin.Variables.caller_key/2`, the caller key a usage plan counts
+  # under and a template reads as `${caller.key}`. The SDK depends on nothing
+  # of the proxy, so they call none of the above.
+  @sdk [AlterneraProxy.Plugin.Body, AlterneraProxy.Plugin.Variables]
 
   # The boundaries the proxy may reach. `AlterneraProxy` is the Kernel, whose
   # `dirty_xrefs` are its own exceptions; the rest may hold no exception to

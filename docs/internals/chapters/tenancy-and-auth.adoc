@@ -1172,16 +1172,19 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
   never gated (policy, proxy-users tab, MCP `clear_version_pins`).
 
 | `client_auth`
-| Writing a non-default `ProxyUser.groups`, `all_reverse_sites` or
-  `reverse_site_ids`, `ReverseSite.sign_in`, `sign_in_methods`,
-  `api_key_header`, `trusted_issuer_ids` and `pass_token_upstream`, or
+| Writing a non-default `ProxyUser.groups`, `all_reverse_sites`,
+  `reverse_site_ids` or `usage_plan_id`, `TrustedIssuer.unmapped_usage_plan_id`,
+  `ReverseSite.sign_in`, `sign_in_methods`, `api_key_header`,
+  `trusted_issuer_ids`, `pass_token_upstream`, `default_usage_plan_id`,
+  `anonymous_usage_plan_id` and `rate_limit_fields`, or
   `Pipeline.access_groups`,
   `access_proxy_users` and `access_scopes` (policies; reverting to the
   default is never gated); creating a `ProxyUserApiKey` or a
   `ProxyUserJwtSubject` (updating and deleting one never are, so a key or
   a mapping can always be revoked); and creating a `TrustedIssuer` or
   changing what it trusts (renaming, turning it off and deleting it never
-  are). The MCP tools run without authorization and check the feature
+  are); and creating or loosening a `UsagePlan` (`Policies.LoosensUsagePlan`;
+  tightening, renaming and deleting one never are, <<usage-plans>>). The MCP tools run without authorization and check the feature
   themselves (`AdminTools.client_auth_gate/2`, the key, issuer and subject
   tools, the reverse-site tools), as does an empty `auth_methods` there. Without
   the feature `Proxy.CallerGroups` gives every caller `[]`, so a stored

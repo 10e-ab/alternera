@@ -23,7 +23,9 @@ defmodule AlterneraProxy.Proxy.ApiKeySignIn do
   to a proxy user or one of its keys reaches) and `forget_tenant/1` drop
   entries, so a revoked key stops on the next request on this node. A key
   that is not found is not cached: the table holds only keys that exist.
-  A failed read is logged and refuses the request.
+  A failed read is logged and refuses the request as `{:unavailable,
+  detail}`: the proxy could not check the key, which is not the caller's
+  failure, so `Proxy.ReverseSignIn` does not count it against the address.
 
   The tenant's token endpoint takes a key as a client secret through
   `resolve_client/2`, and a token it minted names its key, which
@@ -65,10 +67,15 @@ defmodule AlterneraProxy.Proxy.ApiKeySignIn do
   The API key a request with `headers` (lower-case names) presents at the
   reverse site `reverse` (`site_id`, `api_key_header`), of tenant
   `tenant_id`: `:absent` when it presents none, `{:ok, identity, header}`
-  when it signs in (`header` is where the key was), or `{:error, detail}`.
+  when it signs in (`header` is where the key was), `{:error, detail}` when
+  the key does not sign in, or `{:unavailable, detail}` when it could not be
+  looked up.
   """
   @spec attempt(map(), [{String.t(), String.t()}], String.t() | nil) ::
-          :absent | {:ok, identity(), String.t()} | {:error, String.t()}
+          :absent
+          | {:ok, identity(), String.t()}
+          | {:error, String.t()}
+          | {:unavailable, String.t()}
   def attempt(reverse, headers, tenant_id) do
     header = key_header(reverse)
 
@@ -80,6 +87,7 @@ defmodule AlterneraProxy.Proxy.ApiKeySignIn do
         case resolve(key, reverse.site_id, tenant_id) do
           {:ok, identity} -> {:ok, identity, header}
           {:error, detail} -> {:error, detail}
+          {:unavailable, detail} -> {:unavailable, detail}
         end
     end
   end
@@ -161,7 +169,8 @@ defmodule AlterneraProxy.Proxy.ApiKeySignIn do
   user active and of the tenant, and the tenant enabled. The sites the user
   may sign in at are the caller's to check.
   """
-  @spec resolve_client(String.t(), String.t()) :: {:ok, client()} | {:error, String.t()}
+  @spec resolve_client(String.t(), String.t()) ::
+          {:ok, client()} | {:error, String.t()} | {:unavailable, String.t()}
   def resolve_client(key, tenant_id) when is_binary(key) do
     hash = ProxyUserApiKey.hash(key)
 
@@ -175,7 +184,8 @@ defmodule AlterneraProxy.Proxy.ApiKeySignIn do
   The key with id `key_id`, which a token names, checked as `attempt/3`
   checks a presented key at the site `site_id` of tenant `tenant_id`.
   """
-  @spec key_by_id(String.t(), String.t(), String.t()) :: {:ok, client()} | {:error, String.t()}
+  @spec key_by_id(String.t(), String.t(), String.t()) ::
+          {:ok, client()} | {:error, String.t()} | {:unavailable, String.t()}
   def key_by_id(key_id, site_id, tenant_id) when is_binary(key_id) do
     with {:ok, entry} <- cached({:key_id, key_id}),
          :ok <- usable(entry, site_id, tenant_id) do
@@ -275,7 +285,7 @@ defmodule AlterneraProxy.Proxy.ApiKeySignIn do
 
       {:error, error} ->
         Logger.error("Could not read an API key to sign a request in; refused: #{inspect(error)}")
-        {:error, "key lookup failed"}
+        {:unavailable, "key lookup failed"}
     end
   rescue
     error ->
@@ -283,7 +293,7 @@ defmodule AlterneraProxy.Proxy.ApiKeySignIn do
         "Could not read an API key to sign a request in; refused: #{Exception.message(error)}"
       )
 
-      {:error, "key lookup failed"}
+      {:unavailable, "key lookup failed"}
   end
 
   defp entry_of(%ProxyUserApiKey{proxy_user: user} = key) do

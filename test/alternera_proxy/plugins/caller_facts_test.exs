@@ -97,12 +97,32 @@ defmodule AlterneraProxy.Plugins.CallerFactsTest do
     assert request.pipeline_vars["seen"] == "0192-user|api_key|billing|true"
   end
 
+  test "the caller key tells callers apart, one per proxy user or issuer and subject" do
+    p =
+      pipeline(%{
+        on_receive: [
+          script("return req.caller.key", var("key")),
+          set("X-Caller-Key", "${caller.key}")
+        ]
+      })
+
+    for {auth_info, key} <- [
+          {@api_key_caller, "user:0192-user"},
+          {%{@api_key_caller | method: :client_certificate}, "user:0192-user"},
+          {@token_caller, "subject:0192-issuer:svc-7"}
+        ] do
+      %{message: request} = Runner.run_request(p, signed_in(auth_info))
+      assert request.headers["X-Caller-Key"] == key
+      assert request.pipeline_vars["key"] == key
+    end
+  end
+
   test "an anonymous caller reads empty in a template and nil in a script" do
     p =
       pipeline(%{
         on_receive: [
           script("return tostring(req.caller == nil)", var("none")),
-          set("X-Caller", "[${caller.id}${caller.method}]")
+          set("X-Caller", "[${caller.id}${caller.method}${caller.key}]")
         ]
       })
 

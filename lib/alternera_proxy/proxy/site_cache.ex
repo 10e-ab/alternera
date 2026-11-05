@@ -433,6 +433,7 @@ defmodule AlterneraProxy.Proxy.SiteCache do
       api_key_header: site.api_key_header,
       trusted_issuer_ids: site.trusted_issuer_ids,
       pass_token_upstream: site.pass_token_upstream,
+      rate_limit_fields: site.rate_limit_fields,
       cert_id: site.server_certificate_id,
       # What the TLS listener asks a client for (`:off`, `:optional`,
       # `:required`) and the CA certificates, as DER, it verifies one

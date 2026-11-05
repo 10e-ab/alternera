@@ -153,6 +153,9 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     # `%{started_mono:, pipeline_us:}` from the owner, nil when the site
     # does not send it.
     server_timing = Keyword.get(opts, :server_timing)
+    # A caller's RateLimit fields (`Proxy.CallerLimits`), for the final
+    # response head; [] when the site does not send them.
+    caller_limit_fields = Keyword.get(opts, :caller_limit_fields, [])
     # Idle timeout for the response loop. Mirrors `H2ToH1Translator`'s
     # per-tenant `recv_timeout_ms` so a tenant can tune the bridged H1→H2
     # path the same way; defaults to 60s to preserve prior behavior.
@@ -335,6 +338,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
               # The upstream's wait runs from the stream's open, just done;
               # its response head stamps `head_mono`.
               server_timing: server_timing_sent(server_timing),
+              caller_limit_fields: caller_limit_fields,
               tenant_id: tenant_id,
               applied_pipelines: applied_pipelines,
               # What the response phases share with the request's
@@ -1842,7 +1846,8 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     {h1_headers_out, state} =
       maybe_inject_bridge_spy_headers(state, status, h1_headers_out)
 
-    h1_headers_out = put_server_timing(state, status, h1_headers_out)
+    h1_headers_out =
+      state |> put_server_timing(status, h1_headers_out) |> put_caller_limit_fields(state, status)
 
     head_iodata = [response_line, serialize_h1_headers(h1_headers_out), "\r\n"]
 
@@ -2124,6 +2129,16 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
   end
 
   defp put_server_timing(_state, _status, headers), do: headers
+
+  # The caller's RateLimit fields on a final head, in place of the
+  # upstream's own.
+  defp put_caller_limit_fields(headers, %{caller_limit_fields: [_ | _] = fields}, status)
+       when status >= 200 do
+    names = Enum.map(fields, &elem(&1, 0))
+    Enum.reject(headers, &(String.downcase(elem(&1, 0)) in names)) ++ fields
+  end
+
+  defp put_caller_limit_fields(headers, _state, _status), do: headers
 
   # True when the spy needs the response body buffered before evaluation:
   # body assertion(s) present AND the response actually carries a body.
@@ -2464,7 +2479,10 @@ defmodule AlterneraProxy.Proxy.Streaming.Bridge.H1ToH2Translator do
     {head_headers, state} =
       evaluate_buffered_spy(state, sb, eval_headers, spy_view(sb, eval_body))
 
-    head_headers = put_server_timing(state, sb.status, head_headers)
+    head_headers =
+      state
+      |> put_server_timing(sb.status, head_headers)
+      |> put_caller_limit_fields(state, sb.status)
 
     {payload, framing, sent_headers, sent_size} =
       case rewritten do

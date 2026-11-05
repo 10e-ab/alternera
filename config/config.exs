@@ -742,6 +742,13 @@ config :alternera_proxy, :actor_roles, AlterneraProxy.Accounts.EffectiveRole
 # named here so the SSL resources do not depend on the proxy at compile time.
 config :alternera_proxy, :ssl_notifier_effects, AlterneraProxy.Application.SSLNotifierEffects
 
+# Usage plans (`AlterneraProxy.Proxy.CallerLimits`): how often each node moves its quota
+# counts into `caller_quota_usage` and reads every node's totals back, and how long the
+# rows of an ended window are kept.
+config :alternera_proxy, :caller_limits,
+  caller_limits_flush_ms: 5_000,
+  caller_quota_retention_days: 90
+
 # What `Accounts` and `SettingsCache` ask of the parts above them
 # (`AlterneraProxy.Accounts.Hooks`, `AlterneraProxy.SettingsCache.Hooks`), named here so
 # the Kernel references none of them.

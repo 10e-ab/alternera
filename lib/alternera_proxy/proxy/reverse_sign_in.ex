@@ -32,12 +32,26 @@ defmodule AlterneraProxy.Proxy.ReverseSignIn do
   different callers are refused as well. A credential of a method the site
   does not accept is not looked at.
 
+  A refusal says whose failure it is. `{:failed, detail}`: the request
+  presented a credential that does not sign in (an unknown or revoked key, a
+  bad signature, an expired token, a certificate of no proxy user), what a
+  caller guessing keys produces; the codecs count it against the client
+  address in `Proxy.AuthRateLimiter`, as the forward door counts a wrong
+  password, and refuse an address that is blocked with 429 before they ask
+  this module. `{:refuse, detail}`: nothing was presented where the site
+  requires it, two credentials name different callers, or the proxy could
+  not check what was presented (a lookup failed, an issuer's key set
+  cannot be fetched, the licence the tenant's tokens need has lapsed:
+  `{:unavailable, detail}` from the method), none of which counts. Both
+  are answered 401.
+
   The stored policy applies with or without the `client_auth` licence: a
   lapse must not open a protected API. The licence gates writing a policy,
   not obeying one.
   """
 
   alias AlterneraProxy.Accounts.ProxyUserApiKey
+  alias AlterneraProxy.Plugin.Variables
   alias AlterneraProxy.Proxy.AccessToken
   alias AlterneraProxy.Proxy.ApiKeySignIn
   alias AlterneraProxy.Proxy.JwtSignIn
@@ -50,14 +64,26 @@ defmodule AlterneraProxy.Proxy.ReverseSignIn do
   * `:anonymous` — an `:optional` site and no credential; nothing changes.
   * `{:signed_in, identity, headers}` — merge `identity` into `auth_info` and
     remove `headers` (lower case) from the request.
-  * `{:refuse, detail}` — answer 401 with `www_authenticate/1`; `detail` is
-    for the log.
+  * `{:failed, detail}` — a credential was presented and did not sign in:
+    count it against the address, and answer 401 with `www_authenticate/1`;
+    `detail` is for the log.
+  * `{:refuse, detail}` — answer 401 with `www_authenticate/1`, counting
+    nothing.
   """
   @type result ::
           :open
           | :anonymous
           | {:signed_in, map(), [String.t()]}
+          | {:failed, String.t()}
           | {:refuse, String.t()}
+
+  @doc """
+  Whether the reverse site `reverse` signs callers in (`:optional` or
+  `:required`): where a blocked address is refused before `check/3`.
+  """
+  @spec signs_in?(map() | nil) :: boolean()
+  def signs_in?(nil), do: false
+  def signs_in?(reverse), do: Map.get(reverse, :sign_in, :open) in [:optional, :required]
 
   @doc "The sign-in methods a site may accept."
   @spec methods() :: [atom()]
@@ -82,13 +108,28 @@ defmodule AlterneraProxy.Proxy.ReverseSignIn do
 
   defp decide(policy, reverse, headers, tenant_id) do
     results = Enum.map(accepted(reverse), &attempt(&1, reverse, headers, tenant_id))
+
+    case failure(results) do
+      nil -> settle(policy, reverse, for({:ok, identity, drop} <- results, do: {identity, drop}))
+      refusal -> refusal
+    end
+  end
+
+  # A credential that failed is the caller's failure, whatever else could not
+  # be checked; a check that could not run alone is the proxy's.
+  defp failure(results) do
     errors = for {:error, detail} <- results, do: detail
-    signed_in = for {:ok, identity, drop} <- results, do: {identity, drop}
+    unavailable = for {:unavailable, detail} <- results, do: detail
 
     cond do
-      errors != [] ->
-        {:refuse, Enum.join(errors, "; ")}
+      errors != [] -> {:failed, Enum.join(errors ++ unavailable, "; ")}
+      unavailable != [] -> {:refuse, Enum.join(unavailable, "; ")}
+      true -> nil
+    end
+  end
 
+  defp settle(policy, reverse, signed_in) do
+    cond do
       signed_in == [] and policy == :optional ->
         :anonymous
 
@@ -105,8 +146,15 @@ defmodule AlterneraProxy.Proxy.ReverseSignIn do
     end
   end
 
-  defp caller(%{proxy_user_id: id}) when is_binary(id), do: {:proxy_user, id}
-  defp caller(identity), do: {:subject, identity[:trusted_issuer_id], identity[:subject]}
+  defp caller(identity), do: caller_key(identity, nil)
+
+  @doc """
+  The key of the caller `auth_info` names, the client address `client_ip`
+  for one that did not sign in: `Plugin.Variables.caller_key/2`, the same a
+  template reads as `${caller.key}`.
+  """
+  @spec caller_key(map() | nil, String.t() | tuple() | nil) :: String.t() | nil
+  defdelegate caller_key(auth_info, client_ip), to: Variables
 
   defp accepted(reverse) do
     reverse

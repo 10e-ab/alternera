@@ -88,6 +88,9 @@ defmodule AlterneraProxy.Proxy.Supervisor do
           AlterneraProxy.Proxy.ConnectionAdmission,
           # Auth rate limiter for blocking IPs with too many failed auth attempts
           AlterneraProxy.Proxy.AuthRateLimiter,
+          # Usage plans' rate limits and quotas, read on every request at a
+          # site or by a proxy user with a plan
+          AlterneraProxy.Proxy.CallerLimits.Supervisor,
           # Single-use loopback auth tokens for the replay/probe executors.
           # Must start before HttpProxyServer so the Authenticator can consume
           # tokens on the first request.

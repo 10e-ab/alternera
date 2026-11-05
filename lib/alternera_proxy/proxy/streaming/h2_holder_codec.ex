@@ -49,9 +49,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     Termination
   }
 
+  alias AlterneraProxy.Proxy.AuthRateLimiter
   alias AlterneraProxy.Proxy.AuthRenewal
   alias AlterneraProxy.Proxy.BodySpool
   alias AlterneraProxy.Proxy.BridgePolicy
+  alias AlterneraProxy.Proxy.CallerLimits
   alias AlterneraProxy.Proxy.CertificateErrorRecorder
   alias AlterneraProxy.Proxy.ConnectionRecorder
   alias AlterneraProxy.Proxy.ConnectionTracker
@@ -88,6 +90,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # (`refuse_no_upstream/4`), the same as the HTTP/1.1 door's.
   @no_upstream_body "Not Found"
   @unauthenticated_body "Unauthorized"
+  # The body of the 429 to an address blocked for failed sign-ins
+  # (`refuse_sign_in_blocked/6`), the same as the HTTP/1.1 door's.
+  @sign_in_blocked_body "Too Many Requests"
   # Retry-After for the synthesized 503 on bridge `:pool_full` — pool pressure
   # clears on the StreamBudget tick / pool drain cadence (seconds).
   @bridge_retry_after_seconds 2
@@ -1346,20 +1351,84 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # balancer in front). A stream that signs in carries the connection's
   # `auth_info` merged with its identity, in its arrival and from there its
   # pending meta (`stream_auth_info/2`), and goes on without the credential.
+  #
+  # A credential that is presented and fails counts against the client
+  # address in `AuthRateLimiter`, and an address blocked for too many is
+  # answered 429 before its credential is looked at, as at the HTTP/1.1 door.
   defp sign_in_stream(state, sid, decoded, end_stream?, arrival) do
-    case ReverseSignIn.check(state.reverse, decoded, state.tenant_id) do
-      result when result in [:open, :anonymous] ->
-        dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival)
+    client_ip = sign_in_address(state)
 
-      {:signed_in, identity, drop} ->
-        arrival = Map.put(arrival, :auth_info, Map.merge(state.auth_info || %{}, identity))
-        decoded = Enum.reject(decoded, &(elem(&1, 0) in drop))
-        dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival)
+    if ReverseSignIn.signs_in?(state.reverse) and AuthRateLimiter.blocked?(client_ip) do
+      refuse_sign_in_blocked(state, sid, decoded, end_stream?, arrival, client_ip)
+    else
+      case ReverseSignIn.check(state.reverse, decoded, state.tenant_id) do
+        result when result in [:open, :anonymous] ->
+          limited_stream(state, sid, decoded, end_stream?, arrival, client_ip)
 
-      {:refuse, detail} ->
-        refuse_unauthenticated(state, sid, decoded, end_stream?, arrival, detail)
+        {:signed_in, identity, drop} ->
+          arrival = Map.put(arrival, :auth_info, Map.merge(state.auth_info || %{}, identity))
+          decoded = Enum.reject(decoded, &(elem(&1, 0) in drop))
+          limited_stream(state, sid, decoded, end_stream?, arrival, client_ip)
+
+        {:failed, detail} ->
+          AuthRateLimiter.record_failure(client_ip)
+          refuse_unauthenticated(state, sid, decoded, end_stream?, arrival, detail)
+
+        {:refuse, detail} ->
+          refuse_unauthenticated(state, sid, decoded, end_stream?, arrival, detail)
+      end
     end
   end
+
+  # The stream's caller against its usage plan at this site
+  # (`Proxy.CallerLimits`), as at the HTTP/1.1 door: over its rate or quota
+  # it is answered 429 with `Retry-After` and the RateLimit fields before
+  # any pipeline; one that passes carries the fields in its pending meta to
+  # its response head (`put_caller_limit_fields/3`) when the site asks.
+  defp limited_stream(state, sid, decoded, end_stream?, arrival, client_ip) do
+    auth_info = Map.get(arrival, :auth_info) || state.auth_info
+
+    case CallerLimits.check(state.tenant_id, state.reverse || :forward, auth_info, client_ip) do
+      :unlimited ->
+        dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival)
+
+      {:ok, [_ | _] = fields}
+      when is_map(state.reverse) and state.reverse.rate_limit_fields == true ->
+        arrival = Map.put(arrival, :caller_limit_fields, fields)
+        dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival)
+
+      {:ok, _fields} ->
+        dispatch_admitted_stream(state, sid, decoded, end_stream?, arrival)
+
+      {:refuse, reason, _retry_after_ms, fields} ->
+        refuse_sign_in(state, sid, decoded, end_stream?, arrival, {
+          429,
+          @sign_in_blocked_body,
+          fields,
+          reason
+        })
+    end
+  end
+
+  # The fields a passing stream carries, on its final response head; the
+  # upstream's own RateLimit fields give way to them.
+  defp put_caller_limit_fields(state, sid, decoded) do
+    with [_ | _] = fields <- Map.get(pending_meta_for(state, sid), :caller_limit_fields),
+         status when is_binary(status) <- find_pseudo(decoded, ":status"),
+         false <- String.starts_with?(status, "1") do
+      names = Enum.map(fields, &elem(&1, 0))
+      Enum.reject(decoded, &(elem(&1, 0) in names)) ++ fields
+    else
+      _ -> decoded
+    end
+  end
+
+  # The address a failed sign-in counts against: the reverse context's
+  # client, else the connection's.
+  defp sign_in_address(%{reverse: %{} = reverse} = state),
+    do: Map.get(reverse, :client_ip) || state.client_ip
+
+  defp sign_in_address(state), do: state.client_ip
 
   # 401 on the stream before any pipeline, mock or upstream saw it, recorded
   # as `proxy_refused` / `unauthenticated` without the key the stream
@@ -1368,19 +1437,46 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # (RFC 9113 §8.1).
   defp refuse_unauthenticated(state, sid, decoded, end_stream?, arrival, detail) do
     %{site_id: site_id} = state.reverse
-    method = find_pseudo(decoded, ":method")
 
     Logger.warning(
       "[H2HolderCodec] refusing stream #{sid} on reverse site #{site_id}: " <>
         "not signed in (#{detail}): 401"
     )
 
+    headers = [{"www-authenticate", ReverseSignIn.www_authenticate(state.reverse)}]
+
+    refuse_sign_in(state, sid, decoded, end_stream?, arrival, {
+      401,
+      @unauthenticated_body,
+      headers,
+      :unauthenticated
+    })
+  end
+
+  # 429 on the stream of an address `AuthRateLimiter` blocked after too many
+  # credentials that did not sign in, with Retry-After until the block ends,
+  # before the credential is looked at. Not logged per stream: the limiter
+  # logs the block once. Recorded as `proxy_refused` / `sign_in_blocked`.
+  defp refuse_sign_in_blocked(state, sid, decoded, end_stream?, arrival, client_ip) do
+    retry_after_s = max(div(AuthRateLimiter.blocked_for_ms(client_ip) + 999, 1000), 1)
+    headers = [{"retry-after", Integer.to_string(retry_after_s)}]
+
+    refuse_sign_in(state, sid, decoded, end_stream?, arrival, {
+      429,
+      @sign_in_blocked_body,
+      headers,
+      :sign_in_blocked
+    })
+  end
+
+  defp refuse_sign_in(state, sid, decoded, end_stream?, arrival, {status, text, headers, reason}) do
+    method = find_pseudo(decoded, ":method")
     default_scheme = normalize_scheme(state.upstream_scheme)
 
     {host, port, scheme} =
       authority_target(decoded, default_scheme) || {"", 0, default_scheme}
 
-    body = if method == "HEAD", do: <<>>, else: @unauthenticated_body
+    body = if method == "HEAD", do: <<>>, else: text
     state = stash_pending_meta(state, sid, nil, nil, decoded, arrival)
 
     emit_bridge_refusal_recording(state, sid, %{
@@ -1389,17 +1485,15 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       port: port,
       scheme: scheme,
       upstream_protocol: nil,
-      error_status: 401,
+      error_status: status,
       error_body: body,
-      termination: {:proxy_refused, :unauthenticated}
+      termination: {:proxy_refused, reason}
     })
 
     state =
       state
       |> drop_pending_meta(sid)
-      |> send_bridge_refused(sid, 401, body, [
-        {"www-authenticate", ReverseSignIn.www_authenticate(state.reverse)}
-      ])
+      |> send_bridge_refused(sid, status, body, headers)
 
     if end_stream?, do: state, else: send_inbound_rst(state, sid, @h2_no_error)
   end
@@ -3383,7 +3477,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       trace_id: Map.get(arrival, :trace_id),
       trace_flags: Map.get(arrival, :trace_flags),
       tracestate: Map.get(arrival, :tracestate),
-      auth_info: Map.get(arrival, :auth_info)
+      auth_info: Map.get(arrival, :auth_info),
+      caller_limit_fields: Map.get(arrival, :caller_limit_fields)
     }
 
     %{state | pending_meta: Map.put(state.pending_meta, sid, entry)}
@@ -5614,7 +5709,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   defp do_emit_response_headers(state, sid, decoded, end_stream?) do
     {state, decoded_with_spy} = maybe_apply_spy_headers(state, sid, decoded, <<>>)
     state = capture_response_headers_in_rec(state, sid, decoded)
-    decoded_with_spy = put_server_timing(state, sid, decoded_with_spy)
+
+    decoded_with_spy =
+      state
+      |> put_server_timing(sid, decoded_with_spy)
+      |> then(&put_caller_limit_fields(state, sid, &1))
 
     # Contract (see "End-of-stream handling" above send_data_with_flow_control):
     # an end-of-stream HEADERS on a stream whose earlier response DATA is
@@ -5995,7 +6094,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     {state, decoded} =
       maybe_apply_spy_headers(state, sid, decoded, spy_view(entry, sent_bin || body_bin))
 
-    decoded = put_server_timing(state, sid, decoded)
+    decoded = put_caller_limit_fields(state, sid, put_server_timing(state, sid, decoded))
 
     # The rewrite (and the spy evaluation above) updated the stream entry in
     # `state` — its rule meta now carries the outcome and the rewritten body

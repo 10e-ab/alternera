@@ -1248,7 +1248,10 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
              :refused_policy,
              :refused_address,
              :no_upstream,
-             :unauthenticated
+             :unauthenticated,
+             :sign_in_blocked,
+             :rate_limited,
+             :quota_exceeded
            ] ->
         "not_called"
 

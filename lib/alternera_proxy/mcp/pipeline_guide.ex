@@ -318,6 +318,16 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     paired with a "close" step in after (see Throttle and circuit breaker
     above). It takes no on_error but fail.
     """,
+    "rate_limit" => """
+    settings: "requests" (1..1000000, required) per "per_seconds"
+    (1..3600, required), "burst" (1..1000000, default requests) and "key",
+    a template counted apart (default "${caller.key}"; never a secret, at
+    most 256 bytes; one that resolves empty is a key every such request
+    shares). A request-side step: over the rate it fails "rate_limited",
+    error.status 429 with Retry-After; a try's catch or on_error may answer
+    otherwise. Each step counts apart, per node; a dry run, preview and
+    pipeline test count nothing.
+    """,
     "circuit_breaker" => """
     settings: a circuit breaker container's keys (name, failures, open_ms,
     trial_calls, on) without type and steps, plus "on_refusal": "fail"

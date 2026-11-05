@@ -291,9 +291,14 @@ A step's templates read the caller as variables, and a script as
 | `${caller.issuer}` | The `iss` of that token |
 | `${caller.groups}` | Its groups, joined with a comma |
 | `${caller.scopes}` | The token's scopes, joined with a comma |
+| `${caller.key}` | One name per caller: `user:<id>` for a proxy user, whichever credential it signed in with, or `subject:<issuer id>:<subject>` for a token caller mapped to none |
 
 A caller signed in with a token of the tenant is its proxy user, so
 `${caller.subject}` and `${caller.issuer}` read empty for it.
+`${caller.key}` is the one to count or cache by: two callers of one issuer
+mapped to no proxy user share no `${caller.id}`, but each has a key of its
+own. A subject longer than 500 bytes is shortened in the key to
+`sha256:` and its digest.
 
 Each reads empty when the caller has no such value, and all of them for
 an anonymous caller. Nothing a client sends in a header can set them. A
@@ -312,6 +317,19 @@ read; over HTTP/2 the other streams carry on. Every request is signed in
 on its own, so one connection can carry the requests of several callers;
 a client certificate belongs to its connection, so it signs in each
 request on it.
+
+A key, token or certificate that is presented and does not sign in also
+counts against the address it came from, as a wrong password does on the
+forward proxy port. After ten of them from one address the site answers
+that address `429 Too Many Requests` for a minute, with a `Retry-After`
+header saying how long is left, and does not look at what it presents in
+the meantime; the exchange is recorded as **Proxy refused** with the reason
+`sign_in_blocked`. A request that presents nothing does not count, and
+neither does one the proxy could not check (its key could not be read, or
+a provider's keys could not be fetched). Whoever runs the installation sets
+both numbers, and each node counts on its own. The address is the one the
+connection comes from, so behind a load balancer every caller shares the
+balancer's, and one caller guessing keys blocks them all.
 
 The list shows a site that signs callers in with a **Sign-in: optional**
 or **Sign-in: required** badge. A site keeps its sign-in policy if the
@@ -430,6 +448,13 @@ it the endpoint answers `unauthorized_client` and a token is refused.
 Over the MCP tools the lifetime is `access_token_lifetime_s` on
 `update_tenant_reverse_proxy`, and the scopes `token_scopes` on
 `create_proxy_user` and `update_proxy_user`.
+
+### Limiting how often each caller calls [pro]
+
+A [usage plan](usage-plans.md) gives the callers of a site a rate and a
+quota of their own: give the site's signed-in or anonymous callers a plan
+in the site's form, under the sign-in settings, and a caller over its plan
+is answered `429 Too Many Requests` before any pipeline sees the request.
 
 ### Editing, disabling and deleting a site
 
@@ -661,6 +686,8 @@ JSON:API under `/tenants/:tenant_id/server-certificates`, with
 | `405` | The client sent `CONNECT`. The reverse ports are not forward-proxy ports; a client configured to use them as an HTTP proxy belongs on the forward proxy port. |
 | `404 Not Found`, recorded as **Proxy refused** · `no_upstream` | The site has [no upstream](#a-site-with-no-upstream) and no pipeline, mock or test answered the request. Check the pipeline's host pattern and conditions against the request, or add a pipeline for the path. |
 | `401 Unauthorized`, recorded as **Proxy refused** · `unauthenticated` | The site [asks callers to sign in](#asking-callers-to-sign-in) and the request carried no credential the site accepts, or one that does not sign in here: a key turned off or expired, a token expired, for another audience, signed by a key the provider does not publish, or of a subject mapped to no proxy user, a certificate not registered, or a proxy user that is inactive or may not sign in at this site. The server log names which. A key or token in `Authorization` must be sent as `Bearer <…>`; a site with a **Key header** reads keys only from that header. A token is looked at only when its issuer is ticked on the site. |
+| `429 Too Many Requests`, recorded as **Proxy refused** · `sign_in_blocked` | The address sent [too many credentials that did not sign in](#asking-callers-to-sign-in) and is blocked; `Retry-After` says for how long. Fix the client's key or token and wait it out. When every caller gets it at once, they reach the proxy through one address, such as a load balancer's, and one of them is sending a wrong key. |
+| `429 Too Many Requests`, recorded as **Proxy refused** · `rate_limited` or `quota_exceeded` | The caller is over its [usage plan](usage-plans.md)'s rate or has used its quota; `Retry-After` says when it may call again. Raise the plan, give the caller another, or wait. Anonymous callers behind one load balancer share one count. |
 | `403 Forbidden` with error type `forbidden` | The pipeline the request picked has [access settings](pipelines.md#who-may-run-a-pipeline) that do not name the caller: anonymous, or a proxy user in none of its groups. Sign the caller in with a key of a proxy user it allows, or add the user or one of its groups. |
 | `502` | The site's upstream could not be reached. The exchange is recorded, and its [termination](recording.md#terminated-exchanges) says why. |
 | `502` with "request blocked by SSRF protection" | The upstream, or the target a pipeline rewrote the request to, resolves to a loopback, private, reserved or link-local address. See [which upstreams a site may front](#which-upstreams-a-site-may-front). |

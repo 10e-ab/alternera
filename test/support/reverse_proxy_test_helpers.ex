@@ -66,6 +66,9 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
     * `config :alternera_proxy, :reverse_proxy` gets `enabled: true` + ports
     * the `:reverse_proxy` licensing feature is enabled
       (skip with `license: false`)
+    * the `AuthRateLimiter` is emptied, now and on exit: every harness
+      client connects from 127.0.0.1, and enough failed sign-ins an earlier
+      test provoked would answer this test's requests 429
 
   Returns `%{http_port: port, tls_port: port, supervisor: pid}`.
 
@@ -75,6 +78,8 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
   """
   def start_reverse_listeners!(opts \\ []) do
     if Keyword.get(opts, :license, true), do: put_reverse_proxy_feature(true)
+    clear_auth_rate_limiter()
+    ExUnit.Callbacks.on_exit(&clear_auth_rate_limiter/0)
     start_reverse_listeners!(opts, @listen_attempts)
   end
 
@@ -103,6 +108,13 @@ defmodule AlterneraProxy.ReverseProxyTestHelpers do
           raise "failed to start AlterneraProxy.ReverseProxy.Supervisor: #{inspect(reason)}"
         end
     end
+  end
+
+  # By name, as `refresh_site_cache/0` below: this module stays outside the
+  # Proxy boundary.
+  defp clear_auth_rate_limiter do
+    # credo:disable-for-next-line Credo.Check.Refactor.Apply
+    apply(AlterneraProxy.Proxy.AuthRateLimiter, :clear_all, [])
   end
 
   defp address_in_use?(:eaddrinuse), do: true

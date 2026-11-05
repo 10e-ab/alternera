@@ -103,7 +103,7 @@ defmodule AlterneraProxy.Proxy.ReverseSignInTest do
 
     test "of an unmapped subject is refused, unless the issuer accepts it", ctx do
       token = token(ctx.key, claims(ctx, %{"sub" => "stranger", "groups" => ["ops", 7]}))
-      assert {:refuse, detail} = check(ctx, bearer(token))
+      assert {:failed, detail} = check(ctx, bearer(token))
       assert detail =~ "mapped to no proxy user"
 
       update_issuer!(
@@ -140,7 +140,7 @@ defmodule AlterneraProxy.Proxy.ReverseSignInTest do
             %{"aud" => ["billing-api"]},
             %{"exp" => nil}
           ] do
-        assert {:refuse, _} = check(ctx, bearer(token(ctx.key, claims(ctx, extra)))),
+        assert {:failed, _} = check(ctx, bearer(token(ctx.key, claims(ctx, extra)))),
                inspect(extra)
       end
 
@@ -154,14 +154,14 @@ defmodule AlterneraProxy.Proxy.ReverseSignInTest do
     test "typed as another kind of token is refused, typed as an access token or untyped signs in",
          ctx do
       for header <- [%{"typ" => "logout+jwt"}, %{"typ" => "secevent+jwt"}, %{"typ" => "dpop+jwt"}] do
-        assert {:refuse, detail} = check(ctx, bearer(token(ctx.key, claims(ctx), header))),
+        assert {:failed, detail} = check(ctx, bearer(token(ctx.key, claims(ctx), header))),
                inspect(header)
 
         assert detail =~ "not an access token"
       end
 
       for typ <- ["ID", "Refresh", "logout"] do
-        assert {:refuse, _} = check(ctx, bearer(token(ctx.key, claims(ctx, %{"typ" => typ})))),
+        assert {:failed, _} = check(ctx, bearer(token(ctx.key, claims(ctx, %{"typ" => typ})))),
                typ
       end
 
@@ -181,16 +181,16 @@ defmodule AlterneraProxy.Proxy.ReverseSignInTest do
 
     test "signed by another key, with an HMAC or with alg none is refused", ctx do
       stranger = signing_key()
-      assert {:refuse, _} = check(ctx, bearer(token(stranger, claims(ctx))))
+      assert {:failed, _} = check(ctx, bearer(token(stranger, claims(ctx))))
 
       hmac = JOSE.JWK.from_oct("a shared secret of enough length for HS256")
       {_, hs} = JOSE.JWT.sign(hmac, %{"alg" => "HS256"}, claims(ctx)) |> JOSE.JWS.compact()
-      assert {:refuse, detail} = check(ctx, bearer(hs))
+      assert {:failed, detail} = check(ctx, bearer(hs))
       assert detail =~ "HS256"
 
       [_, payload, _] = String.split(token(ctx.key, claims(ctx)), ".")
       none = Base.url_encode64(~s({"alg":"none"}), padding: false) <> "." <> payload <> "."
-      assert {:refuse, _} = check(ctx, bearer(none))
+      assert {:failed, _} = check(ctx, bearer(none))
     end
 
     test "of an issuer the site does not trust is not looked at", ctx do
@@ -211,11 +211,11 @@ defmodule AlterneraProxy.Proxy.ReverseSignInTest do
     test "of a turned-off issuer, or a proxy user not allowed at the site, is refused", ctx do
       token = token(ctx.key, claims(ctx))
       elsewhere = %{ctx.reverse | site_id: Ecto.UUID.generate()}
-      assert {:refuse, detail} = check(ctx, bearer(token), elsewhere)
+      assert {:failed, detail} = check(ctx, bearer(token), elsewhere)
       assert detail =~ "site not allowed"
 
       update_issuer!(ctx.issuer, %{active: false}, ctx.key)
-      assert {:refuse, detail} = check(ctx, bearer(token))
+      assert {:failed, detail} = check(ctx, bearer(token))
       assert detail =~ "turned off"
     end
 
@@ -226,12 +226,12 @@ defmodule AlterneraProxy.Proxy.ReverseSignInTest do
       [mapping] = Ash.read!(AlterneraProxy.Accounts.ProxyUserJwtSubject, authorize?: false)
       Ash.destroy!(mapping, authorize?: false)
 
-      assert {:refuse, _} = check(ctx, bearer(token))
+      assert {:failed, _} = check(ctx, bearer(token))
     end
 
     test "with a kid the cached set lacks, fetched in the last 30 s, is refused", ctx do
       rotated = signing_key("k2")
-      assert {:refuse, _} = check(ctx, bearer(token(rotated, claims(ctx))))
+      assert {:failed, _} = check(ctx, bearer(token(rotated, claims(ctx))))
     end
   end
 
@@ -264,14 +264,14 @@ defmodule AlterneraProxy.Proxy.ReverseSignInTest do
     test "at a site the user may not sign in at, or unknown, is refused", ctx do
       elsewhere = %{ctx.reverse | site_id: Ecto.UUID.generate()}
 
-      assert {:refuse, detail} =
+      assert {:failed, detail} =
                check(ctx, [], Map.put(elsewhere, :client_certificate_der, ctx.der))
 
       assert detail =~ "site_not_allowed"
 
       stranger = MtlsFixtures.stranger_client().cert_der
 
-      assert {:refuse, _} =
+      assert {:failed, _} =
                check(ctx, [], Map.put(ctx.reverse, :client_certificate_der, stranger))
     end
 
@@ -314,7 +314,7 @@ defmodule AlterneraProxy.Proxy.ReverseSignInTest do
         |> Map.put(:api_key_header, "api-key")
 
       headers = [{"api-key", "alternera_ck_not-a-real-key"} | bearer(token(ctx.key, claims(ctx)))]
-      assert {:refuse, "unknown key"} = check(ctx, headers, reverse)
+      assert {:failed, "unknown key"} = check(ctx, headers, reverse)
     end
 
     test "the challenge names every accepted method", ctx do

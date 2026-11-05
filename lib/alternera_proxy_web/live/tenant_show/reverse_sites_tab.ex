@@ -15,10 +15,13 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
   use AlterneraProxyWeb, :live_component
   require Logger
 
+  import AlterneraProxyWeb.Components.EnabledSwitch, only: [enabled_switch: 1]
+
   alias AlterneraProxy.Accounts.TrustedIssuer
   alias AlterneraProxy.Proxy.ReverseSite
   alias AlterneraProxy.SSL.ServerCertificate
   alias AlterneraProxyWeb.Live.Shared.Pagination
+  alias AlterneraProxyWeb.TenantShow.UsagePlansTab
 
   @scheme_options [{"http", "HTTP"}, {"https", "HTTPS"}]
 
@@ -53,6 +56,7 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
       |> assign(:cert_names, %{})
       |> assign(:server_certificates, [])
       |> assign(:trusted_issuers, [])
+      |> assign(:usage_plans, [])
       |> assign(:show_site_modal, false)
       |> assign(:editing_site, nil)
       |> assign(:site_form, default_site_form())
@@ -80,6 +84,11 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
     {:ok, reload_trusted_issuers(socket)}
   end
 
+  # And usage plans (`UsagePlansTab`): the plan selects follow them.
+  def update(%{reload_usage_plans: true}, socket) do
+    {:ok, reload_usage_plans(socket)}
+  end
+
   def update(%{tenant: tenant, current_user: current_user} = _assigns, socket) do
     socket =
       socket
@@ -102,6 +111,7 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
         |> assign(:tenant_id, tenant.id)
         |> reload_certificates()
         |> reload_trusted_issuers()
+        |> reload_usage_plans()
         |> reload_sites()
       else
         socket
@@ -399,24 +409,33 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
     end
   end
 
+  # The site is read again before the update: Ash skips a write it thinks
+  # changes nothing, judged against the struct it is given, so a stale copy
+  # could leave a plan in place that the form cleared.
   defp update_site(site, attrs, socket) do
     tenant_id = socket.assigns.tenant_id
 
-    case site
-         |> Ash.Changeset.for_update(:update, attrs,
-           tenant: tenant_id,
-           actor: socket.assigns.current_user
-         )
-         |> Ash.update() do
-      {:ok, _updated} ->
-        socket =
-          socket
-          |> assign(:show_site_modal, false)
-          |> reload_sites()
+    with {:ok, fresh} <-
+           Ash.get(ReverseSite, site.id,
+             load: [:hostnames],
+             tenant: tenant_id,
+             actor: socket.assigns.current_user
+           ),
+         {:ok, _updated} <-
+           fresh
+           |> Ash.Changeset.for_update(:update, attrs,
+             tenant: tenant_id,
+             actor: socket.assigns.current_user
+           )
+           |> Ash.update() do
+      socket =
+        socket
+        |> assign(:show_site_modal, false)
+        |> reload_sites()
 
-        notify_parent({:success, "Reverse site updated"})
-        {:noreply, socket}
-
+      notify_parent({:success, "Reverse site updated"})
+      {:noreply, socket}
+    else
       {:error, error} ->
         Logger.error("Failed to update reverse site #{site.id}: #{inspect(error)}")
         {:noreply, assign(socket, :site_form_error, format_ash_error(error))}
@@ -496,6 +515,14 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
     assign(socket, :trusted_issuers, issuers)
   end
 
+  defp reload_usage_plans(socket) do
+    assign(
+      socket,
+      :usage_plans,
+      UsagePlansTab.load_plans(socket.assigns.tenant_id, socket.assigns.current_user)
+    )
+  end
+
   defp default_site_form do
     %{
       "name" => "",
@@ -518,7 +545,10 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
       "sign_in_methods" => ["api_key"],
       "api_key_header" => "",
       "trusted_issuer_ids" => [],
-      "pass_token_upstream" => "false"
+      "pass_token_upstream" => "false",
+      "default_usage_plan_id" => "",
+      "anonymous_usage_plan_id" => "",
+      "rate_limit_fields" => "false"
     }
   end
 
@@ -548,6 +578,15 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
       "api_key_header" => site.api_key_header || "",
       "trusted_issuer_ids" => site.trusted_issuer_ids || [],
       "pass_token_upstream" => to_string(site.pass_token_upstream == true)
+    }
+    |> Map.merge(usage_plan_form(site))
+  end
+
+  defp usage_plan_form(site) do
+    %{
+      "default_usage_plan_id" => site.default_usage_plan_id || "",
+      "anonymous_usage_plan_id" => site.anonymous_usage_plan_id || "",
+      "rate_limit_fields" => to_string(site.rate_limit_fields == true)
     }
   end
 
@@ -593,6 +632,12 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
   # Only issuers of this tenant that the form lists are saved, so a deleted
   # one drops out on the next save. Pass the token on is a checkbox under
   # the issuers, and a hidden field whenever they are hidden.
+  #
+  # The plans follow the same rule: only a plan of this tenant that the form
+  # lists is saved. The anonymous plan applies only where sign-in is
+  # optional, so any other mode clears it in the same write (the resource
+  # refuses it otherwise); the plan for signed-in callers and the RateLimit
+  # fields switch are hidden fields while Open, kept for going back.
   defp client_auth_attrs(_params, %{client_auth_licensed: false}), do: {:ok, %{}}
 
   defp client_auth_attrs(params, assigns) do
@@ -610,7 +655,15 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
       sign_in: sign_in,
       api_key_header: params["api_key_header"] |> to_string() |> String.trim() |> blank_to_nil(),
       trusted_issuer_ids: issuer_ids,
-      pass_token_upstream: params["pass_token_upstream"] == "true"
+      pass_token_upstream: params["pass_token_upstream"] == "true",
+      default_usage_plan_id:
+        UsagePlansTab.known_plan_id(params["default_usage_plan_id"], assigns.usage_plans),
+      anonymous_usage_plan_id:
+        if(sign_in == "optional",
+          do: UsagePlansTab.known_plan_id(params["anonymous_usage_plan_id"], assigns.usage_plans),
+          else: nil
+        ),
+      rate_limit_fields: params["rate_limit_fields"] == "true"
     }
 
     cond do

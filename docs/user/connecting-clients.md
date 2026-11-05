@@ -179,6 +179,12 @@ all (`ALTERNERA_PROXY_FAILED_AUTH_MAX_ATTEMPTS`,
 `ALTERNERA_PROXY_FAILED_AUTH_BLOCK_DURATION_MS`); a refused certificate
 counts as a failure.
 
+A proxy user given a [usage plan](usage-plans.md), a licensed feature, is limited here
+too: a request over the plan's rate or quota gets `429 Too Many Requests`
+with `Retry-After` and never reaches the origin. Requests the proxy
+decrypts inside a `CONNECT` tunnel count; a tunnel passed through
+without decrypting is one connection, not requests, and is not counted.
+
 HTTP/2 with prior knowledge has no request to answer with a 407. Without
 a listed address (or, on the TLS leg, a client certificate), the proxy
 reads the credentials from the connection's first request, and when

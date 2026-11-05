@@ -1,0 +1,244 @@
+<div id="usage-plans-tab">
+  <.alternera_section
+    title="Usage plans"
+    description="How much one caller may send: a rate, a quota per day or month, or both. Assign a plan to a proxy user, to a trusted issuer for its unmapped callers, or to a reverse site for its signed-in and anonymous callers."
+  >
+    <:action>
+      <.alternera_button
+        type="button"
+        id="new-usage-plan"
+        variant="primary"
+        phx-click="new_plan"
+        phx-target={@myself}
+        disabled={!@client_auth_licensed}
+        data-palette-section="Actions"
+        data-palette-action
+      >
+        <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New Plan
+      </.alternera_button>
+    </:action>
+
+    <.callout
+      :if={!@client_auth_licensed}
+      id="usage-plans-unlicensed"
+      kind={:info}
+      class="mb-4"
+    >
+      Creating a plan, or letting one send more, needs the client auth licence. Existing plans keep
+      applying and can still be renamed, tightened and deleted.
+    </.callout>
+
+    <.callout :if={@list_error} id="usage-plans-error" kind={:error} class="mb-4">
+      {@list_error}
+    </.callout>
+
+    <.alternera_simple_table
+      min_width="min-w-[40rem]"
+      id="usage-plans-list"
+      rows={@plans}
+      empty_message="No usage plans yet. Add one to limit how much a caller may send."
+      resizable={false}
+    >
+      <:col :let={plan} label="Name" class="flex-1 min-w-0">
+        <div class="font-medium text-gray-900 dark:text-white truncate">{plan.name}</div>
+        <div
+          :if={plan.description}
+          class="mt-0.5 text-xs text-gray-500 dark:text-gray-300 truncate"
+          title={plan.description}
+        >
+          {plan.description}
+        </div>
+      </:col>
+      <:col :let={plan} label="Rate" class="w-48 flex-shrink-0">
+        <span
+          id={"usage-plan-rate-#{plan.id}"}
+          class="font-mono text-gray-700 dark:text-gray-300"
+        >
+          {rate_text(plan) || "None"}
+        </span>
+      </:col>
+      <:col :let={plan} label="Quota" class="w-40 flex-shrink-0">
+        <span
+          id={"usage-plan-quota-#{plan.id}"}
+          class="font-mono text-gray-700 dark:text-gray-300"
+        >
+          {quota_text(plan) || "None"}
+        </span>
+      </:col>
+      <:col :let={plan} label="Actions" class="w-20 flex-shrink-0">
+        <div class="flex items-center space-x-2">
+          <button
+            type="button"
+            id={"edit-usage-plan-#{plan.id}"}
+            phx-click="edit_plan"
+            phx-value-id={plan.id}
+            phx-target={@myself}
+            class="text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+            title="Edit"
+          >
+            <.icon name="hero-pencil-square" class="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            id={"delete-usage-plan-#{plan.id}"}
+            phx-click="delete_plan"
+            phx-value-id={plan.id}
+            phx-target={@myself}
+            data-confirm={"Delete the usage plan \"#{plan.name}\"? A plan still assigned to a proxy user, an issuer or a site cannot be deleted."}
+            class="text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
+            title="Delete"
+          >
+            <.icon name="hero-trash" class="w-4 h-4" />
+          </button>
+        </div>
+      </:col>
+    </.alternera_simple_table>
+  </.alternera_section>
+
+  <.alternera_modal
+    id="usage-plan-modal"
+    show={@show_plan_modal}
+    title={if @editing_plan, do: "Edit Usage Plan", else: "New Usage Plan"}
+    on_cancel="hide_plan_modal"
+    on_cancel_target={@myself}
+    size="lg"
+  >
+    <:body>
+      <form
+        id="usage-plan-form"
+        phx-submit="save_plan"
+        phx-change="update_plan_form"
+        phx-target={@myself}
+        class="space-y-4"
+      >
+        <.callout :if={@plan_form_error} id="usage-plan-form-error" kind={:error}>
+          {@plan_form_error}
+        </.callout>
+
+        <.callout
+          :if={!@client_auth_licensed}
+          id="usage-plan-form-unlicensed"
+          kind={:info}
+          size={:sm}
+        >
+          Letting callers send more needs the client auth licence: a plan can be renamed and
+          tightened, and a limit added, but not raised or removed.
+        </.callout>
+
+        <.alternera_input
+          id="usage-plan-name"
+          label="Name"
+          type="text"
+          name="plan_form[name]"
+          value={@plan_form["name"]}
+          placeholder="e.g., Partner"
+          maxlength={100}
+          required
+        />
+
+        <.alternera_input
+          id="usage-plan-description"
+          label="Description"
+          type="text"
+          name="plan_form[description]"
+          value={@plan_form["description"]}
+          placeholder="Who the plan is for"
+          maxlength={500}
+          help="A note for this tenant's admins. Never sent to a caller."
+        />
+
+        <fieldset id="usage-plan-rate" class="space-y-2 border-0 p-0 m-0 min-w-0">
+          <legend class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+            Rate
+          </legend>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <.alternera_input
+              id="usage-plan-rate-requests"
+              label="Requests"
+              type="number"
+              name="plan_form[rate_requests]"
+              value={@plan_form["rate_requests"]}
+              min="1"
+              max="1000000"
+              step="1"
+              placeholder="No rate"
+            />
+            <.alternera_input
+              id="usage-plan-rate-per-seconds"
+              label="Per seconds"
+              type="number"
+              name="plan_form[rate_per_seconds]"
+              value={@plan_form["rate_per_seconds"]}
+              min="1"
+              max="3600"
+              step="1"
+            />
+            <.alternera_input
+              id="usage-plan-rate-burst"
+              label="Burst"
+              type="number"
+              name="plan_form[rate_burst]"
+              value={@plan_form["rate_burst"]}
+              min="1"
+              max="1000000"
+              step="1"
+              placeholder="Same as requests"
+            />
+          </div>
+          <p class="text-xs text-gray-500 dark:text-gray-300">
+            On average Requests per that many seconds, with up to Burst at once after a quiet
+            spell. Empty Requests: the plan has no rate. A caller over it is answered 429.
+          </p>
+        </fieldset>
+
+        <fieldset id="usage-plan-quota" class="space-y-2 border-0 p-0 m-0 min-w-0">
+          <legend class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
+            Quota
+          </legend>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <.alternera_input
+              id="usage-plan-quota-requests"
+              label="Requests"
+              type="number"
+              name="plan_form[quota_requests]"
+              value={@plan_form["quota_requests"]}
+              min="1"
+              max="10000000000"
+              step="1"
+              placeholder="No quota"
+            />
+            <.alternera_select
+              id="usage-plan-quota-period"
+              label="Period"
+              name="plan_form[quota_period]"
+              value={@plan_form["quota_period"]}
+              options={period_options()}
+            />
+          </div>
+          <p class="text-xs text-gray-500 dark:text-gray-300">
+            Requests per calendar day or month in UTC. Empty Requests: the plan has no quota. A
+            plan needs a rate, a quota or both.
+          </p>
+        </fieldset>
+      </form>
+    </:body>
+    <:actions>
+      <.alternera_button
+        type="button"
+        variant="secondary"
+        phx-click="hide_plan_modal"
+        phx-target={@myself}
+      >
+        Cancel
+      </.alternera_button>
+      <.alternera_button
+        type="submit"
+        variant="primary"
+        form="usage-plan-form"
+        id="save-usage-plan"
+      >
+        {if @editing_plan, do: "Update", else: "Create"}
+      </.alternera_button>
+    </:actions>
+  </.alternera_modal>
+</div>

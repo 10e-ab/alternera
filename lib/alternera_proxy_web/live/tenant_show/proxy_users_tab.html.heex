@@ -638,6 +638,14 @@
             id_prefix="create_proxy_user"
             reverse_sites={@reverse_sites}
           />
+
+          <.usage_plan_field
+            :if={@client_auth_licensed?}
+            form={@create_proxy_user_form}
+            name="create_proxy_user_form"
+            id_prefix="create_proxy_user"
+            usage_plans={@usage_plans}
+          />
         </div>
       </form>
     </:body>
@@ -757,6 +765,14 @@
               name="edit_proxy_user_form"
               id_prefix="edit_proxy_user"
               reverse_sites={@reverse_sites}
+            />
+
+            <.usage_plan_field
+              :if={@client_auth_licensed?}
+              form={@edit_proxy_user_form}
+              name="edit_proxy_user_form"
+              id_prefix="edit_proxy_user"
+              usage_plans={@usage_plans}
             />
           </div>
         </form>

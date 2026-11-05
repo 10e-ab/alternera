@@ -967,7 +967,9 @@ call site passed.
 | 429 instead of 407, for one minute, and a credential the source presents
   is not verified; an h2c connection authenticating from its first `HEADERS`
   is refused with `GOAWAY(HTTP_1_1_REQUIRED)` before its credential is
-  checked
+  checked; at a reverse site that signs callers in, a credential that does
+  not sign in counts too, and a blocked source gets 429 with `Retry-After`
+  instead of 401 (<<reverse-sign-in>>)
 
 | Handshake time
 | `SecureIngress`

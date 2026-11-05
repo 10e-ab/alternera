@@ -884,6 +884,34 @@ defmodule AlterneraProxy.Mcp do
       description "Delete a trusted issuer; its tokens stop signing in on the next request."
     end
 
+    tool :list_usage_plans, AlterneraProxy.Mcp.UsagePlanTools, :list_usage_plans do
+      description "List the tenant's usage plans: the rate and quota each lets one caller send."
+    end
+
+    tool :create_usage_plan, AlterneraProxy.Mcp.UsagePlanTools, :create_usage_plan do
+      description """
+      Create a usage plan (a rate, a daily or monthly quota, or both) to
+      assign to proxy users, trusted issuers and reverse sites. Requires the
+      client_auth license.
+      """
+    end
+
+    tool :update_usage_plan, AlterneraProxy.Mcp.UsagePlanTools, :update_usage_plan do
+      description "Rename, tighten or loosen a usage plan; loosening needs the client_auth license."
+    end
+
+    tool :delete_usage_plan, AlterneraProxy.Mcp.UsagePlanTools, :delete_usage_plan do
+      description "Delete a usage plan that nothing is assigned to."
+    end
+
+    tool :get_caller_usage, AlterneraProxy.Mcp.UsagePlanTools, :get_caller_usage do
+      description "Show what one caller has used of its usage plan's quota today and this month, per site."
+    end
+
+    tool :reset_caller_usage, AlterneraProxy.Mcp.UsagePlanTools, :reset_caller_usage do
+      description "Start one caller's rate and quota again on every node, at every site."
+    end
+
     tool :get_caller_assertion_keys, AlterneraProxy.Mcp.AdminTools, :get_caller_assertion_keys do
       description "Show the issuer and key set URL upstreams verify caller assertions with, and the key that signs now."
     end
@@ -1767,6 +1795,7 @@ defmodule AlterneraProxy.Mcp do
     resource AlterneraProxy.Mcp.SessionTools
     resource AlterneraProxy.Mcp.SettingsTools
     resource AlterneraProxy.Mcp.AdminTools
+    resource AlterneraProxy.Mcp.UsagePlanTools
     resource AlterneraProxy.Mcp.ObservabilityTools
     resource AlterneraProxy.Mcp.SavedSearchTools
     resource AlterneraProxy.Mcp.StoreTools

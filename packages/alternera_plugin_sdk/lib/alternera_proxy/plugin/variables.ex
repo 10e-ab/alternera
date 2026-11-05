@@ -268,8 +268,8 @@ defmodule AlterneraProxy.Plugin.Variables do
   anonymous one: a map of `id` (the proxy user), `name`, `method` (how it
   signed in: `api_key`, `jwt`, `client_certificate`, or the forward door's
   method), `subject` and `issuer` (the token's, for a token caller), and
-  `groups` and `scopes` (lists), each left out when the caller has none.
-  A caller has signed in when it is a proxy user, at either door, or a
+  `groups` and `scopes` (lists), each left out when the caller has none,
+  and `key`, the caller's `caller_key/2`. A caller has signed in when it is a proxy user, at either door, or a
   token caller mapped to none, as for a pipeline's access block
   (`Pipelines.Access`).
   """
@@ -298,13 +298,55 @@ defmodule AlterneraProxy.Plugin.Variables do
         "subject" => subject,
         "issuer" => subject && text(Map.get(auth_info, :token_iss)),
         "groups" => names(Map.get(auth_info, :groups)),
-        "scopes" => names(Map.get(auth_info, :scopes))
+        "scopes" => names(Map.get(auth_info, :scopes)),
+        "key" => caller_key(auth_info, nil)
       }
       |> Map.reject(fn {_key, value} -> value == nil end)
     end
   end
 
   defp caller(_auth_info), do: nil
+
+  # A mapped subject is at most 500 characters; an unmapped one is the
+  # issuer's, unchecked, so a longer one is keyed by its digest.
+  @subject_key_cap 500
+
+  @doc """
+  The key that names one caller, for what is counted per caller (a usage
+  plan) and for `${caller.key}`: `user:<proxy_user_id>` for a proxy user,
+  whichever credential it signed in with; `subject:<trusted_issuer_id>:<subject>`
+  for a token caller mapped to no proxy user, a subject over
+  #{@subject_key_cap} bytes replaced by `sha256:<hex>` of it; otherwise
+  `address:<client_ip>`, from `client_ip` (text or an address tuple), or
+  `nil` without one. An internal replay (`method: "internal"`) has no key.
+  """
+  @spec caller_key(map() | nil, String.t() | tuple() | nil) :: String.t() | nil
+  def caller_key(%{method: "internal"}, _client_ip), do: nil
+
+  def caller_key(%{proxy_user_id: id}, _client_ip) when is_binary(id) and id != "",
+    do: "user:" <> id
+
+  def caller_key(%{method: :jwt, trusted_issuer_id: issuer_id, subject: subject}, _client_ip)
+      when is_binary(issuer_id) and is_binary(subject) and subject != "",
+      do: "subject:" <> issuer_id <> ":" <> subject_key(subject)
+
+  def caller_key(_auth_info, client_ip), do: address_key(client_ip)
+
+  defp subject_key(subject) when byte_size(subject) <= @subject_key_cap, do: subject
+
+  defp subject_key(subject),
+    do: "sha256:" <> Base.encode16(:crypto.hash(:sha256, subject), case: :lower)
+
+  defp address_key(ip) when is_binary(ip) and ip != "", do: "address:" <> ip
+
+  defp address_key(ip) when is_tuple(ip) do
+    case :inet.ntoa(ip) do
+      {:error, :einval} -> nil
+      text -> "address:" <> List.to_string(text)
+    end
+  end
+
+  defp address_key(_ip), do: nil
 
   defp text(value) when is_binary(value) and value != "", do: value
 

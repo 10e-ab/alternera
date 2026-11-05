@@ -64,6 +64,23 @@ defmodule AlterneraProxy.Proxy.AuthRateLimiter do
   end
 
   @doc """
+  How much longer an IP stays blocked, in milliseconds; 0 when it is not
+  blocked. For the `Retry-After` of the 429 a blocked address gets.
+  """
+  @spec blocked_for_ms(tuple() | binary()) :: non_neg_integer()
+  def blocked_for_ms(client_ip) do
+    now = System.monotonic_time(:millisecond)
+
+    case lookup_ip(normalize_ip(client_ip)) do
+      {_count, _first_failure, blocked_until} when is_integer(blocked_until) ->
+        max(blocked_until - now, 0)
+
+      _ ->
+        0
+    end
+  end
+
+  @doc """
   Record a failed authentication attempt for an IP.
   Returns :ok, or {:blocked, remaining_ms} if the IP is now blocked.
   """

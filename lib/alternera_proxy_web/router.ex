@@ -370,6 +370,12 @@ defmodule AlterneraProxyWeb.Router do
         :create_trusted_issuer,
         :update_trusted_issuer,
         :delete_trusted_issuer,
+        :list_usage_plans,
+        :create_usage_plan,
+        :update_usage_plan,
+        :delete_usage_plan,
+        :get_caller_usage,
+        :reset_caller_usage,
         :get_caller_assertion_keys,
         :rotate_caller_signing_key,
         # Admin tools - Tenant Members

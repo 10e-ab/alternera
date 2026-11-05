@@ -117,7 +117,7 @@ Every feature falls into one of three categories:
 | `advanced_retention` | Config surface | Per-table retention, non-week partition intervals, cleanup-cadence tuning | Free: one weekly retention value (0–12, 0 = keep forever) for **all** tables + fixed 1h cleanup; the worker drives every table from it |
 | `configuration_plugin` | Config surface + runtime | The Configuration plugin: a pipeline step that sets `retry_policy`, `timeout_ms` or `protocol_preference` for the requests the pipeline matches; adding or changing such a step, and running it | Pipelines match and run their Rewrite and Transform steps as before; the Add step picker omits Configuration; stored Configuration steps (from a licensed period or the API) are kept, shown read-only, and skipped as `:unlicensed`; import drops them with a warning |
 | `masking_access` | Config surface + read path | The `view_unmasked` flag on a membership and on an API key, and the tenant setting `allow_filter_on_masked_data` | Masking works as before and administrators see recorded values; stored flags are kept but ignored; the search setting is ignored and every search matches stored values |
-| `client_auth` | Config surface + runtime | Groups on proxy users and the `caller_group` pipeline condition that matches them (`Proxy.CallerGroups`), and the `caller_scope` condition on a token's scopes; API keys, trusted issuers and token subjects, where a proxy user may sign in, proxy users with no forward methods, the sign-in policy and methods of reverse sites, and access blocks on pipelines (data-layer policies, proxy-users and reverse-sites tabs, pipeline editor, MCP) | No groups, keys, issuers, subjects, sites, sign-in policy or access block can be set; stored ones can be cleared, keys and issuers turned off and deleted. Every caller has no groups, so a stored `caller_group` condition matches nothing. A stored sign-in policy, existing keys and stored access blocks keep working: a lapse does not open a protected API |
+| `client_auth` | Config surface + runtime | Groups on proxy users and the `caller_group` pipeline condition that matches them (`Proxy.CallerGroups`), and the `caller_scope` condition on a token's scopes; API keys, trusted issuers and token subjects, where a proxy user may sign in, proxy users with no forward methods, the sign-in policy and methods of reverse sites, access blocks on pipelines, and usage plans: a rate and a quota per caller, assigned to proxy users, issuers and sites (data-layer policies, proxy-users and reverse-sites tabs, pipeline editor, MCP) | No groups, keys, issuers, subjects, sites, sign-in policy or access block can be set; stored ones can be cleared, keys and issuers turned off and deleted. Every caller has no groups, so a stored `caller_group` condition matches nothing. A stored sign-in policy, existing keys and stored access blocks keep working: a lapse does not open a protected API. No plan can be created, loosened or assigned; one can be tightened, unassigned and deleted, and stored plans keep limiting |
 | `synchronized_store` | Config surface + runtime | A pipeline store's `kind: :synchronized` and its `on_unavailable` (`Pipelines.StoreConfig` policy, Stores tab, MCP `update_store_config`), and the routing of its keys to one owner node (`Store.Limits.mode/2`) | No store can be made synchronized; a stored one can be set back to local. A synchronized store whose licence lapses works as a local one at once: each node keeps its own entries |
 | `persistent_store` | Config surface + runtime | A pipeline store's `kind: :persistent`, its `when_full` and `read_cache_ms` (`Pipelines.StoreConfig` policy, Stores tab, MCP `update_store_config`), the routing of its keys to the database (`Store.Limits.mode/2`) and the sweep of its expired rows | No store can be made persistent; a stored one can be set back to local, which deletes its rows. A persistent store whose licence lapses works as a local one at once; its rows stay unread |
 | `assistant` | Free (in `@free_features`) | The assistant sidebar, its System card, the conversation key and the assistant MCP tools (`Assistant.Availability.licensed?/0`) | Free: a super admin chats with the assistant once a backend is set up on the System tab |
@@ -303,6 +303,15 @@ Client authentication (`docs/API_GATEWAY_AUTH_DESIGN.md`):
   upstream who the caller is in a JWT the tenant signs
   (`Proxy.CallerAssertion`), and a reverse site that passes a token that
   signed in on to the upstream (`ReverseSite.pass_token_upstream`).
+- usage plans (`Accounts.UsagePlan`): a rate (requests per period, with a
+  burst) and a quota (requests per calendar day or month in UTC) per
+  caller, assigned to a proxy user (`ProxyUser.usage_plan_id`), to an
+  issuer's callers that map to no proxy user
+  (`TrustedIssuer.unmapped_usage_plan_id`), and to a reverse site's
+  signed-in and anonymous callers (`ReverseSite.default_usage_plan_id`,
+  `ReverseSite.anonymous_usage_plan_id`), with the site's
+  `rate_limit_fields` that tell callers their limits
+  (`Proxy.CallerLimits`).
 
 **Free tier:** proxy users and reverse sites work as before. Setting non-empty
 groups, sites, all sites, no forward methods, a sign-in policy other than open,
@@ -322,21 +331,33 @@ one by groups refuses every caller until it is cleared. The condition editor
 offers neither caller type; a stored one still renders. A stored Assert caller step
 is kept but not applied, as any step of an unlicensed plugin; the tenant's
 signing key stays published and can still be rotated, so an exposed key can
-always be replaced.
+always be replaced. No usage plan can be created or loosened (a higher
+rate or burst, a larger quota, a day quota turned into a month one, a limit
+removed) and none assigned; a plan can be tightened, renamed, unassigned and
+deleted, and a stored plan keeps limiting its callers, so a lapse lifts no
+limit.
 
 **Enforcement:**
+- `lib/alternera_proxy/accounts/usage_plan.ex` — `forbid_unless
+  :client_auth` on create, and on an update that loosens the plan
+  (`Policies.LoosensUsagePlan`); destroy is free
+- `lib/alternera_proxy/mcp/usage_plan_tools.ex` — the same checks, as the
+  MCP tools run without authorization
 - `lib/alternera_proxy/accounts/proxy_user.ex` — policy on `:groups`,
-  `:all_reverse_sites` and `:reverse_site_ids` via `ChangingAnyAttribute`,
+  `:all_reverse_sites`, `:reverse_site_ids` and `:usage_plan_id` via `ChangingAnyAttribute`,
   `forbid_unless :client_auth`
 - `lib/alternera_proxy/accounts/proxy_user_api_key.ex` — `forbid_unless
   :client_auth` on create; update and destroy are free
 - `lib/alternera_proxy/accounts/trusted_issuer.ex` — policy on what it
-  trusts via `ChangingAnyAttribute`; name, active and destroy are free
+  trusts and `:unmapped_usage_plan_id` via `ChangingAnyAttribute`; name,
+  active and destroy are free
 - `lib/alternera_proxy/accounts/proxy_user_jwt_subject.ex` — `forbid_unless
   :client_auth` on create; destroy is free
 - `lib/alternera_proxy/proxy/reverse_site.ex` — policy on `:sign_in`,
-  `:sign_in_methods`, `:api_key_header`, `:trusted_issuer_ids` and
-  `:pass_token_upstream` via `ChangingAnyAttribute`
+  `:sign_in_methods`, `:api_key_header`, `:trusted_issuer_ids`,
+  `:pass_token_upstream`, `:default_usage_plan_id`,
+  `:anonymous_usage_plan_id` and `:rate_limit_fields` via
+  `ChangingAnyAttribute`
 - `lib/alternera_proxy/plugins/assert_caller.ex` — `feature: :client_auth`,
   so the runner does not call it and the editor does not offer it without
   the feature

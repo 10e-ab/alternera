@@ -321,6 +321,13 @@
             tenant={@tenant}
             current_user={@current_user}
           />
+          <%!-- Usage plans are assigned to proxy users, issuers and sites. --%>
+          <.live_component
+            module={UsagePlansTab}
+            id="usage-plans-tab"
+            tenant={@tenant}
+            current_user={@current_user}
+          />
           <%!-- Where clients get the tenant's own tokens, for sites that accept them. --%>
           <.live_component
             module={TokenEndpointSection}

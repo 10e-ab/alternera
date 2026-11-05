@@ -196,7 +196,7 @@ defmodule AlterneraProxy.Licensing do
     collaborative_editing:
       "Several users and agents editing one pipeline at the same time; without it, one editor and any number of watchers.",
     client_auth:
-      "Client sign-in at reverse sites with API keys, tokens from trusted identity providers and client certificates, groups on proxy users, pipeline conditions that match the caller's groups, and access blocks that say who may run a pipeline.",
+      "Client sign-in at reverse sites with API keys, tokens from trusted identity providers and client certificates, groups on proxy users, pipeline conditions that match the caller's groups, access blocks that say who may run a pipeline, and usage plans that limit how often each caller may call.",
     synchronized_store:
       "Synchronized pipeline stores: one value per key across the cluster's proxy instances, so a counter or a seen-list holds for the whole cluster.",
     persistent_store:

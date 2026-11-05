@@ -115,6 +115,7 @@ defmodule AlterneraProxy.Proxy.AccessToken do
       {:ok, %{proxy_user_id: ^id} = client} -> {:ok, client}
       {:ok, _other} -> {:error, "invalid_client", "client authentication failed"}
       {:error, _detail} -> {:error, "invalid_client", "client authentication failed"}
+      {:unavailable, _detail} -> {:error, "server_error", "the client could not be checked"}
     end
   end
 
@@ -252,10 +253,12 @@ defmodule AlterneraProxy.Proxy.AccessToken do
   @doc """
   The answer for the bearer `token` at `reverse` (`site_id`) of tenant
   `tenant_id`: `:absent` when it is no JWT of the tenant's issuer,
-  `{:ok, identity}` or `{:error, detail}`.
+  `{:ok, identity}`, `{:error, detail}` when it does not sign in, or
+  `{:unavailable, detail}` when the proxy could not check it (the licence
+  has lapsed, the tenant's key set or the token's key could not be read).
   """
   @spec check(map(), String.t() | nil, String.t()) ::
-          :absent | {:ok, identity()} | {:error, String.t()}
+          :absent | {:ok, identity()} | {:error, String.t()} | {:unavailable, String.t()}
   def check(_reverse, nil, _tenant_id), do: :absent
 
   def check(reverse, token, tenant_id) do
@@ -264,6 +267,7 @@ defmodule AlterneraProxy.Proxy.AccessToken do
       case verify(reverse, header, token, tenant_id) do
         {:ok, identity} -> {:ok, identity}
         {:error, detail} -> {:error, "tenant token: #{detail}"}
+        {:unavailable, detail} -> {:unavailable, "tenant token: #{detail}"}
       end
     end
   end
@@ -291,7 +295,7 @@ defmodule AlterneraProxy.Proxy.AccessToken do
   defp check_licensed do
     if Licensing.feature_enabled?(:client_auth),
       do: :ok,
-      else: {:error, "needs the client auth licence"}
+      else: {:unavailable, "needs the client auth licence"}
   end
 
   defp check_typ(typ) when is_binary(typ) do
@@ -309,7 +313,7 @@ defmodule AlterneraProxy.Proxy.AccessToken do
     do: {:error, "no kid"}
 
   defp verify_signature(tenant_id, kid, token) do
-    with {:ok, %{"keys" => keys}} <- CallerAssertion.key_set(tenant_id),
+    with {:ok, %{"keys" => keys}} <- tenant_key_set(tenant_id),
          %{} = key <- Enum.find(keys, &(&1["kid"] == kid)) || {:error, "no key #{kid}"} do
       case JOSE.JWT.verify_strict(JOSE.JWK.from_map(key), [@algorithm], token) do
         {true, %JOSE.JWT{fields: claims}, _jws} -> {:ok, claims}
@@ -323,6 +327,15 @@ defmodule AlterneraProxy.Proxy.AccessToken do
       )
 
       {:error, "the signature does not verify"}
+  end
+
+  # The tenant's key set; one that cannot be read (`CallerAssertion.key_set/1`
+  # logs why) is the proxy's failure, not the caller's.
+  defp tenant_key_set(tenant_id) do
+    case CallerAssertion.key_set(tenant_id) do
+      {:ok, key_set} -> {:ok, key_set}
+      {:error, _detail} -> {:unavailable, "the tenant's key set could not be read"}
+    end
   end
 
   defp check_audience(aud, site_id) do
@@ -349,6 +362,7 @@ defmodule AlterneraProxy.Proxy.AccessToken do
       {:ok, %{proxy_user_id: ^sub} = client} -> {:ok, client}
       {:ok, _other} -> {:error, "key #{key_id} is another proxy user's"}
       {:error, detail} -> {:error, detail}
+      {:unavailable, detail} -> {:unavailable, detail}
     end
   end
 

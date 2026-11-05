@@ -153,6 +153,8 @@ defmodule AlterneraProxy.Pipelines.SecretPartsTest do
       },
       # The exchange guards, Close and the pivots read no template.
       "throttle" => %{"max_concurrent" => 1},
+      # Its key resolves with no secret (`allow_secret?: false`).
+      "rate_limit" => %{"requests" => 1, "per_seconds" => 1, "key" => "{{secret.TOKEN}}"},
       "circuit_breaker" => %{},
       "response_cache" => %{},
       "close" => %{"of" => "t"},

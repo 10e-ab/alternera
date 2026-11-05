@@ -16,7 +16,7 @@ defmodule AlterneraProxy.PluginContractTest do
   # A plugin that needs one setting to mean anything gets it here, by
   # plugin id: a Call names the pipeline it runs, a Return its value, a
   # Validate its schema, a Request what it calls, as whom and where the
-  # answer goes.
+  # answer goes, a Rate limit its rate.
   @fixtures %{
     "call" => [%{"pipeline_id" => "00000000-0000-0000-0000-000000000002"}],
     "assert_caller" => [%{"audience" => "orders-service"}],
@@ -30,6 +30,10 @@ defmodule AlterneraProxy.PluginContractTest do
     "throttle" => [
       %{"max_concurrent" => 1},
       %{"calls" => 2, "per_ms" => 1000, "on_refusal" => "skip_to_after"}
+    ],
+    "rate_limit" => [
+      %{"requests" => 10, "per_seconds" => 1},
+      %{"requests" => 10, "per_seconds" => 60, "burst" => 20, "key" => "${header.x-api-key}"}
     ],
     "circuit_breaker" => [%{}, %{"failures" => 2, "on_refusal" => "skip_to_after"}],
     "response_cache" => [%{}, %{"key" => "${path}", "ttl" => 60, "on_miss" => "fail"}],
@@ -73,17 +77,26 @@ defmodule AlterneraProxy.PluginContractTest do
     refute "response_transform" in ids
   end
 
-  test "Configuration, Authorize and Assert caller stand on the request side only, the pivots at the pivot, the paired steps on their sides; every other plugin anywhere" do
+  test "Configuration, Authorize, Assert caller and Rate limit stand on the request side only, the pivots at the pivot, the paired steps on their sides; every other plugin anywhere" do
     for plugin <- PluginRegistry.all() do
       expected =
         case plugin.__plugin__().id do
-          id when id in ["configuration", "authorize", "assert_caller"] -> [:request]
-          pivot when pivot in ["continue", "upstream"] -> [:pivot]
+          id when id in ["configuration", "authorize", "assert_caller", "rate_limit"] ->
+            [:request]
+
+          pivot when pivot in ["continue", "upstream"] ->
+            [:pivot]
+
           # A Throttle, Circuit breaker or Response cache step opens in
           # Before, its Close closes in After (`Pipelines.FlowCheck`).
-          opener when opener in ["throttle", "circuit_breaker", "response_cache"] -> [:request]
-          "close" -> [:response]
-          _other -> [:request, :response, :on_error]
+          opener when opener in ["throttle", "circuit_breaker", "response_cache"] ->
+            [:request]
+
+          "close" ->
+            [:response]
+
+          _other ->
+            [:request, :response, :on_error]
         end
 
       assert plugin.sides() == expected, inspect(plugin)

@@ -32,7 +32,8 @@ defmodule AlterneraProxy.Mcp.AdminTools do
     :subject_claim,
     :scope_claim,
     :groups_claim,
-    :accept_unmapped_subjects
+    :accept_unmapped_subjects,
+    :unmapped_usage_plan_id
   ]
 
   @auth_profile_grant_types [
@@ -454,6 +455,14 @@ defmodule AlterneraProxy.Mcp.AdminTools do
         default []
       end
 
+      argument :usage_plan_id, :uuid do
+        description """
+        The usage plan (list_usage_plans) this user's requests are counted
+        against, at the forward door and at every reverse site. Default none.
+        Requires the client_auth licence.
+        """
+      end
+
       run fn input, context ->
         try do
           {_actor, tenant_id, opts} = extract_context(context)
@@ -470,7 +479,8 @@ defmodule AlterneraProxy.Mcp.AdminTools do
             groups: input.arguments[:groups] || [],
             token_scopes: input.arguments[:token_scopes] || [],
             all_reverse_sites: input.arguments[:all_reverse_sites] || false,
-            reverse_site_ids: input.arguments[:reverse_site_ids] || []
+            reverse_site_ids: input.arguments[:reverse_site_ids] || [],
+            usage_plan_id: input.arguments[:usage_plan_id]
           }
 
           with :ok <- client_auth_gate(nil, attrs),
@@ -599,6 +609,14 @@ defmodule AlterneraProxy.Mcp.AdminTools do
         """
       end
 
+      argument :usage_plan_id, :uuid do
+        description """
+        The usage plan this user's requests are counted against (omitted =
+        leave unchanged, null = none). Setting one requires the client_auth
+        licence; clearing it never does.
+        """
+      end
+
       argument :mock_version, :integer do
         description """
         Pin the compiled mock version (0 = interpreted, N = that version,
@@ -656,7 +674,7 @@ defmodule AlterneraProxy.Mcp.AdminTools do
                       :compiled_pipelines_version,
                       :clear_version_pins
                     ])
-                    |> Map.reject(fn {_k, v} -> is_nil(v) end)
+                    |> Map.reject(fn {k, v} -> is_nil(v) and k != :usage_plan_id end)
                     |> Map.merge(version_attrs)
 
                   updated =
@@ -1063,6 +1081,10 @@ defmodule AlterneraProxy.Mcp.AdminTools do
         description:
           "Sign in a caller whose subject is mapped to no proxy user, for that request (default false)"
 
+      argument :unmapped_usage_plan_id, :uuid,
+        description:
+          "The usage plan (list_usage_plans) of the callers it signs in with no proxy user, each counted by its subject (omitted = none)"
+
       run fn input, context ->
         try do
           {_actor, tenant_id, opts} = extract_context(context)
@@ -1129,6 +1151,10 @@ defmodule AlterneraProxy.Mcp.AdminTools do
       argument :accept_unmapped_subjects, :boolean,
         description: "Whether unmapped subjects sign in (omitted = leave unchanged)"
 
+      argument :unmapped_usage_plan_id, :uuid,
+        description:
+          "The usage plan of its unmapped callers (omitted = leave unchanged, null = none)"
+
       run fn input, context ->
         try do
           {_actor, _tenant_id, opts} = extract_context(context)
@@ -1143,7 +1169,9 @@ defmodule AlterneraProxy.Mcp.AdminTools do
               attrs =
                 input.arguments
                 |> Map.take([:name, :active | @issuer_fields])
-                |> Map.reject(fn {k, v} -> is_nil(v) and k != :groups_claim end)
+                |> Map.reject(fn {k, v} ->
+                  is_nil(v) and k not in [:groups_claim, :unmapped_usage_plan_id]
+                end)
 
               with :ok <- issuer_licence_gate(issuer, attrs) do
                 case Ash.update(issuer, attrs, opts) do
@@ -2433,7 +2461,13 @@ defmodule AlterneraProxy.Mcp.AdminTools do
   # These tools run with authorize?: false, so ProxyUser's policy over them
   # does not apply here: gate explicitly. As in the policy, writing a value
   # back to its default, or the value the user already has, stays free.
-  @client_auth_attributes [:groups, :token_scopes, :all_reverse_sites, :reverse_site_ids]
+  @client_auth_attributes [
+    :groups,
+    :token_scopes,
+    :all_reverse_sites,
+    :reverse_site_ids,
+    :usage_plan_id
+  ]
 
   defp client_auth_gated(user, attrs) do
     gated = Enum.filter(@client_auth_attributes, &client_auth_change?(user, attrs, &1))
@@ -2509,6 +2543,7 @@ defmodule AlterneraProxy.Mcp.AdminTools do
       token_scopes: user.token_scopes,
       all_reverse_sites: user.all_reverse_sites,
       reverse_site_ids: user.reverse_site_ids,
+      usage_plan_id: user.usage_plan_id,
       mock_version: user.mock_version,
       spy_version: user.spy_version,
       compiled_pipelines_version: user.compiled_pipelines_version,
@@ -2519,12 +2554,14 @@ defmodule AlterneraProxy.Mcp.AdminTools do
 
   # TrustedIssuer's client_auth gate on what it trusts is a policy, and
   # these tools run with authorize?: false, so it is enforced here. Renaming
-  # and turning an issuer off or on stay free, as does resending a stored
-  # value.
+  # and turning an issuer off or on stay free, as do resending a stored
+  # value and moving a field back to its default (clearing its plan), as in
+  # the policy.
   defp issuer_licence_gate(issuer, attrs) do
     changed =
       Enum.filter(@issuer_fields, fn field ->
-        Map.has_key?(attrs, field) and Map.get(issuer, field) != attrs[field]
+        Map.has_key?(attrs, field) and Map.get(issuer, field) != attrs[field] and
+          AlterneraProxy.Licensing.sets_non_default?(TrustedIssuer, field, attrs[field])
       end)
 
     if changed == [] or AlterneraProxy.Licensing.feature_enabled?(:client_auth) do
@@ -2555,6 +2592,7 @@ defmodule AlterneraProxy.Mcp.AdminTools do
       :scope_claim,
       :groups_claim,
       :accept_unmapped_subjects,
+      :unmapped_usage_plan_id,
       :active,
       :inserted_at,
       :updated_at

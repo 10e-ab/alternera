@@ -37,6 +37,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     StorageTab,
     TokenEndpointSection,
     TrustedIssuersTab,
+    UsagePlansTab,
     VariablesTab
   }
 
@@ -852,6 +853,21 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     case msg do
       {:success, _} ->
         send_update(ReverseSitesTab, id: "reverse-sites-tab", reload_trusted_issuers: true)
+
+      _ ->
+        :ok
+    end
+
+    handle_component_notification(socket, msg)
+  end
+
+  def handle_info({:usage_plans_tab_notify, msg}, socket) do
+    # The site and issuer forms of the sibling sections offer the plans; the
+    # proxy user modals read them each time they open.
+    case msg do
+      {:success, _} ->
+        send_update(ReverseSitesTab, id: "reverse-sites-tab", reload_usage_plans: true)
+        send_update(TrustedIssuersTab, id: "trusted-issuers-tab", reload_usage_plans: true)
 
       _ ->
         :ok
