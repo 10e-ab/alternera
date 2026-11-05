@@ -5,6 +5,7 @@ defmodule AlterneraProxy.SSL.CertificateVerifierTrustStoreTest do
   builds. Turning the root off, or blocking any certificate of the chain,
   refuses the dial; a tenant's own distrust refuses that tenant's dials alone.
   """
+  # async: false — swaps the VM-global trust snapshot (:persistent_term).
   use AlterneraProxy.DataCase, async: false
 
   alias AlterneraProxy.SSL.{CertificateVerifier, TrustStore, X509}

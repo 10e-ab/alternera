@@ -6,6 +6,7 @@ defmodule AlterneraProxy.SSL.TrustStoreTest do
   installation and for a tenant. The host's store is a test one
   (`:trust_store_host_roots`).
   """
+  # async: false — swaps the VM-global trust snapshot and app-env keys.
   use AlterneraProxy.DataCase, async: false
 
   import AlterneraProxy.SSL.TrustedRootsFixtures

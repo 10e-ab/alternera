@@ -4,6 +4,7 @@ defmodule AlterneraProxy.Workers.TrustedRootsUpdateCheckerTest do
   what applying a list that names a new root leads to. The download is
   injected; the host's store is a test one (`:trust_store_host_roots`).
   """
+  # async: false — swaps the VM-global trust snapshot and app-env keys.
   use AlterneraProxy.DataCase, async: false
 
   import AlterneraProxy.SSL.TrustedRootsFixtures
