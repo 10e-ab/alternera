@@ -1,8 +1,8 @@
 defmodule AlterneraProxy.Mcp.EditingToolsRenameTest do
   @moduledoc """
   `commit_editing_session` on a draft that renames an input parameter other
-  pipelines pass: the agent is shown the callers first, then saves with
-  the callers it names, in one transaction (`Editing.RenamePlan`,
+  pipelines pass: the agent is shown the affected pipelines first, then
+  saves with the ones it names, in one transaction (`Editing.RenamePlan`,
   `Editing.RenameApply`).
   """
 
@@ -113,24 +113,31 @@ defmodule AlterneraProxy.Mcp.EditingToolsRenameTest do
     |> Enum.map(& &1["name"])
   end
 
-  test "without callers, the save shows them and saves nothing", ctx do
-    assert {:ok, %{"committed" => false, "renamed_inputs" => renamed, "callers" => [caller]}} =
+  test "without update, the save shows the callers and saves nothing", ctx do
+    assert {:ok, %{"committed" => false, "renamed" => renamed, "affected" => [caller]}} =
              call(:commit_editing_session, %{token: ctx.token}, ctx.agent, ctx.tenant)
 
-    assert renamed == [%{"from" => "part_no", "to" => "part"}]
+    assert renamed == [%{"kind" => "input", "from" => "part_no", "to" => "part"}]
     assert caller["id"] == to_string(ctx.caller.id)
 
-    assert [%{"in" => "saved", "step" => "lookup", "passes" => "part_no", "becomes" => "part"}] =
-             caller["places"]
+    assert [
+             %{
+               "in" => "saved",
+               "step" => "lookup",
+               "kind" => "input",
+               "name" => "part_no",
+               "becomes" => "part"
+             }
+           ] = caller["places"]
 
     assert parameters(ctx) == ["part_no"]
   end
 
-  test "callers: all saves the callers with it", ctx do
+  test "update: all saves the callers with it", ctx do
     assert {:ok, %{"committed" => true} = info} =
              call(
                :commit_editing_session,
-               %{token: ctx.token, callers: "all"},
+               %{token: ctx.token, update: "all"},
                ctx.agent,
                ctx.tenant
              )
@@ -140,11 +147,11 @@ defmodule AlterneraProxy.Mcp.EditingToolsRenameTest do
     refute Enum.any?(info["warnings"] || [], &(&1 =~ "passes part_no"))
   end
 
-  test "callers: none saves the pipeline alone", ctx do
+  test "update: none saves the pipeline alone", ctx do
     assert {:ok, %{"committed" => true}} =
              call(
                :commit_editing_session,
-               %{token: ctx.token, callers: "none"},
+               %{token: ctx.token, update: "none"},
                ctx.agent,
                ctx.tenant
              )
@@ -153,16 +160,16 @@ defmodule AlterneraProxy.Mcp.EditingToolsRenameTest do
     assert passed(ctx) == ["part_no"]
   end
 
-  test "an id that is not a caller is refused", ctx do
+  test "an id the rename does not reach is refused", ctx do
     assert {:error, message} =
              call(
                :commit_editing_session,
-               %{token: ctx.token, callers: "nope"},
+               %{token: ctx.token, update: "nope"},
                ctx.agent,
                ctx.tenant
              )
 
-    assert message =~ "Not a caller of this pipeline: nope"
+    assert message =~ "Not affected by this rename: nope"
     assert parameters(ctx) == ["part_no"]
   end
 end

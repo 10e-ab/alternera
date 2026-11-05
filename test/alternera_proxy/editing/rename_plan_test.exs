@@ -40,12 +40,18 @@ defmodule AlterneraProxy.Editing.RenamePlanTest do
                []
     end
 
-    test "an invalid new name, a name given to a new entry and an inner parameter are not" do
+    test "an invalid new name and a name given to a new entry are not" do
       assert RenamePlan.parameter_renames([param("a")], [param("1x")]) == []
       assert RenamePlan.parameter_renames([param("")], [param("region")]) == []
+    end
 
+    test "each kind by itself: an inner parameter is no input" do
       inner = &Map.put(param(&1), "kind", "inner")
       assert RenamePlan.parameter_renames([inner.("a")], [inner.("b")]) == []
+      assert RenamePlan.parameter_renames([inner.("a")], [inner.("b")], "inner") == [{"a", "b"}]
+
+      assert RenamePlan.own_renames([param("a"), inner.("b")], [param("x"), inner.("y")]) ==
+               [{"a", "x"}, {"b", "y"}]
     end
   end
 
@@ -138,7 +144,7 @@ defmodule AlterneraProxy.Editing.RenamePlanTest do
 
   describe "plan/3" do
     test "names each caller with its Call steps renamed", ctx do
-      assert {:ok, [item]} = RenamePlan.plan(ctx.callee, [{"part_no", "part"}])
+      assert {:ok, [item]} = RenamePlan.plan(ctx.callee, [{:input, "part_no", "part"}])
       assert item.id == to_string(ctx.caller.id)
       assert item.draft == nil
       assert [%{form: :call_input, node: "lookup"}] = item.stored.sites
@@ -161,7 +167,7 @@ defmodule AlterneraProxy.Editing.RenamePlanTest do
         ]
       })
 
-      assert {:ok, items} = RenamePlan.plan(ctx.callee, [{"part_no", "part"}])
+      assert {:ok, items} = RenamePlan.plan(ctx.callee, [{:input, "part_no", "part"}])
       script = Enum.find(items, &(&1.stored == nil))
       assert [note] = script.notes
       assert note =~ "Step lua calls this pipeline from its script"
@@ -169,7 +175,7 @@ defmodule AlterneraProxy.Editing.RenamePlanTest do
 
     test "no renames, no plan; a pipeline nobody calls, no items", ctx do
       assert {:ok, []} = RenamePlan.plan(ctx.callee, [])
-      assert {:ok, []} = RenamePlan.plan(ctx.caller, [{"part_no", "part"}])
+      assert {:ok, []} = RenamePlan.plan(ctx.caller, [{:input, "part_no", "part"}])
     end
   end
 
@@ -180,7 +186,7 @@ defmodule AlterneraProxy.Editing.RenamePlanTest do
 
       rename_part(session, client)
 
-      {:ok, items} = RenamePlan.plan(ctx.callee, [{"part_no", "part"}])
+      {:ok, items} = RenamePlan.plan(ctx.callee, [{:input, "part_no", "part"}])
 
       writes =
         RenameApply.writes(
@@ -201,7 +207,7 @@ defmodule AlterneraProxy.Editing.RenamePlanTest do
       {:ok, client, _} = Session.join(session, ctx.admin)
       rename_part(session, client)
 
-      {:ok, items} = RenamePlan.plan(ctx.callee, [{"part_no", "part"}])
+      {:ok, items} = RenamePlan.plan(ctx.callee, [{:input, "part_no", "part"}])
 
       # Someone saves the caller in between.
       ctx.caller
@@ -228,7 +234,7 @@ defmodule AlterneraProxy.Editing.RenamePlanTest do
       {_key, session} = open(ctx.callee, ctx.tenant)
       {:ok, client, _} = Session.join(session, ctx.admin)
       rename_part(session, client)
-      {:ok, items} = RenamePlan.plan(ctx.callee, [{"part_no", "part"}])
+      {:ok, items} = RenamePlan.plan(ctx.callee, [{:input, "part_no", "part"}])
 
       writes =
         RenameApply.writes(
@@ -260,7 +266,7 @@ defmodule AlterneraProxy.Editing.RenamePlanTest do
       {:ok, client, _} = Session.join(session, ctx.admin)
       rename_part(session, client)
 
-      {:ok, [item]} = RenamePlan.plan(ctx.callee, [{"part_no", "part"}])
+      {:ok, [item]} = RenamePlan.plan(ctx.callee, [{:input, "part_no", "part"}])
       assert item.draft.document_id == to_string(ctx.caller.id)
 
       writes =
@@ -271,8 +277,7 @@ defmodule AlterneraProxy.Editing.RenamePlanTest do
           actor: ctx.admin,
           by: "Ada",
           callee: ctx.callee.name,
-          old: "part_no",
-          new: "part"
+          changes: [{:input, "part_no", "part"}]
         )
 
       assert {:ok, _info} = Session.commit(session, client, with: writes)
@@ -320,7 +325,7 @@ defmodule AlterneraProxy.Editing.RenamePlanTest do
       {:ok, client, _} = Session.join(session, ctx.admin)
       rename_part(session, client)
 
-      {:ok, items} = RenamePlan.plan(ctx.callee, [{"part_no", "part"}])
+      {:ok, items} = RenamePlan.plan(ctx.callee, [{:input, "part_no", "part"}])
       item = Enum.find(items, &(&1.id == to_string(other.id)))
       assert item.stored == nil
 
@@ -366,7 +371,7 @@ defmodule AlterneraProxy.Editing.RenamePlanTest do
       {:ok, client, _} = Session.join(session, ctx.admin)
       rename_part(session, client)
 
-      {:ok, items} = RenamePlan.plan(ctx.callee, [{"part_no", "part"}])
+      {:ok, items} = RenamePlan.plan(ctx.callee, [{:input, "part_no", "part"}])
       item = Enum.find(items, &(RenameApply.key(&1) == document_id))
       choices = %{document_id => %{update?: true, carry?: true}}
 
@@ -395,7 +400,7 @@ defmodule AlterneraProxy.Editing.RenamePlanTest do
       {_key, session} = open(ctx.callee, ctx.tenant)
       {:ok, client, _} = Session.join(session, ctx.admin)
       rename_part(session, client)
-      {:ok, [item]} = RenamePlan.plan(ctx.callee, [{"part_no", "part"}])
+      {:ok, [item]} = RenamePlan.plan(ctx.callee, [{:input, "part_no", "part"}])
 
       writes =
         RenameApply.writes(

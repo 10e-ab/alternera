@@ -12,8 +12,8 @@ defmodule AlterneraProxy.Editing.RenameApply do
       saving person, refused when it moved since the plan was built
       (`expected_updated_at`), like any stale save;
     * when its draft is to take the rename along (`carry?`), the draft row
-      gets the renamed document and a log entry (`"rename_input"`, by the
-      saving person), compare-and-set on the `rev` the plan read
+      gets the renamed document and a log entry (`"rename_input"`,
+      `"rename_inner"`, `"rename_context"`, by the saving person), compare-and-set on the `rev` the plan read
       (`Draft`'s `:carry_rename`). A draft that was in step with the stored
       version moves onto the version written here, so opening it shows no
       outside change; one that was not keeps its base, and its editor has
@@ -28,6 +28,7 @@ defmodule AlterneraProxy.Editing.RenameApply do
   require Logger
 
   alias AlterneraProxy.Editing.Draft
+  alias AlterneraProxy.Editing.RenamePlan
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.Sessions
   alias AlterneraProxy.Pipelines
@@ -44,7 +45,8 @@ defmodule AlterneraProxy.Editing.RenameApply do
   @doc """
   The writes for `items` (`RenamePlan.plan/3`) by `choices` (`%{key =>
   choice}`; an item without one is left), as the person `actor` named `by`,
-  for the renames `renames` of the pipeline named `callee`.
+  for the changes `changes` (`RenamePlan.change/0`) of the pipeline named
+  `callee`.
   """
   @spec writes([map()], %{String.t() => choice()}, String.t(), keyword()) ::
           [(-> {:ok, term()} | {:error, term()})]
@@ -59,13 +61,15 @@ defmodule AlterneraProxy.Editing.RenameApply do
   # the session to run once the transaction committed.
   @doc """
   A save's `info` (`Session.commit/3`) without the warnings its checks gave
-  about a caller among `items` the same save updated (`choices`): they ran
-  on the edited pipeline before the callers were written, and say a caller
-  passes an old name of `renames` it no longer passes.
+  about a pipeline among `items` the same save updated (`choices`): they ran
+  on the edited pipeline before the others were written, and say a caller
+  passes an old input name (`changes`) or an endpoint does not fill a
+  renamed inner parameter, which they no longer do.
   """
-  @spec settled(map(), [map()], %{String.t() => choice()}, [{String.t(), String.t()}]) :: map()
-  def settled(info, items, choices, renames) do
-    olds = Enum.map(renames, &elem(&1, 0))
+  @spec settled(map(), [map()], %{String.t() => choice()}, [RenamePlan.change()]) :: map()
+  def settled(info, items, choices, changes) do
+    phrases =
+      for change <- changes, phrase = stale_phrase(change), phrase != nil, do: phrase
 
     updated =
       for item <- items,
@@ -76,13 +80,17 @@ defmodule AlterneraProxy.Editing.RenameApply do
     Map.update(info, :warnings, [], fn warnings ->
       Enum.reject(warnings, fn warning ->
         Enum.any?(updated, &String.contains?(warning, &1)) and
-          Enum.any?(olds, &String.contains?(warning, "passes #{&1}"))
+          Enum.any?(phrases, &String.contains?(warning, &1))
       end)
     end)
   end
 
+  defp stale_phrase({:input, old, _new}), do: "passes #{old}"
+  defp stale_phrase({:inner, _old, new}), do: "does not fill inner parameter #{new}"
+  defp stale_phrase({:context, _old, _new}), do: nil
+
   @doc """
-  `writes/4` for renaming `renames` of `callee` (the stored pipeline), as
+  `writes/4` for `changes` of `edited` (the pipeline being saved), as
   `actor`: the log entries name them, by the name the actor goes by in the
   editing session.
   """
@@ -90,19 +98,16 @@ defmodule AlterneraProxy.Editing.RenameApply do
           [map()],
           %{String.t() => choice()},
           map(),
-          [{String.t(), String.t()}],
+          [RenamePlan.change()],
           term()
         ) ::
           [(-> {:ok, term()} | {:error, term()})]
-  def rename_writes(items, choices, callee, renames, actor) do
-    {olds, news} = Enum.unzip(renames)
-
-    writes(items, choices, callee.tenant_id,
+  def rename_writes(items, choices, edited, changes, actor) do
+    writes(items, choices, edited.tenant_id,
       actor: actor,
       by: Session.display_name(actor),
-      callee: callee.name,
-      old: Enum.join(olds, ", "),
-      new: Enum.join(news, ", "),
+      callee: edited.name,
+      changes: changes,
       context: %{refactoring: true}
     )
   end
@@ -244,15 +249,33 @@ defmodule AlterneraProxy.Editing.RenameApply do
       base_updated_at: updated_at,
       base_version_id: version_id,
       move_base?: move?,
-      entry: %{
-        "at" => DateTime.utc_now() |> DateTime.to_iso8601(),
-        "by" => Keyword.get(opts, :by),
-        "client_kind" => "refactoring",
-        "type" => "rename_input",
-        "target" => Keyword.get(opts, :callee),
-        "name" => Keyword.get(opts, :old),
-        "to" => Keyword.get(opts, :new)
-      }
+      entry: entry(item, opts)
+    }
+  end
+
+  # The draft's log entry: `rename_input`, `rename_inner` or
+  # `rename_context` for the one kind the draft uses (`rename` for more),
+  # naming the names of that kind.
+  defp entry(item, opts) do
+    kinds = item.draft.sites |> Enum.map(& &1.kind) |> Enum.uniq()
+    changes = Keyword.get(opts, :changes, [])
+    shown = Enum.filter(changes, fn {kind, _old, _new} -> kind in kinds end)
+    shown = if shown == [], do: changes, else: shown
+
+    type =
+      case kinds do
+        [kind] when kind in [:input, :inner, :context] -> "rename_#{kind}"
+        _more -> "rename"
+      end
+
+    %{
+      "at" => DateTime.utc_now() |> DateTime.to_iso8601(),
+      "by" => Keyword.get(opts, :by),
+      "client_kind" => "refactoring",
+      "type" => type,
+      "target" => Keyword.get(opts, :callee),
+      "name" => Enum.map_join(shown, ", ", &elem(&1, 1)),
+      "to" => Enum.map_join(shown, ", ", &elem(&1, 2))
     }
   end
 

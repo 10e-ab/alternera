@@ -1,9 +1,10 @@
 defmodule AlterneraProxyWeb.PipelinesLive.RenameWizardTest do
   @moduledoc """
-  Renaming an input parameter in either editor (`PipelinesLive.RenameWizard`):
-  the pipeline's own reads follow at once, and Save asks about the
-  pipelines whose Call steps pass the old name, one at a time, saving the
-  Yes ones with it in one transaction.
+  Renaming an input parameter or a context name in either editor
+  (`PipelinesLive.RenameWizard`): the pipeline's own reads follow at once,
+  and Save asks about the pipelines that use the old name (callers whose
+  Call steps pass it, pipelines inside that read it), one at a time, saving
+  the Yes ones with it in one transaction.
 
   async: false — an editing session runs, registered by its pipeline's key.
   """
@@ -219,6 +220,119 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizardTest do
     end
   end
 
+  # A wrapper declaring and writing context `request_id`, and an endpoint
+  # inside it that reads it.
+  defp context_fixture(tenant) do
+    host = "ctx-#{tenant.id}.example.com"
+
+    wrapper =
+      create!(tenant, "Request context", %{
+        host_pattern: host,
+        priority: 10,
+        context: [%{"name" => "request_id", "type" => "text"}],
+        before: [
+          %{
+            "id" => "write-id",
+            "plugin" => "script",
+            "settings" => %{
+              "language" => "lua",
+              "source" => ~s|return req.headers["x-id"]|,
+              "targets" => [
+                %{"output" => "body", "to" => %{"in" => "context", "name" => "request_id"}}
+              ]
+            }
+          }
+        ],
+        implementation: [%{"id" => "next", "plugin" => "continue"}]
+      })
+
+    endpoint =
+      create!(tenant, "Orders", %{
+        host_pattern: host,
+        conditions: [%{"type" => "path", "operator" => "equals", "pattern" => "/orders"}],
+        implementation: [
+          %{
+            "id" => "answer",
+            "plugin" => "respond",
+            "settings" => %{"status" => 200, "body" => "id=${context.request_id}"}
+          }
+        ]
+      })
+
+    on_exit(fn ->
+      if pid = Sessions.lookup(Sessions.key(tenant.id, :pipeline, wrapper.id)),
+        do: DynamicSupervisor.terminate_child(AlterneraProxy.Editing.SessionSupervisor, pid)
+    end)
+
+    %{wrapper: wrapper, endpoint: endpoint}
+  end
+
+  describe "a context name on the canvas" do
+    setup %{conn: conn, tenant: tenant} do
+      %{wrapper: wrapper} = fixture = context_fixture(tenant)
+
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{wrapper}/flow")
+      render_hook(view, "select_node", %{"path" => "pipeline"})
+
+      view
+      |> element("#pipeline-flow-pipeline-context-0-name")
+      |> render_change(%{"context" => %{"0" => %{"name" => "trace"}}})
+
+      Map.put(fixture, :view, view)
+    end
+
+    test "the wrapper's own write follows at once; Save asks about the pipeline inside", ctx do
+      %{view: view, tenant: tenant} = ctx
+
+      [%{"settings" => %{"targets" => [target]}}] = draft_document(tenant, ctx.wrapper)["before"]
+      assert target["to"] == %{"in" => "context", "name" => "trace"}
+
+      view |> element("#pipeline-flow-edit-save") |> render_click()
+      assert has_element?(view, "#pipeline-flow-rename-wizard", "Renamed context request_id")
+      assert has_element?(view, "#pipeline-flow-rename-wizard-item", ctx.endpoint.name)
+      assert has_element?(view, "#pipeline-flow-rename-wizard-stored", "reads")
+
+      view |> element("#pipeline-flow-rename-wizard-yes") |> render_click()
+      view |> element("#pipeline-flow-rename-wizard-save") |> render_click()
+
+      refute has_element?(view, "#pipeline-flow-rename-wizard")
+      assert [%{"name" => "trace"}] = stored(tenant, ctx.wrapper).context
+
+      assert [%{"settings" => %{"body" => "id=${context.trace}"}}] =
+               stored(tenant, ctx.endpoint).implementation
+    end
+  end
+
+  describe "a context name in the Parallel editor" do
+    test "the wrapper's own write follows at once; Yes saves the pipeline inside", ctx do
+      %{conn: conn, tenant: tenant} = ctx
+      %{wrapper: wrapper, endpoint: endpoint} = context_fixture(tenant)
+      {:ok, view, _html} = live(conn, "/pipelines/#{wrapper.id}/edit")
+
+      view
+      |> element("#pipeline-context-0-name")
+      |> render_change(%{
+        "_target" => ["context", "0", "name"],
+        "context" => %{"0" => %{"name" => "trace"}}
+      })
+
+      view |> form("#pipeline-editor-form") |> render_submit()
+
+      assert has_element?(view, "#pipeline-rename-wizard-item", endpoint.name)
+      view |> element("#pipeline-rename-wizard-yes") |> render_click()
+      view |> element("#pipeline-rename-wizard-save") |> render_click()
+
+      refute has_element?(view, "#pipeline-rename-wizard")
+      assert [%{"name" => "trace"}] = stored(tenant, wrapper).context
+
+      [%{"settings" => %{"targets" => [target]}}] = stored(tenant, wrapper).before
+      assert target["to"] == %{"in" => "context", "name" => "trace"}
+
+      assert [%{"settings" => %{"body" => "id=${context.trace}"}}] =
+               stored(tenant, endpoint).implementation
+    end
+  end
+
   describe "event/2" do
     setup ctx do
       item = %{
@@ -231,8 +345,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizardTest do
       }
 
       wizard = %{
-        callee: %{id: ctx.callee.id, name: "Lookup", tenant_id: ctx.tenant.id},
-        renames: [{"part_no", "part"}],
+        pipeline: %{id: ctx.callee.id, name: "Lookup", tenant_id: ctx.tenant.id},
+        changes: [{:input, "part_no", "part"}],
         items: [item],
         index: 0,
         choices: %{item.id => %{update?: nil, carry?: true}},
