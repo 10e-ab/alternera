@@ -47,7 +47,7 @@ defmodule AlterneraProxy.Integration.Pipelines.CallerScopeTest do
     upstream = start_upstream!(body: "upstream-ok", keep_alive: true)
     host = unique_hostname("scope")
     site = create_reverse_site!(tenant, hostname: host, upstream_port: upstream.port)
-    user = create_proxy_user(tenant, %{auth_methods: [], reverse_site_ids: [site.id]})
+    user = create_proxy_user(tenant, %{auth_methods: [:jwt], reverse_site_ids: [site.id]})
     issuer = create_issuer!(tenant, %{jwks_url: "https://idp.example.com/jwks"})
     map_subject!(user, issuer, "orders-client")
 

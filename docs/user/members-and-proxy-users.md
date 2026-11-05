@@ -228,7 +228,7 @@ and on exchanges), a generated username of the form
 per page. The tab itself needs no licence.
 
 The **Authentication** column shows one badge per method (**Password**,
-**IP**, **Cert**), an **any of** / **all of** badge when there is more
+**API key**, **Issuer token**, **IP**, **Cert**), an **any of** / **all of** badge when there is more
 than one, the IP list or "None configured - proxy access disabled" for
 the IP method, a count of registered certificates for the certificate
 method — or the warning "No registered certificate — this user cannot
@@ -239,9 +239,9 @@ certificates, which the proxy refuses all the same.
 
 ### Creating a proxy user
 
-**New Proxy User** asks for the display name and the methods;
-**Password** is ticked by default and **Method Matching** is **Any
-selected method (OR)**. Ticking **Client certificate** reveals a picker
+**New Proxy User** asks for the display name and, under **How this user
+signs in**, at least one method; **Password** is ticked by default and
+**Method Matching** is **Any ticked method (OR)**. Ticking **Client certificate** reveals a picker
 of the unassigned [access certificates](#access-certificates), with the
 note that unticking one releases it rather than deleting it; without
 any it says so and points at the section above the list. When
@@ -318,10 +318,13 @@ licensing covers client authentication. It signs in there with an
 [API key](#api-keys), a token the tenant's token endpoint minted from
 one of its keys, a [token from a trusted issuer](#token-subjects) or
 its [access certificate](#access-certificates), whichever the site
-accepts. A user meant only for that ticks no forward method in the form:
-the hint under the methods says such a user signs in only at reverse
-sites, and the list shows it with a **Reverse sites only** badge. Without
-the licence a user needs at least one method.
+accepts, and only by the [methods](#authentication-methods) ticked in
+its form: **API key** covers its keys and the tokens minted from them,
+**Token from a trusted issuer** its token subjects. A key, token or
+certificate of a user without that method is refused like a revoked
+one. A user meant only for reverse sites ticks only those methods.
+Without the licence **API key** and **Token from a trusted issuer** are
+not offered, and a user that has them keeps them.
 
 **Reverse sites**, in the same form, says where the user signs in this
 way: **All reverse sites**, or the sites ticked in the list under it.
@@ -350,8 +353,8 @@ user that has keys, and they can still be turned off and deleted. Keys
 that exist keep signing in at the sites that ask for them, so a lapse
 does not open those sites. Over the MCP tools the fields are
 `all_reverse_sites` and `reverse_site_ids` on `create_proxy_user` and
-`update_proxy_user` (an empty `auth_methods` for a user with no forward
-method), and the keys have `list_proxy_user_api_keys`,
+`update_proxy_user` (with `api_key` or `jwt` among `auth_methods`), and
+the keys have `list_proxy_user_api_keys`,
 `create_proxy_user_api_key` (the reply carries the key, once),
 `update_proxy_user_api_key` and `delete_proxy_user_api_key`.
 
@@ -424,29 +427,75 @@ admins see the list, switch an address off and on and delete it, and
 read "Only a super admin can add an IP address on an installation with
 more than one tenant." where the input would be.
 
+A reverse site that ticks **Client address** among its sign-in methods
+signs a request in as the user that reserved its address, when the
+request carries no `Authorization` header or key header at all; see
+[asking callers to sign in](reverse-proxy.md#asking-callers-to-sign-in).
+
 The MCP tools `list_proxy_users`, `create_proxy_user`,
 `update_proxy_user`, `regenerate_proxy_user` and `delete_proxy_user` do
 the same; a minted password comes back once in the tool's response and
 is never listed.
 
+### Limiting where a user may call from [pro]
+
+**Only from**, right under the methods in the user's form where
+licensing covers client authentication, lists the networks the user may
+call from: IP addresses
+or CIDR blocks such as `203.0.113.0/24` or `2001:db8::/32`, separated by
+commas or spaces, at most 32. Empty, the default, means anywhere. Set,
+the list is a second check after the user signed in, whatever the
+method: a password or a reserved address on the forward proxy port, an
+API key, a token or an access certificate at a reverse site, and an API
+key at the tenant's token endpoint. A request from any other address is
+refused: `403 Forbidden` at a reverse site, `403` with `access_denied`
+at the token endpoint, and on the forward proxy port the same `407` or
+refused handshake as any failed sign-in there. The list shows such a
+user with an **Only from: 2** badge; hovering it names the networks.
+
+It is not a method: a method proves who the caller is, **Only from**
+restricts where a caller that proved it may come from. Unlike a reserved
+IP address, a network listed here never signs anyone in
+and claims nothing, so any number of users may name the same network
+and a tenant's own admins set it. Each entry is stored in its canonical
+form (`203.0.113.7/24` becomes `203.0.113.0/24`), and one that is not an
+address or a block refuses the save. At a reverse site the address
+checked is the one the connection comes from, so behind a load balancer
+it is the balancer's. The forward proxy port reads the client's address
+from a PROXY protocol header when the installation turns that on, and
+the token endpoint from `X-Forwarded-For` sent by the proxies the
+installation trusts. Over the
+MCP tools the field is `allowed_networks` on `create_proxy_user` and
+`update_proxy_user`; clearing it never needs the licence.
+
 ## Authentication methods
 
-A proxy user has one or more methods and a **Method Matching** rule (or,
-where licensing covers client authentication, none: such a user signs
-in only at [reverse sites](#signing-in-at-reverse-sites)):
+A proxy user has one or more methods, ticked under **How this user signs
+in**, and a **Method Matching** rule. The methods cover both doors: the
+forward proxy port and [reverse sites](#signing-in-at-reverse-sites).
+Each door checks the methods it can and passes over the others.
+**API key** and **Token from a trusted issuer** are offered where
+licensing covers client authentication:
 
-| Method                 | Evidence                                                                          |
-|------------------------|-----------------------------------------------------------------------------------|
-| **Password**           | `Proxy-Authorization: Basic` with the username and minted password                |
-| **IP address**         | The connection's source address is in the user's list                             |
-| **Client certificate** | The connection is TLS to the proxy port and presents a registered access certificate |
+| Method                          | Evidence                                                                                   | Where |
+|---------------------------------|--------------------------------------------------------------------------------------------|-------|
+| **Password**                    | `Proxy-Authorization: Basic` with the username and minted password                         | Forward proxy port |
+| **API key**                     | One of the user's [API keys](#api-keys), or a token the tenant's token endpoint minted from one | Reverse sites, token endpoint |
+| **Token from a trusted issuer** | A trusted issuer's token for one of the user's [token subjects](#token-subjects)     | Reverse sites |
+| **Client certificate**          | The TLS connection presents a registered access certificate                                | Forward proxy port, reverse sites |
+| **IP address**                  | The connection's source address is one of the user's reserved addresses                    | Forward proxy port, reverse sites that accept **Client address** |
 
-**Any selected method (OR)** — the default — authenticates the
-connection as soon as one method matches. **All selected methods
-(AND)** requires every ticked method to pass and to resolve to the same
-proxy user; with a certificate in the set, such a user can only connect
-over TLS to the proxy port, because a plain connection cannot present
-one.
+**Any ticked method (OR)**, the default, signs the user in as soon as
+one method the door checks matches. **All ticked methods (AND)** asks
+for every ticked method that door checks, all naming the same proxy
+user. A user with **Password**, **API key** and **IP address** under
+**All** therefore needs its password and address at the forward proxy
+port, and a key and its address at a reverse site. An API key and an
+issuer's token travel in the same header, so under **All** either one
+counts. With a certificate in the set, such a user can only connect over
+TLS, because a plain connection cannot present one. At a reverse site a
+method the site does not accept cannot be proved, so a user that needs
+it is refused there with `401`, not counted against the address.
 
 On a plain connection a request that carries a `Proxy-Authorization`
 header is identified by it: the credential names the proxy user, and

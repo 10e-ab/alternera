@@ -378,7 +378,17 @@ user's, and a request from the address with no header is refused. Under
 `:all` with `client_cert` selected, the plain leg
 always fails, because a certificate can only be presented on the TLS leg,
 where the certificate-leg dispatcher enforces the remaining methods itself
-and never consults this path. The authentication result carries the tenant,
+and never consults this path. The methods this door checks are
+`:password`, `:ip` and `:client_cert`; the reverse-only `:api_key` and
+`:jwt` are dropped when a user is loaded (<<reverse-user-methods>>), so a
+user with `{password, api_key}` under `:all` needs only its password here.
+A user with `allowed_networks` is then
+checked against the client address (`Proxy.CallerNetworks`,
+<<caller-networks>>):
+`Authenticator.authenticate/2` returns `{:error, :source_not_allowed}` from
+outside them, answered as any failed authentication, and the
+certificate leg (`SecureIngress.resolve_identity/3`) refuses the handshake
+with that reason. The authentication result carries the tenant,
 the display name, and the pinned pipeline, mock and spy versions the request
 will be evaluated against.
 

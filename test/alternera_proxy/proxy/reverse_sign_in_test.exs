@@ -30,7 +30,7 @@ defmodule AlterneraProxy.Proxy.ReverseSignInTest do
 
     user =
       TestHelpers.create_proxy_user(tenant, %{
-        auth_methods: [],
+        auth_methods: [:api_key, :jwt, :client_cert],
         groups: ["partners"],
         reverse_site_ids: [site_id]
       })
@@ -255,10 +255,16 @@ defmodule AlterneraProxy.Proxy.ReverseSignInTest do
       assert id == ctx.user.id
     end
 
-    test "is accepted though the proxy user has no forward-door methods", ctx do
-      assert ctx.user.auth_methods == []
+    test "needs the proxy user's certificate method, as the forward door does", ctx do
       reverse = Map.put(ctx.reverse, :client_certificate_der, ctx.der)
       assert {:signed_in, _, _} = check(ctx, [], reverse)
+
+      ctx.user
+      |> Ash.Changeset.for_update(:update, %{auth_methods: [:api_key, :jwt]})
+      |> Ash.update!(authorize?: false)
+
+      assert {:failed, detail} = check(ctx, [], reverse)
+      assert detail =~ "does not sign in with client certificate"
     end
 
     test "at a site the user may not sign in at, or unknown, is refused", ctx do
@@ -284,7 +290,10 @@ defmodule AlterneraProxy.Proxy.ReverseSignInTest do
   describe "several methods" do
     test "credentials of different callers are refused, of one caller sign in", ctx do
       other =
-        TestHelpers.create_proxy_user(ctx.tenant, %{auth_methods: [], all_reverse_sites: true})
+        TestHelpers.create_proxy_user(ctx.tenant, %{
+          auth_methods: [:api_key, :jwt, :client_cert],
+          all_reverse_sites: true
+        })
 
       SecureIngressTestHelpers.register_cert!(ctx.tenant, other)
       SecureIngressTestHelpers.refresh_cert_store!()

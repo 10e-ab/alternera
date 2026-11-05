@@ -749,7 +749,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
 
       user =
         create_proxy_user(ctx.tenant, %{
-          auth_methods: [],
+          auth_methods: [:api_key, :jwt, :client_cert],
           groups: ["partners"],
           reverse_site_ids: [ctx.site_a.id]
         })
@@ -822,6 +822,39 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
                  exchange_rows(ctx.tenant.id, "/h2-bad-key", "status_code, request_headers::text")
 
         refute bad_headers =~ ctx.key
+      end)
+    end
+
+    test "a stream from outside its user's allowed networks gets 403", ctx do
+      ctx.user
+      |> Ash.Changeset.for_update(:update, %{allowed_networks: ["198.51.100.0/24"]})
+      |> Ash.update!(authorize?: false)
+
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.host_a)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      pair =
+        send_request(sock, pair, 1, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.host_a},
+          {":path", "/h2-outside"},
+          {"authorization", "Bearer " <> ctx.key}
+        ])
+
+      assert {"403", "Forbidden", _ps, _pair} = read_response(sock, ps, pair, 1)
+      :ssl.close(sock)
+      refute_receive {:upstream_h1_head, _head}, 200
+
+      assert_eventually(fn ->
+        assert [[403, "proxy_refused", "source_not_allowed", "not_called", headers]] =
+                 exchange_rows(
+                   ctx.tenant.id,
+                   "/h2-outside",
+                   "status_code, termination, termination_reason, upstream, request_headers::text"
+                 )
+
+        refute headers =~ ctx.key
       end)
     end
 
@@ -1034,7 +1067,10 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
       })
 
       user =
-        create_proxy_user(ctx.tenant, %{auth_methods: [], reverse_site_ids: [ctx.site_a.id]})
+        create_proxy_user(ctx.tenant, %{
+          auth_methods: [:api_key, :jwt, :client_cert],
+          reverse_site_ids: [ctx.site_a.id]
+        })
 
       JwtTestHelpers.map_subject!(user, issuer, "h2-client")
       SecureIngressTestHelpers.register_cert!(ctx.tenant, user)

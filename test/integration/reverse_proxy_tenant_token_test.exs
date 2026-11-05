@@ -55,7 +55,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyTenantTokenTest do
 
     user =
       create_proxy_user(tenant, %{
-        auth_methods: [],
+        auth_methods: [:api_key],
         reverse_site_ids: [site.id],
         token_scopes: ["orders:read", "orders:write"]
       })
@@ -295,6 +295,43 @@ defmodule AlterneraProxy.Integration.ReverseProxyTenantTokenTest do
       assert body["error_description"] =~ "resource"
     end
 
+    test "refuses a client outside its allowed networks with 403, not counted", ctx do
+      ctx.user
+      |> Ash.Changeset.for_update(:update, %{allowed_networks: ["198.51.100.0/24"]})
+      |> Ash.update!(authorize?: false)
+
+      form = %{"grant_type" => "client_credentials"}
+
+      for _ <- 1..11 do
+        {conn, body} = token_request(ctx.tenant.id, form, basic(ctx.user.id, ctx.key))
+        assert conn.status == 403
+        assert body["error"] == "access_denied"
+        assert get_resp_header(conn, "cache-control") == ["no-store"]
+      end
+
+      ctx.user
+      |> Ash.Changeset.for_update(:update, %{allowed_networks: ["127.0.0.0/8"]})
+      |> Ash.update!(authorize?: false)
+
+      assert %{"access_token" => _} = issue!(ctx)
+    end
+
+    test "issues nothing to a client whose user does not sign in with keys", ctx do
+      ctx.user
+      |> Ash.Changeset.for_update(:update, %{auth_methods: [:password]})
+      |> Ash.update!(authorize?: false)
+
+      {conn, body} =
+        token_request(
+          ctx.tenant.id,
+          %{"grant_type" => "client_credentials"},
+          basic(ctx.user.id, ctx.key)
+        )
+
+      assert conn.status == 400
+      assert body["error"] == "unauthorized_client"
+    end
+
     test "uses the tenant's lifetime", ctx do
       ctx.tenant
       |> Ash.Changeset.for_update(:update_reverse_proxy, %{access_token_lifetime_s: 120},
@@ -397,6 +434,28 @@ defmodule AlterneraProxy.Integration.ReverseProxyTenantTokenTest do
       |> Ash.update!(actor: ctx.admin, tenant: ctx.tenant.id)
 
       assert {:ok, %{status: 401}} = site_request(ctx, "/tt-after", token)
+    end
+
+    test "stops a token when its user stops signing in with keys", ctx do
+      token = issue!(ctx)["access_token"]
+
+      ctx.user
+      |> Ash.Changeset.for_update(:update, %{auth_methods: [:password]})
+      |> Ash.update!(authorize?: false)
+
+      assert {:ok, %{status: 401}} = site_request(ctx, "/tt-keys-off", token)
+      assert upstream_request_count(ctx.upstream) == 0
+    end
+
+    test "refuses a token used from outside its user's allowed networks", ctx do
+      token = issue!(ctx)["access_token"]
+
+      ctx.user
+      |> Ash.Changeset.for_update(:update, %{allowed_networks: ["198.51.100.0/24"]})
+      |> Ash.update!(authorize?: false)
+
+      assert {:ok, %{status: 403}} = site_request(ctx, "/tt-outside", token)
+      assert upstream_request_count(ctx.upstream) == 0
     end
 
     test "refuses a caller assertion of the same tenant presented as a token", ctx do

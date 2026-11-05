@@ -21,7 +21,10 @@ defmodule AlterneraProxy.Proxy.ApiKeySignInTest do
     site_id = Ecto.UUID.generate()
 
     user =
-      TestHelpers.create_proxy_user(tenant, %{auth_methods: [], reverse_site_ids: [site_id]})
+      TestHelpers.create_proxy_user(tenant, %{
+        auth_methods: [:api_key],
+        reverse_site_ids: [site_id]
+      })
 
     key = create_key!(user, tenant, admin)
 

@@ -598,9 +598,10 @@ whether its callers sign in, and `sign_in_methods` (default `[:api_key]`)
 how: `:api_key` (`Accounts.ProxyUserApiKey`, read from `api_key_header`,
 nil by default), `:jwt` (a token from one of the site's
 `trusted_issuer_ids`, `Accounts.TrustedIssuer`), `:tenant_token` (an
-access token of the tenant's own token endpoint, <<tenant-tokens>>) and
+access token of the tenant's own token endpoint, <<tenant-tokens>>),
 `:client_certificate`
-(a proxy user's registered certificate, `SSL.ProxyClientCertificate`).
+(a proxy user's registered certificate, `SSL.ProxyClientCertificate`) and
+`:client_address` (a proxy user's reserved address, <<reverse-client-address>>).
 `SiteCache` keeps them in the entry and `Ingress` puts them in the codec's
 `reverse` context, so an edit applies to the next connection, like the
 other site settings. `Proxy.ReverseSignIn.check/3` decides, once per
@@ -660,6 +661,10 @@ had (`JwksCache`), the tenant's own key set, or the `client_auth` licence a
 tenant token needs. `check/3` returns `{:failed, detail}` when any method
 answered an error, and `{:refuse, detail}` for nothing presented where the
 site requires it, two callers, or only unavailable checks. Both are 401.
+A caller that signed in is then held to its proxy user's own methods
+(<<reverse-user-methods>>) and checked against its allowed networks
+(<<caller-networks>>): outside them `check/3` returns
+`{:forbidden, detail}`, which the codecs answer 403.
 
 Only `{:failed, detail}` counts: the codecs record it against the client
 address in `Proxy.AuthRateLimiter` (the reverse context's `client_ip`, else
@@ -673,6 +678,98 @@ blocked address is answered 429 with `Retry-After` until the block ends
 one) before its credential is looked at, so a caller guessing keys pays for
 each wrong one. A proxy that cannot check credentials blocks nobody, and an
 `:open` site never consults the limiter. The limiter counts per node.
+
+[[reverse-user-methods]]
+==== The proxy user's methods
+
+A proxy user's `auth_methods` cover both doors (`Accounts.SignInMethods`):
+`:password` only the forward door checks; `:api_key` (its keys and the
+tenant tokens minted from one) and `:jwt` (an issuer's token for one of
+its subjects) only a reverse site; `:client_cert` and `:ip` both. The
+forward door drops the reverse-only ones when it loads a user
+(`Authenticator`'s password lookup and IP cache,
+`ProxyClientCertStore`), so its `auth_match` logic sees only what it can
+check. The migration that brought the reverse methods gave `:api_key` to
+every user with a key, `:jwt` to every user with a subject, and
+`:client_cert` to every `:any` user with a certificate that may sign in at
+a reverse site.
+
+After `settle`, `ReverseSignIn` reads the signed-in user's methods and
+`auth_match` from `CallerNetworks.methods/1` (the same cached entry as the
+networks below) and maps each credential that signed in to the method it
+proves (`SignInMethods.of_reverse_method/1`: `:tenant_token` proves
+`:api_key`, `:client_certificate` `:client_cert`, `:client_address`
+`:ip`). A proved method the user does not have is `{:failed, detail}`,
+counted like a revoked key. Under `:all` every reverse method the user has
+must be proved for the same user: one request credential if it has
+`:api_key` or `:jwt` (they share `Authorization`, so either), the
+connection's certificate if it has `:client_cert`, and if it has `:ip` its
+address, either signed in by `:client_address` or, at a site that accepts
+`:client_address`, found as one of the user's reserved addresses by
+`Authenticator.reserved_address_user/1`. A missing proof is
+`{:refuse, detail}`, a 401 that counts nothing. A JWT caller mapped to no
+proxy user has no methods to hold it to. The token endpoint asks the same
+cache whether the client's user has `:api_key` and answers
+`unauthorized_client` otherwise.
+
+[[caller-networks]]
+==== Allowed networks
+
+A proxy user's `allowed_networks` (at most 32 addresses or CIDR blocks,
+`AlterneraProxy.IpBlock`; "Only from" in the proxy user form) restrict
+where it may call from, whatever signed it in. They are not a method:
+they never identify a caller. `Accounts.Changes.NormalizeAllowedNetworks` stores each
+entry canonical (host bits cleared, no `/32` or `/128` on a single
+address) and refuses one that does not parse. Unlike a reserved address
+(`Accounts.ProxyIpAddress`, unique across the installation because it
+identifies its user) a block identifies nobody, so it carries no
+uniqueness and no super-admin rule.
+
+`Proxy.CallerNetworks.check/2` answers `:ok` for an empty list or an
+address inside it, `{:error, detail}` outside, and `{:unavailable,
+detail}` when the list could not be read. It caches each user's list,
+with `all_reverse_sites` and `reverse_site_ids` for
+`CallerNetworks.site_allowed/2` and `auth_methods` and `auth_match` for
+`CallerNetworks.methods/1`, in the ETS table `:proxy_caller_networks`
+for `client_api_key_cache_ttl_ms`, dropped by `forget_user/1` from
+`Authenticator.invalidate_proxy_user_cache/1` as the keys are. An IPv4-mapped
+IPv6 address matches its IPv4 block. A stored entry that no longer parses
+is logged and left out, and a list left with none allows nothing.
+
+`ReverseSignIn.check/3` applies it to a `{:signed_in, identity, _}` with a
+`proxy_user_id`, against the reverse context's `client_ip`: outside, it
+returns `{:forbidden, detail}`, answered 403 (`serve_source_not_allowed/3`,
+`refuse_source_not_allowed/6`) before any pipeline and recorded as
+`{:proxy_refused, :source_not_allowed}`; an unreadable list is
+`{:refuse, detail}`, a 401. Neither counts in `AuthRateLimiter`: the
+credential was right. A JWT caller mapped to no proxy user has no list.
+The same check runs at the token endpoint (<<tenant-tokens>>) and at the
+forward door, where `Authenticator.authenticate/2` turns a refusal into
+`{:error, :source_not_allowed}` and `SecureIngress.resolve_identity/3`
+refuses the certificate handshake with reason `:source_not_allowed`; the
+forward door answers both as it answers any failed authentication, 407 or
+a closed handshake, counted.
+
+[[reverse-client-address]]
+==== Client address
+
+`:client_address` signs a caller in by the address its connection comes
+from. `ReverseSignIn` attempts it only when every other accepted method
+found nothing (`:absent`) and the request carries neither `Authorization`
+nor the site's key header: a presented credential names its caller, one
+that fails is refused rather than handed to the address's owner, and a
+header no method can read (`Bearer wrong`) is a caller presenting
+something, not nothing. `Authenticator.reserved_address_user/1` looks the
+address up in the forward door's IP cache, which holds only users with
+`:ip` among their methods; the user signs in when it is of the site's
+tenant, has `:ip`, its `auth_match` is `:any` or `:ip` is the only method
+a reverse site checks (`SignInMethods.reverse/1`), and
+`CallerNetworks.site_allowed/2` lets it in at the site. Anything else is `:absent`, so under `:required` the request
+gets the 401 for no credential and nothing is counted. The identity's
+`method` is `:client_address`; it adds no `WWW-Authenticate` challenge. The
+address is the socket's peer, as for the limiter above, so behind a
+balancer it is the balancer's; the site form warns when the method is
+ticked.
 
 ==== API keys
 
@@ -847,13 +944,19 @@ with HTTP Basic (each part form-decoded, RFC 6749 §2.3.1) or with
 gets 429 before anything is read, and every `invalid_client` counts as a
 failure against it. Every answer carries `Cache-Control: no-store`;
 `invalid_client` is 401 with `WWW-Authenticate: Basic realm="token"`,
-`server_error` 500, the other errors 400, each logged with the address
+`access_denied` 403, `server_error` 500, the other errors 400, each logged with the address
 and never the secret. A tenant id that is no UUID is 404.
 
-`Proxy.AccessToken.issue/2` refuses with `unauthorized_client` without the
+`Proxy.AccessToken.issue/3` refuses with `unauthorized_client` without the
 `client_auth` licence. The secret is an API key resolved by
 `ApiKeySignIn.resolve_client/2` (the hash cache above, the same checks
-without the site), and `client_id` must be its proxy user's id. The
+without the site), and `client_id` must be its proxy user's id, a user
+with `:api_key` among its methods (`unauthorized_client` otherwise). The
+client address, `conn.remote_ip` as `AlterneraProxyWeb.Plugs.ClientIp`
+resolved it, must then lie in the user's allowed networks
+(<<caller-networks>>), or the request is `access_denied`, which counts
+nothing. A token is checked again where it is used, since its identity
+names the user. The
 requested `scope`, split on spaces, must lie within the user's
 `token_scopes` (`invalid_scope` otherwise); none requested grants them
 all. The audience comes from `resource`, an `http` or `https` URL with no

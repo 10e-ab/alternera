@@ -40,7 +40,7 @@ defmodule AlterneraProxy.Integration.ReverseProxyCallerLimitsTest do
 
     host = unique_hostname("limits")
     site = create_reverse_site!(tenant, hostname: host, upstream_port: upstream.port)
-    user = create_proxy_user(tenant, %{auth_methods: [], reverse_site_ids: [site.id]})
+    user = create_proxy_user(tenant, %{auth_methods: [:api_key], reverse_site_ids: [site.id]})
 
     on_exit(fn ->
       :ets.match_delete(Plans.table(), {{tenant.id, :_}, :_})

@@ -31,7 +31,7 @@ defmodule AlterneraProxy.Mcp.ProxyUserClientAuthToolsTest do
     |> Ash.run_action()
   end
 
-  test "create sets groups, sites and no forward methods", %{tenant: tenant, actor: actor} do
+  test "create sets groups, sites and reverse-only methods", %{tenant: tenant, actor: actor} do
     site_id = Ecto.UUID.generate()
 
     assert {:ok, user} =
@@ -39,7 +39,7 @@ defmodule AlterneraProxy.Mcp.ProxyUserClientAuthToolsTest do
                :create_proxy_user,
                %{
                  display_name: "api client",
-                 auth_methods: [],
+                 auth_methods: [:api_key],
                  groups: ["partners"],
                  reverse_site_ids: [site_id]
                },
@@ -47,7 +47,7 @@ defmodule AlterneraProxy.Mcp.ProxyUserClientAuthToolsTest do
                actor
              )
 
-    assert user.auth_methods == []
+    assert user.auth_methods == ["api_key"]
     assert user.groups == ["partners"]
     assert user.reverse_site_ids == [site_id]
     assert user.all_reverse_sites == false
@@ -59,12 +59,13 @@ defmodule AlterneraProxy.Mcp.ProxyUserClientAuthToolsTest do
       :ok
     end
 
-    test "create refuses groups, sites, and no methods", %{tenant: tenant, actor: actor} do
+    test "create refuses groups, sites, and reverse-only methods", %{tenant: tenant, actor: actor} do
       for args <- [
             %{groups: ["partners"]},
             %{all_reverse_sites: true},
             %{reverse_site_ids: [Ecto.UUID.generate()]},
-            %{auth_methods: []}
+            %{auth_methods: [:api_key]},
+            %{auth_methods: [:password, :jwt]}
           ] do
         assert {:error, error} =
                  run(:create_proxy_user, Map.put(args, :display_name, "x"), tenant, actor)
@@ -120,7 +121,7 @@ defmodule AlterneraProxy.Mcp.ProxyUserClientAuthToolsTest do
     actor: actor
   } do
     site_id = Ecto.UUID.generate()
-    user = create_proxy_user(tenant, %{auth_methods: [], reverse_site_ids: [site_id]})
+    user = create_proxy_user(tenant, %{auth_methods: [:api_key], reverse_site_ids: [site_id]})
     reverse = %{site_id: site_id, sign_in: :required, api_key_header: nil}
 
     assert {:ok, %{key: key, id: key_id, key_hint: hint}} =

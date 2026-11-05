@@ -42,6 +42,7 @@ defmodule AlterneraProxy.Proxy.SecureIngress do
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.Proxy.Authenticator
   alias AlterneraProxy.Proxy.AuthRateLimiter
+  alias AlterneraProxy.Proxy.CallerNetworks
   alias AlterneraProxy.Proxy.CertificateErrorRecorder
   alias AlterneraProxy.Proxy.Connect
   alias AlterneraProxy.Proxy.ConnectionAdmission
@@ -524,15 +525,36 @@ defmodule AlterneraProxy.Proxy.SecureIngress do
             # allowlist — evaluated here, at handshake time (contract §3).
             # The :password member (if any) is request-scoped and enforced
             # by the dispatcher on the head request.
-            if ip_extra_satisfied?(entry, client_ip) do
-              {:ok,
-               %{
-                 ssl_socket: ssl_socket,
-                 handshake_duration_us: duration_us,
-                 identity: %{fingerprint: fingerprint, entry: entry}
-               }}
-            else
-              refuse_unmatched_cert(ssl_socket, fingerprint, :ip_mismatch, client_ip)
+            # The user's allowed networks (`Proxy.CallerNetworks`) are a
+            # second layer over every method, the certificate too.
+            networks = CallerNetworks.check(entry.proxy_user_id, client_ip)
+
+            cond do
+              not ip_extra_satisfied?(entry, client_ip) ->
+                refuse_unmatched_cert(ssl_socket, fingerprint, :ip_mismatch, client_ip)
+
+              # A list that could not be read refuses too, under its own
+              # reason: the address was not checked, not found outside.
+              match?({:unavailable, _}, networks) ->
+                {:unavailable, detail} = networks
+
+                Logger.error(
+                  "[SecureIngress] allowed networks of proxy user #{entry.proxy_user_id} " <>
+                    "could not be read: #{detail}"
+                )
+
+                refuse_unmatched_cert(ssl_socket, fingerprint, :networks_unavailable, client_ip)
+
+              networks != :ok ->
+                refuse_unmatched_cert(ssl_socket, fingerprint, :source_not_allowed, client_ip)
+
+              true ->
+                {:ok,
+                 %{
+                   ssl_socket: ssl_socket,
+                   handshake_duration_us: duration_us,
+                   identity: %{fingerprint: fingerprint, entry: entry}
+                 }}
             end
 
           {:error, reason} ->
