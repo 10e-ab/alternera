@@ -33,20 +33,30 @@ defmodule AlterneraProxy.IpBlock do
     case {parse_address(address), prefix} do
       {nil, _} -> {:error, "#{inspect(entry)} is not an IP address or CIDR block"}
       {ip, nil} -> {:ok, {ip, full_prefix(ip)}}
-      {ip, prefix} -> parse_prefix(prefix, ip, entry)
+      {ip, prefix} -> parse_prefix(prefix, ip, mapped?(address, ip), entry)
     end
   end
 
   def parse(entry), do: {:error, "#{inspect(entry)} is not an IP address or CIDR block"}
 
-  defp parse_prefix(prefix, ip, entry) do
-    max = full_prefix(ip)
+  # The prefix is digits only (`Integer.parse/1` would also take `+8`). A
+  # block written as IPv4-mapped IPv6 (`::ffff:10.0.0.0/104`) counts its
+  # prefix over the 128 bits it is written in; its folded IPv4 form keeps
+  # the last 32 of them, so `/96`..`/128` become `/0`..`/32`, and a shorter
+  # prefix, which reaches past the mapped range, is refused.
+  defp parse_prefix(prefix, ip, mapped?, entry) do
+    {offset, max} = if mapped?, do: {96, 128}, else: {0, full_prefix(ip)}
 
-    case Integer.parse(prefix) do
-      {length, ""} when length >= 0 and length <= max -> {:ok, {ip, length}}
-      _ -> {:error, "#{inspect(entry)} has a prefix length outside 0..#{max}"}
+    with true <- prefix != "" and String.match?(prefix, ~r/\A[0-9]+\z/),
+         {length, ""} when length >= offset and length <= max <- Integer.parse(prefix) do
+      {:ok, {ip, length - offset}}
+    else
+      _ -> {:error, "#{inspect(entry)} has a prefix length outside #{offset}..#{max}"}
     end
   end
+
+  # Written as IPv6 but folded to IPv4 by `parse_address/1`.
+  defp mapped?(address, ip), do: tuple_size(ip) == 4 and String.contains?(address, ":")
 
   @doc """
   The address `value` (a string or an `:inet` tuple), folded to IPv4 when it

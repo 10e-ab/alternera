@@ -527,11 +527,25 @@ defmodule AlterneraProxy.Proxy.SecureIngress do
             # by the dispatcher on the head request.
             # The user's allowed networks (`Proxy.CallerNetworks`) are a
             # second layer over every method, the certificate too.
+            networks = CallerNetworks.check(entry.proxy_user_id, client_ip)
+
             cond do
               not ip_extra_satisfied?(entry, client_ip) ->
                 refuse_unmatched_cert(ssl_socket, fingerprint, :ip_mismatch, client_ip)
 
-              CallerNetworks.check(entry.proxy_user_id, client_ip) != :ok ->
+              # A list that could not be read refuses too, under its own
+              # reason: the address was not checked, not found outside.
+              match?({:unavailable, _}, networks) ->
+                {:unavailable, detail} = networks
+
+                Logger.error(
+                  "[SecureIngress] allowed networks of proxy user #{entry.proxy_user_id} " <>
+                    "could not be read: #{detail}"
+                )
+
+                refuse_unmatched_cert(ssl_socket, fingerprint, :networks_unavailable, client_ip)
+
+              networks != :ok ->
                 refuse_unmatched_cert(ssl_socket, fingerprint, :source_not_allowed, client_ip)
 
               true ->

@@ -81,6 +81,8 @@ defmodule AlterneraProxy.Proxy.CallerNetworksTest do
             {"10.0.0.1/32", "10.0.0.1"},
             {"2001:DB8::1/32", "2001:db8::/32"},
             {"::ffff:10.1.2.3", "10.1.2.3"},
+            {"::ffff:10.1.2.3/104", "10.0.0.0/8"},
+            {"::ffff:10.1.2.3/128", "10.1.2.3"},
             {"0.0.0.0/0", "0.0.0.0/0"}
           ] do
         assert {:ok, block} = IpBlock.parse(entry)
@@ -91,6 +93,10 @@ defmodule AlterneraProxy.Proxy.CallerNetworksTest do
       assert {:error, _} = IpBlock.parse("2001:db8::/129")
       assert {:error, _} = IpBlock.parse("example.com")
       assert {:error, _} = IpBlock.parse("10.0.0.0/x")
+      assert {:error, _} = IpBlock.parse("10.0.0.0/+8")
+      assert {:error, _} = IpBlock.parse("10.0.0.0/")
+      assert {:error, _} = IpBlock.parse("::ffff:10.0.0.0/8")
+      assert {:error, _} = IpBlock.parse("::ffff:10.0.0.0/129")
     end
 
     test "matches an address in a block, by either IP version's form" do
