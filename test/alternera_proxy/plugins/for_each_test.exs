@@ -117,11 +117,32 @@ defmodule AlterneraProxy.Plugins.ForEachTest do
       assert {:error, [_]} =
                ForEach.init(%{"pipeline_id" => "p", "each" => each, "on_item_error" => "skip"})
 
-      assert {:error, ["input item: " <> _]} =
+      assert {:error, ["For each: input 2: every iteration sets item and index itself"]} =
                ForEach.init(%{
                  "pipeline_id" => "p",
                  "each" => each,
-                 "inputs" => [%{"name" => "item", "value" => "x"}]
+                 "inputs" => [
+                   %{"name" => "a", "value" => "x"},
+                   %{"name" => "item", "value" => "x"}
+                 ]
+               })
+    end
+
+    test "name the plugin and the row in a refused input or To row" do
+      each = %{"in" => "vars", "name" => "list"}
+
+      assert {:error, ["For each: input 2: a is passed twice"]} =
+               ForEach.init(%{
+                 "pipeline_id" => "p",
+                 "each" => each,
+                 "inputs" => [%{"name" => "a", "value" => "x"}, %{"name" => "a", "value" => "y"}]
+               })
+
+      assert {:error, ["For each: To row 1 (size): no output" <> _]} =
+               ForEach.init(%{
+                 "pipeline_id" => "p",
+                 "each" => each,
+                 "targets" => [%{"output" => "size", "to" => %{"in" => "vars", "name" => "n"}}]
                })
     end
 

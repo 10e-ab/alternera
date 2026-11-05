@@ -212,4 +212,36 @@ defmodule AlterneraProxy.Plugin.TargetsTest do
              }
     end
   end
+
+  describe "row_error/1" do
+    doctest Targets, only: [row_error: 1]
+
+    test "reads back every refusal of a row parse/4 writes" do
+      {:error, message} = parse(%{"targets" => [row("body", var("a")), row("body", var("a"))]})
+
+      assert {1, "writes where row 1 writes" <> _} = Targets.row_error(message)
+    end
+
+    test "takes the row with or without its output and key, after any one prefix" do
+      assert {0, "a row must be an object"} =
+               Targets.row_error("To row 1: a row must be an object")
+
+      assert {2, "status takes no key"} =
+               Targets.row_error("To row 3 (status · x): status takes no key")
+
+      assert {1, "x"} = Targets.row_error("Store: To row 2 (body): x")
+      assert {0, "x"} = Targets.row_error("For each: To row 1: x")
+      assert {0, "x"} = Targets.row_error("Call: To row 1: x")
+      assert {0, "spans\nlines"} = Targets.row_error("Script: To row 1: spans\nlines")
+    end
+
+    test "is nil for a message about no row" do
+      assert Targets.row_error("Store: this step takes one To row") == nil
+      assert Targets.row_error("Request: targets: the response body goes to one place") == nil
+      assert Targets.row_error("a: b: To row 1: two prefixes") == nil
+      assert Targets.row_error("To row 0: rows count from 1") == nil
+      assert Targets.row_error("To row 1 no colon") == nil
+      assert Targets.row_error(nil) == nil
+    end
+  end
 end

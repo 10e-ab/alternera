@@ -100,6 +100,7 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
 
   alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugin.Editor.TargetList
+  alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugins.Script
   alias AlterneraProxy.Plugins.Script.Reads
   alias AlterneraProxy.Plugins.Script.Starter
@@ -555,38 +556,14 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
   # The messages about the To rows, said in the section's words: "To row 2
   # (outputs · id): writes where row 1 writes" becomes "Named value id:
   # writes where the returned value writes".
-  # Only the To list's own messages (`Plugin.Targets`): a row's, the
-  # single target's (`Script target: `), or one about the quoted
-  # `"targets"` / `"target"` keys. A message that merely
-  # says the word target stays with the script's.
-  @to_message ~r/^(?:Script target: |(?:Script: )?(?:To row \d+|.*"targets?"))/
+  # Only the To list's own messages (`Plugin.Targets`): a row's
+  # (`Targets.row_error/1`), the single target's (`Script target: `), or
+  # one about the quoted `"targets"` / `"target"` keys. A message that
+  # merely says the word target stays with the script's.
+  @to_message ~r/^(?:Script target: |(?:Script: )?.*"targets?")/
 
-  defp to_message?(message), do: Regex.match?(@to_message, to_string(message))
-
-  # A row's own messages (`To row N (…): …`) go to its picker, which marks
-  # its fields and says why under them (`LocationPicker.picker/1`'s
-  # `error`), by the row's place from 0; the first one per row. The rest
-  # stay under the section.
-  @row_message ~r/^(?:Script: )?To row (\d+)(?: \([^)]*\))?: (.*)$/s
-
-  defp row_errors(messages, rows) do
-    Enum.reduce(messages, {%{}, []}, fn message, {by_row, rest} ->
-      case Regex.run(@row_message, to_string(message)) do
-        [_all, index, text] when byte_size(index) < 6 and index != "0" ->
-          at = String.to_integer(index) - 1
-
-          if at < length(rows),
-            do: {Map.put_new(by_row, at, capitalize(to_words(text, rows))), rest},
-            else: {by_row, rest ++ [message]}
-
-        _other ->
-          {by_row, rest ++ [message]}
-      end
-    end)
-  end
-
-  defp capitalize(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
-  defp capitalize(text), do: text
+  defp to_message?(message),
+    do: Targets.row_error(message) != nil or Regex.match?(@to_message, to_string(message))
 
   defp to_words(message, rows) do
     message
@@ -660,7 +637,10 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
     rows = rows(settings)
     messages = if assigns.errors != [], do: assigns.errors, else: assigns.check || []
     {to_messages, source_messages} = Enum.split_with(messages, &to_message?/1)
-    {row_errors, to_messages} = row_errors(to_messages, rows)
+    # A row's own messages go to its picker, which marks its fields and
+    # says why under them, in the section's words; the rest stay under it.
+    {row_errors, to_messages} =
+      TargetList.row_errors(to_messages, length(rows), &to_words(&1, rows))
 
     assigns =
       assign(assigns,

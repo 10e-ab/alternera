@@ -33,7 +33,9 @@ defmodule AlterneraProxy.Plugin.Targets do
       whole of it;
     * no two rows to the same header or the response status.
 
-  A refusal names the row: `To row 2 (headers · etag): …`.
+  A refusal names the row: `To row 2 (headers · etag): …`, which a
+  plugin returns after its name; `row_error/1` reads that back, for an
+  editor that shows it at the row.
 
   `writes/2` turns the rows and the values one run produced into the
   `[{location, value}]` the runner writes (`Pipelines.Runner`), in row
@@ -43,6 +45,7 @@ defmodule AlterneraProxy.Plugin.Targets do
   """
 
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.RowError
 
   @type row :: %{
           output: String.t(),
@@ -325,6 +328,23 @@ defmodule AlterneraProxy.Plugin.Targets do
   defp label(nil, _key, index), do: "To row #{index}"
   defp label(output, nil, index), do: "To row #{index} (#{output})"
   defp label(output, key, index), do: "To row #{index} (#{output} · #{key})"
+
+  @doc """
+  The row a save error is about and the reason, or nil when it names no
+  row (`Plugin.RowError.parse/2` with the label `To row`). A refusal of
+  one row reads `To row N: reason`, or `To row N (output): reason` /
+  `To row N (output · key): reason` once the row names its output, rows
+  counted from 1, after at most one `<Plugin name>: ` (`Store: To row 2
+  (body): …`). The row comes back counted from 0, the reason as written.
+
+      iex> AlterneraProxy.Plugin.Targets.row_error("Store: To row 2 (headers · etag): writes where row 1 writes")
+      {1, "writes where row 1 writes"}
+
+      iex> AlterneraProxy.Plugin.Targets.row_error("Store: this step takes one To row")
+      nil
+  """
+  @spec row_error(term()) :: {non_neg_integer(), String.t()} | nil
+  def row_error(message), do: RowError.parse(message, "To row")
 
   @doc """
   The writes the rows make from `values`, a map of output name to the

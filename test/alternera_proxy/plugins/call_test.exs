@@ -70,6 +70,20 @@ defmodule AlterneraProxy.Plugins.CallTest do
       assert {:error, [_]} = Call.init(%{"pipeline_id" => "p", "x" => 1})
     end
 
+    test "names the plugin and the row in a refused input or To row" do
+      assert {:error, ["Call: input 2: an input needs a name" <> _]} =
+               Call.init(%{
+                 "pipeline_id" => "p",
+                 "inputs" => [%{"name" => "a", "value" => "x"}, %{"value" => "y"}]
+               })
+
+      assert {:error, ["Call: To row 1 (size): no output" <> _]} =
+               Call.init(%{
+                 "pipeline_id" => "p",
+                 "targets" => [%{"output" => "size", "to" => %{"in" => "vars", "name" => "n"}}]
+               })
+    end
+
     test "trims the id, and a blank one names nothing" do
       assert {:ok, %{pipeline_id: "p"}} = Call.init(%{"pipeline_id" => " p "})
       assert {:error, [_]} = Call.init(%{"pipeline_id" => "  "})

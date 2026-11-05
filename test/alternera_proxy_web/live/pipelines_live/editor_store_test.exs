@@ -104,6 +104,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStoreTest do
     assert has_element?(view, "##{@card}-default[value='none']")
   end
 
+  test "a refused To row shows at its row, not in the step's error box", ctx do
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
+    add_step(view)
+
+    set(view, "store", "tokens")
+    set(view, "key", "k")
+    view |> element("##{@card}-to-add") |> render_click()
+    view |> element("##{@card}-to-add") |> render_click()
+    set(view, "to-1-loc-target-address", "value")
+
+    save(view, ctx.pipeline)
+
+    # Store words it `Store: To row 2 (…): …`, a prefix no list names.
+    assert has_element?(view, "##{@card}-to-1-error", "Writes where row 1 writes")
+    refute has_element?(view, "##{@card}-to-0-error")
+    refute has_element?(view, "##{@card}-errors", "To row")
+    assert request_steps(ctx) == []
+  end
+
   test "a put with a JSON value, TTL and only if absent", ctx do
     {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
     add_step(view)

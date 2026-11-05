@@ -76,7 +76,7 @@ defmodule AlterneraProxy.Plugins.Call do
 
     with {:id, id} when id != "" <- {:id, String.trim(id)},
          [] <- Map.keys(settings) -- @keys,
-         {:ok, inputs} <- CallInputs.parse(Map.get(settings, "inputs"), access),
+         {:ok, inputs} <- inputs(Map.get(settings, "inputs"), access),
          {:ok, targets} <- targets(settings, access) do
       {:ok, %{pipeline_id: id, inputs: inputs, targets: targets}}
     else
@@ -98,10 +98,19 @@ defmodule AlterneraProxy.Plugins.Call do
   defp access("answer"), do: :answer
   defp access(_request), do: :request
 
+  # A refusal of an input or a To row carries the plugin's name, as every
+  # plugin's does, so the editor shows it at its row (`Plugin.RowError`).
+  defp inputs(inputs, access) do
+    case CallInputs.parse(inputs, access) do
+      {:ok, parsed} -> {:ok, parsed}
+      {:error, message} -> {:error, "Call: " <> message}
+    end
+  end
+
   defp targets(settings, access) do
     case Targets.parse(Map.take(settings, ["targets", "target"]), outputs(), access) do
       {:ok, rows} -> {:ok, rows}
-      {:error, message} -> {:error, "targets: #{message}"}
+      {:error, message} -> {:error, "Call: " <> message}
     end
   end
 

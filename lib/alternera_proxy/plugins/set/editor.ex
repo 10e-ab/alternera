@@ -30,9 +30,9 @@ defmodule AlterneraProxy.Plugins.Set.Editor do
   `steps_before` and, through the notify, `node_key` and `notify`. Fields
   report through `change` (`_target` naming the field), the pickers through
   `location`, and read-only disables every control. A save error about a row
-  (`Set value N: …`, rows from 1) shows at its row, under the picker it is
-  about when it says which; `LocationPicker.role_of_error/1` keeps it out of
-  the step's error box.
+  (`Set value N: …`, rows from 1, read by `RowErrors.split/4`) shows at its
+  row, under the picker it is about when it says which;
+  `LocationPicker.role_of_error/1` keeps it out of the step's error box.
   """
   use Phoenix.LiveComponent
   require Logger
@@ -41,6 +41,7 @@ defmodule AlterneraProxy.Plugins.Set.Editor do
     only: [icon: 1, notify_step_settings_changed: 2, section_toggle: 1]
 
   alias AlterneraProxy.Plugin.Editor.LocationPicker
+  alias AlterneraProxy.Plugin.Editor.RowErrors
   alias AlterneraProxy.Plugin.Editor.TargetList
 
   @modes [{"From", "from"}, {"Text", "text"}, {"JSON", "json"}]
@@ -391,20 +392,11 @@ defmodule AlterneraProxy.Plugins.Set.Editor do
   defp field_text(nil), do: ""
   defp field_text(value), do: Jason.encode!(value)
 
-  # The save error about a row, by what it is about: `:target`, `:source`, or
-  # `:row` when its words do not say (a From picker shows only on a From row).
-  defp row_error(errors, at, mode) do
-    prefix = "Set value #{at + 1}: "
-
-    case Enum.find(errors || [], &String.starts_with?(&1, prefix)) do
-      nil ->
-        %{}
-
-      message ->
-        text = String.replace_prefix(message, prefix, "")
-        %{error_place(text, mode) => capitalized(text)}
-    end
-  end
+  # The save error about a row (`RowErrors.split/4`), by what it is about:
+  # `:target`, `:source`, or `:row` when its words do not say (a From picker
+  # shows only on a From row).
+  defp row_error(nil, _mode), do: %{}
+  defp row_error(reason, mode), do: %{error_place(String.downcase(reason), mode) => reason}
 
   defp error_place(text, mode) do
     cond do
@@ -415,19 +407,20 @@ defmodule AlterneraProxy.Plugins.Set.Editor do
     end
   end
 
-  defp capitalized(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
-  defp capitalized(text), do: text
-
   @impl true
   def render(assigns) do
     settings = settings(assigns.settings)
     side = side(settings)
     rows = settings["values"]
+    {row_errors, rest} = RowErrors.split(assigns.errors, "Set value", length(rows))
 
     assigns =
       assign(assigns,
         side: side,
         last: length(rows) - 1,
+        # A row refusal past the last row: the step's error box leaves it to
+        # this editor, so it shows above the values.
+        list_errors: Enum.filter(rest, &LocationPicker.role_of_error/1),
         to_kinds: TargetList.kinds(%{}, side, []),
         location_hints:
           LocationPicker.hints(assigns.name_hints || %{}, assigns.json_paths || %{}),
@@ -446,7 +439,7 @@ defmodule AlterneraProxy.Plugins.Set.Editor do
               text: shown_text(row, mode, ui),
               default: field_text(row["default"]),
               parse_error: ui && Map.get(ui, :error),
-              errors: row_error(assigns.errors, at, mode),
+              errors: row_error(row_errors[at], mode),
               step_errors: assigns.errors || []
             }
           end)
@@ -477,6 +470,16 @@ defmodule AlterneraProxy.Plugins.Set.Editor do
               <.icon name="hero-plus" class="w-3 h-3" /> Add value
             </button>
           </div>
+
+          <p
+            :for={{message, at} <- Enum.with_index(@list_errors)}
+            id={"#{@prefix}-values-error-#{at}"}
+            role="alert"
+            class="flex items-start gap-1 text-xs font-medium text-red-700 dark:text-red-300"
+          >
+            <.icon name="hero-exclamation-circle" class="mt-px h-3.5 w-3.5 shrink-0" />
+            <span>{message}</span>
+          </p>
 
           <p
             :if={@rows == []}

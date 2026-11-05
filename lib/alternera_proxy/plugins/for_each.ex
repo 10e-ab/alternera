@@ -161,18 +161,24 @@ defmodule AlterneraProxy.Plugins.ForEach do
   defp strip_row(message),
     do: String.replace_prefix(message, "input 1: #{CallInputs.each_input()}: ", "")
 
+  # A refusal of an input or a To row carries the plugin's name, as every
+  # plugin's does, and an input's names its row, so the editor shows it
+  # there (`Plugin.RowError`).
   defp inputs(inputs, access) do
-    with {:ok, parsed} <- CallInputs.parse(inputs, access) do
-      case Enum.filter(
-             parsed,
-             &(&1.name in [CallInputs.each_input() | CallInputs.reserved_for_each()])
-           ) do
-        [] ->
-          {:ok, parsed}
+    case CallInputs.parse(inputs, access) do
+      {:ok, parsed} ->
+        reserved = [CallInputs.each_input() | CallInputs.reserved_for_each()]
 
-        [%{name: name} | _] ->
-          {:error, "input #{name}: every iteration sets item and index itself"}
-      end
+        case Enum.find_index(parsed, &(&1.name in reserved)) do
+          nil ->
+            {:ok, parsed}
+
+          at ->
+            {:error, "For each: input #{at + 1}: every iteration sets item and index itself"}
+        end
+
+      {:error, message} ->
+        {:error, "For each: " <> message}
     end
   end
 
@@ -188,7 +194,7 @@ defmodule AlterneraProxy.Plugins.ForEach do
   defp targets(settings, access) do
     case Targets.parse(Map.take(settings, ["targets", "target"]), outputs(), access) do
       {:ok, rows} -> {:ok, rows}
-      {:error, message} -> {:error, "targets: #{message}"}
+      {:error, message} -> {:error, "For each: " <> message}
     end
   end
 
