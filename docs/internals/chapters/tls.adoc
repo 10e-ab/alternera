@@ -576,6 +576,9 @@ distrusted set is not empty, `verify_not_distrusted/3` becomes the
 OTP calls it for every certificate of the path below the anchor, so a
 blocked intermediate or leaf fails the handshake with
 `:distrusted_certificate`; a blocked anchor is already out of `cacerts`.
+The check fails closed: a certificate it cannot fingerprint fails with
+`{:bad_cert, :unfingerprintable}` rather than reaching the wrapped
+function.
 Hostname verification still runs: OTP reports a mismatch to the wrapped
 function as `{:bad_cert, :hostname_check_failed}`. A dial that verifies
 nothing (`:verify_none`, a skip-list host) does not see the blocklist.

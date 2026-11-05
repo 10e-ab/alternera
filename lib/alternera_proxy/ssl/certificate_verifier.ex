@@ -400,17 +400,23 @@ defmodule AlterneraProxy.SSL.CertificateVerifier do
   @doc false
   # Public only so the test can drive it with OTP certificates.
   def verify_not_distrusted(otp_cert, event, %{distrusted: distrusted, inner: inner} = state) do
-    fingerprint = otp_fingerprint(otp_cert)
+    case otp_fingerprint(otp_cert) do
+      # Fails closed: a certificate the blocklist cannot be checked against
+      # is refused, never let through to the inner verification.
+      nil ->
+        {:fail, {:bad_cert, :unfingerprintable}}
 
-    if fingerprint != nil and MapSet.member?(distrusted, fingerprint) do
-      Logger.warning(
-        "Refused an upstream certificate on the trust blocklist: #{fingerprint} " <>
-          "(#{X509.subject_string(otp_cert)})"
-      )
+      fingerprint ->
+        if MapSet.member?(distrusted, fingerprint) do
+          Logger.warning(
+            "Refused an upstream certificate on the trust blocklist: #{fingerprint} " <>
+              "(#{X509.subject_string(otp_cert)})"
+          )
 
-      {:fail, :distrusted_certificate}
-    else
-      delegate_verify(otp_cert, event, state, inner)
+          {:fail, :distrusted_certificate}
+        else
+          delegate_verify(otp_cert, event, state, inner)
+        end
     end
   end
 

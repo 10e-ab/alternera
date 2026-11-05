@@ -150,4 +150,11 @@ defmodule AlterneraProxy.SSL.CertificateVerifierTrustStoreTest do
     opts = CertificateVerifier.default_ssl_options("elsewhere.example")
     assert {:error, _} = dial(opts, ctx.port)
   end
+
+  test "a certificate that cannot be fingerprinted is refused, not let through" do
+    state = %{distrusted: MapSet.new(["00"]), inner: nil}
+
+    assert {:fail, {:bad_cert, :unfingerprintable}} =
+             CertificateVerifier.verify_not_distrusted(:not_a_certificate, :valid, state)
+  end
 end
