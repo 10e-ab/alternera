@@ -3309,11 +3309,16 @@ variable or the response status, one header to a variable or one header
 of the side, all headers to a variable only, since a head's headers are
 never written at once), the direction, one write per whole body and
 distinct JSON paths into it, and no two rows to one variable, header or
-the response status. `Targets.writes/2` turns the rows and a run's
-values into the `writes` above, in row order, skipping a keyed row whose
-key is absent. Transform and Script register one `body` output and take
-a one-row list through `Targets.single_target/2`, which hands their own
-target checks the location it names.
+the response status. Every plugin puts its name in front (`Call: To
+row 1: …`); the editor reads the row back with `Targets.row_error/1`
+(`Plugin.RowError`, which reads a Call's `input N: …` and a Set's
+`Set value N: …` the same way) and shows the reason at that row
+(`Plugin.Editor.TargetList`) instead of in the step's error box. `Targets.writes/2` turns the rows
+and a run's values into the `writes` above, in row order, skipping a
+keyed row whose key is absent. Transform and Script register one
+`body` output and take a one-row list through
+`Targets.single_target/2`, which hands their own target checks the
+location it names.
 
 The exchange is carried as follows:
 

@@ -163,6 +163,36 @@ defmodule AlterneraProxyWeb.PipelinesLive.ForEachInlineEditorTest do
     assert has_element?(view, "##{@card}-row-0-reserved")
   end
 
+  test "a refused input row shows at the row, not in the step's error box",
+       %{conn: conn, tenant: tenant} do
+    pipeline = create_pipeline(tenant, [inline_loop()])
+    view = open(conn, pipeline)
+
+    view |> element("##{@card}-input-add") |> render_click()
+    view |> element("##{@card}-input-add") |> render_click()
+
+    type = fn id, value ->
+      view |> element("##{id}") |> render_change(%{"_target" => [id], id => value})
+    end
+
+    type.("#{@card}-row-0-name", "region")
+    type.("#{@card}-row-0-loc-source-in", "value")
+    type.("#{@card}-row-0-loc-source-address", "eu")
+    type.("#{@card}-row-1-name", "region")
+    type.("#{@card}-row-1-loc-source-in", "value")
+    type.("#{@card}-row-1-loc-source-address", "us")
+
+    save(view, pipeline)
+
+    # `For each: input 2: region is passed twice`, at the second row, which
+    # shows the name.
+    assert has_element?(view, "##{@card}-row-1-loc-source-error", "This input is passed twice")
+    refute has_element?(view, "##{@card}-row-0-loc-source-error")
+    refute has_element?(view, "##{@card}-errors", "input 2")
+    assert [%{"settings" => settings}] = stored(pipeline, tenant).before
+    refute Map.has_key?(settings, "inputs")
+  end
+
   test "Inline and back to Pipeline keeps the chosen pipeline", %{conn: conn, tenant: tenant} do
     callee = create_pipeline(tenant, [])
 

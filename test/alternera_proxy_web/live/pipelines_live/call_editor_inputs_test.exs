@@ -11,10 +11,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorInputsTest do
   use AlterneraProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import AlterneraProxy.TestHelpers
+  import Ecto.Query
 
   alias AlterneraProxy.ListFixtures
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Repo
 
   @card "pipeline-step-before-0"
 
@@ -191,6 +193,55 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorInputsTest do
              %{"name" => "item_number", "value" => "${path}"},
              %{"name" => "skip_package_parts", "value" => "true"}
            ]
+  end
+
+  test "a refused input shows at its field, and one with no field above the inputs",
+       %{conn: conn, tenant: tenant} do
+    part = callee(tenant)
+
+    # A request step cannot read the response body; the second input
+    # names nothing the callee reads, so it has no field of its own.
+    call = %{
+      "id" => "call",
+      "plugin" => "call",
+      "settings" => %{
+        "pipeline_id" => part.id,
+        "inputs" => [
+          %{"name" => "item_number", "from" => %{"in" => "response_body"}},
+          %{"value" => "x"}
+        ]
+      }
+    }
+
+    main = create_pipeline(tenant, "Main", %{})
+
+    # Settings the resource refuses: written past it.
+    {1, _} =
+      from(p in "pipelines", where: p.id == type(^main.id, :binary_id))
+      |> Repo.update_all(set: [before: [call]])
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+    type_into(view, "#{@card}-input-skip_package_parts", "true")
+    save(view, main)
+
+    # `Call: input 1: item_number: a request step cannot read …`
+    assert has_element?(
+             view,
+             "##{@card}-input-item_number-error",
+             "A request step cannot read the response body"
+           )
+
+    assert has_element?(view, "##{@card}-input-item_number.alternera-input-error")
+    refute has_element?(view, "##{@card}-errors", "input 1")
+
+    # Fix it: the second entry, an input with no name, is refused next and
+    # shows above the inputs, since no field is its.
+    type_into(view, "#{@card}-input-item_number", "${path}")
+    save(view, main)
+
+    refute has_element?(view, "##{@card}-input-item_number-error")
+    assert has_element?(view, "##{@card}-inputs-error-0", "Input 2: an input needs a name")
+    refute has_element?(view, "##{@card}-errors", "input 2")
   end
 
   test "a For each step stores its array and its limits", %{conn: conn, tenant: tenant} do

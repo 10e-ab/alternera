@@ -65,6 +65,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   `LoopPipeline`) asks the pipeline editor to turn the steps into a
   private pipeline.
 
+  A save error about an input (`Call: input N: …` or `For each: input N:
+  …`, `Plugin.RowError`) shows at that input: under its inline row's
+  source (`<prefix>-row-<n>-loc-source-error`) or under the called
+  pipeline's field of that name (`<prefix>-input-<name>-error`), and
+  above the inputs (`<prefix>-inputs-error-<n>`) when neither shows it,
+  as for an input with no name.
+
   Every change keeps the settings it does not touch.
 
   Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id,
@@ -85,8 +92,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Plugin.Editor.LocationPicker
+  alias AlterneraProxy.Plugin.Editor.RowErrors
   alias AlterneraProxy.Plugin.Editor.TargetList
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.RowError
   alias AlterneraProxy.Plugins.Call
   alias AlterneraProxy.Plugins.ForEach
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
@@ -420,6 +429,82 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   defp inputs(%{"inputs" => inputs}) when is_list(inputs), do: Enum.filter(inputs, &is_map/1)
   defp inputs(_settings), do: []
 
+  # The save errors about inputs (`Call: input N: …`, `CallInputs.parse/2`
+  # counting every stored entry from 1), placed where the editor shows
+  # that input: `rows`, by the inline row (from 0), `fields`, by the called
+  # pipeline's field name, and `others`, the ones neither shows (an entry
+  # that is no object, a name that is no field, a row past the last), for
+  # the line above the inputs. `LocationPicker.role_of_error/1` keeps them
+  # all out of the step's error box.
+  defp input_errors(errors, settings, inline?, field_names) do
+    stored = if is_list(settings["inputs"]), do: settings["inputs"], else: []
+    {by_entry, rest} = RowErrors.split(errors, "input", length(stored))
+    unplaced = Enum.filter(rest, &(LocationPicker.role_of_error(&1) == "input"))
+    reasons = reasons_as_written(errors)
+
+    # The inline row of each stored entry that is an object, by entry.
+    row_of =
+      stored
+      |> Enum.with_index()
+      |> Enum.filter(&is_map(elem(&1, 0)))
+      |> Enum.with_index()
+      |> Map.new(fn {{input, entry}, row} -> {entry, {row, input}} end)
+
+    by_entry
+    |> Map.keys()
+    |> Enum.sort()
+    |> Enum.reduce(%{rows: %{}, fields: %{}, others: unplaced}, fn entry, acc ->
+      reason = Map.fetch!(reasons, entry)
+
+      case {Map.get(row_of, entry), inline?} do
+        {{row, input}, true} ->
+          put_in(acc, [:rows, row], at_input(reason, input["name"]))
+
+        {{_row, %{"name" => name}}, false} when is_binary(name) ->
+          if name in field_names,
+            do: put_in(acc, [:fields, name], at_input(reason, name)),
+            else: unplaced_input(acc, entry, reason)
+
+        _unplaced ->
+          unplaced_input(acc, entry, reason)
+      end
+    end)
+  end
+
+  # The first reason about each entry, as the plugin wrote it.
+  defp reasons_as_written(errors) do
+    Enum.reduce(errors || [], %{}, fn message, acc ->
+      case RowError.parse(message, "input") do
+        {entry, reason} -> Map.put_new(acc, entry, reason)
+        nil -> acc
+      end
+    end)
+  end
+
+  # At the input, which shows its name, the reason does not repeat it:
+  # `region is passed twice` reads `This input is passed twice`, and
+  # `item_number: a request step cannot read …` loses its `item_number: `.
+  defp at_input(reason, name) when is_binary(name) and name != "" do
+    name = String.trim(name)
+
+    cond do
+      String.starts_with?(reason, name <> ": ") ->
+        reason |> String.replace_prefix(name <> ": ", "") |> RowErrors.capitalize()
+
+      String.starts_with?(reason, name <> " ") ->
+        "This input " <> String.replace_prefix(reason, name <> " ", "")
+
+      true ->
+        RowErrors.capitalize(reason)
+    end
+  end
+
+  defp at_input(reason, _name), do: RowErrors.capitalize(reason)
+
+  # Said as `Input N: reason`, above the inputs.
+  defp unplaced_input(acc, entry, reason),
+    do: Map.update!(acc, :others, &(&1 ++ ["Input #{entry + 1}: #{reason}"]))
+
   defp inline?(settings), do: Map.get(settings, "inline") == true
 
   # The pipelines the select offers: private ones first, under headings
@@ -617,6 +702,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
         for_each?: assigns.plugin == "for_each",
         inline?: assigns.plugin == "for_each" and inline?(settings),
         input_rows: inputs(settings),
+        input_errors:
+          input_errors(
+            assigns.errors,
+            settings,
+            assigns.plugin == "for_each" and inline?(settings),
+            Enum.map(fields, & &1.name)
+          ),
         source_kinds: [
           {"value", "Text or a template"} | LocationPicker.kinds("source", side(settings))
         ],
@@ -855,6 +947,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
               <.icon name="hero-plus" class="w-3 h-3" /> Add input
             </button>
           </div>
+          <.unplaced_input_errors prefix={@prefix} messages={@input_errors.others} />
           <div
             :for={{row, at} <- Enum.with_index(@input_rows)}
             id={"#{@prefix}-row-#{at}"}
@@ -893,6 +986,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
                 role="source"
                 label="From"
                 event="input_row"
+                error={@input_errors.rows[at]}
                 kinds={@source_kinds}
                 side={@side}
                 settings={%{"source" => row_source(row)}}
@@ -928,6 +1022,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
         </div>
         <div :if={@selected} id={"#{@prefix}-inputs"} class="space-y-1.5">
           <span class="block text-xs font-medium text-gray-700 dark:text-gray-300">Inputs</span>
+          <.unplaced_input_errors prefix={@prefix} messages={@input_errors.others} />
           <p
             :if={@fields == []}
             id={"#{@prefix}-inputs-empty"}
@@ -965,8 +1060,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
                 phx-change="change"
                 phx-debounce="300"
                 phx-target={@myself}
-                class={[@input_class, "font-mono"]}
+                aria-invalid={@input_errors.fields[field.name] && "true"}
+                aria-describedby={
+                  @input_errors.fields[field.name] && "#{@prefix}-input-#{field.name}-error"
+                }
+                class={[
+                  @input_class,
+                  "font-mono",
+                  @input_errors.fields[field.name] && "alternera-input-error"
+                ]}
               />
+              <p
+                :if={@input_errors.fields[field.name]}
+                id={"#{@prefix}-input-#{field.name}-error"}
+                class="mt-0.5 flex items-start gap-1 text-xs font-medium text-red-700 dark:text-red-300"
+              >
+                <.icon name="hero-exclamation-circle" class="mt-px h-3.5 w-3.5 shrink-0" />
+                {@input_errors.fields[field.name]}
+              </p>
               <p
                 :if={field.hint}
                 id={"#{@prefix}-input-#{field.name}-hint"}
@@ -1020,6 +1131,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
         />
       </div>
     </div>
+    """
+  end
+
+  attr :prefix, :string, required: true
+  attr :messages, :list, required: true
+
+  # The input errors no row or field shows, above the inputs.
+  defp unplaced_input_errors(assigns) do
+    ~H"""
+    <p
+      :for={{message, at} <- Enum.with_index(@messages)}
+      id={"#{@prefix}-inputs-error-#{at}"}
+      role="alert"
+      class="flex items-start gap-1 text-xs font-medium text-red-700 dark:text-red-300"
+    >
+      <.icon name="hero-exclamation-circle" class="mt-px h-3.5 w-3.5 shrink-0" />
+      {message}
+    </p>
     """
   end
 

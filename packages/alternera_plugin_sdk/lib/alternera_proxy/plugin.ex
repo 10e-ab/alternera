@@ -211,7 +211,13 @@ defmodule AlterneraProxy.Plugin do
   where in `"targets"`, its To list (`Plugin.Targets`); a single
   `"target"`, the shape every step had before, is one row of the
   default output. `Pipelines.Catalogue` publishes the registration, so
-  the editor offers only outputs the plugin registered.
+  the editor offers only outputs the plugin registered. Return
+  `Plugin.Targets.parse/4`'s refusal after your plugin's name
+  (`Store: To row 2 (body): …`): the editor reads the row back
+  (`Plugin.Targets.row_error/1`, on `Plugin.RowError`) and shows the
+  reason at that row. A refusal of a row of another list of yours reads
+  the same way, `<Plugin name>: <label> N: reason`, for your editor to
+  place with `Plugin.Editor.RowErrors`.
 
   `output_keys/1` (optional, no keys known when absent) names, for a
   step's stored settings, the keys a keyed output is known to carry:

@@ -39,9 +39,11 @@ defmodule AlterneraProxy.Plugin.Editor.TargetList do
   through the editor's `targets` event, whose params go to `changed/5`;
   the buttons send `add_target` and `remove_target` (`phx-value-row`),
   for `add/3` and `remove/2`. A save error about a row (`To row N …`,
-  rows from 1, after the plugin's `Request: `, `Validate: ` or
-  `Script: `) shows under it; one about the list as a whole above the
-  rows.
+  rows from 1, after whatever prefix the plugin puts in front, read by
+  `Plugin.Targets.row_error/1` and split by `row_errors/3`, on
+  `RowErrors`) shows under
+  it; one about the list as a whole, or about a row the list does not
+  have, above the rows.
   """
   use Phoenix.Component
 
@@ -49,6 +51,7 @@ defmodule AlterneraProxy.Plugin.Editor.TargetList do
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias AlterneraProxy.Plugin.Editor.LocationPicker
+  alias AlterneraProxy.Plugin.Editor.RowErrors
 
   # A response's header names a key is most often one of, when the editor
   # knows none of the call's own.
@@ -310,29 +313,21 @@ defmodule AlterneraProxy.Plugin.Editor.TargetList do
     |> Enum.find(&(&1 != []))
   end
 
-  # A save error about one row: `To row N (…): …`, after the plugin's name.
-  @row_error ~r/^(?:(?:Request|Validate|Script): )?To row (\d+)(?: \([^)]*\))?: (.*)$/s
+  @doc """
+  `errors` split by the To row they are about: `RowErrors.split/4` with
+  the label `To row` (`Plugin.Targets.row_error/1`), `reword` applied to
+  each row's reason before it is capitalised.
+  """
+  @spec row_errors([String.t()] | nil, non_neg_integer(), (String.t() -> String.t())) ::
+          {%{non_neg_integer() => String.t()}, [String.t()]}
+  def row_errors(errors, count, reword \\ & &1),
+    do: RowErrors.split(errors, "To row", count, reword)
 
-  # The error about the row at `at` (from 0), without its "To row N (…):".
-  defp row_error(errors, at) do
-    Enum.find_value(errors || [], fn message ->
-      case Regex.run(@row_error, message) do
-        [_, index, text] -> if String.to_integer(index) == at + 1, do: capitalize(text)
-        nil -> nil
-      end
-    end)
+  # An error about the To list as a whole: a target's that names no row
+  # of the list.
+  defp list_error(rest) do
+    Enum.find(rest, &(LocationPicker.role_of_error(&1) == "target"))
   end
-
-  # An error about the To list as a whole: a target's that names no row.
-  defp list_error(errors) do
-    Enum.find(errors || [], fn message ->
-      LocationPicker.role_of_error(message) == "target" and
-        not Regex.match?(@row_error, message)
-    end)
-  end
-
-  defp capitalize(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
-  defp capitalize(text), do: text
 
   attr :prefix, :string, required: true
   attr :rows, :list, required: true
@@ -363,7 +358,12 @@ defmodule AlterneraProxy.Plugin.Editor.TargetList do
 
   @doc "The To list: its rows, their errors and Add target."
   def list(assigns) do
-    assigns = assign(assigns, :list_error, list_error(assigns.errors))
+    {row_errors, rest} = row_errors(assigns.errors, length(assigns.rows))
+
+    assigns =
+      assigns
+      |> assign(:row_errors, row_errors)
+      |> assign(:list_error, list_error(rest))
 
     ~H"""
     <div id={"#{@prefix}-to"} class="space-y-1.5">
@@ -398,7 +398,7 @@ defmodule AlterneraProxy.Plugin.Editor.TargetList do
         row={row}
         outputs={@outputs}
         side={@side}
-        error={row_error(@errors, at)}
+        error={@row_errors[at]}
         errors={@errors}
         hints={@hints}
         key_names={key_names(@key_suggestions, row["output"])}
