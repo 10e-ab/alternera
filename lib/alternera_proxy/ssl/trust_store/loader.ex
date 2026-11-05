@@ -11,8 +11,10 @@ defmodule AlterneraProxy.SSL.TrustStore.Loader do
   The snapshot is rebuilt every `reload_interval_ms/0`, which is also what
   carries a change to instances that share the database without being an
   Erlang cluster, and at once when another node announces a change on
-  `TrustStore.pubsub_topic/0`. A write on this node builds the snapshot itself and hands it over
-  (`install/1`).
+  `TrustStore.pubsub_topic/0`. A write on this node asks for a rebuild
+  (`rebuild/0`), which reads the database inside this process: every
+  rebuild reads after the write that asked for it and installs in the order
+  it read, so two writes at once never leave the older read in place.
 
   A rebuild that takes trust away (a root turned off, a certificate
   blocked) retires the upstream pools dialled under the old trust on this
@@ -42,21 +44,19 @@ defmodule AlterneraProxy.SSL.TrustStore.Loader do
     do: Application.get_env(:alternera_proxy, :trust_store_reload_interval_ms, 60_000)
 
   @doc """
-  Installs a snapshot built by the caller (`TrustStore`, after a write)
-  and retires the pools whose trust it takes away. The caller reads the
-  database, so a write and its rebuild see the same rows, and keeps the
-  notification in step itself, with the snapshot this returns: the one it
-  replaced. Without a running loader (a standalone start) the snapshot is
-  put in place alone.
+  Rebuilds the snapshot after a write (`TrustStore`), retires the pools
+  whose trust it takes away and keeps the dropped-root notification in
+  step. The read runs in this process, serialized with the periodic and
+  announced rebuilds, so it sees the caller's committed write and no
+  earlier read can be installed after it. Without a running loader (a
+  standalone start) the snapshot is read and put in place by the caller.
+  `:error` when the database cannot be read (logged by `TrustStore.load/0`).
   """
-  @spec install(TrustStore.snapshot()) :: TrustStore.snapshot() | nil
-  def install(snapshot) do
+  @spec rebuild() :: :ok | :error
+  def rebuild do
     case GenServer.whereis(__MODULE__) do
-      nil ->
-        TrustStore.put_snapshot(snapshot)
-
-      pid ->
-        GenServer.call(pid, {:install, snapshot}, 30_000)
+      nil -> reload(false)
+      pid -> GenServer.call(pid, :rebuild, 30_000)
     end
   end
 
@@ -88,8 +88,8 @@ defmodule AlterneraProxy.SSL.TrustStore.Loader do
   end
 
   @impl true
-  def handle_call({:install, snapshot}, _from, state) do
-    {:reply, install_snapshot(snapshot, true), state}
+  def handle_call(:rebuild, _from, state) do
+    {:reply, reload(), state}
   end
 
   @impl true
@@ -114,6 +114,7 @@ defmodule AlterneraProxy.SSL.TrustStore.Loader do
       {:ok, snapshot} ->
         previous = install_snapshot(snapshot, retire?)
         TrustStore.reconcile_dropped_notification(previous, snapshot)
+        :ok
 
       :error ->
         :error

@@ -490,12 +490,10 @@ What happens to a removed root that is still trusted follows
   severity `:error`, raised while the list is not empty and resolved when
   it is; one for the installation, and one per tenant for the flagged
   roots that tenant still trusts (`TrustStore.flagged/2`), linking to its
-  SSL Verification tab. It runs when a write installs a snapshot (in the
-  writing process, with the snapshot `Loader.install/1` returns as the one
-  replaced) and when the loader's own rebuild changes the snapshot or is
-  the first database read; every tenant is visited when `flagged` changed
-  or on a first read, otherwise only the tenants with rows of their own
-  in either snapshot. A fingerprint the stored notification's
+  SSL Verification tab. It runs in the loader after every rebuild, a
+  write's included, with the snapshot the rebuild replaced; every tenant
+  is visited when `flagged` changed or on a first read, otherwise only the
+  tenants with rows of their own in either snapshot. A fingerprint the stored notification's
   `metadata["fingerprints"]` does not hold resolves the row first, so an
   acknowledgement of earlier roots does not silence a new one. Each node
   writes only when its own view changes; nodes whose host stores differ
@@ -549,9 +547,16 @@ at boot is logged and leaves the host's store in force, with nothing off
 and nothing blocked, until a re-read succeeds. It rebuilds every
 `:trust_store_reload_interval_ms` (one minute) and on a
 `{:trust_store_changed, node}` message on the `trust_store` PubSub topic.
-A write through `TrustStore` builds the snapshot in the writing process
-(so it reads its own rows), hands it to the loader (`Loader.install/1`)
-and then announces the change. `TrustStore.put_snapshot/1` skips an
+A write through `TrustStore` commits, asks the loader for a rebuild
+(`Loader.rebuild/0`, a call) and then announces the change. The read runs
+in the loader, serialized with its periodic and announced rebuilds: each
+read starts after the write that asked for it has committed, and the
+rebuilds install in the order they read. Two writes at once therefore
+never leave the older read in place, which would hand back trust the
+later write took away until the next rebuild. A write must not call it
+inside an open transaction, whose rows the loader's connection cannot
+see. Without a running loader the writing process reads and installs
+itself. `TrustStore.put_snapshot/1` skips an
 equal snapshot, since rewriting a persistent term makes the VM scan every
 process.
 

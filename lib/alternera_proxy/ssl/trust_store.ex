@@ -1493,11 +1493,8 @@ defmodule AlterneraProxy.SSL.TrustStore do
   # the others are told. A failed announcement only delays them until
   # their periodic re-read.
   defp changed do
-    case load() do
-      {:ok, snapshot} -> reconcile_dropped_notification(Loader.install(snapshot), snapshot)
-      # Logged by `load/0`; the periodic re-read picks the change up.
-      :error -> :error
-    end
+    # Logged by `load/0` on failure; the periodic re-read picks it up.
+    _ = Loader.rebuild()
 
     case Phoenix.PubSub.broadcast(
            AlterneraProxy.PubSub,
