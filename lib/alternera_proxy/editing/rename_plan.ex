@@ -342,7 +342,9 @@ defmodule AlterneraProxy.Editing.RenamePlan do
               String.starts_with?(document_id, "new:"),
               do: entry(nil, draft)
 
-      reach = reach(edited, entries, changes)
+      # The edited pipeline's call targets, read once for every entry.
+      reach =
+        edited |> reach(entries, changes) |> Map.put(:targets, Callers.targets(edited))
 
       items =
         for entry <- entries,
@@ -504,6 +506,8 @@ defmodule AlterneraProxy.Editing.RenamePlan do
       MapSet.member?(kinds, :input) -> 0
       Map.has_key?(reach.inner, key) or Map.has_key?(reach.context, key) -> 1
       MapSet.member?(kinds, :store) -> 2
+      # Reached some other way (a Script step's `pipeline.call` note):
+      # shown with the callers, which is where such a call belongs.
       true -> 0
     end
   end
@@ -515,7 +519,7 @@ defmodule AlterneraProxy.Editing.RenamePlan do
 
   defp item(entry, edited, changes, reach) do
     changes = applying(changes, entry, reach)
-    targets = Callers.targets(edited)
+    targets = reach.targets
     stored = entry.pipeline && stored_part(entry.pipeline, targets, changes)
     draft = entry.draft && draft_part(entry.draft, targets, changes)
     left = left_notes(stored, draft)
