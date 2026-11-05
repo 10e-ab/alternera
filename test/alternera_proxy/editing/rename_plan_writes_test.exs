@@ -237,6 +237,44 @@ defmodule AlterneraProxy.Editing.RenamePlanWritesTest do
       assert [_, %{"settings" => %{"store" => "sales"}}] = reload(ctx, ctx.writer).before
       assert [%{"settings" => %{"store" => "sales"}}] = reload(ctx, ctx.reader).before
     end
+
+    test "a store a script reads: its literal name is renamed", ctx do
+      scripted =
+        create!(ctx, "Scripted", %{
+          host_pattern: "scripted-#{ctx.tenant.id}.example.com",
+          before: [
+            %{
+              "id" => "lua",
+              "plugin" => "script",
+              "settings" => %{
+                "language" => "lua",
+                "source" => "local v = store.get(\"orders\", \"k\")\nreturn nil"
+              }
+            }
+          ],
+          implementation: [respond("read")]
+        })
+
+      {session, client} = open(ctx)
+      change_step(session, client, "keep", &Map.put(&1, "store", "sales"))
+
+      {:ok, edited, changes, items} = RenamePlan.for_session(session, ctx.tenant.id, ctx.admin)
+      item = Enum.find(items, &(&1.id == to_string(scripted.id)))
+      assert [%{kind: :store, form: :lua, name: "orders"}] = item.stored.sites
+
+      writes =
+        RenameApply.rename_writes(
+          [item],
+          %{RenameApply.key(item) => %{update?: true, carry?: false}},
+          edited,
+          changes,
+          ctx.admin
+        )
+
+      assert {:ok, _info} = Session.commit(session, client, with: writes)
+      [%{"settings" => %{"source" => source}}] = reload(ctx, scripted).before
+      assert source =~ ~s|store.get("sales", "k")|
+    end
   end
 
   defp create!(ctx, name, attrs) do
