@@ -41,6 +41,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityText do
     "rename_inner" =>
       "{by} renamed the inner parameter {name} to {new_name}, a parameter of {target}",
     "rename_context" => "{by} renamed the context {name} to {new_name}, declared by {target}",
+    "rename_store" => "{by} renamed the store {name} to {new_name}, as {target} did",
     "rename" => "{by} renamed {name} to {new_name} in {target}",
     "set_linked_exchange" => "{by} changed the connected exchange",
     "save" => "Saved by {by}",

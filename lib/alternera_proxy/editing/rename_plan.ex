@@ -8,8 +8,9 @@ defmodule AlterneraProxy.Editing.RenamePlan do
   stored declarations against the draft's, entry by entry by position, an
   entry whose type stayed and whose name changed from one it had (not an
   entry just added), the old name gone from the list and the new one not in
-  it before. A name moved and renamed at once is not seen as a rename. Three
-  kinds reach other pipelines:
+  it before. A name moved and renamed at once is not seen as a rename. A
+  store a step writes is renamed in that step's settings
+  (`write_renames/4`). Four kinds reach other pipelines:
 
     * `:input`, an input parameter (`parameter_renames/3`, kind `input`):
       each pipeline that calls the edited one (`Pipelines.Callers`) passes
@@ -23,7 +24,15 @@ defmodule AlterneraProxy.Editing.RenamePlan do
     * `:context`, a context name the edited pipeline declares
       (`context_renames/2`): the pipelines inside it (`Nesting.inside/2`)
       and the pipelines they call, at any depth, read it
-      (`ContextRefs.sites/1`).
+      (`ContextRefs.sites/1`);
+    * `:store`, a store a Store step puts or updates: every other pipeline
+      that reads or writes it (`StoreRefs.sites/1`). The values kept under
+      the old name, and its store settings, stay there
+      (`general_notes/2`).
+
+  A variable a step writes under a new name is renamed in the pipeline
+  alone (`write_renames/4` for the editors): a pipeline's variables are its
+  own, and the save refuses a read of one it does not write.
 
   Nesting is decided on the edited pipeline as its draft has it (`subject/2`)
   and on each other pipeline as its draft has it, else as stored. A
@@ -58,13 +67,17 @@ defmodule AlterneraProxy.Editing.RenamePlan do
   alias AlterneraProxy.Pipelines.Refs.Rewrite
   alias AlterneraProxy.Pipelines.Refs.Walk
   alias AlterneraProxy.Pipelines.StepAnalysis
+  alias AlterneraProxy.Pipelines.Store
+  alias AlterneraProxy.Pipelines.StoreConfig
+  alias AlterneraProxy.Pipelines.StoreRefs
+  alias AlterneraProxy.Pipelines.VarRefs
   alias AlterneraProxy.SystemActor
 
   @typedoc "A declared name renamed: `{old, new}`."
   @type rename :: {String.t(), String.t()}
 
   @typedoc "The kinds of name a rename carries into other pipelines."
-  @type kind :: :input | :inner | :context
+  @type kind :: :input | :inner | :context | :var | :store
 
   @typedoc "A declared name of `kind` renamed: `{kind, old, new}`."
   @type change :: {kind(), String.t(), String.t()}
@@ -129,8 +142,11 @@ defmodule AlterneraProxy.Editing.RenamePlan do
 
   @doc """
   What saving `document` (a draft) over `stored` (the pipeline as stored)
-  renames that other pipelines use: input and inner parameters, then
-  context names.
+  renames that other pipelines use: input and inner parameters, context
+  names, then the stores its steps write (`write_renames/4`, each step
+  paired by its id). A variable is not among them: a pipeline's variables
+  are its own (the save refuses a read of one no step of the pipeline
+  writes), so a renamed one has no other pipeline to reach.
   """
   @spec changes(map(), map()) :: [change()]
   def changes(stored, document) do
@@ -139,8 +155,82 @@ defmodule AlterneraProxy.Editing.RenamePlan do
         :inner,
         parameter_renames(Map.get(stored, :parameters), document["parameters"], "inner")
       ) ++
-      tag(:context, context_renames(Map.get(stored, :context), document["context"]))
+      tag(:context, context_renames(Map.get(stored, :context), document["context"])) ++
+      for(
+        {:store, _old, _new} = change <-
+          steps_write_renames(lists_of(stored), document_lists(document)),
+        do: change
+      )
   end
+
+  defp steps_write_renames(before_lists, later_lists) do
+    before_steps =
+      for {_path, step} <- Walk.steps(before_lists),
+          id = Walk.step_id(step),
+          into: %{},
+          do: {id, step}
+
+    for {_path, step} <- Walk.steps(later_lists),
+        before = Map.get(before_steps, Walk.step_id(step)),
+        before != nil,
+        change <- write_renames(before, step, before_lists, later_lists),
+        uniq: true,
+        do: change
+  end
+
+  @doc """
+  The variables and stores `later` (a step's new form) renames of what
+  `before` (the same step) writes, as `{kind, old, new}`: a place the step
+  writes (a To row or target `{"in": "vars"}`, a Store step's store when
+  it puts or updates) whose name changed, when `later_lists` (the
+  pipeline's sections with `later`) write the old name nowhere else, and
+  `before_lists` (with `before`) use the new one nowhere yet, so a rename
+  never merges two names. A name typed into a script is not a place: the
+  script's text says what it reads.
+  """
+  @spec write_renames(map(), map(), map(), map()) :: [change()]
+  def write_renames(before, later, before_lists, later_lists) do
+    for kind <- [:var, :store],
+        {old, new} <- step_write_renames(before, later, kind),
+        old not in written(later_lists, kind),
+        new not in Refs.names(Refs.sites(before_lists, kind)),
+        valid_name?(kind, new),
+        do: {kind, old, new}
+  end
+
+  # The written places of `kind` in the step, by their path in it, paired.
+  defp step_write_renames(before, later, kind) do
+    after_names = step_writes(later, kind)
+
+    for {path, old} <- step_writes(before, kind),
+        new = Map.get(after_names, path),
+        old != "" and is_binary(new) and new != "" and new != old,
+        uniq: true,
+        do: {old, new}
+  end
+
+  defp step_writes(step, :var) do
+    for %Ref{role: :write, form: :location, name: name, path: path} <- VarRefs.sites(step),
+        into: %{},
+        do: {path, name}
+  end
+
+  defp step_writes(step, :store) do
+    for %Ref{role: :write, form: :location, name: name, path: path} <-
+          StoreRefs.sites([stringify(step)]),
+        into: %{},
+        do: {path, name}
+  end
+
+  defp written(lists, kind) do
+    for %Ref{role: :write, name: name} <- Refs.sites(lists, kind),
+        is_binary(name),
+        uniq: true,
+        do: name
+  end
+
+  defp valid_name?(:var, name), do: CallInputs.name?(name)
+  defp valid_name?(:store, name), do: Store.valid_name?(name)
 
   defp tag(kind, renames), do: for({old, new} <- renames, do: {kind, old, new})
 
@@ -252,7 +342,9 @@ defmodule AlterneraProxy.Editing.RenamePlan do
               String.starts_with?(document_id, "new:"),
               do: entry(nil, draft)
 
-      reach = reach(edited, entries, changes)
+      # The edited pipeline's call targets, read once for every entry.
+      reach =
+        edited |> reach(entries, changes) |> Map.put(:targets, Callers.targets(edited))
 
       items =
         for entry <- entries,
@@ -387,24 +479,35 @@ defmodule AlterneraProxy.Editing.RenamePlan do
     if found == %{}, do: reached, else: called(edited, views, Map.merge(reached, found))
   end
 
-  # The changes that apply to the pipeline with `key`: an input to every
-  # one (only a caller passes it), an inner parameter and a context name to
-  # the ones the edited pipeline reaches.
-  defp applying(changes, key, reach) do
+  # The changes that apply to `entry`: an input to every pipeline (only a
+  # caller passes it), an inner parameter and a context name to the ones
+  # the edited pipeline reaches, and a store to every one.
+  defp applying(changes, entry, reach) do
     Enum.filter(changes, fn
       {:input, _old, _new} -> true
-      {:inner, _old, _new} -> Map.has_key?(reach.inner, key)
-      {:context, _old, _new} -> Map.has_key?(reach.context, key)
+      {:inner, _old, _new} -> Map.has_key?(reach.inner, entry.key)
+      {:context, _old, _new} -> Map.has_key?(reach.context, entry.key)
+      {:store, _old, _new} -> true
     end)
   end
 
-  # Callers first, then the pipelines around and inside.
+  defp lists_of(pipeline), do: Map.new(Flow.keys(), &{&1, Flow.get(pipeline, &1)})
+
+  defp document_lists(document),
+    do: Map.new(Flow.names(), &{&1, List.wrap((document || %{})[&1])})
+
+  # Callers first, then the pipelines around and inside, then the ones
+  # sharing a store.
   defp group(%{id: id, draft: draft} = item, reach) do
     key = id || (draft && draft.document_id)
+    kinds = item |> sites() |> MapSet.new(& &1.kind)
 
     cond do
-      Enum.any?(sites(item), &(&1.kind == :input)) -> 0
+      MapSet.member?(kinds, :input) -> 0
       Map.has_key?(reach.inner, key) or Map.has_key?(reach.context, key) -> 1
+      MapSet.member?(kinds, :store) -> 2
+      # Reached some other way (a Script step's `pipeline.call` note):
+      # shown with the callers, which is where such a call belongs.
       true -> 0
     end
   end
@@ -415,8 +518,8 @@ defmodule AlterneraProxy.Editing.RenamePlan do
   # -- one pipeline -----------------------------------------------------------------
 
   defp item(entry, edited, changes, reach) do
-    changes = applying(changes, entry.key, reach)
-    targets = Callers.targets(edited)
+    changes = applying(changes, entry, reach)
+    targets = reach.targets
     stored = entry.pipeline && stored_part(entry.pipeline, targets, changes)
     draft = entry.draft && draft_part(entry.draft, targets, changes)
     left = left_notes(stored, draft)
@@ -575,6 +678,47 @@ defmodule AlterneraProxy.Editing.RenamePlan do
 
   defp draft_name(%{document: %{"name" => name}}) when is_binary(name) and name != "", do: name
   defp draft_name(_draft), do: "A new pipeline"
+
+  @doc """
+  What `changes` of `edited` leave as they are whatever the person answers:
+  the values stored under a renamed store's old name stay there, and so do
+  its store settings (`StoreConfig`). One sentence each; `[]` without a
+  store renamed.
+  """
+  @spec general_notes(map(), [change()]) :: [String.t()]
+  def general_notes(edited, changes) do
+    stores = for {:store, old, new} <- changes, do: {old, new}
+
+    if stores == [] do
+      []
+    else
+      configured = configured_stores(edited.tenant_id)
+
+      Enum.flat_map(stores, fn {old, new} ->
+        [
+          "The values stored under #{old} stay there: store #{new} starts empty."
+          | if(old in configured,
+              do: ["The store settings of #{old} stay under that name: set #{new} on its own."],
+              else: []
+            )
+        ]
+      end)
+    end
+  end
+
+  defp configured_stores(tenant_id) do
+    case StoreConfig.list_for_tenant(tenant_id, authorize?: false, tenant: tenant_id) do
+      {:ok, rows} ->
+        Enum.map(rows, & &1.name)
+
+      {:error, error} ->
+        Logger.error(
+          "Rename plan: store settings of tenant #{tenant_id} not read: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
 
   # -- reading ------------------------------------------------------------------------
 

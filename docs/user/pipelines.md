@@ -2316,7 +2316,7 @@ endpoint the request reaches fills it (`inner_parameters`);
 `get_pipeline` lists a wrapper's endpoints and an endpoint's wrappers
 with their inner parameters and what each fills.
 
-### Renaming a parameter or a context name
+### Renaming parameters, context and stores
 
 Renaming an input or inner parameter in the Parameters panel, on the
 canvas or in the editor, takes the pipeline's own reads along as you
@@ -2330,6 +2330,14 @@ A rename is the same entry with another name: it stays where it is and
 keeps its kind and type. An entry moved and renamed at once, removed and
 added again, or given another type is not followed.
 
+A step that writes a variable or a store works the same way: give its
+**To** row's variable, or a Store step's store when it puts or updates,
+another name, and the pipeline's own reads of the old name follow, the
+step's own script included, once no other step writes the old name and
+nothing uses the new one yet. Typing a new name into a script's text
+moves nothing: the script says what it reads. A variable stays in its
+pipeline, so renaming one asks about no other pipeline.
+
 When you save, the other pipelines that use the old name are put to you
 one at a time, before anything is saved:
 
@@ -2338,15 +2346,21 @@ one at a time, before anything is saved:
 * for an inner parameter, the pipelines that can run inside this one
   and fill it;
 * for a context name, the pipelines that can run inside this one and
-  read it, and the pipelines those call that read it.
+  read it, and the pipelines those call that read it;
+* for a store, every other pipeline that reads or writes it.
 
-Callers come first, then the pipelines inside. Each shows the steps that
+A renamed store starts empty: the values kept under the old name stay
+there, and so do its store settings. The question says so above the
+pipelines.
+
+Callers come first, then the pipelines inside, then the ones sharing a
+store. Each shows the steps that
 change, what each does with the name (passes, fills, reads, writes), the
 old name and the new. **Yes** updates that pipeline in the same save;
 **No** leaves it on the old name, and that pipeline's checks then say
 so: a caller passes a parameter this pipeline does not declare, an
 endpoint fills an inner parameter no wrapper has, a pipeline reads a
-context name nothing declares. **Summary** lists your answers, and
+context name nothing declares or a store nothing writes. **Summary** lists your answers, and
 **Save** writes this pipeline and every Yes together, or none of them: a
 pipeline whose checks refuse the change is named with their message,
 nothing is saved, and **Save without** it answers No for it. A pipeline

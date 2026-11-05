@@ -333,6 +333,106 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizardTest do
     end
   end
 
+  # A pipeline that puts into store `orders` and reads it back, and one
+  # that reads it.
+  defp store_fixture(tenant) do
+    store_step = fn id, operation ->
+      %{
+        "id" => id,
+        "plugin" => "store",
+        "settings" => %{"operation" => operation, "store" => "orders", "key" => "${path}"}
+      }
+    end
+
+    writer =
+      create!(tenant, "Keeper", %{
+        before: [
+          put_in(store_step.("keep", "put"), ["settings", "value"], "x"),
+          store_step.("look", "get")
+        ]
+      })
+
+    reader = create!(tenant, "Reader", %{before: [store_step.("look", "get")]})
+
+    on_exit(fn ->
+      if pid = Sessions.lookup(Sessions.key(tenant.id, :pipeline, writer.id)),
+        do: DynamicSupervisor.terminate_child(AlterneraProxy.Editing.SessionSupervisor, pid)
+    end)
+
+    %{writer: writer, reader: reader}
+  end
+
+  defp stores(tenant, pipeline),
+    do: Enum.map(stored(tenant, pipeline).before, & &1["settings"]["store"])
+
+  describe "a store renamed in a step on the canvas" do
+    test "the pipeline's own reads follow at once; Save asks about the other user", ctx do
+      %{conn: conn, tenant: tenant} = ctx
+      %{writer: writer, reader: reader} = store_fixture(tenant)
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{writer}/flow")
+      render_hook(view, "select_node", %{"path" => "before/0"})
+
+      [keep | _] = stored(tenant, writer).before
+
+      Phoenix.LiveView.send_update(view.pid, AlterneraProxyWeb.PipelinesLive.FlowStepEditor,
+        id: "pipeline-flow-step-editor",
+        step_settings_changed: {"before/0", Map.put(keep["settings"], "store", "sales")}
+      )
+
+      _ = render(view)
+
+      assert Enum.map(draft_document(tenant, writer)["before"], & &1["settings"]["store"]) ==
+               ["sales", "sales"]
+
+      # The page follows the draft after a pause (`flow_follow_draft_ms`):
+      # now, so that Save is enabled.
+      send(view.pid, {:flow_follow_draft, Sessions.key(tenant.id, :pipeline, writer.id)})
+      view |> element("#pipeline-flow-edit-save") |> render_click()
+      assert has_element?(view, "#pipeline-flow-rename-wizard", "Renamed store orders")
+      assert has_element?(view, "#pipeline-flow-rename-wizard-item", reader.name)
+      assert has_element?(view, "#pipeline-flow-rename-wizard-general", "starts empty")
+
+      view |> element("#pipeline-flow-rename-wizard-yes") |> render_click()
+      view |> element("#pipeline-flow-rename-wizard-save") |> render_click()
+
+      refute has_element?(view, "#pipeline-flow-rename-wizard")
+      assert stores(tenant, writer) == ["sales", "sales"]
+      assert stores(tenant, reader) == ["sales"]
+    end
+  end
+
+  describe "a store renamed in a step in the Parallel editor" do
+    test "the pipeline's own reads follow at once; No leaves the other user", ctx do
+      %{conn: conn, tenant: tenant} = ctx
+      %{writer: writer, reader: reader} = store_fixture(tenant)
+      {:ok, view, _html} = live(conn, "/pipelines/#{writer.id}/edit")
+
+      [_, key] =
+        Regex.run(
+          ~r/data-node-key="([^"]+)"/,
+          view |> element("#pipeline-step-before-0") |> render()
+        )
+
+      [keep | _] = stored(tenant, writer).before
+
+      Phoenix.LiveView.send_update(view.pid, AlterneraProxyWeb.PipelinesLive.Editor,
+        id: writer.id,
+        step_settings_changed: {key, Map.put(keep["settings"], "store", "sales")}
+      )
+
+      _ = render(view)
+      view |> form("#pipeline-editor-form") |> render_submit()
+
+      assert has_element?(view, "#pipeline-rename-wizard-item", reader.name)
+      view |> element("#pipeline-rename-wizard-no") |> render_click()
+      view |> element("#pipeline-rename-wizard-save") |> render_click()
+
+      refute has_element?(view, "#pipeline-rename-wizard")
+      assert stores(tenant, writer) == ["sales", "sales"]
+      assert stores(tenant, reader) == ["orders"]
+    end
+  end
+
   describe "event/2" do
     setup ctx do
       item = %{
@@ -347,6 +447,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizardTest do
       wizard = %{
         pipeline: %{id: ctx.callee.id, name: "Lookup", tenant_id: ctx.tenant.id},
         changes: [{:input, "part_no", "part"}],
+        notes: [],
         items: [item],
         index: 0,
         choices: %{item.id => %{update?: nil, carry?: true}},

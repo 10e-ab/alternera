@@ -16,10 +16,16 @@ defmodule AlterneraProxy.Editing.StepRename do
   declared named values) takes its readers along the same way
   (`output_renames/4`, `output_ops/5`), in the pipeline the step is in:
   outputs never leave it. A renamed input parameter takes the pipeline's
-  own reads along (`input_ops/3`); the pipelines that call it follow at
-  save (`Editing.RenamePlan`).
+  own reads along (`input_ops/3`), a renamed context name its reads and
+  writes (`context_ops/3`), and a variable or a store a step now writes
+  under a new name its uses (`write_follow/4`); the other pipelines follow
+  at save (`Editing.RenamePlan`).
   """
 
+  require Logger
+
+  alias AlterneraProxy.Editing.Document
+  alias AlterneraProxy.Editing.RenamePlan
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Refs
@@ -96,7 +102,7 @@ defmodule AlterneraProxy.Editing.StepRename do
   parameter is read the same way, so the same operations follow it.
   """
   @spec input_ops(map(), String.t(), String.t()) :: [map()]
-  def input_ops(doc, old, new), do: name_ops(doc, :input, old, new)
+  def input_ops(doc, old, new), do: rename_ops(doc, :input, old, new)
 
   @doc """
   The operations that point what `doc` reads and writes of context name
@@ -106,10 +112,16 @@ defmodule AlterneraProxy.Editing.StepRename do
   the pipeline itself. The declaration is the caller's to change.
   """
   @spec context_ops(map(), String.t(), String.t()) :: [map()]
-  def context_ops(doc, old, new), do: name_ops(doc, :context, old, new)
+  def context_ops(doc, old, new), do: rename_ops(doc, :context, old, new)
 
-  defp name_ops(doc, kind, old, new)
-       when is_binary(old) and is_binary(new) and old != new and is_map(doc) do
+  @doc """
+  The operations that point every place `doc` names `old` of `kind`
+  (`Refs.rename/5`) at `new`: its templates, locations, conditions,
+  scripts and the steps that write it.
+  """
+  @spec rename_ops(map(), Refs.Ref.kind(), String.t(), String.t()) :: [map()]
+  def rename_ops(doc, kind, old, new)
+      when is_binary(old) and is_binary(new) and old != new and is_map(doc) do
     lists = Map.new(Flow.names(), &{&1, List.wrap(doc[&1])})
 
     renamed =
@@ -121,7 +133,67 @@ defmodule AlterneraProxy.Editing.StepRename do
     ops_between(lists, renamed)
   end
 
-  defp name_ops(_doc, _kind, _old, _new), do: []
+  def rename_ops(_doc, _kind, _old, _new), do: []
+
+  @doc """
+  A variable or a store that `settings` (a step editor's new settings for
+  `step`, as it stands in `doc`) renames where the step writes it
+  (`RenamePlan.write_renames/4`) takes the pipeline's own uses along:
+  `{settings, ops}`, the step's settings with its own reads renamed too,
+  and the operations for the other nodes, built on `doc` with `applied`
+  (the operations sent before them) and the new settings. The other
+  pipelines follow at save.
+  """
+  @spec write_follow(map(), map(), map(), [map()]) :: {map(), [map()]}
+  def write_follow(doc, step, settings, applied \\ []) do
+    id = step_id(step)
+    doc = apply_all(doc, applied)
+    later = apply_all(doc, [%{"type" => "set_settings", "id" => id, "settings" => settings}])
+
+    renames =
+      RenamePlan.write_renames(
+        step,
+        Map.put(step, "settings", settings),
+        lists(doc),
+        lists(later)
+      )
+
+    {settings, ops, _doc} =
+      Enum.reduce(renames, {settings, [], later}, fn {kind, old, new}, {settings, ops, doc} ->
+        more = rename_ops(doc, kind, old, new)
+        {own, rest} = Enum.split_with(more, &(&1["type"] == "set_settings" and &1["id"] == id))
+
+        settings =
+          case own do
+            [%{"settings" => renamed} | _] -> renamed
+            [] -> settings
+          end
+
+        {settings, ops ++ rest, apply_all(doc, more)}
+      end)
+
+    {settings, ops}
+  end
+
+  defp lists(doc), do: Map.new(Flow.names(), &{&1, List.wrap(doc[&1])})
+
+  # `doc` as `ops` leave it; one it refuses is logged and skipped, as the
+  # session would refuse it.
+  defp apply_all(doc, ops) do
+    Enum.reduce(ops, doc, fn op, doc ->
+      case Document.apply(doc, op) do
+        {:ok, doc, _applied} ->
+          doc
+
+        {:error, reason} ->
+          Logger.warning(
+            "Step rename: #{op["type"]} on #{inspect(op["id"])} refused: #{inspect(reason)}"
+          )
+
+          doc
+      end
+    end)
+  end
 
   @doc """
   The operations that turn `doc`'s nodes into `renamed`'s, for a `renamed`
