@@ -245,6 +245,30 @@ defmodule AlterneraProxy.Editing.DraftDiff do
 
   # ── renames ─────────────────────────────────────────────────────────────
 
+  @doc """
+  The step ids the current draft renamed (its log since the last save),
+  as `%{id before => id now}`: a rename of a rename counts once, a swap
+  (`a` to `t`, `b` to `a`, `t` to `b`) as both, and an id renamed back
+  not at all. A save takes what names a step elsewhere (its pipeline
+  tests) along with it (`Editing.Kinds.Pipeline.saved/3`).
+  """
+  @spec step_renames([map()]) :: %{String.t() => String.t()}
+  def step_renames(log) do
+    log
+    |> since_rebase()
+    |> Enum.reduce(%{}, fn
+      %{"type" => "set_node", "field" => "step_id", "target" => old, "to" => new}, origins
+      when is_binary(old) and is_binary(new) and old != new ->
+        origin = Map.get(origins, old, old)
+        origins |> Map.delete(old) |> Map.put(new, origin)
+
+      _entry, origins ->
+        origins
+    end)
+    |> Enum.reject(fn {now, origin} -> now == origin end)
+    |> Map.new(fn {now, origin} -> {origin, now} end)
+  end
+
   # Old id → new id, from the log's step-id changes, oldest first.
   defp renames(log) do
     for %{"type" => "set_node", "field" => "step_id", "target" => old, "to" => new} <- log,

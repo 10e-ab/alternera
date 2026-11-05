@@ -166,4 +166,29 @@ defmodule AlterneraProxy.Editing.DraftDiffTest do
     draft = Map.put(base(), "_seq", 99)
     assert DraftDiff.diff(base(), draft, []) == []
   end
+
+  describe "step_renames/1" do
+    defp rename(old, new),
+      do: %{"type" => "set_node", "field" => "step_id", "target" => old, "to" => new}
+
+    test "a chain counts once, a swap both ways, a rename back not at all" do
+      log = [
+        rename("calc", "price"),
+        rename("price", "prices"),
+        rename("a", "t"),
+        rename("b", "a"),
+        rename("t", "b"),
+        rename("x", "y"),
+        rename("y", "x"),
+        %{"type" => "set_node", "field" => "description", "target" => "prices"}
+      ]
+
+      assert DraftDiff.step_renames(log) == %{"calc" => "prices", "a" => "b", "b" => "a"}
+    end
+
+    test "only the draft's own: what came before the last save is not" do
+      log = [rename("old", "older"), %{"type" => "save"}, rename("calc", "price")]
+      assert DraftDiff.step_renames(log) == %{"calc" => "price"}
+    end
+  end
 end

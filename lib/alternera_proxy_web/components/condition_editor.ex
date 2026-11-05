@@ -1006,6 +1006,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
           ),
         keyed?: if(meta, do: meta.keyed?, else: is_binary(Map.get(assigns.condition, "key"))),
         key_label: if(output == "headers", do: "Header name", else: "Output name"),
+        keys: if(meta, do: Map.get(meta, :keys, []), else: []),
         no_steps?: steps == [] and id == ""
       )
 
@@ -1044,6 +1045,7 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
         opts={@opts}
         label={@key_label}
         placeholder={if @key_label == "Header name", do: "e.g. etag", else: "name"}
+        suggestions={@keys}
       />
       <.field_input
         key={@key}
@@ -1299,22 +1301,22 @@ defmodule AlterneraProxyWeb.Components.ConditionEditor do
   attr :opts, :map, required: true
   attr :label, :string, required: true
   attr :placeholder, :string, default: nil
+  attr :suggestions, :list, default: nil, doc: "values offered in a dropdown as it is typed"
 
   defp field_input(assigns) do
     assigns = assign(assigns, :input_class, @input_class)
 
     ~H"""
-    <input
-      type="text"
+    <.suggest_input
       id={"#{@opts.prefix}#{@key}-#{@field}"}
       name={"condition[#{@key}][#{@field}]"}
       aria-label={@label}
       value={to_text(Map.get(@condition, @field))}
+      suggestions={@suggestions}
       placeholder={@placeholder}
       phx-change="update_condition_field"
       phx-debounce="300"
       phx-target={@opts.target}
-      autocomplete="off"
       class={@input_class}
     />
     """

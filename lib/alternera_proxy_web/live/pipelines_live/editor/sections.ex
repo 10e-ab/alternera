@@ -145,6 +145,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
   import AlterneraProxyWeb.Components.HelpLink, only: [help_link: 1]
   import AlterneraProxyWeb.Components.Icon, only: [icon: 1]
 
+  require Logger
+
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxy.Pipelines.PluginRegistry
@@ -1158,7 +1160,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
     readable =
       Enum.reduce(EditorTree.walk(sections), %{}, fn
         {%{kind: :step} = node, _list, _index}, acc ->
-          case readable_step(node, info) do
+          case readable_node(node, info) do
             nil -> acc
             entry -> Map.put(acc, node.key, entry)
           end
@@ -1175,14 +1177,65 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Sections do
     end
   end
 
-  defp readable_step(node, info) do
-    with %{id: id} when is_binary(id) and id != "" <- Map.get(info, node.key),
-         {:ok, plugin} <- PluginRegistry.fetch(node.plugin),
+  defp readable_node(node, info) do
+    case Map.get(info, node.key) do
+      %{id: id} -> readable_step(id, node.plugin, Map.get(node, :settings))
+      _none -> nil
+    end
+  end
+
+  @doc """
+  A step a later one may read, as the location picker and the `step`
+  condition take it: `%{id, outputs}` with its plugin's `outputs/0`, each
+  output with the `keys` its settings are known to give it
+  (`output_keys/1`, `[]` when none), or nil for a step without an id or
+  whose plugin has no outputs.
+  """
+  @spec readable_step(String.t() | nil, String.t() | nil, map() | nil) :: map() | nil
+  def readable_step(id, plugin_id, settings \\ %{})
+
+  def readable_step(id, plugin_id, settings)
+      when is_binary(id) and id != "" and is_binary(plugin_id) do
+    with {:ok, plugin} <- PluginRegistry.fetch(plugin_id),
          [_ | _] = outputs <- plugin.outputs() do
-      %{id: id, outputs: Enum.map(outputs, &Map.take(&1, [:name, :label, :keyed?, :kind]))}
+      keys = output_keys(plugin, settings || %{})
+
+      %{
+        id: id,
+        outputs:
+          Enum.map(outputs, fn output ->
+            output
+            |> Map.take([:name, :label, :keyed?, :kind])
+            |> Map.put(:keys, Map.get(keys, output.name, []))
+          end)
+      }
     else
       _none -> nil
     end
+  end
+
+  def readable_step(_id, _plugin_id, _settings), do: nil
+
+  # A plugin's `output_keys/1` (optional): the keys its keyed outputs are
+  # known to carry for these settings. One that fails is logged and offers
+  # none: the field still takes a typed key.
+  defp output_keys(plugin, settings) do
+    if function_exported?(plugin, :output_keys, 1) do
+      case plugin.output_keys(settings) do
+        %{} = keys ->
+          keys
+
+        other ->
+          Logger.warning("#{inspect(plugin)}.output_keys/1 returned #{inspect(other)}, not a map")
+          %{}
+      end
+    else
+      %{}
+    end
+  rescue
+    error ->
+      Logger.error("#{inspect(plugin)}.output_keys/1 raised: #{Exception.message(error)}")
+      %{}
   end
 
   # The errors of each node's Id and Description fields, key =>

@@ -66,8 +66,11 @@ defmodule AlterneraProxy.Plugin.Editor do
       do `json_paths` describe the step's input.
     * `steps_before`: the earlier steps whose outputs this step may read, in
       flow order, as `%{id, outputs}`: the step's id and its plugin's outputs
-      as `%{name, label, keyed?, kind}`. A step without an id or without
-      outputs is left out.
+      as `%{name, label, keyed?, kind, keys}`, `keys` the keys its settings
+      are known to give a keyed output (`Plugin.output_keys/1`, `[]` when
+      none). A step without an id or without outputs is left out.
+    * `step_id`: this step's own id, nil before it has one (Script lists its
+      named values as `steps.<id>.outputs.<name>`).
     * `editing_in`: who else is in this step's settings, as `%{node, clients}`:
       the step's id in the editing session, nil before it has one, and the
       other clients, `[]` without any. The proxy's own editors draw them on
@@ -169,7 +172,7 @@ defmodule AlterneraProxy.Plugin.Editor do
   @props ~w(id prefix node_key plugin section settings errors tenant_id read_only
             json_paths name_hints played_header_names step_input? input_as_recorded?
             starter pipelines pipeline_id calls_back exchange_id granted_proxy_users
-            editing_in steps_before cache_ids pair notify)a
+            editing_in steps_before step_id cache_ids pair notify)a
 
   @doc "The assigns every step editor gets, in the order the pipeline editor passes them."
   @spec props() :: [atom()]

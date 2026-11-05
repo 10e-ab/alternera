@@ -54,6 +54,16 @@ defmodule AlterneraProxy.Editing.Kind do
   @doc ~s|The noun the activity log and messages use ("pipeline", "test").|
   @callback noun() :: String.t()
 
+  @doc """
+  After a save over a stored record (`before`, now `saved`): what else
+  follows from it, read from the saved draft's log (`log`, the entries
+  since its last save among them). Its failures are its own to log; the
+  save stands.
+  """
+  @callback saved(before :: struct(), saved :: struct(), log :: [map()]) :: :ok
+
+  @optional_callbacks saved: 3
+
   @doc "The module of `kind`."
   @spec module(:pipeline | :test) :: module()
   def module(:pipeline), do: AlterneraProxy.Editing.Kinds.Pipeline

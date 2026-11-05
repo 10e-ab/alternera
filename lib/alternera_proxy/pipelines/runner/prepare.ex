@@ -1050,12 +1050,13 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   defp body_phase?(step, "response"), do: :response_body in Map.get(step, :needs, [])
   defp body_phase?(_step, _direction), do: false
 
-  @doc "A stored step's error policy: `:continue` when it says so, `:fail` otherwise."
+  @doc """
+  A stored step's error policy: `:continue` when it says so, `:fail`
+  otherwise (`Step.policy/1`).
+  """
   @spec policy(map()) :: :fail | :continue
   def policy(node) when is_map(node) do
-    if Map.get(node, "on_error", Map.get(node, :on_error)) in ["continue", :continue],
-      do: :continue,
-      else: :fail
+    if Step.policy(node) == "continue", do: :continue, else: :fail
   end
 
   @doc "A stored step's timeout in milliseconds, the default when it sets none."

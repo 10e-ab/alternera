@@ -29,6 +29,7 @@ defmodule AlterneraProxyWeb.ImportLive do
       |> assign(:include_pipelines, true)
       |> assign(:can_import_pipelines, true)
       |> assign(:include_settings, true)
+      |> assign(:keep_access, false)
       |> assign(:results, nil)
       |> assign(:error, nil)
 
@@ -507,6 +508,24 @@ defmodule AlterneraProxyWeb.ImportLive do
                 Release {@preview.release["name"] || @preview.release["number"]}
               </:title>
               Importing writes its pipelines as they are in the file and adds a ready release. Nothing goes live until you activate it.
+              <label
+                id="import-keep-access"
+                class="mt-3 flex items-start gap-2 cursor-pointer"
+              >
+                <input
+                  id="import-keep-access-check"
+                  type="checkbox"
+                  checked={@keep_access}
+                  phx-click="toggle_keep_access"
+                  class="alternera-check mt-0.5"
+                />
+                <span class="text-sm">
+                  <span class="font-medium">Keep this environment's access</span>
+                  <span class="block text-xs text-gray-600 dark:text-gray-300">
+                    A pipeline that is here keeps its own access settings (groups, proxy users, scopes); a new one takes the file's.
+                  </span>
+                </span>
+              </label>
             </.callout>
 
             <form
@@ -792,6 +811,9 @@ defmodule AlterneraProxyWeb.ImportLive do
   end
 
   @impl true
+  def handle_event("toggle_keep_access", _params, socket),
+    do: {:noreply, assign(socket, :keep_access, not socket.assigns.keep_access)}
+
   def handle_event("apply_import", _params, %{assigns: %{preview: %{valid: false}}} = socket) do
     {:noreply, assign(socket, :error, "Fix the errors in the preview before applying")}
   end
@@ -837,7 +859,8 @@ defmodule AlterneraProxyWeb.ImportLive do
     opts = [
       include_tests: socket.assigns.include_tests,
       include_pipelines: socket.assigns.include_pipelines,
-      include_settings: socket.assigns.include_settings
+      include_settings: socket.assigns.include_settings,
+      keep_access: socket.assigns.keep_access
     ]
 
     opts = Keyword.put(opts, :actor, socket.assigns.current_user)

@@ -446,7 +446,8 @@ defmodule AlterneraProxy.Plugins.Set.Editor do
               text: shown_text(row, mode, ui),
               default: field_text(row["default"]),
               parse_error: ui && Map.get(ui, :error),
-              errors: row_error(assigns.errors, at, mode)
+              errors: row_error(assigns.errors, at, mode),
+              step_errors: assigns.errors || []
             }
           end)
       )
@@ -456,7 +457,7 @@ defmodule AlterneraProxy.Plugins.Set.Editor do
       <.section_toggle id={@id}>Configuration</.section_toggle>
       <div id={"#{@id}-content"} class="mt-2 space-y-3 group-data-[collapsed]/code:hidden">
         <p class="text-xs text-gray-500 dark:text-gray-300">
-          Writes each value to its place, top to bottom: a row sees what the rows above it wrote. A From row with nothing to read and no If missing is skipped.
+          Writes each value to its place, top to bottom: a row sees what the rows above it wrote. A From row with nothing to read and no If missing fails the step: On failure decides whether the request goes on.
         </p>
 
         <fieldset
@@ -538,6 +539,7 @@ defmodule AlterneraProxy.Plugins.Set.Editor do
               label="To"
               kinds={@to_kinds}
               error={@row.errors[:target]}
+              errors={@row.step_errors}
               side={@side}
               settings={@row.locations}
               hints={@hints}
@@ -607,7 +609,7 @@ defmodule AlterneraProxy.Plugins.Set.Editor do
         <div
           :if={@row.mode == "from"}
           id={"#{@row.dom}-from"}
-          class="flex-1 min-w-0 grid grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-x-1.5 gap-y-1.5 [&>div>span:first-child]:sr-only"
+          class="flex-1 min-w-0 grid grid-cols-[auto_minmax(0,max-content)_minmax(9rem,1fr)] items-center gap-x-1.5 gap-y-1.5 [&>div>span:first-child]:sr-only"
         >
           <LocationPicker.picker
             prefix={@row.dom}

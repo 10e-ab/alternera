@@ -9,10 +9,15 @@ defmodule AlterneraProxy.Editing.Kinds.Pipeline do
 
   @behaviour AlterneraProxy.Editing.Kind
 
+  require Logger
+
   alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.Editing.DraftDiff
+  alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Validation
+  alias AlterneraProxy.Testing.PipelineTests
 
   @impl true
   def resource, do: Pipeline
@@ -60,4 +65,43 @@ defmodule AlterneraProxy.Editing.Kinds.Pipeline do
 
   @impl true
   def noun, do: "pipeline"
+
+  # A saved rename takes the pipeline tests' references to the step along
+  # (`Testing.PipelineTests.rename_steps/3`): a stub or a check on a step
+  # names it by id. A step renamed to the id of one the save removed is
+  # left out: the tests still name the removed step by that id, and moving
+  # the renamed one's there would mix the two up. Its tests stay on its old
+  # id, so a run shows them as needing a look.
+  @impl true
+  def saved(%Pipeline{} = before, %Pipeline{} = saved, log) do
+    all = DraftDiff.step_renames(log)
+    had = step_ids(before)
+
+    # An id a step had before the save that was not itself renamed away
+    # belonged to a step the save removed.
+    {onto_removed, renames} =
+      Map.split_with(all, fn {_old, new} ->
+        MapSet.member?(had, new) and not Map.has_key?(all, new)
+      end)
+
+    if map_size(onto_removed) > 0 do
+      Logger.warning(
+        "Pipeline #{saved.id}: tests not moved for steps renamed onto a removed step's id: " <>
+          inspect(onto_removed)
+      )
+    end
+
+    case renames do
+      renames when map_size(renames) == 0 -> :ok
+      renames -> PipelineTests.rename_steps(saved.tenant_id, saved.id, renames)
+    end
+  end
+
+  def saved(_before, _saved, _log), do: :ok
+
+  defp step_ids(%Pipeline{} = pipeline) do
+    Flow.keys()
+    |> Enum.flat_map(&Node.ids(Map.get(pipeline, &1) || []))
+    |> MapSet.new()
+  end
 end

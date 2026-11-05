@@ -21,8 +21,11 @@ defmodule AlterneraProxy.Pipelines.Step do
 
   `on_error` is the step's error policy: `"continue"` (a failure is
   recorded and the exchange goes on with the message as it was), stored
-  only then; absent means `fail`, the default (a failure goes to the
-  nearest `try`, else On error, else the exchange fails closed).
+  only then; absent means `fail`, the default for every plugin (a failure
+  goes to the nearest `try`, else On error, else the exchange fails
+  closed). A new step starts with its plugin's `initial_policy/1`, which
+  the editors store: go on for a plugin whose `on_error/0` says
+  `:continue` (Set). `policy/1` reads it.
   `timeout_ms` is optional, 1..600 000 (default 10 000).
 
   `id` is the step id, which identifies the step within its pipeline (not
@@ -56,6 +59,7 @@ defmodule AlterneraProxy.Pipelines.Step do
   """
 
   alias AlterneraProxy.Pipelines.Flow
+  alias AlterneraProxy.Pipelines.PluginRegistry
 
   @type t :: %{required(String.t()) => term()}
 
@@ -144,13 +148,48 @@ defmodule AlterneraProxy.Pipelines.Step do
   defp normalize_enabled(other), do: other
 
   # Fail is the default policy, so it is not stored.
-  defp normalize_policy(policy) when policy in ["fail", :fail], do: nil
-  defp normalize_policy(:continue), do: "continue"
-  defp normalize_policy(other), do: other
+  defp normalize_policy(policy) do
+    case known_policy(policy) do
+      "fail" -> nil
+      nil -> policy
+      known -> known
+    end
+  end
 
-  @doc "Why `policy` is not a valid `on_error`, or nil when it is (`\"continue\"`)."
+  defp known_policy(policy) when policy in ["fail", :fail], do: "fail"
+  defp known_policy(policy) when policy in ["continue", :continue], do: "continue"
+  defp known_policy(_other), do: nil
+
+  @doc """
+  The error policy a new step of `plugin` starts with, which the editors
+  store with it: `"continue"` when the plugin says so (`on_error/0`), else
+  `"fail"`. A stored step without one fails (`policy/1`), so a step saved
+  before a plugin's answer changed keeps acting as it did.
+  """
+  @spec initial_policy(term()) :: String.t()
+  def initial_policy(plugin) when is_binary(plugin) do
+    with {:ok, module} <- PluginRegistry.fetch(plugin),
+         true <- function_exported?(module, :on_error, 0),
+         :continue <- module.on_error() do
+      "continue"
+    else
+      _fail -> "fail"
+    end
+  end
+
+  def initial_policy(_plugin), do: "fail"
+
+  @doc """
+  A stored step's error policy, `"fail"` or `"continue"`: the one it
+  stores, else `"fail"`.
+  """
+  @spec policy(map()) :: String.t()
+  def policy(step) when is_map(step),
+    do: known_policy(Map.get(step, "on_error", Map.get(step, :on_error))) || "fail"
+
+  @doc ~s|Why `policy` is not a valid `on_error`, or nil when it is (`"fail"`, `"continue"`).|
   @spec policy_error(term()) :: String.t() | nil
-  def policy_error("continue"), do: nil
+  def policy_error(policy) when policy in ["continue", "fail"], do: nil
   def policy_error(other), do: ~s(on_error must be "continue" or "fail", not #{inspect(other)})
 
   @doc "Why `timeout_ms` is not a valid step timeout, or nil when it is."

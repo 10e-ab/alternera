@@ -33,6 +33,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   alias AlterneraProxyWeb.Components.PipelineExecutionComponents
   alias AlterneraProxyWeb.Live.Shared.PipelineEditorHost
   alias AlterneraProxyWeb.PipelinesLive.EditingPresence
+  alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
   alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
   alias AlterneraProxyWeb.PipelinesLive.FlowAddPanel
   alias AlterneraProxyWeb.PipelinesLive.FlowContainerPanel
@@ -233,6 +234,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               do: path
             ),
           edit?: assigns.state.editing?,
+          # A refused save's check, by step id: the steps it names are
+          # marked (`FlowEditing.save_errors/1`).
+          save_errors: FlowEditing.save_errors(assigns.state),
           test_facts: FlowTestFacts.build(assigns.state),
           test_method: FlowTestFacts.method(assigns.state),
           canvas: selected_result(assigns.state),
@@ -1827,6 +1831,33 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   defp editing_accent(node, ctx),
     do: EditingPresence.node_accent(ctx.collab, draft_node(node, ctx))
 
+  # A step a refused save names, until it is fixed: its card is marked and
+  # says so in words, the messages in its title (its details list them).
+  defp unsaveable?(node, ctx), do: FlowEditing.node_save_errors(ctx.save_errors, node) != []
+
+  attr :node, :map, required: true
+  attr :ctx, :map, required: true
+
+  defp save_errors_pill(assigns) do
+    assigns =
+      assign(
+        assigns,
+        :errors,
+        FlowEditing.node_save_errors(assigns.ctx.save_errors, assigns.node)
+      )
+
+    ~H"""
+    <span
+      :if={@errors != []}
+      id={"#{@ctx.id}-node-#{@node.path}-save-errors"}
+      class="alternera-pill alternera-pill-orange inline-flex items-center gap-0.5 self-start"
+      title={Enum.join(@errors, "\n")}
+    >
+      <.icon name="hero-exclamation-triangle" class="h-3 w-3" /> Fix to save
+    </span>
+    """
+  end
+
   attr :node, :map, required: true
   attr :ctx, :map, required: true
 
@@ -1876,10 +1907,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         "alternera-flow-container alternera-flow-call",
         @node.note && "alternera-flow-node-inactive",
         idle?(@node, @ctx) && "alternera-flow-node-idle",
-        editing_accent(@node, @ctx)
+        editing_accent(@node, @ctx),
+        unsaveable?(@node, @ctx) && "alternera-flow-node-unsaveable"
       ]}
     >
       <.editing_badges node={@node} ctx={@ctx} />
+      <.save_errors_pill node={@node} ctx={@ctx} />
       <div class="flex items-stretch border-b border-gray-200 dark:border-gray-700">
         <.call_toggle node={@node} ctx={@ctx} open />
         <button
@@ -1926,12 +1959,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         "alternera-flow-node relative",
         @node.note && "alternera-flow-node-inactive",
         idle?(@node, @ctx) && "alternera-flow-node-idle",
-        editing_accent(@node, @ctx)
+        editing_accent(@node, @ctx),
+        unsaveable?(@node, @ctx) && "alternera-flow-node-unsaveable"
       ]}
       data-diff={diff_mark(@node, @ctx)}
       title={@node.description || "Calls " <> @callee}
     >
       <.editing_badges node={@node} ctx={@ctx} />
+      <.save_errors_pill node={@node} ctx={@ctx} />
       <.call_toggle
         :if={MapSet.member?(@ctx.closed_calls, @node.path)}
         node={@node}
@@ -1990,12 +2025,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         @node.pivot? && "alternera-flow-node-pivot",
         @node.note && "alternera-flow-node-inactive",
         idle?(@node, @ctx) && "alternera-flow-node-idle",
-        editing_accent(@node, @ctx)
+        editing_accent(@node, @ctx),
+        unsaveable?(@node, @ctx) && "alternera-flow-node-unsaveable"
       ]}
       data-diff={diff_mark(@node, @ctx)}
       title={@node.description || @node.summary}
     >
       <.editing_badges node={@node} ctx={@ctx} />
+      <.save_errors_pill node={@node} ctx={@ctx} />
       <FlowHistoryPanel.diff_badge
         :if={diff_mark(@node, @ctx)}
         mark={diff_mark(@node, @ctx)}
@@ -2051,11 +2088,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
         @node.pivot? && "alternera-flow-node-pivot",
         @node.disabled? && "alternera-flow-node-inactive",
         idle?(@node, @ctx) && "alternera-flow-node-idle",
-        editing_accent(@node, @ctx)
+        editing_accent(@node, @ctx),
+        unsaveable?(@node, @ctx) && "alternera-flow-node-unsaveable"
       ]}
       data-diff={diff_mark(@node, @ctx)}
     >
       <.editing_badges node={@node} ctx={@ctx} />
+      <.save_errors_pill node={@node} ctx={@ctx} />
       <button
         type="button"
         data-flow-node={@node.path}
@@ -2676,6 +2715,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     """
   end
 
+  # A refused save's messages about one of a step's own fields
+  # (`"id …"`), under that field, as a sentence.
+  defp field_errors(errors, prefix) do
+    for message <- errors, String.starts_with?(message, prefix) do
+      {first, rest} = String.split_at(message, 1)
+      String.upcase(first) <> rest
+    end
+  end
+
   attr :id, :string, required: true
   attr :node, :map, required: true
   attr :called, :map, required: true
@@ -2696,7 +2744,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       assign(assigns,
         rows: rows,
         blocks: blocks,
-        position: FlowEditing.position(assigns.flow, assigns.node.path)
+        position: FlowEditing.position(assigns.flow, assigns.node.path),
+        save_errors: FlowEditing.save_errors(assigns.flow, assigns.node)
       )
 
     ~H"""
@@ -2823,6 +2872,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             name="step_id"
             label="Id"
             value={@node.step_id}
+            errors={field_errors(@save_errors, "id ")}
             phx-debounce="blur"
             control_size="sm"
             class="mt-1 block w-full font-mono"
@@ -2833,6 +2883,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             name="description"
             label="Description"
             value={@node.description}
+            errors={field_errors(@save_errors, "description ")}
             phx-debounce="500"
             control_size="sm"
             rows="2"
@@ -2887,6 +2938,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           </:item>
         </.alternera_detail_list>
 
+        <%!-- A refused save's messages about a branch, a catch or a
+             cache: in front of the parts they are about. A step's are in
+             its Configuration (`FlowStepEditor`). --%>
+        <StepFields.step_errors
+          :if={@node.kind != :step}
+          id={"#{@id}-details-save-errors"}
+          errors={Enum.reject(@save_errors, &String.starts_with?(&1, ["id ", "description "]))}
+        />
         <%!-- Edit mode: a choice's branches, a try's catches, a cache's
                settings (`FlowContainerPanel`). --%>
         <FlowContainerPanel.panel
@@ -2944,6 +3003,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               name="on_error"
               label="On failure"
               value={@node.on_error}
+              errors={field_errors(@save_errors, "on_error ")}
               options={[
                 {"on failure: fail", "fail"},
                 {"on failure: go on", "continue"}
@@ -2957,6 +3017,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
               name="timeout_ms"
               label="Timeout (ms)"
               value={@node.timeout_ms}
+              errors={field_errors(@save_errors, "timeout_ms ")}
               placeholder="10000 (default)"
               min="1"
               phx-debounce="blur"

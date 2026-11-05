@@ -5493,7 +5493,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
 
   defp policy_lines(step) do
     [
-      if(Map.get(step, "on_error") == "continue", do: {"On failure", "Go on"}),
+      if(Step.policy(step) == "continue", do: {"On failure", "Go on"}),
       if(is_integer(Map.get(step, "timeout_ms")), do: {"Timeout", "#{step["timeout_ms"]} ms"})
     ]
     |> Enum.reject(&is_nil/1)

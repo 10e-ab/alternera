@@ -338,7 +338,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
         |> Map.merge(%{
           pair: pair(node),
           continue?: continue?(node, section),
-          on_error: if(field(node, :on_error) == "continue", do: "continue", else: "fail"),
+          on_error: Step.policy(node),
           timeout_ms: field(node, :timeout_ms),
           lanes: inline_lanes(node, path)
         })

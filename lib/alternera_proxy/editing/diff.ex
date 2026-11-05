@@ -29,6 +29,7 @@ defmodule AlterneraProxy.Editing.Diff do
   alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
+  alias AlterneraProxy.Pipelines.Step
 
   @type result :: %{
           ops: [Document.op()],
@@ -367,19 +368,24 @@ defmodule AlterneraProxy.Editing.Diff do
 
     acc =
       Enum.reduce(fields, acc, fn {field, default}, acc ->
-        if Map.get(current, field, default) == Map.get(wanted, field, default),
+        if field_value(current, field, default) == field_value(wanted, field, default),
           do: acc,
           else:
             step(acc, %{
               "type" => "set_node",
               "id" => id,
               "field" => field,
-              "value" => Map.get(wanted, field, default)
+              "value" => field_value(wanted, field, default)
             })
       end)
 
     kind_fields(acc, Node.type(wanted), id, current, wanted)
   end
+
+  # A step's error policy as it acts (`Step.policy/1`): `"fail"` stored or
+  # not stored are the same.
+  defp field_value(node, "on_error", _default), do: Step.policy(node)
+  defp field_value(node, field, default), do: Map.get(node, field, default)
 
   # What a node of each kind holds besides the common fields.
   defp kind_fields(acc, :step, id, current, wanted) do

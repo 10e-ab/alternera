@@ -337,17 +337,70 @@ defmodule AlterneraProxy.Plugins.Respond do
             _ -> ""
           end
 
-        %{"body" => body} when is_binary(body) and body != "" ->
-          ", #{byte_size(body)}-byte body"
-
         _ ->
-          ""
+          case short_type(settings) do
+            nil -> ""
+            type -> ", #{type}"
+          end
       end
 
     "Answers #{status}#{body}"
   end
 
   def describe(_settings), do: "Answers"
+
+  # The answer's content type as a card fits it, `JSON` for
+  # `application/json` or `application/problem+json`: from a Content-Type
+  # header, else `content_type`. nil for a template or a type with no
+  # short name, which the card leaves out.
+  defp short_type(settings) do
+    header =
+      Enum.find_value(List.wrap(Map.get(settings, "headers")), fn
+        %{"name" => name, "value" => value} when is_binary(name) ->
+          String.downcase(name) == "content-type" && value
+
+        _other ->
+          nil
+      end)
+
+    case header || Map.get(settings, "content_type") do
+      type when is_binary(type) ->
+        if type =~ "${" or type =~ "{{", do: nil, else: short_name(type)
+
+      _none ->
+        nil
+    end
+  end
+
+  @short_types %{
+    "text/html" => "HTML",
+    "text/plain" => "text",
+    "text/csv" => "CSV",
+    "application/pdf" => "PDF",
+    "application/x-www-form-urlencoded" => "form",
+    "application/octet-stream" => "binary"
+  }
+
+  defp short_name(type) do
+    [media | _params] = String.split(type, ";", parts: 2)
+    media = media |> String.trim() |> String.downcase()
+
+    case String.split(media, "/", parts: 2) do
+      [top, sub] -> Map.get(@short_types, media) || suffix_name(top, sub)
+      _no_subtype -> nil
+    end
+  end
+
+  # JSON or XML, by name or by a structured syntax suffix (`+json`), before
+  # a family of its own (`image/svg+xml` is XML).
+  defp suffix_name(top, sub) do
+    cond do
+      sub == "json" or String.ends_with?(sub, "+json") -> "JSON"
+      sub == "xml" or String.ends_with?(sub, "+xml") -> "XML"
+      top == "image" -> "image"
+      true -> nil
+    end
+  end
 
   # A content type written as a template can resolve to no valid header
   # value; anything else wrong with its settings the save refuses.

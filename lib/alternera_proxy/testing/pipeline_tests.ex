@@ -881,6 +881,137 @@ defmodule AlterneraProxy.Testing.PipelineTests do
     end
   end
 
+  @doc """
+  Takes the pipeline tests along when steps of `pipeline_id` are renamed
+  (`renames`, `%{old id => new id}`, from a saved draft): every stub of a
+  call such a step made, and every check in a test's expectations that
+  names it (`{"pipeline_id", "step_id"}`), in any test of the tenant, a
+  caller's included. The renames apply at once, so a swap of two ids
+  swaps their references. Done as the system: it keeps the tests about
+  the steps they were written for, whoever saved the pipeline. A test
+  that cannot be changed is logged and left as it was.
+  """
+  @spec rename_steps(String.t(), String.t(), %{String.t() => String.t()}) :: :ok
+  def rename_steps(tenant_id, pipeline_id, renames) when map_size(renames) > 0 do
+    pipeline_id = to_string(pipeline_id)
+    rename_stubs(tenant_id, pipeline_id, renames)
+    rename_expectations(tenant_id, pipeline_id, renames)
+    :ok
+  end
+
+  def rename_steps(_tenant_id, _pipeline_id, _renames), do: :ok
+
+  # The stubs' unique call (test, kind, pipeline, step, ordinal) would
+  # refuse a swap row by row: when one new id is another's old one, every
+  # stub goes to a name no step can have first (`~` is not allowed in an
+  # id), then to its new id.
+  defp rename_stubs(tenant_id, pipeline_id, renames) do
+    olds = Map.keys(renames)
+
+    PipelineTestStub
+    |> Ash.Query.filter(pipeline_id == ^pipeline_id and step_id in ^olds)
+    |> Ash.read(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, []} ->
+        :ok
+
+      {:ok, stubs} ->
+        moves = Enum.map(stubs, &{&1, renames[&1.step_id]})
+
+        if Enum.any?(Map.values(renames), &Map.has_key?(renames, &1)) do
+          moves
+          |> Enum.flat_map(fn {stub, new} ->
+            stub |> set_stub_step("~" <> new, tenant_id) |> List.wrap() |> Enum.map(&{&1, new})
+          end)
+          |> Enum.each(fn {stub, new} -> set_stub_step(stub, new, tenant_id) end)
+        else
+          Enum.each(moves, fn {stub, new} -> set_stub_step(stub, new, tenant_id) end)
+        end
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline tests: the stubs of renamed steps of #{pipeline_id} were not read: #{inspect(error)}"
+        )
+    end
+  end
+
+  defp set_stub_step(stub, step_id, tenant_id) do
+    stub
+    |> Ash.Changeset.for_update(:edit, %{step_id: step_id}, tenant: tenant_id, authorize?: false)
+    |> Ash.update()
+    |> case do
+      {:ok, stub} ->
+        stub
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline tests: stub #{stub.id} was not moved to step #{step_id}: #{inspect(error)}"
+        )
+
+        nil
+    end
+  end
+
+  defp rename_expectations(tenant_id, pipeline_id, renames) do
+    PipelineTest
+    |> Ash.Query.filter(fragment("(?)::text LIKE ?", expectations, ^"%#{pipeline_id}%"))
+    |> Ash.read(tenant: tenant_id, authorize?: false)
+    |> case do
+      {:ok, tests} ->
+        for test <- tests,
+            renamed = rename_checks(test.expectations, pipeline_id, renames),
+            renamed != test.expectations do
+          test
+          |> Ash.Changeset.for_update(:update, %{expectations: renamed},
+            tenant: tenant_id,
+            authorize?: false
+          )
+          |> Ash.update()
+          |> case do
+            {:ok, _test} ->
+              :ok
+
+            {:error, error} ->
+              Logger.error(
+                "Pipeline tests: test #{test.id}'s checks on renamed steps were not changed: #{inspect(error)}"
+              )
+          end
+        end
+
+        :ok
+
+      {:error, error} ->
+        Logger.error(
+          "Pipeline tests: the tests checking renamed steps of #{pipeline_id} were not read: #{inspect(error)}"
+        )
+    end
+  end
+
+  defp rename_checks(
+         %{"pipeline_id" => pipeline_id, "step_id" => old} = check,
+         pipeline_id,
+         renames
+       )
+       when is_map_key(renames, old),
+       do: check |> Map.put("step_id", renames[old]) |> rename_check_values(pipeline_id, renames)
+
+  defp rename_checks(%_{} = struct, _pipeline_id, _renames), do: struct
+
+  defp rename_checks(%{} = map, pipeline_id, renames),
+    do: rename_check_values(map, pipeline_id, renames)
+
+  defp rename_checks(list, pipeline_id, renames) when is_list(list),
+    do: Enum.map(list, &rename_checks(&1, pipeline_id, renames))
+
+  defp rename_checks(other, _pipeline_id, _renames), do: other
+
+  defp rename_check_values(map, pipeline_id, renames) do
+    Map.new(map, fn
+      {"step_id", value} -> {"step_id", value}
+      {key, value} -> {key, rename_checks(value, pipeline_id, renames)}
+    end)
+  end
+
   @doc "`run_after_save/3` off the caller's process, for a save that does not wait on it."
   @spec after_save(String.t(), String.t(), keyword()) :: :ok
   def after_save(pipeline_id, tenant_id, opts \\ []) do

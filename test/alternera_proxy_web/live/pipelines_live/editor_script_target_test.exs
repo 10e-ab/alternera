@@ -1,13 +1,15 @@
 defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptTargetTest do
   @moduledoc """
-  A Script step's To list (`TargetList` in `Script.Editor`) and its Reads
-  line: a step without a target shows one Result row to the side's whole
-  body and is saved without one; a legacy `target` loads as one Result
-  row; an Output row's key is suggested from the names the source assigns
-  in `outputs`, and a list with one is saved as `targets`, the Result row
-  explicit; removing the last row stores an empty list (the step writes
-  nothing and keeps what it returns), and Add target on it brings back the
-  default Result row. Reads says what the script reads of the exchange.
+  A Script step's To (`Script.Editor`'s `to_section/1`) and its Reads
+  line: a step without a target shows its Returned value going to the
+  side's whole body and is saved without one; a legacy `target` loads as
+  that place; a copied named value's name is suggested from the names the
+  source assigns in `outputs`, and a list with one is saved as `targets`,
+  the returned value's row explicit; Don't write it on the returned value
+  alone stores an empty list (the step writes nothing and keeps what it
+  returns), and Write it brings back the default. Two rows writing one
+  place are flagged as they are picked. Reads says what the script reads
+  of the exchange.
   """
 
   # async: false — the editor reads the body transformations setting from
@@ -95,7 +97,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptTargetTest do
 
     assert has_element?(view, "##{@card}-to-0[data-output='body']")
     refute has_element?(view, "##{@card}-to-1")
-    refute has_element?(view, "##{@card}-to-empty")
+    refute has_element?(view, "##{@card}-returned-none")
 
     assert has_element?(
              view,
@@ -158,14 +160,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptTargetTest do
     refute Map.has_key?(settings, "targets")
   end
 
-  test "an Output row's key is suggested from the source; the list keeps the Result row",
+  test "a copied named value's name is suggested from the source; the returned value stays",
        ctx do
     pipeline = pipeline(ctx, %{})
     {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
 
     type_source(view, "outputs.order_id = 1\noutputs.total = 2\nreturn res.body")
 
-    view |> element("##{@card}-to-add") |> render_click()
+    # The names the source sets, listed with what later steps read.
+    assert view |> element("##{@card}-named-order_id") |> render() =~ ".outputs.order_id"
+    assert has_element?(view, "##{@card}-named-total")
+    view |> element("##{@card}-to-add-named") |> render_click()
 
     assert has_element?(view, "##{@card}-to-0[data-output='body']")
     assert has_element?(view, "##{@card}-to-1[data-output='outputs']")
@@ -188,28 +193,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptTargetTest do
 
     refute Map.has_key?(settings, "target")
 
-    # Reloaded, the list is as saved. Removing the Result row leaves the
-    # Output row alone: the returned value is then discarded, not put back.
+    # Reloaded, the list is as saved. Not writing the returned value leaves
+    # the copy alone: the returned value is then discarded, not put back.
     {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
     assert has_element?(view, "##{@card}-to-1-key[value='order_id']")
-    view |> element("##{@card}-to-0-remove") |> render_click()
+    view |> element("##{@card}-returned-off") |> render_click()
 
     assert has_element?(view, "##{@card}-to-0[data-output='outputs']")
     refute has_element?(view, "##{@card}-to-1")
+    assert has_element?(view, "##{@card}-returned-none")
   end
 
   # An empty To list is explicit: the step writes nothing and only keeps
   # what it returns and sets in `outputs` for the steps after it; Add
   # target on it brings back the default Result row, stored as no key.
-  test "removing the last row stores an empty list; Add target writes the body again",
-       ctx do
+  test "Don't write it stores an empty list; Write it writes the body again", ctx do
     pipeline = pipeline(ctx, %{})
     {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
 
-    view |> element("##{@card}-to-0-remove") |> render_click()
+    view |> element("##{@card}-returned-off") |> render_click()
 
     refute has_element?(view, "##{@card}-to-0")
-    assert view |> element("##{@card}-to-empty") |> render() =~ "Writes nothing"
+    assert view |> element("##{@card}-returned-none") |> render() =~ "Not written"
 
     save(view, pipeline)
     settings = stored(ctx, pipeline)
@@ -219,13 +224,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptTargetTest do
     # Reloaded, the list is still empty, not the default Result row.
     {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
     refute has_element?(view, "##{@card}-to-0")
-    assert has_element?(view, "##{@card}-to-empty")
+    assert has_element?(view, "##{@card}-returned-none")
 
-    view |> element("##{@card}-to-add") |> render_click()
+    view |> element("##{@card}-returned-on") |> render_click()
 
     assert has_element?(view, "##{@card}-to-0[data-output='body']")
     refute has_element?(view, "##{@card}-to-1")
-    refute has_element?(view, "##{@card}-to-empty")
+    refute has_element?(view, "##{@card}-returned-none")
 
     assert has_element?(
              view,
@@ -242,7 +247,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptTargetTest do
   # script that reads no body runs before the status line goes out); the
   # picker offered it to a Request step's status alone, so a stored one
   # showed as "(does not fit here)" and a key change reset it to a variable.
-  test "an Output row may write the response status, and a key change keeps it", ctx do
+  test "a named value may set the response status, and a name change keeps it", ctx do
     pipeline =
       pipeline(ctx, %{
         "source" => "outputs.status = 503\nreturn nil",
@@ -285,8 +290,56 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorScriptTargetTest do
 
     assert has_element?(view, "##{@card}[data-error='true']")
 
-    # The message is at the To list it is about, not in the step's box.
-    assert view |> element("##{@card}-to-error") |> render() =~ "variable needs a name"
+    # The message is at the To it is about, not in the step's box.
+    assert view |> element("##{@card}-to-errors") |> render() =~ "variable needs a name"
     refute has_element?(view, "##{@card}-errors")
+  end
+
+  test "two rows writing one place are flagged as they are picked, in the section's words",
+       ctx do
+    pipeline =
+      pipeline(ctx, %{
+        "source" => "outputs.id = 1\nreturn res.body",
+        "targets" => [
+          %{"output" => "body", "to" => %{"in" => "vars", "name" => "x"}},
+          %{"output" => "outputs", "key" => "id", "to" => %{"in" => "vars", "name" => "y"}}
+        ]
+      })
+
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    refute has_element?(view, "##{@card}-to-errors")
+
+    address = "#{@card}-to-1-loc-target-address"
+
+    view
+    |> element("##{address}")
+    |> render_change(%{"_target" => [address], address => "x"})
+
+    # At the row it is about, its fields marked, in the section's words.
+    error = view |> element("##{@card}-to-1-loc-target-error") |> render()
+    assert error =~ "the returned value"
+    refute error =~ "row 1"
+    assert has_element?(view, "##{address}[aria-invalid='true']")
+    assert has_element?(view, "##{@card}-to-1-loc-target-in.alternera-input-error")
+    refute has_element?(view, "##{@card}-to-errors")
+  end
+
+  test "a named value is copied to a variable-like place; a body it writes is marked", ctx do
+    pipeline =
+      pipeline(ctx, %{
+        "source" => "outputs.id = 1\nreturn nil",
+        "targets" => [%{"output" => "outputs", "to" => %{"in" => "response_body"}}]
+      })
+
+    {:ok, view, _html} = live(ctx.conn, "/pipelines/#{pipeline.id}/edit")
+    kind = "#{@card}-to-0-loc-target-in"
+
+    # The stored body stays offered and selected, marked as writing into
+    # the message; the other bodies and the headers are not offered.
+    assert has_element?(view, "##{kind} option[selected][value='response_body']")
+    refute has_element?(view, "##{kind} option[value='response_headers']")
+    assert has_element?(view, "##{kind} option[value='vars']")
+    assert has_element?(view, "##{@card}-to-0-into-message")
+    assert has_element?(view, "##{@card}-returned-none")
   end
 end

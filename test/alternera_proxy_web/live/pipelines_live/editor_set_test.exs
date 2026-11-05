@@ -102,6 +102,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSetTest do
     refute has_element?(view, "##{@card}-direction")
   end
 
+  test "a new Set step starts with On failure: go on", %{
+    conn: conn,
+    tenant: tenant,
+    pipeline: pipeline
+  } do
+    view = open(conn, pipeline)
+    add_row(view)
+    type_into(view, "#{@card}-value-0-loc-target-address", "X-Env")
+    type_into(view, "#{@card}-value-0-text", "staging")
+    save(view, pipeline)
+
+    assert [%{"plugin" => "set"} = step] =
+             Pipeline
+             |> Ash.get!(pipeline.id, authorize?: false, tenant: tenant.id)
+             |> Flow.split()
+             |> Map.fetch!(:request)
+
+    assert step["on_error"] == "continue"
+    assert has_element?(view, "##{@card} option[value='continue'][selected]")
+  end
+
   test "From, Text and JSON rows are saved with only the keys the plugin reads", %{
     conn: conn,
     tenant: tenant,

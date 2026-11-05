@@ -10,7 +10,9 @@ conversion and budget) and, when it holds any, wraps the result as
 settled, then `put_outputs/5` adds the writes of the step's `outputs`
 rows (`Targets.writes/2`, keyed by name) to whatever the result writes,
 and turns a `{:skip, :no_result}` into an applied step when they write
-anything. A failed run carries none. The step registers `body` and the
+anything. A run that set nothing in `outputs` writes none of them, a row
+without a key (the whole table) included, so a place it points at keeps
+what it had rather than becoming `{}`. A failed run carries none. The step registers `body` and the
 keyed `outputs` output; `Settings.init/1` parses a To list
 (`Targets.parse/3`) into its one `body` row, checked as the single
 `target` always was, and the `outputs` rows (`opts.outputs`); a list of
@@ -22,8 +24,10 @@ it returned and set in `outputs` as its step outputs, as a Request's or
 a Call's empty list does; only a step with neither `target` nor
 `targets` writes its own body by default (`default_target/2`, the
 response body in an Implementation of own steps). `Script.Editor`
-stores an emptied To list that way and shows the default as one Result
-row stored as no key. `Reads.output_names/1` lists the
+shows the `body` row as **Returned value** (one place, or none: an
+emptied list is stored that way) and the `outputs` rows under **Named
+values**, as copies to a variable, an outer pipeline parameter, context
+or the response status; the default place is stored as no key. `Reads.output_names/1` lists the
 `outputs.<name> =` names a source assigns, for the editor's suggestions.
 
 A record script defines a top-level global `each`

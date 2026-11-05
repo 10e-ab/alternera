@@ -731,6 +731,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.TransformEditor do
               role="target"
               label="To"
               error={LocationPicker.error_for(@errors, "target")}
+              errors={@errors}
               side={@side}
               settings={@settings || %{}}
               hints={@location_hints}

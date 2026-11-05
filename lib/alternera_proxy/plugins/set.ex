@@ -30,9 +30,14 @@ defmodule AlterneraProxy.Plugins.Set do
   the rows there, and the runner's own refusal of it fails the step with
   nothing written.
 
-  A row with nothing to read and no `default` is skipped and named in the
-  summary, and so is one whose `from` cannot be read; the other rows go on.
-  A step whose rows were all skipped is skipped.
+  A row with nothing to read and no `default` fails the step with
+  `missing_value`, one whose `from` cannot be read (a body that is not
+  JSON) with `unreadable_value` (`raises/1` names them while a row may),
+  and none of its rows take effect; the step's On failure
+  decides whether the pipeline goes on: a new step starts with go on
+  (`on_error/0`), one stored without a policy fails. A row with a
+  `default` writes it instead and never
+  fails.
 
   A header copied to a variable, a context name or an outer pipeline
   parameter keeps its masking: the summary marks it (`header_vars`,
@@ -255,11 +260,14 @@ defmodule AlterneraProxy.Plugins.Set do
   @impl true
   def stoppable?(_opts), do: false
 
-  # A step that writes only variables and touches no body can run in either
-  # phase of its side.
+  # A step that writes only exchange-level data (variables, outer pipeline
+  # parameters, as a Script's `neutral?/1` counts them) and touches no body
+  # can run in either phase of its side.
   @impl true
   def neutral?(%{direction: direction, rows: rows} = opts),
-    do: rows != [] and requirements(opts) == [direction] and Enum.all?(rows, &(&1.to.in == :vars))
+    do:
+      rows != [] and requirements(opts) == [direction] and
+        Enum.all?(rows, &(&1.to.in in [:vars, :outer]))
 
   # A head step that reads a step output or a variable runs after the body
   # step before it. An Implementation's own steps may also write the response they
@@ -303,52 +311,55 @@ defmodule AlterneraProxy.Plugins.Set do
   defp head(message, opts, context) do
     case run(opts, context) do
       {:ok, writes, summary} -> {:cont, message, %{summary: summary, writes: writes}}
-      {:skip, reason} -> {:skip, reason}
+      {failure, reason} -> missing(failure, reason)
     end
   end
 
   defp body(body, opts, context) do
     case run(opts, context) do
       {:ok, writes, summary} -> {:ok, body, summary, %{writes: writes}}
-      {:skip, reason} -> {:skip, reason}
+      {failure, reason} -> missing(failure, reason)
     end
   end
+
+  # A From row with nothing to read (`missing_value`), or whose source
+  # cannot be read as the row asks (`unreadable_value`: a body that is not
+  # JSON, a path through a value that is not an object), and no If missing
+  # fails the step; its On failure decides whether the pipeline goes on.
+  defp missing(:missing, reason), do: {:error, "missing_value", "Set: #{reason}"}
+  defp missing(:unreadable, reason), do: {:error, "unreadable_value", "Set: #{reason}"}
 
   defp run(%{rows: rows}, context) do
     view =
       (Map.get(context, :view) || Location.empty_view())
       |> Map.put(:limits, %{var_bytes: @unchecked})
 
-    {_view, writes, skipped} =
-      Enum.reduce_while(rows, {view, [], []}, fn row, {view, writes, skipped} ->
-        case value(row, view) do
-          {:ok, value} -> written(row.to, value, view, writes, skipped)
-          {:skip, reason} -> {:cont, {view, writes, [reason | skipped]}}
-        end
-      end)
-
-    case {writes, skipped} do
-      {[], [_ | _]} ->
-        {:skip, skipped |> Enum.reverse() |> Enum.join("; ")}
-
-      {writes, skipped} ->
+    rows
+    |> Enum.reduce_while({:ok, view, []}, fn row, {:ok, view, writes} ->
+      case value(row, view) do
+        {:ok, value} -> written(row.to, value, view, writes)
+        {failure, reason} -> {:halt, {failure, reason}}
+      end
+    end)
+    |> case do
+      {:ok, _view, writes} ->
         writes = Enum.reverse(writes)
-        {:ok, writes, summary(rows, writes, Enum.reverse(skipped))}
+        {:ok, writes, summary(rows, writes)}
+
+      failed ->
+        failed
     end
   end
 
-  defp written(to, value, view, writes, skipped) do
+  defp written(to, value, view, writes) do
     case Location.write(to, value, view) do
-      {:ok, view} -> {:cont, {view, [{to, value} | writes], skipped}}
-      {:error, _reason} -> {:halt, {view, [{to, value} | writes], skipped}}
+      {:ok, view} -> {:cont, {:ok, view, [{to, value} | writes]}}
+      {:error, _reason} -> {:halt, {:ok, view, [{to, value} | writes]}}
     end
   end
 
-  defp summary(rows, writes, skipped) do
-    summary = %{
-      set: Enum.map(writes, fn {to, _value} -> Location.describe(to) end),
-      skipped: skipped
-    }
+  defp summary(rows, writes) do
+    summary = %{set: Enum.map(writes, fn {to, _value} -> Location.describe(to) end)}
 
     case header_marks(rows) do
       marks when marks == %{} -> summary
@@ -375,15 +386,19 @@ defmodule AlterneraProxy.Plugins.Set do
         {:ok, value}
 
       {:error, reason} ->
-        or_default(default, view, "the #{Location.describe(from)} cannot be read: #{reason}")
+        or_default(
+          default,
+          view,
+          {:unreadable, "the #{Location.describe(from)} cannot be read: #{reason}"}
+        )
 
       _nothing ->
-        or_default(default, view, "the #{Location.describe(from)} is not there")
+        or_default(default, view, {:missing, "the #{Location.describe(from)} is not there"})
     end
   end
 
-  defp or_default(nil, _view, reason), do: {:skip, reason}
-  defp or_default(default, view, _reason), do: {:ok, resolved(default, view)}
+  defp or_default(nil, _view, failure), do: failure
+  defp or_default(default, view, _failure), do: {:ok, resolved(default, view)}
 
   # An unresolved reference raises (`Plugin.UnresolvedVariableError`), which
   # fails the step, as in a Transform.
@@ -474,8 +489,35 @@ defmodule AlterneraProxy.Plugins.Set do
   defp described_source(%{"value" => value}) when is_binary(value), do: " to #{value}"
   defp described_source(_row), do: ""
 
-  # It fails with no type of its own: what is wrong with its settings the
-  # save refuses, and what it cannot do when it runs it skips.
+  # A From row without If missing fails with `missing_value` when it has
+  # nothing to read, and with `unreadable_value` when it reads a body or a
+  # path in a value, which may not parse; what is wrong with its settings
+  # the save refuses.
+  # A value that is not there is routine: a new Set step starts with go on
+  # (`Step.initial_policy/1`), stored with it.
   @impl true
+  def on_error, do: :continue
+
+  @impl true
+  def raises(settings) when is_map(settings) do
+    rows = Enum.filter(List.wrap(Map.get(settings, "values")), &may_miss?/1)
+
+    cond do
+      rows == [] -> []
+      Enum.any?(rows, &parses?/1) -> ["missing_value", "unreadable_value"]
+      true -> ["missing_value"]
+    end
+  end
+
   def raises(_settings), do: []
+
+  defp may_miss?(%{"from" => %{}} = row), do: Map.get(row, "default") == nil
+  defp may_miss?(_row), do: false
+
+  # A body, or a path inside a value, is read by parsing it.
+  defp parses?(%{"from" => %{"in" => kind}}) when kind in ["request_body", "response_body"],
+    do: true
+
+  defp parses?(%{"from" => %{"path" => path}}) when is_binary(path) and path != "", do: true
+  defp parses?(_row), do: false
 end

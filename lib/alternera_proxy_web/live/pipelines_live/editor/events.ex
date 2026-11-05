@@ -92,7 +92,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   alias AlterneraProxy.Pipelines.PreviewUpstream
   alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.SiteUpstream
+  alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepEditing
+  alias AlterneraProxy.Pipelines.StepRefs
   alias AlterneraProxy.Pipelines.StepWatchdog
   alias AlterneraProxy.Testing.PipelineTests
   alias AlterneraProxyWeb.Components.ConditionEditor
@@ -2484,7 +2486,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     value = get_in(params, [param, key])
 
     if is_binary(value) and match?({:ok, _, _, _}, EditorTree.find(socket.assigns.sections, key)) do
-      put_paired(socket, with_typed(socket.assigns.sections, field, %{key => value}), param)
+      sections =
+        socket.assigns.sections
+        |> with_typed(field, %{key => value})
+        |> with_renamed_refs(socket.assigns.sections, field, key, value)
+
+      put_paired(socket, sections, param)
     else
       Editor.log(:warning, "PipelinesLive.Editor ignored a #{param} change for #{inspect(key)}")
       {:noreply, socket}
@@ -2498,6 +2505,65 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     )
 
     {:noreply, socket}
+  end
+
+  # A step id typed into its field takes what reads the step along
+  # (`StepRefs.rename/3`): its outputs read by later steps, step
+  # conditions, templates and scripts. Only for an id that is valid, no
+  # other node's and named by nothing yet: a half-typed or taken one, or
+  # one a stale reference already names (`steps.p` of a step since
+  # removed, met while typing `price`), leaves the references where they
+  # are, so they never merge with others. The node remembers the id they
+  # point at (`refs_id`), since the field reports as it is typed and its id
+  # may pass through another step's on the way.
+  defp with_renamed_refs(sections, before, :step_id, key, typed) do
+    new = String.trim(typed)
+
+    with {:ok, node, _list, _index} <- EditorTree.find(before, key),
+         old when is_binary(old) and old != "" <- refs_id(node),
+         nil <- Step.id_error(new),
+         false <- taken_id?(before, key, new),
+         false <- new != old and StepRefs.refers?(before, new) do
+      sections
+      |> StepRefs.rename(old, new)
+      |> keep_stored(sections)
+      |> EditorTree.update_node(key, &Map.put(&1, :refs_id, new))
+    else
+      _no_rename ->
+        case EditorTree.find(before, key) do
+          {:ok, node, _list, _index} ->
+            EditorTree.update_node(sections, key, &Map.put(&1, :refs_id, refs_id(node)))
+
+          :error ->
+            sections
+        end
+    end
+  end
+
+  defp with_renamed_refs(sections, _before, _field, _key, _typed), do: sections
+
+  # A node's `stored` is the settings as loaded (`EditorTree`), which the
+  # rename must not touch: it stands for what is stored until the save.
+  defp keep_stored(renamed, sections) do
+    sections
+    |> EditorTree.walk()
+    |> Enum.reduce(renamed, fn
+      {%{key: key, stored: stored}, _list, _index}, acc ->
+        EditorTree.update_node(acc, key, &Map.put(&1, :stored, stored))
+
+      _other, acc ->
+        acc
+    end)
+  end
+
+  defp refs_id(node), do: String.trim(Map.get(node, :refs_id) || Map.get(node, :step_id) || "")
+
+  defp taken_id?(sections, key, id) do
+    sections
+    |> EditorTree.walk()
+    |> Enum.any?(fn {node, _list, _index} ->
+      node.key != key and Map.get(node, :step_id) == id
+    end)
   end
 
   # The nodes with `field` set to the values typed into their fields, by

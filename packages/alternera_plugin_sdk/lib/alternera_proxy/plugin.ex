@@ -213,6 +213,21 @@ defmodule AlterneraProxy.Plugin do
   default output. `Pipelines.Catalogue` publishes the registration, so
   the editor offers only outputs the plugin registered.
 
+  `output_keys/1` (optional, no keys known when absent) names, for a
+  step's stored settings, the keys a keyed output is known to carry:
+  `%{"outputs" => ["order_id", "priority"]}` for a script that sets them.
+  The editor of a later step offers them when it reads that output; a
+  key it does not list can still be typed, so the answer may be partial.
+
+  ## A step's error policy
+
+  A step stores its error policy as `on_error`, `"fail"` or `"continue"`
+  (go on); one that stores none fails. `on_error/0` (optional, `:fail`
+  when absent) is the policy a new step of the plugin starts with, which
+  the editors store with it: a plugin whose failures are routine, such as
+  a value that is not there, answers `:continue`. A step stored without
+  one still fails, so changing the answer never changes a saved step.
+
   ## Steps that reach outside
 
   `side_effect?/0` (optional, false when absent) says the plugin's steps
@@ -626,6 +641,8 @@ defmodule AlterneraProxy.Plugin do
   @callback tenant_vars?(opts()) :: boolean()
   @callback outputs() :: [output()]
   @callback raises(settings()) :: raises()
+  @callback output_keys(settings()) :: %{String.t() => [String.t()]}
+  @callback on_error() :: :fail | :continue
 
   @optional_callbacks body_required?: 1,
                       request: 3,
@@ -647,7 +664,9 @@ defmodule AlterneraProxy.Plugin do
                       replay_recorded: 2,
                       templates: 1,
                       tenant_vars?: 1,
-                      raises: 1
+                      raises: 1,
+                      output_keys: 1,
+                      on_error: 0
 
   # The major version of this contract. Bumped only for a change the
   # "Compatibility" rules above do not allow; every other change is a minor

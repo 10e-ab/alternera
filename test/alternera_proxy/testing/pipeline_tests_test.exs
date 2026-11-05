@@ -16,6 +16,7 @@ defmodule AlterneraProxy.Testing.PipelineTestsTest do
   alias AlterneraProxy.TestHelpers
   alias AlterneraProxy.Testing.PipelineTest
   alias AlterneraProxy.Testing.PipelineTests
+  alias AlterneraProxy.Testing.PipelineTestStub
 
   setup do
     tenant = TestHelpers.create_tenant()
@@ -371,6 +372,123 @@ defmodule AlterneraProxy.Testing.PipelineTestsTest do
 
     assert [%{pipeline_id: callee_id}] = Enum.filter(imported.stubs, &(&1.kind == :call))
     assert callee_id == callee.id
+  end
+
+  test "renamed steps take the tests' stubs and checks along, a swap included", %{
+    tenant: tenant,
+    admin: admin
+  } do
+    pipeline = add_pipeline(tenant, %{})
+    other = add_pipeline(tenant, %{priority: 300})
+    {:ok, test} = save(exchange(tenant, pipeline), pipeline, admin, tenant)
+
+    stub = fn pipeline_id, step_id ->
+      PipelineTestStub
+      |> Ash.Changeset.for_create(:create, %{
+        pipeline_test_id: test.id,
+        kind: :call,
+        pipeline_id: pipeline_id,
+        step_id: step_id,
+        ordinal: 0,
+        method: "GET",
+        url: "http://token.example/",
+        status_code: 200
+      })
+      |> Ash.create!(tenant: tenant.id, authorize?: false)
+    end
+
+    a = stub.(pipeline.id, "a")
+    b = stub.(pipeline.id, "b")
+    c = stub.(pipeline.id, "c")
+    others = stub.(other.id, "a")
+
+    called = fn pipeline_id, step_id ->
+      %{
+        "type" => "step_called",
+        "operator" => "exactly",
+        "value" => 1,
+        "pipeline_id" => to_string(pipeline_id),
+        "step_id" => step_id
+      }
+    end
+
+    test
+    |> Ash.Changeset.for_update(
+      :update,
+      %{
+        expectations: %{
+          "combinator" => "and",
+          "assertions" => [called.(pipeline.id, "a"), called.(other.id, "a")],
+          "groups" => [%{"combinator" => "or", "assertions" => [called.(pipeline.id, "b")]}]
+        }
+      },
+      tenant: tenant.id,
+      authorize?: false
+    )
+    |> Ash.update!()
+
+    :ok =
+      PipelineTests.rename_steps(tenant.id, pipeline.id, %{"a" => "b", "b" => "a", "c" => "d"})
+
+    test =
+      Ash.load!(Ash.get!(PipelineTest, test.id, tenant: tenant.id, authorize?: false), :stubs,
+        tenant: tenant.id,
+        authorize?: false
+      )
+
+    steps = Map.new(test.stubs, &{&1.id, &1.step_id})
+
+    assert Map.take(steps, [a.id, b.id, c.id, others.id]) ==
+             %{a.id => "b", b.id => "a", c.id => "d", others.id => "a"}
+
+    assert [%{"step_id" => "b"}, %{"step_id" => "a"}] = test.expectations["assertions"]
+    assert [%{"assertions" => [%{"step_id" => "a"}]}] = test.expectations["groups"]
+  end
+
+  test "a save leaves the tests alone for a step renamed onto a removed step's id", %{
+    tenant: tenant,
+    admin: admin
+  } do
+    pipeline = add_pipeline(tenant, %{})
+    {:ok, test} = save(exchange(tenant, pipeline), pipeline, admin, tenant)
+
+    stub = fn step_id ->
+      PipelineTestStub
+      |> Ash.Changeset.for_create(:create, %{
+        pipeline_test_id: test.id,
+        kind: :call,
+        pipeline_id: pipeline.id,
+        step_id: step_id,
+        ordinal: 0,
+        method: "GET",
+        url: "http://token.example/",
+        status_code: 200
+      })
+      |> Ash.create!(tenant: tenant.id, authorize?: false)
+    end
+
+    removed = stub.("a")
+    renamed = stub.("b")
+    moved = stub.("c")
+
+    step = &%{"plugin" => "set", "id" => &1, "settings" => %{}}
+    before = %{pipeline | before: [step.("a"), step.("b"), step.("c")]}
+    saved = %{pipeline | before: [step.("a"), step.("d")]}
+
+    log = [
+      %{"type" => "set_node", "field" => "step_id", "target" => "b", "to" => "a"},
+      %{"type" => "set_node", "field" => "step_id", "target" => "c", "to" => "d"}
+    ]
+
+    assert :ok = AlterneraProxy.Editing.Kinds.Pipeline.saved(before, saved, log)
+
+    steps =
+      PipelineTestStub
+      |> Ash.read!(tenant: tenant.id, authorize?: false)
+      |> Map.new(&{&1.id, &1.step_id})
+
+    assert Map.take(steps, [removed.id, renamed.id, moved.id]) ==
+             %{removed.id => "a", renamed.id => "b", moved.id => "d"}
   end
 
   test "a test goes with its pipeline", %{tenant: tenant, admin: admin} do

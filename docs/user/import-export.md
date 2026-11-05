@@ -73,6 +73,11 @@ in one environment is what goes live in the next.
    target does not have, and an access block that names a proxy user the
    target does not have. Those steps fail when they run, and the block
    refuses that caller, so import or create what they need first.
+   Tick **Keep this environment's access** when access is set up apart in
+   each environment: a pipeline the target has then keeps its own access
+   settings (groups, proxy users, scopes), and only a new one takes the
+   file's, so it never arrives open to anyone. A group or proxy user the
+   target does not have lets no one in until you change its access.
 4. The release appears on the target as **Ready**, marked **imported**.
    Pick it under **Preview traffic gets**, make a **New token (30
    days)**, and try it on real traffic.

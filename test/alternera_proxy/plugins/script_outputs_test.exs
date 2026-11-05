@@ -95,4 +95,40 @@ defmodule AlterneraProxy.Plugins.ScriptOutputsTest do
     assert {:error, ["Script: a record script (each) cannot write outputs rows"]} =
              Script.init(Map.put(record, "targets", [to_var("n", "n")]))
   end
+
+  # A row for the whole table pointed at a body replaced it with `{}` when
+  # the script set nothing in `outputs`.
+  test "a script that sets nothing in outputs writes none of its rows, a whole-table one included" do
+    step = %{
+      "plugin" => "script",
+      "settings" => %{
+        "language" => "lua",
+        "direction" => "response",
+        "source" => "local i = json.decode(res.body)\nreturn json.encode({b = i.a})",
+        "targets" => [%{"output" => "outputs", "to" => %{"in" => "response_body"}}]
+      }
+    }
+
+    pipeline = Map.merge(%{id: "p", name: "s", tenant_id: nil}, Runner.prepare(%{after: [step]}))
+
+    exchange =
+      Map.put(Runner.exchange(nil), :response, %{
+        status: 200,
+        headers: %{"content-type" => "application/json"}
+      })
+
+    result =
+      Runner.run_body([pipeline], :response_body, ~s({"a":1}), "application/json", exchange)
+
+    assert result.status == :cont
+    assert result.body == ~s({"a":1})
+  end
+
+  test "output_keys: the names the script sets in outputs, none without any" do
+    assert Script.output_keys(%{"source" => "outputs.a = 1\noutputs.b = 2\noutputs.a = 3"}) ==
+             %{"outputs" => ["a", "b"]}
+
+    assert Script.output_keys(%{"source" => "return req.body"}) == %{}
+    assert Script.output_keys(%{}) == %{}
+  end
 end

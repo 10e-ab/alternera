@@ -12,8 +12,8 @@ defmodule AlterneraProxy.Pipelines.Raises do
       knows (a script's computed `fail(...)` type, a called pipeline's).
     * A Throttle container raises `throttled` and a Circuit breaker
       container `circuit_open`, for the calls of the steps inside.
-    * A step whose `on_error` is `continue` raises nothing: it records the
-      failure and goes on.
+    * A step whose `on_error` is `continue` (`Step.policy/1`) raises
+      nothing: it records the failure and goes on.
     * A try catches a type when one of its catches lists it (or lists
       none) with no `when` conditions and does not propagate; a catch with
       conditions may let it through, so the type stays in the list. What a
@@ -36,6 +36,7 @@ defmodule AlterneraProxy.Pipelines.Raises do
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Runner.Error
+  alias AlterneraProxy.Pipelines.Step
 
   @type source :: %{id: String.t() | nil, path: String.t(), plugin: String.t() | nil}
   @type entry :: %{type: String.t(), status: String.t(), from: [source()]}
@@ -167,7 +168,7 @@ defmodule AlterneraProxy.Pipelines.Raises do
   end
 
   defp step_types(node) do
-    if get(node, "on_error") in ["continue", :continue] do
+    if Step.policy(node) == "continue" do
       []
     else
       plugin = get(node, "plugin")

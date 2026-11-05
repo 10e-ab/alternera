@@ -161,6 +161,11 @@ defmodule AlterneraProxy.Pipelines.ErrorAnswer do
     do: "A pipeline or resource the pipeline needs was not found."
 
   def sentence("depth_exceeded", _status), do: "Pipeline calls nested too deep."
+  def sentence("missing_value", _status), do: "A value a pipeline step reads is missing."
+
+  def sentence("unreadable_value", _status),
+    do: "A value a pipeline step reads could not be read."
+
   def sentence("input_error", _status), do: "A value a pipeline takes is missing or not valid."
   def sentence("failed", _status), do: "The pipeline failed."
   def sentence("store_key_not_found", _status), do: "A stored value was not found."

@@ -262,8 +262,87 @@ defmodule AlterneraProxy.Pipelines.ReleaseExportTest do
     assert [] = Ash.read!(Pipeline, tenant: ctx.prod.id, authorize?: false)
   end
 
-  defp import!(yaml, tenant, user),
-    do: Importer.apply_import(yaml, tenant.id, :create_only, actor: user)
+  defp import!(yaml, tenant, user, opts \\ []),
+    do: Importer.apply_import(yaml, tenant.id, :create_only, [actor: user] ++ opts)
+
+  describe "keeping this environment's access" do
+    defp access!(pipeline, tenant, groups, scopes) do
+      pipeline
+      |> Ash.Changeset.for_update(:update, %{access_groups: groups, access_scopes: scopes},
+        tenant: tenant.id,
+        authorize?: false
+      )
+      |> Ash.update!(tenant: tenant.id)
+    end
+
+    defp access_by_name(tenant) do
+      Pipeline
+      |> Ash.read!(tenant: tenant.id, authorize?: false)
+      |> Map.new(&{&1.name, {&1.access_groups, &1.access_scopes}})
+    end
+
+    setup ctx do
+      ctx.dev |> pipeline!(ctx.dev_user, "Moved", 10) |> access!(ctx.dev, ["dev-team"], ["dev"])
+      ctx.dev |> pipeline!(ctx.dev_user, "New", 20) |> access!(ctx.dev, ["dev-team"], [])
+      {_release, yaml} = exported!(ctx)
+
+      {:ok, prod} = Releases.turn_on(ctx.prod, ctx.prod_user)
+      prod |> pipeline!(ctx.prod_user, "Moved", 10) |> access!(prod, ["prod-team"], ["prod"])
+
+      %{yaml: yaml, prod: prod}
+    end
+
+    test "on request, a pipeline here keeps its access and a new one takes the file's", ctx do
+      assert {:ok, %{release: _number}} =
+               import!(ctx.yaml, ctx.prod, ctx.prod_user, keep_access: true)
+
+      assert access_by_name(ctx.prod) == %{
+               "Moved" => {["prod-team"], ["prod"]},
+               "New" => {["dev-team"], []}
+             }
+    end
+
+    test "a kept proxy user grant stays, though the file names a user of the same name", ctx do
+      dev_svc = create_proxy_user(ctx.dev, %{display_name: "svc"})
+      prod_svc = create_proxy_user(ctx.prod, %{display_name: "svc"})
+      other = create_proxy_user(ctx.prod, %{display_name: "other"})
+
+      grant = fn tenant, name, user ->
+        Pipeline
+        |> Ash.read!(tenant: tenant.id, authorize?: false)
+        |> Enum.find(&(&1.name == name))
+        |> Ash.Changeset.for_update(:update, %{access_proxy_users: [to_string(user.id)]},
+          tenant: tenant.id,
+          authorize?: false
+        )
+        |> Ash.update!(tenant: tenant.id)
+      end
+
+      grant.(ctx.dev, "Moved", dev_svc)
+      {_release, yaml} = exported!(ctx)
+      grant.(ctx.prod, "Moved", other)
+
+      assert {:ok, %{release: _number}} =
+               import!(yaml, ctx.prod, ctx.prod_user, keep_access: true)
+
+      moved =
+        Pipeline
+        |> Ash.read!(tenant: ctx.prod.id, authorize?: false)
+        |> Enum.find(&(&1.name == "Moved"))
+
+      assert moved.access_proxy_users == [to_string(other.id)]
+      refute to_string(prod_svc.id) in moved.access_proxy_users
+    end
+
+    test "by default the file's access is written", ctx do
+      assert {:ok, %{release: _number}} = import!(ctx.yaml, ctx.prod, ctx.prod_user)
+
+      assert access_by_name(ctx.prod) == %{
+               "Moved" => {["dev-team"], ["dev"]},
+               "New" => {["dev-team"], []}
+             }
+    end
+  end
 
   defp calling!(tenant, user, name, called) do
     Pipeline

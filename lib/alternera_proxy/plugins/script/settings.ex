@@ -97,7 +97,7 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
     [
       %{
         name: "body",
-        label: "Result",
+        label: "Returned value",
         description: "What the script returns, with the content type it sets",
         kind: :body,
         keyed?: false,
@@ -105,7 +105,7 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
       },
       %{
         name: "outputs",
-        label: "Output",
+        label: "Named value",
         description:
           "A value the script sets in its outputs table, by name (outputs.order_id = …)",
         kind: :value,

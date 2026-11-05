@@ -899,6 +899,12 @@
   .alternera-flow-node-inactive {
     @apply border-dashed opacity-60;
   }
+  /* Edit mode: a step a refused save names (`FlowEditing.save_errors/2`),
+   * until it is fixed; its "Fix to save" pill says so in words. */
+  .alternera-flow-node-unsaveable,
+  .alternera-flow-container.alternera-flow-node-unsaveable {
+    @apply border-2 border-orange-500 dark:border-orange-400;
+  }
   /* The Preview's overlay: a node that did not run on the exchange while
    * its pipeline did. */
   .alternera-flow-node-idle {

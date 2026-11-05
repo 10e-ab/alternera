@@ -75,4 +75,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepOutputsTest do
     assert has_element?(view, "#pipeline-step-before-1-loc-source-address[value='a']")
     assert has_element?(view, "#pipeline-step-read-first-body")
   end
+
+  test "a script's named values are offered as the key of its outputs", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    script = %{
+      "id" => "calc",
+      "plugin" => "script",
+      "settings" => %{
+        "direction" => "request",
+        "source" => "outputs.order_id = 1\noutputs.priority = true\nreturn nil"
+      }
+    }
+
+    source = %{"in" => "steps", "id" => "calc", "output" => "outputs", "key" => "order_id"}
+    pipeline = create_pipeline(tenant, [script, transform("second", %{"source" => source})])
+
+    {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+    key = "#pipeline-step-before-1-loc-source-key"
+    assert has_element?(view, "#{key}[value='order_id']")
+    assert has_element?(view, ~s|#{key}[data-suggestions='["order_id","priority"]']|)
+  end
 end

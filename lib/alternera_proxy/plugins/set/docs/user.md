@@ -46,10 +46,17 @@ to a pipeline from [**Pipelines**](app:/pipelines).
   is nothing to read, in the same forms as a value.
 
 Rows run in order, and each sees what the rows before it wrote. A row
-with nothing to read and no **If missing** is skipped and named on the
-step's record; the other rows go on. A step whose rows were all skipped
-is skipped. A write that fails fails the step, and none of its rows take
-effect.
+with nothing to read and no **If missing** fails the step with the error
+type `missing_value`, which names what was missing, and one whose source
+cannot be read as asked (a body that is not JSON, a path through a value
+that is not an object) with `unreadable_value`; none of its rows take
+effect, and the same goes for a write that fails. The step's **On failure**
+decides what follows. A Set step added in the editor or on the canvas
+starts with **on failure: go on** (`on_error: continue`), so the request
+carries on without the step's values; **on failure: fail**, also what a
+step stored without `on_error` does, stops it, for
+[On error](pipelines.md#when-a-step-fails) to handle. A row whose value may be absent and should not stop anything
+takes an **If missing**: with one, the row writes it and never fails.
 
 A step with a row on its section's own body runs on the body, all its
 rows with it, as a Transform does: the proxy holds the body, and the

@@ -257,6 +257,42 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditorTest do
     refute has_element?(view, "#{@editor} [id$='-type'][value='denied']")
   end
 
+  test "a step's From offers the steps before it, as the pipeline editor does", %{
+    conn: conn,
+    tenant: tenant,
+    pipeline: pipeline
+  } do
+    first = %{"id" => "first", "plugin" => "transform", "settings" => %{"actions" => []}}
+
+    second = %{
+      "id" => "second",
+      "plugin" => "transform",
+      "settings" => %{
+        "actions" => [],
+        "source" => %{"in" => "steps", "id" => "first", "output" => "body"}
+      }
+    }
+
+    pipeline
+    |> Ash.Changeset.for_update(:update, %{before: [first, second, @deny]},
+      authorize?: false,
+      tenant: tenant.id
+    )
+    |> Ash.update!(tenant: tenant.id)
+
+    {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+    render_hook(view, "select_node", %{"path" => "before/1"})
+    html = view |> element(@editor) |> render()
+
+    assert html =~ ~s(value="steps:first:body")
+    assert html =~ "first · Result"
+    refute html =~ "not a step before this one"
+
+    # The first step has nothing before it to read.
+    render_hook(view, "select_node", %{"path" => "before/0"})
+    refute view |> element(@editor) |> render() =~ "Step output"
+  end
+
   describe "a redraw while typing" do
     # The flow's draw of the last change is held back, as it is for the
     # moment after a change that the dry run's result can land in.

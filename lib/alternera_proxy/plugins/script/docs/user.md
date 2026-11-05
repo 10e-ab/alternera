@@ -137,7 +137,7 @@ as `target`; among the Implementation's
 [own steps](pipelines.md#an-implementation-of-its-own) the response
 body, so what the script returns is the response, with its second value
 (or the type `json.encode` gives) as its `Content-Type`. A step with no
-`target` and no `targets` shows that default as one **Result** row.
+`target` and no `targets` shows that default under **Returned value**.
 What the chunk returns is written there:
 
 | Returned | Result |
@@ -147,9 +147,15 @@ What the chunk returns is written there:
 | a value and a second string | the value as above; for a body target the second is the message's new `Content-Type`, for any other target it is ignored, so a script written for a body can be pointed at a variable as it is |
 | nothing, or `nil` | the target as it was; the values set in `outputs` are still written and kept |
 
-A script can also hand over named values: it sets them in the global
-table `outputs`, and **To**, a [list](plugin-request.md) like a Request
-step's, says where each goes:
+A script can also hand facts to the steps after it without touching the
+message: **named values**, set in the global table `outputs`. The steps
+after it read them as
+[step outputs](pipelines.md#step-outputs), `steps.<id>.outputs.<name>`,
+with nothing to set up; in a picker they are the step's **Named value**,
+whose name field suggests the names the script sets. Under **Named values** the editor lists the
+names the script sets; **Copy a value to a variable** also writes one to
+a variable (or an outer pipeline parameter, context, or on the response
+side the status), for something that needs a `${var.…}`:
 
 ```
 local order = json.decode(res.body)
@@ -175,27 +181,34 @@ targets:
       name: priority
 ```
 
-A **Result** row is where the returned value goes, at most one; an
-**Output** row names one value of `outputs` by its key. The editor
-suggests the names the script sets with `outputs.<name> =`; a name set
-another way (`outputs["order-id"]`) can still be typed. A value is
+The returned value goes to one place at most, stored as the `body` row;
+each copy of a named value is an `outputs` row naming it by its key. The
+editor suggests the names the script sets with `outputs.<name> =`; a
+name set another way (`outputs["order-id"]`) can still be typed. A row
+without a name copies the whole table as one object. A value is
 converted as a returned value written to a variable is: any JSON value,
 a table becoming an object or an array; a function or another value JSON
 cannot hold fails the step. A name the script did not set writes
-nothing. A list with Output rows and no Result row throws the returned
-value away, so such a step holds no body for it and runs on the head.
-Removing every row leaves an empty list, stored as `targets: []`, and
-the editor says under **To** that the step writes nothing: it only keeps
-what it returned and set in `outputs` for the steps after it
-([step outputs](pipelines.md#step-outputs), `steps.<id>.body` and
+nothing, and a script that set nothing in `outputs` writes none of its
+copies, a whole-table one included. Two rows may not write the same
+place: the editor says so as you pick it, and the save refuses it. A
+refusal about one row shows at that row, its fields outlined in red.
+
+**Don't write it** under **Returned value** throws the returned value
+away, so a step that does not read the body itself holds none for it and
+runs on the head; with no copies either it is stored as `targets: []`,
+and the step writes nothing: it only keeps what it returned and set in
+`outputs` for the steps after it (`steps.<id>.body` and
 `steps.<id>.outputs.<name>`). An empty list never means the default
-body; **Add target** on it brings the default **Result** row back. On
-the response side such a step can set the status: an Output row to
-**Response status** (`{"in": "response_status"}`) writes the value as
-the status code, `outputs.status = 503`. A step that holds the body runs
-after the status line is set and cannot. A script that fails writes
-none of its outputs. A [record script](#a-script-per-record) (`each`)
-takes no Output rows.
+body; **Write it** brings the default place back. On the response side
+such a step can set the status: a copy to **Response status**
+(`{"in": "response_status"}`) writes the value as the status code,
+`outputs.status = 503`. A step that holds the body runs after the status
+line is set and cannot. A copy stored to a body or a header still works
+and is marked as writing into the message, which is the returned
+value's job. A script that fails writes none of its outputs. A
+[record script](#a-script-per-record) (`each`) takes no copies of named
+values.
 
 `return res.body` on a response step sends the body on unchanged. The
 proxy writes a new `Content-Length` for a new body, and compresses it

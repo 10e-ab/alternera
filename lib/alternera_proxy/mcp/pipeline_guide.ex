@@ -61,7 +61,9 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
                           | {"to": <location>, "value": <value>}...]}
     each row writes one place, in order, seeing what earlier rows wrote;
     a value or default is text (a template) or any JSON, written as it is.
-    A row with nothing to read and no default is skipped. A row on the
+    A row with nothing to read and no default fails the step with
+    missing_value, nothing written; give the step "on_error": "continue"
+    to go on past it, as the editor does for a new set step. A row on the
     section's own body runs the whole step on the body, where the query
     and the response status cannot be written: put those in their own step.
     """,

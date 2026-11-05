@@ -41,11 +41,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.Sessions
+  alias AlterneraProxy.Editing.StepRename
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepEditing
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxyWeb.Components.ConditionEditor
@@ -990,6 +992,37 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   def node_fields?(_state, _node), do: false
 
   @doc """
+  What the draft's save check says about a node of the flow's own
+  pipeline (`draft.errors`, by step id), once a save was refused
+  (`save_tried?`), as the name's errors show: the canvas marks the step
+  and its details say what and where. Empty otherwise, and empty again as
+  each is fixed.
+  """
+  @spec save_errors(FlowState.t(), map()) :: [String.t()]
+  def save_errors(state, node), do: state |> save_errors() |> node_save_errors(node)
+
+  @doc "The draft's save check by step id once a save was refused (`save_errors/2`), else none."
+  @spec save_errors(FlowState.t()) :: %{String.t() => [String.t()]}
+  def save_errors(%{save_tried?: true, editing?: true, draft: %{errors: %{} = errors}}),
+    do: errors
+
+  def save_errors(_state), do: %{}
+
+  @doc "A node's messages in `save_errors/1`'s map."
+  @spec node_save_errors(map(), map()) :: [String.t()]
+  def node_save_errors(errors, %{path: path, step_id: id})
+      when is_binary(id) and map_size(errors) > 0 do
+    # A wrapper's or a callee's node carries a scope in its path
+    # (`FlowGraph.build/2`): it is not in this draft.
+    case FlowState.split_scope(path) do
+      {nil, _local} -> Map.get(errors, id, [])
+      _scoped -> []
+    end
+  end
+
+  def node_save_errors(_errors, _node), do: []
+
+  @doc """
   Sets a node's `"step_id"`, `"description"`, `"on_error"` or
   `"timeout_ms"` (`set_node`), by its path in the flow: a value the draft
   refuses (an id taken, or not one) says why in the notice row; an empty
@@ -1033,10 +1066,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
     {result, state} =
       try_ops(
         state,
-        fn state, _doc ->
+        fn state, doc ->
           case FlowGraph.find(state.flow, path) do
             %{step_id: id} when is_binary(id) ->
-              {:ok, [%{"type" => "set_node", "id" => id, "field" => field, "value" => value}]}
+              set = %{"type" => "set_node", "id" => id, "field" => field, "value" => value}
+
+              # A new step id takes what reads the step along, in the same
+              # change. The id goes first, so a refused id changes nothing;
+              # the rest are applied one by one after it (`apply_each/2`).
+              if field == "step_id" and is_binary(value),
+                do: {:ok, [set | StepRename.ops(doc, id, value)]},
+                else: {:ok, [set]}
 
             _gone ->
               {:error, "That step is no longer in the flow."}
@@ -1125,7 +1165,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
     with {:ok, plugin} <- PluginRegistry.fetch(plugin_id),
          true <- PluginRegistry.licensed?(plugin),
          true <- plugin_offered?(plugin, side, list) do
-      {:ok, %{"plugin" => plugin_id, "settings" => NewStep.initial_settings(plugin_id, side, [])}}
+      # A new step starts with its plugin's policy (`Step.initial_policy/1`),
+      # stored as any other: go on for a Set step.
+      {:ok,
+       %{"plugin" => plugin_id, "settings" => NewStep.initial_settings(plugin_id, side, [])}
+       |> put_initial_policy(plugin_id)}
     else
       _not_offered ->
         Logger.warning("Pipeline flow: #{inspect(plugin_id)} is not offered on #{side}")
@@ -1136,6 +1180,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   defp new_node(picked, _side, _list) do
     Logger.warning("Pipeline flow: #{inspect(picked)} is not a step to add")
     {:error, "That cannot be added here."}
+  end
+
+  defp put_initial_policy(node, plugin_id) do
+    case Step.initial_policy(plugin_id) do
+      "continue" -> Map.put(node, "on_error", "continue")
+      _fail -> node
+    end
   end
 
   @doc """
@@ -1298,7 +1349,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
 
     state
     |> FlowState.refresh(user)
-    |> Map.merge(%{edit_notice: notice, edit_gen: state.edit_gen + 1})
+    |> Map.merge(%{edit_notice: notice, edit_gen: state.edit_gen + 1, save_tried?: false})
     |> FlowTests.ensure(user)
     |> FlowTestActions.run_after_save()
   end

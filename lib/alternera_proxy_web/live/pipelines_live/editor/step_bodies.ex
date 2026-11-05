@@ -173,6 +173,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
             granted_proxy_users={@ctx.granted_proxy_users}
             editing_in={@editing_in}
             steps_before={Map.get(@ctx.steps_before, @node.key, [])}
+            step_id={Map.get(@ctx.info, @node.key, %{id: nil}).id}
             cache_ids={@ctx.cache_ids}
             pair={Map.get(@ctx.pairs, @node.key)}
             notify={@ctx.myself}

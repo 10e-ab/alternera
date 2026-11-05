@@ -680,6 +680,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
 
     defp ids(nodes), do: Enum.map(nodes, & &1["id"])
 
+    test "a Set step added on the canvas is stored with go on, others fail",
+         %{conn: conn, pipeline: pipeline, key: key} do
+      view = conn |> open(pipeline) |> edit()
+
+      render_hook(view, "flow_add_at", %{"list" => "before", "index" => "2"})
+      render_hook(view, "flow_add", %{"picked" => "set"})
+      render_hook(view, "flow_add_at", %{"list" => "before", "index" => "3"})
+      render_hook(view, "flow_add", %{"picked" => "transform"})
+
+      assert [_rw, _tf, set, transform] = draft_document(key)["before"]
+      assert set["on_error"] == "continue"
+      refute Map.has_key?(transform, "on_error")
+
+      render_hook(view, "select_node", %{"path" => "before/2"})
+      assert has_element?(view, "[id$='-node-on-error'] option[value='continue'][selected]")
+    end
+
     test "a step's error policy and timeout are fields in edit mode",
          %{conn: conn, pipeline: pipeline, key: key} do
       view = conn |> open(pipeline) |> edit()
@@ -953,6 +970,188 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
 
       assert has_element?(view, "#pipeline-flow-edit-notice", "Nothing goes beside")
       assert ids(draft_document(key)["implementation"]) == ["upstream"]
+    end
+  end
+
+  describe "renaming a step" do
+    test "takes a later step's From, a step condition and a template along",
+         %{conn: conn, tenant: tenant, pipeline: pipeline, key: key} do
+      calc = %{
+        "id" => "calc",
+        "plugin" => "transform",
+        "settings" => %{"target" => %{"in" => "vars", "name" => "calc"}, "actions" => []}
+      }
+
+      reader = %{
+        "id" => "reader",
+        "plugin" => "transform",
+        "settings" => %{
+          "source" => %{"in" => "steps", "id" => "calc", "output" => "body"},
+          "target" => %{"in" => "vars", "name" => "seen"},
+          "actions" => []
+        }
+      }
+
+      branch = %{
+        "when" => [
+          %{
+            "type" => "step",
+            "id" => "calc",
+            "output" => "body",
+            "operator" => "equals",
+            "value" => "${steps.calc.body}"
+          }
+        ],
+        "steps" => []
+      }
+
+      pipeline
+      |> Ash.Changeset.for_update(
+        :update,
+        %{before: [calc, reader, %{"id" => "pick", "type" => "choice", "branches" => [branch]}]},
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.update!()
+
+      view = conn |> open(pipeline) |> edit()
+      render_hook(view, "select_node", %{"path" => "before/0"})
+
+      render_hook(view, "flow_set_node", %{
+        "_target" => ["step_id"],
+        "path" => "before/0",
+        "step_id" => "price"
+      })
+
+      assert [%{"id" => "price"}, read, pick] = draft_document(key)["before"]
+      assert read["settings"]["source"]["id"] == "price"
+
+      assert [%{"id" => "price", "value" => "${steps.price.body}"}] =
+               pick["branches"] |> hd() |> Map.fetch!("when")
+    end
+
+    test "a save takes the pipeline's tests along", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      calc = %{
+        "id" => "calc",
+        "plugin" => "transform",
+        "settings" => %{"target" => %{"in" => "vars", "name" => "calc"}, "actions" => []}
+      }
+
+      pipeline
+      |> Ash.Changeset.for_update(:update, %{before: [calc]},
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.update!()
+
+      check = %{
+        "type" => "step_called",
+        "operator" => "exactly",
+        "value" => 1,
+        "pipeline_id" => to_string(pipeline.id),
+        "step_id" => "calc"
+      }
+
+      test =
+        AlterneraProxy.Testing.PipelineTest
+        |> Ash.Changeset.for_create(:create, %{
+          pipeline_id: pipeline.id,
+          name: "calc is called",
+          input: %{
+            "method" => "GET",
+            "url" => "http://x.example/",
+            "headers" => %{},
+            "body" => ""
+          },
+          expectations: %{"combinator" => "and", "assertions" => [check], "groups" => []},
+          stubs: [
+            %{
+              kind: :call,
+              pipeline_id: pipeline.id,
+              step_id: "calc",
+              ordinal: 0,
+              method: "GET",
+              url: "http://token.example/",
+              status_code: 200
+            }
+          ]
+        })
+        |> Ash.create!(tenant: tenant.id, authorize?: false)
+
+      view = conn |> open(pipeline) |> edit()
+
+      render_hook(view, "flow_set_node", %{
+        "_target" => ["step_id"],
+        "path" => "before/0",
+        "step_id" => "price"
+      })
+
+      view |> element("#pipeline-flow-edit-save") |> render_click()
+      assert [%{"id" => "price"}] = stored(tenant, pipeline).before
+
+      test =
+        AlterneraProxy.Testing.PipelineTest
+        |> Ash.get!(test.id, tenant: tenant.id, authorize?: false)
+        |> Ash.load!(:stubs, tenant: tenant.id, authorize?: false)
+
+      assert [%{step_id: "price"}] = test.stubs
+      assert [%{"step_id" => "price"}] = test.expectations["assertions"]
+    end
+  end
+
+  describe "a refused save" do
+    test "marks the step it names, and its details say where",
+         %{conn: conn, tenant: tenant, pipeline: pipeline} do
+      calc = %{
+        "id" => "calc",
+        "plugin" => "transform",
+        "settings" => %{"target" => %{"in" => "vars", "name" => "calc"}, "actions" => []}
+      }
+
+      reader = %{
+        "id" => "reader",
+        "plugin" => "transform",
+        "settings" => %{
+          "source" => %{"in" => "steps", "id" => "calc", "output" => "body"},
+          "target" => %{"in" => "vars", "name" => "seen"},
+          "actions" => []
+        }
+      }
+
+      pipeline
+      |> Ash.Changeset.for_update(:update, %{before: [calc, reader]},
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.update!()
+
+      view = conn |> open(pipeline) |> edit()
+      render_hook(view, "flow_remove", %{"path" => "before/0"})
+
+      card = ~s|[data-flow-node="before/0"]|
+      # Not before a save was tried, as the name's errors.
+      refute has_element?(view, card <> ".alternera-flow-node-unsaveable")
+
+      view |> element("#pipeline-flow-edit-save") |> render_click()
+
+      assert has_element?(view, "#pipeline-flow-edit-notice", "Not saved")
+      assert has_element?(view, card <> ".alternera-flow-node-unsaveable", "Fix to save")
+
+      render_hook(view, "select_node", %{"path" => "before/0"})
+
+      assert has_element?(
+               view,
+               ~s|#pipeline-flow-step-editor[data-save-errors]|,
+               "step calc, which is not a step of this pipeline"
+             )
+
+      # A Discard takes the mark away with the draft's changes.
+      view |> element("#pipeline-flow-edit-discard") |> render_click()
+      refute has_element?(view, ".alternera-flow-node-unsaveable")
     end
   end
 

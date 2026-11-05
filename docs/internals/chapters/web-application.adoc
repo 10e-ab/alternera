@@ -238,6 +238,39 @@ the feature's session-protocol contract) applied by the pure
 `Document.apply/2`. There is no merging: a field set twice keeps the
 second value, and an operation on something removed is refused as `:gone`.
 
+A step's new id takes what reads the step along
+(`Pipelines.StepRefs.rename/3`: step output locations, `step`
+conditions, `${steps.<id>…}` templates, a script's `steps["<id>"]` and
+`steps.<id>`, the Lua forms only in a text under `"source"`, the one
+setting that holds a script). The Parallel editor rewrites its tree as
+the id is typed, once it is valid, no other node's and named by no
+reference yet, and keeps the id the references point at on the node
+(`refs_id`) so that a typed id passing through another step's, or a
+stale reference's, leaves those references alone; `Editing.Diff` then
+sends the changed settings and conditions like any other edit. The
+canvas sends the `set_node` followed by `Editing.StepRename.ops/3` (a
+`set_settings`, `replace_condition` or `set_cache` per changed node),
+applied one by one (`apply_each/2`): a refused id moves nothing, but a
+later operation refused (its node removed meanwhile) leaves the ones
+before it applied. `Document.apply/2` itself renames nothing: an API or
+MCP `set_node` changes the step alone.
+
+A save takes the pipeline tests along. The session's log records each
+`set_node` of a `step_id` with its new id; after a successful update the
+session calls its kind's optional `saved/3` with the log, and
+`Editing.Kinds.Pipeline` turns the entries since the last save into
+`%{old id => id now}` (`DraftDiff.step_renames/1`: a chain counts once,
+a swap both ways) and hands them to `Testing.PipelineTests.rename_steps/3`,
+leaving out, with a warning in the log, a rename onto an id the stored
+pipeline had and the save removed: the tests still name the removed step
+by it, and moving the renamed step's there would mix the two up.
+That rewrites, as the system, every stub whose `{pipeline_id, step_id}`
+names a renamed step (through `~<id>` first when one new id is another's
+old one, so the stubs' unique call index never sees two at once) and
+every expectation map with that pair, in any test of the tenant. It runs
+before the save returns, so the tests run after a save already see the
+new ids.
+
 ifdef::env-github[]
 image::images/editing-session.svg[editing session]
 endif::[]
@@ -691,7 +724,15 @@ draws a change a moment after it, and draws its details in between for
 its own reasons (a dry run's result arriving), so while unlocked the
 plugin's editor gets the settings it last reported, not the flow's
 copy; a draft change that is none of those it reported is someone
-else's, and replaces them. The match
+else's, and replaces them. Once a save is refused (`save_tried?`), the
+session's save check (`draft.errors`, messages by step id) marks each
+step it names (`FlowEditing.save_errors/2`: a node of the draft's own
+pipeline, its path unscoped) with `alternera-flow-node-unsaveable` and a
+pill, and its details put each message where it belongs: an `id`,
+`description`, `on_error` or `timeout_ms` message under that field, the
+rest to the plugin's editor as `errors` (which marks a From or To row
+itself) and, those not about a row, in `StepFields.step_errors/1` at the
+top of Configuration. The marks follow the check as it changes. The match
 (`FlowMatchPanel`, the canvas's Match box) edits the host with
 `set_meta`, in the editor's `HostPatternField` (`set_host_mode`: Any
 host stores `*` and keeps the typed host in `typed_host`, Specific hosts

@@ -171,6 +171,9 @@ defmodule AlterneraProxy.ExportImport.Importer do
   happened per group (`:tests`, `:pipelines`, `:settings`), and each group's
   `:errors` lists one `"<name>: <reason>"` line per failed entry, in the
   order the file has them.
+
+  `keep_access: true` writes the file's access blocks only for a pipeline
+  the tenant does not have yet: one it has keeps its own (`keep_access/3`).
   """
   def apply_import(data, tenant_id, mode, opts \\ []) do
     actor = opts[:actor]
@@ -179,7 +182,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
          {:ok, version} <- validate_format_version(parsed),
          {:ok, parsed} <- migrate_format(parsed, version),
          parsed = parsed |> to_flow(tenant_id) |> require_release_control(tenant_id),
-         :ok <- refuse_unrecognised(parsed) do
+         :ok <- refuse_unrecognised(parsed),
+         {:ok, parsed} <- keep_access(parsed, tenant_id, Keyword.get(opts, :keep_access, false)) do
       mode = release_mode(parsed, mode)
 
       results = %{
@@ -211,6 +215,59 @@ defmodule AlterneraProxy.ExportImport.Importer do
       {:ok, results}
     end
   end
+
+  # `keep_access: true`: a pipeline this tenant has keeps the groups, proxy
+  # users and scopes it has here, whatever the file says. A new one takes
+  # the file's: an empty block lets anyone run a pipeline, so landing with
+  # none would open one the file restricts. Moving a release between
+  # environments then leaves each environment's own users and their access
+  # alone.
+  @access_keys ~w(access_groups access_proxy_users access_scopes)
+
+  defp keep_access(parsed, _tenant_id, false), do: {:ok, parsed}
+
+  defp keep_access(%{pipelines: [_ | _] = pipelines} = parsed, tenant_id, true) do
+    case Ash.read(Pipeline, authorize?: false, tenant: tenant_id) do
+      {:ok, rows} ->
+        by_id = Map.new(rows, &{to_string(&1.id), &1})
+        by_name = Map.new(rows, &{&1.name, &1})
+
+        kept =
+          Enum.map(pipelines, fn
+            %{} = data ->
+              case find_existing(data, by_id, by_name) do
+                # New here: the file's access, not none, which would let
+                # anyone run it.
+                nil ->
+                  data
+
+                existing ->
+                  data
+                  |> Map.delete("access_proxy_user_names")
+                  |> Map.merge(
+                    Map.new(@access_keys, fn key ->
+                      {key, Map.get(existing, String.to_existing_atom(key)) || []}
+                    end)
+                  )
+              end
+
+            other ->
+              other
+          end)
+
+        {:ok, %{parsed | pipelines: kept}}
+
+      {:error, error} ->
+        Logger.error(
+          "Import: could not read the pipelines of tenant #{tenant_id} to keep their access: " <>
+            inspect(error)
+        )
+
+        {:error, "could not read this tenant's pipelines to keep their access"}
+    end
+  end
+
+  defp keep_access(parsed, _tenant_id, true), do: {:ok, parsed}
 
   # The sections
 

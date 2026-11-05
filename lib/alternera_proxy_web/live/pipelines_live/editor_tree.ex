@@ -358,8 +358,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
           doc_id: doc_id(Map.get(normalized, "id")),
           description: text(normalized, "description"),
           enabled: Step.enabled?(normalized),
-          on_error:
-            if(Map.get(normalized, "on_error") == "continue", do: "continue", else: "fail"),
+          on_error: Step.policy(normalized),
           timeout_ms: timeout_text(Map.get(normalized, "timeout_ms")),
           stored: %{settings: settings, skipped: skipped.(plugin, settings, section)}
         })
@@ -508,7 +507,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
       step_id: step_id,
       description: "",
       enabled: true,
-      on_error: "fail",
+      on_error: Step.initial_policy(plugin),
       timeout_ms: "",
       collapsed: false,
       generated: nil

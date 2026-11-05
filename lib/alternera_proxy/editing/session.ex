@@ -1126,6 +1126,7 @@ defmodule AlterneraProxy.Editing.Session do
       |> Ash.update()
       |> case do
         {:ok, updated} ->
+          saved(state, current, updated)
           state = %{state | stored: updated}
           version_id = latest_version(state)[:version_id]
 
@@ -1172,6 +1173,17 @@ defmodule AlterneraProxy.Editing.Session do
       {:error, error} ->
         {:error, error, state}
     end
+  end
+
+  # The kind's follow-up to a save (`Editing.Kind`'s `saved/3`), before the
+  # rebase clears the log it reads the renames from.
+  defp saved(state, before, saved) do
+    kind = kind_of(state)
+
+    if function_exported?(kind, :saved, 3),
+      do: Kernel.apply(kind, :saved, [before, saved, state.log])
+
+    :ok
   end
 
   defp base_unchanged(_state, _current, true), do: :ok

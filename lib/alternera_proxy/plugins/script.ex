@@ -174,6 +174,16 @@ defmodule AlterneraProxy.Plugins.Script do
   @impl true
   def outputs, do: Settings.outputs()
 
+  # The names the script sets with `outputs.<name> =`, offered to a later
+  # step that reads its `outputs`.
+  @impl true
+  def output_keys(settings) do
+    case Reads.output_names(source_of(settings)) do
+      [] -> %{}
+      names -> %{"outputs" => names}
+    end
+  end
+
   @impl true
   def requirements(%{source: nil}), do: []
 
@@ -995,8 +1005,12 @@ defmodule AlterneraProxy.Plugins.Script do
   defp split_outputs(result), do: {%{}, result}
 
   # The `outputs` rows' writes join the step's own. A script that returned
-  # nothing still writes them; a failed one writes nothing.
+  # nothing still writes them; a failed one writes nothing. One that set
+  # nothing in `outputs` writes nothing either, a row for all of them
+  # included: an empty table is not a value to put anywhere, so a body the
+  # row points at keeps what it had rather than becoming `{}`.
   defp put_outputs(result, _body, [], _values, _elapsed), do: result
+  defp put_outputs(result, _body, _rows, values, _elapsed) when values == %{}, do: result
 
   defp put_outputs(result, body, rows, values, elapsed) do
     case {result, Targets.writes(rows, %{"outputs" => values})} do

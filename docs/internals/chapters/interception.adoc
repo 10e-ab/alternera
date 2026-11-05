@@ -783,7 +783,10 @@ The sections and On error are trees of nodes
 (`Pipelines.Node`): a plugin step
 `%{"id" => step_id, "description" => text, "plugin" => plugin_id,
 "settings" => map, "on_error" => "continue", "timeout_ms" => ms}` (the
-last two optional; no `on_error` is the default `fail`), a `choice`
+last two optional; no `on_error` is the default `fail`, for every
+plugin: a plugin's `on_error/0` only says what a new step starts with,
+`Step.initial_policy/1`, which the editors store, `continue` for Set),
+a `choice`
 (`"branches" => [%{"when" => conditions, "steps" => nodes}]`, each branch with an optional `"id"` (a slug, unique within the choice) and `"description"`; optional
 `"otherwise"`) or a `try` (`"steps"`, `"catches" => [%{"errors",
 "when", "steps", "then" => "continue" | "propagate"}]`). A node's path
@@ -1382,7 +1385,8 @@ does not name `sdk:`.
 section or On error changes, through `Pipelines.FlowCheck.check_with_warnings/3`
 over every node at every depth of the changed lists. Each step must
 normalise (`Pipelines.Step.normalize/1`: string keys, `settings`
-defaulting to `%{}`, `on_error` kept only as `"continue"`, `timeout_ms`
+defaulting to `%{}`, `on_error` kept only when it is not the plugin's
+default, `timeout_ms`
 kept), carry no `direction`, name an installed plugin, and pass that
 plugin's `init/1` with its side's direction (`Runner.side_direction/2`);
 it must stand on a side its plugin's `sides/0` names (a Configuration

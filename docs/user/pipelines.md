@@ -151,6 +151,27 @@ plugin and settings unchanged, keeps the one it had. Pipelines saved
 before steps had ids were given theirs in step order by the same rule,
 and an export made before then imports with the same ids.
 
+Changing a step's id in the editor or on the canvas takes what reads
+the step along: a later step's **Step output** source, a **Step
+Output** condition of a choice or a catch, a `${steps.<id>…}` template
+and a script's `steps["<id>"]` (or `steps.<id>`) all name the new id,
+in the same change. It follows the id as you type, once it is a valid
+id that no other node has and nothing names yet. Only a script's source
+is searched for `steps.<id>`: other text that mentions it, a Respond
+body say, is left as written. An id a script builds (`steps[name]`) is
+not found, and neither is one written in an API or MCP update: they
+change the step alone.
+
+Saving the rename also takes the [pipeline tests](pipeline-tests.md)
+along: a test's saved answer for a call the step made and its checks on
+the step (called, outcome, summary, spy) name the new id, in this
+pipeline's tests and in those of pipelines that call it. A test opened
+in its own editor meanwhile is told the test changed when it saves. A
+step given the id of a step you removed in the same save is the
+exception: the tests keep naming the removed one by that id, and the
+renamed step's stay on its old id, so their next run shows them for you
+to fix.
+
 A step's `description` is optional free text, at most 500 characters,
 over several lines if you like, with no other control characters
 ("before step rewrite-1: description …" otherwise); several steps may
@@ -609,6 +630,7 @@ its time. Each failure has a **type**:
 | `malformed_body` | a [streamed](#streaming-the-body) Script whose JSON array or XML document broke off or stopped parsing after part of it went out |
 | `not_found`, `depth_exceeded` | a [Call pipeline](plugin-call.md) step (a pipeline that does not exist or is disabled, calls nested too deep), or a [Request](plugin-request.md) step |
 | `input_error` | a Call step's input that could not be read or converted, or a wrapper's [inner parameter](#inner-parameters) an endpoint left missing or of the wrong type |
+| `missing_value`, `unreadable_value` | a [Set](plugin-set.md) step whose From row, without **If missing**, has nothing to read, or reads a body that is not JSON or a path through a value that is not an object |
 | `invalid_items`, `too_many_items` | a [For each](plugin-for_each.md) step |
 | `validation` | a [Validate](plugin-validate.md) step whose body did not match its schema, was not JSON or could not be held |
 | `store_…` | a [Store](plugin-store.md) step (`store_key_not_found`, `store_key_exists`, `store_unavailable` and others) |
@@ -635,6 +657,9 @@ step), in the editor **on failure: fail** or **on failure: go on**:
   the type and the message, whatever the answer shows.
 - **Go on** (`on_error: continue`): the failure is recorded, the
   message stays as it was before the step, and the steps after it run.
+  A [Set](plugin-set.md) step added in the editor or on the canvas
+  starts with it, since its failure is a value that is not there; one
+  written without `on_error` through the API or a file fails.
   This is the step's error policy, not the [Continue](#the-sections)
   step.
 
@@ -1081,7 +1106,8 @@ steps after it in the same pipeline to read, without a variable:
 
 A later step reads one as a source, **Step output** in the picker
 (`{in: steps, id: get-order, output: body, path: id}`; `key` names a
-header or a named output); in a template as `${steps.<id>.<output>}`
+header or a named output, and for a Script's **Named value** the name
+field suggests the names the script sets with `outputs.<name> =`); in a template as `${steps.<id>.<output>}`
 or `${steps.<id>.<output>.<key or path>}`
 (`${steps.lookup.body.items.0.sku}`; a value that is not text is
 written as JSON, a missing one as nothing, and each value in a
@@ -3520,6 +3546,16 @@ In edit mode:
   branch that holds, so branch order matters: drag a branch label onto
   another branch of the same choice, or use its arrows. **Otherwise**
   always comes last.
+- The bar under the toolbar names what to fix before saving. When a
+  save is refused, each step the refusal names gets an orange border and
+  a **Fix to save** pill (the messages are in its tooltip) until it is
+  fixed or the draft discarded; its details show each message where it
+  belongs: under **Id**, **Description**, **On failure** or **Timeout
+  (ms)**, at the From or To row it is about, or in a red box at the top
+  of **Configuration** (a container's, at the top of its details). A
+  message from the pipeline-wide checks that names what a To writes
+  (an inner parameter written too late, say) also outlines that To's
+  fields in red, the message in their tooltip.
 
 The Continue or Upstream step stays where it is and takes nothing beside
 it: change it in the editor. Wrappers and called pipelines are edited in

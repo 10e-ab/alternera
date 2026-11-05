@@ -173,6 +173,62 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStepIdsTest do
     assert stored_ids(tenant, pipeline) == ["set-a", "rewrite-1"]
   end
 
+  describe "renaming a step takes what reads it along" do
+    @reader %{
+      "id" => "reader",
+      "plugin" => "transform",
+      "settings" => %{
+        "direction" => "request",
+        "source" => %{"in" => "steps", "id" => "calc", "output" => "body"},
+        "target" => %{"in" => "vars", "name" => "seen"},
+        "actions" => []
+      }
+    }
+
+    defp calc,
+      do: %{
+        "id" => "calc",
+        "plugin" => "transform",
+        "settings" => %{
+          "direction" => "request",
+          "target" => %{"in" => "vars", "name" => "calc"},
+          "actions" => []
+        }
+      }
+
+    defp reader_source(tenant, pipeline),
+      do: tenant |> stored_steps(pipeline) |> Enum.at(2) |> get_in(["settings", "source", "id"])
+
+    test "a later step's From follows the new id, through a taken one on the way",
+         %{conn: conn, tenant: tenant} do
+      other = Map.put(@header, "id", "price")
+      pipeline = create_pipeline(tenant, [calc(), other, @reader])
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      # Typed a letter at a time: "price" is the other step's, so the
+      # references wait there and follow on to "prices".
+      for typed <- ["pric", "price", "prices"], do: set_id(view, 0, typed)
+
+      save(view, pipeline)
+
+      assert stored_ids(tenant, pipeline) == ["prices", "price", "reader"]
+      assert reader_source(tenant, pipeline) == "prices"
+    end
+
+    test "a cleared or invalid id leaves the references as they are",
+         %{conn: conn, tenant: tenant} do
+      pipeline = create_pipeline(tenant, [calc(), @header, @reader])
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      set_id(view, 0, "")
+      set_id(view, 0, "Not An Id")
+      set_id(view, 0, "calc")
+      save(view, pipeline)
+
+      assert reader_source(tenant, pipeline) == "calc"
+    end
+  end
+
   # The editing session (feature 055) gives every node its id when it
   # loads the pipeline, the rule a save applies, so the field shows it.
   test "a step stored before steps had ids shows the id save gives it",

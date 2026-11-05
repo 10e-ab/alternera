@@ -43,10 +43,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.StepEditing
+  alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugins
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.Draft
+  alias AlterneraProxyWeb.PipelinesLive.Editor.Sections
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepBodies
+  alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
+  alias AlterneraProxyWeb.PipelinesLive.EditorTree
   alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
   alias AlterneraProxyWeb.PipelinesLive.FlowEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowGraph
@@ -66,7 +70,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
        proxy_users: nil,
        latest: nil,
        unseen: [],
-       auto_generated: nil
+       auto_generated: nil,
+       steps_before: [],
+       steps_before_of: nil
      )}
   end
 
@@ -183,7 +189,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
           socket
       end
 
-    socket = assign(socket, :drawn, assigns.node.settings)
+    socket = socket |> assign(:drawn, assigns.node.settings) |> assign_steps_before()
 
     {:ok, socket |> load_editor_context() |> generate_due()}
   end
@@ -315,10 +321,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
 
   @impl true
   def render(assigns) do
-    assigns = assign(assigns, :editor, editor(assigns.node))
+    errors = settings_errors(assigns.flow, assigns.node)
+
+    assigns =
+      assign(assigns,
+        editor: editor(assigns.node),
+        errors: errors,
+        unplaced_errors: Enum.reject(errors, &LocationPicker.role_of_error/1)
+      )
 
     ~H"""
-    <section id={@id}>
+    <section id={@id} data-save-errors={@errors != [] && "true"}>
       <div class="mb-1.5 flex items-center gap-2">
         <h3 class="alternera-flow-details-heading mb-0 flex-1">Configuration</h3>
         <span
@@ -329,6 +342,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
           {lock_text(@editing?, @flow, @node)}
         </span>
       </div>
+
+      <%!-- A refused save's messages about the settings, as the pipeline
+           editor shows them on the step's card; one about a From or To
+           shows at its row instead, as the plugin editor marks what it
+           knows (`errors`). --%>
+      <StepFields.step_errors id={"#{@id}-save-errors"} errors={@unplaced_errors} />
 
       <.callout :if={@message} id={"#{@id}-message"} kind={elem(@message, 0)} size={:sm} class="mb-2">
         {elem(@message, 1)}
@@ -360,7 +379,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
                 plugin={@node.plugin}
                 section={@node.side}
                 settings={@latest || Draft.editor_settings(@node.plugin, @node.settings, @node.side)}
-                errors={[]}
+                errors={@errors}
                 tenant_id={@flow.tenant_id}
                 read_only={not @editing?}
                 json_paths={FlowState.json_paths(@flow)}
@@ -374,7 +393,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
                 calls_back={MapSet.new()}
                 granted_proxy_users={@proxy_users || []}
                 editing_in={%{node: nil, clients: []}}
-                steps_before={[]}
+                steps_before={@steps_before}
+                step_id={@node.step_id}
                 cache_ids={[]}
                 pair={pair(@node, @flow.flow)}
                 notify={@myself}
@@ -384,6 +404,65 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
       <% end %>
     </section>
     """
+  end
+
+  # What a refused save says about the step's settings
+  # (`FlowEditing.save_errors/2`): not its id, description, policy or
+  # timeout, which the details show under their fields. On failure is a
+  # field only where it is offered (`ExchangePairs.on_error_offered?/2`);
+  # elsewhere its message stays here.
+  defp settings_errors(flow, node) do
+    own =
+      if ExchangePairs.on_error_offered?(node.plugin, Map.get(node, :on_error)),
+        do: ["id ", "description ", "on_error ", "timeout_ms "],
+        else: ["id ", "description ", "timeout_ms "]
+
+    flow
+    |> FlowEditing.save_errors(node)
+    |> Enum.reject(&String.starts_with?(&1, own))
+  end
+
+  # The earlier steps of the node's own pipeline a source may read
+  # (`EditorTree.steps_before/2`), as the pipeline editor offers them: the
+  # flow's pipeline as drawn (its draft in edit mode), a wrapper's or a
+  # callee's as stored. Worked out again only when that pipeline or the
+  # step changes, not on every render: it walks the whole pipeline.
+  defp assign_steps_before(%{assigns: %{flow: flow, node: node}} = socket) do
+    pipeline = node_pipeline(flow, Map.get(node, :pipeline_id))
+    of = {Map.get(node, :step_id), pipeline}
+
+    if socket.assigns.steps_before_of == of,
+      do: socket,
+      else: assign(socket, steps_before_of: of, steps_before: steps_before(pipeline, node))
+  end
+
+  defp steps_before(%{} = pipeline, %{step_id: step_id})
+       when is_binary(step_id) and step_id != "" do
+    sections = EditorTree.from_pipeline(pipeline)
+
+    case Enum.find(EditorTree.walk(sections), fn {node, _list, _index} ->
+           node.kind == :step and node.step_id == step_id
+         end) do
+      {node, _list, _index} ->
+        sections
+        |> EditorTree.steps_before(node.key)
+        |> Enum.flat_map(&List.wrap(Sections.readable_step(&1.step_id, &1.plugin, &1.settings)))
+
+      nil ->
+        []
+    end
+  end
+
+  defp steps_before(_pipeline, _node), do: []
+
+  defp node_pipeline(flow, pipeline_id) do
+    if to_string(flow.pipeline.id) == to_string(pipeline_id) do
+      Map.get(flow, :drawn_from) || flow.pipeline
+    else
+      flow
+      |> FlowState.frames()
+      |> Enum.find_value(&(to_string(&1.pipeline.id) == to_string(pipeline_id) && &1.pipeline))
+    end
   end
 
   defp lock_text(true, _flow, _node), do: "Changes go into the draft"

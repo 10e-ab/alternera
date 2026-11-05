@@ -75,6 +75,19 @@ defmodule AlterneraProxyWeb.ImportReleaseTest do
              Releases.list(ctx.target.id, ctx.admin)
   end
 
+  test "Keep this environment's access is sent with the import", %{conn: conn} = ctx do
+    {:ok, _tenant} = Releases.turn_on(ctx.target, ctx.admin)
+
+    view = upload(conn, ctx)
+
+    refute has_element?(view, "#import-keep-access-check[checked]")
+    view |> element("#import-keep-access-check") |> render_click()
+    assert has_element?(view, "#import-keep-access-check[checked]")
+
+    view |> element("button[phx-click='apply_import']") |> render_click()
+    assert has_element?(view, "#import-release-ready")
+  end
+
   test "without release control the page says what to do first", %{conn: conn} = ctx do
     view = upload(conn, ctx)
 

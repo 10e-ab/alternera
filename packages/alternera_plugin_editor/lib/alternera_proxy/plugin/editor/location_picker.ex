@@ -31,7 +31,8 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
   per output of their plugin (`outputs/0`), in a "Step output" group of the
   kind select, valued `steps:<id>:<output>`. An output that takes a key
   (`keyed?`: a header, a named output) shows a key field
-  (`<prefix>-loc-<role>-key`) and a path field under it, as a variable
+  (`<prefix>-loc-<role>-key`), suggesting the keys the step is known
+  to give it (`keys`, from the plugin's `output_keys/1`), and a path field under it, as a variable
   does; any other output an optional JSON path in the address field.
   A target never offers them: step outputs are read only.
 
@@ -364,6 +365,25 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
     end
   end
 
+  @doc """
+  Whether a save error names the place `location` picks, though it is not
+  worded about a role or a row: a check of the whole pipeline names what a
+  step writes in its own words. An Outer pipeline parameter is the inner
+  parameter of the pipelines around (`"writes inner parameter a, b
+  after …"`, `"inner parameter a is declared …"`). A picker shown such an
+  error outlines its fields (`picker/1`'s `errors`).
+  """
+  @spec names_location?(String.t(), map()) :: boolean()
+  def names_location?(message, %{"in" => "outer", "name" => name})
+      when is_binary(message) and is_binary(name) and name != "" do
+    Regex.match?(
+      ~r/\binner parameters?(?:\(s\))? (?:[A-Za-z_]\w*, )*#{Regex.escape(name)}(?![\w])/,
+      message
+    )
+  end
+
+  def names_location?(_message, _location), do: false
+
   @doc "The first of `errors` about `role` (`role_of_error/1`), or nil."
   @spec error_for([String.t()], String.t()) :: String.t() | nil
   def error_for(errors, role), do: Enum.find(errors || [], &(role_of_error(&1) == role))
@@ -398,7 +418,8 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
   @doc """
   The grid the pickers sit in, one row each: label, symbol, kind and
   field in columns, so From and To line up and the field takes the rest of
-  the width.
+  the width. In a narrow panel the kind select gives way (its text cut)
+  before the field gets narrower than 9rem.
   """
   attr :id, :string, required: true
   slot :inner_block, required: true
@@ -407,7 +428,7 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
     ~H"""
     <div
       id={@id}
-      class="mb-2 grid grid-cols-[auto_auto_auto_minmax(0,1fr)] items-center gap-x-1.5 gap-y-1.5"
+      class="mb-2 grid grid-cols-[auto_auto_minmax(0,max-content)_minmax(9rem,1fr)] items-center gap-x-1.5 gap-y-1.5"
     >
       {render_slot(@inner_block)}
     </div>
@@ -424,6 +445,11 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
   attr :input_class, :string, required: true
 
   attr :error, :string, default: nil, doc: "a save error about this role, shown under its row"
+
+  attr :errors, :list,
+    default: [],
+    doc:
+      "the step's save errors: one that names the place picked (`names_location?/2`) outlines the fields, its text in their title (the step's error box says it)"
 
   attr :kinds, :list,
     default: nil,
@@ -447,6 +473,9 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
         %{"in" => _} = location -> location
         _ -> %{"in" => default_body(assigns.role, assigns.side)}
       end
+
+    named_by = Enum.find(assigns.errors || [], &names_location?(&1, location))
+    assigns = assign(assigns, marked: assigns.error != nil or named_by != nil, named_by: named_by)
 
     case step_location(location) do
       {:ok, step} -> step_picker(assigns, location, step)
@@ -515,7 +544,7 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
         var_path?: keyed?,
         var_path: Map.get(location, "path", ""),
         path_label: "path inside it",
-        suggestions: nil,
+        suggestions: if(keyed? and meta, do: nonempty(Map.get(meta, :keys, []))),
         placeholder: step_placeholder(step.output, keyed?)
       )
 
@@ -531,6 +560,9 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
   end
 
   defp without_undeclared_context(kinds, _role, _hints, _kind), do: kinds
+
+  defp nonempty([]), do: nil
+  defp nonempty(keys), do: keys
 
   defp step_placeholder("headers", true), do: "Header name"
   defp step_placeholder(_output, true), do: "Output name"
@@ -591,11 +623,12 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
         phx-change={@event}
         phx-target={@target}
         aria-label={"#{@label}: kind"}
-        aria-invalid={@error && "true"}
+        aria-invalid={@marked && "true"}
         aria-describedby={@error && "#{@prefix}-loc-#{@role}-error"}
+        title={@named_by}
         class={[
-          "alternera-input-xs",
-          @error && "alternera-input-error"
+          "alternera-input-xs w-full min-w-0 truncate",
+          @marked && "alternera-input-error"
         ]}
       >
         <option :for={{value, label} <- @kinds} value={value} selected={value == @kind}>
@@ -626,10 +659,11 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
         phx-debounce="300"
         phx-target={@target}
         aria-label={"#{@label}: name or path"}
-        aria-invalid={@error && "true"}
+        aria-invalid={@marked && "true"}
         aria-describedby={@error && "#{@prefix}-loc-#{@role}-error"}
+        title={@named_by}
         placeholder={@placeholder}
-        class={[@input_class, "font-mono", @error && "!border-red-500"]}
+        class={[@input_class, "font-mono", @marked && "!border-red-500"]}
         wrapper_class="min-w-0"
       >
         <input

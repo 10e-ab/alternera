@@ -397,6 +397,38 @@
                   data-change-row={pipeline.id}
                 >
                   {pipeline.name}
+                  <%!-- Edit without opening the row and its Actions menu: the
+                     menu's Edit (or Pipeline, read-only). Literal icon spans
+                     rather than <.icon>: a stream row. --%>
+                  <.link
+                    id={"pipeline-row-edit-#{pipeline.id}"}
+                    navigate={
+                      FlowComponents.flow_path(pipeline.id, nil, edit: @can_write_pipelines)
+                    }
+                    data-workbench-open={
+                      FlowComponents.workbench_key(pipeline.id, nil, edit: @can_write_pipelines)
+                    }
+                    data-no-expand
+                    data-palette-exclude
+                    title={if @can_write_pipelines, do: "Edit", else: "Open the pipeline"}
+                    aria-label={
+                      if @can_write_pipelines,
+                        do: "Edit #{pipeline.name}",
+                        else: "Open #{pipeline.name}"
+                    }
+                    class="alternera-icon-btn ml-1 p-0.5 align-middle"
+                  >
+                    <span
+                      :if={@can_write_pipelines}
+                      class="hero-pencil-square h-4 w-4"
+                      aria-hidden="true"
+                    />
+                    <span
+                      :if={not @can_write_pipelines}
+                      class="hero-rectangle-group h-4 w-4"
+                      aria-hidden="true"
+                    />
+                  </.link>
                   <%!-- Changed by someone else (spec 061, ListChangeMarks). A
                      literal span rather than <.change_dot>: a stream row. --%>
                   <span

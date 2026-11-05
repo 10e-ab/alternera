@@ -399,6 +399,7 @@ defmodule AlterneraProxy.Plugin.Editor.TargetList do
         outputs={@outputs}
         side={@side}
         error={row_error(@errors, at)}
+        errors={@errors}
         hints={@hints}
         key_names={key_names(@key_suggestions, row["output"])}
         paths={row["output"] not in @whole_body}
@@ -416,6 +417,11 @@ defmodule AlterneraProxy.Plugin.Editor.TargetList do
   attr :outputs, :list, required: true
   attr :side, :string, required: true
   attr :error, :string, default: nil
+
+  attr :errors, :list,
+    default: [],
+    doc: "the step's save errors, for the picker to find its place in"
+
   attr :hints, :map, required: true
   attr :key_names, :list, default: nil
   attr :paths, :boolean, default: true
@@ -503,6 +509,7 @@ defmodule AlterneraProxy.Plugin.Editor.TargetList do
           kinds={@kinds}
           side={@side}
           settings={%{"target" => @row["to"]}}
+          errors={@errors}
           paths={@paths}
           hints={@hints}
           target={@target}

@@ -32,13 +32,19 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
   for its target (and the second value that sets the content type), and
   the JSON and XML helpers.
 
-  **To** (`TargetList`, reported through `targets`, `add_target` and
-  `remove_target`) lists where the script's outputs
-  (`Plugins.Script.outputs/0`) go: a **Result** row for the value it
-  returns (its location always a whole body, never a path in one) and any
-  number of **Output** rows, each a name the script sets in its `outputs`
-  table, suggested from the names the source assigns
-  (`Script.Reads.output_names/1`, as it is typed). A step with neither
+  **To** (`to_section/1`, reported through `targets`, `add_result`,
+  `add_named` and `remove_target`, its inputs named as `TargetList`'s so
+  that `TargetList.changed/5` reads them) is in two parts. **Returned
+  value** is the one place the value the script returns goes (a whole
+  body, never a path in one), or none: **Don't write it** removes its row
+  and **Write it** brings it back. **Named values** lists the names the
+  source sets in its `outputs` table (`Script.Reads.output_names/1`, as
+  it is typed), which the steps after it read without any row, and one
+  row per **Copy a value to a variable**, offered a variable, an outer
+  pipeline parameter, context or the response status; a row stored with
+  another place keeps it and is marked as writing into the message. The
+  rows are checked as they change (`check/1`), so two that write one place
+  are flagged at once, in the section's words. A step with neither
   `target` nor `targets` shows one Result row to the side's whole body,
   as the plugin reads it. The list is stored in the shape the step had
   before when it fits: nothing for that one default row, `"target"` for
@@ -90,6 +96,7 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
   require Logger
 
   import AlterneraProxy.Plugin.Editor
+  import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugin.Editor.TargetList
@@ -117,6 +124,7 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
       |> assign_new(:check, fn -> nil end)
       |> assign_new(:json_paths, fn -> %{} end)
       |> assign_new(:name_hints, fn -> %{} end)
+      |> assign_new(:step_id, fn -> nil end)
       |> then(&if(replaced?, do: assign(&1, check: nil, generate_note: nil), else: &1))
       |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])
       |> assign_new(:editor_src, fn ->
@@ -162,7 +170,8 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
 
   # The To list's events; a Stream script's list is fixed to its body
   # (grayed out), so they are refused there.
-  def handle_event(event, params, socket) when event in ~w(targets add_target remove_target) do
+  def handle_event(event, params, socket)
+      when event in ~w(targets add_target add_result add_named remove_target) do
     if mode_of(settings(socket.assigns.settings)) == "stream" do
       Logger.warning(
         "ScriptEditor #{event} refused: a Stream script writes its body (#{inspect(Map.keys(params))})"
@@ -252,6 +261,26 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
         rows -> TargetList.add(rows, Script.outputs(), key_suggestions(settings))
       end
 
+    put_settings(socket, put_rows(settings, rows))
+  end
+
+  # The returned value written again: its row, to the side's whole body,
+  # first in the list.
+  defp target_event("add_result", _params, socket) do
+    settings = settings(socket.assigns.settings)
+    rows = rows(settings)
+
+    if Enum.any?(rows, &result_row?/1),
+      do: {:noreply, socket},
+      else: put_settings(socket, put_rows(settings, [default_row(settings["direction"]) | rows]))
+  end
+
+  # A named value copied to a variable: an `outputs` row, starting with a
+  # name the script sets that no row copies yet.
+  defp target_event("add_named", _params, socket) do
+    settings = settings(socket.assigns.settings)
+    named = Enum.filter(Script.outputs(), &(&1.name == "outputs"))
+    rows = TargetList.add(rows(settings), named, key_suggestions(settings))
     put_settings(socket, put_rows(settings, rows))
   end
 
@@ -416,7 +445,22 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
       {:noreply, socket}
     else
       notify_step_settings_changed(socket.assigns, settings)
-      {:noreply, assign(socket, :settings, settings)}
+      {:noreply, socket |> assign(:settings, settings) |> recheck_targets(settings)}
+    end
+  end
+
+  # A change to the To rows is checked at once, as the source is while it
+  # is typed: two rows writing one place show as they are picked, not when
+  # the save refuses them. A source still being typed keeps its own check.
+  defp recheck_targets(socket, settings) do
+    if Map.take(settings, ["target", "targets"]) ==
+         Map.take(settings(socket.assigns[:checked_targets] || %{}), ["target", "targets"]) and
+         socket.assigns[:checked_targets] != nil do
+      socket
+    else
+      socket
+      |> assign(:checked_targets, settings)
+      |> assign(:check, check(settings))
     end
   end
 
@@ -491,6 +535,85 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
 
   defp source_of(settings), do: settings(settings)["source"]
 
+  defp result_row?(row), do: row["output"] == "body"
+
+  # A named value's row offers the places a value is handed on through: a
+  # variable, an outer pipeline parameter, context, and the response status
+  # where the response is written. A row stored with another place (a body,
+  # a header) keeps it, shown and marked: it writes into the message, which
+  # is the returned value's job.
+  @handed_on ["vars", "outer", "context", "response_status"]
+
+  defp named_kinds(row, side, outputs) do
+    all = TargetList.kinds(row, side, outputs)
+    current = get_in(row, ["to", "in"])
+    Enum.filter(all, fn {kind, _label} -> kind in @handed_on or kind == current end)
+  end
+
+  defp handed_on?(row), do: get_in(row, ["to", "in"]) in [nil | @handed_on]
+
+  # The messages about the To rows, said in the section's words: "To row 2
+  # (outputs · id): writes where row 1 writes" becomes "Named value id:
+  # writes where the returned value writes".
+  # Only the To list's own messages (`Plugin.Targets`): a row's, the
+  # single target's (`Script target: `), or one about the quoted
+  # `"targets"` / `"target"` keys. A message that merely
+  # says the word target stays with the script's.
+  @to_message ~r/^(?:Script target: |(?:Script: )?(?:To row \d+|.*"targets?"))/
+
+  defp to_message?(message), do: Regex.match?(@to_message, to_string(message))
+
+  # A row's own messages (`To row N (…): …`) go to its picker, which marks
+  # its fields and says why under them (`LocationPicker.picker/1`'s
+  # `error`), by the row's place from 0; the first one per row. The rest
+  # stay under the section.
+  @row_message ~r/^(?:Script: )?To row (\d+)(?: \([^)]*\))?: (.*)$/s
+
+  defp row_errors(messages, rows) do
+    Enum.reduce(messages, {%{}, []}, fn message, {by_row, rest} ->
+      case Regex.run(@row_message, to_string(message)) do
+        [_all, index, text] when byte_size(index) < 6 and index != "0" ->
+          at = String.to_integer(index) - 1
+
+          if at < length(rows),
+            do: {Map.put_new(by_row, at, capitalize(to_words(text, rows))), rest},
+            else: {by_row, rest ++ [message]}
+
+        _other ->
+          {by_row, rest ++ [message]}
+      end
+    end)
+  end
+
+  defp capitalize(<<first::utf8, rest::binary>>), do: String.upcase(<<first::utf8>>) <> rest
+  defp capitalize(text), do: text
+
+  defp to_words(message, rows) do
+    message
+    |> to_string()
+    |> String.replace_prefix("Script: ", "")
+    |> then(
+      &Regex.replace(~r/^To row (\d+)(?: \([^)]*\))?: /, &1, fn _all, at ->
+        row_label(rows, at) <> ": "
+      end)
+    )
+    |> then(
+      &Regex.replace(~r/\brow (\d+)\b/, &1, fn _all, at ->
+        <<first::utf8, rest::binary>> = row_label(rows, at)
+        String.downcase(<<first::utf8>>) <> rest
+      end)
+    )
+  end
+
+  defp row_label(rows, at) do
+    case Enum.at(rows, String.to_integer(at) - 1) do
+      %{"output" => "body"} -> "The returned value"
+      %{"key" => key} when is_binary(key) and key != "" -> "Named value #{key}"
+      %{"output" => "outputs"} -> "All named values"
+      _other -> "Row #{at}"
+    end
+  end
+
   # The JSON paths of the step's side of the preview exchange (`$.a.0.b`,
   # key names and array positions, never values), for the code editor's
   # field completions after `input.`; nil without any.
@@ -534,6 +657,10 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
     each? = Reads.each?(parsed)
 
     {error_line, error_message} = error_marker(assigns.check, assigns.errors)
+    rows = rows(settings)
+    messages = if assigns.errors != [], do: assigns.errors, else: assigns.check || []
+    {to_messages, source_messages} = Enum.split_with(messages, &to_message?/1)
+    {row_errors, to_messages} = row_errors(to_messages, rows)
 
     assigns =
       assign(assigns,
@@ -541,7 +668,14 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
         source: settings["source"],
         input_class: @input_class,
         select_class: @select_class,
-        rows: rows(settings),
+        rows: rows,
+        result_at: Enum.find_index(rows, &result_row?/1),
+        named: for({row, at} <- Enum.with_index(rows), not result_row?(row), do: {row, at}),
+        output_names: Reads.output_names(settings["source"]),
+        to_messages: Enum.map(to_messages, &to_words(&1, rows)),
+        row_errors: row_errors,
+        step_messages: messages,
+        source_messages: source_messages,
         outputs: Script.outputs(),
         key_suggestions: key_suggestions(settings),
         max_kib: div(Script.Settings.max_source_bytes(), 1024),
@@ -578,15 +712,16 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
             holds this pipeline's variables.
           </p>
           <p>
-            What it returns goes where the <strong>Result</strong>
-            row of <strong>To</strong>
-            says: a string for the whole body, a header or a query parameter, any JSON value for a variable. Nothing (or nil) leaves it unchanged; anything else fails the step.
+            What it returns goes where <strong>Returned value</strong>
+            says, usually the whole body: a string for a body, a header or a query parameter, any JSON value for a variable. Nothing (or nil) leaves it unchanged; anything else fails the step.
           </p>
           <p>
-            It can also set named values in its <code class="font-mono">outputs</code>
-            table (<code class="font-mono">outputs.order_id = 42</code>): each <strong>Output</strong>
-            row of <strong>To</strong>
-            writes one of them, by name, where it says. Without a Result row the returned value is not written.
+            To hand facts to the steps after it without touching the message, it sets
+            <strong>named values</strong>
+            in its <code class="font-mono">outputs</code>
+            table (<code class="font-mono">outputs.order_id = 42</code>). Later steps read them as <code class="font-mono">steps.&lt;id&gt;.outputs.order_id</code>;
+            <strong>Copy a value to a variable</strong>
+            also puts one in a variable.
           </p>
           <p>
             For JSON, decode with <code class="font-mono">json.decode(req.body)</code>
@@ -688,19 +823,21 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
             disabled={@mode == "stream"}
             class={@mode == "stream" && "opacity-50 pointer-events-none"}
           >
-            <TargetList.list
+            <.to_section
               prefix={@prefix}
               rows={@rows}
+              result_at={@result_at}
+              named={@named}
+              output_names={@output_names}
+              messages={@to_messages}
+              row_errors={@row_errors}
+              step_errors={@step_messages}
               outputs={@outputs}
-              side={@direction}
-              errors={@errors}
+              direction={@direction}
               hints={@location_hints}
-              key_suggestions={@key_suggestions}
-              whole_body={["body"]}
-              target={@myself}
               input_class={@input_class}
-              select_class={@select_class}
-              empty_note="Writes nothing: keeps what it returns and sets in outputs for the steps after it (steps.<id>.body, steps.<id>.outputs.<name>). Add target writes the body again."
+              step_id={@step_id}
+              myself={@myself}
             />
           </fieldset>
           <p
@@ -761,11 +898,11 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
               class={[@input_class, "font-mono text-xs leading-5"]}
             >{@source}</textarea>
             <ul
-              :if={@check && @errors == []}
+              :if={@errors == [] and @source_messages != []}
               id={"#{@prefix}-check"}
               class="mt-1 text-xs text-red-600 dark:text-red-400 space-y-1"
             >
-              <li :for={message <- @check}>{message}</li>
+              <li :for={message <- @source_messages}>{message}</li>
             </ul>
             <p
               :if={@source != ""}
@@ -826,6 +963,216 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
           </div>
         </div>
       </div>
+    </div>
+    """
+  end
+
+  # **To**, in two parts. The returned value: one place, or none (then
+  # later steps read it as `steps.<id>.body`). The named values the script
+  # sets in `outputs`: handed to later steps as they are
+  # (`steps.<id>.outputs.<name>`), and copied to a variable by a row of
+  # their own. Every input keeps the To list's names
+  # (`<prefix>-to-<row>-…`, rows counted in the stored list), so
+  # `TargetList.changed/5` reads them as it reads the list's own rows.
+  attr :prefix, :string, required: true
+  attr :rows, :list, required: true
+  attr :result_at, :any, required: true
+  attr :named, :list, required: true
+  attr :output_names, :list, required: true
+  attr :messages, :list, required: true
+
+  attr :row_errors, :map,
+    default: %{},
+    doc: "a row's save error by its place, shown at its picker"
+
+  attr :step_errors, :list,
+    default: [],
+    doc: "the step's messages, for a picker to find its place in"
+
+  attr :outputs, :list, required: true
+  attr :direction, :string, required: true
+  attr :hints, :map, required: true
+  attr :input_class, :string, required: true
+  attr :step_id, :any, default: nil, doc: "the step's id, for the names later steps read"
+  attr :myself, :any, required: true
+
+  defp to_section(assigns) do
+    id =
+      if is_binary(assigns.step_id) and assigns.step_id != "", do: assigns.step_id, else: "<id>"
+
+    assigns =
+      assign(assigns,
+        result_row: assigns.result_at && Enum.at(assigns.rows, assigns.result_at),
+        ref: "steps.#{id}"
+      )
+
+    ~H"""
+    <div id={"#{@prefix}-to"} class="space-y-3">
+      <div id={"#{@prefix}-returned"} class="space-y-1">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-xs font-medium text-gray-700 dark:text-gray-300">Returned value</span>
+          <button
+            :if={@result_at}
+            type="button"
+            id={"#{@prefix}-returned-off"}
+            phx-click="remove_target"
+            phx-value-row={@result_at}
+            phx-target={@myself}
+            class="text-xs text-gray-500 hover:text-gray-700 dark:text-gray-300 dark:hover:text-white underline"
+          >
+            Don't write it
+          </button>
+        </div>
+        <p class="text-xs text-gray-500 dark:text-gray-300">
+          What the script <code class="font-mono">return</code>s. For a body, a second string sets its Content-Type.
+        </p>
+        <div :if={@result_at} id={"#{@prefix}-to-#{@result_at}"} data-output="body">
+          <LocationPicker.grid id={"#{@prefix}-to-#{@result_at}-locations"}>
+            <LocationPicker.picker
+              prefix={"#{@prefix}-to-#{@result_at}"}
+              role="target"
+              label="Goes to"
+              event="targets"
+              kinds={TargetList.kinds(@result_row, @direction, @outputs)}
+              side={@direction}
+              settings={%{"target" => @result_row["to"]}}
+              error={@row_errors[@result_at]}
+              errors={@step_errors}
+              paths={false}
+              hints={@hints}
+              target={@myself}
+              input_class={@input_class}
+            />
+          </LocationPicker.grid>
+        </div>
+        <p
+          :if={is_nil(@result_at)}
+          id={"#{@prefix}-returned-none"}
+          class="text-xs text-gray-700 dark:text-gray-200"
+        >
+          Not written: later steps can read it as <code class="font-mono">{@ref}.body</code>.
+          <button
+            type="button"
+            id={"#{@prefix}-returned-on"}
+            phx-click="add_result"
+            phx-target={@myself}
+            class="ml-1 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 underline"
+          >
+            Write it
+          </button>
+        </p>
+      </div>
+
+      <div id={"#{@prefix}-named"} class="space-y-1.5">
+        <span class="block text-xs font-medium text-gray-700 dark:text-gray-300">Named values</span>
+        <p
+          :if={@output_names == []}
+          id={"#{@prefix}-named-help"}
+          class="text-xs text-gray-500 dark:text-gray-300"
+        >
+          None: set one with <code class="font-mono">outputs.&lt;name&gt; = …</code>
+          to hand it to the steps after this one.
+        </p>
+        <p
+          :if={@output_names != []}
+          id={"#{@prefix}-named-help"}
+          class="text-xs text-gray-500 dark:text-gray-300"
+        >
+          Set by the script and handed to the steps after it, which read:
+        </p>
+        <ul
+          :if={@output_names != []}
+          id={"#{@prefix}-named-list"}
+          class="divide-y divide-gray-200 dark:divide-gray-700 rounded border border-gray-200 dark:border-gray-700"
+        >
+          <li
+            :for={name <- @output_names}
+            id={"#{@prefix}-named-#{name}"}
+            class="flex items-center justify-between gap-2 px-2 py-1 text-xs"
+          >
+            <code class="font-mono text-gray-900 dark:text-gray-100">{name}</code>
+            <code class="font-mono truncate text-gray-500 dark:text-gray-300">{"#{@ref}.outputs.#{name}"}</code>
+          </li>
+        </ul>
+        <div
+          :for={{row, at} <- @named}
+          id={"#{@prefix}-to-#{at}"}
+          data-output={row["output"]}
+          class="rounded border border-gray-200 dark:border-gray-700 p-2 space-y-1.5"
+        >
+          <div class="flex items-center gap-2">
+            <span class="text-xs text-gray-700 dark:text-gray-300 shrink-0">Copy</span>
+            <.suggest_input
+              id={"#{@prefix}-to-#{at}-key"}
+              name={"#{@prefix}-to-#{at}-key"}
+              value={row["key"] || ""}
+              suggestions={@output_names}
+              placeholder="name (empty: all, as one object)"
+              aria-label={"Named value #{at + 1}: name"}
+              phx-change="targets"
+              phx-debounce="300"
+              phx-target={@myself}
+              class={[@input_class, "w-full font-mono"]}
+              wrapper_class="flex-1 min-w-0"
+            />
+            <button
+              type="button"
+              id={"#{@prefix}-to-#{at}-remove"}
+              phx-click="remove_target"
+              phx-value-row={at}
+              phx-target={@myself}
+              aria-label={"Stop copying #{row["key"] || "the named values"}"}
+              class="alternera-icon-btn p-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+            >
+              <.icon name="hero-trash" class="h-3 w-3" />
+            </button>
+          </div>
+          <LocationPicker.grid id={"#{@prefix}-to-#{at}-locations"}>
+            <LocationPicker.picker
+              prefix={"#{@prefix}-to-#{at}"}
+              role="target"
+              label="To"
+              event="targets"
+              kinds={named_kinds(row, @direction, @outputs)}
+              side={@direction}
+              settings={%{"target" => row["to"]}}
+              error={@row_errors[at]}
+              errors={@step_errors}
+              hints={@hints}
+              target={@myself}
+              input_class={@input_class}
+            />
+          </LocationPicker.grid>
+          <p
+            :if={not handed_on?(row)}
+            id={"#{@prefix}-to-#{at}-into-message"}
+            class="text-xs text-amber-700 dark:text-amber-300"
+          >
+            This writes into the message. Changing the message is usually the returned value's job.
+          </p>
+        </div>
+        <button
+          type="button"
+          id={"#{@prefix}-to-add-named"}
+          phx-click="add_named"
+          phx-target={@myself}
+          class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1"
+        >
+          <.icon name="hero-plus" class="w-3 h-3" /> Copy a value to a variable
+        </button>
+      </div>
+
+      <ul
+        :if={@messages != []}
+        id={"#{@prefix}-to-errors"}
+        role="alert"
+        class="space-y-1 text-xs font-medium text-red-700 dark:text-red-300"
+      >
+        <li :for={message <- @messages} class="flex items-start gap-1">
+          <.icon name="hero-exclamation-circle" class="mt-px h-3.5 w-3.5 shrink-0" />
+          {message}
+        </li>
+      </ul>
     </div>
     """
   end

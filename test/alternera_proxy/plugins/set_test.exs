@@ -10,6 +10,7 @@ defmodule AlterneraProxy.Plugins.SetTest do
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Result
   alias AlterneraProxy.Pipelines.SecretParts
+  alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.VarRefs
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugins.Set
@@ -18,11 +19,11 @@ defmodule AlterneraProxy.Plugins.SetTest do
   defp var(name), do: %{"in" => "vars", "name" => name}
   defp body_field(path), do: %{"in" => "request_body", "path" => path}
 
-  defp pipeline(section, rows) do
+  defp pipeline(section, rows, step \\ %{}) do
     Map.merge(
       %{id: "p", name: "t", tenant_id: nil},
       Runner.prepare(%{
-        section => [%{"plugin" => "set", "settings" => %{"values" => rows}}]
+        section => [Map.merge(%{"plugin" => "set", "settings" => %{"values" => rows}}, step)]
       })
     )
   end
@@ -35,6 +36,36 @@ defmodule AlterneraProxy.Plugins.SetTest do
   end
 
   @request %{headers: %{"X-User-Id" => "42"}, query_string: "page=2", url: "http://h/p?page=2"}
+
+  test "a new Set step starts with go on; a stored one without a policy fails" do
+    assert Step.initial_policy("set") == "continue"
+    assert Step.initial_policy("transform") == "fail"
+
+    # Set steps saved before they started with go on keep failing.
+    assert Step.policy(%{"plugin" => "set"}) == "fail"
+
+    assert {:ok, %{"on_error" => "continue"}} =
+             Step.normalize(%{"plugin" => "set", "settings" => %{}, "on_error" => "continue"})
+
+    assert {:ok, normalized} =
+             Step.normalize(%{"plugin" => "set", "settings" => %{}, "on_error" => "fail"})
+
+    refute Map.has_key?(normalized, "on_error")
+  end
+
+  test "raises/1 names missing_value while a From row has no If missing" do
+    assert Set.raises(%{"values" => [%{"to" => header("X-A"), "from" => header("X-B")}]}) ==
+             ["missing_value"]
+
+    assert Set.raises(%{
+             "values" => [%{"to" => header("X-A"), "from" => header("X-B"), "default" => ""}]
+           }) == []
+
+    assert Set.raises(%{"values" => [%{"to" => header("X-A"), "value" => "a"}]}) == []
+
+    assert Set.raises(%{"values" => [%{"to" => var("a"), "from" => body_field("a")}]}) ==
+             ["missing_value", "unreadable_value"]
+  end
 
   describe "init/1" do
     test "takes a from row and a value row" do
@@ -170,6 +201,14 @@ defmodule AlterneraProxy.Plugins.SetTest do
       refute Set.follows?(opts("request", [%{"to" => var("a"), "value" => "x"}]))
     end
 
+    test "writing an outer pipeline parameter from a step output follows, as a Script does" do
+      steps = %{"in" => "steps", "id" => "a", "output" => "outputs", "key" => "hello"}
+      rows = [%{"to" => %{"in" => "outer", "name" => "hello"}, "from" => steps}]
+
+      assert Set.neutral?(opts("response", rows))
+      assert Set.follows?(opts("response", rows))
+    end
+
     test "an answer step that makes the response from a step output follows" do
       steps = %{"in" => "steps", "id" => "a", "output" => "body"}
 
@@ -266,20 +305,62 @@ defmodule AlterneraProxy.Plugins.SetTest do
       assert request.headers["X-A"] == "fallback"
     end
 
-    test "a row with nothing to read is skipped and the others go on" do
+    test "a row with nothing to read fails the step with missing_value, nothing written" do
+      p =
+        pipeline(
+          :on_receive,
+          [
+            %{"to" => header("X-B"), "value" => "b"},
+            %{"to" => header("X-A"), "from" => header("X-Nope")}
+          ],
+          %{"on_error" => "fail"}
+        )
+
+      capture_log(fn ->
+        assert %Result{status: :error, outcomes: [outcome]} = Runner.run_request(p, @request)
+        assert %{outcome: :failed, error_type: "missing_value"} = outcome
+        assert outcome.error =~ "the request header X-Nope is not there"
+      end)
+    end
+
+    test "a step that goes on (as a new one does) writes nothing" do
+      p =
+        pipeline(
+          :on_receive,
+          [
+            %{"to" => header("X-B"), "value" => "b"},
+            %{"to" => header("X-A"), "from" => header("X-Nope")}
+          ],
+          %{"on_error" => "continue"}
+        )
+
+      capture_log(fn ->
+        assert %Result{status: :cont, message: request, outcomes: [%{outcome: :failed}]} =
+                 Runner.run_request(p, @request)
+
+        refute Map.has_key?(request.headers, "X-B")
+      end)
+    end
+
+    test "a step stored without a policy fails, as Set steps saved before did" do
+      p = pipeline(:on_receive, [%{"to" => header("X-A"), "from" => header("X-Nope")}])
+
+      capture_log(fn ->
+        assert %Result{status: status} = Runner.run_request(p, @request)
+        refute status == :cont
+      end)
+    end
+
+    test "a row with If missing writes it and does not fail" do
       p =
         pipeline(:on_receive, [
-          %{"to" => header("X-A"), "from" => header("X-Nope")},
-          %{"to" => header("X-B"), "value" => "b"}
+          %{"to" => header("X-A"), "from" => header("X-Nope"), "default" => "fallback"}
         ])
 
       %Result{message: request, outcomes: [outcome]} = Runner.run_request(p, @request)
 
-      refute Map.has_key?(request.headers, "X-A")
-      assert request.headers["X-B"] == "b"
+      assert request.headers["X-A"] == "fallback"
       assert outcome.outcome == :applied
-      assert outcome.summary.skipped == ["the request header X-Nope is not there"]
-      assert outcome.summary.set == ["request header X-B"]
     end
 
     test "a variable written from a header is marked as that header" do
@@ -290,36 +371,33 @@ defmodule AlterneraProxy.Plugins.SetTest do
       assert outcome.summary.header_vars == %{"user" => "x-user-id"}
     end
 
-    test "a step whose rows were all skipped is skipped" do
-      p = pipeline(:on_receive, [%{"to" => header("X-A"), "from" => header("X-Nope")}])
-
-      %Result{outcomes: [outcome]} = Runner.run_request(p, @request)
-
-      assert outcome.outcome == :skipped
-    end
-
-    test "a body path into a body that is not JSON skips the row" do
+    test "a body path into a body that is not JSON fails the step" do
       p =
         pipeline(:on_receive, [
           %{"to" => var("a"), "from" => body_field("a")},
           %{"to" => header("X-B"), "value" => "b"}
         ])
 
-      %Result{exchange: exchange, outcomes: [[outcome]]} =
-        Runner.run_body([p], :request_body, "not json", nil, Runner.exchange(@request))
+      capture_log(fn ->
+        %Result{outcomes: [[outcome]]} =
+          Runner.run_body([p], :request_body, "not json", nil, Runner.exchange(@request))
 
-      assert exchange.request.headers["X-B"] == "b"
-      assert [reason] = outcome.summary.skipped
-      assert reason =~ "the body is not JSON"
+        assert %{outcome: :failed, error_type: "unreadable_value"} = outcome
+        assert outcome.error =~ "the body is not JSON"
+      end)
     end
 
     test "a write that fails fails the step and leaves nothing written" do
       p =
-        pipeline(:on_receive, [
-          %{"to" => var("a"), "value" => "x"},
-          %{"to" => header("X-Bad"), "value" => "line\nbreak"},
-          %{"to" => var("b"), "value" => "y"}
-        ])
+        pipeline(
+          :on_receive,
+          [
+            %{"to" => var("a"), "value" => "x"},
+            %{"to" => header("X-Bad"), "value" => "line\nbreak"},
+            %{"to" => var("b"), "value" => "y"}
+          ],
+          %{"on_error" => "fail"}
+        )
 
       capture_log(fn ->
         assert %Result{status: :error, outcomes: [%{outcome: :failed}]} =
