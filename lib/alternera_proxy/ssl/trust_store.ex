@@ -959,15 +959,18 @@ defmodule AlterneraProxy.SSL.TrustStore do
           else: query
       end)
 
-    labels =
-      with {:ok, rows} <- read_query(query, "removed roots"),
-           {:ok, labels} <- disable_rows(rows, @mozilla_actor) do
-        labels
-      else
-        _failed_and_logged -> []
-      end
+    # A failed write halts the run but keeps the roots already turned off,
+    # so the notification and the summary still name them.
+    case read_query(query, "removed roots") do
+      {:ok, rows} ->
+        case disable_rows(rows, @mozilla_actor) do
+          {:ok, labels} -> labels
+          {:error, labels_so_far} -> labels_so_far
+        end
 
-    labels
+      :error ->
+        []
+    end
   end
 
   defp disable_rows(rows, changed_by) do
@@ -999,12 +1002,12 @@ defmodule AlterneraProxy.SSL.TrustStore do
               inspect(error)
           )
 
-          {:halt, :error}
+          {:halt, {:error, labels}}
       end
     end)
     |> case do
       {:ok, labels} -> {:ok, Enum.sort(labels)}
-      :error -> :error
+      {:error, labels} -> {:error, Enum.sort(labels)}
     end
   end
 
@@ -1305,7 +1308,7 @@ defmodule AlterneraProxy.SSL.TrustStore do
   defp review_rows(rows, :disable, opts) do
     case disable_rows(Enum.filter(rows, &(&1.status == :enabled)), opts[:changed_by]) do
       {:ok, labels} -> {:ok, labels}
-      :error -> {:error, :write_failed}
+      {:error, _labels_so_far} -> {:error, :write_failed}
     end
   end
 
