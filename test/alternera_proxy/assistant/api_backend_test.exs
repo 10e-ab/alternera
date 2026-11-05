@@ -416,6 +416,51 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
     assert result["tool_call_id"] == call["id"]
   end
 
+  test "a turn reports its prefix, each model call and each tool call as telemetry", ctx do
+    test_pid = self()
+    handler = "api-backend-test-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach_many(
+      handler,
+      for(
+        event <- [[:turn, :start], [:model_request, :stop], [:tool_call, :stop], [:turn, :stop]],
+        do: [:alternera_proxy, :assistant | event]
+      ),
+      fn event, measurements, metadata, _config ->
+        send(test_pid, {:telemetry, Enum.drop(event, 2), measurements, metadata})
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    {conversation, server, _fake} =
+      open(ctx, "openai_api", [{:tool, "list_pipelines", %{}}, {:text, "None yet."}])
+
+    :ok = ConversationServer.send_message(server, "list my pipelines", ctx.admin)
+    assert %{outcome: :success} = await_turn()
+
+    assert_received {:telemetry, [:turn, :start], start, %{conversation_id: id}}
+    assert id == conversation.id
+    assert start.tool_count > 100
+    assert start.tools_bytes > start.system_bytes
+
+    assert_received {:telemetry, [:model_request, :stop], first,
+                     %{step: 1, stop: :tool_use, tool_calls: ["list_pipelines"]}}
+
+    assert first.duration > 0
+    # The fake's OpenAI-compatible stream reports no usage: nil, not 0.
+    assert %{input_tokens: nil, output_tokens: nil, first_text: nil} = first
+    assert first.messages_bytes > 0
+
+    assert_received {:telemetry, [:tool_call, :stop], call,
+                     %{tool: "list_pipelines", offered?: true, is_error: false, cut?: false}}
+
+    assert call.result_bytes > 0
+    assert_received {:telemetry, [:model_request, :stop], _second, %{step: 2, stop: :end_turn}}
+    assert_received {:telemetry, [:turn, :stop], %{steps: 2}, %{result: "success"}}
+  end
+
   test "a member runs on the tenant's own OpenAI-compatible server and model", ctx do
     fake = FakeModelApi.start([{:text, "Hello from the tenant's model."}])
     member = create_user(%{name: "Mia"})
@@ -519,13 +564,34 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
   end
 
   for backend <- ["anthropic_api", "openai_api"] do
-    test "#{backend}: a stream cut off before its finish is an error, not an answer", ctx do
-      {_conversation, server, _fake} = open(ctx, unquote(backend), [{:truncated, "Half an"}])
+    test "#{backend}: a stream cut off twice running is an error, not an answer", ctx do
+      {_conversation, server, fake} =
+        open(ctx, unquote(backend), [{:truncated, "Half an"}, {:truncated, "Half an"}])
 
       :ok = ConversationServer.send_message(server, "hi", ctx.admin)
       row = await_turn()
       assert row.kind == :error
       assert row.text =~ "ended before it was complete"
+      assert length(FakeModelApi.requests(fake)) == 2
+    end
+
+    test "#{backend}: a stream cut off once is asked again, with a note not kept", ctx do
+      {_conversation, server, fake} =
+        open(ctx, unquote(backend), [
+          {:truncated, "Half an"},
+          {:tool, "list_pipelines", %{}},
+          {:text, "Done."}
+        ])
+
+      :ok = ConversationServer.send_message(server, "list my pipelines", ctx.admin)
+      assert %{outcome: :success} = await_turn()
+
+      [first, retry, after_tool] = FakeModelApi.requests(fake)
+      note = List.last(retry["messages"])
+      assert note["role"] == "user"
+      assert inspect(note["content"]) =~ "broke off before it was complete"
+      assert retry["messages"] |> Enum.drop(-1) == first["messages"]
+      refute inspect(after_tool["messages"]) =~ "broke off"
     end
   end
 

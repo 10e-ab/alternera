@@ -20,19 +20,58 @@ defmodule AlterneraProxy.Mcp.PipelineGuideTest do
     AshAi.Tools.description(tool)
   end
 
-  test "get_pipeline_guide returns the whole format; create_pipeline points to it" do
-    assert {:ok, guide} =
-             AlterneraProxy.Mcp.PipelinesTools
-             |> Ash.ActionInput.for_action(:get_pipeline_guide, %{})
-             |> Ash.run_action(authorize?: false)
+  defp guide(args) do
+    AlterneraProxy.Mcp.PipelinesTools
+    |> Ash.ActionInput.for_action(:get_pipeline_guide, args)
+    |> Ash.run_action(authorize?: false)
+  end
 
-    assert guide == PipelineGuide.format()
+  test "get_pipeline_guide returns the core, a topic, or all; create_pipeline points to it" do
+    assert {:ok, core} = guide(%{})
+    assert {:ok, ^core} = PipelineGuide.guide(nil)
+    assert {:ok, all} = guide(%{topic: "all"})
+    assert all == PipelineGuide.format()
+
+    # The core is what a pipeline is and an index of the rest, a small
+    # part of the whole.
+    assert core =~ "#### The sections"
+    assert byte_size(core) * 4 < byte_size(all)
+
+    # "plugins" is the plugins' index, each plugin a topic of its own.
+    for {slug, _title, text} <- PipelineGuide.topics(), slug != "plugins" do
+      assert {:ok, ^text} = guide(%{topic: slug})
+
+      unless slug == "sections",
+        do: assert(core =~ "- #{slug}:", "the core does not index #{slug}")
+    end
 
     description = sent(:create_pipeline)
     assert description =~ "get_pipeline_guide"
     # The format is not carried in every request a client sends.
     assert byte_size(description) < 1_000
     assert sent(:get_pipeline_guide) =~ "pipeline format"
+  end
+
+  test "a plugin's id is a topic of its own; script adds the Lua brief" do
+    for plugin <- PluginRegistry.shipped() do
+      id = plugin.__plugin__().id
+      assert {:ok, text} = PipelineGuide.guide(id)
+      assert text =~ "- #{id}:"
+      assert byte_size(text) < 20_000, "the #{id} topic is #{byte_size(text)} bytes"
+    end
+
+    assert {:ok, script} = PipelineGuide.guide("script")
+    assert script =~ "Writing a Script step: a brief"
+    assert {:ok, index} = PipelineGuide.guide("plugins")
+    assert index =~ "- script:"
+    refute index =~ "settings keys:"
+  end
+
+  test "an unknown topic is refused with the topics a model can ask for" do
+    assert {:error, message} = PipelineGuide.guide("nope")
+    assert message =~ "conditions"
+    assert message =~ "script"
+    assert message =~ "describe_pipelines with plugin set"
   end
 
   test "says what a private pipeline is, how to label it and what reaches it" do

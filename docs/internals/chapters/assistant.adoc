@@ -465,7 +465,10 @@ kind ran. A worker process runs the loop:
   then byte-identical from turn to turn whichever page the user sends
   from, and Ollama, or a provider that caches the prompt prefix, reads
   only the new messages after the first turn rather than the whole prompt
-  (some 28,000 tokens, about 40 s on a local model) again.
+  again: some 45,000 tokens at the Configuration only level and 55,000 at
+  the traffic levels, the tool definitions nearly all of it (measured
+  2026-11-05; `ContextBudgetTest` holds it to a budget), which a local
+  model on a cold cache reads for a minute or more.
 . Each tool call in `ToolScope.pre_approved/0` runs at once; any other
   waits for the card (`Permissions.ask/2`), as the CLI's call of
   `assistant_permission` does. No mode of the agent can skip a card here,
@@ -478,7 +481,13 @@ kind ran. A worker process runs the loop:
   answered with an error. A tool result longer than 100,000 bytes is cut
   there, with a note saying how long it was, before it goes into the
   history. A stop reason the adapter does not know ends the turn as
-  unfinished (logged), not as a success.
+  unfinished (logged), not as a success. A stream that ends before its
+  finish (`{:stream, :cut_off}`: no `message_stop`, no `finish_reason`)
+  is asked once more, with a note to the model that its answer broke off
+  and a tool call should be made again with valid JSON arguments; a local
+  server ends the stream that way when it cannot parse the call the model
+  wrote. The note goes with that one request and is not kept in the
+  history. A second cut-off in a row ends the turn with the error.
 
 The history is the provider's own message format, kept per agent session
 in `<assistant_dir>/history/<conversation_id>/<session_id>.json`, rewritten
@@ -509,6 +518,38 @@ which at most 4096 bytes are kept, and so does a stream that ends before
 its finish (no `message_stop`, no `finish_reason`), as a dropped
 connection leaves it. A loopback base URL is trusted as configured: it
 needs no key.
+
+[[assistant-telemetry]]
+==== Telemetry and the eval
+
+The worker of an API turn reports what the turn costs as `:telemetry`
+events, each with the conversation id, the adapter, the model and the
+step in its metadata: `[:alternera_proxy, :assistant, :turn, :start]`
+with the number of tools and the bytes of the tools and the system
+prompt, the prefix every request opens with; `[..., :model_request,
+:stop]` per model call, with its duration, the time to its first streamed
+text and the tokens it read, read from cache and wrote (nil where the
+provider reports none), or `:exception` with the reason when the call
+failed; `[..., :tool_call, :stop]` per tool call, with its duration (a
+card's wait included), the result's bytes and whether it was an error,
+offered at all, or cut at the result cap; and `[..., :turn, :stop]` with
+the turn's duration, steps and result. Nothing in the proxy attaches a
+handler; the CLI backend reports none, since the CLI runs its own loop.
+
+`mix assistant.eval` attaches one. It gives the tasks in
+`AlterneraProxy.AssistantEval.Tasks` to a real model through a
+conversation on an API backend, one sandboxed tenant per task in a test
+tagged `:assistant_eval` (excluded from the suite), with the MCP endpoint
+on a test port and every card allowed, and judges each by a check that
+asks no model: a pipeline by what the pipeline editor's preview
+(`Pipelines.Preview`) makes of a recorded exchange, a mock by what
+`TestMatcher` matches, a setting by what is stored. A task the check does
+not pass yet gets one follow-up, "Yes, go ahead and save it.", since the
+assistant asks before it saves. Each result is one JSON line under
+`tmp/assistant_eval/`, with the events' totals and the machine's power
+mode and load average. `AssistantEval.ReferenceTest`, in the suite,
+applies each task's reference solution to show its check fails before it
+and passes after.
 
 === The conversation key
 

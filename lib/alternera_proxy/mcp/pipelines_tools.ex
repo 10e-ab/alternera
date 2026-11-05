@@ -881,12 +881,18 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
     action :get_pipeline_guide, :string do
       description """
       The pipeline format as text, built from the code that enforces it
-      (`Mcp.PipelineGuide.format/0`): what create_pipeline and
+      (`Mcp.PipelineGuide.guide/1`): what create_pipeline and
       update_pipeline take. Kept out of create_pipeline's description so a
-      client does not carry it in every request.
+      client does not carry it in every request. Without a topic, the core
+      and an index of the topics; with one, that part; "all" for the whole
+      format.
       """
 
-      run fn _input, _context -> {:ok, PipelineGuide.format()} end
+      argument :topic, :string do
+        description ~s[A topic from the core's index, a plugin id ("script" adds a Lua brief), or "all"]
+      end
+
+      run fn input, _context -> PipelineGuide.guide(input.arguments[:topic]) end
     end
 
     action :describe_pipelines, :map do
@@ -899,11 +905,22 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       values) and vocabulary (location kinds with the sections a step may
       read and write them in, the condition types and operators for
       matches, branches and catches, the error types, the limits). Call it
-      before create_pipeline; validate_pipeline then checks the result. The
-      same as GET /tenants/:tenant_id/pipelines/describe.
+      before create_pipeline; validate_pipeline then checks the result.
+      Without arguments the same as GET /tenants/:tenant_id/pipelines/describe;
+      `plugin` narrows it to that plugin's entry and `vocabulary` to the
+      vocabulary, so a client reads a few kilobytes instead of the whole
+      catalogue.
       """
 
-      run fn _input, _context -> {:ok, Catalogue.describe()} end
+      argument :plugin, :string do
+        description "One plugin's id: only its entry (settings, phases, sections)"
+      end
+
+      argument :vocabulary, :boolean do
+        description "true: only the vocabulary (locations, conditions, error types, limits)"
+      end
+
+      run fn input, _context -> describe(input.arguments) end
     end
 
     action :list_pipeline_plugins, {:array, :map} do
@@ -1651,6 +1668,25 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
   end
 
   # Private helper functions
+
+  # describe_pipelines: the whole catalogue, one plugin's entry, or the
+  # vocabulary alone.
+  defp describe(%{plugin: id}) when is_binary(id) and id != "" do
+    %{plugins: plugins} = Catalogue.describe()
+
+    case Enum.find(plugins, &(&1.id == id)) do
+      nil ->
+        {:error,
+         "There is no plugin #{inspect(id)}. Plugins: " <>
+           Enum.map_join(plugins, ", ", & &1.id) <> "."}
+
+      plugin ->
+        {:ok, %{plugins: [plugin]}}
+    end
+  end
+
+  defp describe(%{vocabulary: true}), do: {:ok, Map.take(Catalogue.describe(), [:vocabulary])}
+  defp describe(_arguments), do: {:ok, Catalogue.describe()}
 
   # Compiled-pipelines is a licensed feature. MCP actions that activate a compiled
   # version do so via a SystemActor (bypassing authorization), so gate them

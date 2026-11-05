@@ -60,6 +60,18 @@ backend instead, such as a model server on the host at
 `http://host.docker.internal:11434/v1`, or install the coding agent in
 the image and give it a login through the container's environment.
 
+A model server on your own machine needs a context window large enough
+for what the assistant sends with every message: its instructions and the
+descriptions of the tools it may use, some 45,000 tokens at the
+**Configuration only** data access level and 55,000 at the traffic
+levels. The proxy does not set the window; the model server does, and
+some start with a small one and silently drop what does not fit, so the
+model never sees most of its tools. Give it at least 65,536 tokens, with
+the context length setting its documentation names. The first message
+of a conversation is the slow one: the model reads all of that before it
+answers, which can take a minute on a local machine; later messages reuse
+what it read.
+
 ## Who sees it
 
 You see the sidebar in a tenant when all of these hold:

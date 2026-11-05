@@ -555,14 +555,125 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     """
   end
 
+  @doc """
+  The guide as `get_pipeline_guide` returns it for `topic`:
+
+    * nil — the core: the opening, "The sections" (what a pipeline and a
+      node are) and an index of the other topics, so a model reads a few
+      thousand tokens first and fetches only the part it needs;
+    * `"all"` — the whole format (`format/0`);
+    * a topic's slug (`topics/0`) — that part;
+    * a plugin's id — that plugin's entry, and for `script` the Lua brief
+      (`brief/0` on the Script plugin).
+
+  Answers `{:error, message}` naming the topics for any other.
+  """
+  @spec guide(String.t() | nil) :: {:ok, String.t()} | {:error, String.t()}
+  def guide(topic) when topic in [nil, ""], do: {:ok, core()}
+  def guide("all"), do: {:ok, format()}
+
+  def guide(topic) when is_binary(topic) do
+    slug = topic |> String.trim() |> String.downcase()
+
+    cond do
+      slug == "plugins" ->
+        {:ok, plugin_index()}
+
+      found = Enum.find(topics(), &(elem(&1, 0) == slug)) ->
+        {:ok, elem(found, 2)}
+
+      plugin = shipped_plugin(slug) ->
+        {:ok, plugin_topic(plugin, slug)}
+
+      true ->
+        {:error,
+         "There is no topic #{inspect(topic)}. Topics: " <>
+           Enum.map_join(topics(), ", ", &elem(&1, 0)) <>
+           ", all, or a plugin id: " <>
+           Enum.join(plugin_ids(), ", ") <>
+           ". An installed plugin outside these has no notes here: call " <>
+           "describe_pipelines with plugin set to its id."}
+    end
+  end
+
+  @doc """
+  The guide's topics after its opening, in order: `{slug, title, text}`,
+  one per `####` heading of `format/0`, the slug from the title (`The
+  sections` is `sections`, `Conditions (array of objects)` is `conditions`).
+  """
+  @spec topics() :: [{String.t(), String.t(), String.t()}]
+  def topics do
+    format()
+    |> String.split(~r/^(?=#### )/m)
+    |> tl()
+    |> Enum.map(fn text ->
+      title = text |> String.split("\n", parts: 2) |> hd() |> String.trim_leading("#### ")
+      {slug(title), title, text}
+    end)
+  end
+
+  defp slug(title) do
+    title
+    |> String.split(" (", parts: 2)
+    |> hd()
+    |> String.downcase()
+    |> String.replace_prefix("the ", "")
+    |> String.replace(~r/[^a-z0-9]+/, "_")
+  end
+
+  defp core do
+    [opening, sections | _rest] = String.split(format(), ~r/^(?=#### )/m)
+
+    index =
+      Enum.map_join(tl(topics()), "\n", fn {slug, title, text} ->
+        "- #{slug}: #{title} (#{div(byte_size(text), 1024) + 1} KB)"
+      end)
+
+    opening <>
+      sections <>
+      """
+
+      #### More topics
+      This is the core of the format. Call get_pipeline_guide with topic set
+      to one of these for its part; ask only for what the change needs:
+      #{index}
+      - a plugin id, for that plugin's settings and notes: #{Enum.join(plugin_ids(), ", ")}
+        (topic "script" adds a brief of the Lua its steps run)
+      - all: the whole guide (#{div(byte_size(format()), 1024)} KB)
+      """
+  end
+
+  defp plugin_ids, do: Enum.map(PluginRegistry.shipped(), & &1.__plugin__().id)
+
+  defp shipped_plugin(id), do: Enum.find(PluginRegistry.shipped(), &(&1.__plugin__().id == id))
+
+  defp plugin_index do
+    "#### Plugins\n" <>
+      Enum.map_join(PluginRegistry.shipped(), "\n", fn plugin ->
+        meta = plugin.__plugin__()
+        "- #{meta.id}: #{meta.description}"
+      end) <>
+      "\nCall get_pipeline_guide with a plugin's id as the topic for its settings and notes.\n"
+  end
+
+  # A plugin may carry a brief for a model writing its steps (`brief/0`,
+  # optional): the Script plugin's is the Lua it runs.
+  defp plugin_topic(plugin, _id) do
+    Code.ensure_loaded(plugin)
+
+    if function_exported?(plugin, :brief, 0),
+      do: plugin(plugin) <> "\n" <> plugin.brief(),
+      else: plugin(plugin)
+  end
+
   @doc "The pipeline format, as the MCP tool `get_pipeline_guide` returns it."
   @spec format() :: String.t()
   def format do
     """
     A pipeline matches requests by host pattern and conditions, then runs
     its steps. Matched pipelines nest by priority (lower first, outermost).
-    Call describe_pipelines for the plugins and the vocabulary as data, and
-    validate_pipeline to check a pipeline before saving it.
+    Call describe_pipelines with a plugin's id for its settings as data,
+    and validate_pipeline to check a pipeline before saving it.
 
     #### The sections
     A pipeline's steps are in three lists of nodes, "before",

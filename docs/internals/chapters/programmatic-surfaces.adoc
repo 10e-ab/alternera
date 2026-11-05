@@ -241,8 +241,20 @@ pipeline's Implementation did (`implementation`: `continues`,
 the server sends with the guide and checks that it names every plugin,
 location kind and error type. The guide's headings are level four,
 because the generated tool reference nests each tool's description under
-a level-three heading. `describe_pipelines` returns the same facts as
-data. `list_pipeline_plugins` is the short form of its plugin list
+a level-three heading. `get_pipeline_guide` takes a `topic`
+(`PipelineGuide.guide/1`): without one it returns the core, the
+opening and The sections with an index of the other `####` topics and
+their sizes (`PipelineGuide.topics/0` splits `format/0` at those
+headings); a topic's slug returns that section, `plugins` an index of
+the plugins, a shipped plugin's id that plugin's notes (for `script`
+followed by `Plugins.Script.brief/0`, a short guide to writing its Lua
+whose step and examples `ScriptBriefTest` runs), and `all` the whole
+`format/0`. The API backends' system prompt sends a model to the core
+and the topics it needs, and `ContextBudgetTest` holds each to a size.
+`describe_pipelines` returns the same facts as data: with `plugin` the
+one entry of `Catalogue.describe/0`'s plugins, with `vocabulary` its
+vocabulary alone, and with neither all of it, which the JSON:API
+`describe` action also returns. `list_pipeline_plugins` is the short form of its plugin list
 (`Catalogue.installed/0`): one row per installed plugin with its `source`
 (`PluginRegistry.source/1`: `built_in`, `configured` or `experimental`)
 and the OTP application and version its module belongs to.

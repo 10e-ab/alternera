@@ -49,6 +49,30 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
   without its result. A resumed session whose file is gone is
   `:unknown_session`, as for a CLI agent: the server clears it and the next
   turn starts a fresh one.
+
+  ## Telemetry
+
+  The worker measures what a turn costs, for the assistant eval
+  (`mix assistant.eval`) and for anyone who attaches a handler. Every
+  event's metadata has `:conversation_id`, `:adapter`, `:model` and
+  `:step`; durations are in native time units.
+
+    * `[:alternera_proxy, :assistant, :turn, :start]` — `:tool_count`,
+      `:tools_bytes` (the tools as offered, JSON) and `:system_bytes`: the
+      prefix every request opens with.
+    * `[:alternera_proxy, :assistant, :model_request, :stop]` — one model
+      call: `:duration`, `:first_text` (to its first streamed text, nil
+      when it wrote none), `:input_tokens`, `:cached_tokens`,
+      `:output_tokens` (nil where the provider reports none) and
+      `:messages_bytes`; metadata `:stop`, `:tool_calls` (names) and the
+      provider's `:usage`. A failed call is `:exception`, with `:reason`;
+      a cut-off answer, asked once more, adds `retried?: true` (the
+      retry's own event follows, under the same step).
+    * `[:alternera_proxy, :assistant, :tool_call, :stop]` — `:duration`
+      (a card's wait included) and `:result_bytes`; metadata `:tool`,
+      `:offered?`, `:is_error` and `:cut?` (cut at the result cap).
+    * `[:alternera_proxy, :assistant, :turn, :stop]` — `:duration` and
+      `:steps`; metadata `:result` (the subtype, or the error).
   """
 
   use GenServer, restart: :temporary
@@ -210,21 +234,51 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
   # ── the worker ──────────────────────────────────────────────────────────
 
   defp run(turn, spec) do
-    outcome =
-      with {:ok, client} <- connect(spec),
-           {:ok, tools} <- McpClient.list_tools(client),
-           {:ok, history} <- load(spec),
-           messages = history ++ [spec.adapter.user_message(spec.message)],
-           :ok <- save(spec, messages, []) do
-        {tools, wrapped} =
-          tools |> Enum.reject(&(&1.name == "assistant_permission")) |> flatten_tools()
+    started = System.monotonic_time()
+    outcome = run_turn(turn, spec)
 
-        spec = Map.put(spec, :wrapped_tools, wrapped)
-        send(turn, {:worker, {:init, %{session_id: spec.session_id, model: spec.config[:model]}}})
-        loop(turn, spec, client, tools, messages, 1)
+    {steps, result} =
+      case outcome do
+        {:ok, subtype, _errors, steps} -> {steps, subtype}
+        {:error, reason} -> {nil, inspect(reason)}
       end
 
+    :telemetry.execute(
+      [:alternera_proxy, :assistant, :turn, :stop],
+      %{duration: System.monotonic_time() - started, steps: steps},
+      Map.put(event_metadata(spec, steps), :result, result)
+    )
+
     send(turn, {:worker_done, outcome})
+  end
+
+  defp run_turn(turn, spec) do
+    with {:ok, client} <- connect(spec),
+         {:ok, tools} <- McpClient.list_tools(client),
+         {:ok, history} <- load(spec),
+         messages = history ++ [spec.adapter.user_message(spec.message)],
+         :ok <- save(spec, messages, []) do
+      {tools, wrapped} =
+        tools |> Enum.reject(&(&1.name == "assistant_permission")) |> flatten_tools()
+
+      spec = Map.put(spec, :wrapped_tools, wrapped)
+      send(turn, {:worker, {:init, %{session_id: spec.session_id, model: spec.config[:model]}}})
+
+      # What every request opens with, before any message: the prefix a
+      # model reads in full on a cold cache.
+      :telemetry.execute(
+        [:alternera_proxy, :assistant, :turn, :start],
+        %{
+          system_time: System.system_time(),
+          tool_count: length(tools),
+          tools_bytes: byte_size(Jason.encode!(tools)),
+          system_bytes: byte_size(spec.system_prompt || "")
+        },
+        event_metadata(spec, 1)
+      )
+
+      loop(turn, spec, client, tools, messages, 1)
+    end
   end
 
   defp connect(spec) do
@@ -239,10 +293,19 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
 
   defp loop(turn, spec, client, tools, messages, step) do
     request = %{system: spec.system_prompt, messages: messages, tools: tools}
-    on_text = fn text -> send(turn, {:worker, {:text, text}}) end
+    started = System.monotonic_time()
+    first_text = :atomics.new(1, signed: true)
 
-    case spec.adapter.answer(spec.config, request, on_text) do
+    on_text = fn text ->
+      # The first streamed text of this answer: how long the model read
+      # before it wrote (time to first token, for a call that writes text).
+      :atomics.compare_exchange(first_text, 1, 0, System.monotonic_time())
+      send(turn, {:worker, {:text, text}})
+    end
+
+    case answer(spec, request, on_text, step) do
       {:ok, answer} ->
+        model_request_event(spec, step, started, first_text, answer, messages)
         # The history keeps the call as the model made it; everything past
         # this point gets the tool's own `input` shape back.
         messages = messages ++ answer.messages
@@ -265,13 +328,107 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
         end
 
       {:error, reason} ->
+        :telemetry.execute(
+          [:alternera_proxy, :assistant, :model_request, :exception],
+          %{duration: System.monotonic_time() - started},
+          Map.put(event_metadata(spec, step), :reason, describe(reason))
+        )
+
         {:error, {:api_failed, describe(reason)}}
     end
   end
 
+  # A stream cut off before its finish is asked again once, with a note
+  # to the model. A local server ends the stream that way when it cannot
+  # parse the tool call the model wrote, and the model, asked again, most
+  # often writes it whole; ending the turn would lose the task for one bad
+  # call. The note goes with the second request only and is not kept: the
+  # history reads as if the model had answered whole the first time.
+  @cut_off_note "Your last answer broke off before it was complete, so nothing in it was run. " <>
+                  "If it was a tool call, make it again, with its arguments as one valid JSON object."
+
+  defp answer(spec, request, on_text, step) do
+    started = System.monotonic_time()
+
+    case spec.adapter.answer(spec.config, request, on_text) do
+      {:error, {:stream, :cut_off} = reason} ->
+        Logger.warning(
+          "[Assistant] the model's answer was cut off at step #{step}; asking once more"
+        )
+
+        :telemetry.execute(
+          [:alternera_proxy, :assistant, :model_request, :exception],
+          %{duration: System.monotonic_time() - started},
+          Map.merge(event_metadata(spec, step), %{reason: describe(reason), retried?: true})
+        )
+
+        note = %{"role" => "user", "content" => @cut_off_note}
+
+        spec.adapter.answer(
+          spec.config,
+          %{request | messages: request.messages ++ [note]},
+          on_text
+        )
+
+      other ->
+        other
+    end
+  end
+
+  # ── telemetry ───────────────────────────────────────────────────────────
+
+  defp event_metadata(spec, step) do
+    %{
+      conversation_id: spec.conversation_id,
+      adapter: spec.adapter,
+      model: spec.config[:model],
+      step: step
+    }
+  end
+
+  defp model_request_event(spec, step, started, first_text, answer, messages) do
+    usage = answer.usage || %{}
+    first = :atomics.get(first_text, 1)
+
+    :telemetry.execute(
+      [:alternera_proxy, :assistant, :model_request, :stop],
+      %{
+        duration: System.monotonic_time() - started,
+        first_text: if(first == 0, do: nil, else: first - started),
+        input_tokens: input_tokens(usage),
+        cached_tokens: cached_tokens(usage),
+        output_tokens: usage["output_tokens"] || usage["completion_tokens"],
+        messages_bytes: byte_size(Jason.encode!(messages))
+      },
+      Map.merge(event_metadata(spec, step), %{
+        stop: answer.stop,
+        tool_calls: Enum.map(answer.tool_uses, & &1.name),
+        usage: usage
+      })
+    )
+  end
+
+  # Every token the model read: Anthropic counts cache reads and writes
+  # apart from `input_tokens`; an OpenAI-compatible API counts them in.
+  defp input_tokens(%{"prompt_tokens" => tokens}), do: tokens
+
+  defp input_tokens(usage) do
+    case Enum.map(
+           ~w(input_tokens cache_creation_input_tokens cache_read_input_tokens),
+           &(usage[&1] || 0)
+         ) do
+      [0, 0, 0] -> nil
+      counts -> Enum.sum(counts)
+    end
+  end
+
+  defp cached_tokens(%{"cache_read_input_tokens" => tokens}), do: tokens
+  defp cached_tokens(%{"prompt_tokens_details" => %{"cached_tokens" => tokens}}), do: tokens
+  defp cached_tokens(_usage), do: nil
+
   defp after_answer(turn, spec, client, tools, messages, %{stop: :tool_use} = answer, step) do
     names = MapSet.new(tools, & &1.name)
-    results = Enum.map(answer.tool_uses, &run_tool(spec, client, names, &1))
+    results = Enum.map(answer.tool_uses, &timed_tool(spec, client, names, &1, step))
     send(turn, {:worker, {:tool_results, results}})
     messages = messages ++ spec.adapter.tool_results_messages(results)
 
@@ -309,6 +466,25 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
 
     send(turn, {:worker, {:tool_results, results}})
     save(spec, messages ++ spec.adapter.tool_results_messages(results), [])
+  end
+
+  # The time includes waiting for a card: what the turn spent on the call.
+  defp timed_tool(spec, client, names, use, step) do
+    started = System.monotonic_time()
+    result = run_tool(spec, client, names, use)
+
+    :telemetry.execute(
+      [:alternera_proxy, :assistant, :tool_call, :stop],
+      %{duration: System.monotonic_time() - started, result_bytes: byte_size(result.content)},
+      Map.merge(event_metadata(spec, step), %{
+        tool: use.name,
+        offered?: MapSet.member?(names, use.name),
+        is_error: result.is_error,
+        cut?: String.contains?(result.content, "\n[Result cut at ")
+      })
+    )
+
+    result
   end
 
   defp run_tool(_spec, _client, _names, %{input: nil} = use),
@@ -435,6 +611,10 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
     do: "the model API sent nothing for 10 minutes, so the turn was ended"
 
   defp describe({:unreachable, _error}), do: "the model API could not be reached"
+
+  defp describe({:stream, :cut_off}),
+    do: "the model API reported an error: the answer ended before it was complete"
+
   defp describe({:stream, error}), do: "the model API reported an error: #{api_message(error)}"
   defp describe(:no_key), do: "no API key is set for this backend"
   defp describe(other), do: inspect(other)

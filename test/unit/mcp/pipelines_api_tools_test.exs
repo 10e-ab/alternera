@@ -94,6 +94,24 @@ defmodule AlterneraProxy.Mcp.PipelinesApiToolsTest do
       assert described == Catalogue.describe()
     end
 
+    test "describe_pipelines takes one plugin, or the vocabulary alone", %{tenant: tenant} do
+      full = Catalogue.describe()
+      script = Enum.find(full.plugins, &(&1.id == "script"))
+
+      assert {:ok, %{plugins: [^script]} = one} =
+               run(:describe_pipelines, %{plugin: "script"}, tenant, :log_viewer)
+
+      refute Map.has_key?(one, :vocabulary)
+
+      assert {:ok, vocabulary} =
+               run(:describe_pipelines, %{vocabulary: true}, tenant, :log_viewer)
+
+      assert vocabulary == Map.take(full, [:vocabulary])
+
+      assert {:error, error} = run(:describe_pipelines, %{plugin: "nope"}, tenant, :log_viewer)
+      assert inspect(error) =~ "script"
+    end
+
     test "list_pipeline_plugins lists every installed plugin with its source", %{
       tenant: tenant
     } do

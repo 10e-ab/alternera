@@ -194,7 +194,7 @@ defmodule AlterneraProxy.Assistant.Agent.AnthropicApi do
 
   defp stream_error(%{error: nil}) do
     Logger.error("[Assistant] Anthropic API stream ended before message_stop")
-    {:error, {:stream, "the answer ended before it was complete"}}
+    {:error, {:stream, :cut_off}}
   end
 
   defp stream_error(%{error: error}) do

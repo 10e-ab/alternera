@@ -1,0 +1,715 @@
+# A local AI assistant for Alternera: research
+
+Research date: 2026-11-05. The question is whether a local model on a Mac mini
+(M5 Pro, 64 GB) can help users configure Alternera, and write and edit
+pipelines and tests, through the in-app assistant and the MCP tools. If it can,
+the second question is what Alternera has to change to make that efficient.
+
+The numbers about Alternera come from the code on `main` at bddb40fc5, measured
+against the running dev server. Model and hardware figures come from web
+sources checked on 2026-11-05, listed at the end. Most 2026 benchmark scores are
+vendor numbers; check them before relying on them.
+
+## Summary
+
+- **Yes, the hardware is enough, but not for Alternera as it is today.** A
+  35B mixture-of-experts model with 3B active parameters (Qwen3.6-35B-A3B,
+  4-bit, MLX) fits in about 20–35 GB. On an M5 Pro it generates 70–100 tokens/s.
+  That is good enough for bounded tasks: explain this configuration, add a step,
+  write a test with a mock, change a setting. Each such task takes 3–10 tool
+  calls against a validator.
+- **The blocker is what Alternera sends before the user says anything.**
+  - The assistant is offered 165 tools ("Configuration only") or 203 tools
+    (traffic levels). Their definitions take **164–205 KB, about 45–55k
+    tokens**, on every request.
+  - The two references the system prompt sends the model to read before it
+    writes a pipeline add another 158 KB, about 40k tokens:
+    `get_pipeline_guide` returns 70 KB and `describe_pipelines` returns 88 KB.
+  - A local model therefore starts a pipeline task at about 100k tokens. That
+    means a minute or more before the first token on a cold cache.
+  - Small models also choose tools measurably worse once more than 10–20 tools
+    are visible.
+- **So yes, we need to simplify, but in what the model sees, not in the
+  product.** The highest-value changes, in order:
+  1. Give the model **progressive disclosure** of tools: a stable core of about
+     12 tools, with the rest found and described on demand.
+  2. Turn the 158 KB of reference into **small, addressable pieces**: one plugin,
+     one section, one example at a time.
+  3. Give the API backends **context management**: budgets, clearing old tool
+     results, compaction.
+  4. Expose the **YAML text form** that the editors already have to MCP.
+  5. Build an **eval harness** so every change is measured on real tasks.
+- **Measure first.** Make the eval harness and a token-budget test the first
+  piece of work. Without them, "more efficient" is a guess.
+
+## 1. What the assistant sends today
+
+### Backends
+
+`Assistant.Backends` has three backends:
+
+- `claude_code`: the `claude -p` CLI. It manages its own context and has its
+  own tool search.
+- `anthropic_api`: the Messages API. It sends no `cache_control`.
+- `openai_api`: chat completions. This backend already works with a local
+  server, such as Ollama at `127.0.0.1:11434/v1`, with no key on loopback.
+
+Both API backends reach the tools through `Assistant.McpClient` over the
+proxy's own `/mcp`. Their loop is `Assistant.Turn.Api`: up to 100 model answers
+per turn, and each tool result capped at 100,000 bytes.
+
+**Local models are already plumbed in. What is missing is efficiency.**
+
+### The fixed prefix
+
+These are sent on every request, measured on the dev server:
+
+| Part | Size | ~Tokens |
+|---|---|---|
+| System prompt (`PageContext.api_system_prompt/1`) | 4.9 KB | 1.2k |
+| Tools at "Configuration only" (165) | 164 KB | 45k |
+| Tools at "Traffic masked/unmasked" (203) | 205 KB | 55k |
+| All 233 MCP tools, for an external MCP client | 201–236 KB | 56–64k |
+
+- The system prompt is not the problem: the tool definitions are 30–40 times
+  larger.
+- About 80% of those tool bytes are **input schemas**, not descriptions.
+- The largest definitions:
+
+  | Tool | Schema | Description |
+  |---|---|---|
+  | `create_pipeline` | 11.8 KB | — |
+  | `update_tenant_protocol` | 7.3 KB | — |
+  | `create_reverse_site` / `update_reverse_site` | 6.9 KB / 6.8 KB | — |
+  | `update_pipeline` | 6.2 KB | — |
+  | `join_editing_session` | — | 7.7 KB (it embeds both editing guides) |
+
+- AshAi repeats each array argument's description on its `items`. That costs
+  about 10% of schema bytes, and fixing it in AshAi would remove the repeat.
+  This is a real saving, but small next to the tool count.
+- `docs/internals/chapters/assistant.adoc` estimates the prefix at "some 28,000
+  tokens, about 40 s on a local model". The measured figure is now about
+  twice that, so the chapter is out of date.
+
+**By group, for the 233 tools:**
+
+| Tools module | Tools | Bytes |
+|---|---|---|
+| PipelinesTools | 49 | 50.6 KB |
+| AdminTools | 37 | 33.1 KB |
+| SettingsTools | 15 | 30.5 KB |
+| ReverseProxyTools | 10 | 17.4 KB |
+| TestingTools | 14 | 16.0 KB |
+| EditingTools | 9 | 14.4 KB |
+| The other 13 modules | 99 | ~69 KB |
+
+### What a pipeline task reads next
+
+The system prompt tells the model to read the guide first.
+
+- `get_pipeline_guide` returns **70 KB** (~17k tokens).
+- `describe_pipelines` returns **88 KB** (~22k tokens) for 22 plugins.
+- `get_user_doc` caps a page at 40,000 characters. `docs/user/pipelines.md` is
+  243 KB on its own, which needs about six reads to get through.
+
+### History
+
+On the API backends the history is append-only. There is no truncation,
+summarising or clearing, beyond the 100 KB cap per tool result.
+
+- A search tool's default answer of 100 traffic rows, each with a 500-character
+  body preview, can take most of a 32k context in a single call.
+- `ContextWindow` knows no window size for OpenAI-compatible models, so the
+  gauge cannot warn.
+- The adapter sends no context-size hint to the runtime. Older Ollama
+  versions and some other servers start with a small default context unless
+  set otherwise (`OLLAMA_CONTEXT_LENGTH`, or `num_ctx`), and silently drop
+  what does not fit. Recent Ollama sizes the default from memory; see
+  section 5. **Check this before any local test.** A 50k prefix in a 4k–8k
+  window means the model never sees most of its tools.
+
+### What is already good
+
+These choices fit local models, so keep them:
+
+- The tool list is sorted and the system prompt is byte-identical from turn to
+  turn. The page context goes into the user message instead. Together these keep
+  the cached prefix stable, which is exactly what the Qwen-family caches in
+  llama.cpp and Ollama need.
+- History is append-only, which also keeps the cache valid.
+- The shared-draft loop exists: `join_editing_session`, then
+  `apply_editing_ops`, `preview_editing_draft` and `commit_editing_session`.
+  Edits address named things, not text diffs, which research recommends for
+  weaker models.
+- `validate_pipeline` returns field, section and node errors without saving.
+- `PipelineGuide.format/0` is generated from the code that enforces the format,
+  so it cannot drift from it.
+- The YAML text forms already exist, with line-anchored diagnostics:
+  `ExportImport.PipelineText` and `Testing.TestText`.
+- `ToolScope` classifies every tool, and a test fails until a new tool is
+  classified. That is the natural place to also record which **toolset** a tool
+  belongs to.
+
+## 2. Is 64 GB on an M5 Pro enough?
+
+### Hardware
+
+- Memory bandwidth is 307 GB/s.
+- With the 20-core GPU there are 20 GPU Neural Accelerators. For a
+  Qwen3-30B-A3B class model, Apple measured 3.5x faster time to first token than
+  M4, on macOS 26.2 or later.
+- By default the GPU may use about 75% of memory, roughly 48 GB.
+  `sudo sysctl iogpu.wired_limit_mb=57344` raises that to 56 GB until the next
+  reboot.
+
+### Models that fit
+
+| Model | Memory (4-bit) | Speed on M5 Pro | Use |
+|---|---|---|---|
+| **Qwen3.6-35B-A3B** (MoE, 3B active) | ~20 GB weights, ~23–34 GB at 64k context | 70–100 tok/s generation; 1.1–2.2k tok/s prefill at 4k | **First choice.** Best agent scores that fit comfortably. Its hybrid attention keeps long contexts cheap in memory. |
+| gpt-oss-20b | ~12 GB | 66–80 tok/s; 1.5–2.2k tok/s prefill | Fast fallback and comparison point. Its reasoning output must be passed back between calls. |
+| Qwen3.6-27B (dense) | ~16 GB | ~18 tok/s; ~470 tok/s prefill | Stronger, but 4x slower. Only for one-shot generation where speed matters less. |
+| Gemma 4 31B / 26B-A4B | 15–18 GB | not measured | Worth one eval run. |
+
+- **Too large:** gpt-oss-120b, Qwen3.5-122B, and GLM-4.x-Air. They fit in
+  theory, but leave no room for the cache.
+
+### Runtime
+
+| Runtime | When to use it |
+|---|---|
+| **Ollama ≥ 0.19, MLX backend** | Easiest. It is OpenAI-compatible (which our `openai_api` backend already speaks) and keeps a prefix cache. It has no `tool_choice`. Set the context length on the server. |
+| **llama.cpp `llama-server`** | When you need grammar- or JSON-schema-constrained output and fine control of the cache: `--cache-reuse`, `--ctx-checkpoints`, `--cache-ram`. |
+| LM Studio (MLX engine) | Also works; its prefix-cache behaviour is less documented. |
+
+### Time to first token
+
+The figures below are cold-cache estimates, extrapolated from M4 Max and short
+M5 Pro measurements for a 3B-active MoE model:
+
+| Prompt | Cold time to first token |
+|---|---|
+| 10k tokens | ~6–10 s |
+| 30k tokens | ~25–40 s |
+| 60k tokens | ~80–120 s |
+| ~100k tokens (a pipeline task today) | minutes |
+
+- **A warm turn**, with the prefix cached, starts in about a second.
+- **Generation also slows as the context grows:** about 3x slower from 4k to
+  32k.
+- **Accuracy:** reports and benchmarks agree that small models select tools
+  much worse beyond about 10–20 visible tools.
+  - RAG-MCP: retrieving a tool shortlist first raised selection accuracy from
+    13.6% to 43.1%.
+  - Anthropic's tool search: 49% to 74% even on a frontier model, with 85%
+    fewer tokens at the start.
+  - MCP-Bench: the typical failure of a small model is not one wrong call but
+    an explosion of calls, 150+ per task against under 40 for strong models.
+
+### Verdict
+
+- **What it can do:** real value for one user, for bounded tasks, once the
+  prefix is under about 10k tokens and every write is checked by a validator.
+- **What it cannot do:** match a hosted frontier model on long, open-ended
+  sessions with more than 30 tool calls, or serve many users at once.
+- **What to do:** keep the hosted backends, and let the tenant choose a
+  backend per task.
+
+## 3. Answers to the questions
+
+### Do we need to simplify things?
+
+Yes, in what the model sees, not in what the product can do.
+
+- **Fewer visible tools:**
+  - Show a core of about 12 tools, picked for the task, with the rest one step
+    away.
+  - Merge tools that always run together.
+  - The 14 `update_tenant_*` tools could be one `update_tenant_settings(group,
+    fields)` with a small schema per group, fetched on demand.
+  - The shared-draft loop could be the only way the assistant writes a
+    pipeline, instead of one of two (drafts, and `create_pipeline` /
+    `update_pipeline`).
+- **Smaller schemas:**
+  - Keep argument descriptions to one line, and move the prose to the guide
+    the tool points at.
+  - Remove AshAi's repeated `items` descriptions (about 10%).
+  - The four tools above 6 KB carry most of the weight.
+- **Smaller answers:**
+  - Lower default limits for model callers: 10 traffic rows, not 100.
+  - Add a `detail: "summary" | "full"` argument where answers are large.
+  - Every truncation says how to narrow the request, as `get_user_doc` already
+    does with `offset`.
+  - Use names in answers where a later call needs them, not only UUIDs.
+
+### Do we need more context files or specialist context files?
+
+Yes: small, specialist ones loaded on demand, not more large documents. This
+is the "skills" pattern, or progressive disclosure.
+
+1. **An always-loaded index of one or two kilobytes** saying what can be loaded:
+   "pipeline authoring", "test authoring with mocks and spies", "settings",
+   "reverse sites", "traffic search".
+2. **A specialist brief of 1–3k tokens per task.** For example:
+   - pipeline authoring: the sections, the node kinds, the draft loop, the
+     five most common mistakes;
+   - test authoring: input, stubs, expectations, a worked example.
+
+   - **Script (Lua):** the most code-like task a user hands the
+     assistant, and the one a small model gets wrong most quietly. The
+     Script page of the guide (`plugins/script/docs/user.md`) is 48 KB:
+     the full `req`/`res`/`vars` API, every helper, the sandbox's limits.
+     A brief of about 2k tokens should hold:
+     - the shape of a step: `language`, `source`, `target`;
+     - what `req`, `res` and `vars` hold;
+     - the dozen helpers that cover most scripts (`json.decode` and
+       `json.encode`, `blank`, `obj`, `pipeline.call`, the store);
+     - what a script returns and where the value goes;
+     - the sandbox's refusals: what is not there (`io`, `os`, `require`)
+       and the time and memory limits;
+     - three worked examples: a header from the path, a JSON field
+       removed from a body, a value from another pipeline;
+     - how to read a compile error. The Text layout already places
+       `line N:` on the source line.
+
+   These can be served as MCP resources or prompts, or through a
+   `get_brief(topic)` tool, and chosen by the page the user is on, since
+   `PageContext` already knows it.
+3. **References split into addressable pieces:**
+   - `describe_plugin(id)` for one plugin, instead of 88 KB for all 22, plus a
+     `list_plugins` index of one line each;
+   - `get_pipeline_guide(section)`, instead of 70 KB at once;
+   - `get_user_doc` by section heading, rather than by character offset.
+4. **An example library:** `find_examples(query)` returning two or three
+   complete, validated pipelines or tests close to the task.
+   - Anthropic measured complex-argument accuracy rising from 72% to 90% with
+     1–5 examples per tool.
+   - Small models do much better copying and adjusting a template than
+     composing from a format description.
+   - The examples should be checked in CI, by running `validate_pipeline` on
+     each one, so they never go stale.
+
+Generate as much of this as possible from code, as `PipelineGuide` and the
+`reference-*` pages already are. Hand-written context files go stale, and a
+stale context file misleads a model with more confidence than no file at all.
+
+### Can we help the assistant reach the right answer efficiently?
+
+- **Validate, then repair.**
+  - Every write tool returns all errors at once.
+  - Each error has a path, the allowed values, a "did you mean" and, where
+    possible, a corrected fragment.
+  - `validate_pipeline` is most of the way there. Make sure the draft ops and
+    the test tools answer the same way.
+- **Dry runs before writes:**
+  - `preview_editing_draft_outcomes` and `run_pipeline_tests_on_draft` already
+    exist.
+  - The briefs should make "validate, then preview, then propose" the standard
+    loop.
+- **Constrained decoding:**
+  - Constrain the tool-call envelope and enum-heavy arguments, which
+    llama-server can do with JSON Schema.
+  - Do not force a whole pipeline through a grammar. Small models lose accuracy
+    when forced to answer directly in a schema; reasoning first and then filling
+    the structure works better. Deeply nested `oneOf` schemas are also poorly
+    supported by grammar engines.
+- **YAML through MCP.** Add `get_pipeline_text`, `check_pipeline_text` (with
+  the line-anchored diagnostics the Text layout already has) and
+  `put_pipeline_text` into a draft, and the same for tests.
+  - YAML is much more compact than JSON tool arguments.
+  - It is what users see in the Text layout.
+  - For a small object, a whole-object replace is the most reliable edit format
+    for weak models.
+  - Keep `apply_editing_ops` for addressed edits to large objects. Do not offer
+    text diffs: weak models fail at those.
+- **Tool annotations.** Set MCP `readOnlyHint` and `destructiveHint` from
+  `ToolScope`, so external clients can auto-approve reads too.
+
+### Can we tell the agent when and what to clear from its context?
+
+Yes. For the API backends, `Turn.Api` should manage the context itself rather
+than leave it to the model. The CLI backend already compacts on its own.
+
+1. **Know the budget.** Add a `context_window` setting per backend and model,
+   so the gauge works for local models and the loop knows its limit. Send it to
+   the runtime too (`num_ctx` for Ollama).
+2. **Lower the result cap for local backends.** Use 8–16 KB instead of
+   100 KB. `:assistant_max_result_bytes` exists today, but only as a global
+   setting.
+3. **Clear old tool results at a threshold, not every turn.**
+   - At about 60% of the window, replace tool results older than the last few
+     steps with a one-line stub that keeps the handle needed to fetch them
+     again, for example `[cleared: get_pipeline "checkout" v12, 3.1k tokens —
+     call get_pipeline to reload]`.
+   - Doing this in batches breaks the prefix cache once per batch instead of
+     every turn. Qwen's hybrid caches in llama.cpp re-read the whole prompt
+     whenever early content changes.
+   - Anthropic reports 84% fewer tokens on a 100-turn task with this kind of
+     clearing.
+4. **Compact at about 70%.** Summarise into a working note: the goal, the ids
+   touched, the decisions taken, what is still open. Start a new history from
+   the system prompt, the note and the last user message.
+5. **Tell the model the rules in the system prompt.**
+   - Big results are temporary.
+   - Note ids and conclusions before moving on.
+   - Fetch again rather than scroll back.
+   - Prefer `detail: "summary"`.
+
+   This tells the model when and what it may forget, without making it manage
+   memory itself, which small models do badly.
+6. **Use one task per conversation.** After a commit, offer "start fresh with
+   a summary". The UI already has "Clear context".
+
+### Do the docs need improving?
+
+For people they are in good shape. For models the problem is mostly the
+format, not the content.
+
+- **Too big.**
+  - `pipelines.md` is 243 KB and `tests.md` 58 KB.
+  - Make them addressable by section: a `search_user_docs` hit should return
+    the section, not the page.
+  - Add an `llms.txt`-style index at `/docs/llms.txt`: one line per page and
+    section. That is cheap and useful to any external agent too.
+- **Worked examples, as files that are tested.** Each pipeline plugin page and
+  the test page should end in one or two complete examples. The example
+  library should be built from them.
+- **Out of date:**
+  - the prefix estimate in `assistant.adoc` (28k, measured about 55k);
+  - the Ollama context-length setup, which is missing from `assistant.md`.
+
+  Fix both when the work lands.
+
+### Do we need to improve the MCP tools, or add more efficient ones?
+
+Both. In order:
+
+1. **Progressive disclosure:**
+   - Add a toolset for each tools module (pipelines, tests, settings,
+     certificates, reverse sites, traffic, admin), recorded beside `ToolScope`.
+   - Add a "compact" tool profile for the API backends (and for external MCP
+     clients that ask for it):
+     - a core set: `search_user_docs`, `get_brief`, `find_tools`, list and get
+       for pipelines and tests, the draft loop, `validate_pipeline`, and the
+       draft preview and test run;
+     - two meta-tools for everything else:
+       - `find_tools(query | toolset)` returns names and one-line purposes;
+       - `call_tool(name, arguments)` runs any tool the key may use, and
+         returns its schema with the error if the arguments are wrong.
+
+   **Why `call_tool` rather than loading tools into the list:** loading tools
+   changes the tool list at the front of the prompt, which throws away the
+   prefix cache. With `call_tool`, schemas arrive as tool results at the end
+   of the history, so the prefix stays byte-identical. For the API backends
+   with a local model this matters more than anything else on this list. The
+   page the user is on can pick which toolset the core includes, decided once
+   when the conversation starts.
+2. **Small reference tools:**
+   - `list_plugins` and `describe_plugin(id)`, in place of the 88 KB
+     `describe_pipelines`;
+   - `get_pipeline_guide(section)`;
+   - `get_brief(topic)`;
+   - `find_examples(query)`.
+3. **YAML text tools** for pipelines and tests, writing into the shared draft.
+4. **Shaping answers:** lower limits for model callers, `detail` levels, a
+   "how to narrow" hint on every truncation, names beside ids, and
+   `structuredContent` where a result chains into another call.
+5. **Smaller schemas:**
+   - Cut the four tools above 6 KB.
+   - Fix the repeated `items` descriptions in AshAi.
+   - Merge the `update_tenant_*` tools.
+6. **Prompt caching on `anthropic_api`.** Put `cache_control` on the tools and
+   the system prompt. This is cheap, and it cuts cost and latency for hosted
+   models too.
+
+### How do we test and measure progress?
+
+There are three layers. The first two are cheap enough for CI.
+
+1. **Budget tests in CI.** These fail when the prefix grows past a budget:
+   - the bytes of the tool list for each profile and data-access level;
+   - the system prompt's bytes;
+   - the largest single tool definition;
+   - the largest default answer of each reference tool.
+
+   They turn "keep it small" into a rule the build checks, as
+   `pipeline_guide_test.exs` already does for one description.
+2. **A plumbing test with a fake model.** Reuse the existing
+   `api_backend_test.exs` harness (`FakeModelApi` plus the real `/mcp`) to
+   check that the compact profile, `call_tool`, clearing and compaction behave.
+   These are deterministic, with no model involved.
+3. **A task eval with real models** (`mix assistant.eval` or an Observatory run
+   type, outside CI):
+   - **Tasks.** Write 30–50 realistic tasks from real use, each with a
+     **deterministic checker** of the end state rather than an LLM judge, as
+     τ-bench does. For example:
+     - "Add a header-rewrite step before auth on pipeline X." The checker
+       confirms the step is present, the pipeline validates, and a preview
+       shows the header.
+     - "Write a test where upstream answers 503 and the pipeline retries." The
+       checker confirms the test exists and passes.
+     - "Turn on recording for host Y only." The checker reads the setting.
+     - "Why did request Z get a 403?" The checker compares the answer with the
+       known cause.
+   - **Variants.** Run each task 3 times on each model (frontier, Qwen3.6-35B,
+     gpt-oss-20b) and each variant (today's full list, the compact profile,
+     plus examples, plus clearing).
+   - **Metrics:**
+     - task success, and pass^3, the rate of passing all three runs;
+     - tool calls per task;
+     - invalid or unknown tool calls;
+     - validator failures before success;
+     - input and output tokens per task;
+     - cold and warm time to first token;
+     - wall time.
+   - **Recording.** `Turn.Api` should emit `:telemetry` events per step and per
+     tool call, which it lacks today, so the eval and production share the same
+     numbers. Store each run as JSON for comparing runs, as the conformance
+     suites already do.
+   - **Simulated users.** For conversations with several turns, a model can play
+     the user, but start with single-instruction tasks.
+   - **Improving the tools.** Feed failing transcripts back to a coding agent to
+     improve the tool descriptions and error messages. Re-run, and keep a
+     held-out half of the tasks so we do not overfit.
+
+## 4. Suggested order of work
+
+1. **Measure.**
+   - Write the budget tests.
+   - Add telemetry to `Turn.Api`.
+   - Build `mix assistant.eval` with about 15 tasks.
+   - Set up the Ollama context length on the Mac mini.
+   - Take a baseline: Claude through `anthropic_api`, Qwen3.6-35B-A3B and
+     gpt-oss-20b through `openai_api`, all on today's full tool list.
+2. **Compact profile.**
+   - Add toolsets, `find_tools` and `call_tool`, and the page-chosen core.
+   - Add `context_window` per backend, and a result cap per backend.
+   - Re-run the eval. This should be the largest single gain.
+3. **Small reference.**
+   - `list_plugins`, `describe_plugin`, `get_pipeline_guide(section)`, and
+     briefs for pipeline authoring, test authoring and Script (Lua).
+   - An example library checked in CI.
+4. **Context management.** Threshold-based clearing of tool results, compaction
+   into a working note, and the rules in the system prompt.
+5. **YAML text tools** for pipelines and tests, writing into drafts.
+6. **Clean-up.**
+   - Slimmer schemas and the AshAi `items` fix.
+   - Merge the settings tools.
+   - `cache_control` on `anthropic_api`.
+   - Tool annotations.
+   - Update `assistant.adoc` and `assistant.md`.
+
+Steps 2–6 are each worth doing for hosted models too: fewer tokens is lower
+cost and lower latency everywhere.
+
+## 5. Step 1: what was built
+
+- **Telemetry.** `Assistant.Turn.Api` emits these events:
+  `[:alternera_proxy, :assistant, :turn, :start | :stop]`,
+  `[..., :model_request, :stop | :exception]` and
+  `[..., :tool_call, :stop]`. They carry the prefix size, the tokens read,
+  cached and written, the time to the first text, tool errors and cut
+  results. The internals chapter describes them under "Telemetry and the
+  eval".
+- **Budgets.** `test/alternera_proxy/assistant/context_budget_test.exs`
+  holds these to today's size plus a little room:
+  - the offered tool list at both data-access levels (count and bytes);
+  - the system prompt;
+  - the largest tool definition;
+  - the answers of `get_pipeline_guide` and `describe_pipelines`.
+
+  Lower a budget in the same change that cuts what it measures.
+- **The eval.** `mix assistant.eval --model <id>`:
+  - **Tasks.** 13 tasks across six categories: explain, pipeline edit,
+    pipeline create, Script (Lua), tests and settings.
+    `test/support/assistant_eval/tasks.ex`.
+  - **Isolation.** Each task runs on its own sandboxed tenant against the
+    real MCP endpoint.
+  - **Checks.** A check asks no model. Pipelines are judged by
+    `Pipelines.Preview` over a recorded exchange.
+  - **Results.** One JSON line per task in `tmp/assistant_eval/`, with the
+    machine's power mode and load average.
+  - **Reference solutions.** `AssistantEval.ReferenceTest` runs with the
+    suite and proves every check with a reference solution fails before it
+    and passes after. 10 of the 13 tasks have one.
+- **Ollama's context length.** The Ollama on the Mac mini (0.40.7) sizes its
+  default context from memory: it logged 262,144 tokens with 51.8 GB of
+  GPU memory available. Other servers and older versions start much
+  smaller, so the guide now says to set it.
+
+### First measurement
+
+One run of `disable_pipeline` on `qwen3.6:35b-a3b-coding-nvfp4` through
+Ollama, in Low Power Mode with a load average of 9 from other builds:
+
+| Measure | Value |
+|---|---|
+| Result | Passed |
+| Wall time | 64 s |
+| Model calls | 4 |
+| Tool calls | 3 |
+| Input tokens, total | 153,228 |
+| Input tokens, largest call | 38,678 |
+| Tools offered | 157 (136 KB) |
+
+The test environment offers fewer tools than a production install, because
+some features are off there. Even so, a one-line change read 153k tokens.
+The prefix, not the task, is what the model spends its time on.
+
+### Thinking on and off (2026-11-05)
+
+Four tasks, one run each, on the same model and the same busy machine
+(Low Power Mode, load average 9–10). The first column is the model's
+default thinking; the second is `--effort none`, which the product already
+offers as Reasoning **Off** on the chat completions backend.
+
+| Task | Thinking on (default) | Thinking off (`none`) |
+|---|---|---|
+| `create_mock` | pass, 24 s, 900 out tokens | pass, 9 s, 335 out tokens |
+| `script_fix` | pass, 104 s, 8 calls | pass, 13 s, 4 calls |
+| `add_request_header` | pass, 40 s | **fail**: malformed tool call after `describe_pipelines` |
+| `script_response_body` | **fail**: hung 15 min after `describe_pipelines` | pass, 116 s, 14 calls, 776k input tokens |
+
+Seven tasks of the full set ran with thinking on before it was stopped:
+6 passed. The tasks not listed above, which also passed: `change_host`
+(33 s), `find_pipeline_for_host` (12 s) and `disable_pipeline` (22 s).
+
+What this shows:
+
+- **Thinking off is 3–8 times faster** on the tasks it passes, for the same
+  answers. Start local setups with Reasoning Off, and measure again when
+  the tools are smaller.
+- **Both failures came right after `describe_pipelines`.** Its 88 KB answer
+  adds about 21.5k tokens in one step.
+  - With thinking off, the model then wrote a malformed tool call. Ollama
+    logged "qwen tool call parsing failed: element `<function>` closed by
+    `</parameter>`".
+  - The `openai_api` adapter reports this as "the answer ended before it
+    was complete" and ends the turn.
+  - Three changes would help:
+    1. Smaller references, as section 4 step 3 says.
+    2. Grammar-constrained tool calls. This Ollama build lacks the
+       xgrammar library: "Structured output is unavailable".
+    3. A turn that tells the model its call was malformed and lets it try
+       again, rather than ending.
+- **Prefill measured about 600 tokens/s** on this machine as it was. A cold
+  40k-token prefix takes about a minute.
+- **The prefix cache works.** On the next call Ollama logged "cache hit …
+  matched=37794" of 37,897 tokens, so a warm call costs seconds.
+- **Context use:**
+  - `script_response_body` (thinking off) peaked at 60k input tokens,
+    against the 64k window it was given.
+  - One more large result would have overflowed. Clearing old tool
+    results (section 4 step 4) is needed for any task longer than a few
+    steps.
+
+## 6. Step 2: small references and one retry
+
+- **The guide in topics.** `get_pipeline_guide` takes a `topic`. Without
+  one it returns the core: what a pipeline is, its sections, and an index
+  of the other topics with their sizes (13 KB, down from 72 KB). A topic
+  is one `####` section of the guide, `plugins` (an index), a plugin's id
+  (its notes), or `all` (the old answer).
+- **The catalogue per plugin.** `describe_pipelines` takes `plugin` (one
+  entry, 0.4–8.8 KB) or `vocabulary` (16.8 KB). With neither it still
+  returns all 88 KB, for clients that use it.
+- **A Script brief.** `get_pipeline_guide(topic: "script")` adds
+  `lib/alternera_proxy/plugins/script/docs/brief.md`: the step's JSON, the
+  rules a model gets wrong (strings only, `json.encode`, `nil` leaves a
+  target), and three examples. `test/unit/mcp/script_brief_test.exs` runs
+  the step and the examples, so the brief cannot drift from the plugin.
+- **The system prompt** tells the model to read the core, then only the
+  topics a change needs, and to call `describe_pipelines` only with
+  `plugin` set.
+- **What a Script task reads** before it writes: about 22 KB (core 13 KB
+  and the `script` topic 9 KB), against 158 KB before (guide and
+  catalogue).
+- **Budgets** now hold the core (14 KB), any one topic (12.5 KB) and any
+  one plugin's entry (9.5 KB). The system prompt's budget went from 5.2 to
+  5.6 KB for the line that points to them.
+- **A cut-off answer is asked again once.** When the stream ends before
+  its finish, as Ollama ends it on a tool call it cannot parse, the turn
+  sends the request once more with a note that the answer broke off. The
+  note is not kept in the history. A second cut-off ends the turn as
+  before.
+
+### Measured after step 2 (2026-11-05)
+
+The same four tasks, thinking off, one run, the same model; the machine
+was busier than before (load average 6–17, Low Power Mode).
+
+| Task | Before step 2 | After step 2 |
+|---|---|---|
+| `add_request_header` | **fail**: malformed tool call | pass, 40 s, max 46k input tokens |
+| `script_fix` | pass, 13 s | pass, 26 s, max 41k |
+| `create_mock` | pass, 9 s | **fail**: the mock it saved does not match `GET /health` |
+| `script_response_body` | pass, 116 s, max 60k | **fail**: turn ran past 300 s, max 58k |
+
+What this shows, from one run each (too few to call a trend):
+
+- **No cut-off answer happened**, so the retry was not exercised. Ollama
+  logged no tool-call parse failure this time.
+- **The largest call shrank** where the model used the small pieces:
+  46k tokens at most for `add_request_header`, which read
+  `describe_pipelines` four times; the full catalogue would have added
+  about 22k tokens each time.
+- **`script_response_body` was lost to a tool, not the model.** Its six
+  model calls took 123 s; after the second `validate_pipeline` the server
+  received no request for three minutes, until the turn's timeout. Which
+  tool call waited, and why, is open: the eval should record each tool
+  call's duration so the next run shows it.
+- **`create_mock` failed on the answer**, a mock that does not match, in
+  a task that passed in both earlier runs: model variance. One run per task
+  cannot separate that from a change; three runs per task are needed
+  before a pass rate means anything.
+
+## Sources
+
+**Tool and agent design**
+- Anthropic, Writing effective tools for agents:
+  https://www.anthropic.com/engineering/writing-tools-for-agents
+- Anthropic, Effective context engineering for AI agents:
+  https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents
+- Anthropic, Advanced tool use (tool search, examples):
+  https://www.anthropic.com/engineering/advanced-tool-use
+- Anthropic, Code execution with MCP:
+  https://www.anthropic.com/engineering/code-execution-with-mcp
+- Anthropic, Context management:
+  https://www.anthropic.com/news/context-management
+- Anthropic, Agent Skills:
+  https://www.anthropic.com/engineering/equipping-agents-for-the-real-world-with-agent-skills
+- OpenAI, Function calling:
+  https://developers.openai.com/api/docs/guides/function-calling
+
+**Papers and benchmarks**
+- RAG-MCP: https://arxiv.org/abs/2505.03275
+- Less is More: https://arxiv.org/abs/2411.15399
+- MCP-Bench: https://arxiv.org/abs/2508.20453
+- LiveMCPBench: https://arxiv.org/abs/2508.01780
+- τ-bench: https://arxiv.org/abs/2406.12045 ; τ²-bench:
+  https://github.com/sierra-research/tau2-bench
+- JSONSchemaBench: https://arxiv.org/abs/2501.10868
+- Aider, Edit formats: https://aider.chat/docs/more/edit-formats.html
+
+**Hardware**
+- Apple ML Research, LLMs with MLX on M5:
+  https://machinelearning.apple.com/research/exploring-llms-mlx-m5
+- M5 Pro specifications:
+  https://www.macrumors.com/2026/03/03/apple-debuts-m5-pro-and-m5-max-chips/
+- Creative Strategies, M5 prefill measurements:
+  https://www.creativestrategies.com/research/m5-apple-silicon-its-all-about-the-cache-and-tensors/
+
+**Model and runtime measurements**
+- oMLX benchmarks (M5 Pro, M4 Max): https://omlx.ai/benchmarks
+- Graham Miranda, M5 Pro 64 GB local AI guide:
+  https://tech.grahammiranda.com/macbook-pro-m5-pro-64gb-local-ai-guide/
+- Qwen3.6-35B-A3B: https://haimaker.ai/models/qwen/qwen3.6-35b-a3b
+- Ollama, MLX backend: https://registry.ollama.ai/blog/mlx
+- Ollama, Anthropic compatibility:
+  https://docs.ollama.com/api/anthropic-compatibility
+- llama.cpp server:
+  https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+- llama.cpp issue 20003, cache re-processing with hybrid models:
+  https://github.com/ggml-org/llama.cpp/issues/20003
+- Prefix caching measured across runtimes:
+  https://hiesch-eu.pages.dev/blog/running-local-llms-easter-weekend

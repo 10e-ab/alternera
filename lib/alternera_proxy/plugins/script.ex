@@ -212,6 +212,20 @@ defmodule AlterneraProxy.Plugins.Script do
     end
   end
 
+  @brief_path Path.join(__DIR__, "script/docs/brief.md")
+  @external_resource @brief_path
+  @brief File.read!(@brief_path)
+
+  @doc """
+  What a model needs to write a Script step, beyond the pipeline guide's
+  notes on its settings: the step's shape, what a script reads and
+  returns, and worked examples (`script/docs/brief.md`, whose examples
+  `test/unit/mcp/script_brief_test.exs` runs). `get_pipeline_guide` with
+  the topic `script` returns it after the plugin's entry.
+  """
+  @spec brief() :: String.t()
+  def brief, do: @brief
+
   # A new step's script returns its side's body as it is; the pipeline editor
   # puts the starter of its input in place of it when there is one.
   @impl AlterneraProxy.Plugin.Provisional.Editing

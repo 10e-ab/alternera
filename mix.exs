@@ -50,7 +50,7 @@ defmodule AlterneraProxy.MixProject do
 
   def cli do
     [
-      preferred_envs: [precommit: :test, "test.changed": :test]
+      preferred_envs: [precommit: :test, "test.changed": :test, "assistant.eval": :test]
     ]
   end
 

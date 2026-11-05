@@ -223,14 +223,18 @@ The tools give an assistant what the [pipeline editor](pipelines.md)
 gives a person, from the same code, so a pipeline that passes them
 passes a save:
 
-1. `get_pipeline_guide` returns the pipeline format as text: the
-   sections, the steps, try and choice nodes, conditions, the places a
-   step reads and writes, parameters, context, errors and limits, built
-   from the code a save runs. `describe_pipelines` returns the plugins
-   (their settings, the sections each may sit in, whether a timeout stops
-   it) and the vocabulary (the places a step may read and write in each
-   section, the condition types and operators, the error types, the
-   limits) as data.
+1. `get_pipeline_guide` returns the pipeline format as text, built from
+   the code a save runs. Without a `topic` it returns the core (what a
+   pipeline is and its sections) and an index of the other topics:
+   conditions, the places a step reads and writes, step outputs, errors,
+   limits and the rest. Ask for one with `topic`, for a plugin's settings
+   with its id (`script` adds a short guide to writing Lua for a Script
+   step), or for the whole text with `all`. `describe_pipelines` returns
+   the same facts as data: with `plugin` one plugin's entry (its settings,
+   the sections it may sit in, whether a timeout stops it), with
+   `vocabulary` the places a step may read and write in each section, the
+   condition types and operators, the error types and the limits, and
+   with neither the whole catalogue.
 2. `validate_pipeline` checks a pipeline as `create_pipeline` would save
    it, or with `pipeline_id` as `update_pipeline` would change that one,
    and saves nothing. Each error names its field, its section
@@ -252,10 +256,12 @@ passes a save:
    every pipeline that matched with what its steps did.
 
 `get_pipeline` also lists the pipeline's callers: the pipelines that
-call it, which keep it from being deleted. The whole pipeline format is
+call it, which keep it from being deleted. The pipeline format is
 `get_pipeline_guide`'s result rather than part of the `create_pipeline`
 description, because a client sends every tool's description with every
-request to its model, and most requests never need the guide.
+request to its model, and most requests never need the guide. It comes in
+topics for the same reason: a change to one step needs the core and that
+step's plugin, a small part of the whole.
 
 ### Working in a shared draft
 
