@@ -22,6 +22,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.Sessions
+  alias AlterneraProxy.Editing.StepRename
   alias AlterneraProxy.Partition.UUIDv7
   alias AlterneraProxy.Pipelines.Callers
   alias AlterneraProxy.Pipelines.ExchangeExecutions
@@ -816,14 +817,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   def save_step(%{draft: %{} = draft} = state, %{step_id: step_id} = node, settings, user)
       when is_binary(step_id) do
     if node.pipeline_id == to_string(state.pipeline.id) do
-      op = %{
-        "type" => "set_settings",
-        "id" => step_id,
-        "settings" => stored_settings(node.plugin, settings)
-      }
+      [op | follow] =
+        settings_ops(draft, step_id, node.plugin, stored_settings(node.plugin, settings))
 
       case apply_to_draft(draft, op) do
         {:ok, _rev} ->
+          apply_follow(draft, follow)
           {:ok, :draft}
 
         {:error, :gone} ->
@@ -856,6 +855,48 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
   def save_step(state, node, settings, user),
     do: write_step(state, node.pipeline_id, node.path, settings, node.plugin, user)
+
+  # The step's new settings, and what follows a key of its output renamed
+  # in its declaration (`StepRename.output_renames/3`): the step's own
+  # text and To rows in the same `set_settings`, the readers of the old
+  # key in the draft after it (`StepRename.output_ops/5`).
+  defp settings_ops(draft, step_id, plugin, settings) do
+    with {:ok, document} <- draft_document(draft.session),
+         %{} = stored <- draft_node(document, step_id),
+         step = %{"id" => step_id, "plugin" => plugin, "settings" => stored["settings"] || %{}},
+         [_ | _] = renames <- StepRename.output_renames(document, step, settings) do
+      own =
+        Enum.reduce(renames, %{step | "settings" => settings}, fn {output, old, new}, acc ->
+          StepRename.rename_own_output(acc, output, old, new)
+        end)
+
+      readers =
+        for {output, old, new} <- renames,
+            op <- StepRename.output_ops(document, step_id, output, old, new),
+            not (op["type"] == "set_settings" and op["id"] == step_id),
+            do: op
+
+      [%{"type" => "set_settings", "id" => step_id, "settings" => own["settings"]} | readers]
+    else
+      _no_rename -> [%{"type" => "set_settings", "id" => step_id, "settings" => settings}]
+    end
+  end
+
+  # The operations after the step's own, each on its own: one the draft
+  # refuses (a reader changed meanwhile) is logged and the rest still go.
+  defp apply_follow(draft, ops) do
+    Enum.each(ops, fn op ->
+      case apply_to_draft(draft, op) do
+        {:ok, _rev} ->
+          :ok
+
+        other ->
+          Logger.warning(
+            "Pipeline flow: a renamed output's reader #{inspect(op["id"])} not moved: #{inspect(other)}"
+          )
+      end
+    end)
+  end
 
   @doc """
   **Make it a pipeline** on the For each `node` of the draft

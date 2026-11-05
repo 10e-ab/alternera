@@ -98,4 +98,60 @@ defmodule AlterneraProxy.Plugins.ScriptRenameTest do
     assert Script.rename(%{"mode" => "full_body"}, :step, "a", "b") ==
              {:ok, %{"mode" => "full_body"}}
   end
+
+  describe "a key of a step output" do
+    @calc {:step_output, "calc", "outputs"}
+
+    test "another step's reads of the key follow, in every form; others stay" do
+      source =
+        ~s|return steps.calc.outputs.total .. steps["calc"].outputs["total"] .. | <>
+          ~s|steps.calc["outputs"].total .. steps.calc.outputs.totals .. | <>
+          ~s|steps.other.outputs.total .. "steps.calc.outputs.total" -- steps.calc.outputs.total|
+
+      assert rename(source, @calc, "total", "sum") ==
+               {:ok,
+                ~s|return steps.calc.outputs.sum .. steps["calc"].outputs["sum"] .. | <>
+                  ~s|steps.calc["outputs"].sum .. steps.calc.outputs.totals .. | <>
+                  ~s|steps.other.outputs.total .. "steps.calc.outputs.total" -- steps.calc.outputs.total|}
+    end
+
+    test "unknown when the script takes the output whole or already reads the new key" do
+      assert rename("local o = steps.calc.outputs\nreturn o.total", @calc, "total", "sum") ==
+               :unknown
+
+      assert rename(
+               "return steps.calc.outputs.total .. steps.calc.outputs.sum",
+               @calc,
+               "total",
+               "sum"
+             ) ==
+               :unknown
+
+      assert rename("return steps[k].outputs.total", @calc, "total", "sum") == :unknown
+    end
+
+    test "the step's own outputs table and declaration follow" do
+      settings = %{
+        "source" => ~s|outputs.total = 1\noutputs["total"] = outputs.total + 1\nreturn nil|,
+        "outputs" => [%{"name" => "total"}, %{"name" => "n"}]
+      }
+
+      assert {:ok, renamed} = Script.rename(settings, {:own_output, "outputs"}, "total", "sum")
+
+      assert renamed["source"] ==
+               ~s|outputs.sum = 1\noutputs["sum"] = outputs.sum + 1\nreturn nil|
+
+      assert Enum.map(renamed["outputs"], & &1["name"]) == ["sum", "n"]
+    end
+
+    test "own: the script already setting the new name only moves the declaration" do
+      settings = %{"source" => "outputs.sum = 1", "outputs" => [%{"name" => "total"}]}
+
+      assert {:ok, %{"source" => "outputs.sum = 1", "outputs" => [%{"name" => "sum"}]}} =
+               Script.rename(settings, {:own_output, "outputs"}, "total", "sum")
+
+      both = %{"source" => "outputs.sum = 1\noutputs.total = 2"}
+      assert Script.rename(both, {:own_output, "outputs"}, "total", "sum") == :unknown
+    end
+  end
 end

@@ -136,20 +136,20 @@ defmodule AlterneraProxy.Pipelines.RefsTest do
                ])
     end
 
-    test "step outputs carry their step as scope; the step alone names none", %{lists: lists} do
+    test "a key of a step output carries its step and output as scope", %{lists: lists} do
       outputs =
         lists
         |> Refs.sites(:step_output)
-        |> Enum.map(&{&1.scope, &1.name, &1.form})
+        |> Enum.map(&{&1.scope, &1.name, &1.form, &1.certainty})
         |> Enum.sort()
 
+      # Only the template names a key (`etag` of `headers`); a script names
+      # the output it reads, its keys left to its plugin.
       assert outputs ==
                Enum.sort([
-                 {"calc", "body", :lua},
-                 {"other", "status", :lua},
-                 {"calc", "status", :location},
-                 {"calc", "headers", :template},
-                 {"calc", "status", :condition}
+                 {{"calc", "headers"}, "etag", :template, :certain},
+                 {{"calc", "body"}, nil, :lua, :certain},
+                 {{"other", "status"}, nil, :lua, :certain}
                ])
 
       structural =

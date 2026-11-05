@@ -131,34 +131,107 @@ defmodule AlterneraProxy.Pipelines.RefsRewriteTest do
              "${steps.price.headers.etag} ${steps.price} ${steps.calculate.body}"
   end
 
-  test "a step output: location, condition and template, scoped by its step" do
+  test "a key of a step output: location, condition and template, scoped by step and output" do
     lists = %{
       before: [
         step("set", "set", %{
           "values" => [
-            %{"from" => %{"in" => "steps", "id" => "calc", "output" => "body"}},
-            %{"from" => %{"in" => "steps", "id" => "other", "output" => "body"}}
+            %{
+              "from" => %{
+                "in" => "steps",
+                "id" => "calc",
+                "output" => "outputs",
+                "key" => "total"
+              }
+            },
+            %{
+              "from" => %{
+                "in" => "steps",
+                "id" => "other",
+                "output" => "outputs",
+                "key" => "total"
+              }
+            },
+            %{"from" => %{"in" => "steps", "id" => "calc", "output" => "body", "path" => "total"}}
           ],
-          "body" => "${steps.calc.body.total} ${steps.other.body}"
+          "body" =>
+            "${steps.calc.outputs.total} ${steps.calc.outputs.totals} ${steps.calc.body.total}"
         })
+      ],
+      after: [
+        %{
+          "id" => "pick",
+          "type" => "choice",
+          "branches" => [
+            %{
+              "when" => [
+                %{
+                  "type" => "step",
+                  "id" => "calc",
+                  "output" => "outputs",
+                  "key" => "total",
+                  "value" => "1"
+                }
+              ],
+              "steps" => []
+            }
+          ]
+        }
       ]
     }
 
-    renamed = round_trip(lists, :step_output, "body", "result", scope: "calc")
+    renamed = round_trip(lists, :step_output, "total", "sum", scope: {"calc", "outputs"})
+    values = get_in(renamed, [:before, Access.at(0), "settings", "values"])
+
+    assert Enum.map(values, & &1["from"]["key"]) == ["sum", "total", nil]
 
     assert get_in(renamed, [:before, Access.at(0), "settings", "body"]) ==
-             "${steps.calc.result.total} ${steps.other.body}"
+             "${steps.calc.outputs.sum} ${steps.calc.outputs.totals} ${steps.calc.body.total}"
 
     assert get_in(renamed, [
-             :before,
+             :after,
              Access.at(0),
-             "settings",
-             "values",
-             Access.at(1),
-             "from",
-             "output"
+             "branches",
+             Access.at(0),
+             "when",
+             Access.at(0),
+             "key"
            ]) ==
-             "body"
+             "sum"
+  end
+
+  test "a key of a step output: the step that gives it and the scripts that read it" do
+    lists = %{
+      before: [
+        script("calc", "outputs.total = 1\noutputs.n = outputs.total\nreturn nil", %{
+          "outputs" => [%{"name" => "total"}, %{"name" => "n"}],
+          "targets" => [
+            %{"output" => "outputs", "key" => "total", "to" => %{"in" => "vars", "name" => "t"}},
+            %{"output" => "outputs", "key" => "n", "to" => %{"in" => "vars", "name" => "n"}}
+          ]
+        }),
+        script("reader", ~s|return steps.calc.outputs.total .. steps["calc"].outputs["total"]|),
+        script("whole", "local o = steps.calc.outputs\nreturn o.total")
+      ]
+    }
+
+    assert {:partial, renamed, _done, [left]} =
+             Refs.rename(lists, :step_output, "total", "sum", scope: {"calc", "outputs"})
+
+    calc = get_in(renamed, [:before, Access.at(0), "settings"])
+    assert calc["source"] == "outputs.sum = 1\noutputs.n = outputs.sum\nreturn nil"
+    assert Enum.map(calc["outputs"], & &1["name"]) == ["sum", "n"]
+    assert Enum.map(calc["targets"], & &1["key"]) == ["sum", "n"]
+
+    assert get_in(renamed, [:before, Access.at(1), "settings", "source"]) ==
+             ~s|return steps.calc.outputs.sum .. steps["calc"].outputs["sum"]|
+
+    # A script that takes the output whole is left, and says so.
+    assert left.path == [:before, 2, "settings"]
+    assert {:uncertain, _reason} = left.certainty
+
+    assert get_in(renamed, [:before, Access.at(2), "settings", "source"]) ==
+             "local o = steps.calc.outputs\nreturn o.total"
   end
 
   test "context: reads, writes, Lua and the declaration" do

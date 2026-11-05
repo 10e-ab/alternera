@@ -42,6 +42,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   require Logger
 
   alias AlterneraProxy.Accounts.ProxyUser
+  alias AlterneraProxy.Editing.StepRename
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.ContextRefs
@@ -53,6 +54,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   alias AlterneraProxy.Pipelines.PreviewInputs
   alias AlterneraProxy.Pipelines.PreviewUpstream
   alias AlterneraProxy.Pipelines.Private
+  alias AlterneraProxy.Pipelines.Refs
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Pipelines.StepEditing
@@ -230,10 +232,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
         {:ok, socket}
 
       match?({:ok, %{kind: :step}, _list, _index}, EditorTree.find(sections, key)) ->
+        {:ok, step, _list, _index} = EditorTree.find(sections, key)
+        settings = Draft.strip_direction(step.plugin, settings)
+
         sections =
-          EditorTree.update_node(sections, key, fn step ->
-            Map.put(step, :settings, Draft.strip_direction(step.plugin, settings))
-          end)
+          sections
+          |> EditorTree.update_node(key, &Map.put(&1, :settings, settings))
+          |> with_renamed_outputs(sections, step, settings)
 
         {:ok,
          socket
@@ -1406,5 +1411,44 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       </div>
     </div>
     """
+  end
+
+  # A key of the step's output renamed in its declaration (a Script's
+  # declared named values) takes what reads it along, the step's own text
+  # and To rows included (`StepRename.output_renames/3`, `Refs.rename/5`).
+  # The nodes' `stored` stays: it stands for what is stored until the save.
+  defp with_renamed_outputs(sections, before, step, settings) do
+    old_step = %{step_id: step[:step_id], plugin: step.plugin, settings: step.settings || %{}}
+
+    case StepRename.output_renames(before, old_step, settings) do
+      [] ->
+        sections
+
+      renames ->
+        Enum.reduce(renames, sections, fn {output, old, new}, acc ->
+          case step[:step_id] do
+            id when is_binary(id) and id != "" ->
+              case Refs.rename(acc, :step_output, old, new, scope: {id, output}) do
+                {:ok, renamed, _done} -> keep_stored(renamed, acc)
+                {:partial, renamed, _done, _left} -> keep_stored(renamed, acc)
+              end
+
+            _no_id ->
+              acc
+          end
+        end)
+    end
+  end
+
+  defp keep_stored(renamed, sections) do
+    sections
+    |> EditorTree.walk()
+    |> Enum.reduce(renamed, fn
+      {%{key: key, stored: stored}, _list, _index}, acc ->
+        EditorTree.update_node(acc, key, &Map.put(&1, :stored, stored))
+
+      _other, acc ->
+        acc
+    end)
   end
 end

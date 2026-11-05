@@ -39,8 +39,17 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
   body, never a path in one), or none: **Don't write it** removes its row
   and **Write it** brings it back. **Named values** lists the names the
   source sets in its `outputs` table (`Script.Reads.output_names/1`, as
-  it is typed), which the steps after it read without any row, and one
-  row per **Copy a value to a variable**, offered a variable, an outer
+  it is typed), which the steps after it read without any row, with
+  **Declare these** (`fill_declared`); once declared (the `"outputs"`
+  setting, `Script.DeclaredOutputs`) it is the declared list instead,
+  each entry's name, type and description editable (`declared`), with
+  **Declare a named value** (`add_declared`), a trash button
+  (`remove_declared`; the last one gone, the setting goes), **Fill from
+  the script** for the names the source assigns that the list lacks, and
+  a note on an entry the source assigns nowhere; a refused entry's
+  message stands under it, checked as it is typed. Then one
+  row per **Copy a value to a variable**, its name suggested from the
+  declared names (the assigned ones without a declaration), offered a variable, an outer
   pipeline parameter, context or the response status; a row stored with
   another place keeps it and is marked as writing into the message. The
   rows are checked as they change (`check/1`), so two that write one place
@@ -99,9 +108,11 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
   import AlterneraProxy.Plugin.Editor.SuggestInput, only: [suggest_input: 1]
 
   alias AlterneraProxy.Plugin.Editor.LocationPicker
+  alias AlterneraProxy.Plugin.Editor.RowErrors
   alias AlterneraProxy.Plugin.Editor.TargetList
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugins.Script
+  alias AlterneraProxy.Plugins.Script.DeclaredOutputs
   alias AlterneraProxy.Plugins.Script.Reads
   alias AlterneraProxy.Plugins.Script.Starter
 
@@ -181,6 +192,97 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
       {:noreply, socket}
     else
       target_event(event, params, socket)
+    end
+  end
+
+  # The declared named values (`Script.DeclaredOutputs`): one field of an
+  # entry changed, an entry added or removed, and the names the source
+  # assigns that the list lacks added to it.
+  def handle_event("declared", params, socket) do
+    prefix = socket.assigns.prefix
+    settings = settings(socket.assigns.settings)
+    list = declared_list(settings)
+
+    with [name] <- Map.get(params, "_target"),
+         [_all, index, field] <-
+           Regex.run(~r/^#{Regex.escape(prefix)}-declared-(\d+)-(name|type|description)$/, name),
+         {at, ""} <- Integer.parse(index),
+         %{} = entry <- Enum.at(list, at),
+         value when is_binary(value) <- Map.get(params, name) do
+      put_settings(
+        socket,
+        Map.put(settings, "outputs", List.replace_at(list, at, Map.put(entry, field, value)))
+      )
+    else
+      _other ->
+        Logger.warning(
+          "ScriptEditor ignored a declared output change: #{inspect(Map.keys(params))}"
+        )
+
+        {:noreply, socket}
+    end
+  end
+
+  # The script assigns one name in place of one declared: the declaration
+  # follows it, and the pipeline editor takes the readers along as for a
+  # rename typed in the list.
+  def handle_event("rename_declared", %{"from" => old, "to" => new}, socket) do
+    settings = settings(socket.assigns.settings)
+
+    if DeclaredOutputs.suggested_rename(settings) == {old, new} do
+      put_settings(socket, DeclaredOutputs.rename(settings, old, new))
+    else
+      Logger.warning("ScriptEditor ignored rename_declared #{inspect(old)} to #{inspect(new)}")
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("add_declared", _params, socket) do
+    settings = settings(socket.assigns.settings)
+    list = declared_list(settings)
+
+    if length(list) >= DeclaredOutputs.max() do
+      Logger.warning(
+        "ScriptEditor add_declared refused: #{DeclaredOutputs.max()} declared already"
+      )
+
+      {:noreply, socket}
+    else
+      put_settings(socket, Map.put(settings, "outputs", list ++ [DeclaredOutputs.new("")]))
+    end
+  end
+
+  def handle_event("remove_declared", %{"index" => index}, socket) do
+    settings = settings(socket.assigns.settings)
+    list = declared_list(settings)
+
+    case Integer.parse(to_string(index)) do
+      {at, ""} when at >= 0 and at < length(list) ->
+        put_settings(socket, put_declared(settings, List.delete_at(list, at)))
+
+      _other ->
+        Logger.warning("ScriptEditor ignored remove_declared #{inspect(index)}")
+        {:noreply, socket}
+    end
+  end
+
+  # Declares what the source assigns and the list lacks; with nothing to
+  # add and nothing declared, one empty entry to fill in.
+  def handle_event("fill_declared", _params, socket) do
+    settings = settings(socket.assigns.settings)
+    list = declared_list(settings)
+
+    case undeclared(settings) do
+      [] when list == [] ->
+        put_settings(socket, Map.put(settings, "outputs", [DeclaredOutputs.new("")]))
+
+      names ->
+        added =
+          names
+          |> Enum.take(DeclaredOutputs.max() - length(list))
+          |> Enum.map(&DeclaredOutputs.new/1)
+
+        put_settings(socket, Map.put(settings, "outputs", list ++ added))
     end
   end
 
@@ -450,12 +552,16 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
     end
   end
 
-  # A change to the To rows is checked at once, as the source is while it
-  # is typed: two rows writing one place show as they are picked, not when
-  # the save refuses them. A source still being typed keeps its own check.
+  # A change to the To rows or the declared named values is checked at
+  # once, as the source is while it is typed: two rows writing one place
+  # show as they are picked, a name that is no Lua name as it is typed,
+  # not when the save refuses them. A source still being typed keeps its
+  # own check.
+  @checked_keys ["target", "targets", "outputs"]
+
   defp recheck_targets(socket, settings) do
-    if Map.take(settings, ["target", "targets"]) ==
-         Map.take(settings(socket.assigns[:checked_targets] || %{}), ["target", "targets"]) and
+    if Map.take(settings, @checked_keys) ==
+         Map.take(settings(socket.assigns[:checked_targets] || %{}), @checked_keys) and
          socket.assigns[:checked_targets] != nil do
       socket
     else
@@ -480,6 +586,12 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
       case settings do
         %{"mode" => mode} when mode in ["stream", "full_body"] -> Map.put(base, "mode", mode)
         _derived -> base
+      end
+
+    base =
+      case settings do
+        %{"outputs" => list} when is_list(list) -> Map.put(base, "outputs", list)
+        _none -> base
       end
 
     case settings do
@@ -530,9 +642,37 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
     end
   end
 
-  # The names an Output row's key is suggested from: those the source
-  # assigns in its `outputs` table.
-  defp key_suggestions(settings), do: %{"outputs" => Reads.output_names(settings["source"])}
+  # The names an Output row's key is suggested from: the declared ones, or
+  # without a declaration those the source assigns in its `outputs` table.
+  defp key_suggestions(settings), do: %{"outputs" => DeclaredOutputs.keys(settings)}
+
+  # The declared entries as stored, `[]` without a list.
+  defp declared_list(settings) do
+    case settings["outputs"] do
+      list when is_list(list) -> list
+      _none -> []
+    end
+  end
+
+  # An emptied list is no declaration: the setting goes, and the keys are
+  # the source's again.
+  defp put_declared(settings, []), do: Map.delete(settings, "outputs")
+  defp put_declared(settings, list), do: Map.put(settings, "outputs", list)
+
+  # The names the source assigns that the list does not declare.
+  defp undeclared(settings),
+    do: Reads.output_names(settings["source"]) -- DeclaredOutputs.names(settings)
+
+  # The save's or the check's messages about the declaration: each entry's
+  # first, by its place from 0 below `count` (`RowErrors.split/4`, the
+  # label `entry`: "Script outputs: entry 2 (end): …"), and the rest
+  # without their "Script outputs: ".
+  defp declared_errors(messages, count) do
+    {by_entry, rest} = RowErrors.split(messages, "entry", count)
+    {by_entry, Enum.map(rest, &String.replace_prefix(to_string(&1), "Script outputs: ", ""))}
+  end
+
+  defp declared_message?(message), do: String.starts_with?(to_string(message), "Script outputs")
 
   defp source_of(settings), do: settings(settings)["source"]
 
@@ -626,6 +766,24 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
   @input_class "alternera-input-sm w-full"
   @select_class "alternera-input-sm"
 
+  # What the Named values part reads of the declared list: its entries,
+  # each entry's message, the messages that belong to no entry, and how the
+  # list and the source disagree.
+  defp declared_assigns(settings, declared_messages) do
+    declared = declared_list(settings)
+    {declared_errors, declared_rest} = declared_errors(declared_messages, length(declared))
+
+    [
+      declared: declared,
+      declared_errors: declared_errors,
+      declared_rest: declared_rest,
+      undeclared: if(declared == [], do: [], else: undeclared(settings)),
+      unassigned: DeclaredOutputs.names(settings) -- Reads.output_names(settings["source"]),
+      max_declared: DeclaredOutputs.max(),
+      suggested_rename: DeclaredOutputs.suggested_rename(settings)
+    ]
+  end
+
   @impl true
   def render(assigns) do
     settings = settings(assigns.settings)
@@ -642,8 +800,12 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
     {row_errors, to_messages} =
       TargetList.row_errors(to_messages, length(rows), &to_words(&1, rows))
 
+    {declared_messages, source_messages} = Enum.split_with(source_messages, &declared_message?/1)
+
     assigns =
-      assign(assigns,
+      assigns
+      |> assign(declared_assigns(settings, declared_messages))
+      |> assign(
         direction: settings["direction"],
         source: settings["source"],
         input_class: @input_class,
@@ -809,6 +971,15 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
               result_at={@result_at}
               named={@named}
               output_names={@output_names}
+              declared={@declared}
+              declared_errors={@declared_errors}
+              declared_rest={@declared_rest}
+              undeclared={@undeclared}
+              unassigned={@unassigned}
+              max_declared={@max_declared}
+              suggested_rename={@suggested_rename}
+              key_suggestions={@key_suggestions["outputs"]}
+              select_class={@select_class}
               messages={@to_messages}
               row_errors={@row_errors}
               step_errors={@step_messages}
@@ -958,7 +1129,20 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
   attr :rows, :list, required: true
   attr :result_at, :any, required: true
   attr :named, :list, required: true
-  attr :output_names, :list, required: true
+  attr :output_names, :list, required: true, doc: "the names the source assigns"
+  attr :declared, :list, default: [], doc: "the declared named values, as stored"
+  attr :declared_errors, :map, default: %{}, doc: "an entry's message by its place"
+  attr :declared_rest, :list, default: [], doc: "the declaration's other messages"
+  attr :undeclared, :list, default: [], doc: "assigned names a non-empty list lacks"
+  attr :unassigned, :list, default: [], doc: "declared names the source assigns nowhere"
+  attr :max_declared, :integer, default: 32
+
+  attr :suggested_rename, :any,
+    default: nil,
+    doc: "`{declared, assigned}` when the script assigns one name in place of one declared"
+
+  attr :key_suggestions, :list, default: [], doc: "the names a Copy row is offered"
+  attr :select_class, :string, default: "alternera-input-sm"
   attr :messages, :list, required: true
 
   attr :row_errors, :map,
@@ -1045,35 +1229,193 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
 
       <div id={"#{@prefix}-named"} class="space-y-1.5">
         <span class="block text-xs font-medium text-gray-700 dark:text-gray-300">Named values</span>
-        <p
-          :if={@output_names == []}
-          id={"#{@prefix}-named-help"}
-          class="text-xs text-gray-500 dark:text-gray-300"
-        >
-          None: set one with <code class="font-mono">outputs.&lt;name&gt; = …</code>
-          to hand it to the steps after this one.
-        </p>
-        <p
-          :if={@output_names != []}
-          id={"#{@prefix}-named-help"}
-          class="text-xs text-gray-500 dark:text-gray-300"
-        >
-          Set by the script and handed to the steps after it, which read:
-        </p>
-        <ul
-          :if={@output_names != []}
-          id={"#{@prefix}-named-list"}
-          class="divide-y divide-gray-200 dark:divide-gray-700 rounded border border-gray-200 dark:border-gray-700"
-        >
-          <li
-            :for={name <- @output_names}
-            id={"#{@prefix}-named-#{name}"}
-            class="flex items-center justify-between gap-2 px-2 py-1 text-xs"
+        <%= if @declared == [] do %>
+          <p
+            :if={@output_names == []}
+            id={"#{@prefix}-named-help"}
+            class="text-xs text-gray-500 dark:text-gray-300"
           >
-            <code class="font-mono text-gray-900 dark:text-gray-100">{name}</code>
-            <code class="font-mono truncate text-gray-500 dark:text-gray-300">{"#{@ref}.outputs.#{name}"}</code>
-          </li>
-        </ul>
+            None: set one with <code class="font-mono">outputs.&lt;name&gt; = …</code>
+            to hand it to the steps after this one.
+          </p>
+          <p
+            :if={@output_names != []}
+            id={"#{@prefix}-named-help"}
+            class="text-xs text-gray-500 dark:text-gray-300"
+          >
+            Set by the script and handed to the steps after it, which read:
+          </p>
+          <ul
+            :if={@output_names != []}
+            id={"#{@prefix}-named-list"}
+            class="divide-y divide-gray-200 dark:divide-gray-700 rounded border border-gray-200 dark:border-gray-700"
+          >
+            <li
+              :for={name <- @output_names}
+              id={"#{@prefix}-named-#{name}"}
+              class="flex items-center justify-between gap-2 px-2 py-1 text-xs"
+            >
+              <code class="font-mono text-gray-900 dark:text-gray-100">{name}</code>
+              <code class="font-mono truncate text-gray-500 dark:text-gray-300">{"#{@ref}.outputs.#{name}"}</code>
+            </li>
+          </ul>
+          <p id={"#{@prefix}-declare-note"} class="text-xs text-gray-500 dark:text-gray-300">
+            Declare them to offer their names to the steps after this one, and to rename them with the steps that read them.
+            <button
+              type="button"
+              id={"#{@prefix}-declare"}
+              phx-click="fill_declared"
+              phx-target={@myself}
+              class="ml-1 text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 underline"
+            >
+              {if @output_names == [], do: "Declare a named value", else: "Declare these"}
+            </button>
+          </p>
+        <% else %>
+          <p id={"#{@prefix}-named-help"} class="text-xs text-gray-500 dark:text-gray-300">
+            Declared: the script sets them, and the steps after it read <code class="font-mono">{"#{@ref}.outputs.<name>"}</code>.
+          </p>
+          <div
+            id={"#{@prefix}-declared"}
+            class="divide-y divide-gray-200 dark:divide-gray-700 rounded border border-gray-200 dark:border-gray-700"
+          >
+            <div
+              :for={{entry, at} <- Enum.with_index(@declared)}
+              id={"#{@prefix}-declared-#{at}"}
+              class="px-2 py-1.5 space-y-1"
+            >
+              <div class="flex items-center gap-2">
+                <input
+                  type="text"
+                  id={"#{@prefix}-declared-#{at}-name"}
+                  name={"#{@prefix}-declared-#{at}-name"}
+                  value={entry["name"] || ""}
+                  placeholder="name"
+                  aria-label={"Named value #{at + 1}: name"}
+                  aria-invalid={@declared_errors[at] && "true"}
+                  phx-change="declared"
+                  phx-debounce="blur"
+                  phx-target={@myself}
+                  autocomplete="off"
+                  spellcheck="false"
+                  class={[
+                    "alternera-input-sm w-36 font-mono",
+                    @declared_errors[at] && "alternera-input-error"
+                  ]}
+                />
+                <select
+                  id={"#{@prefix}-declared-#{at}-type"}
+                  name={"#{@prefix}-declared-#{at}-type"}
+                  aria-label={"Named value #{at + 1}: type"}
+                  phx-change="declared"
+                  phx-target={@myself}
+                  class={@select_class}
+                >
+                  <option
+                    :for={type <- DeclaredOutputs.types()}
+                    value={type}
+                    selected={(entry["type"] || "text") == type}
+                  >
+                    {type}
+                  </option>
+                </select>
+                <input
+                  type="text"
+                  id={"#{@prefix}-declared-#{at}-description"}
+                  name={"#{@prefix}-declared-#{at}-description"}
+                  value={entry["description"] || ""}
+                  placeholder="description (optional)"
+                  aria-label={"Named value #{at + 1}: description"}
+                  phx-change="declared"
+                  phx-debounce="300"
+                  phx-target={@myself}
+                  autocomplete="off"
+                  class="alternera-input-sm flex-1 min-w-0"
+                />
+                <button
+                  type="button"
+                  id={"#{@prefix}-declared-#{at}-remove"}
+                  phx-click="remove_declared"
+                  phx-value-index={at}
+                  phx-target={@myself}
+                  aria-label={"Remove named value #{entry["name"] || at + 1}"}
+                  class="alternera-icon-btn p-1 text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                >
+                  <.icon name="hero-trash" class="h-3 w-3" />
+                </button>
+              </div>
+              <p
+                :if={@declared_errors[at]}
+                id={"#{@prefix}-declared-#{at}-error"}
+                class="text-xs text-red-600 dark:text-red-400"
+              >
+                {@declared_errors[at]}
+              </p>
+              <p
+                :if={!@declared_errors[at] and (entry["name"] || "") in @unassigned}
+                id={"#{@prefix}-declared-#{at}-unassigned"}
+                class="text-xs text-amber-700 dark:text-amber-300"
+              >
+                The script assigns it nowhere.
+              </p>
+            </div>
+          </div>
+          <p
+            :if={@suggested_rename}
+            id={"#{@prefix}-declared-rename"}
+            class="text-xs text-gray-700 dark:text-gray-200"
+          >
+            The script assigns <code class="font-mono">{elem(@suggested_rename, 1)}</code>
+            and not <code class="font-mono">{elem(@suggested_rename, 0)}</code>.
+            <button
+              type="button"
+              id={"#{@prefix}-declared-rename-button"}
+              phx-click="rename_declared"
+              phx-value-from={elem(@suggested_rename, 0)}
+              phx-value-to={elem(@suggested_rename, 1)}
+              phx-target={@myself}
+              class="ml-1 alternera-btn alternera-btn-outline alternera-btn-xs"
+            >
+              Rename {elem(@suggested_rename, 0)} to {elem(@suggested_rename, 1)}
+            </button>
+          </p>
+          <p
+            :if={@undeclared != [] and !@suggested_rename}
+            id={"#{@prefix}-undeclared"}
+            class="text-xs text-amber-700 dark:text-amber-300"
+          >
+            The script also assigns <code class="font-mono">{Enum.join(@undeclared, ", ")}</code>, not declared.
+          </p>
+          <ul
+            :if={@declared_rest != []}
+            id={"#{@prefix}-declared-errors"}
+            class="space-y-1 text-xs text-red-600 dark:text-red-400"
+          >
+            <li :for={message <- @declared_rest}>{message}</li>
+          </ul>
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              :if={length(@declared) < @max_declared}
+              type="button"
+              id={"#{@prefix}-declared-add"}
+              phx-click="add_declared"
+              phx-target={@myself}
+              class="alternera-btn alternera-btn-secondary alternera-btn-xs gap-1"
+            >
+              <.icon name="hero-plus" class="w-3 h-3" /> Declare a named value
+            </button>
+            <button
+              :if={@undeclared != []}
+              type="button"
+              id={"#{@prefix}-declared-fill"}
+              phx-click="fill_declared"
+              phx-target={@myself}
+              class="alternera-btn alternera-btn-outline alternera-btn-xs"
+            >
+              Fill from the script
+            </button>
+          </div>
+        <% end %>
         <div
           :for={{row, at} <- @named}
           id={"#{@prefix}-to-#{at}"}
@@ -1086,7 +1428,7 @@ defmodule AlterneraProxy.Plugins.Script.Editor do
               id={"#{@prefix}-to-#{at}-key"}
               name={"#{@prefix}-to-#{at}-key"}
               value={row["key"] || ""}
-              suggestions={@output_names}
+              suggestions={@key_suggestions}
               placeholder="name (empty: all, as one object)"
               aria-label={"Named value #{at + 1}: name"}
               phx-change="targets"

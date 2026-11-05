@@ -3,9 +3,9 @@ defmodule AlterneraProxy.Pipelines.Refs.Rewrite do
   Rewrites the places a list of references names (`Pipelines.Refs.rename/5`):
 
     * a `:location`, `:condition`, `:call_input` or `:declaration` in the map
-      at its path: the key that holds the name (`"id"` of a step, `"output"`
-      of a step output, `"store"` of a Store step, `"name"` of the rest),
-      exact;
+      at its path: the key that holds the name (`"id"` of a step, `"key"`
+      of a step output's key, a To row's included, `"store"` of a Store
+      step, `"name"` of the rest), exact;
     * a `:template` in the text at its path, by the kind's pattern; kept only
       when the finder, run again on the result, finds the names it found
       before with `old` turned into `new` and nothing else changed, else the
@@ -56,7 +56,7 @@ defmodule AlterneraProxy.Pipelines.Refs.Rewrite do
     refs
     |> Enum.group_by(& &1.path)
     |> Enum.reduce({term, [], []}, fn {settings_path, refs}, {term, done, left} ->
-      case ask_plugin(term, settings_path, kind, old, new) do
+      case ask_plugin(term, settings_path, plugin_kind(kind, hd(refs)), old, new) do
         {:ok, settings} ->
           {Walk.update(term, settings_path, fn _settings -> settings end), done ++ refs, left}
 
@@ -65,6 +65,15 @@ defmodule AlterneraProxy.Pipelines.Refs.Rewrite do
       end
     end)
   end
+
+  # What the plugin is asked to rename: a key of a step output is named
+  # with its step and output, `{:own_output, output}` in the step that
+  # gives it.
+  defp plugin_kind(:step_output, %Ref{role: :write, scope: {_id, output}}),
+    do: {:own_output, output}
+
+  defp plugin_kind(:step_output, %Ref{scope: {id, output}}), do: {:step_output, id, output}
+  defp plugin_kind(kind, _ref), do: kind
 
   defp ask_plugin(term, settings_path, kind, old, new) do
     with [_ | _] <- settings_path,
@@ -110,8 +119,9 @@ defmodule AlterneraProxy.Pipelines.Refs.Rewrite do
   defp pattern(:step, old, _scope),
     do: ~r/(\$\{steps\.)#{Regex.escape(old)}(?=[.}])/
 
-  defp pattern(:step_output, old, scope),
-    do: ~r/(\$\{steps\.#{Regex.escape(scope)}\.)#{Regex.escape(old)}(?=[.}])/
+  defp pattern(:step_output, old, {id, output}),
+    do:
+      ~r/(\$\{steps\.#{Regex.escape(id)}\.#{Regex.escape(output)}\.)#{Regex.escape(old)}(?=[.}])/
 
   defp pattern(:var, old, _scope), do: ~r/(\$\{var\.)#{Regex.escape(old)}(?![A-Za-z0-9_-])/
 
@@ -124,8 +134,13 @@ defmodule AlterneraProxy.Pipelines.Refs.Rewrite do
   defp text_names(:step, text, _scope),
     do: text |> StepOutputs.text_refs() |> Enum.map(&elem(&1, 0))
 
-  defp text_names(:step_output, text, scope),
-    do: for({^scope, output} <- StepOutputs.text_refs(text), output != nil, do: output)
+  defp text_names(:step_output, text, {id, output}),
+    do:
+      for(
+        %{id: ^id, output: ^output, key: key} <- StepOutputs.sites(text),
+        key != nil,
+        do: key
+      )
 
   defp text_names(:var, text, _scope), do: VarRefs.text_names(text)
   defp text_names(:context, text, _scope), do: ContextRefs.text_names(text)
@@ -154,7 +169,7 @@ defmodule AlterneraProxy.Pipelines.Refs.Rewrite do
   end
 
   defp name_key(%Ref{form: form}, :step) when form in @structural, do: "id"
-  defp name_key(%Ref{form: form}, :step_output) when form in @structural, do: "output"
+  defp name_key(%Ref{form: form}, :step_output) when form in @structural, do: "key"
   defp name_key(%Ref{form: :location}, :store), do: "store"
   defp name_key(_ref, _kind), do: "name"
 

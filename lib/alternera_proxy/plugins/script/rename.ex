@@ -55,6 +55,116 @@ defmodule AlterneraProxy.Plugins.Script.Rename do
 
   def rename(_source, _kind, _old, _new), do: :unknown
 
+  @doc """
+  `source` with a key of a keyed step output renamed:
+  `{:step_output, id, output}` for what the script reads of another step
+  (`steps.<id>.<output>.<old>`, either part written indexed), `{:own_output,
+  "outputs"}` for the step's own `outputs` table (`outputs.<old>` and
+  `outputs["<old>"]`, set or read). `:unknown` as `rename/4`, and also
+  when the script already names the new key there (the two would merge).
+  """
+  @spec rename_key(String.t(), tuple(), String.t(), String.t()) :: {:ok, String.t()} | :unknown
+  def rename_key(source, _kind, same, same) when is_binary(source), do: {:ok, source}
+
+  def rename_key(source, {:step_output, id, output}, old, new)
+      when is_binary(source) and is_binary(id) and is_binary(output) and is_binary(old) and
+             is_binary(new) do
+    with true <- writable?(:step_output, new),
+         {:parsed, {:ok, chunk}} <- Reads.parsed(source),
+         false <- "steps" in declared(chunk),
+         true <- followable?(:step, source),
+         [] <- in_code(source, whole_output(source, id, output)),
+         [] <- in_code(source, key_matches(source, id, output, new)),
+         found = in_code(source, key_matches(source, id, output, old)),
+         renamed = replace(source, found, new),
+         [] <- in_code(renamed, key_matches(renamed, id, output, old)),
+         true <- length(in_code(renamed, key_matches(renamed, id, output, new))) == length(found),
+         true <- Reads.analyse(renamed) == Reads.analyse(source) do
+      {:ok, renamed}
+    else
+      _unknown -> :unknown
+    end
+  end
+
+  def rename_key(source, {:own_output, "outputs"}, old, new)
+      when is_binary(source) and is_binary(old) and is_binary(new) do
+    with true <- writable?(:own_output, new),
+         {:parsed, {:ok, chunk}} <- Reads.parsed(source),
+         false <- "outputs" in declared(chunk),
+         found = in_code(source, matches(source, :own_output, "outputs", old)),
+         [] <-
+           if(found == [],
+             do: [],
+             else: in_code(source, matches(source, :own_output, "outputs", new))
+           ),
+         renamed = rewrite(source, :own_output, "outputs", old, new),
+         true <-
+           Reads.output_names(renamed) ==
+             source |> Reads.output_names() |> Enum.map(&if(&1 == old, do: new, else: &1)),
+         true <- Reads.analyse(renamed) == Reads.analyse(source) do
+      {:ok, renamed}
+    else
+      _unknown -> :unknown
+    end
+  end
+
+  def rename_key(_source, _kind, _old, _new), do: :unknown
+
+  # `steps.<id>.<output>.<key>` with either of the three written indexed:
+  # `{start, length, form, anchor}` of the key's part, `form` `:dot` or
+  # `:index`, the anchor where `steps` begins.
+  defp key_matches(source, id, output, key) do
+    step = name_part(id)
+    out = name_part(output)
+
+    regex =
+      ~r/(?<![\w.:])steps\s*(?:#{step})\s*(?:#{out})\s*(\.\s*#{Regex.escape(key)}(?![A-Za-z0-9_])|\[\s*["']#{Regex.escape(key)}["']\s*\])/
+
+    for [{start, _length}, {at, length}] <- Regex.scan(regex, source, return: :index) do
+      form = if binary_part(source, at, 1) == ".", do: :dot, else: :index
+      {at, length, form, start}
+    end
+  end
+
+  # `steps.<id>.<output>` not followed by a key: the output taken whole
+  # (`local o = steps.calc.outputs`), whose keys the patterns cannot follow.
+  defp whole_output(source, id, output) do
+    regex =
+      ~r/(?<![\w.:])steps\s*(?:#{name_part(id)})\s*(?:#{name_part(output)})(?!\s*(?:\.\s*[A-Za-z_]|\[))/
+
+    for [{start, length}] <- Regex.scan(regex, source, return: :index),
+        do: {start, length, :whole, start}
+  end
+
+  # A name after a table: `.name` (when it is a Lua name) or `["name"]`.
+  defp name_part(name) do
+    quoted = Regex.escape(name)
+    indexed = "\\[\\s*[\"']#{quoted}[\"']\\s*\\]"
+
+    if Regex.match?(@lua_name, name),
+      do: "\\.\\s*#{quoted}(?![A-Za-z0-9_])|#{indexed}",
+      else: indexed
+  end
+
+  defp in_code(source, matches) do
+    skipped = not_code(source)
+    Enum.reject(matches, fn {_start, _length, _form, anchor} -> inside?(skipped, anchor) end)
+  end
+
+  # The key's part of each match written with the new key.
+  defp replace(source, matches, new) do
+    matches
+    |> Enum.sort_by(&elem(&1, 0), :desc)
+    |> Enum.reduce(source, fn {start, length, form, _anchor}, acc ->
+      <<before::binary-size(^start), _match::binary-size(^length), rest::binary>> = acc
+
+      key =
+        if form == :dot and Regex.match?(@lua_name, new), do: ".#{new}", else: ~s|["#{new}"]|
+
+      before <> key <> rest
+    end)
+  end
+
   # A new name a Lua string holds as it is, or a store name.
   defp writable?(:store, new), do: Regex.match?(@store_name, new)
   defp writable?(_kind, new), do: new != "" and not String.contains?(new, ["\"", "\\", "\n"])

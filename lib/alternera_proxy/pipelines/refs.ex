@@ -80,7 +80,15 @@ defmodule AlterneraProxy.Pipelines.Refs do
   `{:ok, term, renamed}`, or `{:partial, term, renamed, left}` when some
   places were left as they were (each `{:uncertain, reason}`): a text that
   could not be rewritten safely, and a place that may name any of the kind
-  (`name` nil). Options: `:scope`, the step id of a `:step_output`.
+  (`name` nil). Options: `:scope`, `{step_id, output}` of a `:step_output`
+  (a key of that step's keyed output).
+
+  A `:step_output` rename also takes the step that gives the key along
+  when `term` holds it: its own text and declaration, by its plugin
+  (`{:own_output, output}`), and its own To rows that copy the key. A
+  script that reads the output is asked to follow the key
+  (`{:step_output, id, output}`); one that reads the step whole, or
+  reaches `steps` by a computed name, is left.
   """
   @spec rename(term(), Ref.kind(), String.t(), String.t(), keyword()) ::
           {:ok, term(), [Ref.t()]} | {:partial, term(), [Ref.t()], [Ref.t()]}
@@ -94,16 +102,68 @@ defmodule AlterneraProxy.Pipelines.Refs do
     found = sites(term, kind) ++ declared(term, kind)
 
     named = Enum.filter(found, &(&1.name == old and &1.scope == scope))
+    {asked, unknown} = nameless(found, kind, scope)
+    own = own_sites(term, kind, scope, old)
 
-    unknown =
-      Enum.filter(found, &(is_nil(&1.name) and (kind != :step_output or &1.scope == scope)))
-
-    {term, renamed, left} = Rewrite.apply(term, named, kind, old, new)
+    {term, renamed, left} = Rewrite.apply(term, own ++ named ++ asked, kind, old, new)
 
     case left ++ unknown do
       [] -> {:ok, term, renamed}
       left -> {:partial, term, renamed, left}
     end
+  end
+
+  # The places that name no name: a script reading the scoped output, whose
+  # plugin is asked to follow the key, and the rest, left uncertain (a
+  # script reading the step whole or any step, a node using any name).
+  defp nameless(found, :step_output, {id, _output} = scope) do
+    {asked, rest} =
+      found
+      |> Enum.filter(&is_nil(&1.name))
+      |> Enum.split_with(&(&1.form == :lua and &1.scope == scope and &1.certainty == :certain))
+
+    {asked, Enum.filter(rest, &(&1.scope in [nil, {id, nil}]))}
+  end
+
+  defp nameless(found, _kind, _scope), do: {[], Enum.filter(found, &is_nil(&1.name))}
+
+  # The step that gives a renamed key, when `term` holds it: its own text
+  # and declaration (its plugin's, `{:own_output, output}`) and its To rows
+  # that copy the key.
+  defp own_sites(term, :step_output, {id, output}, old) do
+    index = Walk.index(term)
+
+    for {path, step} <- Walk.steps(term),
+        Walk.step_id(step) == id,
+        settings_key = Walk.settings_key(step),
+        site <- own_step_sites(step, path ++ [settings_key], output, old),
+        do: place(%{site | scope: {id, output}}, index)
+  end
+
+  defp own_sites(_term, _kind, _scope, _old), do: []
+
+  defp own_step_sites(step, settings_path, output, old) do
+    text = %Ref{kind: :step_output, path: settings_path, form: :lua, role: :write}
+
+    rows =
+      case step |> Walk.fetch_settings() |> Walk.field("targets") do
+        rows when is_list(rows) ->
+          for {%{} = row, index} <- Enum.with_index(rows),
+              Walk.field(row, "output") == output,
+              is_binary(Walk.field(row, "key")) and String.trim(Walk.field(row, "key")) == old,
+              do: %Ref{
+                kind: :step_output,
+                name: old,
+                path: settings_path ++ [Walk.key_in(Walk.fetch_settings(step), "targets"), index],
+                form: :location,
+                role: :write
+              }
+
+        _none ->
+          []
+      end
+
+    if StepAnalysis.renames?(step), do: [text | rows], else: rows
   end
 
   # A pipeline's declarations, when `term` is one (it holds them).
@@ -119,7 +179,7 @@ defmodule AlterneraProxy.Pipelines.Refs do
 
     structural =
       for site <- StepOutputs.sites(term),
-          ref = step_ref(kind, site.id, site.output, site.path, site.form),
+          ref = step_ref(kind, site, site.path, site.form),
           ref != nil,
           do: place(ref, index)
 
@@ -131,13 +191,41 @@ defmodule AlterneraProxy.Pipelines.Refs do
     structural ++ lua
   end
 
-  defp step_ref(:step, id, _output, path, form),
+  defp step_ref(:step, %{id: id}, path, form),
     do: %Ref{kind: :step, name: id, path: path, form: form, role: :read}
 
-  defp step_ref(:step_output, _id, nil, _path, _form), do: nil
+  # A key of a keyed output: a place that names an output and a key in it.
+  defp step_ref(:step_output, %{id: id, output: output, key: key}, path, form)
+       when is_binary(output) and is_binary(key),
+       do: %Ref{
+         kind: :step_output,
+         name: key,
+         scope: {id, output},
+         path: path,
+         form: form,
+         role: :read
+       }
 
-  defp step_ref(:step_output, id, output, path, form),
-    do: %Ref{kind: :step_output, name: output, scope: id, path: path, form: form, role: :read}
+  defp step_ref(:step_output, _site, _path, _form), do: nil
+
+  # What a step's own text reads of a step's outputs, which names no key:
+  # its plugin follows a key of the output it reads (`rename/4`); a step
+  # read whole is uncertain.
+  defp lua_ref(:step, id, _output, path),
+    do: %Ref{kind: :step, name: id, path: path, form: :lua, role: :read}
+
+  defp lua_ref(:step_output, id, nil, path),
+    do: %Ref{
+      kind: :step_output,
+      scope: {id, nil},
+      path: path,
+      form: :lua,
+      role: :read,
+      certainty: {:uncertain, "the script reads the step #{id} whole"}
+    }
+
+  defp lua_ref(:step_output, id, output, path),
+    do: %Ref{kind: :step_output, scope: {id, output}, path: path, form: :lua, role: :read}
 
   # What a step's own text reads of the steps, by its plugin's analysis.
   defp lua_refs(kind, step, path) do
@@ -145,12 +233,7 @@ defmodule AlterneraProxy.Pipelines.Refs do
       {:ok, pairs} ->
         pairs
         |> Enum.uniq()
-        |> Enum.flat_map(fn {id, output} ->
-          case step_ref(kind, id, output, path, :lua) do
-            nil -> []
-            ref -> [ref]
-          end
-        end)
+        |> Enum.map(fn {id, output} -> lua_ref(kind, id, output, path) end)
 
       :unknown ->
         [

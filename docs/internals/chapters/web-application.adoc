@@ -260,7 +260,8 @@ MCP `set_node` changes the step alone.
 the finders the save checks call. `Refs.sites/2` returns every place a
 pipeline names a step, a step output, a variable, a context value, an
 input or inner parameter or a store as a `Refs.Ref`: the kind and name
-(a step output scoped by its step id), the section and node (its id, or
+(a key of a keyed step output, scoped by `{step_id, output}`), the
+section and node (its id, or
 its `Node` path), the key path from the root of the term read, the form
 (`:location`, `:condition`, `:template`, `:lua`, `:declaration`), the
 role (`:read`, `:write`, `:declare`) and a certainty. Each finder builds
@@ -293,6 +294,31 @@ is not in the term leave the site uncertain. `StepRefs` is a wrapper for
 kind `:step` that keeps the rewritten term whatever is left.
 `Editing.StepRename.ops/3` passes each step whole (plugin and settings)
 for that reason.
+
+A key of a keyed output renamed in the step's own declaration (a
+Script's declared named values) takes what reads it along, in that
+pipeline only. The plugin says what a change of the step's settings
+renames (`Plugin.Provisional.Analysis.output_renames/2`, through
+`StepAnalysis.output_renames/2`; Script compares its `outputs` list by
+position: one entry's name changed, both names valid, the old one gone),
+never by reading its text, so typing a new `outputs.<name> =` moves
+nothing. `StepRename.output_renames/3` drops a rename whose new key
+something already reads, so stale readers never merge. `Refs.rename/5`
+with kind `:step_output` and `scope: {step_id, output}` then rewrites
+the locations, `step` conditions and `${steps.<id>.<output>.<key>…}`
+templates that name the key, asks each script that reads the output to
+follow it (`{:step_output, id, output}`; one reading the output or the
+step whole, or `steps` by a computed name, is left uncertain), and, when
+the term holds the giving step, rewrites that step's To rows copying the
+key and asks its plugin to rename its own text and declaration
+(`{:own_output, output}`). The Parallel editor applies this to its tree
+when a step editor reports new settings (`Editor.update/2`,
+`with_renamed_outputs/4`); the canvas (`FlowState.save_step/4`) sends one
+`set_settings` with the step's own settings renamed, then
+`StepRename.output_ops/5` for the readers, each applied on its own. The
+Script editor sends an entry's name on blur, so a half-typed name is
+never a rename. The session log holds no settings, so nothing of this
+reaches `saved/3`: pipeline tests do not name output keys.
 
 A save takes the pipeline tests along. The session's log records each
 `set_node` of a `step_id` with its new id; after a successful update the

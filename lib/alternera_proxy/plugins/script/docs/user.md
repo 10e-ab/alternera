@@ -152,7 +152,8 @@ message: **named values**, set in the global table `outputs`. The steps
 after it read them as
 [step outputs](pipelines.md#step-outputs), `steps.<id>.outputs.<name>`,
 with nothing to set up; in a picker they are the step's **Named value**,
-whose name field suggests the names the script sets. Under **Named values** the editor lists the
+whose name field suggests the names the script sets, or the ones it
+[declares](#declaring-named-values). Under **Named values** the editor lists the
 names the script sets; **Copy a value to a variable** also writes one to
 a variable (or an outer pipeline parameter, context, or on the response
 side the status), for something that needs a `${var.…}`:
@@ -193,6 +194,47 @@ nothing, and a script that set nothing in `outputs` writes none of its
 copies, a whole-table one included. Two rows may not write the same
 place: the editor says so as you pick it, and the save refuses it. A
 refusal about one row shows at that row, its fields outlined in red.
+
+### Declaring named values
+
+A script's named values can be declared: a list of the names it sets,
+each with a type (text, number, boolean or json) and a description,
+stored as `outputs`. The declaration is what the proxy lists and
+renames, never what the script may set: at run time a script still sets
+whatever it assigns.
+
+Under **Named values**, **Declare these** puts the names the script
+sets in the list; **Declare a named value** adds an empty entry and the
+trash button removes one. With a list, the steps after this one are
+offered its names, in a picker of a
+[step output](pipelines.md#step-outputs) and in a **Copy** row, and the
+flow shows them on the step's box. Removing the last entry declares
+nothing again, and the names are the ones the script sets.
+
+```yaml
+outputs:
+  - name: order_id
+    type: number
+    description: The new order's id
+  - name: priority
+    type: boolean
+```
+
+A name is a letter or `_` first, then letters, digits and `_` (at most
+64), not a Lua keyword, and each is declared once; a step declares at
+most 32. Where the list and the script disagree, the editor says so and
+the save goes through with a warning: a name the script sets that the
+list lacks (**Fill from the script** adds it), and a declared name the
+script sets nowhere. A step that sets names without declaring any is
+saved with one warning that suggests declaring them.
+
+Renaming an entry in the list renames the value: the script's own
+`outputs.<name>`, its **Copy** rows and every step of the pipeline that
+reads it follow
+([step outputs](pipelines.md#step-outputs)). Renaming it in the script
+alone moves nothing; the editor then sees one name set and another
+declared, and offers **Rename** *declared* **to** *set*, which renames
+the declaration and the readers.
 
 **Don't write it** under **Returned value** throws the returned value
 away, so a step that does not read the body itself holds none for it and

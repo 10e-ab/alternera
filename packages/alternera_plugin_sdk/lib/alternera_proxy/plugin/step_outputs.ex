@@ -156,7 +156,9 @@ defmodule AlterneraProxy.Plugin.StepOutputs do
   @typedoc """
   A place a term names a step: the path to it from the term's root (map keys
   and list positions), the step id, the output (nil where the place names the
-  step alone) and its form: a `{"in": "steps"}` `:location` or a `step`
+  step alone), the key it reads of a keyed output (a location's or a
+  condition's `key`, a template's segment after the output; nil for none)
+  and its form: a `{"in": "steps"}` `:location` or a `step`
   `:condition` (the path leads to the map), or a `${steps.…}` `:template` (the
   path leads to the text, one site per template in it).
   """
@@ -164,6 +166,7 @@ defmodule AlterneraProxy.Plugin.StepOutputs do
           path: [term()],
           id: String.t(),
           output: String.t() | nil,
+          key: String.t() | nil,
           form: :location | :condition | :template
         }
 
@@ -200,8 +203,8 @@ defmodule AlterneraProxy.Plugin.StepOutputs do
         nil ->
           acc
 
-        {id, output, form} ->
-          [%{path: Enum.reverse(at), id: id, output: output, form: form} | acc]
+        {id, output, key, form} ->
+          [%{path: Enum.reverse(at), id: id, output: output, key: key, form: form} | acc]
       end
 
     Enum.reduce(map, acc, fn {key, value}, acc -> collect_sites(value, [key | at], acc) end)
@@ -218,9 +221,9 @@ defmodule AlterneraProxy.Plugin.StepOutputs do
       path = Enum.reverse(at)
 
       text
-      |> text_refs()
-      |> Enum.reduce(acc, fn {id, output}, acc ->
-        [%{path: path, id: id, output: output, form: :template} | acc]
+      |> text_sites()
+      |> Enum.reduce(acc, fn {id, output, key}, acc ->
+        [%{path: path, id: id, output: output, key: key, form: :template} | acc]
       end)
     else
       acc
@@ -233,15 +236,50 @@ defmodule AlterneraProxy.Plugin.StepOutputs do
   defp map_site(%{"plugin" => _plugin}), do: nil
 
   defp map_site(%{"in" => "steps", "id" => id} = location) when is_binary(id),
-    do: {id, binary_or_nil(location["output"]), :location}
+    do: {id, binary_or_nil(location["output"]), key_of(location), :location}
 
   defp map_site(%{"type" => "step", "id" => id} = condition) when is_binary(id),
-    do: {id, binary_or_nil(condition["output"]), :condition}
+    do: {id, binary_or_nil(condition["output"]), key_of(condition), :condition}
 
   defp map_site(_map), do: nil
 
   defp binary_or_nil(value) when is_binary(value), do: value
   defp binary_or_nil(_value), do: nil
+
+  defp key_of(%{"key" => key}) when is_binary(key) and key != "", do: String.trim(key)
+  defp key_of(_map), do: nil
+
+  # The `{id, output, key}` of each step template in `text`, in order: the
+  # key is the first segment after the output (nil without one), the
+  # output nil for `${steps.<id>}`.
+  defp text_sites(text) do
+    with_output =
+      @template
+      |> Regex.scan(text, capture: :all_but_first, return: :index)
+      |> Enum.map(fn [{id_at, id_len}, {out_at, out_len} | rest] ->
+        key =
+          case rest do
+            [{at, length}] when at >= 0 and length > 0 ->
+              text |> binary_part(at, length) |> String.split(".", parts: 2) |> hd()
+
+            _none ->
+              nil
+          end
+
+        {id_at,
+         {binary_part(text, id_at, id_len), binary_part(text, out_at, out_len),
+          if(key == "", do: nil, else: key)}}
+      end)
+
+    whole =
+      @whole_template
+      |> Regex.scan(text, capture: :all_but_first, return: :index)
+      |> Enum.map(fn [{id_at, id_len}] ->
+        {id_at, {binary_part(text, id_at, id_len), nil, nil}}
+      end)
+
+    (with_output ++ whole) |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1))
+  end
 
   @doc """
   The `{id, output}` pairs the step templates in `text` name, in order: an

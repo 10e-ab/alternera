@@ -203,6 +203,48 @@ defmodule AlterneraProxy.Pipelines.Refs.Walk do
   @spec settings_key(map()) :: String.t() | atom()
   def settings_key(step), do: if(Map.has_key?(step, "settings"), do: "settings", else: :settings)
 
+  @doc "A step's settings, `%{}` without any."
+  @spec fetch_settings(map()) :: map()
+  def fetch_settings(step) do
+    case field(step, "settings") do
+      %{} = settings -> settings
+      _none -> %{}
+    end
+  end
+
+  @doc """
+  A step's id: a stored step's `"id"`, or the editor's node's `step_id`;
+  nil without one.
+  """
+  @spec step_id(map()) :: String.t() | nil
+  def step_id(step) do
+    case field(step, "id") || Map.get(step, :step_id) do
+      id when is_binary(id) and id != "" -> String.trim(id)
+      _none -> nil
+    end
+  end
+
+  @doc "The value under `key` in `map`, as a string or an atom key."
+  @spec field(term(), String.t()) :: term()
+  def field(%{} = map, key) do
+    case map do
+      %{^key => value} -> value
+      _other -> Map.get(map, String.to_existing_atom(key))
+    end
+  rescue
+    ArgumentError -> nil
+  end
+
+  def field(_other, _key), do: nil
+
+  @doc "The key `map` holds `key` under: the string, or its atom when only that is there."
+  @spec key_in(map(), String.t()) :: String.t() | atom()
+  def key_in(map, key) do
+    if not Map.has_key?(map, key) and Map.has_key?(map, String.to_existing_atom(key)),
+      do: String.to_existing_atom(key),
+      else: key
+  end
+
   @doc """
   The nodes of `term` by their key path, when `term` is a pipeline's
   lists; an empty index for any other term.
