@@ -7,7 +7,8 @@ defmodule AlterneraProxy.SSL.TrustStore.Loader do
   (`TrustStore.host_snapshot/0`), so a dial never meets an empty store, and
   returns; `handle_continue/2` then reads the database (`TrustStore.load/0`,
   which seeds Mozilla's list on a first boot), so a slow database does not
-  hold up the supervision tree.
+  hold up the supervision tree. A failed first read leaves the host's
+  store in force and is retried every five seconds until one succeeds.
   The snapshot is rebuilt every `reload_interval_ms/0`, which is also what
   carries a change to instances that share the database without being an
   Erlang cluster, and at once when another node announces a change on
@@ -35,6 +36,9 @@ defmodule AlterneraProxy.SSL.TrustStore.Loader do
 
   alias AlterneraProxy.SSL.Notifiers.Effects
   alias AlterneraProxy.SSL.TrustStore
+
+  # How soon to retry while no database read has succeeded since boot.
+  @boot_retry_ms 5_000
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
 
@@ -85,16 +89,21 @@ defmodule AlterneraProxy.SSL.TrustStore.Loader do
   def handle_continue(:load, state) do
     # No pool exists yet, and the pool manager may not be running: the
     # first read retires nothing.
-    if reload(false) == :error do
-      Logger.error(
-        "[TrustStore] the trusted roots could not be read at boot; upstream dials " <>
-          "trust the host's root store, with no root turned off and nothing blocked, " <>
-          "until a re-read succeeds"
-      )
-    end
+    case reload(false) do
+      :ok ->
+        schedule_reload()
+        {:noreply, Map.put(state, :loaded?, true)}
 
-    schedule_reload()
-    {:noreply, state}
+      :error ->
+        Logger.error(
+          "[TrustStore] the trusted roots could not be read at boot; upstream dials " <>
+            "trust the host's root store, with no root turned off and nothing blocked, " <>
+            "until a re-read succeeds (retrying every #{@boot_retry_ms} ms)"
+        )
+
+        Process.send_after(self(), :reload, @boot_retry_ms)
+        {:noreply, Map.put(state, :loaded?, false)}
+    end
   end
 
   @impl true
@@ -103,6 +112,22 @@ defmodule AlterneraProxy.SSL.TrustStore.Loader do
   end
 
   @impl true
+  # Until a first read succeeds the operator's choices are not in force,
+  # so a node that booted without the database retries soon, not after the
+  # full interval.
+  def handle_info(:reload, %{loaded?: false} = state) do
+    case reload() do
+      :ok ->
+        Logger.info("[TrustStore] the trusted roots were read after a failed boot read")
+        schedule_reload()
+        {:noreply, %{state | loaded?: true}}
+
+      :error ->
+        Process.send_after(self(), :reload, @boot_retry_ms)
+        {:noreply, state}
+    end
+  end
+
   def handle_info(:reload, state) do
     _ = reload()
     schedule_reload()

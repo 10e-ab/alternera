@@ -544,7 +544,9 @@ of the listeners, puts the host's store in place as it stands in `init/1`
 `handle_continue/2`, so a slow database does not hold up the rest of the
 supervision tree. A failed read
 at boot is logged and leaves the host's store in force, with nothing off
-and nothing blocked, until a re-read succeeds. It rebuilds every
+and nothing blocked, until a re-read succeeds; until one does, the loader
+retries every five seconds (`@boot_retry_ms`) rather than after the full
+interval. It rebuilds every
 `:trust_store_reload_interval_ms` (one minute) and on a
 `{:trust_store_changed, node}` message on the `trust_store` PubSub topic.
 A write through `TrustStore` commits, asks the loader for a rebuild
