@@ -271,6 +271,9 @@ defmodule AlterneraProxy.Application do
       # Trusted issuers' public keys, read by the reverse door's JWT sign-in
       # (`Proxy.JwtSignIn`); must be up before Proxy.Supervisor.
       AlterneraProxy.Proxy.JwksCache,
+      # Introspection issuers' answers about bearer tokens, read by the same
+      # sign-in; must be up before Proxy.Supervisor.
+      AlterneraProxy.Proxy.IntrospectionCache,
       # Rewrites this node's generated endpoint certificate files when the
       # active row changes on another node. Ignored (not started) unless
       # this installation provisions its own endpoint certificate.

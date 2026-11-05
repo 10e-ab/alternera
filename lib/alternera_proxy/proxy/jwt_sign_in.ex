@@ -1,8 +1,15 @@
 defmodule AlterneraProxy.Proxy.JwtSignIn do
   @moduledoc """
-  Signs a request in at a reverse site with a JWT from one of the site's
+  Signs a request in at a reverse site with a token from one of the site's
   trusted issuers (`Accounts.TrustedIssuer`, `ReverseSite.trusted_issuer_ids`),
-  for `Proxy.ReverseSignIn`.
+  for `Proxy.ReverseSignIn`. An issuer of kind `:jwt` is checked as below;
+  one of kind `:introspection` is asked (`Proxy.IntrospectionCache`), for a
+  JWT whose `iss` is its `issuer` and for a bearer token that is no JWT at
+  all, which goes to the site's introspection issuers in turn until one
+  answers active. An active answer is checked as a JWT's claims are, with
+  `exp` optional and an `iss` naming another issuer refused; an inactive
+  one everywhere refuses the token; a provider that could not be asked,
+  with none active, is the proxy's failure.
 
   The token is read from `Authorization` as `Bearer <token>`. It counts as
   presented only when it is shaped as a JWT and its `iss` is one the site
@@ -47,6 +54,7 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
   alias AlterneraProxy.Accounts.ProxyUserJwtSubject
   alias AlterneraProxy.Accounts.TrustedIssuer
   alias AlterneraProxy.Licensing
+  alias AlterneraProxy.Proxy.IntrospectionCache
   alias AlterneraProxy.Proxy.JwksCache
   alias AlterneraProxy.Settings.Defaults
 
@@ -99,14 +107,138 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
   def check(_reverse, nil, _tenant_id), do: :absent
 
   def check(reverse, token, tenant_id) do
-    with {:ok, header, claims} <- peek(token),
-         {:ok, issuer} <- site_issuer(reverse, claims["iss"], tenant_id) do
-      case verify(issuer, header, token) do
-        {:ok, claims} -> sign_in(issuer, claims, reverse.site_id)
-        {:error, detail} -> {:error, "token of issuer #{issuer.id}: #{detail}"}
-        {:unavailable, detail} -> {:unavailable, "token of issuer #{issuer.id}: #{detail}"}
+    case peek(token) do
+      {:ok, header, claims} -> check_jwt(reverse, token, header, claims, tenant_id)
+      :absent -> check_opaque(reverse, token, tenant_id)
+    end
+  end
+
+  # A JWT goes to the site's issuer its `iss` names: verified against the
+  # issuer's key set, or asked about at its introspection endpoint, whose
+  # answer then decides (the token's own claims only picked the issuer).
+  defp check_jwt(reverse, token, header, claims, tenant_id) do
+    case site_issuer(reverse, claims["iss"], tenant_id) do
+      {:ok, %{kind: :introspection} = issuer} ->
+        introspected(issuer, token, reverse.site_id)
+
+      {:ok, issuer} ->
+        case verify(issuer, header, token) do
+          {:ok, claims} -> sign_in(issuer, claims, reverse.site_id)
+          {:error, detail} -> {:error, "token of issuer #{issuer.id}: #{detail}"}
+          {:unavailable, detail} -> {:unavailable, "token of issuer #{issuer.id}: #{detail}"}
+        end
+
+      other ->
+        other
+    end
+  end
+
+  # A token that is no JWT names no issuer: each introspection issuer of the
+  # site is asked in turn until one answers active. Inactive everywhere is
+  # the caller's failure; a provider that could not be asked, with none
+  # active, is the proxy's. A site with no introspection issuer does not
+  # take such a token as presented.
+  defp check_opaque(reverse, token, tenant_id) do
+    case introspection_issuers(reverse, tenant_id) do
+      {[], []} ->
+        :absent
+
+      {issuers, unreadable} ->
+        issuers
+        |> Enum.reduce_while(unreadable, fn issuer, failures ->
+          case introspected(issuer, token, reverse.site_id) do
+            {:error, detail} -> {:cont, [{:error, detail} | failures]}
+            {:unavailable, detail} -> {:cont, [{:unavailable, detail} | failures]}
+            signed_in -> {:halt, signed_in}
+          end
+        end)
+        |> opaque_result()
+    end
+  end
+
+  defp opaque_result({:ok, _identity} = signed_in), do: signed_in
+
+  defp opaque_result(failures) when is_list(failures) do
+    unavailable = for {:unavailable, detail} <- failures, do: detail
+    errors = for {:error, detail} <- failures, do: detail
+
+    if unavailable == [],
+      do: {:error, Enum.join(Enum.reverse(errors), "; ")},
+      else: {:unavailable, Enum.join(Enum.reverse(unavailable), "; ")}
+  end
+
+  # The site's introspection issuers that are on, and the ones that could
+  # not be read (each one a failure the proxy cannot decide past).
+  defp introspection_issuers(reverse, tenant_id) do
+    reverse
+    |> Map.get(:trusted_issuer_ids, [])
+    |> Enum.reduce({[], []}, fn id, {issuers, unreadable} ->
+      case issuer(id) do
+        {:ok, %{kind: :introspection, active: true, tenant_id: ^tenant_id} = issuer} ->
+          {[issuer | issuers], unreadable}
+
+        {:ok, _other} ->
+          {issuers, unreadable}
+
+        {:unavailable, detail} ->
+          Logger.error("[JwtSignIn] trusted issuer #{id} could not be read: #{detail}")
+          {issuers, [{:unavailable, "issuer #{id}: #{detail}"} | unreadable]}
+      end
+    end)
+    |> then(fn {issuers, unreadable} -> {Enum.reverse(issuers), unreadable} end)
+  end
+
+  @doc """
+  Whether the site `reverse` has an introspection issuer, so that a bearer
+  token that is no JWT counts as presented there: what
+  `ReverseSignIn.strip_credentials/2` keeps out of a refused request's
+  recording.
+  """
+  @spec introspects?(map()) :: boolean()
+  def introspects?(reverse) do
+    reverse
+    |> Map.get(:trusted_issuer_ids, [])
+    |> Enum.any?(&match?({:ok, %{kind: :introspection}}, issuer(&1)))
+  end
+
+  defp introspected(issuer, token, site_id) do
+    case IntrospectionCache.introspect(issuer, token) do
+      {:active, claims} ->
+        case check_answer(issuer, claims) do
+          {:ok, claims} -> sign_in(issuer, claims, site_id)
+          {:error, detail} -> {:error, "token of issuer #{issuer.id}: #{detail}"}
+        end
+
+      :inactive ->
+        {:error, "token of issuer #{issuer.id}: not active"}
+
+      {:unavailable, detail} ->
+        {:unavailable, "token of issuer #{issuer.id}: #{detail}"}
+    end
+  end
+
+  # An active answer is checked as a JWT's claims are, but `exp` may be
+  # left out (RFC 7662 §2.2 makes every member but `active` optional), and
+  # an `iss` that names another issuer is refused.
+  defp check_answer(issuer, claims) do
+    if is_binary(claims["iss"]) and claims["iss"] != issuer.issuer do
+      {:error, "the answer names issuer #{inspect(claims["iss"])}"}
+    else
+      with :ok <- check_answer_time(claims),
+           :ok <- access_token_type(%{}, claims) do
+        check_subject_claims(issuer, claims)
       end
     end
+  end
+
+  defp check_answer_time(%{"exp" => exp} = claims) when is_number(exp), do: check_time(claims)
+
+  defp check_answer_time(claims) do
+    now = System.system_time(:second)
+
+    if is_number(claims["nbf"]) and claims["nbf"] - @leeway_s > now,
+      do: {:error, "not valid yet"},
+      else: :ok
   end
 
   @doc """
@@ -369,6 +501,7 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
     end
 
     JwksCache.forget(issuer_id)
+    IntrospectionCache.forget(issuer_id)
   end
 
   @doc """
@@ -401,6 +534,7 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
   def clear do
     if table?(), do: :ets.delete_all_objects(@table)
     JwksCache.clear()
+    IntrospectionCache.clear()
   end
 
   defp issuer(id) do
@@ -422,7 +556,11 @@ defmodule AlterneraProxy.Proxy.JwtSignIn do
       :id,
       :tenant_id,
       :issuer,
+      :kind,
       :jwks_url,
+      :introspection_url,
+      :introspection_auth_profile_id,
+      :introspection_cache_s,
       :audiences,
       :subject_claim,
       :scope_claim,

@@ -13,6 +13,7 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTabTest do
 
   alias AlterneraProxy.Accounts.TrustedIssuer
   alias AlterneraProxy.Licensing
+  alias AlterneraProxy.Testing.AuthProfile
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -46,6 +47,26 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTabTest do
         },
         attrs
       ),
+      tenant: tenant.id
+    )
+    |> Ash.create!(authorize?: false, tenant: tenant.id)
+  end
+
+  defp create_client_credentials_profile(tenant) do
+    tag = System.unique_integer([:positive])
+
+    AuthProfile
+    |> Ash.Changeset.for_create(
+      :create,
+      %{
+        tenant_id: tenant.id,
+        name: "Introspection client #{tag}",
+        host_pattern: "api-#{tag}.example.com",
+        grant_type: :oauth2_client_credentials,
+        token_url: "https://login.example.com/oauth2/token",
+        client_id: "proxy-#{tag}",
+        client_secret: "secret"
+      },
       tenant: tenant.id
     )
     |> Ash.create!(authorize?: false, tenant: tenant.id)
@@ -192,6 +213,75 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTabTest do
 
       assert has_element?(view, "#reverse-site-trusted-issuer-#{issuer.id}")
     end
+
+    test "an introspection issuer is created from the form", %{conn: conn, tenant: tenant} do
+      profile = create_client_credentials_profile(tenant)
+      view = open_tab(conn, tenant)
+      view |> element("#new-trusted-issuer") |> render_click()
+
+      assert has_element?(view, "#trusted-issuer-kind-jwt[aria-checked='true']")
+      assert has_element?(view, "#trusted-issuer-jwks-url")
+      refute has_element?(view, "#trusted-issuer-introspection-url")
+
+      view |> element("#trusted-issuer-kind-introspection") |> render_click()
+
+      assert has_element?(view, "#trusted-issuer-kind-introspection[aria-checked='true']")
+      refute has_element?(view, "#trusted-issuer-jwks-url")
+      assert has_element?(view, "#trusted-issuer-introspection-cache[value='30']")
+
+      assert has_element?(
+               view,
+               "#trusted-issuer-introspection-auth-profile option[value='#{profile.id}']"
+             )
+
+      submit(view, %{
+        "name" => "Opaque tokens",
+        "issuer" => "https://login.example.com/",
+        "introspection_url" => "https://login.example.com/oauth2/introspect",
+        "introspection_auth_profile_id" => profile.id,
+        "introspection_cache_s" => "10",
+        "audiences" => "orders-api"
+      })
+
+      refute has_element?(view, "form#trusted-issuer-form")
+
+      assert [
+               %{
+                 kind: :introspection,
+                 jwks_url: nil,
+                 introspection_url: "https://login.example.com/oauth2/introspect",
+                 introspection_cache_s: 10
+               } = issuer
+             ] = stored_issuers(tenant)
+
+      assert issuer.introspection_auth_profile_id == profile.id
+      assert has_element?(view, "#trusted-issuer-kind-#{issuer.id}", "Introspection")
+
+      assert has_element?(
+               view,
+               "#trusted-issuer-url-#{issuer.id}",
+               "https://login.example.com/oauth2/introspect"
+             )
+    end
+
+    test "an introspection issuer without an auth profile is refused", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      view = open_tab(conn, tenant)
+      view |> element("#new-trusted-issuer") |> render_click()
+      view |> element("#trusted-issuer-kind-introspection") |> render_click()
+
+      submit(view, %{
+        "name" => "Opaque tokens",
+        "issuer" => "https://login.example.com/",
+        "introspection_url" => "https://login.example.com/oauth2/introspect",
+        "audiences" => "orders-api"
+      })
+
+      assert has_element?(view, "#trusted-issuer-form-error", "auth profile")
+      assert stored_issuers(tenant) == []
+    end
   end
 
   describe "without the client_auth licence" do
@@ -217,6 +307,8 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTabTest do
       assert has_element?(view, "#trusted-issuer-form-unlicensed")
       assert has_element?(view, "#trusted-issuer-issuer[disabled]")
       assert has_element?(view, "#trusted-issuer-audiences[disabled]")
+      assert has_element?(view, "#trusted-issuer-jwks-url[disabled]")
+      assert has_element?(view, "#trusted-issuer-kind-introspection[disabled]")
 
       submit(view, %{"name" => "Renamed"})
 

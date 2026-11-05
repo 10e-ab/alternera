@@ -248,10 +248,12 @@ site checks.
   header to read it from instead, such as `api-key`; the site then reads
   the key from that header only. Only a value that starts with
   `alternera_ck_` counts as a key.
-- **Token (JWT) from a trusted issuer**: an access token from an identity
-  provider the site trusts (see [Trusted issuers](#trusted-issuers)),
-  sent as `Authorization: Bearer <token>`. Only a token whose issuer the
-  site trusts counts.
+- **Token from a trusted issuer (JWT or introspection)**: an access token
+  from an identity provider the site trusts (see
+  [Trusted issuers](#trusted-issuers)), sent as
+  `Authorization: Bearer <token>`. Only a token whose issuer the site
+  trusts counts; at a site that trusts an introspection issuer, any bearer
+  token that is not a key counts.
 - **Token from this tenant's token endpoint**: an access token a client
   got from the tenant's own [token endpoint](#tokens-from-the-tenant) for
   this site, sent as `Authorization: Bearer <token>`.
@@ -376,15 +378,42 @@ nodes within 30 seconds.
 
 **Trusted issuers**, below the server certificates, are the identity providers
 whose tokens your sites may accept. A site accepts the tokens of the
-issuers its form ticks. An issuer has:
+issuers its form ticks. **How tokens are checked** picks one of two
+ways:
+
+- **Key set (JWT)**: the token is a JWT the proxy checks on its own,
+  against the provider's public keys. It costs the provider nothing per
+  request, but a token the provider revokes keeps working until it
+  expires.
+- **Introspection**: the proxy asks the provider's introspection endpoint
+  whether the token is active, and the provider's answer decides. The
+  token may be any kind, not only a JWT, and a revoked one stops working
+  within the cache time below.
+
+An issuer has:
 
 - **Issuer**: the token's `iss`, exactly as the provider writes it,
   often its URL with or without a trailing slash.
-- **Key set URL (JWKS)**: where the provider publishes the public keys its
+- **Key set URL (JWKS)**, for a key set issuer: where the provider publishes the public keys its
   tokens are signed with (a JSON Web Key Set, usually ending in
   `/.well-known/jwks.json` or named in its OpenID configuration as
   `jwks_uri`). It must be `https://`; `http://` is accepted only on the
   proxy's own machine.
+- **Introspection URL**, for an introspection issuer: the provider's token
+  introspection endpoint (often named in its OpenID configuration as
+  `introspection_endpoint`), `https://` as above.
+- **Auth profile**, for an introspection issuer: one of the tenant's
+  [auth profiles](variables-and-auth-profiles.md#auth-profiles) with a client id, on
+  [**Authorization**](app:/tenants/{tenant}?tenants_tab=authorization);
+  the proxy sends its client id and secret to the endpoint. The provider
+  must allow that client to introspect tokens.
+- **Cache answers for (seconds)**, for an introspection issuer: how long
+  the proxy reuses the provider's answer that a token is active before it
+  asks again, 30 by default, at most 300; 0 asks on every request. It is
+  also how long a token the provider revokes can still sign in. An answer
+  is never kept past the token's own expiry, and an answer that a token is
+  not active is kept for 5 seconds, so a client repeating a bad token does
+  not reach the provider with every request.
 - **Audiences**: the `aud` values a token must name one of: what the
   provider calls your API. Never put an application's client id here: a
   provider gives the sign-in token it hands that application (its ID
@@ -416,6 +445,17 @@ new key is picked up. If the provider cannot be reached, the keys fetched
 before stay in use for up to an hour after the last fetch that worked;
 after that its tokens are refused until the provider answers again, so a
 key it withdrew is not trusted for ever.
+
+An introspection issuer is asked about a JWT whose `iss` is its issuer,
+and, in turn with the site's other introspection issuers, about a token
+that is no JWT, until one answers that it is active. Its answer is checked
+as a token's claims are: the audience, the subject, an expiry that has not
+passed when the answer has one, and an issuer, when the answer names one,
+that is this one. The call goes through the tenant's own outbound traffic
+and is recorded, without the token and the proxy's client secret. If the
+provider cannot be reached or answers with an error, the request is
+refused with 401 and the next one asks again: an answer kept from before
+is not used past its time.
 
 Turning an issuer off stops its tokens signing anyone in; deleting it
 also removes its token subjects. Creating an issuer, or changing what it

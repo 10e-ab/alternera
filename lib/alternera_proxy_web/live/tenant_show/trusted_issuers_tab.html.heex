@@ -1,7 +1,7 @@
 <div id="trusted-issuers-tab">
   <.alternera_section
     title="Trusted issuers"
-    description="Identity providers whose tokens (JWTs) a reverse site may sign callers in with. A site trusts only the issuers it names."
+    description="Identity providers whose tokens a reverse site may sign callers in with, checked against the provider's key set (JWT) or by asking its introspection endpoint. A site trusts only the issuers it names."
   >
     <:action>
       <.alternera_button
@@ -46,6 +46,23 @@
         <code class="text-sm font-mono text-purple-600 dark:text-purple-400 break-all">
           {issuer.issuer}
         </code>
+        <div class="mt-0.5 flex items-center gap-2 min-w-0">
+          <.alternera_badge
+            id={"trusted-issuer-kind-#{issuer.id}"}
+            color={if issuer.kind == :introspection, do: "indigo", else: "gray"}
+            variant="small"
+          >
+            {kind_label(issuer.kind)}
+          </.alternera_badge>
+          <code
+            id={"trusted-issuer-url-#{issuer.id}"}
+            class="text-xs font-mono text-gray-500 dark:text-gray-400 break-all"
+          >
+            {if issuer.kind == :introspection,
+              do: issuer.introspection_url,
+              else: issuer.jwks_url}
+          </code>
+        </div>
         <div
           :if={issuer.accept_unmapped_subjects}
           id={"trusted-issuer-unmapped-#{issuer.id}"}
@@ -163,19 +180,101 @@
           required
         />
 
-        <.alternera_input
-          id="trusted-issuer-jwks-url"
-          label="Key set URL (JWKS)"
-          type="text"
-          name="issuer_form[jwks_url]"
-          value={@issuer_form["jwks_url"]}
-          placeholder="https://login.example.com/.well-known/jwks.json"
-          maxlength={2000}
-          class="font-mono"
-          disabled={!@client_auth_licensed}
-          help="Where the provider publishes the public keys its tokens are signed with, over https."
-          required
-        />
+        <div class="space-y-1">
+          <span
+            id="trusted-issuer-kind-label"
+            class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+          >
+            How tokens are checked
+          </span>
+          <div
+            id="trusted-issuer-kind"
+            role="radiogroup"
+            aria-labelledby="trusted-issuer-kind-label"
+            class="alternera-segmented"
+          >
+            <button
+              :for={{kind, label} <- kind_options()}
+              type="button"
+              id={"trusted-issuer-kind-#{kind}"}
+              role="radio"
+              aria-checked={to_string(@issuer_form["kind"] == kind)}
+              phx-click="set_kind"
+              phx-value-kind={kind}
+              phx-target={@myself}
+              disabled={!@client_auth_licensed}
+              class="alternera-segment px-3"
+            >
+              {label}
+            </button>
+          </div>
+          <input type="hidden" name="issuer_form[kind]" value={@issuer_form["kind"]} />
+        </div>
+
+        <%= if @issuer_form["kind"] == "introspection" do %>
+          <%!-- The other kind's URL travels as a hidden field so switching
+               back keeps it; a save sends only the picked kind's. --%>
+          <input type="hidden" name="issuer_form[jwks_url]" value={@issuer_form["jwks_url"]} />
+          <.alternera_input
+            id="trusted-issuer-introspection-url"
+            label="Introspection URL"
+            type="text"
+            name="issuer_form[introspection_url]"
+            value={@issuer_form["introspection_url"]}
+            placeholder="https://login.example.com/oauth2/introspect"
+            maxlength={2000}
+            class="font-mono"
+            disabled={!@client_auth_licensed}
+            help="The provider's token introspection endpoint (RFC 7662), over https. The proxy asks it whether each token is active."
+            required
+          />
+          <.alternera_select
+            id="trusted-issuer-introspection-auth-profile"
+            label="Auth profile"
+            name="issuer_form[introspection_auth_profile_id]"
+            value={@issuer_form["introspection_auth_profile_id"]}
+            options={auth_profile_options(@auth_profiles)}
+            prompt="Choose a profile"
+            disabled={!@client_auth_licensed}
+            help="Its client id and secret are sent, as Basic, to the introspection endpoint. Profiles with a client id are listed; add one in the Authorization tab."
+            required
+          />
+          <.alternera_input
+            id="trusted-issuer-introspection-cache"
+            label="Cache answers for (seconds)"
+            type="number"
+            name="issuer_form[introspection_cache_s]"
+            value={@issuer_form["introspection_cache_s"]}
+            min="0"
+            max="300"
+            step="1"
+            disabled={!@client_auth_licensed}
+            help="How long a revoked token can still sign in. 0 asks the provider on every request."
+            required
+          />
+        <% else %>
+          <input
+            :for={
+              key <- ~w(introspection_url introspection_auth_profile_id introspection_cache_s)
+            }
+            type="hidden"
+            name={"issuer_form[#{key}]"}
+            value={@issuer_form[key]}
+          />
+          <.alternera_input
+            id="trusted-issuer-jwks-url"
+            label="Key set URL (JWKS)"
+            type="text"
+            name="issuer_form[jwks_url]"
+            value={@issuer_form["jwks_url"]}
+            placeholder="https://login.example.com/.well-known/jwks.json"
+            maxlength={2000}
+            class="font-mono"
+            disabled={!@client_auth_licensed}
+            help="Where the provider publishes the public keys its tokens are signed with, over https."
+            required
+          />
+        <% end %>
 
         <.alternera_input
           id="trusted-issuer-audiences"

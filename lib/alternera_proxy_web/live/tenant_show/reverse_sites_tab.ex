@@ -41,7 +41,7 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTab do
 
   @sign_in_method_options [
     {"api_key", "API key"},
-    {"jwt", "Token (JWT) from a trusted issuer"},
+    {"jwt", "Token from a trusted issuer (JWT or introspection)"},
     {"tenant_token", "Token from this tenant's token endpoint"},
     {"client_certificate", "Client certificate"},
     {"client_address", "Client address"}
