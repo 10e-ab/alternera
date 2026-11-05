@@ -1820,16 +1820,19 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   end
 
   defp run_request_body_steps(state, parsed, pipelines) do
+    enabled? = AlterneraProxy.Settings.body_transformations_enabled?(state.tenant_id)
+
     cond do
       # A request without a body has nothing to hold, whatever the
       # setting: its body steps are skipped, never refused
       # (`BodyRewrite.unheld/5`). One that declares `Content-Length: 0`
-      # has a body, an empty one, and its steps run on it
-      # (`declares_empty_body?/1`).
-      parsed.body_mode == :none and not declares_empty_body?(parsed) ->
+      # has a body, an empty one, and with transformations on its steps
+      # run on it (`declares_empty_body?/1`); with them off it is still
+      # never refused, as on HTTP/2.
+      parsed.body_mode == :none and not (enabled? and declares_empty_body?(parsed)) ->
         {:ok, state, unheld_request_body(parsed, pipelines, Unheld.no_body(:request))}
 
-      AlterneraProxy.Settings.body_transformations_enabled?(state.tenant_id) ->
+      enabled? ->
         case stream_request(state, parsed, pipelines) do
           {:stream, plan} -> {:ok, state, put_streamed_request(state, parsed, plan)}
           {:hold, _reason} -> rewrite_request_body(state, parsed, pipelines)

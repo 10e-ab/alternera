@@ -332,6 +332,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H1RequestBodyTransformTest do
                tenant,
                "GET /orders HTTP/1.1\r\nHost: {upstream}\r\nConnection: close\r\n\r\n"
              ) == "upstream"
+
+      _get = upstream_request()
+
+      # Nor is an empty one (`Content-Length: 0`).
+      assert post(tenant, "/orders", "") == "upstream"
+      assert {_head, ""} = split(upstream_request())
     end
   end
 

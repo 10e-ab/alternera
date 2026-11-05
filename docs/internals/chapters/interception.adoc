@@ -5302,7 +5302,8 @@ empty chunked body or an HTTP/2 stream ending on an empty DATA frame
 does: `H1PoolForwarder` holds it through `read_request_entity/3`, and
 `H2HolderCodec` holds a stream that ended on its HEADERS with that header
 and ends the hold as an empty DATA frame would (`end_empty_hold/2`), so
-the steps run on `""`. Were it skipped, a Script on the body would not
+the steps run on `""`. With the setting off it is a request without a
+body, never refused, at both doors. Were it skipped, a Script on the body would not
 run while a step that follows it would, on variables the Script never
 wrote. The kinds:
 
