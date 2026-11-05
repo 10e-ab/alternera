@@ -518,6 +518,24 @@ defmodule AlterneraProxy.Proxy.Streaming.H2RequestBodyTransformTest do
     assert header(hit, "content-length") == "1"
   end
 
+  test "a malformed content-length on the HEADERS resets the stream", ctx do
+    create_pipeline(ctx.tenant, [path_condition("/orders")], [
+      body_op("append", %{"value" => "!"}),
+      @holds
+    ])
+
+    allow_transformations(ctx.tenant)
+
+    conn = connect(ctx.tenant.id)
+    headers = post_headers(ctx.authority, "/orders") ++ [{"content-length", "zero"}]
+    conn = send_request(conn, 1, headers)
+
+    # A malformed request (RFC 9113 §8.1.1): reset with PROTOCOL_ERROR,
+    # never held and never sent on.
+    assert reset?(conn, 1)
+    refute_receive {:upstream_hit, _}, 200
+  end
+
   test "a body read to match a pipeline's body condition is rewritten too", ctx do
     create_pipeline(ctx.tenant, [path_condition("/orders"), body_condition("needle")], [
       body_op("replace", %{"value" => "replaced"})
