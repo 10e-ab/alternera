@@ -22,33 +22,67 @@ defmodule AlterneraProxy.Pipelines.StoreRefs do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Refs.Ref
+  alias AlterneraProxy.Pipelines.Refs.Walk
   alias AlterneraProxy.Pipelines.StepAnalysis
   alias AlterneraProxy.Pipelines.StoreConfig
 
   @doc "`{reads, writes}`: the store names the steps of `lists` read and write, as sets."
   @spec refs(map() | [map()]) :: {MapSet.t(String.t()), MapSet.t(String.t())}
-  def refs(lists) when is_map(lists),
-    do: lists |> Map.values() |> Enum.filter(&is_list/1) |> Enum.concat() |> refs()
+  def refs(lists_or_nodes) do
+    sites = sites(lists_or_nodes)
 
-  def refs(nodes) when is_list(nodes) do
-    nodes
-    |> Node.steps_in()
-    |> Enum.reduce({MapSet.new(), MapSet.new()}, fn step, {reads, writes} ->
-      {r, w} = step_refs(step)
-      {MapSet.union(reads, r), MapSet.union(writes, w)}
+    {for(%Ref{role: :read, name: name} <- sites, into: MapSet.new(), do: name),
+     for(%Ref{role: :write, name: name} <- sites, into: MapSet.new(), do: name)}
+  end
+
+  @doc """
+  Every place the steps of `lists` (a pipeline's sections, or a list of
+  nodes) name a store (`Pipelines.Refs.Ref`, kind `:store`): a Store step's
+  `store` (a `:location`, `path` its settings) and the names a step's own
+  text reads and writes literally (`:lua`, `StepAnalysis.stores/1`). What
+  `refs/1` names.
+  """
+  @spec sites(map() | [map()]) :: [Ref.t()]
+  def sites(lists) when is_map(lists) do
+    Enum.flat_map(Flow.keys(), fn section ->
+      case Walk.section_key(lists, section) do
+        nil -> []
+        key -> list_sites(Map.fetch!(lists, key), section, [key])
+      end
     end)
   end
 
-  defp step_refs(%{"plugin" => "store", "settings" => %{"store" => name} = settings})
+  def sites(nodes) when is_list(nodes), do: list_sites(nodes, "", [])
+
+  defp list_sites(nodes, section, base) do
+    for %{node: node} = entry <- Walk.list_nodes(nodes, section, base),
+        Node.type(node) == :step,
+        {name, form, role} <- step_sites(node),
+        do: %Ref{
+          kind: :store,
+          name: name,
+          section: entry.section,
+          node: entry.label,
+          path: entry.at ++ [Walk.settings_key(node)],
+          form: form,
+          role: role
+        }
+  end
+
+  defp step_sites(%{"plugin" => "store", "settings" => %{"store" => name} = settings})
        when is_binary(name) do
     case settings["operation"] do
-      op when op in ["get", "list"] -> {MapSet.new([name]), MapSet.new()}
-      op when op in ["put", "update"] -> {MapSet.new(), MapSet.new([name])}
-      _other -> {MapSet.new(), MapSet.new()}
+      op when op in ["get", "list"] -> [{name, :location, :read}]
+      op when op in ["put", "update"] -> [{name, :location, :write}]
+      _other -> []
     end
   end
 
-  defp step_refs(step), do: StepAnalysis.stores(step)
+  defp step_sites(step) do
+    {reads, writes} = StepAnalysis.stores(step)
+    for(name <- reads, do: {name, :lua, :read}) ++ for(name <- writes, do: {name, :lua, :write})
+  end
 
   @doc """
   The names `lists` (the pipeline's sections as they will be saved) read

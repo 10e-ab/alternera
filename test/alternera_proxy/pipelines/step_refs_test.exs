@@ -36,19 +36,26 @@ defmodule AlterneraProxy.Pipelines.StepRefsTest do
     lua =
       ~s|local a = steps.calc.body\nlocal b = steps["calc"].status\nlocal c = steps.calculate\nlocal d = x.steps.calc|
 
-    assert StepRefs.rename(%{"source" => lua}, "calc", "price") == %{
-             "source" =>
+    # A script's text is its plugin's to rewrite (`Script.rename/4`): the
+    # step names it.
+    assert StepRefs.rename(script(lua), "calc", "price") ==
+             script(
                ~s|local a = steps.price.body\nlocal b = steps["price"].status\nlocal c = steps.calculate\nlocal d = x.steps.calc|
-           }
+             )
 
     # A new id that is no Lua name is indexed.
-    assert StepRefs.rename(%{"source" => "steps.calc.body"}, "calc", "the-price") ==
-             %{"source" => ~s|steps["the-price"].body|}
+    assert StepRefs.rename(script("return steps.calc.body"), "calc", "the-price") ==
+             script(~s|return steps["the-price"].body|)
 
     # A hyphenated id is only ever indexed.
-    assert StepRefs.rename(%{"source" => ~s|steps['set-1'].body|}, "set-1", "set-2") ==
-             %{"source" => ~s|steps["set-2"].body|}
+    assert StepRefs.rename(script(~s|return steps['set-1'].body|), "set-1", "set-2") ==
+             script(~s|return steps["set-2"].body|)
+
+    # Settings without their step name no plugin: their text stays.
+    assert StepRefs.rename(%{"source" => lua}, "calc", "price") == %{"source" => lua}
   end
+
+  defp script(source), do: %{"plugin" => "script", "settings" => %{"source" => source}}
 
   test "text that is no script keeps what merely looks like a script's read" do
     settings = %{

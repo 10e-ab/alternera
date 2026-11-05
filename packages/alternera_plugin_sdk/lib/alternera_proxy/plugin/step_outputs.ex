@@ -153,27 +153,154 @@ defmodule AlterneraProxy.Plugin.StepOutputs do
 
   def template_refs(_text), do: []
 
+  @typedoc """
+  A place a term names a step: the path to it from the term's root (map keys
+  and list positions), the step id, the output (nil where the place names the
+  step alone), the key it reads of a keyed output (a location's or a
+  condition's `key`, a template's segment after the output; nil for none)
+  and its form: a `{"in": "steps"}` `:location` or a `step`
+  `:condition` (the path leads to the map), or a `${steps.…}` `:template` (the
+  path leads to the text, one site per template in it).
+  """
+  @type site :: %{
+          path: [term()],
+          id: String.t(),
+          output: String.t() | nil,
+          key: String.t() | nil,
+          form: :location | :condition | :template
+        }
+
+  # `${steps.<id>}`: the step alone, which reads nothing (`fetch/3` needs an
+  # output) but still names it, so a rename keeps it pointing at the step.
+  @whole_template ~r/\$\{steps\.([a-z0-9][a-z0-9-]*)\}/
+
   @doc """
   The step outputs a stored step reads in its `settings` and a container's
   conditions: `{"in": "steps"}` locations at any depth, `${steps.…}`
   templates in any string, `step` conditions. A Script's source is read by
-  `Script.Reads` (`script_refs/1`), not here.
+  `Script.Reads` (`script_refs/1`), not here. The `{id, output}` pairs of
+  `sites/2` that name an output.
   """
   @spec settings_refs(term()) :: [{String.t(), String.t()}]
-  def settings_refs(%{"in" => "steps", "id" => id, "output" => output} = location)
-      when is_binary(id) and is_binary(output),
-      do: [{id, output} | location |> Map.drop(["in", "id", "output"]) |> settings_refs()]
+  def settings_refs(term) do
+    for %{id: id, output: output} <- sites(term), is_binary(output), do: {id, output}
+  end
 
-  def settings_refs(%{"type" => "step", "id" => id, "output" => output} = condition)
-      when is_binary(id) and is_binary(output),
-      do: [{id, output} | condition |> Map.drop(["type", "id", "output"]) |> settings_refs()]
+  @doc """
+  Every place `term` names a step (`t:site/0`), depth first, each map before
+  what it holds; `base` is put in front of every path. A location or a
+  condition without an output, and a `${steps.<id>}` template, name the step
+  alone. What `settings_refs/1` reads, and what a step's rename rewrites.
+  """
+  @spec sites(term(), [term()]) :: [site()]
+  def sites(term, base \\ []), do: term |> collect_sites(Enum.reverse(base), []) |> Enum.reverse()
 
-  def settings_refs(%{} = map) when not is_struct(map),
-    do: Enum.flat_map(map, fn {_key, value} -> settings_refs(value) end)
+  defp collect_sites(%_{} = _struct, _at, acc), do: acc
 
-  def settings_refs(list) when is_list(list), do: Enum.flat_map(list, &settings_refs/1)
-  def settings_refs(text) when is_binary(text), do: template_refs(text)
-  def settings_refs(_other), do: []
+  defp collect_sites(%{} = map, at, acc) do
+    acc =
+      case map_site(map) do
+        nil ->
+          acc
+
+        {id, output, key, form} ->
+          [%{path: Enum.reverse(at), id: id, output: output, key: key, form: form} | acc]
+      end
+
+    Enum.reduce(map, acc, fn {key, value}, acc -> collect_sites(value, [key | at], acc) end)
+  end
+
+  defp collect_sites(list, at, acc) when is_list(list) do
+    list
+    |> Enum.with_index()
+    |> Enum.reduce(acc, fn {value, index}, acc -> collect_sites(value, [index | at], acc) end)
+  end
+
+  defp collect_sites(text, at, acc) when is_binary(text) do
+    if String.contains?(text, "${steps.") do
+      path = Enum.reverse(at)
+
+      text
+      |> text_sites()
+      |> Enum.reduce(acc, fn {id, output, key}, acc ->
+        [%{path: path, id: id, output: output, key: key, form: :template} | acc]
+      end)
+    else
+      acc
+    end
+  end
+
+  defp collect_sites(_other, _at, acc), do: acc
+
+  # A step's own map is no reference: a map naming a plugin is a step.
+  defp map_site(%{"plugin" => _plugin}), do: nil
+
+  defp map_site(%{"in" => "steps", "id" => id} = location) when is_binary(id),
+    do: {id, binary_or_nil(location["output"]), key_of(location), :location}
+
+  defp map_site(%{"type" => "step", "id" => id} = condition) when is_binary(id),
+    do: {id, binary_or_nil(condition["output"]), key_of(condition), :condition}
+
+  defp map_site(_map), do: nil
+
+  defp binary_or_nil(value) when is_binary(value), do: value
+  defp binary_or_nil(_value), do: nil
+
+  defp key_of(%{"key" => key}) when is_binary(key) and key != "", do: String.trim(key)
+  defp key_of(_map), do: nil
+
+  # The `{id, output, key}` of each step template in `text`, in order: the
+  # key is the first segment after the output (nil without one), the
+  # output nil for `${steps.<id>}`.
+  defp text_sites(text) do
+    with_output =
+      @template
+      |> Regex.scan(text, capture: :all_but_first, return: :index)
+      |> Enum.map(fn [{id_at, id_len}, {out_at, out_len} | rest] ->
+        key =
+          case rest do
+            [{at, length}] when at >= 0 and length > 0 ->
+              text |> binary_part(at, length) |> String.split(".", parts: 2) |> hd()
+
+            _none ->
+              nil
+          end
+
+        {id_at,
+         {binary_part(text, id_at, id_len), binary_part(text, out_at, out_len),
+          if(key == "", do: nil, else: key)}}
+      end)
+
+    whole =
+      @whole_template
+      |> Regex.scan(text, capture: :all_but_first, return: :index)
+      |> Enum.map(fn [{id_at, id_len}] ->
+        {id_at, {binary_part(text, id_at, id_len), nil, nil}}
+      end)
+
+    (with_output ++ whole) |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1))
+  end
+
+  @doc """
+  The `{id, output}` pairs the step templates in `text` name, in order: an
+  output of nil for `${steps.<id>}`, which names the step alone.
+  """
+  @spec text_refs(String.t()) :: [{String.t(), String.t() | nil}]
+  def text_refs(text) when is_binary(text) do
+    with_output =
+      @template
+      |> Regex.scan(text, capture: :all_but_first, return: :index)
+      |> Enum.map(fn [{id_at, id_len}, {out_at, out_len} | _rest] ->
+        {id_at, {binary_part(text, id_at, id_len), binary_part(text, out_at, out_len)}}
+      end)
+
+    whole =
+      @whole_template
+      |> Regex.scan(text, capture: :all_but_first, return: :index)
+      |> Enum.map(fn [{id_at, id_len}] -> {id_at, {binary_part(text, id_at, id_len), nil}} end)
+
+    (with_output ++ whole) |> Enum.sort_by(&elem(&1, 0)) |> Enum.map(&elem(&1, 1))
+  end
 
   @doc """
   The step outputs a script reads, from its `Script.Reads` analysis:

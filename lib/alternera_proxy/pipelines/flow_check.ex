@@ -216,7 +216,9 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
           if Keyword.get(opts, :private?, false), do: [], else: warnings(assigned)
 
         {:ok, assigned,
-         response_warnings ++ cache_key_warnings(assigned) ++ exchange_guard_warnings(assigned)}
+         response_warnings ++
+           cache_key_warnings(assigned) ++
+           exchange_guard_warnings(assigned) ++ step_warnings(assigned)}
 
       errors ->
         {:error, errors}
@@ -309,6 +311,17 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   end
 
   defp warnings(_normalized), do: []
+
+  # What each step's plugin finds questionable in its settings
+  # (`StepAnalysis.warnings/1`), named by its section and id.
+  defp step_warnings(normalized) do
+    for section <- Flow.names(),
+        {node, path} <- Node.flatten(Map.get(normalized, section, []), section),
+        is_map(node),
+        Node.type(node) == :step,
+        warning <- StepAnalysis.warnings(node),
+        do: "#{section} step #{Node.id(node) || path}: #{warning}"
+  end
 
   # The steps in Before that open the rest of the exchange, in walk order,
   # and the Closes at After's top level (`Plugins.ExchangeGuard`,

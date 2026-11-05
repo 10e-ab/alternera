@@ -5,7 +5,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContextTest do
   on each node chips for the context it writes (`→ name`) and reads
   (`← name`), in the pipeline's own frame and in a wrapper's and a
   callee's, following the draft. During a dry run the chips also carry
-  the value, masked as the viewer may see it.
+  the value, masked as the viewer may see it. A step's named values (a
+  Script's declared outputs) are chips of their own.
   """
 
   # async: false — the LiveView process reads the application-wide settings
@@ -102,6 +103,42 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContextTest do
       true ->
         Process.sleep(20)
         eventually(check, tries - 1)
+    end
+  end
+
+  describe "a step's named values" do
+    test "a Script shows its declared outputs, three then how many more", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      step =
+        "calc"
+        |> script("outputs.a = 1\nreturn nil")
+        |> put_in(["settings", "outputs"], Enum.map(~w(a b c d), &%{"name" => &1}))
+
+      view = open(conn, create_pipeline(tenant, %{before: [step]}))
+      box = "[id='pipeline-flow-node-before/0-outputs']"
+
+      assert has_element?(view, box, "Outputs")
+      assert has_element?(view, "[id='pipeline-flow-node-before/0-outputs-outputs-c']", "c")
+      refute has_element?(view, "[id='pipeline-flow-node-before/0-outputs-outputs-d']")
+      assert has_element?(view, "[id='pipeline-flow-node-before/0-outputs-more']", "+1")
+      assert has_element?(view, "#{box}[title*='steps.calc.outputs.d']")
+    end
+
+    test "without a declaration, what the script assigns; nothing without any", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      pipeline =
+        create_pipeline(tenant, %{
+          before: [script("calc", "outputs.sum = 1\nreturn nil"), script("plain", "return nil")]
+        })
+
+      view = open(conn, pipeline)
+
+      assert has_element?(view, "[id='pipeline-flow-node-before/0-outputs-outputs-sum']")
+      refute has_element?(view, "[id='pipeline-flow-node-before/1-outputs']")
     end
   end
 

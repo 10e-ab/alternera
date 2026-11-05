@@ -973,6 +973,139 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
     end
   end
 
+  describe "renaming an output" do
+    # A Script step that declares `total`, a later step reading it as a
+    # location and a template, a branch condition and a script reading it.
+    defp declared_pipeline(pipeline, tenant) do
+      calc = %{
+        "id" => "calc",
+        "plugin" => "script",
+        "settings" => %{
+          "language" => "lua",
+          "source" => "outputs.total = 1\nreturn nil",
+          "outputs" => [%{"name" => "total", "type" => "number", "description" => ""}],
+          "targets" => [
+            %{"output" => "outputs", "key" => "total", "to" => %{"in" => "vars", "name" => "t"}}
+          ]
+        }
+      }
+
+      reader = %{
+        "id" => "reader",
+        "plugin" => "transform",
+        "settings" => %{
+          "source" => %{"in" => "steps", "id" => "calc", "output" => "outputs", "key" => "total"},
+          "target" => %{"in" => "vars", "name" => "seen"},
+          "actions" => []
+        }
+      }
+
+      lua = %{
+        "id" => "lua",
+        "plugin" => "script",
+        "settings" => %{
+          "language" => "lua",
+          "source" => "return tostring(steps.calc.outputs.total)"
+        }
+      }
+
+      branch = %{
+        "when" => [
+          %{
+            "type" => "step",
+            "id" => "calc",
+            "output" => "outputs",
+            "key" => "total",
+            "operator" => "equals",
+            "value" => "${steps.calc.outputs.total}"
+          }
+        ],
+        "steps" => []
+      }
+
+      pipeline
+      |> Ash.Changeset.for_update(
+        :update,
+        %{
+          before: [
+            calc,
+            reader,
+            lua,
+            %{"id" => "pick", "type" => "choice", "branches" => [branch]}
+          ]
+        },
+        authorize?: false,
+        tenant: tenant.id
+      )
+      |> Ash.update!()
+    end
+
+    defp script_field(view, suffix) do
+      [id] =
+        view
+        |> element("#pipeline-flow-step-editor #{suffix}")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("id")
+
+      id
+    end
+
+    test "in the list takes the readers, the script and its To row along",
+         %{conn: conn, tenant: tenant, pipeline: pipeline, key: key} do
+      declared_pipeline(pipeline, tenant)
+      view = conn |> open(pipeline) |> edit()
+      render_hook(view, "select_node", %{"path" => "before/0"})
+
+      name = script_field(view, "[id$='-declared-0-name']")
+      view |> element("##{name}") |> render_change(%{"_target" => [name], name => "sum"})
+
+      # The step editor's change reaches the flow after the event returns.
+      render(view)
+      assert [calc, reader, lua, pick] = draft_document(key)["before"]
+      assert calc["settings"]["source"] == "outputs.sum = 1\nreturn nil"
+      assert [%{"name" => "sum"}] = calc["settings"]["outputs"]
+      assert [%{"key" => "sum"}] = calc["settings"]["targets"]
+      assert reader["settings"]["source"]["key"] == "sum"
+      assert lua["settings"]["source"] == "return tostring(steps.calc.outputs.sum)"
+
+      assert [%{"key" => "sum", "value" => "${steps.calc.outputs.sum}"}] =
+               pick["branches"] |> hd() |> Map.fetch!("when")
+    end
+
+    test "typed in the script alone moves nothing; the offer then renames",
+         %{conn: conn, tenant: tenant, pipeline: pipeline, key: key} do
+      declared_pipeline(pipeline, tenant)
+      view = conn |> open(pipeline) |> edit()
+      render_hook(view, "select_node", %{"path" => "before/0"})
+
+      source = script_field(view, "textarea[id$='-source']")
+
+      view
+      |> element("##{source}")
+      |> render_change(%{"_target" => [source], source => "outputs.sum = 1\nreturn nil"})
+
+      render(view)
+
+      assert [calc, reader | _rest] = draft_document(key)["before"]
+      assert [%{"name" => "total"}] = calc["settings"]["outputs"]
+      assert reader["settings"]["source"]["key"] == "total"
+
+      view
+      |> element("#pipeline-flow-step-editor [id$='-declared-rename-button']")
+      |> render_click()
+
+      render(view)
+
+      assert [calc, reader, lua | _rest] = draft_document(key)["before"]
+      assert [%{"name" => "sum"}] = calc["settings"]["outputs"]
+      assert calc["settings"]["source"] == "outputs.sum = 1\nreturn nil"
+      assert [%{"key" => "sum"}] = calc["settings"]["targets"]
+      assert reader["settings"]["source"]["key"] == "sum"
+      assert lua["settings"]["source"] == "return tostring(steps.calc.outputs.sum)"
+    end
+  end
+
   describe "renaming a step" do
     test "takes a later step's From, a step condition and a template along",
          %{conn: conn, tenant: tenant, pipeline: pipeline, key: key} do

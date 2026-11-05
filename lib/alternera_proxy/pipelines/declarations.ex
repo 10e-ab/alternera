@@ -40,6 +40,7 @@ defmodule AlterneraProxy.Pipelines.Declarations do
   """
 
   alias AlterneraProxy.Pipelines.CallInputs
+  alias AlterneraProxy.Pipelines.Refs.Ref
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.ValueType
 
@@ -185,6 +186,34 @@ defmodule AlterneraProxy.Pipelines.Declarations do
 
       if has?(entry, "default"), do: Map.put(base, "default", get(entry, "default")), else: base
     end)
+  end
+
+  @doc """
+  The places `pipeline` (a map holding `parameters`) declares a parameter
+  (`Pipelines.Refs.Ref`, form `:declaration`, kind `:input` or `:inner` by
+  the parameter's kind), in order: `path` leads to the entry.
+  """
+  @spec sites(map()) :: [Ref.t()]
+  def sites(pipeline) when is_map(pipeline) do
+    key = if Map.has_key?(pipeline, "parameters"), do: "parameters", else: :parameters
+
+    case Map.get(pipeline, key) do
+      list when is_list(list) ->
+        for {entry, index} <- Enum.with_index(list),
+            is_map(entry),
+            name = trim(get(entry, "name")),
+            is_binary(name),
+            do: %Ref{
+              kind: if(kind(entry) == "inner", do: :inner, else: :input),
+              name: name,
+              path: [key, index],
+              form: :declaration,
+              role: :declare
+            }
+
+      _none ->
+        []
+    end
   end
 
   @doc "The declared names, in order."

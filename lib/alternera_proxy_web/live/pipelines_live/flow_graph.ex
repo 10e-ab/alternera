@@ -22,7 +22,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
       one a link into the editor names; `on_error` (`"fail"` or
       `"continue"`) and `timeout_ms` are a step's policy. `name` is the plugin's
       name, `summary` its `describe/1` of the settings, `calls` the id of
-      the pipeline a Call step runs (nil otherwise), `note` says why a step
+      the pipeline a Call step runs (nil otherwise), `output_keys` the
+      keys its keyed outputs are known to give (`%{output, key}`, from the
+      plugin's `output_keys/1`: a Script's declared named values), `note` says why a step
       does nothing (`"disabled"`, `"not installed"`, `"not licensed"`);
       `context` is what the node itself does with context
       (`ContextRefs.node_use/1`), read here, from the pipeline the flow
@@ -53,6 +55,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepAnalysis
+  alias AlterneraProxyWeb.PipelinesLive.Editor.Sections
   alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
   alias AlterneraProxyWeb.PipelinesLive.GuardText
 
@@ -80,6 +83,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
           plugin: String.t() | nil,
           calls: String.t() | nil,
           script_calls: [String.t()],
+          output_keys: [%{output: String.t(), key: String.t()}],
           settings: map() | nil,
           note: String.t() | nil,
           pair: %{role: :opener | :close, id: String.t()} | nil,
@@ -324,6 +328,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
       timeout_ms: nil,
       calls: nil,
       script_calls: [],
+      output_keys: [],
       settings: nil,
       note: if(disabled?, do: "disabled"),
       pair: nil,
@@ -414,6 +419,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
           settings: settings,
           calls: called_pipeline(plugin_id, settings),
           script_calls: script_calls(plugin_id, settings),
+          output_keys: output_keys(node, plugin_id, settings),
           note:
             cond do
               disabled? -> "disabled"
@@ -438,6 +444,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
        do: id
 
   defp called_pipeline(_plugin, _settings), do: nil
+
+  # The keys the step's keyed outputs are known to give (the plugin's
+  # `output_keys/1`: a Script's declared named values), as the From picker
+  # of a later step offers them.
+  defp output_keys(node, plugin_id, settings) do
+    case Sections.readable_step(Node.id(node), plugin_id, settings) do
+      %{outputs: outputs} ->
+        for %{name: output, keys: keys} <- outputs, key <- keys, do: %{output: output, key: key}
+
+      nil ->
+        []
+    end
+  end
 
   defp script_calls(plugin, settings) do
     StepAnalysis.pipelines_called(%{"plugin" => plugin, "settings" => settings}) || []

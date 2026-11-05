@@ -22,6 +22,10 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
   (it defines `each`, called per element as the body arrives, so the body
   is never held whole), a Full body script runs once on the whole body,
   which is held for it. A source that does not match its mode is refused.
+  `outputs` declares the named values the script sets
+  (`Script.DeclaredOutputs`): a list of `%{"name", "type",
+  "description"}`, checked here, read by the editor and the proxy's
+  analysis only, never at run time.
   Absent, the mode is the source's: `stream` when it defines `each`,
   `full_body` otherwise, so a step saved before the setting keeps working.
   A Stream script that reads its whole body (`res.body` / `req.body`, or
@@ -56,13 +60,14 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
 
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Targets
+  alias AlterneraProxy.Plugins.Script.DeclaredOutputs
   alias AlterneraProxy.Plugins.Script.Lua
   alias AlterneraProxy.Plugins.Script.Omit
   alias AlterneraProxy.Plugins.Script.Reads
 
   @directions ~w(request response)
   @languages ~w(lua)
-  @keys ~w(direction language source target targets mode)
+  @keys ~w(direction language source target targets mode outputs)
   @modes ~w(stream full_body)
   @max_source_bytes 64 * 1024
 
@@ -123,6 +128,7 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
     settings = Map.new(settings, fn {k, v} -> {to_string(k), v} end)
 
     with :ok <- known_keys(settings),
+         :ok <- declared_outputs(settings["outputs"]),
          {:ok, direction, access} <- direction(settings["direction"]),
          :ok <- language(settings["language"]),
          {:ok, source} <- source(settings["source"]),
@@ -154,11 +160,21 @@ defmodule AlterneraProxy.Plugins.Script.Settings do
          mode: mode
        }}
     else
+      {:error, messages} when is_list(messages) -> {:error, messages}
       {:error, message} -> {:error, [message]}
     end
   end
 
   def init(_settings), do: {:error, ["Script settings must be an object"]}
+
+  # The named values the step declares (`Script.DeclaredOutputs`), every
+  # problem at once.
+  defp declared_outputs(list) do
+    case DeclaredOutputs.errors(list) do
+      [] -> :ok
+      errors -> {:error, errors}
+    end
+  end
 
   @doc "`Response: Lua, 12 lines`."
   @spec describe(term()) :: String.t()

@@ -227,6 +227,53 @@ down; Luerl's own sources compile with deprecation warnings, which do not
 fail the build because `--warnings-as-errors` applies to the project,
 not its dependencies.
 
+The `outputs` setting declares the named values a script sets
+(`Script.DeclaredOutputs`): entries of `name`, `type` (`text`, `number`,
+`boolean`, `json`) and `description`, each name a Lua name that is no
+keyword, at most 64 characters, declared once, at most 32 entries;
+`Settings.init/1` reports every refused entry at once
+(`"Script outputs: entry 2 (end): …"`), which the editor places under
+the entry. Nothing at run time reads it: a script sets whatever it
+assigns. `output_keys/1` (the Plugin behaviour's, which feeds the From
+picker through `Editor.Sections.readable_step/3` and the flow's chips
+through `FlowGraph`) answers the declared names, or without a
+declaration the names `Reads.output_names/1` finds assigned
+(`outputs.<name> =`). `warnings/1` (`Plugin.Provisional.Analysis`)
+compares the two: an assigned name not declared, a declared name
+assigned nowhere, and, for a step without a declaration whose source
+assigns any name, one nudge to declare them. A name assigned by a
+computed key (`outputs[k]`) is not seen, so a declaration it fills is
+warned about as assigned nowhere.
+
+`rename/4` (`Plugin.Provisional.Analysis`, used by `Pipelines.Refs`)
+points the script's reads of a renamed step, input, context value,
+variable or store at the new name (`Script.Rename`), and a key of a
+step output (`Rename.rename_key/4`): for `{:step_output, id, output}`
+`steps.<id>.<output>.<key>` with any of the three parts written indexed,
+`:unknown` when the script also takes that output whole (`local o =
+steps.calc.outputs`) or already reads the new key; for `{:own_output,
+"outputs"}` the step's own `outputs.<key>` and `outputs["<key>"]`, set
+or read, and the declared entry of that name, `:unknown` when the script
+uses both names. `output_renames/2` answers the declared entry renamed
+in place (`DeclaredOutputs.renamed/2`). For the others: `steps.<id>` and
+`steps["<id>"]` (an id that is no Lua name is written indexed),
+`input.<name>`, `context.<name>`, `vars.<name>` and their indexed forms,
+and the literal first argument of `store.get`, `store.list`, `store.put`
+and `store.update`. Luerl's tokens carry a line but no column, so the
+rewrite is by pattern, and only a match that starts in code is rewritten:
+a scan of the source marks its strings (quoted and long) and comments
+(line and long), and a match starting in one stays. The answer is
+`:unknown`, and the step keeps its text, when the script does not parse,
+declares a variable of the table's name itself (a `local`, a parameter
+or a loop variable anywhere in the chunk), reaches `steps` by a computed
+name (`steps_unknown`) for a step's rename, when the new name cannot be
+written there, and when the script read again does not read what it
+read before with the old name turned into the new: `Reads.analyse/1`
+for steps, inputs and context, the same reading `Pipelines.VarRefs`
+makes (outside comments, so a `vars.a` in a string counts) for
+variables, `Reads.store_names/1` for stores. A read the patterns miss (a
+long string as the key) fails that check rather than being left behind.
+
 `Plugins.Script.Cache` keeps one prepared state per hash in
 `:persistent_term`, under `{Script.Cache, table, hash}`, so a call reads it
 without copying it into its process; from ETS, every call copied the whole

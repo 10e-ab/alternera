@@ -5,6 +5,8 @@ defmodule AlterneraProxy.Pipelines.StepAnalysis do
   plugin that is not installed, or does not export the callback, says nothing.
   """
 
+  require Logger
+
   alias AlterneraProxy.Pipelines.PluginRegistry
 
   @doc "See `c:AlterneraProxy.Plugin.Provisional.Analysis.step_reads/1`; nil when there is nothing."
@@ -25,6 +27,68 @@ defmodule AlterneraProxy.Pipelines.StepAnalysis do
     {MapSet.new(reads), MapSet.new(writes)}
   end
 
+  @doc """
+  `step`'s settings with its plugin's own text pointing at `new` wherever it
+  names `old` of `kind` (`c:AlterneraProxy.Plugin.Provisional.Analysis.rename/4`):
+  `{:ok, settings}`, or `:unknown` when the plugin cannot say, does not
+  rewrite its text, or is not installed.
+  """
+  @spec rename(map(), atom() | tuple(), String.t(), String.t()) :: {:ok, map()} | :unknown
+  def rename(step, kind, old, new) do
+    case ask(step, :rename, [kind, old, new], :unknown) do
+      {:ok, settings} when is_map(settings) -> {:ok, settings}
+      _unknown -> :unknown
+    end
+  end
+
+  @doc "Whether `step`'s plugin rewrites its own text on a rename (`rename/4`)."
+  @spec renames?(map()) :: boolean()
+  def renames?(step) do
+    case PluginRegistry.fetch(to_string(field(step, "plugin"))) do
+      {:ok, module} -> Code.ensure_loaded?(module) and function_exported?(module, :rename, 4)
+      _none -> false
+    end
+  end
+
+  @doc """
+  The keys a change of `step`'s settings to `later` renames
+  (`c:AlterneraProxy.Plugin.Provisional.Analysis.output_renames/2`), as
+  `{output, old, new}`; `[]` when its plugin says none or cannot say.
+  """
+  @spec output_renames(map(), map()) :: [{String.t(), String.t(), String.t()}]
+  def output_renames(step, later) when is_map(later) do
+    case ask(step, :output_renames, [later], []) do
+      list when is_list(list) ->
+        for {output, old, new} = rename <- list,
+            is_binary(output) and is_binary(old) and is_binary(new),
+            do: rename
+
+      other ->
+        Logger.warning(
+          "A step's plugin answered output_renames/2 with #{inspect(other)}, not a list"
+        )
+
+        []
+    end
+  end
+
+  @doc """
+  What `step`'s plugin finds questionable in its settings
+  (`c:AlterneraProxy.Plugin.Provisional.Analysis.warnings/1`), `[]` when it
+  says nothing; an answer that is not a list of texts is logged and dropped.
+  """
+  @spec warnings(map()) :: [String.t()]
+  def warnings(step) do
+    case ask(step, :warnings, []) do
+      list when is_list(list) ->
+        Enum.filter(list, &is_binary/1)
+
+      other ->
+        Logger.warning("A step's plugin answered warnings/1 with #{inspect(other)}, not a list")
+        []
+    end
+  end
+
   @doc "See `c:AlterneraProxy.Plugin.Provisional.Analysis.secret_references?/1`."
   @spec secret_references?(String.t(), map()) :: boolean()
   def secret_references?(plugin, settings) do
@@ -38,11 +102,15 @@ defmodule AlterneraProxy.Pipelines.StepAnalysis do
       module.own_heap?()
   end
 
-  defp ask(step, callback, default) do
+  defp ask(step, callback, default), do: ask(step, callback, [], default)
+
+  defp ask(step, callback, args, default) do
     with %{} = settings <- field(step, "settings"),
          {:ok, module} <- PluginRegistry.fetch(to_string(field(step, "plugin"))),
-         true <- Code.ensure_loaded?(module) and function_exported?(module, callback, 1) do
-      apply(module, callback, [settings])
+         true <-
+           Code.ensure_loaded?(module) and
+             function_exported?(module, callback, length(args) + 1) do
+      apply(module, callback, [settings | args])
     else
       _none -> default
     end

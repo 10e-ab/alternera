@@ -153,7 +153,7 @@ defmodule AlterneraProxy.Plugins.ScriptTest do
 
     test "settings_schema/0 lists the keys init/1 takes, with its values" do
       schema = Script.settings_schema()
-      assert Enum.map(schema, & &1.key) == ~w(direction language source target targets)
+      assert Enum.map(schema, & &1.key) == ~w(direction language source outputs target targets)
       by_key = Map.new(schema, &{&1.key, &1})
 
       for direction <- by_key["direction"].values, language <- by_key["language"].values do

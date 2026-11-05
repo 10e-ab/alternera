@@ -104,9 +104,11 @@ defmodule AlterneraProxy.Plugins.Script do
   alias AlterneraProxy.Plugin.Provisional.Reads, as: ProxyReads
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugin.Variables
+  alias AlterneraProxy.Plugins.Script.DeclaredOutputs
   alias AlterneraProxy.Plugins.Script.JsonPathSeek
   alias AlterneraProxy.Plugins.Script.Lua
   alias AlterneraProxy.Plugins.Script.Reads
+  alias AlterneraProxy.Plugins.Script.Rename
   alias AlterneraProxy.Plugins.Script.Sandbox
   alias AlterneraProxy.Plugins.Script.Settings
   alias AlterneraProxy.Plugins.Script.Starter
@@ -137,6 +139,68 @@ defmodule AlterneraProxy.Plugins.Script do
 
   @impl AlterneraProxy.Plugin.Provisional.Analysis
   def own_heap?, do: true
+
+  # Where the declared named values and the script's `outputs.<name> =`
+  # disagree, and a nudge to declare them (`Script.DeclaredOutputs`).
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def warnings(settings), do: DeclaredOutputs.warnings(settings)
+
+  # A declared named value renamed in the list (`Script.DeclaredOutputs`).
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def output_renames(before, later) do
+    case DeclaredOutputs.renamed(before, later) do
+      {old, new} -> [{"outputs", old, new}]
+      nil -> []
+    end
+  end
+
+  # Its script's reads of a renamed step, input, context value, variable or
+  # store follow the rename (`Script.Rename`); `:unknown` when the script
+  # cannot be shown to read the same with the new name.
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def rename(settings, {:own_output, "outputs"} = kind, old, new) do
+    key = if Map.has_key?(settings, :source), do: :source, else: "source"
+
+    with {:ok, settings} <-
+           (case source_of(settings) do
+              nil ->
+                {:ok, settings}
+
+              source ->
+                with {:ok, renamed} <- Rename.rename_key(source, kind, old, new),
+                     do: {:ok, Map.put(settings, key, renamed)}
+            end) do
+      {:ok, DeclaredOutputs.rename(settings, old, new)}
+    end
+  end
+
+  def rename(settings, {:step_output, _id, _output} = kind, old, new) do
+    key = if Map.has_key?(settings, :source), do: :source, else: "source"
+
+    case source_of(settings) do
+      nil ->
+        {:ok, settings}
+
+      source ->
+        with {:ok, renamed} <- Rename.rename_key(source, kind, old, new),
+             do: {:ok, Map.put(settings, key, renamed)}
+    end
+  end
+
+  def rename(_settings, kind, _old, _new) when is_tuple(kind), do: :unknown
+
+  def rename(settings, kind, old, new) do
+    key = if Map.has_key?(settings, :source), do: :source, else: "source"
+
+    case source_of(settings) do
+      nil ->
+        {:ok, settings}
+
+      source ->
+        with {:ok, renamed} <- Rename.rename(source, kind, old, new),
+             do: {:ok, Map.put(settings, key, renamed)}
+    end
+  end
 
   # A new step's script returns its side's body as it is; the pipeline editor
   # puts the starter of its input in place of it when there is one.
@@ -174,11 +238,12 @@ defmodule AlterneraProxy.Plugins.Script do
   @impl true
   def outputs, do: Settings.outputs()
 
-  # The names the script sets with `outputs.<name> =`, offered to a later
-  # step that reads its `outputs`.
+  # The named values a later step that reads its `outputs` is offered: the
+  # declared ones, or without a declaration the names the script sets with
+  # `outputs.<name> =` (`Script.DeclaredOutputs.keys/1`).
   @impl true
   def output_keys(settings) do
-    case Reads.output_names(source_of(settings)) do
+    case DeclaredOutputs.keys(settings) do
       [] -> %{}
       names -> %{"outputs" => names}
     end
@@ -890,6 +955,37 @@ defmodule AlterneraProxy.Plugins.Script do
         required: false,
         description:
           "The script, at most #{div(Settings.max_source_bytes(), 1024)} KiB; it must compile. It reads `req`, the request, and in After `res`, the response: each has `headers` (lower-case names), `body` (a string, nil when not held) and `content_type`, and `req` has `query` and the request facts a template reads: `path` (`${path}`, no query, after any earlier Rewrite), `method`, `request_id`, `timestamp` (Unix seconds, a number), `client_ip` and `client_cert` (a reverse site's verified client certificate, a table of `subject`, `issuer`, `common_name`, `sans`, `serial`, `fingerprint` and `not_after`, nil without one) and `caller` (the signed-in caller, a table of `id`, `name`, `method`, `subject`, `issuer`, `groups` and `scopes`, each left out when it has none, nil for an anonymous caller); assigning to any of these changes nothing; `vars` holds this pipeline's variables (each pipeline has its own), and in a catch or On error `err` the error it handles; it may set named values in its global `outputs` table (`outputs.order_id = 42`) for `targets` outputs rows. It returns what goes to `target`: a string for a body, a header or a query parameter, any JSON value for a variable; nil leaves it unchanged, anything else fails the step. A body target is the whole body, never a path in it. For a body target, a second return value, a string, replaces the Content-Type header (`return json.encode(v), \"application/json\"`); without one the header stays, unless the body is exactly what `json.encode` or `xml.encode` returned: it then becomes application/json or application/xml, when the header is not already of that kind; for any other target it is ignored. The bodies the step holds follow from what its text reads. JSON goes through `json.decode(req.body)` and `json.encode(value)`, XML through `xml.decode(res.body)` (an element tree of name, attrs and children; a DOCTYPE is refused) and `xml.encode(tree)`, with `xml.find`, `xml.findall`, `xml.text`, `xml.attr`, `xml.element` and `xml.totable`. `pipeline.call(\"<name>\", inputs)` runs another pipeline of the tenant on the exchange, with `inputs` (an optional table) as its `input`, and returns its result (what its Return step names, or what its last producing step made), or true when it has none; its failure is the step's. In a called pipeline the global `input` holds the inputs its caller passed. Each call has the step's timeout (default 10 s) and a memory limit; an error or a limit fails the step. Without a source the step does nothing."
+      },
+      %{
+        key: "outputs",
+        type: :list,
+        required: false,
+        description:
+          "The named values the script sets in its `outputs` table, declared: later steps are offered these names, and renaming one in the list moves the steps that read it. Only the proxy's analysis reads the list; at run time the script sets whatever it assigns. A name the script assigns but the list lacks, or one the list declares that the script assigns nowhere, is a warning on save. Without the list, the names are what the script assigns (`outputs.<name> =`). At most #{DeclaredOutputs.max()} entries.",
+        item: %{
+          fields: [
+            %{
+              key: "name",
+              type: :string,
+              required: true,
+              description:
+                "The name: a letter or _ first, then letters, digits and _ (at most 64), not a Lua keyword; each once."
+            },
+            %{
+              key: "type",
+              type: :enum,
+              required: false,
+              values: DeclaredOutputs.types(),
+              description: "What the value is; `text` when absent. Documentation only."
+            },
+            %{
+              key: "description",
+              type: :string,
+              required: false,
+              description: "What the value holds, for whoever reads it."
+            }
+          ]
+        }
       },
       Location.schema_field(
         "target",

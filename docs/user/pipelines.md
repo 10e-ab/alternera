@@ -1109,7 +1109,9 @@ steps after it in the same pipeline to read, without a variable:
 A later step reads one as a source, **Step output** in the picker
 (`{in: steps, id: get-order, output: body, path: id}`; `key` names a
 header or a named output, and for a Script's **Named value** the name
-field suggests the names the script sets with `outputs.<name> =`); in a template as `${steps.<id>.<output>}`
+field suggests the names the script
+[declares](plugin-script.md#declaring-named-values), or without a
+declaration the ones it sets with `outputs.<name> =`); in a template as `${steps.<id>.<output>}`
 or `${steps.<id>.<output>.<key or path>}`
 (`${steps.lookup.body.items.0.sku}`; a value that is not text is
 written as JSON, a missing one as nothing, and each value in a
@@ -1120,6 +1122,17 @@ choice or a catch; and in a script as
 outputs, and so does a [Script](plugin-script.md#what-a-script-writes)
 with `targets: []`: the steps after it read what it returned as
 `steps.<id>.body` and what it set as `steps.<id>.outputs.<name>`.
+
+Renaming a named value a Script [declares](plugin-script.md#declaring-named-values)
+takes what reads it along: a later step's **Step output** source, a
+**Step Output** condition, a `${steps.<id>.outputs.<name>}` template and
+a script's `steps.<id>.outputs.<name>` all name the new one, and so do
+the Script's own `outputs.<name>` and its **Copy** rows, in the same
+change, in the editor and on the canvas. The name is taken when you
+leave its field, once it is valid and nothing reads the new name yet. A
+script that keeps the whole `outputs` table of the step in a variable is
+left as written. Changing the name in the script alone moves nothing:
+the editor then offers to rename the declaration, which does.
 
 A step reads only the steps before it: those earlier in Before, then
 Implementation, then After, a step inside an earlier choice branch

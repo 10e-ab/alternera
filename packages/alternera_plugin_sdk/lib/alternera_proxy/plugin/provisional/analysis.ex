@@ -40,9 +40,49 @@ defmodule AlterneraProxy.Plugin.Provisional.Analysis do
   @doc "Whether the plugin limits its own heap, so the runner does not limit the step's."
   @callback own_heap?() :: boolean()
 
+  @doc """
+  `settings` with the plugin's own text pointing at `new` wherever it names
+  `old`, a name of `kind` (`:step`, `:var`, `:context`, `:input`, `:inner`
+  or `:store`; for a key of a keyed step output, `{:step_output, step_id,
+  output}` where another step reads it and `{:own_output, output}` in the
+  step that gives it, its own text and its declaration): the references
+  `step_reads/1` and `stores/1` report, which the proxy cannot rewrite
+  itself because it does not know the plugin's language. `:unknown` when the plugin cannot say that
+  the rewrite moves exactly those references and nothing else; the proxy then
+  leaves the settings as they are. The proxy rewrites the settings' locations,
+  conditions and templates itself: a plugin rewrites only what it alone reads.
+  """
+  @callback rename(
+              settings :: map(),
+              kind :: atom() | tuple(),
+              old :: String.t(),
+              new :: String.t()
+            ) ::
+              {:ok, map()} | :unknown
+
+  @doc """
+  The keys of keyed outputs a change of a step's settings from `before` to
+  `later` renames, as `{output, old_key, new_key}`: what the plugin's own
+  declaration of its keys says was renamed, never a guess from its text.
+  The proxy then takes what reads the old key along. `[]` for none.
+  """
+  @callback output_renames(before :: map(), later :: map()) ::
+              [{String.t(), String.t(), String.t()}]
+
+  @doc """
+  What the plugin finds questionable in a step with `settings`, each a
+  sentence without the step's name (the proxy prefixes it): a save with
+  warnings goes through, and the warnings are reported with it. `[]` for
+  none.
+  """
+  @callback warnings(settings :: map()) :: [String.t()]
+
   @optional_callbacks step_reads: 1,
                       pipelines_called: 1,
                       stores: 1,
                       secret_references?: 1,
-                      own_heap?: 0
+                      own_heap?: 0,
+                      rename: 4,
+                      output_renames: 2,
+                      warnings: 1
 end

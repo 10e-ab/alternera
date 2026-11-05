@@ -17,6 +17,8 @@ defmodule AlterneraProxy.Pipelines.ContextRefs do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Node
+  alias AlterneraProxy.Pipelines.Refs.Ref
+  alias AlterneraProxy.Pipelines.Refs.Walk
   alias AlterneraProxy.Pipelines.StepAnalysis
 
   @typedoc """
@@ -30,10 +32,7 @@ defmodule AlterneraProxy.Pipelines.ContextRefs do
   @doc "The context names `lists` (a pipeline's sections) read, sorted."
   @spec reads(map()) :: [String.t()]
   def reads(lists) when is_map(lists) do
-    Flow.keys()
-    |> Enum.flat_map(&node_reads(Flow.get(lists, &1), &1))
-    |> Enum.flat_map(&elem(&1, 1))
-    |> Enum.uniq()
+    for(%Ref{role: :read, name: name} <- sites(lists), is_binary(name), uniq: true, do: name)
     |> Enum.sort()
   end
 
@@ -45,13 +44,52 @@ defmodule AlterneraProxy.Pipelines.ContextRefs do
   @spec node_reads([map()] | term(), atom() | String.t()) :: [{String.t(), [String.t()]}]
   def node_reads(nodes, section) when is_list(nodes) do
     nodes
-    |> Node.walk(section, fn node, path ->
-      {Node.id(node) || path, own_reads(node, script_analysis(node))}
-    end)
+    |> Walk.list_nodes(section, [section])
+    |> Enum.map(fn entry -> {entry.label, entry.node |> read_sites(entry.at) |> names()} end)
     |> Enum.reject(fn {_node, names} -> names == [] end)
   end
 
   def node_reads(_other, _section), do: []
+
+  @doc """
+  Every place `lists` (a pipeline's sections) read or write a context
+  value (`Pipelines.Refs.Ref`, kind `:context`): a node's own reads (a
+  `:location`, a `context` `:condition`, a `:template`, a script's `:lua`
+  read, which names nothing and is uncertain when the script reads the
+  whole `context`), then the writes (`Nesting.place_sites/4`).
+  """
+  @spec sites(map()) :: [Ref.t()]
+  def sites(lists) when is_map(lists) do
+    reads =
+      for entry <- Walk.nodes(lists),
+          ref <- read_sites(entry.node, entry.at),
+          do: %{ref | section: entry.section, node: entry.label}
+
+    writes =
+      for section <- Flow.keys(),
+          key = Walk.section_key(lists, section),
+          key != nil,
+          site <- Nesting.place_sites(Map.fetch!(lists, key), section, "context", [key]),
+          do: %Ref{
+            kind: :context,
+            name: site.name,
+            section: section,
+            node: site.node,
+            path: site.at,
+            form: :location,
+            role: :write
+          }
+
+    reads ++ writes
+  end
+
+  @doc "The context names the `${context.…}` templates in `text` read, in order."
+  @spec text_names(String.t()) :: [String.t()]
+  def text_names(text) when is_binary(text) do
+    if String.contains?(text, "${context."),
+      do: @template |> Regex.scan(text, capture: :all_but_first) |> Enum.map(&hd/1),
+      else: []
+  end
 
   @doc """
   What `node` does with context itself, the steps inside a container left
@@ -63,7 +101,7 @@ defmodule AlterneraProxy.Pipelines.ContextRefs do
     analysis = script_analysis(node)
 
     %{
-      reads: node |> own_reads(analysis) |> List.delete(""),
+      reads: node |> read_sites([], analysis) |> names() |> List.delete(""),
       writes: node |> Nesting.own_writes("context") |> List.delete(""),
       whole?: analysis != nil and "context" in analysis.fields
     }
@@ -110,27 +148,91 @@ defmodule AlterneraProxy.Pipelines.ContextRefs do
   defp branch?("otherwise"), do: true
   defp branch?(_segment), do: false
 
-  defp own_reads(node, analysis) when is_map(node) do
-    names =
+  defp names(sites),
+    do: for(%Ref{name: name} <- sites, is_binary(name), uniq: true, do: name) |> Enum.sort()
+
+  # The places `node`, at key path `at`, reads context itself: a step's
+  # settings and text, a container's own conditions (not what it holds).
+  defp read_sites(node, at, analysis \\ :ask)
+
+  defp read_sites(node, at, :ask) when is_map(node),
+    do: read_sites(node, at, script_analysis(node))
+
+  defp read_sites(node, at, analysis) when is_map(node) do
+    sites =
       case Node.type(node) do
         :step ->
-          settings_reads(get(node, "settings")) ++ script_reads(analysis)
+          own_sites(node, ["settings", :settings], at) ++ script_sites(node, at, analysis)
 
         :choice ->
-          settings_reads(without_steps(get(node, "branches")))
+          parts_sites(node, ["branches", :branches], at)
 
         :try ->
-          settings_reads(without_steps(get(node, "catches")))
+          parts_sites(node, ["catches", :catches], at)
 
         :cache ->
-          settings_reads(Map.take(node, ["key", "skip_lookup_when", "store_when"]))
+          for key <- ["key", "skip_lookup_when", "store_when"],
+              Map.has_key?(node, key),
+              site <- value_sites(Map.fetch!(node, key), at ++ [key]),
+              do: site
 
         guard when guard in [:throttle, :circuit_breaker] ->
           []
       end
 
-    names |> Enum.uniq() |> Enum.sort()
+    Enum.map(sites, fn {name, form, path} ->
+      %Ref{kind: :context, name: name, path: path, form: form, role: :read}
+    end) ++ whole_context(node, at, analysis)
   end
+
+  defp own_sites(node, keys, at) do
+    case Enum.find(keys, &Map.has_key?(node, &1)) do
+      nil -> []
+      key -> value_sites(Map.fetch!(node, key), at ++ [key])
+    end
+  end
+
+  # A choice's branches or a try's catches, without the steps they hold.
+  defp parts_sites(node, keys, at) do
+    case Enum.find(keys, &is_list(Map.get(node, &1))) do
+      nil ->
+        []
+
+      key ->
+        node
+        |> Map.fetch!(key)
+        |> Enum.with_index()
+        |> Enum.flat_map(fn
+          {%{} = part, index} ->
+            value_sites(Map.drop(part, ["steps", :steps]), at ++ [key, index])
+
+          {_other, _index} ->
+            []
+        end)
+    end
+  end
+
+  # The reads in a stored value: `context` locations anywhere but a To
+  # row's `to` or a step's `target` (a write), `context` conditions and
+  # templates.
+  defp value_sites(value, base) do
+    for {path, item} <- Walk.values(value, base), site <- match(path, item), do: site
+  end
+
+  defp match(path, %{"in" => "context", "name" => name}) when is_binary(name),
+    do:
+      if(List.last(path) in ["to", "target"],
+        do: [],
+        else: [{String.trim(name), :location, path}]
+      )
+
+  defp match(path, %{"type" => "context", "name" => name}) when is_binary(name),
+    do: [{String.trim(name), :condition, path}]
+
+  defp match(path, text) when is_binary(text),
+    do: for(name <- text_names(text), do: {name, :template, path})
+
+  defp match(_path, _map), do: []
 
   # What a Script step's text reads (`Script.Reads`), nil for any other
   # node.
@@ -138,41 +240,27 @@ defmodule AlterneraProxy.Pipelines.ContextRefs do
     if Node.type(node) == :step, do: StepAnalysis.reads(node)
   end
 
-  defp script_reads(nil), do: []
-  defp script_reads(%{fields: fields}), do: for("context." <> name <- fields, do: name)
+  defp script_sites(_node, _at, nil), do: []
 
-  defp settings_reads(%{"in" => "context", "name" => name} = location) when is_binary(name),
-    do: [String.trim(name) | settings_reads(Map.drop(location, ["in", "name"]))]
-
-  defp settings_reads(%{"type" => "context", "name" => name} = condition) when is_binary(name),
-    do: [String.trim(name) | settings_reads(Map.drop(condition, ["type", "name"]))]
-
-  defp settings_reads(%{} = map) when not is_struct(map) do
-    Enum.flat_map(map, fn
-      # A write, not a read.
-      {key, %{"in" => "context"}} when key in ["to", "target"] -> []
-      {_key, value} -> settings_reads(value)
-    end)
+  defp script_sites(node, at, %{fields: fields}) do
+    path = at ++ [Walk.settings_key(node)]
+    for "context." <> name <- fields, do: {name, :lua, path}
   end
 
-  defp settings_reads(list) when is_list(list), do: Enum.flat_map(list, &settings_reads/1)
-
-  defp settings_reads(text) when is_binary(text) do
-    if String.contains?(text, "${context."),
-      do: @template |> Regex.scan(text, capture: :all_but_first) |> Enum.map(&hd/1),
+  # A script that reads the `context` table as a whole may read any name.
+  defp whole_context(node, at, %{fields: fields}) do
+    if "context" in fields,
+      do: [
+        %Ref{
+          kind: :context,
+          path: at ++ [Walk.settings_key(node)],
+          form: :lua,
+          role: :read,
+          certainty: {:uncertain, "the script reads the whole context"}
+        }
+      ],
       else: []
   end
 
-  defp settings_reads(_other), do: []
-
-  defp without_steps(list) when is_list(list),
-    do: Enum.map(list, &if(is_map(&1), do: Map.drop(&1, ["steps", :steps]), else: &1))
-
-  defp without_steps(_other), do: []
-
-  # A stored node has string keys, a node built in code atom keys.
-  defp get(node, "plugin"), do: Map.get(node, "plugin") || Map.get(node, :plugin)
-  defp get(node, "settings"), do: Map.get(node, "settings") || Map.get(node, :settings)
-  defp get(node, "branches"), do: Map.get(node, "branches") || Map.get(node, :branches)
-  defp get(node, "catches"), do: Map.get(node, "catches") || Map.get(node, :catches)
+  defp whole_context(_node, _at, _analysis), do: []
 end

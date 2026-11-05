@@ -2061,6 +2061,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       </.alternera_badge>
       <span :if={@node.note} class="alternera-pill alternera-pill-gray mt-1 self-start">{@node.note}</span>
       <.context_chips node={@node} ctx={@ctx} />
+      <.output_chips node={@node} ctx={@ctx} />
       <.node_inputs node={@node} ctx={@ctx} />
       <.test_facts path={@node.path} ctx={@ctx} />
     </button>
@@ -2282,6 +2283,45 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       >
         +{@entry.more} more
       </span>
+    </span>
+    """
+  end
+
+  attr :node, :map, required: true
+  attr :ctx, :map, required: true
+
+  # The named values a step hands to the steps after it (`FlowGraph`'s
+  # `output_keys`: a Script's declared outputs), drawn as the inputs are:
+  # spans, so a click falls through to the node. At most
+  # `@context_chips`, the rest counted; the box's title has them all.
+  defp output_chips(assigns) do
+    keys = Map.get(assigns.node, :output_keys, [])
+
+    assigns =
+      assign(assigns,
+        box: "#{assigns.ctx.id}-node-#{assigns.node.path}-outputs",
+        keys: keys,
+        shown: Enum.take(keys, @context_chips),
+        more: length(keys) - @context_chips
+      )
+
+    ~H"""
+    <span
+      :if={@keys != []}
+      id={@box}
+      class="alternera-flow-context"
+      title={Enum.map_join(@keys, "\n", &"steps.#{@node.id}.#{&1.output}.#{&1.key}")}
+    >
+      <span class="alternera-flow-node-id">Outputs</span>
+      <span
+        :for={entry <- @shown}
+        id={"#{@box}-#{entry.output}-#{entry.key}"}
+        class="alternera-pill alternera-flow-name-pill alternera-pill-gray font-mono"
+        title={"steps.#{@node.id}.#{entry.output}.#{entry.key}"}
+      >
+        {entry.key}
+      </span>
+      <span :if={@more > 0} id={"#{@box}-more"} class="alternera-flow-node-id">+{@more}</span>
     </span>
     """
   end

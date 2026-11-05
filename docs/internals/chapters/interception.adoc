@@ -1414,7 +1414,12 @@ lands on the section's field; accepted lists are stored in normalised
 form. An accepted Implementation of own steps in which no step can make
 a response (`Runner.produces_response?/1`) is accepted
 with a warning, logged and put in the changeset context
-(`ValidateSections.warnings_key/0`) for `Pipelines.Validation`. A step whose plugin is
+(`ValidateSections.warnings_key/0`) for `Pipelines.Validation`, and so
+is what a step's plugin finds questionable in its settings
+(`Plugin.Provisional.Analysis.warnings/1`, asked through
+`StepAnalysis.warnings/1` for every step at every depth), each named by
+its section and step (`"before step calc: declared output total is
+assigned nowhere"`). A step whose plugin is
 licence-gated is refused while the feature is off unless an identical
 step is already stored on the pipeline, anywhere in it, so after a lapse
 a stored gated step can stay, move or be removed but not be added or

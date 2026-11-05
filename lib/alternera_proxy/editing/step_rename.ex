@@ -11,10 +11,17 @@ defmodule AlterneraProxy.Editing.StepRename do
       it (a `step` condition, or a template in a value);
     * `set_cache` for a cache's `skip_lookup_when` or `store_when` that
       does.
+
+  A key of a step's keyed output renamed in its declaration (a Script's
+  declared named values) takes its readers along the same way
+  (`output_renames/4`, `output_ops/5`), in the pipeline the step is in:
+  outputs never leave it.
   """
 
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
+  alias AlterneraProxy.Pipelines.Refs
+  alias AlterneraProxy.Pipelines.StepAnalysis
   alias AlterneraProxy.Pipelines.StepRefs
 
   @eid "_eid"
@@ -24,36 +31,112 @@ defmodule AlterneraProxy.Editing.StepRename do
   def ops(doc, old, new) when is_binary(old) and is_binary(new) and old != new do
     Enum.flat_map(Flow.names(), fn section ->
       (doc[section] || [])
-      |> Node.walk(section, fn node, _path -> node_ops(node, old, new) end)
+      |> Node.walk(section, fn node, _path ->
+        node_ops(node, &StepRefs.rename(&1, old, new), ["plugin", "settings"])
+      end)
       |> List.flatten()
     end)
   end
 
   def ops(_doc, _old, _new), do: []
 
-  defp node_ops(node, old, new) do
+  @doc """
+  The keys `later` (the settings a step editor reports) renames of the
+  keyed outputs of `step` (as it stands in `doc`, with its id, plugin and
+  settings), as `{output, old, new}` (`StepAnalysis.output_renames/2`):
+  only those `doc` reads nowhere under the new key yet, so a rename never
+  merges its readers with a stale reference's.
+  """
+  @spec output_renames(term(), map(), map()) :: [{String.t(), String.t(), String.t()}]
+  def output_renames(doc, step, later) when is_map(step) and is_map(later) do
+    case step_id(step) do
+      nil ->
+        []
+
+      id ->
+        read = for %{name: name, scope: scope} <- Refs.sites(doc, :step_output), do: {scope, name}
+
+        for {output, _old, new} = rename <- StepAnalysis.output_renames(step, later),
+            {{id, output}, new} not in read,
+            do: rename
+    end
+  end
+
+  def output_renames(_doc, _step, _later), do: []
+
+  @doc """
+  The operations that point what `doc` reads of key `old` of step
+  `step_id`'s output `output` at `new` (`Refs.rename/5`, kind
+  `:step_output`): the step's own text, declaration and To rows included
+  when its settings in `doc` still name `old`.
+  """
+  @spec output_ops(map(), String.t(), String.t(), String.t(), String.t()) :: [map()]
+  def output_ops(doc, step_id, output, old, new)
+      when is_binary(step_id) and is_binary(old) and is_binary(new) and old != new do
+    rename = &rename_output(&1, step_id, output, old, new)
+
+    Enum.flat_map(Flow.names(), fn section ->
+      (doc[section] || [])
+      |> Node.walk(section, fn node, _path ->
+        node_ops(node, rename, ["id", "plugin", "settings"])
+      end)
+      |> List.flatten()
+    end)
+  end
+
+  def output_ops(_doc, _step_id, _output, _old, _new), do: []
+
+  @doc """
+  `step` (a stored step or the editor's node, with its id, plugin and
+  settings) with its own text, declaration and To rows renamed from key
+  `old` of its output `output` to `new`.
+  """
+  @spec rename_own_output(map(), String.t(), String.t(), String.t()) :: map()
+  def rename_own_output(step, output, old, new) do
+    case step_id(step) do
+      nil -> step
+      id -> rename_output(step, id, output, old, new)
+    end
+  end
+
+  defp rename_output(term, step_id, output, old, new) do
+    case Refs.rename(term, :step_output, old, new, scope: {step_id, output}) do
+      {:ok, renamed, _done} -> renamed
+      {:partial, renamed, _done, _left} -> renamed
+    end
+  end
+
+  defp step_id(step) do
+    case Map.get(step, "id") || Map.get(step, :step_id) || Map.get(step, :id) do
+      id when is_binary(id) and id != "" -> id
+      _none -> nil
+    end
+  end
+
+  defp node_ops(node, rename, step_keys) do
     case Node.type(node) do
-      :step -> settings_ops(node, old, new)
-      :choice -> conditions_ops(node["branches"], old, new)
-      :try -> conditions_ops(node["catches"], old, new)
-      :cache -> cache_ops(node, old, new)
+      :step -> settings_ops(node, rename, step_keys)
+      :choice -> conditions_ops(node["branches"], rename)
+      :try -> conditions_ops(node["catches"], rename)
+      :cache -> cache_ops(node, rename)
       _guard -> []
     end
   end
 
-  defp settings_ops(%{"id" => id, "settings" => %{} = settings}, old, new) do
-    case StepRefs.rename(settings, old, new) do
-      ^settings -> []
-      renamed -> [%{"type" => "set_settings", "id" => id, "settings" => renamed}]
+  # The step whole, so its plugin can rewrite its own text.
+  defp settings_ops(%{"id" => id, "settings" => %{} = settings} = step, rename, step_keys) do
+    case rename.(Map.take(step, step_keys)) do
+      %{"settings" => ^settings} -> []
+      %{"settings" => renamed} -> [%{"type" => "set_settings", "id" => id, "settings" => renamed}]
     end
   end
 
-  defp settings_ops(_node, _old, _new), do: []
+  defp settings_ops(_node, _rename, _step_keys), do: []
 
-  defp conditions_ops(parts, old, new) do
+  defp conditions_ops(parts, rename) do
     for %{} = part <- List.wrap(parts),
         %{@eid => eid} = condition when is_binary(eid) <- List.wrap(part["when"]),
-        renamed = StepRefs.rename(condition, old, new),
+        renamed = rename.(condition),
         renamed != condition,
         do: %{
           "type" => "replace_condition",
@@ -62,14 +145,14 @@ defmodule AlterneraProxy.Editing.StepRename do
         }
   end
 
-  defp cache_ops(%{"id" => id} = node, old, new) do
+  defp cache_ops(%{"id" => id} = node, rename) do
     for field <- ~w(skip_lookup_when store_when),
         conditions = node[field],
         is_list(conditions),
-        renamed = StepRefs.rename(conditions, old, new),
+        renamed = rename.(conditions),
         renamed != conditions,
         do: %{"type" => "set_cache", "id" => id, "field" => field, "value" => renamed}
   end
 
-  defp cache_ops(_node, _old, _new), do: []
+  defp cache_ops(_node, _rename), do: []
 end
