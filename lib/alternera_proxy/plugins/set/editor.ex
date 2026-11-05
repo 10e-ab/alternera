@@ -412,12 +412,15 @@ defmodule AlterneraProxy.Plugins.Set.Editor do
     settings = settings(assigns.settings)
     side = side(settings)
     rows = settings["values"]
-    {row_errors, _rest} = RowErrors.split(assigns.errors, "Set value", length(rows))
+    {row_errors, rest} = RowErrors.split(assigns.errors, "Set value", length(rows))
 
     assigns =
       assign(assigns,
         side: side,
         last: length(rows) - 1,
+        # A row refusal past the last row: the step's error box leaves it to
+        # this editor, so it shows above the values.
+        list_errors: Enum.filter(rest, &LocationPicker.role_of_error/1),
         to_kinds: TargetList.kinds(%{}, side, []),
         location_hints:
           LocationPicker.hints(assigns.name_hints || %{}, assigns.json_paths || %{}),
@@ -467,6 +470,16 @@ defmodule AlterneraProxy.Plugins.Set.Editor do
               <.icon name="hero-plus" class="w-3 h-3" /> Add value
             </button>
           </div>
+
+          <p
+            :for={{message, at} <- Enum.with_index(@list_errors)}
+            id={"#{@prefix}-values-error-#{at}"}
+            role="alert"
+            class="flex items-start gap-1 text-xs font-medium text-red-700 dark:text-red-300"
+          >
+            <.icon name="hero-exclamation-circle" class="mt-px h-3.5 w-3.5 shrink-0" />
+            <span>{message}</span>
+          </p>
 
           <p
             :if={@rows == []}
