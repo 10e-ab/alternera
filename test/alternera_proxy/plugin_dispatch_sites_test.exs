@@ -42,7 +42,6 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
     "lib/alternera_proxy/pipelines/runner/prepare.ex" => 3,
     "lib/alternera_proxy/pipelines/saved_step_outputs.ex" => 1,
     "lib/alternera_proxy/pipelines/step.ex" => 1,
-    "lib/alternera_proxy/pipelines/store_refs.ex" => 1,
     "lib/alternera_proxy/testing/assertion_suggestions.ex" => 1,
     "lib/alternera_proxy/testing/pipeline_profiles.ex" => 8,
     "lib/alternera_proxy_web/live/pipelines_live/editor/events.ex" => 1,
