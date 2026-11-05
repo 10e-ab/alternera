@@ -262,7 +262,9 @@ that reads the body) runs once the body is in, after every head step of
 the section. A Respond or Fail step runs where the steps before it are:
 after a body step (or a Call step, which counts as one) it waits for the
 body too. With no body to wait for (a request without one, a `204`) it
-still answers or fails; only the body steps before it are skipped. When
+still answers or fails; only the body steps before it are skipped. A
+request that declares `Content-Length: 0` has a body, an empty one: its
+body steps run on it, and a Script reads `""`. When
 the proxy cannot hold the body, the body step before it fails first,
 unless the pipeline's **Over the limit** is **Bypass**
 ([When the body cannot be held](#when-the-body-cannot-be-held)). A

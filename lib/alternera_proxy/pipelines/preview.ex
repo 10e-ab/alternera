@@ -2316,6 +2316,8 @@ defmodule AlterneraProxy.Pipelines.Preview do
 
   # Why traffic would not hold the recorded request's body, from its head,
   # as the codecs tell it (`BodyRewrite.Unheld`): a request that has none.
+  # One that declares `Content-Length: 0` has an empty body, which the
+  # steps run on.
   # nil when it has one, or when what it had was not recorded.
   defp request_unheld(exchange, stored) do
     headers =
@@ -2328,18 +2330,9 @@ defmodule AlterneraProxy.Pipelines.Preview do
       match?({:ok, <<_, _::binary>>}, stored) or
         (Map.get(exchange, :request_body_size) || 0) > 0 or
         header(headers, "transfer-encoding") != nil or
-        declared_length(header(headers, "content-length")) > 0
+        header(headers, "content-length") != nil
 
     if has_body?, do: nil, else: Unheld.no_body(:request)
-  end
-
-  defp declared_length(nil), do: 0
-
-  defp declared_length(value) do
-    case Integer.parse(String.trim(to_string(value))) do
-      {n, ""} -> n
-      _ -> 0
-    end
   end
 
   # Why traffic would not hold the recorded response's body, from its head

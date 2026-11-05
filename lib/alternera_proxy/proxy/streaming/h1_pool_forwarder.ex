@@ -1823,8 +1823,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     cond do
       # A request without a body has nothing to hold, whatever the
       # setting: its body steps are skipped, never refused
-      # (`BodyRewrite.unheld/5`).
-      parsed.body_mode == :none ->
+      # (`BodyRewrite.unheld/5`). One that declares `Content-Length: 0`
+      # has a body, an empty one, and its steps run on it
+      # (`declares_empty_body?/1`).
+      parsed.body_mode == :none and not declares_empty_body?(parsed) ->
         {:ok, state, unheld_request_body(parsed, pipelines, Unheld.no_body(:request))}
 
       AlterneraProxy.Settings.body_transformations_enabled?(state.tenant_id) ->
@@ -2273,8 +2275,15 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # A transformation rewrites a body the client sent; it does not give a
   # request without one a body (the H2 codec could not, without reframing
   # a stream the client already ended).
-  defp read_request_entity(state, %{body_mode: :none}, _hold),
-    do: {:skip, state, Unheld.no_body(:request)}
+  #
+  # A request that declares `Content-Length: 0` has a body, an empty one
+  # (RFC 9110 §8.6), held as such: a Script then reads `""`, as it does
+  # for an empty chunked body or an HTTP/2 stream with an empty DATA frame.
+  defp read_request_entity(state, %{body_mode: :none} = parsed, %{spool: spool_opts}) do
+    if declares_empty_body?(parsed),
+      do: held_request_entity(state, parsed, BodySpool.open(spool_opts), spool_opts),
+      else: {:skip, state, Unheld.no_body(:request)}
+  end
 
   defp read_request_entity(
          state,
@@ -6413,6 +6422,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         :ok
     end
   end
+
+  # A request with no framing header has no body; one with
+  # `Content-Length: 0` has an empty one (`body_mode` is `:none` for both,
+  # since nothing is read or forwarded).
+  defp declares_empty_body?(parsed),
+    do: parsed.body_mode == :none and request_header(parsed, "content-length") != nil
 
   defp request_has_body?(%{body_mode: :none}), do: false
   defp request_has_body?(%{body_mode: :content_length, content_length: 0}), do: false

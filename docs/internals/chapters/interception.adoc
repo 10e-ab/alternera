@@ -5296,9 +5296,19 @@ or limit in bytes, the coding or the content type; a bare reason string
 is classified by `Unheld.from_reason/1`. Every codec decides that a
 message has no body before it reads the tenant's setting, so a request
 without a body, or a `HEAD`, `204` or `304` response, on a tenant whose
-body transformations are off is never refused. The kinds:
+body transformations are off is never refused. A request that declares
+`Content-Length: 0` has a body, an empty one (RFC 9110 §8.6), as an
+empty chunked body or an HTTP/2 stream ending on an empty DATA frame
+does: `H1PoolForwarder` holds it through `read_request_entity/3`, and
+`H2HolderCodec` holds a stream that ended on its HEADERS with that header
+and ends the hold as an empty DATA frame would (`end_empty_hold/2`), so
+the steps run on `""`. Were it skipped, a Script on the body would not
+run while a step that follows it would, on variables the Script never
+wrote. The kinds:
 
-* `:absent`, the message has no body: a request without one, and a
+* `:absent`, the message has no body: a request without one (no
+  `Content-Length` and no `Transfer-Encoding`, or on HTTP/2 a HEADERS
+  with END_STREAM and no `content-length`), and a
   response without one by the protocol (`HEAD`, `204`, `304`, and on
   HTTP/2 a final HEADERS with END_STREAM), which goes through
   `BodyRewrite.bodiless/5`. Nothing is refused. When no step of the

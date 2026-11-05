@@ -2696,15 +2696,26 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       [] ->
         open_upstream_stream(state, sid, decoded, end_stream?)
 
+      # A stream that ends on its HEADERS but declares `content-length: 0`
+      # has a body, an empty one (RFC 9110 §8.6): it is held and ended as
+      # an empty DATA frame with END_STREAM would be, so its steps run on
+      # `""`. Without that header it has no body.
       transformations when end_stream? ->
-        unheld_or_open(
-          state,
-          sid,
-          decoded,
-          end_stream?,
-          transformations,
-          Unheld.no_body(:request)
-        )
+        if declares_empty_body?(decoded) and
+             AlterneraProxy.Settings.body_transformations_enabled?(state.tenant_id) do
+          state
+          |> hold_for_transform(sid, decoded, end_stream?, transformations)
+          |> end_empty_hold(sid)
+        else
+          unheld_or_open(
+            state,
+            sid,
+            decoded,
+            end_stream?,
+            transformations,
+            Unheld.no_body(:request)
+          )
+        end
 
       transformations ->
         if AlterneraProxy.Settings.body_transformations_enabled?(state.tenant_id) do
@@ -2719,6 +2730,21 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
           unheld = Unheld.transformations_off()
           unheld_or_open(state, sid, decoded, end_stream?, transformations, unheld)
         end
+    end
+  end
+
+  defp declares_empty_body?(decoded), do: h2_header_value(decoded, "content-length") != nil
+
+  # The held stream of a request that ended on its HEADERS: fed nothing,
+  # with END_STREAM (`handle_deferred_data/5`). A stream not held (the
+  # budget refused it) was already dealt with.
+  defp end_empty_hold(state, sid) do
+    case Map.fetch(state.streams, sid) do
+      {:ok, %{deferred?: true, spool: %BodySpool{}} = entry} ->
+        handle_deferred_data(state, sid, entry, <<>>, true)
+
+      _ ->
+        state
     end
   end
 
