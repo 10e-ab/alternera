@@ -431,9 +431,19 @@ defmodule AlterneraProxy.Proxy.ReverseSignIn do
         do: List.keydelete(headers, ApiKeySignIn.key_header(reverse), 0),
         else: headers
 
-    if (:jwt in methods or :tenant_token in methods) and jwt_shaped?(bearer(headers)),
-      do: List.keydelete(headers, "authorization", 0),
-      else: headers
+    if (:jwt in methods or :tenant_token in methods) and
+         presented_bearer?(reverse, methods, headers),
+       do: List.keydelete(headers, "authorization", 0),
+       else: headers
+  end
+
+  # A JWT is presented to a site that takes tokens; any bearer token is, to a
+  # site with an introspection issuer.
+  defp presented_bearer?(reverse, methods, headers) do
+    token = bearer(headers)
+
+    jwt_shaped?(token) or
+      (is_binary(token) and :jwt in methods and JwtSignIn.introspects?(reverse))
   end
 
   defp jwt_shaped?(token) when is_binary(token), do: length(String.split(token, ".")) == 3

@@ -1,8 +1,10 @@
 defmodule AlterneraProxy.Proxy.CredentialRedaction do
   @moduledoc """
   Redaction for an exchange the proxy itself makes while carrying credentials:
-  the auth-profile token fetch (`Testing.AuthTokenFetcher`), and a Request
-  step's call that carries a profile's token (`authorize`, through
+  the auth-profile token fetch (`Testing.AuthTokenFetcher`), an
+  introspection issuer's call about a caller's token
+  (`Proxy.IntrospectionCache`), and a Request step's call that carries a
+  profile's token (`authorize`, through
   `Proxy.ForwardCall`'s `redact_credentials`). Its request body
   holds the client secret, the resource-owner password or the refresh token,
   its `Authorization` header a Basic client credential, and its response the
@@ -26,9 +28,10 @@ defmodule AlterneraProxy.Proxy.CredentialRedaction do
   alias AlterneraProxy.DataRedactor
 
   # OAuth2 parameters that are credentials (RFC 6749 §2.3.1, §4.3.2, §5.1,
-  # §6; OpenID Connect `id_token`; RFC 7521 client assertions).
+  # §6; OpenID Connect `id_token`; RFC 7521 client assertions; RFC 7662's
+  # `token`, the caller's token an introspection call asks about).
   @credential_fields ~w(access_token refresh_token id_token client_secret password
-                        client_assertion assertion)
+                        client_assertion assertion token)
 
   @credential_headers ~w(authorization proxy-authorization)
 

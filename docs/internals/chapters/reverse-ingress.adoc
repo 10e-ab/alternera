@@ -861,6 +861,62 @@ issuer waits for its fetch, which on HTTP/2 holds the connection's other
 streams for as long, as an API key's first lookup does. `jwks_url` must be
 `https://`, or `http://` on a loopback host (`Validations.JwksUrl`).
 
+[[introspection-sign-in]]
+==== Introspection issuers
+
+A trusted issuer has a `kind`: `:jwt`, checked as above, or
+`:introspection`, whose tokens the proxy does not verify itself but asks
+the provider about at its `introspection_url` (RFC 7662). Such an issuer
+has no `jwks_url`; it names one of the tenant's auth profiles
+(`introspection_auth_profile_id`) whose client id and secret the proxy
+authenticates with (`Validations.IssuerKind` requires both, and checks the
+profile is the issuer's tenant's through
+`Accounts.Hooks.auth_profile_in_tenant?/2`). Two kinds of token go to
+one:
+
+* a JWT whose `iss` is the issuer's `issuer`: the claims only pick the
+  issuer, the signature is not checked;
+* a bearer token that is no JWT, at a site with introspection issuers: it
+  goes to each of the site's active introspection issuers of the tenant in
+  turn until one answers active. At a site with none it is not presented,
+  as before.
+
+The answer decides. An active one signs in when its `iss`, if present, is
+the issuer's, `exp`, if present, is not more than 60 seconds past (RFC
+7662 makes every member but `active` optional), `nbf` as for a JWT, the
+payload `typ` is not `ID`, `Refresh` or `Logout`, `aud` names one of the
+issuer's `audiences` and the subject claim is a string; then the subject
+is mapped, scopes and groups read, exactly as for a JWT, and the identity's
+`method` is `:jwt`. An inactive answer is `{:error, …}`, counted against
+the address. A provider that cannot be asked is `{:unavailable, …}`, a
+401 that counts nothing. For a token that is no JWT, inactive at every
+issuer is the caller's failure; one issuer that could not be asked, with
+none active, makes it the proxy's.
+
+`Proxy.IntrospectionCache` holds the answers in the ETS table
+`:proxy_introspection_cache`, keyed by issuer id and the token's SHA-256,
+never the token. An active answer is kept for the issuer's
+`introspection_cache_s` (30 seconds by default, at most 300, 0 for not at
+all), never past the answer's `exp`; an inactive one for 5 seconds; a
+failure not at all, and nothing kept is served past its time while the
+provider is down. The table holds at most 50,000 answers: past that the
+expired and then the inactive ones are dropped, and a new answer is not
+kept if that frees nothing. A call is a form `POST` of `token` and
+`token_type_hint=access_token`, with `Authorization: Basic` of the
+profile's client id and secret, each form-encoded
+(`Interceptors.TestHook.client_credentials/2`, which decrypts the
+secret), through the local proxy (`InternalHttpClient`, attributed to the
+issuer's tenant, 3.5 seconds, a body of at most 64 KiB,
+`redact_credentials: true`, so the recording keeps neither the Basic
+credential nor the `token` field). It runs unlinked under
+`AlterneraProxy.TaskSupervisor`; every request waiting on the same issuer
+and token waits on that one call, for up to 4 seconds. Any status but 200,
+or a body without a boolean `active`, is logged and unavailable. A write
+to an issuer drops its answers with its other entries
+(`JwtSignIn.forget_issuer/1`). A request that misses the cache waits for
+the call in the codec process, which on HTTP/2 holds the connection's
+other streams for as long.
+
 ==== Client certificates
 
 At a site that accepts them the TLS listener asks for a certificate
@@ -1031,7 +1087,8 @@ header, under the tenant's redaction. An API key is always removed.
   `ClientCertificate realm="api"`), body `Unauthorized`, recorded as
   `{:proxy_refused, :unauthenticated}` in `awaiting_response_head` with the
   credentials stripped (`ReverseSignIn.strip_credentials/2`: a presented
-  key, and a bearer token of three segments where JWTs are accepted). A
+  key, and a bearer token of three segments where JWTs are accepted, or
+  any bearer token at a site with an introspection issuer). A
   request without a body keeps the connection open; one with a body is
   answered `Connection: close` with its body unread, so a caller that has
   not signed in cannot make the proxy read an upload. A WebSocket

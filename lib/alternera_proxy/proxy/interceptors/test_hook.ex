@@ -65,6 +65,11 @@ defmodule AlterneraProxy.Proxy.Interceptors.TestHook do
   # Auth profiles.
   @callback match_auth_profile(binary() | nil, String.t() | nil) :: term()
   @callback authorize(term(), binary() | nil, struct(), term(), keyword()) :: term()
+  # The client id and secret of tenant's auth profile, for the proxy's own
+  # Basic credential at an introspection endpoint (`Proxy.IntrospectionCache`).
+  @callback client_credentials(binary(), binary()) ::
+              {:ok, %{name: String.t(), client_id: String.t(), client_secret: String.t()}}
+              | {:error, String.t()}
 
   # What runs under the proxy's supervisors, at the place each list is asked for.
   @callback runtime_children() :: [Supervisor.child_spec() | module() | {module(), term()}]
@@ -152,6 +157,9 @@ defmodule AlterneraProxy.Proxy.Interceptors.TestHook do
 
   def authorize(headers, tenant_id, profile, environment_id, opts),
     do: impl().authorize(headers, tenant_id, profile, environment_id, opts)
+
+  def client_credentials(tenant_id, profile_id),
+    do: impl().client_credentials(tenant_id, profile_id)
 
   def runtime_children, do: impl().runtime_children()
   def service_children, do: impl().service_children()

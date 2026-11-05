@@ -8,7 +8,10 @@ defmodule AlterneraProxy.Testing.ProxyHook do
 
   @behaviour AlterneraProxy.Proxy.Interceptors.TestHook
 
+  require Logger
+
   alias AlterneraProxy.Testing.AuthHostMatcher
+  alias AlterneraProxy.Testing.AuthProfile
   alias AlterneraProxy.Testing.AuthTokenCache
   alias AlterneraProxy.Testing.AutoMockDispatch
   alias AlterneraProxy.Testing.BodyMatch
@@ -90,6 +93,36 @@ defmodule AlterneraProxy.Testing.ProxyHook do
   defdelegate match_auth_profile(tenant_id, url), to: AuthHostMatcher, as: :match_url
   @impl true
   defdelegate authorize(headers, tenant_id, profile, environment_id, opts), to: AuthTokenCache
+
+  # An auth profile that holds no client id or secret is refused by name;
+  # the secret never appears in an error.
+  @impl true
+  def client_credentials(tenant_id, profile_id) do
+    with {:ok, %AuthProfile{} = profile} <-
+           Ash.get(AuthProfile, profile_id,
+             tenant: tenant_id,
+             authorize?: false,
+             not_found_error?: false
+           ),
+         {:ok, secret} when is_binary(secret) and secret != "" <-
+           AuthProfile.get_decrypted_client_secret(profile),
+         id when is_binary(id) and id != "" <- profile.client_id do
+      {:ok, %{name: profile.name, client_id: id, client_secret: secret}}
+    else
+      {:ok, nil} ->
+        {:error, "auth profile #{profile_id} not found"}
+
+      {:error, :decrypt_failed} ->
+        {:error, "the auth profile's client secret cannot be decrypted"}
+
+      {:error, error} ->
+        Logger.error("Could not read auth profile #{profile_id}: #{inspect(error)}")
+        {:error, "the auth profile could not be read"}
+
+      _missing ->
+        {:error, "the auth profile has no client id and secret"}
+    end
+  end
 
   @impl true
   def runtime_children do

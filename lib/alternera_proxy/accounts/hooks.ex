@@ -41,6 +41,13 @@ defmodule AlterneraProxy.Accounts.Hooks do
   @doc "Drops what is cached for a trusted issuer that changed: its settings and key set."
   @callback trusted_issuer_changed(issuer_id :: String.t()) :: term()
 
+  @doc """
+  Whether `profile_id` is an auth profile of tenant `tenant_id`: what an
+  introspection issuer may name (`Validations.IssuerKind`).
+  """
+  @callback auth_profile_in_tenant?(tenant_id :: String.t() | nil, profile_id :: String.t()) ::
+              boolean()
+
   @doc "Drops what is cached about a user whose membership changed."
   @callback membership_changed(user_id :: String.t()) :: term()
 
@@ -66,6 +73,10 @@ defmodule AlterneraProxy.Accounts.Hooks do
 
   @doc "See `c:trusted_issuer_changed/1`."
   def trusted_issuer_changed(issuer_id), do: impl().trusted_issuer_changed(issuer_id)
+
+  @doc "See `c:auth_profile_in_tenant?/2`."
+  def auth_profile_in_tenant?(tenant_id, profile_id),
+    do: impl().auth_profile_in_tenant?(tenant_id, profile_id)
 
   @doc "See `c:membership_changed/1`."
   def membership_changed(user_id), do: impl().membership_changed(user_id)

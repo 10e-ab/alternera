@@ -49,6 +49,7 @@ defmodule AlterneraProxy.Application.AccountsHooks do
   alias AlterneraProxy.SSL.ClientIdentityStore
   alias AlterneraProxy.SSL.ProxyClientCertStore
   alias AlterneraProxy.SSL.TenantCaProvisioner
+  alias AlterneraProxy.Testing.AuthProfile
   alias AlterneraProxy.Testing.TestsRuntime
   alias AlterneraProxy.Testing.TestsStorage
 
@@ -111,6 +112,31 @@ defmodule AlterneraProxy.Application.AccountsHooks do
 
   @impl true
   def trusted_issuer_changed(issuer_id), do: JwtSignIn.forget_issuer(issuer_id)
+
+  @impl true
+  def auth_profile_in_tenant?(nil, _profile_id), do: false
+
+  def auth_profile_in_tenant?(tenant_id, profile_id) do
+    case Ash.get(AuthProfile, profile_id,
+           tenant: tenant_id,
+           authorize?: false,
+           not_found_error?: false
+         ) do
+      {:ok, %AuthProfile{}} ->
+        true
+
+      {:ok, nil} ->
+        false
+
+      {:error, error} ->
+        Logger.error(
+          "Could not read auth profile #{inspect(profile_id)} of tenant #{tenant_id}: " <>
+            inspect(error)
+        )
+
+        false
+    end
+  end
 
   @impl true
   def membership_changed(user_id), do: Access.forget(user_id)

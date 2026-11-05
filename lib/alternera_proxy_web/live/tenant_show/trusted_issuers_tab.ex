@@ -2,7 +2,20 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTab do
   @moduledoc """
   LiveComponent for the tenant's trusted issuers
   (`AlterneraProxy.Accounts.TrustedIssuer`): the identity providers whose
-  tokens (JWTs) a reverse site may sign callers in with.
+  tokens a reverse site may sign callers in with. An issuer is one of two
+  kinds, picked in the form with a segmented control:
+
+  * Key set (JWT), `:jwt` — the token is a JWT the proxy verifies alone
+    against the provider's key set at `jwks_url`;
+  * Introspection, `:introspection` — the proxy asks the provider's
+    introspection endpoint (`introspection_url`) about each token,
+    authenticating there with the client id and secret of one of the
+    tenant's auth profiles (`introspection_auth_profile_id`; the form offers
+    those with a client id), and keeps an active answer for
+    `introspection_cache_s` seconds.
+
+  The form shows only the fields of the picked kind; a save sends nil for
+  the other kind's URL, so switching kind clears it.
 
   Rendered as a section of the Reverse Sites tab, below the site list and
   the server certificates: an issuer is only useful named by a site
@@ -22,7 +35,11 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTab do
   require Logger
 
   alias AlterneraProxy.Accounts.TrustedIssuer
+  alias AlterneraProxy.Testing.AuthProfile
   alias AlterneraProxyWeb.TenantShow.UsagePlansTab
+
+  @kind_options [{"jwt", "Key set (JWT)"}, {"introspection", "Introspection"}]
+  @kinds Enum.map(@kind_options, &elem(&1, 0))
 
   @impl true
   def mount(socket) do
@@ -31,6 +48,7 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTab do
      |> assign(:issuers, [])
      |> assign(:issuers_by_id, %{})
      |> assign(:usage_plans, [])
+     |> assign(:auth_profiles, [])
      |> assign(:show_issuer_modal, false)
      |> assign(:editing_issuer, nil)
      |> assign(:issuer_form, default_form())
@@ -53,7 +71,11 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTab do
 
     socket =
       if Map.get(socket.assigns, :tenant_id) != tenant.id do
-        socket |> assign(:tenant_id, tenant.id) |> reload_issuers() |> reload_usage_plans()
+        socket
+        |> assign(:tenant_id, tenant.id)
+        |> reload_issuers()
+        |> reload_usage_plans()
+        |> reload_auth_profiles()
       else
         socket
       end
@@ -105,9 +127,30 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTab do
     {:noreply, assign(socket, :issuer_form, Map.merge(socket.assigns.issuer_form, params))}
   end
 
+  # The segmented kind control is buttons, not inputs; the choice reaches
+  # the form through its hidden issuer_form[kind] field.
+  def handle_event("set_kind", %{"kind" => kind}, socket) when kind in @kinds do
+    if socket.assigns.client_auth_licensed do
+      {:noreply, assign(socket, :issuer_form, Map.put(socket.assigns.issuer_form, "kind", kind))}
+    else
+      Logger.warning(
+        "Refused a trusted issuer kind change for tenant #{socket.assigns.tenant_id}: :client_auth not licensed"
+      )
+
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("set_kind", params, socket) do
+    Logger.warning("Ignored unknown trusted issuer kind: #{inspect(params)}")
+    {:noreply, socket}
+  end
+
   def handle_event("save_issuer", %{"issuer_form" => params}, socket) do
     licensed = socket.assigns.client_auth_licensed
-    attrs = issuer_attrs(params, licensed, socket.assigns.usage_plans)
+
+    attrs =
+      issuer_attrs(params, licensed, socket.assigns.usage_plans, socket.assigns.auth_profiles)
 
     case socket.assigns.editing_issuer do
       nil when not licensed ->
@@ -184,6 +227,15 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTab do
   end
 
   # Render helpers
+
+  def kind_options, do: @kind_options
+
+  @doc "The list's short label for an issuer's kind."
+  def kind_label(:introspection), do: "Introspection"
+  def kind_label(_jwt), do: "JWT"
+
+  @doc "The auth profiles the form offers for introspection, as select options."
+  def auth_profile_options(profiles), do: Enum.map(profiles, &{&1.id, &1.name})
 
   def audiences_text(audiences) when is_list(audiences), do: Enum.join(audiences, ", ")
   def audiences_text(_none), do: ""
@@ -262,11 +314,36 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTab do
     )
   end
 
+  # Introspection authenticates with a client id and secret, so only the
+  # profiles that carry a client id are offered.
+  defp reload_auth_profiles(socket) do
+    tenant_id = socket.assigns.tenant_id
+
+    profiles =
+      case Ash.read(AuthProfile |> Ash.Query.sort(name: :asc),
+             actor: socket.assigns.current_user,
+             tenant: tenant_id
+           ) do
+        {:ok, profiles} ->
+          Enum.filter(profiles, &(is_binary(&1.client_id) and &1.client_id != ""))
+
+        {:error, error} ->
+          Logger.error("Failed to load auth profiles for tenant #{tenant_id}: #{inspect(error)}")
+          []
+      end
+
+    assign(socket, :auth_profiles, profiles)
+  end
+
   defp default_form do
     %{
       "name" => "",
       "issuer" => "",
+      "kind" => "jwt",
       "jwks_url" => "",
+      "introspection_url" => "",
+      "introspection_auth_profile_id" => "",
+      "introspection_cache_s" => "30",
       "audiences" => "",
       "subject_claim" => "sub",
       "scope_claim" => "scope",
@@ -280,7 +357,11 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTab do
     %{
       "name" => issuer.name,
       "issuer" => issuer.issuer,
-      "jwks_url" => issuer.jwks_url,
+      "kind" => to_string(issuer.kind),
+      "jwks_url" => issuer.jwks_url || "",
+      "introspection_url" => issuer.introspection_url || "",
+      "introspection_auth_profile_id" => issuer.introspection_auth_profile_id || "",
+      "introspection_cache_s" => to_string(issuer.introspection_cache_s),
       "audiences" => audiences_text(issuer.audiences),
       "subject_claim" => issuer.subject_claim,
       "scope_claim" => issuer.scope_claim,
@@ -292,13 +373,54 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTab do
 
   # Without the licence only the name is sent: the trust fields are disabled
   # in the form, and the policy refuses a change to them.
-  defp issuer_attrs(params, false, _plans), do: %{name: trim(params["name"])}
+  defp issuer_attrs(params, false, _plans, _profiles), do: %{name: trim(params["name"])}
 
-  defp issuer_attrs(params, true, plans) do
+  defp issuer_attrs(params, true, plans, profiles) do
+    params
+    |> common_attrs(plans)
+    |> Map.merge(kind_attrs(params, profiles))
+  end
+
+  # Only the picked kind's fields are sent; the other kind's URL is cleared.
+  defp kind_attrs(%{"kind" => "introspection"} = params, profiles) do
+    %{
+      kind: :introspection,
+      jwks_url: nil,
+      introspection_url: params["introspection_url"] |> trim() |> blank_to_nil(),
+      introspection_auth_profile_id:
+        known_profile_id(params["introspection_auth_profile_id"], profiles),
+      introspection_cache_s: parse_cache_s(params["introspection_cache_s"])
+    }
+  end
+
+  defp kind_attrs(params, _profiles) do
+    %{
+      kind: :jwt,
+      jwks_url: params["jwks_url"] |> trim() |> blank_to_nil(),
+      introspection_url: nil,
+      introspection_auth_profile_id: nil
+    }
+  end
+
+  defp known_profile_id(id, profiles) when is_binary(id) and id != "" do
+    if Enum.any?(profiles, &(&1.id == id)), do: id, else: nil
+  end
+
+  defp known_profile_id(_id, _profiles), do: nil
+
+  # A value that is not a whole number is passed on as given, so the
+  # resource's own message reports it.
+  defp parse_cache_s(value) do
+    case value |> trim() |> Integer.parse() do
+      {seconds, ""} -> seconds
+      _ -> value |> trim() |> blank_to_nil() || 30
+    end
+  end
+
+  defp common_attrs(params, plans) do
     %{
       name: trim(params["name"]),
       issuer: trim(params["issuer"]),
-      jwks_url: trim(params["jwks_url"]),
       audiences: parse_audiences(params["audiences"]),
       subject_claim: trim(params["subject_claim"]),
       scope_claim: trim(params["scope_claim"]),

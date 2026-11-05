@@ -249,7 +249,7 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTabSignInMethodsTest do
 
       assert has_element?(
                view,
-               "#site-sign-in-#{site.id}[title*='API key, Token (JWT) from a trusted issuer']"
+               "#site-sign-in-#{site.id}[title*='API key, Token from a trusted issuer (JWT or introspection)']"
              )
     end
   end
@@ -280,7 +280,7 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSitesTabSignInMethodsTest do
       assert has_element?(
                view,
                "#reverse-site-sign-in-unlicensed-methods",
-               "Token (JWT) from a trusted issuer"
+               "Token from a trusted issuer (JWT or introspection)"
              )
 
       submit(view, %{"name" => "Renamed"})

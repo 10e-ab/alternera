@@ -1,8 +1,17 @@
 defmodule AlterneraProxy.Accounts.TrustedIssuer do
   @moduledoc """
   An identity provider whose tokens a reverse site may sign callers in with
-  (`Proxy.JwtSignIn`): a JWT whose `iss` is `issuer`, signed by a key in the
-  JSON Web Key Set at `jwks_url`, for one of `audiences`.
+  (`Proxy.JwtSignIn`), checked one of two ways, its `kind`:
+
+  * `:jwt` — a JWT whose `iss` is `issuer`, signed by a key in the JSON Web
+    Key Set at `jwks_url`, for one of `audiences`, checked by the proxy
+    alone;
+  * `:introspection` — any token the provider's introspection endpoint
+    (`introspection_url`, RFC 7662) answers `active` for, the proxy
+    authenticating there with the client id and secret of the tenant's
+    auth profile `introspection_auth_profile_id`. The answer's claims are
+    checked as a JWT's are, and an active one is kept for
+    `introspection_cache_s` seconds (`Proxy.IntrospectionCache`).
 
   A site names the issuers it trusts (`ReverseSite.trusted_issuer_ids`). The
   token's subject, the claim `subject_claim` names (`sub` by default; a
@@ -31,7 +40,11 @@ defmodule AlterneraProxy.Accounts.TrustedIssuer do
 
   @trust_fields [
     :issuer,
+    :kind,
     :jwks_url,
+    :introspection_url,
+    :introspection_auth_profile_id,
+    :introspection_cache_s,
     :audiences,
     :subject_claim,
     :scope_claim,
@@ -64,6 +77,7 @@ defmodule AlterneraProxy.Accounts.TrustedIssuer do
       primary? true
       accept [:tenant_id, :name, :active | @trust_fields]
       validate AlterneraProxy.Accounts.Validations.JwksUrl
+      validate AlterneraProxy.Accounts.Validations.IssuerKind
     end
 
     update :update do
@@ -71,6 +85,7 @@ defmodule AlterneraProxy.Accounts.TrustedIssuer do
       require_atomic? false
       accept [:name, :active | @trust_fields]
       validate AlterneraProxy.Accounts.Validations.JwksUrl
+      validate AlterneraProxy.Accounts.Validations.IssuerKind
     end
   end
 
@@ -148,12 +163,45 @@ defmodule AlterneraProxy.Accounts.TrustedIssuer do
       description "The token's `iss`, exactly as the provider writes it (often its URL, with or without a trailing slash)."
     end
 
-    attribute :jwks_url, :string do
+    attribute :kind, :atom do
       allow_nil? false
+      default :jwt
+      public? true
+      constraints one_of: [:jwt, :introspection]
+
+      description "How its tokens are checked: `jwt`, a signed JWT verified against the provider's key set; `introspection`, any token the provider's introspection endpoint answers active for."
+    end
+
+    attribute :jwks_url, :string do
+      allow_nil? true
       public? true
       constraints max_length: 2000
 
-      description "Where the provider publishes the public keys its tokens are signed with (a JSON Web Key Set), over https."
+      description "Where the provider publishes the public keys its tokens are signed with (a JSON Web Key Set), over https. Required for the `jwt` kind."
+    end
+
+    attribute :introspection_url, :string do
+      allow_nil? true
+      public? true
+      constraints max_length: 2000
+
+      description "The provider's token introspection endpoint (RFC 7662), over https. Required for the `introspection` kind."
+    end
+
+    attribute :introspection_auth_profile_id, :uuid do
+      allow_nil? true
+      public? true
+
+      description "The tenant's auth profile whose client id and secret the proxy sends, as Basic, to the introspection endpoint. Required for the `introspection` kind."
+    end
+
+    attribute :introspection_cache_s, :integer do
+      allow_nil? false
+      default 30
+      public? true
+      constraints min: 0, max: 300
+
+      description "How long, in seconds, an active answer is kept before the provider is asked again, never past the token's own expiry: a revoked token works for at most this long. 0 asks on every request."
     end
 
     attribute :audiences, {:array, :string} do

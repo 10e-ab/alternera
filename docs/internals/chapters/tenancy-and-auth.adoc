@@ -568,6 +568,11 @@ case differs per cache:
   set stays in use for `client_jwks_max_stale_ms` after its last good
   fetch, an hour by default (`ALTERNERA_PROXY_CLIENT_JWKS_MAX_STALE_MS`).
 
+| Introspection answers (`Proxy.IntrospectionCache`)
+| The issuer's `introspection_cache_s`, thirty seconds by default, at most
+  300, never past the token's `exp`; an inactive answer five seconds; a
+  failed call not at all.
+
 | Tenant row behind the web and API gates (`Accounts.TenantCache`)
 | `tenant_membership_cache_ttl_ms` under `:cache_ttls`, five minutes by
   default.

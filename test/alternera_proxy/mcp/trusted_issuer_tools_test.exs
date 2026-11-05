@@ -66,6 +66,47 @@ defmodule AlterneraProxy.Mcp.TrustedIssuerToolsTest do
     assert {:ok, %{count: 0}} = run(:list_trusted_issuers, %{}, ctx)
   end
 
+  test "an introspection issuer is created with an auth profile and changed", ctx do
+    profile =
+      AlterneraProxy.Testing.AuthProfile
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          name: "introspector",
+          host_pattern: "idp.example.com",
+          grant_type: :oauth2_client_credentials,
+          token_url: "https://idp.example.com/token",
+          client_id: "gate",
+          client_secret: "s3cret"
+        },
+        tenant: ctx.tenant.id
+      )
+      |> Ash.create!(tenant: ctx.tenant.id, authorize?: false)
+
+    assert {:error, error} = create_issuer(ctx, %{kind: :introspection, jwks_url: nil})
+    assert inspect(error) =~ "introspection_url"
+
+    assert {:ok,
+            %{
+              id: id,
+              kind: :introspection,
+              jwks_url: nil,
+              introspection_url: "https://idp.example.com/introspect",
+              introspection_cache_s: 30
+            }} =
+             create_issuer(ctx, %{
+               kind: :introspection,
+               jwks_url: nil,
+               introspection_url: "https://idp.example.com/introspect",
+               introspection_auth_profile_id: profile.id
+             })
+
+    assert {:ok, %{introspection_cache_s: 0, introspection_auth_profile_id: profile_id}} =
+             run(:update_trusted_issuer, %{trusted_issuer_id: id, introspection_cache_s: 0}, ctx)
+
+    assert profile_id == profile.id
+  end
+
   test "a key set URL in the clear is refused", ctx do
     assert {:error, error} = create_issuer(ctx, %{jwks_url: "http://idp.example.com/jwks"})
     assert inspect(error) =~ "https"

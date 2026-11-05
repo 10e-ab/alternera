@@ -40,6 +40,17 @@ defmodule AlterneraProxy.Proxy.CredentialRedactionTest do
       assert size == byte_size(body)
     end
 
+    test "redacts the token of an introspection call and keeps its hint" do
+      {redacted, _, nil, _, _} =
+        CredentialRedaction.redact_recorded_body(
+          inline("token=opaque-123&token_type_hint=access_token", @form),
+          %{}
+        )
+
+      refute redacted =~ "opaque-123"
+      assert redacted =~ "token_type_hint=access_token"
+    end
+
     test "matches a field name that is percent-encoded" do
       {redacted, _, nil, _, _} =
         CredentialRedaction.redact_recorded_body(

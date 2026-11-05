@@ -27,7 +27,11 @@ defmodule AlterneraProxy.Mcp.AdminTools do
   # update_trusted_issuer, and licence-gated (`TrustedIssuer`).
   @issuer_fields [
     :issuer,
+    :kind,
     :jwks_url,
+    :introspection_url,
+    :introspection_auth_profile_id,
+    :introspection_cache_s,
     :audiences,
     :subject_claim,
     :scope_claim,
@@ -1040,9 +1044,10 @@ defmodule AlterneraProxy.Mcp.AdminTools do
 
     action :list_trusted_issuers, :map do
       description """
-      List the tenant's trusted issuers: identity providers whose tokens
-      (JWTs) a reverse site may sign callers in with, when it names them in
-      trusted_issuer_ids and accepts the jwt method.
+      List the tenant's trusted issuers: identity providers whose tokens a
+      reverse site may sign callers in with, when it names them in
+      trusted_issuer_ids and accepts the jwt method. kind jwt: the proxy
+      verifies their JWTs itself; kind introspection: it asks the provider.
       """
 
       run fn _input, context ->
@@ -1071,9 +1076,15 @@ defmodule AlterneraProxy.Mcp.AdminTools do
 
     action :create_trusted_issuer, :map do
       description """
-      Trust an identity provider: a reverse site that names it signs in a
-      caller whose JWT has this iss, is signed by a key of the key set at
-      jwks_url and names one of audiences. Requires the client_auth licence.
+      Trust an identity provider. A jwt issuer (the default kind): a reverse
+      site that names it signs in a caller whose JWT has this iss, is signed
+      by a key of the key set at jwks_url and names one of audiences. An
+      introspection issuer: the site asks introspection_url (RFC 7662) about
+      a JWT with this iss, or about any bearer token that is no JWT, and
+      signs the caller in when the answer is active and names one of
+      audiences; the proxy authenticates there with the client id and secret
+      of introspection_auth_profile_id, and keeps an active answer for
+      introspection_cache_s seconds. Requires the client_auth licence.
       """
 
       argument :name, :string do
@@ -1086,10 +1097,26 @@ defmodule AlterneraProxy.Mcp.AdminTools do
         allow_nil? false
       end
 
-      argument :jwks_url, :string do
-        description "The provider's JSON Web Key Set URL, https:// (http:// only on loopback)"
-        allow_nil? false
+      argument :kind, :atom do
+        description "How its tokens are checked: jwt (default) or introspection"
+        constraints one_of: [:jwt, :introspection]
       end
+
+      argument :jwks_url, :string,
+        description:
+          "The provider's JSON Web Key Set URL, https:// (http:// only on loopback); required for jwt"
+
+      argument :introspection_url, :string,
+        description:
+          "The provider's token introspection endpoint, https:// (http:// only on loopback); required for introspection"
+
+      argument :introspection_auth_profile_id, :uuid,
+        description:
+          "The auth profile (list_auth_profiles) whose client id and secret the proxy sends as Basic to introspection_url; required for introspection"
+
+      argument :introspection_cache_s, :integer,
+        description:
+          "Seconds an active answer is kept, never past the token's exp: how long a revoked token still works (0-300, default 30, 0 = ask every time)"
 
       argument :audiences, {:array, :string} do
         description "The aud values a token must name one of (at least one)"
@@ -1164,7 +1191,22 @@ defmodule AlterneraProxy.Mcp.AdminTools do
           "false: its tokens sign no one in; true: they do again (omitted = leave unchanged)"
 
       argument :issuer, :string, description: "New iss (omitted = leave unchanged)"
+
+      argument :kind, :atom do
+        description "New kind, jwt or introspection (omitted = leave unchanged)"
+        constraints one_of: [:jwt, :introspection]
+      end
+
       argument :jwks_url, :string, description: "New key set URL (omitted = leave unchanged)"
+
+      argument :introspection_url, :string,
+        description: "New introspection endpoint (omitted = leave unchanged)"
+
+      argument :introspection_auth_profile_id, :uuid,
+        description: "New auth profile for the introspection call (omitted = leave unchanged)"
+
+      argument :introspection_cache_s, :integer,
+        description: "New cache time in seconds, 0-300 (omitted = leave unchanged)"
 
       argument :audiences, {:array, :string},
         description: "New audiences, the whole list (omitted = leave unchanged)"
@@ -2624,7 +2666,11 @@ defmodule AlterneraProxy.Mcp.AdminTools do
       :id,
       :name,
       :issuer,
+      :kind,
       :jwks_url,
+      :introspection_url,
+      :introspection_auth_profile_id,
+      :introspection_cache_s,
       :audiences,
       :subject_claim,
       :scope_claim,
