@@ -6,7 +6,10 @@ defmodule AlterneraProxy.SSL.CertificateVerifier do
   - TenantSslSettings configuration
   - Custom CA certificates
   - Hostname skip lists with wildcard matching
-  - System CA trust store
+  - The installation's trusted roots (the host's store, less what an
+    operator turned off) and blocklists
+    (`AlterneraProxy.SSL.TrustStore`): the anchors of `:verify_peer`, and
+    the certificates refused anywhere in a chain in every verifying mode
 
   ## Usage
 
@@ -22,7 +25,15 @@ defmodule AlterneraProxy.SSL.CertificateVerifier do
 
   alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.Settings
-  alias AlterneraProxy.SSL.{ClientIdentityStore, HostnameMatcher, UpstreamCaCertificate}
+
+  alias AlterneraProxy.SSL.{
+    ClientIdentityStore,
+    HostnameMatcher,
+    TrustStore,
+    UpstreamCaCertificate,
+    X509
+  }
+
   alias UpstreamCaCertificate, as: CaCertificate
 
   @doc """
@@ -53,7 +64,7 @@ defmodule AlterneraProxy.SSL.CertificateVerifier do
 
   - `:verify` - `:verify_peer` or `:verify_none`
   - `:cacerts` - List of DER-encoded CA certificates (when using custom or combined trust store)
-  - `:cacertfile` - Path to system CA bundle (when using system trust store)
+  - `:cacerts` under `:verify_peer` - The installation's trusted roots (`TrustStore.anchors/1`)
   - `:verify_fun` - Custom verification function (for hostname skip list)
   - `:customize_hostname_check` - Hostname verification options
   - `:depth` - Maximum certificate chain depth
@@ -111,7 +122,8 @@ defmodule AlterneraProxy.SSL.CertificateVerifier do
 
   @doc """
   The options for a dial that has no tenant, and so no verification policy
-  to read: the peer is verified against the system roots and for
+  to read: the peer is verified against the installation's trusted roots
+  (`TrustStore.anchors/1`), refusing its blocklist, and for
   `hostname`, which is what a tenant gets until it changes its settings.
   No client identity is attached, since an identity belongs to a tenant.
   """
@@ -276,6 +288,11 @@ defmodule AlterneraProxy.SSL.CertificateVerifier do
         ssl_opts
       end
 
+    ssl_opts =
+      if verification_mode == :verify_peer,
+        do: refuse_distrusted(ssl_opts, TrustStore.distrusted(tenant_id)),
+        else: ssl_opts
+
     Logger.debug(
       "Final SSL options for #{hostname}: verify=#{verification_mode}, has_cacerts=#{Keyword.has_key?(ssl_opts, :cacerts)}"
     )
@@ -284,12 +301,17 @@ defmodule AlterneraProxy.SSL.CertificateVerifier do
   end
 
   # Get trust store options (cacerts or cacertfile)
-  defp trust_store_options(:system, _tenant_id, _peer) do
-    # Use system CA bundle
-    case :public_key.cacerts_get() do
+  # The installation's trusted roots, less what the tenant distrusts
+  # (`TrustStore`). An empty list is passed as it is: a dial with no anchor
+  # fails rather than fall back to roots the operator turned off.
+  defp trust_store_options(:system, tenant_id, _peer) do
+    case TrustStore.anchors(tenant_id) do
       [] ->
-        Logger.warning("System CA bundle is empty, falling back to OTP default")
-        []
+        Logger.warning(
+          "No trusted root is enabled for tenant #{inspect(tenant_id)}; every verified dial fails"
+        )
+
+        [cacerts: []]
 
       cacerts ->
         [cacerts: cacerts]
@@ -300,7 +322,7 @@ defmodule AlterneraProxy.SSL.CertificateVerifier do
     # Use only custom CA certificates
     Logger.info("Loading custom CA trust store for tenant #{tenant_id}")
 
-    case load_custom_ca_certs(tenant_id) do
+    case drop_distrusted(load_custom_ca_certs(tenant_id), tenant_id) do
       [] ->
         Logger.warning(
           "No custom CA certificates found for tenant #{tenant_id}, verification may fail"
@@ -325,13 +347,9 @@ defmodule AlterneraProxy.SSL.CertificateVerifier do
 
   defp trust_store_options(:combined, tenant_id, peer) do
     # Use both system and custom CA certificates
-    system_cas =
-      case :public_key.cacerts_get() do
-        [] -> []
-        cacerts -> cacerts
-      end
+    system_cas = TrustStore.anchors(tenant_id)
 
-    pinned = load_custom_ca_certs(tenant_id)
+    pinned = drop_distrusted(load_custom_ca_certs(tenant_id), tenant_id)
     custom_cas = Enum.map(pinned, fn {der, _pinned_host} -> der end)
     all_cacerts = system_cas ++ custom_cas
     peer = Map.put(peer, :pinned_hosts, pinned_hosts(pinned))
@@ -342,6 +360,90 @@ defmodule AlterneraProxy.SSL.CertificateVerifier do
       partial_chain: &partial_chain_anchor(custom_cas, peer, &1),
       verify_fun: {&verify_peer_custom/3, %{trusted_certs: custom_cas, peer: peer}}
     ]
+  end
+
+  # A tenant's custom CAs without the ones the installation or the tenant
+  # distrusts: a blocked certificate is never an anchor.
+  defp drop_distrusted(pinned, tenant_id) do
+    distrusted = TrustStore.distrusted(tenant_id)
+
+    if MapSet.size(distrusted) == 0 do
+      pinned
+    else
+      Enum.reject(pinned, fn {der, _host} -> MapSet.member?(distrusted, X509.fingerprint(der)) end)
+    end
+  end
+
+  # Refuses a chain that carries a distrusted certificate (the installation's
+  # blocklist and the tenant's own, `TrustStore.distrusted/1`). The anchor
+  # is kept out of `cacerts` above; every other certificate of the path
+  # passes through `verify_fun`, so the check wraps the one the options
+  # already carry, or OTP's default behaviour when there is none.
+  defp refuse_distrusted(ssl_opts, distrusted) do
+    if MapSet.size(distrusted) == 0 do
+      ssl_opts
+    else
+      inner =
+        case Keyword.fetch(ssl_opts, :verify_fun) do
+          {:ok, {fun, state}} -> {fun, state}
+          :error -> nil
+        end
+
+      Keyword.put(
+        ssl_opts,
+        :verify_fun,
+        {&verify_not_distrusted/3, %{distrusted: distrusted, inner: inner}}
+      )
+    end
+  end
+
+  @doc false
+  # Public only so the test can drive it with OTP certificates.
+  def verify_not_distrusted(otp_cert, event, %{distrusted: distrusted, inner: inner} = state) do
+    case otp_fingerprint(otp_cert) do
+      # Fails closed: a certificate the blocklist cannot be checked against
+      # is refused, never let through to the inner verification.
+      nil ->
+        {:fail, {:bad_cert, :unfingerprintable}}
+
+      fingerprint ->
+        if MapSet.member?(distrusted, fingerprint) do
+          Logger.warning(
+            "Refused an upstream certificate on the trust blocklist: #{fingerprint} " <>
+              "(#{X509.subject_string(otp_cert)})"
+          )
+
+          {:fail, :distrusted_certificate}
+        else
+          delegate_verify(otp_cert, event, state, inner)
+        end
+    end
+  end
+
+  defp delegate_verify(_otp_cert, event, state, nil) do
+    case event do
+      {:bad_cert, _} = reason -> {:fail, reason}
+      {:extension, _} -> {:unknown, state}
+      :valid -> {:valid, state}
+      :valid_peer -> {:valid, state}
+      _other -> {:unknown, state}
+    end
+  end
+
+  defp delegate_verify(otp_cert, event, state, {fun, inner_state}) do
+    case fun.(otp_cert, event, inner_state) do
+      {:valid, next} -> {:valid, %{state | inner: {fun, next}}}
+      {:unknown, next} -> {:unknown, %{state | inner: {fun, next}}}
+      {:fail, _reason} = fail -> fail
+    end
+  end
+
+  defp otp_fingerprint(otp_cert) do
+    otp_cert |> then(&:public_key.pkix_encode(:OTPCertificate, &1, :otp)) |> X509.fingerprint()
+  rescue
+    error ->
+      Logger.warning("Could not fingerprint an upstream certificate: #{inspect(error)}")
+      nil
   end
 
   # The hosts each trusted certificate is pinned to, by certificate.

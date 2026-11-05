@@ -21,6 +21,11 @@ defmodule AlterneraProxy.Accounts.InstallationSettings do
   `assistant_openai_api_key_encrypted`, set through the same
   `SetEncryptedSecret` pattern as the SMTP password.
 
+  The `trusted_roots_*` columns are the upstream trust store's own
+  settings (`AlterneraProxy.SSL.TrustStore`): what happens to a root of the
+  host's store that Mozilla removed, the copy of Mozilla's list of removed
+  roots last applied, and the scheduled check.
+
   `ssrf_allowlist` holds the hosts the operator allowed through the SSRF
   guard from Admin → System, on top of the `SSRF_CONNECT_ALLOWLIST` /
   `:ssrf_connect_allowlist` list. It only counts while the `:multi_user`
@@ -70,6 +75,10 @@ defmodule AlterneraProxy.Accounts.InstallationSettings do
     define :set_email_settings
     define :set_assistant_settings
     define :set_ssrf_allowlist
+    define :set_trusted_roots_dropped_policy
+    define :set_trusted_roots_removed_list
+    define :set_trusted_roots_check_interval
+    define :set_trusted_roots_checked
   end
 
   # `:email_sender_address` and `:smtp_relay` are handed straight to an SMTP
@@ -261,6 +270,62 @@ defmodule AlterneraProxy.Accounts.InstallationSettings do
           end
         end)
       end
+    end
+
+    create :set_trusted_roots_dropped_policy do
+      description """
+      Upsert what happens to a root of the host's store that Mozilla removed.
+      Called only from `AlterneraProxy.SSL.TrustStore`; the upsert touches
+      that column alone.
+      """
+
+      upsert? true
+      upsert_identity :primary_key
+      upsert_fields [:trusted_roots_dropped_policy]
+      accept [:trusted_roots_dropped_policy]
+      change set_attribute(:id, "installation")
+    end
+
+    create :set_trusted_roots_removed_list do
+      description """
+      Upsert which copy of Mozilla's list of removed roots was last applied.
+      Called only from `AlterneraProxy.SSL.TrustStore`; the upsert touches
+      those columns alone.
+      """
+
+      upsert? true
+      upsert_identity :primary_key
+      upsert_fields [:trusted_roots_removed_list_sha256, :trusted_roots_removed_list_applied_at]
+      accept [:trusted_roots_removed_list_sha256, :trusted_roots_removed_list_applied_at]
+
+      change set_attribute(:id, "installation")
+    end
+
+    create :set_trusted_roots_check_interval do
+      description """
+      Upsert how often the scheduled check applies Mozilla's list of
+      removed roots when it changed (`AlterneraProxy.Workers.TrustedRootsUpdateChecker`).
+      Called only from `AlterneraProxy.SSL.TrustStore`.
+      """
+
+      upsert? true
+      upsert_identity :primary_key
+      upsert_fields [:trusted_roots_check_interval]
+      accept [:trusted_roots_check_interval]
+      change set_attribute(:id, "installation")
+    end
+
+    create :set_trusted_roots_checked do
+      description """
+      Upsert when the scheduled check last ran and what it found. Called only
+      from `AlterneraProxy.Workers.TrustedRootsUpdateChecker`.
+      """
+
+      upsert? true
+      upsert_identity :primary_key
+      upsert_fields [:trusted_roots_last_checked_at, :trusted_roots_last_check_result]
+      accept [:trusted_roots_last_checked_at, :trusted_roots_last_check_result]
+      change set_attribute(:id, "installation")
     end
 
     create :set_email_settings do
@@ -641,6 +706,54 @@ defmodule AlterneraProxy.Accounts.InstallationSettings do
       licensing gate is on. Read and written only through
       `AlterneraProxy.SystemSettings`.
       """
+    end
+
+    attribute :trusted_roots_dropped_policy, :atom do
+      allow_nil? false
+      default :flag
+      public? true
+      constraints one_of: [:flag, :disable]
+
+      description """
+      What happens to a root of the host's store that Mozilla's list removes
+      (`AlterneraProxy.SSL.TrustStore`): `:flag` keeps it trusted, marked
+      and raised as a notification; `:disable` turns it off.
+      """
+    end
+
+    attribute :trusted_roots_removed_list_sha256, :string do
+      allow_nil? true
+      public? true
+      description "SHA-256 of the copy of Mozilla's list of removed roots last applied"
+    end
+
+    attribute :trusted_roots_removed_list_applied_at, :utc_datetime_usec do
+      allow_nil? true
+      public? true
+    end
+
+    attribute :trusted_roots_check_interval, :atom do
+      allow_nil? false
+      default :off
+      public? true
+      constraints one_of: [:off, :daily, :weekly, :monthly]
+
+      description """
+      How often the scheduled check downloads Mozilla's list of removed
+      roots and applies it when it changed. Counts only while the `:scheduled_trust_updates`
+      licensing gate is on.
+      """
+    end
+
+    attribute :trusted_roots_last_checked_at, :utc_datetime_usec do
+      allow_nil? true
+      public? true
+    end
+
+    attribute :trusted_roots_last_check_result, :string do
+      allow_nil? true
+      public? true
+      description "What the last scheduled check found, in a sentence"
     end
 
     create_timestamp :inserted_at

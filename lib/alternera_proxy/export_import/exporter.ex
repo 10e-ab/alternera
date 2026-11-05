@@ -810,7 +810,8 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   defp ssl_section(tenant) do
     %{
       "ssl_verification_mode" => atom_to_string(tenant.ssl_verification_mode),
-      "ssl_skip_verification_hostnames" => tenant.ssl_skip_verification_hostnames || []
+      "ssl_skip_verification_hostnames" => tenant.ssl_skip_verification_hostnames || [],
+      "trusted_roots_dropped_policy" => atom_to_string(tenant.trusted_roots_dropped_policy)
     }
   end
 

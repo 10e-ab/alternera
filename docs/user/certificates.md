@@ -336,7 +336,7 @@ Save button:
 
 | Option                                         | Mode                     | Trust source                              |
 |------------------------------------------------|--------------------------|-------------------------------------------|
-| **Verify with System CA Bundle (Recommended)** | `verify_peer`            | The operating system's CA bundle          |
+| **Verify with trusted roots (Recommended)**    | `verify_peer`            | The installation's [trusted roots](admin-users-and-tenants.md#trusted-roots), less those turned off for the tenant |
 | **Verify with Custom CA Certificates**         | `verify_peer_custom_ca`  | Only the tenant's upstream CA certificates |
 | **No Verification (Insecure)**                 | `verify_none`            | Any certificate is accepted               |
 
@@ -349,6 +349,59 @@ A change of the mode or of the skip list, and the deletion of a custom
 CA, also applies to upstream connections the proxy already holds open:
 they are retired, requests in flight finish on them, and the next request
 dials again under the new rules.
+
+### Trusted roots for a tenant
+
+**Trusted roots for this tenant** lists the roots of the proxy host's
+store (kept by a super admin under
+[Trusted roots](admin-users-and-tenants.md#trusted-roots)), each with a
+switch. Turning a root off here stops this tenant trusting it and leaves
+every other tenant alone; a root the installation turned off shows as
+**Turned off for every tenant** and cannot be switched back on here. A
+root blocked for every tenant, or blocked for this tenant below, shows as
+off with the reason, and is switched back on by unblocking it.
+**Turned off** lists every root this tenant does not trust. The switches apply to **Verify with trusted roots**.
+
+A root Mozilla removed from its root store is marked **Removed by
+Mozilla**, and **Removed by Mozilla** lists them. While this tenant
+still trusts one (and the installation has not kept it on purpose), a
+red notice counts them, and a
+[system notification](system-notifications.md) for the tenant names
+them. **Review** opens **Removed by Mozilla** with them selected; **Turn
+off for this tenant** stops this tenant trusting the selected ones. **When
+Mozilla removes a root, for this tenant** chooses what happens: **As the
+installation** follows the installation's setting (flag the root, or
+turn it off for every tenant); **Turn it off** stops this tenant
+trusting each removed root as Mozilla's list names it, with a warning
+notification, and turns off the ones it trusts now. A root turned off
+that way can be switched back on here; going back to **As the
+installation** turns nothing back on.
+
+**Blocked for this tenant** refuses a certificate wherever it appears
+in this tenant's upstream chains: a root, an intermediate CA or a
+server's own certificate, in both verifying modes, a custom CA
+certificate included. Paste the certificate in PEM form or its SHA-256
+fingerprint, with an optional name and reason; **Unblock** removes it.
+The certificates the installation blocks for every tenant are listed
+below, read-only.
+
+Neither list applies where the proxy checks no upstream certificate: in
+**No Verification**, for a host on the skip list, or in an HTTPS tunnel
+(`CONNECT`) the proxy passes through without decrypting it, because the
+tenant has no active [tenant CA](#tenant-ca).
+
+A change applies at once, and connections the proxy already holds open
+under the trust it takes away are retired as for a change of mode. Only
+a tenant admin can change either list; other members see them read-only.
+On an installation without the Admin Panel (the Free edition) a super
+admin sees the installation's own list here instead.
+
+A program reads and changes the same through the
+[JSON:API](api.md#trusted-roots) under
+`/tenants/:tenant_id/trusted-roots`, or the MCP tools
+`get_tenant_trust`, `set_tenant_root_trusted`,
+`set_tenant_trust_options`, `block_certificate_for_tenant` and
+`unblock_certificate_for_tenant`, with the same roles.
 
 ### Skipping verification for specific hosts
 
@@ -374,7 +427,7 @@ two fixes. For one or a few hosts, add them to the skip list above and
 leave the mode alone. To verify them properly, add their CA (or the
 server's own certificate, with **Extract from Host**) under **Custom CA
 Certificates** and switch to **Verify with Custom CA Certificates** —
-but that mode *replaces* the system bundle, so every public host the
+but that mode *replaces* the trusted roots, so every public host the
 tenant reaches then needs its CA in the list too. Do not switch modes
 for the sake of a single internal host.
 

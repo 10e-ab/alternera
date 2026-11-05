@@ -5,7 +5,8 @@ defmodule AlterneraProxy.SSL.CertificateVerifierNoTenantTest do
 
   A dial with no tenant has no verification policy to read. The HTTP/2
   connector and the WebSocket upgrade used to dial it with `verify_none`;
-  it now gets what a tenant gets by default, the system roots and a
+  it now gets what a tenant gets by default, the installation's trusted
+  roots and a
   hostname check.
 
   `:ssl.connect` answers an option it refuses with the option's value, and
@@ -17,13 +18,15 @@ defmodule AlterneraProxy.SSL.CertificateVerifierNoTenantTest do
   alias AlterneraProxy.Proxy.Streaming.H2Connector
   alias AlterneraProxy.ReverseProxyTestHelpers
   alias AlterneraProxy.SSL.CertificateVerifier
+  alias AlterneraProxy.SSL.TrustStore
 
   describe "default_ssl_options/1" do
-    test "verifies the peer against the system roots and for the hostname" do
+    test "verifies the peer against the installation's trusted roots and for the hostname" do
       opts = CertificateVerifier.default_ssl_options("upstream.example")
 
       assert opts[:verify] == :verify_peer
-      assert opts[:cacerts] == :public_key.cacerts_get()
+      assert opts[:cacerts] == TrustStore.anchors(nil)
+      assert opts[:cacerts] != []
       assert Keyword.has_key?(opts, :customize_hostname_check)
     end
   end

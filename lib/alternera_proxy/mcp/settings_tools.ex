@@ -170,7 +170,8 @@ defmodule AlterneraProxy.Mcp.SettingsTools do
       Fields: outbound_protocol_preference, inbound_protocol_preference, websocket_enabled,
       allowed_inbound_protocols, allowed_outbound_protocols, protocol_bridging,
       allowed_protocol_bridges, retry_policy, enable_response_decompression,
-      ssl_verification_mode, ssl_skip_verification_hostnames, body_inspect_max_bytes,
+      ssl_verification_mode, ssl_skip_verification_hostnames, trusted_roots_dropped_policy,
+      body_inspect_max_bytes,
       body_matching_enabled, body_transformations_enabled, body_match_max_bytes,
       spool_threshold_bytes, script_cache_max_entries, pipeline_error_detail,
       streaming_bridge_h2_to_h1, streaming_bridge_h1_to_h2, bridge_refusal_action.
@@ -223,6 +224,11 @@ defmodule AlterneraProxy.Mcp.SettingsTools do
 
       argument :ssl_skip_verification_hostnames, {:array, :string} do
         description "Hostnames to skip SSL verification. Each entry is a host (example.com: that host only) or *.example.com (every host below example.com at any depth, never example.com itself); a domain and its subdomains take both. Other wildcards are refused."
+      end
+
+      argument :trusted_roots_dropped_policy, :atom do
+        description "What happens, for this tenant, to a root Mozilla removed from its root store: inherit (as the installation says) or disable (turned off for this tenant). Setting it here turns nothing off at once; set_tenant_trust_options also turns off the removed roots the tenant trusts now."
+        constraints one_of: [:inherit, :disable]
       end
 
       argument :body_inspect_max_bytes, :integer do

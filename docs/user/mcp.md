@@ -110,7 +110,8 @@ The full list, with every argument, is generated from the code on
 | Observability and metrics | `search_websocket_sessions`, `search_inbound_connections`, `get_pool_stats`, `list_notifications` | Reads any role; `acknowledge_notification` and `trigger_data_cleanup` `tenant_admin` |
 | User guide                | `list_user_docs`, `search_user_docs`, `get_user_doc`                             | Any tenant role                              |
 | Session                   | `list_my_tenants`, `get_current_tenant`, `switch_tenant`                         | Any key; see [Authentication](#authentication) |
-| Installation admin        | `search_users`, `create_user`, `list_tenants`, `create_tenant`, `delete_tenant`  | `super_admin`                                |
+| Trusted roots, tenant     | `get_tenant_trust`, `set_tenant_root_trusted`, `set_tenant_trust_options`, `block_certificate_for_tenant`, `unblock_certificate_for_tenant` | Reads any role; writes `tenant_admin` |
+| Installation admin        | `search_users`, `create_user`, `list_tenants`, `create_tenant`, `delete_tenant`, `list_trusted_roots`, `block_certificate`, `apply_trusted_roots_update` | `super_admin`                                |
 
 `log_viewer` reads; `test_admin` also writes tests, pipeline tests and
 variables; `tenant_admin` also writes pipelines and changes the

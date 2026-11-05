@@ -46,7 +46,12 @@ defmodule AlterneraProxy.Proxy.PoolManagerTest do
   describe "generation/1" do
     test "is 0 for a tenant that never had a recreation" do
       assert PoolManager.generation(tenant_id()) == 0
-      assert PoolManager.generation(nil) == 0
+    end
+
+    test "retire_all_pools/1 bumps the generation of the pools dialled without a tenant" do
+      before = PoolManager.generation(nil)
+      assert :ok = PoolManager.retire_all_pools(:trust_store_changed)
+      assert PoolManager.generation(nil) > before
     end
 
     test "bumps on every recreation" do

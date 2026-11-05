@@ -124,6 +124,17 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     # own system, load and conformance suites.
     :search_users,
     :list_tenants,
+    # The installation's trusted roots and blocklist: every tenant's
+    # upstream trust.
+    :list_trusted_roots,
+    :set_trusted_root_status,
+    :set_trusted_roots_options,
+    :list_blocked_certificates,
+    :block_certificate,
+    :unblock_certificate,
+    :review_removed_roots,
+    :check_trusted_roots_update,
+    :apply_trusted_roots_update,
     :run_system_tests,
     :run_load_test,
     :run_conformance_tests,
@@ -282,6 +293,12 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :list_upstream_ca_certs,
     :create_upstream_ca_cert,
     :delete_upstream_ca_cert,
+    # The tenant's own narrowing of the installation's trusted roots
+    :get_tenant_trust,
+    :set_tenant_root_trusted,
+    :set_tenant_trust_options,
+    :block_certificate_for_tenant,
+    :unblock_certificate_for_tenant,
     :list_upstream_client_certs,
     :create_upstream_client_cert,
     :activate_upstream_client_cert,
@@ -378,6 +395,11 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     # traffic, which token an auth profile sends upstream
     :create_upstream_ca_cert,
     :create_upstream_client_cert,
+    # Turning a root back on, unblocking, or letting removed roots be
+    # trusted again widens what the tenant trusts
+    :set_tenant_root_trusted,
+    :set_tenant_trust_options,
+    :unblock_certificate_for_tenant,
     # A client certificate that may then authenticate to the proxy
     :create_proxy_client_cert,
     :upload_server_certificate,

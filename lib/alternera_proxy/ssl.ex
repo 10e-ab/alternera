@@ -18,5 +18,8 @@ defmodule AlterneraProxy.SSL do
     resource AlterneraProxy.SSL.ProxyClientCertificate
     resource AlterneraProxy.SSL.EndpointCertificate
     resource AlterneraProxy.SSL.ProxyClientCertificateTombstone
+    resource AlterneraProxy.SSL.TrustedRoot
+    resource AlterneraProxy.SSL.BlockedCertificate
+    resource AlterneraProxy.SSL.TenantCertificateDistrust
   end
 end

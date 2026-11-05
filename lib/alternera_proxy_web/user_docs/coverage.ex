@@ -385,6 +385,14 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       "admin/system_tab.html.heex"
     ),
     tab.(
+      :admin_trusted_roots,
+      @admin_bar,
+      "trusted_roots",
+      "/admin?admin_tab=trusted_roots",
+      :admin_trusted_roots,
+      "admin/trusted_roots_tab.html.heex"
+    ),
+    tab.(
       :admin_notifications,
       @admin_bar,
       "notifications",

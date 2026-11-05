@@ -120,6 +120,7 @@ Every feature falls into one of three categories:
 | `client_auth` | Config surface + runtime | Groups on proxy users and the `caller_group` pipeline condition that matches them (`Proxy.CallerGroups`), and the `caller_scope` condition on a token's scopes; API keys, trusted issuers and token subjects, where a proxy user may sign in, proxy users with no forward methods, the sign-in policy and methods of reverse sites, access blocks on pipelines, and usage plans: a rate and a quota per caller, assigned to proxy users, issuers and sites (data-layer policies, proxy-users and reverse-sites tabs, pipeline editor, MCP) | No groups, keys, issuers, subjects, sites, sign-in policy or access block can be set; stored ones can be cleared, keys and issuers turned off and deleted. Every caller has no groups, so a stored `caller_group` condition matches nothing. A stored sign-in policy, existing keys and stored access blocks keep working: a lapse does not open a protected API. No plan can be created, loosened or assigned; one can be tightened, unassigned and deleted, and stored plans keep limiting |
 | `synchronized_store` | Config surface + runtime | A pipeline store's `kind: :synchronized` and its `on_unavailable` (`Pipelines.StoreConfig` policy, Stores tab, MCP `update_store_config`), and the routing of its keys to one owner node (`Store.Limits.mode/2`) | No store can be made synchronized; a stored one can be set back to local. A synchronized store whose licence lapses works as a local one at once: each node keeps its own entries |
 | `persistent_store` | Config surface + runtime | A pipeline store's `kind: :persistent`, its `when_full` and `read_cache_ms` (`Pipelines.StoreConfig` policy, Stores tab, MCP `update_store_config`), the routing of its keys to the database (`Store.Limits.mode/2`) and the sweep of its expired rows | No store can be made persistent; a stored one can be set back to local, which deletes its rows. A persistent store whose licence lapses works as a local one at once; its rows stay unread |
+| `scheduled_trust_updates` | Runtime | The scheduled download and apply of Mozilla's list of removed roots (`Workers.TrustedRootsUpdateChecker`), which flags or turns off the roots it names; the Daily/Weekly/Monthly choices on Admin → Trusted roots | The check does not run; a stored interval stays stored. Check for update, the removed-root policies, the root switches and the blocklists keep working |
 | `assistant` | Free (in `@free_features`) | The assistant sidebar, its System card, the conversation key and the assistant MCP tools (`Assistant.Availability.licensed?/0`) | Free: a super admin chats with the assistant once a backend is set up on the System tab |
 
 ## Per-feature detail
@@ -873,6 +874,26 @@ deleting expired rows while the feature is off.
   tools may run as the system actor
 - `lib/alternera_proxy_web/live/pipelines_live/stores_tab.ex` — the
   persistent choices are disabled, with a notice, and refused on submit
+
+
+### `scheduled_trust_updates` — Runtime
+
+The scheduled check of Mozilla's list of removed roots against the host's
+root store (`AlterneraProxy.SSL.TrustStore`): a list naming a root not
+marked yet is applied, and the roots it names are flagged or turned off
+as the installation's and each tenant's removed-root policy says.
+
+**Free tier:** the roots are still managed by hand: they can be turned
+off or removed, certificates blocked, the removed-root policies set, and
+**Check for update** downloads and applies Mozilla's list on demand. Only
+the schedule is gated.
+
+**Enforcement:**
+- `lib/alternera_proxy/workers/trusted_roots_update_checker.ex` — `run/2`
+  returns `:not_licensed` without the feature
+- `lib/alternera_proxy_web/live/admin/trusted_roots_tab.ex` — the
+  Daily/Weekly/Monthly segments are disabled, with a note, and refused on
+  submit
 
 ### `assistant` — Free (flag retained)
 

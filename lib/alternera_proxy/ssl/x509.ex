@@ -370,6 +370,32 @@ defmodule AlterneraProxy.SSL.X509 do
 
   def common_name(_other), do: nil
 
+  @doc "The certificate's subject O attribute, or `nil`."
+  @spec subject_organization(tuple()) :: String.t() | nil
+  def subject_organization(otp_cert) do
+    tbs = otp_certificate(otp_cert, :tbsCertificate)
+    {:rdnSequence, rdns} = otp_tbs_certificate(tbs, :subject)
+
+    rdns
+    |> List.flatten()
+    |> Enum.find_value(fn atv ->
+      if attribute_type_and_value(atv, :type) == {2, 5, 4, 10} do
+        directory_string(attribute_type_and_value(atv, :value))
+      end
+    end)
+  rescue
+    _ -> nil
+  end
+
+  @doc "The certificate's subject CN attribute, or `nil`."
+  @spec subject_common_name(tuple()) :: String.t() | nil
+  def subject_common_name(otp_cert) do
+    tbs = otp_certificate(otp_cert, :tbsCertificate)
+    common_name(otp_tbs_certificate(tbs, :subject))
+  rescue
+    _ -> nil
+  end
+
   @spec serial_number(tuple()) :: String.t()
   def serial_number(otp_cert) do
     tbs = otp_certificate(otp_cert, :tbsCertificate)

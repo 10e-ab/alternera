@@ -35,6 +35,7 @@
       <:tab :if={not @system_only?} id="tenants" label="Tenants" />
       <:tab :if={not @system_only?} id="users" label="Users" />
       <:tab :if={not @system_only?} id="notifications" label="Notifications" />
+      <:tab :if={not @system_only?} id="trusted_roots" label="Trusted roots" />
       <:tab :if={@pro_edition and not @system_only?} id="license" label="License" />
       <:tab :if={@system_tab?} id="system" label="System" />
     </.alternera_tabs>
@@ -80,6 +81,16 @@
       current_user={@current_user}
       timezone={@timezone}
       notifications_revision={@notifications_revision}
+    />
+  <% end %>
+
+  <%!-- Trusted roots: the installation's upstream trust list and blocklist --%>
+  <%= if @active_tab == "trusted_roots" and not @system_only? do %>
+    <.live_component
+      module={AlterneraProxyWeb.Admin.TrustedRootsTab}
+      id="trusted-roots-tab"
+      current_user={@current_user}
+      timezone={@timezone}
     />
   <% end %>
 

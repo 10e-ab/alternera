@@ -3,7 +3,8 @@ defmodule AlterneraProxy.SSL.Notifiers.Effects do
   What the SSL notifiers (`ReleaseTenantCertificate`, `RetireUpstreamPools`)
   do once their resource's action has committed: drop a deactivated or
   deleted tenant CA from the caches and the disk, reconcile the "no active
-  CA" notification, and retire a tenant's upstream pools.
+  CA" notification, and retire upstream pools (also for
+  `AlterneraProxy.SSL.TrustStore.Loader`).
 
   A notifier is named in its resource at compile time, so the resource
   depends at compile time on everything the notifier reaches. The work here
@@ -27,6 +28,12 @@ defmodule AlterneraProxy.SSL.Notifiers.Effects do
   @doc "`PoolManager.retire_pools_everywhere/2`."
   @callback retire_pools_everywhere(tenant_id :: String.t(), reason :: atom()) :: term()
 
+  @doc """
+  `PoolManager.retire_pools/2` on this node for each tenant, or for every
+  tenant that has pools here (`:all`).
+  """
+  @callback retire_pools_on_node(:all | [String.t()], reason :: atom()) :: term()
+
   @doc "See `c:deactivate_tenant_certificate/1`."
   def deactivate_tenant_certificate(tenant_id),
     do: impl().deactivate_tenant_certificate(tenant_id)
@@ -41,6 +48,9 @@ defmodule AlterneraProxy.SSL.Notifiers.Effects do
   @doc "See `c:retire_pools_everywhere/2`."
   def retire_pools_everywhere(tenant_id, reason),
     do: impl().retire_pools_everywhere(tenant_id, reason)
+
+  @doc "See `c:retire_pools_on_node/2`."
+  def retire_pools_on_node(scope, reason), do: impl().retire_pools_on_node(scope, reason)
 
   defp impl, do: Application.fetch_env!(:alternera_proxy, :ssl_notifier_effects)
 end

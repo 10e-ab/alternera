@@ -74,11 +74,10 @@ defmodule AlterneraProxy.Proxy.PoolManager do
   @doc """
   The tenant's current pool generation — the last element of every H1 pool
   and H2 holder registry key. `0` until the first recreation, and `0` when
-  the manager (and so its table) is not running.
+  the manager (and so its table) is not running. Pools dialled without a
+  tenant (`nil`) have a generation too, bumped only by `retire_all_pools/1`.
   """
   @spec generation(binary() | nil) :: non_neg_integer()
-  def generation(nil), do: 0
-
   def generation(tenant_id) do
     case :ets.whereis(@ets_table) do
       :undefined ->
@@ -157,6 +156,24 @@ defmodule AlterneraProxy.Proxy.PoolManager do
     end
 
     result
+  end
+
+  @doc """
+  `retire_pools/2` on this node for every tenant that has an H1 pool or an
+  H2 holder here, and for the pools dialled without a tenant: for a change
+  of the installation's upstream trust (`AlterneraProxy.SSL.TrustStore`),
+  which every node learns of and acts on itself.
+  """
+  @spec retire_all_pools(atom()) :: :ok
+  def retire_all_pools(reason) when is_atom(reason) do
+    (H1ConnectionPool.pooled_tenant_ids() ++ H2ConnectionHolder.pooled_tenant_ids())
+    |> Enum.uniq()
+    |> Enum.each(&retire_pools(&1, reason))
+
+    # The no-tenant pools answer to the installation's trust alone, so only
+    # this function retires them; `retire_pools/2` stays per tenant.
+    _ = GenServer.call(__MODULE__, {:retire_pools, nil, reason})
+    :ok
   end
 
   @doc "The PubSub topic `retire_pools_everywhere/2` announces on."

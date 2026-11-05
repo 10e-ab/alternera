@@ -374,6 +374,9 @@ if config_env() != :test do
          # Licence key standing (expiring / grace / expired / rejected) as one
          # installation-wide notification; resolves itself when the key is fine.
          {"0 */4 * * *", AlterneraProxy.Workers.LicenseExpiryChecker},
+         # Mozilla's root list against the managed trust list, on the interval
+         # the operator picked (off by default, licensed); a no-op otherwise.
+         {"23 3 * * *", AlterneraProxy.Workers.TrustedRootsUpdateChecker},
          # Close connection/session rows owned by dead instances every minute
          # (multi-instance orphan cleanup; no-op on a single-instance deploy)
          {"* * * * *", AlterneraProxy.Workers.OrphanSweepWorker},

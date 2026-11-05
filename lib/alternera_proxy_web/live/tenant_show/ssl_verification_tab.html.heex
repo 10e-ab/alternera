@@ -27,10 +27,11 @@
             />
             <span class="ml-3">
               <span class="block text-sm font-medium text-gray-900 dark:text-white">
-                Verify with System CA Bundle (Recommended)
+                Verify with trusted roots (Recommended)
               </span>
               <span class="block text-sm text-gray-600 dark:text-gray-300">
-                Use the operating system's trusted certificate authorities to verify server certificates.
+                Verify server certificates against the root store of the proxy's host, less any root
+                the installation or this tenant turned off.
               </span>
             </span>
           </label>
@@ -79,6 +80,27 @@
         </div>
       </div>
     </div>
+
+    <%!-- Trusted roots. Without super_admin_bypass (the Free edition) a super
+          admin cannot open the Admin Panel, so the installation's own list is
+          managed here instead of this tenant's narrowing of it. --%>
+    <%= if @installation_trust_here? do %>
+      <.live_component
+        module={AlterneraProxyWeb.Admin.TrustedRootsTab}
+        id={"#{@id}-installation-trusted-roots"}
+        current_user={@current_user}
+        timezone={@timezone}
+      />
+    <% else %>
+      <.live_component
+        module={AlterneraProxyWeb.TenantShow.TrustedRootsSection}
+        id={"#{@id}-trusted-roots"}
+        tenant={@tenant}
+        current_user={@current_user}
+        can_manage_tenant_data={@can_manage_tenant_data}
+        timezone={@timezone}
+      />
+    <% end %>
 
     <%!-- Hostname Skip List Section --%>
     <div

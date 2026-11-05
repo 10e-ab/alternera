@@ -227,6 +227,10 @@ defmodule AlterneraProxy.Application do
       # path. After the licence loader, which has waited for the database,
       # and ahead of the proxy listeners, so the first dial sees it.
       AlterneraProxy.SsrfAllowlist.Loader,
+      # The roots upstream TLS dials trust and the certificates they refuse
+      # (managed Mozilla list, blocklists). Ahead of the listeners, so the
+      # first dial sees the operator's choices.
+      AlterneraProxy.SSL.TrustStore.Loader,
       {Oban, Application.fetch_env!(:alternera_proxy, Oban)},
       {DNSCluster, query: Application.get_env(:alternera_proxy, :dns_cluster_query) || :ignore},
       # Registry to track LiveView pause states

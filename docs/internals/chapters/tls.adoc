@@ -364,10 +364,11 @@ well.
 `SSL.CertificateVerifier.get_ssl_options/3` builds the client-side TLS
 options for every outbound dial from the tenant's settings:
 
-* `ssl_verification_mode` is `:verify_peer` against the system trust
-  store, `:verify_peer_custom_ca` against *only* the tenant's uploaded
-  `UpstreamCaCertificate` rows (the system store is not added, so a tenant
-  in this mode must upload every anchor it needs), or `:verify_none`;
+* `ssl_verification_mode` is `:verify_peer` against the installation's
+  trusted roots (<<upstream-trust-store>>), `:verify_peer_custom_ca`
+  against *only* the tenant's uploaded `UpstreamCaCertificate` rows (the
+  trusted roots are not added, so a tenant in this mode must upload every
+  anchor it needs), or `:verify_none`;
 * `ssl_skip_verification_hostnames` lists hosts for which verification is
   skipped regardless of the mode. `SSL.HostnameMatcher` matches them with
   the exact and suffix tiers of `HostPattern`: both sides are downcased
@@ -429,10 +430,201 @@ node's manager to act on. Adding a CA retires nothing. Requests in flight
 finish on the connection they have, up to the drain timeout.
 
 A dial with no tenant has no policy to read and gets the default one:
-`CertificateVerifier.default_ssl_options/1`, the system roots and the
-hostname check, with no client identity. `H2Connector` and
+`CertificateVerifier.default_ssl_options/1`, the installation's trusted
+roots and blocklist and the hostname check, with no client identity. `H2Connector` and
 `WebSocketUpgrade` use it; `H1Connection` adds no tenant options for a nil
 tenant, which leaves OTP's own default of `verify_peer`.
+
+[[upstream-trust-store]]
+==== The trust store
+
+`SSL.TrustStore` holds what a `:verify_peer` dial trusts and what every
+verifying dial refuses, as one `:persistent_term` snapshot that the dial
+path reads without touching the database:
+
+* the **anchors**: the roots of the host's store
+  (`TrustStore.host_anchors/0`: `:public_key.cacerts_get/0`, or the DER
+  list in `:trust_store_host_roots`, which tests set), less every root an
+  `SSL.TrustedRoot` row sets `:disabled` or `:removed`; less the
+  installation's `SSL.BlockedCertificate` rows; less, per tenant, its
+  `SSL.TenantCertificateDistrust` rows. Each node reads its own host
+  store, so nodes on hosts with different stores trust different roots;
+  the rows that take trust away are shared. Each tenant with rows of its
+  own gets its anchors worked out when the snapshot is built; every other
+  tenant reads the installation's. Each anchor is kept as
+  `:public_key.cacerts_get/0` hands one out, `{:cert, der, otp}`, decoded
+  once when the snapshot is built, so a handshake does not decode the list
+  again;
+* the **distrusted** fingerprints (`TrustStore.distrusted/1`): the
+  installation's blocklist and the tenant's own rows, both kinds.
+
+Mozilla's list of the roots it removed from its root store, as the CCADB
+publishes it (a CSV report) and `SSL.MozillaRemovedRoots` parses it, marks
+the host's store; it adds no anchor. Only a removal matters, so the list
+of roots Mozilla includes is not read at all. An `SSL.TrustedRoot` row
+exists for a root an operator made a decision about (`:decide`, created
+by `TrustStore.set_root_status/3` from the host's certificate) or one the
+removed list names (`:record_removal`, with no certificate: the report
+names a root by its SHA-256). `TrustStore.apply_removed_list/2` upserts
+every root the list names on `fingerprint_sha256` through
+`:record_removal`, which sets `mozilla_removed`, `mozilla_removed_in`
+(the NSS and Firefox releases) and `mozilla_removal_ref` (a bug URL or a
+date) and leaves `status` and its audit columns alone; clears those
+columns (`:clear_removal`) on the rows it no longer names; and stores the
+list's SHA-256 and the time on `InstallationSettings`, all in one
+`Repo.transaction`. Nothing is loaded at boot: until the first check, no
+root is marked. `TrustStore.store_roots/0` describes each root of this
+node's store and merges in its row: what the admin tab, the tenant
+section and the API list. `TrustStore.diff/2` answers what a list would
+change: the roots it newly names, each with `trusted` (an anchor of this
+node's snapshot now), and the marked fingerprints it no longer names.
+
+What happens to a removed root that is still trusted follows
+`InstallationSettings.trusted_roots_dropped_policy`:
+
+* `:flag` (the default): the root stays an anchor. The snapshot's
+  `flagged` field lists the rows with `mozilla_removed`, not
+  `mozilla_kept`, whose root is an anchor of the installation, and
+  `TrustStore.reconcile_dropped_notification/2` keeps the notifications in
+  step with it: reference `trusted_roots_dropped`, category `:security`,
+  severity `:error`, raised while the list is not empty and resolved when
+  it is; one for the installation, and one per tenant for the flagged
+  roots that tenant still trusts (`TrustStore.flagged/2`), linking to its
+  SSL Verification tab. It runs in the loader after every rebuild, a
+  write's included, with the snapshot the rebuild replaced; every tenant
+  is visited when `flagged` changed or on a first read, otherwise only the
+  tenants with rows of their own in either snapshot. A fingerprint the stored notification's
+  `metadata["fingerprints"]` does not hold resolves the row first, so an
+  acknowledgement of earlier roots does not silence a new one. Each node
+  writes only when its own view changes; nodes whose host stores differ
+  can disagree.
+* `:disable`: `apply_removed_list/2` sets the roots it newly names, and
+  still `:enabled`, to `:disabled` with `status_changed_by` "Mozilla's
+  list", and raises a `:warning` notification, reference
+  `trusted_roots_auto_disabled`, naming them (resolved first, so each run
+  is news). A root an operator turns back on stays on through later
+  lists. Switching the policy to `:disable`
+  (`TrustStore.set_dropped_policy/2`) turns off every removed root still
+  enabled, the same way.
+
+An operator reviews removed roots by fingerprint through
+`TrustStore.review_removed/3`: `:disable` sets the still enabled ones to
+`:disabled` (with `status_changed_by` the operator), `:keep` runs
+`:keep_removed`, which sets `mozilla_kept` with who and when, so the root
+stays an anchor and leaves `flagged`. Every fingerprint must name a row
+with `mozilla_removed`, or nothing is written (`:not_removed`).
+`:clear_removal` clears the keep with the mark. A tenant admin turns off
+selected removed roots for the tenant alone with
+`TrustStore.tenant_disable_removed/3`, which writes the same
+`TenantCertificateDistrust` rows as the tenant's policy, for the roots the
+tenant trusts now.
+
+A tenant has a policy of its own, `Tenant.trusted_roots_dropped_policy`:
+`:inherit` (the default) or `:disable`. Under an installation `:flag`, a
+list applied writes, for each tenant set to `:disable`, a
+`TenantCertificateDistrust` of kind `:root` (`created_by` "Mozilla's
+list") for each newly removed root that tenant still trusts, and raises
+that tenant's `trusted_roots_auto_disabled`. Under an installation
+`:disable` no tenant row is written: the root is already off for every
+tenant. `TrustStore.set_tenant_dropped_policy/3` saves the policy;
+switching to `:disable` turns off the removed roots the tenant trusts now,
+and switching back to `:inherit` turns nothing back on.
+
+`MozillaRemovedRoots.fetch/0` downloads `:trusted_roots_removed_url`
+(default
+`https://ccadb.my.salesforce-sites.com/mozilla/RemovedCACertificateReportCSVFormat`)
+over HTTPS. The report has no published digest; it is identified by the
+SHA-256 of its body. A body is collected as it streams and the download
+stops once it passes 4 MB; a report with no `SHA-256 Fingerprint` column
+or no row with a fingerprint is refused.
+
+`SSL.TrustStore.Loader`, started after `SsrfAllowlist.Loader` and ahead
+of the listeners, puts the host's store in place as it stands in `init/1`
+(`TrustStore.host_snapshot/0`), so no dial meets an empty store, and builds the snapshot from the database in
+`handle_continue/2`, so a slow database does not hold up the rest of the
+supervision tree. A failed read
+at boot is logged and leaves the host's store in force, with nothing off
+and nothing blocked, until a re-read succeeds; until one does, the loader
+retries every five seconds (`@boot_retry_ms`) rather than after the full
+interval. It rebuilds every
+`:trust_store_reload_interval_ms` (one minute) and on a
+`{:trust_store_changed, node}` message on the `trust_store` PubSub topic.
+A write through `TrustStore` commits, asks the loader for a rebuild
+(`Loader.rebuild/0`, a call) and then announces the change. The read runs
+in the loader, serialized with its periodic and announced rebuilds: each
+read starts after the write that asked for it has committed, and the
+rebuilds install in the order they read. Two writes at once therefore
+never leave the older read in place, which would hand back trust the
+later write took away until the next rebuild. A write must not call it
+inside an open transaction, whose rows the loader's connection cannot
+see. Without a running loader the writing process reads and installs
+itself. `TrustStore.put_snapshot/1` skips an
+equal snapshot, since rewriting a persistent term makes the VM scan every
+process.
+
+When a new snapshot takes trust away (`TrustStore.trust_removed/2`: an
+anchor gone or a fingerprint newly distrusted), the loader retires pools
+on its own node through `SSL.Notifiers.Effects.retire_pools_on_node/2`:
+every tenant with a pool or holder here
+(`PoolManager.retire_all_pools/1`) when the installation's trust shrank,
+else only the tenants whose own did. Every node rebuilds, so every node
+retires its own. `retire_all_pools/1` also retires the pools dialled
+without a tenant, by bumping the generation kept under `nil`; nothing else
+bumps it, since those pools answer to the installation's trust alone. The
+first build at boot retires nothing.
+
+`CertificateVerifier` reads the snapshot in two places. In `:verify_peer`
+mode `cacerts` is `TrustStore.anchors/1`, passed even when empty, so a
+dial with no anchor fails rather than falling back to the operating
+system. In both verifying modes the tenant's custom CAs lose any
+distrusted certificate before they become anchors, and, when the
+distrusted set is not empty, `verify_not_distrusted/3` becomes the
+`verify_fun`, wrapping the custom mode's own or OTP's default behaviour.
+OTP calls it for every certificate of the path below the anchor, so a
+blocked intermediate or leaf fails the handshake with
+`:distrusted_certificate`; a blocked anchor is already out of `cacerts`.
+The check fails closed: a certificate it cannot fingerprint fails with
+`{:bad_cert, :unfingerprintable}` rather than reaching the wrapped
+function.
+Hostname verification still runs: OTP reports a mismatch to the wrapped
+function as `{:bad_cert, :hostname_check_failed}`. A dial that verifies
+nothing (`:verify_none`, a skip-list host) does not see the blocklist.
+
+`Workers.TrustedRootsUpdateChecker` runs from the cron daily at 03:23
+and does the check only with the `:scheduled_trust_updates` feature, an
+`InstallationSettings.trusted_roots_check_interval` other than `:off`,
+and that interval (24 hours, 7 days or 30 days) less four hours passed
+since `trusted_roots_last_checked_at`. A list that names a root not
+marked yet, or no longer names a marked one, is applied
+(`TrustStore.apply_removed_list/2`, as "the scheduled check"): since a
+list adds no anchor, applying it only marks the removed roots, which the
+removed-root policies then flag or turn off. The outcome goes into
+`trusted_roots_last_check_result` in a sentence
+(`TrustStore.describe_applied/1`); a list naming nothing new is recorded
+and not applied.
+
+`SSL.TrustStoreApi` is the trust store for a program. The generic
+actions of `SSL.TrustedRoot` (JSON:API base `/trusted-roots`) and of
+`SSL.TenantCertificateDistrust` (`/tenants/:tenant_id/trusted-roots`)
+and the tools of `Mcp.TrustStoreTools` call it, so both surfaces answer
+the same map, and it writes through `TrustStore` as the screens do. The
+installation's actions need `Policies.SuperAdminCheck` (a super admin on
+an installation with `:super_admin_bypass`) and a key of the
+`super_admin` role; the rows of `SSL.TrustedRoot` stay forbidden to
+every actor but the system one. The tenant's actions take the SSL
+Verification tab's roles through `Checks.ActorTenantMembership`. An
+update is applied by downloading the list again and comparing its
+SHA-256 with the one the caller passes, the one `check_update/2`
+answered: a program applies the list it reviewed. The admin tab's
+**Check for update** downloads and applies in one task, since a mark adds
+and takes no trust and the policy decides the rest; the review that
+follows is `review_removed/3` (`POST /trusted-roots/review`,
+`review_removed_roots`). A tenant admin sets the tenant's own removed-root policy
+through `PATCH /tenants/:tenant_id/trusted-roots/options` or the
+`set_tenant_trust_options` tool.
+
+The SMTP connection (`AlterneraProxy.Email`) does not use the trust store;
+it verifies against the operating system's roots.
 
 `:ssl.connect` answers an option it refuses with the option's value
 (`{:options, {:key, value}}`), and the options of a dial with a client

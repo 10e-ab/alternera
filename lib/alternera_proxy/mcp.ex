@@ -1108,6 +1108,8 @@ defmodule AlterneraProxy.Mcp do
       Fields: outbound/inbound_protocol_preference, websocket_enabled,
       allowed_inbound/outbound_protocols, protocol_bridging, retry_policy,
       ssl_verification_mode, ssl_skip_verification_hostnames,
+      trusted_roots_dropped_policy (inherit or disable; set here it turns
+      nothing off at once, set_tenant_trust_options does),
       pipeline_error_detail (none, pipeline or full: what a pipeline
       failure's error answer tells the client).
       protocol_bridging and allowed_protocol_bridges need the
@@ -1437,6 +1439,105 @@ defmodule AlterneraProxy.Mcp do
     end
 
     # Super admin tools
+    # Trusted roots and blocked certificates (SSL.TrustStoreApi)
+    tool :list_trusted_roots, AlterneraProxy.Mcp.TrustStoreTools, :list_trusted_roots do
+      description """
+      The roots of the proxy host's store (of the node that answers), which upstream TLS dials verify against in "Verify with trusted roots" mode: each root's status (enabled, disabled, removed), whether it is blocked, and removed_by_mozilla (Mozilla removed it from its root store, with mozilla_removed_in and mozilla_removal_ref); removed_still_trusted counts the removed roots still trusted; and the settings (when Mozilla's list of removed roots was applied, dropped_policy, check schedule, last check). Mozilla's list adds no root. Filter with status and search. Needs a super_admin key. The same as GET /trusted-roots.
+      """
+    end
+
+    tool :set_trusted_root_status, AlterneraProxy.Mcp.TrustStoreTools, :set_trusted_root_status do
+      description """
+      Set a root of the host's store (or one Mozilla's removed list names) enabled, disabled (not trusted) or removed (hidden, not trusted) for every tenant, by its SHA-256 fingerprint. Applies at once on every node; connections verified under trust that is taken away are retired. Needs a super_admin key. The same as POST /trusted-roots/status.
+      """
+    end
+
+    tool :set_trusted_roots_options,
+         AlterneraProxy.Mcp.TrustStoreTools,
+         :set_trusted_roots_options do
+      description """
+      Set dropped_policy (flag: a root Mozilla removed stays trusted and an error notification lists it while it is; disable: it is turned off, with a warning notification; switching to disable turns off the removed roots trusted now) and check_interval (off, daily, weekly or monthly: a scheduled check that applies a changed list of removed roots; anything but off needs the scheduled_trust_updates licence). Needs a super_admin key. The same as PATCH /trusted-roots/options.
+      """
+    end
+
+    tool :list_blocked_certificates,
+         AlterneraProxy.Mcp.TrustStoreTools,
+         :list_blocked_certificates do
+      description """
+      The certificates blocked for every tenant, newest first, with their ids. Needs a super_admin key. The same as GET /trusted-roots/blocked.
+      """
+    end
+
+    tool :block_certificate, AlterneraProxy.Mcp.TrustStoreTools, :block_certificate do
+      description """
+      Block a certificate for every tenant: it is refused wherever it stands in an upstream's chain (root, intermediate or the server's own), in both verifying modes, including chains ending at a tenant's custom CA. certificate is a PEM certificate or its SHA-256 fingerprint. Applies at once. Needs a super_admin key. The same as POST /trusted-roots/blocked.
+      """
+    end
+
+    tool :unblock_certificate, AlterneraProxy.Mcp.TrustStoreTools, :unblock_certificate do
+      description """
+      Take an entry off the installation's blocklist, by the id list_blocked_certificates gives. Needs a super_admin key. The same as DELETE /trusted-roots/blocked/:id.
+      """
+    end
+
+    tool :review_removed_roots, AlterneraProxy.Mcp.TrustStoreTools, :review_removed_roots do
+      description """
+      Decide about roots Mozilla removed, chosen one by one by SHA-256 fingerprint: decision disable turns them off for every tenant (connections verified under them are retired); keep keeps trusting them and stops flagging them (kept_trusted in list_trusted_roots; the mark goes when Mozilla's list stops naming the root). Every fingerprint must name a root Mozilla's list removed. changed lists the roots changed. Needs a super_admin key. The same as POST /trusted-roots/review.
+      """
+    end
+
+    tool :check_trusted_roots_update,
+         AlterneraProxy.Mcp.TrustStoreTools,
+         :check_trusted_roots_update do
+      description """
+      Download Mozilla's list of removed roots (from the CCADB) and compare it with what is marked: removed, the roots it newly names (with removed_in, removal_ref and trusted: whether dials here trust each now); restored, the fingerprints it no longer names; total; and its sha256. Only removals matter: a root Mozilla adds is never reported. Nothing is written. Needs a super_admin key. The same as POST /trusted-roots/check-update.
+      """
+    end
+
+    tool :apply_trusted_roots_update,
+         AlterneraProxy.Mcp.TrustStoreTools,
+         :apply_trusted_roots_update do
+      description """
+      Apply Mozilla's list of removed roots. It adds no root: the roots it names are marked removed_by_mozilla, then flagged or turned off as dropped_policy says (disabled lists the ones turned off for every tenant, tenants_disabled those turned off for a tenant whose own policy is disable); every decision is kept. Pass the sha256 check_trusted_roots_update answered; it is refused when the list has changed since. Needs a super_admin key. The same as POST /trusted-roots/apply-update.
+      """
+    end
+
+    tool :get_tenant_trust, AlterneraProxy.Mcp.TrustStoreTools, :get_tenant_trust do
+      description """
+      This tenant's trust: every root of the host's store with trusted true or false and, when false, off_reason (turned_off_for_every_tenant, blocked_for_every_tenant, blocked_for_this_tenant, turned_off_for_this_tenant), and removed_by_mozilla; removed_still_trusted counts the removed roots this tenant still trusts; dropped_policy (the tenant's: inherit or disable) and installation_dropped_policy; the tenant's blocklist; and the installation's, read-only. The same as GET /tenants/:tenant_id/trusted-roots.
+      """
+    end
+
+    tool :set_tenant_root_trusted, AlterneraProxy.Mcp.TrustStoreTools, :set_tenant_root_trusted do
+      description """
+      Turn a root of the installation's list off (trusted false) or back on (trusted true) for this tenant alone, by its SHA-256 fingerprint. A root turned off or blocked for every tenant, or blocked for this tenant, is refused: undo that where it was made. Applies at once. Needs tenant_admin. The same as POST /tenants/:tenant_id/trusted-roots/trust.
+      """
+    end
+
+    tool :set_tenant_trust_options,
+         AlterneraProxy.Mcp.TrustStoreTools,
+         :set_tenant_trust_options do
+      description """
+      Set what happens, for this tenant, to a root Mozilla removed: dropped_policy inherit (as the installation: flagged or turned off for every tenant) or disable (turned off for this tenant, with a warning notification; switching to it turns off the removed roots this tenant trusts now). Going back to inherit turns nothing back on. Applies at once. Needs tenant_admin. The same as PATCH /tenants/:tenant_id/trusted-roots/options.
+      """
+    end
+
+    tool :block_certificate_for_tenant,
+         AlterneraProxy.Mcp.TrustStoreTools,
+         :block_certificate_for_tenant do
+      description """
+      Block a certificate for this tenant alone, wherever it stands in its upstream chains, in both verifying modes. certificate is a PEM certificate or its SHA-256 fingerprint. Applies at once. Needs tenant_admin. The same as POST /tenants/:tenant_id/trusted-roots/blocked.
+      """
+    end
+
+    tool :unblock_certificate_for_tenant,
+         AlterneraProxy.Mcp.TrustStoreTools,
+         :unblock_certificate_for_tenant do
+      description """
+      Take an entry off this tenant's blocklist, by the id get_tenant_trust gives. Needs tenant_admin. The same as DELETE /tenants/:tenant_id/trusted-roots/blocked/:id.
+      """
+    end
+
     tool :list_tenants, AlterneraProxy.Mcp.CertificateTools, :list_tenants do
       description "List all tenants. Requires super_admin role."
     end
@@ -1800,6 +1901,7 @@ defmodule AlterneraProxy.Mcp do
     resource AlterneraProxy.Mcp.SavedSearchTools
     resource AlterneraProxy.Mcp.StoreTools
     resource AlterneraProxy.Mcp.CertificateTools
+    resource AlterneraProxy.Mcp.TrustStoreTools
     resource AlterneraProxy.Mcp.ReverseProxyTools
     resource AlterneraProxy.Mcp.ObservatoryTools
     resource AlterneraProxy.Mcp.MetricsTools

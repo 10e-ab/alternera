@@ -1,6 +1,7 @@
 defmodule AlterneraProxy.Proxy.Streaming.H1PoolSweeperTest do
   use ExUnit.Case, async: false
 
+  alias AlterneraProxy.Proxy.PoolManager
   alias AlterneraProxy.Proxy.Streaming.{H1ConnectionPool, H1PoolRegistry, H1PoolSweeper}
 
   defp accept_only_upstream do
@@ -39,7 +40,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolSweeperTest do
         H1ConnectionPool.acquire(nil, "127.0.0.1", port, :http, size: 1, max_overflow: 0)
 
       ref = Process.monitor(pool_pid)
-      key = {nil, "127.0.0.1", port, :http, false, nil, 0}
+      key = {nil, "127.0.0.1", port, :http, false, nil, PoolManager.generation(nil)}
       assert [{^pool_pid, _}] = Registry.lookup(H1PoolRegistry, key)
 
       # After ~150ms (5 idle ticks → past the 3-tick threshold) the pool

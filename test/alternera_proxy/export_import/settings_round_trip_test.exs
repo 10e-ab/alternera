@@ -49,6 +49,7 @@ defmodule AlterneraProxy.ExportImport.SettingsRoundTripTest do
     enable_response_decompression: false,
     ssl_verification_mode: :verify_none,
     ssl_skip_verification_hostnames: ["*.internal.example.com"],
+    trusted_roots_dropped_policy: :disable,
     body_inspect_max_bytes: 4096,
     body_matching_enabled: true,
     body_transformations_enabled: true,
