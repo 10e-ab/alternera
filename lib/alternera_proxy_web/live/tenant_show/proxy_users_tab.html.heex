@@ -327,16 +327,6 @@
                 {format_auth_match(user.auth_match)}
               </.alternera_badge>
             <% end %>
-            <%= if user.auth_methods == [] do %>
-              <.alternera_badge
-                id={"proxy-user-no-forward-methods-#{user.id}"}
-                color="gray"
-                variant="small"
-                title="No forward-proxy sign-in: this user signs in only at reverse sites, with an API key"
-              >
-                Reverse sites only
-              </.alternera_badge>
-            <% end %>
             <%= for method <- user.auth_methods do %>
               <.alternera_badge
                 id={"proxy-user-auth-method-#{method}-#{user.id}"}
@@ -344,6 +334,18 @@
                 variant="small"
               >
                 {format_auth_method(method)}
+              </.alternera_badge>
+            <% end %>
+            <%= if (user.allowed_networks || []) != [] do %>
+              <.alternera_badge
+                id={"proxy-user-allowed-networks-#{user.id}"}
+                color="teal"
+                variant="small"
+                class="gap-1"
+                title={"Only from: " <> Enum.join(user.allowed_networks, ", ")}
+              >
+                <.icon name="hero-globe-alt" class="w-3 h-3" />
+                Only from: {length(user.allowed_networks)}
               </.alternera_badge>
             <% end %>
             <%= if (user.client_certificate_count || 0) > 0 do %>
@@ -594,7 +596,14 @@
             cert_count={0}
             assignable_certificates={@assignable_certificates}
             selected_cert_ids={@create_proxy_user_form["cert_ids"] || []}
-            allow_none={@client_auth_licensed?}
+            client_auth={@client_auth_licensed?}
+          />
+
+          <.allowed_networks_field
+            :if={@client_auth_licensed?}
+            form={@create_proxy_user_form}
+            name="create_proxy_user_form"
+            id_prefix="create_proxy_user"
           />
 
           <.test_control_headers_field
@@ -716,13 +725,20 @@
               cert_count={@editing_cert_count}
               assignable_certificates={@assignable_certificates}
               selected_cert_ids={@edit_proxy_user_form["cert_ids"] || []}
-              allow_none={@client_auth_licensed?}
+              client_auth={@client_auth_licensed?}
             />
 
             <p class="text-xs text-gray-500 dark:text-gray-300">
               Enabling Password for a user that had no password generates new
               credentials, shown once after saving.
             </p>
+
+            <.allowed_networks_field
+              :if={@client_auth_licensed?}
+              form={@edit_proxy_user_form}
+              name="edit_proxy_user_form"
+              id_prefix="edit_proxy_user"
+            />
 
             <.test_control_headers_field
               form={@edit_proxy_user_form}

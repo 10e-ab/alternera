@@ -52,6 +52,7 @@ defmodule AlterneraProxy.Proxy.AccessToken do
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.Proxy.ApiKeySignIn
   alias AlterneraProxy.Proxy.CallerAssertion
+  alias AlterneraProxy.Proxy.CallerNetworks
   alias AlterneraProxy.Proxy.JwtSignIn
   alias AlterneraProxy.Proxy.SiteCache
 
@@ -83,15 +84,19 @@ defmodule AlterneraProxy.Proxy.AccessToken do
   @doc """
   Mints a token for the client credentials in `params` (`client_id`,
   `client_secret`, `scope`, `resource`, all strings or nil) at tenant
-  `tenant_id`. Answers `{:ok, %{access_token, expires_in, scope}}` or an
-  RFC 6749 error.
+  `tenant_id`, asked from the client address `client_ip`. Answers
+  `{:ok, %{access_token, expires_in, scope}}` or an RFC 6749 error;
+  `access_denied` when the client authenticated from an address outside its
+  proxy user's allowed networks (`Proxy.CallerNetworks`).
   """
-  @spec issue(String.t(), map()) ::
+  @spec issue(String.t(), map(), :inet.ip_address() | String.t() | nil) ::
           {:ok, %{access_token: String.t(), expires_in: pos_integer(), scope: String.t() | nil}}
           | refusal()
-  def issue(tenant_id, params) do
+  def issue(tenant_id, params, client_ip \\ nil) do
     with :ok <- licensed(),
          {:ok, client} <- client(tenant_id, params),
+         :ok <- uses_keys(client),
+         :ok <- within_networks(client, client_ip),
          {:ok, scopes} <- granted_scopes(client, params["scope"]),
          {:ok, audience} <- audience(client, tenant_id, params["resource"]),
          {:ok, lifetime_s} <- lifetime(tenant_id),
@@ -121,6 +126,31 @@ defmodule AlterneraProxy.Proxy.AccessToken do
 
   defp client(_tenant_id, _params),
     do: {:error, "invalid_client", "client_id and client_secret are required"}
+
+  # A token is minted from an API key, so a client whose proxy user does not
+  # sign in with keys (`Accounts.SignInMethods`) gets none.
+  defp uses_keys(client) do
+    case CallerNetworks.methods(client.proxy_user_id) do
+      {:ok, methods, _match} ->
+        if :api_key in methods,
+          do: :ok,
+          else: {:error, "unauthorized_client", "this client does not sign in with API keys"}
+
+      {:unavailable, _detail} ->
+        {:error, "server_error", "the client could not be checked"}
+    end
+  end
+
+  # A token is a credential of its own, so a client outside its networks
+  # gets none; the token is checked again where it is used, since a token
+  # carried elsewhere would otherwise get round the restriction.
+  defp within_networks(client, client_ip) do
+    case CallerNetworks.check(client.proxy_user_id, client_ip) do
+      :ok -> :ok
+      {:error, detail} -> {:error, "access_denied", detail}
+      {:unavailable, _detail} -> {:error, "server_error", "the client could not be checked"}
+    end
+  end
 
   defp granted_scopes(client, requested) when requested in [nil, ""],
     do: {:ok, client.token_scopes}

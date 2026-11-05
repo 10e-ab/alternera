@@ -52,9 +52,11 @@ defmodule AlterneraProxy.Integration.ReverseProxyJwtCertSignInTest do
         server_certificate_id: cert.id
       )
 
+    # A token and a certificate sign in only a user with their methods
+    # (`Accounts.SignInMethods`).
     user =
       create_proxy_user(tenant, %{
-        auth_methods: [],
+        auth_methods: [:jwt, :client_cert],
         groups: ["partners"],
         reverse_site_ids: [site.id]
       })

@@ -238,6 +238,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # sign-ins (`serve_sign_in_blocked/3`); the H2 holder codec sends the same.
   @sign_in_blocked_body "Too Many Requests"
 
+  # The body of a reverse site's 403 to a caller outside its allowed
+  # networks (`serve_source_not_allowed/3`); the H2 holder codec sends the
+  # same.
+  @source_not_allowed_body "Forbidden"
+
   # Indices into the per-connection `:counters` ref (`state.pool_counters`).
   @ctr_requests 1
   @ctr_bytes_in 2
@@ -688,6 +693,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         {:failed, detail} ->
           AuthRateLimiter.record_failure(client_ip)
           serve_unauthenticated(state, parsed, detail)
+
+        {:forbidden, detail} ->
+          serve_source_not_allowed(state, parsed, detail)
 
         {:refuse, detail} ->
           serve_unauthenticated(state, parsed, detail)
@@ -6358,6 +6366,27 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
 
     headers = [{"www-authenticate", ReverseSignIn.www_authenticate(state.reverse)}]
     serve_sign_in_refusal(state, parsed, 401, headers, @unauthenticated_body, :unauthenticated)
+  end
+
+  # The 403 of a reverse site to a caller that signed in from an address
+  # outside its proxy user's allowed networks (`Proxy.CallerNetworks`).
+  # The credential was right, so nothing is counted against the address.
+  # Recorded as `proxy_refused` / `source_not_allowed`.
+  defp serve_source_not_allowed(state, parsed, detail) do
+    Logger.warning(
+      "[H1PoolForwarder] reverse request refused: #{detail} " <>
+        "(tenant=#{inspect(state.tenant_id)} site=#{inspect(state.reverse.site_id)} " <>
+        "client=#{inspect(state.client_ip)}) -> 403"
+    )
+
+    serve_sign_in_refusal(
+      state,
+      parsed,
+      403,
+      [],
+      @source_not_allowed_body,
+      :source_not_allowed
+    )
   end
 
   # The 429 of a reverse site that signs callers in, for a request from an

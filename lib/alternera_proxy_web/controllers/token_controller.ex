@@ -14,8 +14,10 @@ defmodule AlterneraProxyWeb.TokenController do
 
   The answer is RFC 6749 §5.1 JSON (`access_token`, `token_type: Bearer`,
   `expires_in`, `scope` when any) or a §5.2 error: 401 with
-  `WWW-Authenticate` for `invalid_client`, 400 for the others, 429 for an
-  address refused too often. Every answer carries `Cache-Control: no-store`.
+  `WWW-Authenticate` for `invalid_client`, 403 `access_denied` for a client
+  outside its proxy user's allowed networks (`Proxy.CallerNetworks`; the
+  address is the one `AlterneraProxyWeb.Plugs.ClientIp` resolved), 400 for
+  the others, 429 for an address refused too often. Every answer carries `Cache-Control: no-store`.
 
   Unauthenticated and outside every pipeline, as the key set is, because a
   client calls it with no session. A failed client authentication counts
@@ -37,7 +39,8 @@ defmodule AlterneraProxyWeb.TokenController do
          {:ok, params} <- form(conn),
          :ok <- grant_type(params),
          {:ok, credentials} <- credentials(conn, params),
-         {:ok, token} <- AccessToken.issue(tenant_id, Map.merge(params, credentials)) do
+         {:ok, token} <-
+           AccessToken.issue(tenant_id, Map.merge(params, credentials), conn.remote_ip) do
       body =
         %{access_token: token.access_token, token_type: "Bearer", expires_in: token.expires_in}
         |> then(&if(token.scope, do: Map.put(&1, :scope, token.scope), else: &1))
@@ -161,6 +164,7 @@ defmodule AlterneraProxyWeb.TokenController do
   end
 
   defp status("invalid_client"), do: 401
+  defp status("access_denied"), do: 403
   defp status("server_error"), do: 500
   defp status(_code), do: 400
 

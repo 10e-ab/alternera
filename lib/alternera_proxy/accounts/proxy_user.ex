@@ -77,6 +77,7 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
       :token_scopes,
       :all_reverse_sites,
       :reverse_site_ids,
+      :allowed_networks,
       :pipelines_may_act_as,
       :mock_version,
       :spy_version,
@@ -165,6 +166,7 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
         :token_scopes,
         :all_reverse_sites,
         :reverse_site_ids,
+        :allowed_networks,
         :usage_plan_id,
         :test_control_headers,
         :relay_client_address,
@@ -234,6 +236,7 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
         :token_scopes,
         :all_reverse_sites,
         :reverse_site_ids,
+        :allowed_networks,
         :usage_plan_id,
         :test_control_headers,
         :relay_client_address,
@@ -365,12 +368,20 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
 
     # Groups (what `caller_group` conditions match on), the scopes the
     # token endpoint may grant, the reverse sites a user may sign in at and
-    # its usage plan are part of the licensed client auth. Moving them back to their
+    # its usage plan and the networks it may call from are part of the
+    # licensed client auth. Moving them back to their
     # defaults stays free, so a lapsed installation can still empty them.
     policy [
       action_type([:create, :update]),
       {AlterneraProxy.Policies.ChangingAnyAttribute,
-       attributes: [:groups, :token_scopes, :all_reverse_sites, :reverse_site_ids, :usage_plan_id]}
+       attributes: [
+         :groups,
+         :token_scopes,
+         :all_reverse_sites,
+         :reverse_site_ids,
+         :allowed_networks,
+         :usage_plan_id
+       ]}
     ] do
       forbid_unless {AlterneraProxy.Policies.FeatureEnabled, feature: :client_auth}
       authorize_if always()
@@ -410,6 +421,9 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
   end
 
   changes do
+    # Before the cache invalidation below, so a refused entry stops the write.
+    change AlterneraProxy.Accounts.Changes.NormalizeAllowedNetworks, on: [:create, :update]
+
     change {AlterneraProxy.Accounts.Changes.BroadcastCallerLimitsChanged,
             attributes: [:usage_plan_id]},
            on: [:create, :update, :destroy]
@@ -478,15 +492,19 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
       allow_nil? false
       default [:password]
       public? true
-      constraints items: [one_of: [:password, :ip, :client_cert]]
+      constraints items: [one_of: [:password, :api_key, :jwt, :client_cert, :ip]]
 
       description """
-      Authentication methods enabled for this proxy user on the forward
-      proxy port: :password (basic auth credentials), :ip (allowlisted
-      source IP), and/or :client_cert (mTLS client certificate bound to this
-      user). Combined with `auth_match` to determine how multiple selected
-      methods combine. None means the user does not sign in at the forward
-      door at all: a client of reverse sites only, through its API keys.
+      How this proxy user proves who it is, at both doors
+      (`Accounts.SignInMethods`): :password (basic auth credentials, forward
+      proxy port), :api_key (its API keys, and the tenant's tokens minted
+      from one, at reverse sites and the token endpoint), :jwt (a trusted
+      issuer's token for one of its subjects, at reverse sites),
+      :client_cert (an access certificate bound to this user, at both) and
+      :ip (one of its reserved addresses, at the forward port and at reverse
+      sites that accept the client address). Each door checks the methods it
+      can; `auth_match` says how they combine. None means the user signs in
+      nowhere.
       """
     end
 
@@ -497,10 +515,11 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
       constraints one_of: [:any, :all]
 
       description """
-      How the selected `auth_methods` combine: :any means any single
-      selected method authenticates the request (logical OR); :all means
-      every selected method must pass AND resolve to the same proxy user
-      (logical AND).
+      How the selected `auth_methods` combine at each door: :any means one
+      method the door can check signs the user in (logical OR); :all means
+      every selected method the door can check must pass AND resolve to the
+      same proxy user (logical AND). :api_key and :jwt share the
+      Authorization header, so under :all they count as one: either.
       """
     end
 
@@ -562,6 +581,25 @@ defmodule AlterneraProxy.Accounts.ProxyUser do
       The reverse sites this user's API keys sign in at, when
       `all_reverse_sites` is off. An id that names no site of the tenant
       opens nothing.
+      """
+    end
+
+    attribute :allowed_networks, {:array, :string} do
+      allow_nil? false
+      default []
+      public? true
+      constraints max_length: 32
+
+      description """
+      The networks this proxy user may call from, "Only from" in the proxy
+      user form: IP addresses or CIDR
+      blocks (`203.0.113.0/24`, `2001:db8::/32`), at most 32. Empty, the
+      user may call from anywhere. Set, a request whose client address is in
+      none of them is refused with 403 after the user signed in, by any
+      method, at a reverse site, at the forward proxy port and at the
+      tenant's token endpoint. A block is a restriction only: unlike a
+      reserved IP address it never signs anyone in, so two users may name
+      the same network. Entries are stored in canonical form.
       """
     end
 

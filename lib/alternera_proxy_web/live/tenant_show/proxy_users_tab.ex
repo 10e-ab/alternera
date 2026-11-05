@@ -170,7 +170,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
     auth_methods = parse_auth_methods(form_params)
     auth_match = parse_auth_match(form_params["auth_match"])
 
-    if auth_methods == [] and not no_auth_methods_allowed?() do
+    if auth_methods == [] do
       socket =
         socket
         |> assign(:create_proxy_user_form, form_params)
@@ -192,6 +192,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
                |> Map.merge(pipelines_grant_change(form_params, socket))
                |> Map.merge(groups_change(form_params))
                |> Map.merge(token_scopes_change(form_params))
+               |> Map.merge(allowed_networks_change(form_params))
                |> Map.merge(reverse_sites_change(form_params))
                |> Map.merge(usage_plan_change(form_params, socket.assigns.usage_plans))
              ),
@@ -256,6 +257,8 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
           "display_name" => proxy_user.display_name,
           "method_password" => to_string(:password in proxy_user.auth_methods),
           "method_ip" => to_string(:ip in proxy_user.auth_methods),
+          "method_api_key" => to_string(:api_key in proxy_user.auth_methods),
+          "method_jwt" => to_string(:jwt in proxy_user.auth_methods),
           "method_client_cert" => to_string(:client_cert in proxy_user.auth_methods),
           "auth_match" => Atom.to_string(proxy_user.auth_match),
           "test_control_headers" => to_string(proxy_user.test_control_headers == true),
@@ -263,6 +266,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
           "relay_client_address" => to_string(proxy_user.relay_client_address == true),
           "groups" => Enum.join(proxy_user.groups || [], ", "),
           "token_scopes" => Enum.join(proxy_user.token_scopes || [], " "),
+          "allowed_networks" => Enum.join(proxy_user.allowed_networks || [], ", "),
           "all_reverse_sites" => to_string(proxy_user.all_reverse_sites == true),
           "reverse_site_ids" => proxy_user.reverse_site_ids || [],
           "usage_plan_id" => proxy_user.usage_plan_id || ""
@@ -346,7 +350,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
       is_nil(proxy_user) ->
         {:noreply, socket}
 
-      auth_methods == [] and not no_auth_methods_allowed?() ->
+      auth_methods == [] ->
         socket =
           socket
           |> assign(:edit_proxy_user_form, form_params)
@@ -368,6 +372,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
                  |> Map.merge(pipelines_grant_change(form_params, socket))
                  |> Map.merge(groups_change(form_params))
                  |> Map.merge(token_scopes_change(form_params))
+                 |> Map.merge(allowed_networks_change(form_params))
                  |> Map.merge(reverse_sites_change(form_params))
                  |> Map.merge(usage_plan_change(form_params, socket.assigns.usage_plans))
                ),
@@ -1001,6 +1006,8 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
     %{
       "display_name" => "",
       "method_password" => "true",
+      "method_api_key" => "false",
+      "method_jwt" => "false",
       "method_ip" => "false",
       "method_client_cert" => "false",
       "auth_match" => "any",
@@ -1009,23 +1016,32 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
       "relay_client_address" => "false",
       "groups" => "",
       "token_scopes" => "",
+      "allowed_networks" => "",
       "all_reverse_sites" => "false",
       "reverse_site_ids" => [],
       "usage_plan_id" => ""
     }
   end
 
+  # The rows of the method list: form key, method, label, where it signs in.
+  @method_rows [
+    {"method_password", :password, "Password", "Forward proxy port"},
+    {"method_api_key", :api_key, "API key",
+     "Reverse sites and the token endpoint; keys are on the user's row"},
+    {"method_jwt", :jwt, "Token from a trusted issuer",
+     "Reverse sites, for the user's issuer subjects"},
+    {"method_client_cert", :client_cert, "Client certificate",
+     "Forward proxy port and reverse sites"},
+    {"method_ip", :ip, "IP address",
+     "Forward proxy port, and reverse sites that accept Client address. Single " <>
+       "addresses, each reserved by one user, under Manage IP addresses"}
+  ]
+
   # HTML checkboxes don't submit when unchecked — each checkbox is paired with
   # a hidden "false" input, so every method key is always present as
   # "true"/"false". Filtering on == "true" is robust to missing keys too.
   defp parse_auth_methods(form_params) do
-    [
-      {"method_password", :password},
-      {"method_ip", :ip},
-      {"method_client_cert", :client_cert}
-    ]
-    |> Enum.filter(fn {key, _method} -> form_params[key] == "true" end)
-    |> Enum.map(fn {_key, method} -> method end)
+    for {key, method, _label, _where} <- @method_rows, form_params[key] == "true", do: method
   end
 
   # The box has the same hidden "false" partner as the method checkboxes, so
@@ -1083,6 +1099,21 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
       text when is_binary(text) ->
         if AlterneraProxy.Licensing.feature_enabled?(:client_auth),
           do: %{token_scopes: text |> String.split([" ", ","], trim: true) |> Enum.uniq()},
+          else: %{}
+
+      _ ->
+        %{}
+    end
+  end
+
+  # What a submit changes about `allowed_networks`, gated as `groups_change/1`.
+  # Space-, comma- or newline-separated; the resource checks each entry and
+  # stores it in canonical form.
+  defp allowed_networks_change(form_params) do
+    case form_params["allowed_networks"] do
+      text when is_binary(text) ->
+        if AlterneraProxy.Licensing.feature_enabled?(:client_auth),
+          do: %{allowed_networks: String.split(text, [" ", ",", "\n", "\r"], trim: true)},
           else: %{}
 
       _ ->
@@ -1157,7 +1188,6 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
   # sites, with an API key, which is the licensed client auth. Without that
   # licence such a user could do nothing at all, so the modals keep asking
   # for a method.
-  defp no_auth_methods_allowed?, do: AlterneraProxy.Licensing.feature_enabled?(:client_auth)
 
   # The tenant's reverse sites, offered by the Reverse sites field. Read when
   # a modal opens, and only while the field is shown.
@@ -1515,9 +1545,8 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
       :password in auth_methods ->
         "Proxy user created! Save these credentials - the password won't be shown again."
 
-      auth_methods == [] ->
-        "Proxy user created! It has no forward sign-in method: create an API key for it " <>
-          "to sign in at reverse sites."
+      :api_key in auth_methods ->
+        "Proxy user created! Create an API key for it on its row to sign in at reverse sites."
 
       true ->
         "Proxy user created! Password authentication is not enabled for this user."
@@ -1734,6 +1763,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
         :pipelines_may_act_as,
         :groups,
         :token_scopes,
+        :allowed_networks,
         :all_reverse_sites,
         :reverse_site_ids,
         :mock_version,
@@ -1886,6 +1916,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
         # to land, for the same reason as the pins below.
         :groups,
         :token_scopes,
+        :allowed_networks,
         :all_reverse_sites,
         :reverse_site_ids,
         # Prefills the Usage plan select, and has to be loaded for No plan
@@ -1991,6 +2022,8 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
   defp interpolate_error_vars(message, _vars), do: message
 
   defp format_auth_method(:password), do: "Password"
+  defp format_auth_method(:api_key), do: "API key"
+  defp format_auth_method(:jwt), do: "Issuer token"
   defp format_auth_method(:ip), do: "IP"
   defp format_auth_method(:client_cert), do: "Cert"
   defp format_auth_method(other), do: to_string(other)
@@ -2000,7 +2033,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
 
   # Summary line for the one-time credentials box, e.g. "Password" or
   # "all of: Password + Cert".
-  defp format_auth_summary([], _match), do: "None (reverse sites only, with an API key)"
+  defp format_auth_summary([], _match), do: "None (signs in nowhere)"
   defp format_auth_summary([method], _match), do: format_auth_method(method)
 
   defp format_auth_summary(methods, match) when is_list(methods) do
@@ -2014,73 +2047,54 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
   attr :assignable_certificates, :list, default: []
   attr :selected_cert_ids, :list, default: []
 
-  attr :allow_none, :boolean,
+  attr :client_auth, :boolean,
     default: false,
-    doc: "licensed client auth: a user with no method signs in only at reverse sites"
+    doc: "licensed client auth: offer the methods only a reverse site checks"
 
-  # Shared auth-method checkboxes + any/all control for the create and edit
-  # modals. Each checkbox is paired with a hidden "false" input so unchecked
-  # boxes still submit a value.
+  # How the user proves who it is, at both doors (`Accounts.SignInMethods`),
+  # and how the methods combine, for the create and edit modals. Each
+  # checkbox is paired with a hidden "false" input so unchecked boxes still
+  # submit a value. Without the client auth licence the reverse-only methods
+  # are not offered, and a hidden input keeps what the user has.
   defp auth_methods_fields(assigns) do
+    assigns = assign(assigns, :rows, @method_rows)
+
     ~H"""
-    <div>
+    <div id={"#{@id_prefix}_sign_in"}>
       <span class="block text-sm font-medium text-gray-700 dark:text-gray-300">
-        Authentication Methods
-        <span :if={!@allow_none} class="text-red-600 dark:text-red-300">*</span>
+        How this user signs in <span class="text-red-600 dark:text-red-300">*</span>
       </span>
+      <p id={"#{@id_prefix}_methods_hint"} class="mt-0.5 text-xs text-gray-500 dark:text-gray-300">
+        What proves who the caller is. Each door checks the methods it can.
+      </p>
       <div class="mt-2 space-y-2">
-        <label class="flex items-center gap-2">
-          <input type="hidden" name={"#{@name}[method_password]"} value="false" />
-          <input
-            type="checkbox"
-            id={"#{@id_prefix}_method_password"}
-            name={"#{@name}[method_password]"}
-            value="true"
-            checked={@form["method_password"] == "true"}
-            class="alternera-check"
-          />
-          <span class="text-sm text-gray-700 dark:text-gray-300">Password</span>
-        </label>
-        <label class="flex items-center gap-2">
-          <input type="hidden" name={"#{@name}[method_ip]"} value="false" />
-          <input
-            type="checkbox"
-            id={"#{@id_prefix}_method_ip"}
-            name={"#{@name}[method_ip]"}
-            value="true"
-            checked={@form["method_ip"] == "true"}
-            class="alternera-check"
-          />
-          <span class="text-sm text-gray-700 dark:text-gray-300">IP address</span>
-        </label>
-        <label class="flex items-center gap-2">
-          <input type="hidden" name={"#{@name}[method_client_cert]"} value="false" />
-          <input
-            type="checkbox"
-            id={"#{@id_prefix}_method_client_cert"}
-            name={"#{@name}[method_client_cert]"}
-            value="true"
-            checked={@form["method_client_cert"] == "true"}
-            class="alternera-check"
-          />
-          <span class="text-sm text-gray-700 dark:text-gray-300">Client certificate</span>
-        </label>
+        <%= for {key, method, label, where} <- @rows do %>
+          <%= if @client_auth or method not in [:api_key, :jwt] do %>
+            <div>
+              <label class="flex items-center gap-2">
+                <input type="hidden" name={"#{@name}[#{key}]"} value="false" />
+                <input
+                  type="checkbox"
+                  id={"#{@id_prefix}_#{key}"}
+                  name={"#{@name}[#{key}]"}
+                  value="true"
+                  checked={@form[key] == "true"}
+                  class="alternera-check"
+                />
+                <span class="text-sm text-gray-700 dark:text-gray-300">{label}</span>
+              </label>
+              <p
+                id={"#{@id_prefix}_#{key}_hint"}
+                class="ml-6 text-xs text-gray-500 dark:text-gray-300"
+              >
+                {where}
+              </p>
+            </div>
+          <% else %>
+            <input type="hidden" name={"#{@name}[#{key}]"} value={@form[key] || "false"} />
+          <% end %>
+        <% end %>
       </div>
-      <p
-        :if={!@allow_none}
-        id={"#{@id_prefix}_methods_hint"}
-        class="mt-1 text-xs text-gray-500 dark:text-gray-300"
-      >
-        Select at least one authentication method
-      </p>
-      <p
-        :if={@allow_none}
-        id={"#{@id_prefix}_no_methods_hint"}
-        class="mt-1 text-xs text-gray-500 dark:text-gray-300"
-      >
-        These sign in at the forward proxy. With none selected, the user signs in only at
-        reverse sites, with an API key.
-      </p>
     </div>
 
     <div>
@@ -2097,7 +2111,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
             checked={@form["auth_match"] != "all"}
             class="alternera-radio"
           />
-          <span class="text-sm text-gray-700 dark:text-gray-300">Any selected method (OR)</span>
+          <span class="text-sm text-gray-700 dark:text-gray-300">Any ticked method (OR)</span>
         </label>
         <label class="flex items-center gap-2">
           <input
@@ -2108,9 +2122,14 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
             checked={@form["auth_match"] == "all"}
             class="alternera-radio"
           />
-          <span class="text-sm text-gray-700 dark:text-gray-300">All selected methods (AND)</span>
+          <span class="text-sm text-gray-700 dark:text-gray-300">All ticked methods (AND)</span>
         </label>
       </div>
+      <p id={"#{@id_prefix}_auth_match_hint"} class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+        Per door: Any lets one method that door checks sign the user in; All asks for every
+        ticked method that door checks. An API key and an issuer's token share a header, so
+        under All either one counts.
+      </p>
     </div>
 
     <%= if @form["method_client_cert"] == "true" do %>
@@ -2309,6 +2328,44 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
         The scopes the tenant's token endpoint may grant this user, separated by spaces or
         commas; a token request that names none gets them all. At most 32, without quotes or
         backslashes.
+      </p>
+    </div>
+    """
+  end
+
+  attr :form, :map, required: true
+  attr :name, :string, required: true
+  attr :id_prefix, :string, required: true
+
+  # The Only from field (`allowed_networks`) of the create and edit modals, rendered like
+  # Groups only while `@client_auth_licensed?` holds.
+  defp allowed_networks_field(assigns) do
+    ~H"""
+    <div id={"#{@id_prefix}_allowed_networks_field"}>
+      <label
+        for={"#{@id_prefix}_allowed_networks"}
+        class="block text-sm font-medium text-gray-700 dark:text-gray-300"
+      >
+        Only from
+      </label>
+      <input
+        type="text"
+        id={"#{@id_prefix}_allowed_networks"}
+        name={"#{@name}[allowed_networks]"}
+        value={@form["allowed_networks"]}
+        class="alternera-input mt-1 block w-full font-mono"
+        placeholder="e.g., 203.0.113.0/24, 2001:db8::/32"
+        autocomplete="off"
+        aria-describedby={"#{@id_prefix}_allowed_networks_hint"}
+      />
+      <p
+        id={"#{@id_prefix}_allowed_networks_hint"}
+        class="mt-1 text-xs text-gray-500 dark:text-gray-300"
+      >
+        Where this user may call from, whatever signed it in: a request from anywhere else
+        is refused with 403. Empty: from anywhere. IP addresses or CIDR blocks, separated by
+        commas or spaces; at most 32. Never signs anyone in; several users may share a
+        network.
       </p>
     </div>
     """

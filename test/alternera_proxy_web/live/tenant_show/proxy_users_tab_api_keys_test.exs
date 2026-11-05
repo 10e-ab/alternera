@@ -265,7 +265,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTabApiKeysTest do
       :ok
     end
 
-    test "create stores the chosen sites, with no forward method", %{
+    test "create stores the chosen sites, with only the API key method", %{
       conn: conn,
       tenant: tenant
     } do
@@ -278,12 +278,14 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTabApiKeysTest do
       view = open_tab(conn, tenant)
       open_create_modal(view)
 
-      assert has_element?(view, "#create_proxy_user_no_methods_hint", "API key")
+      assert has_element?(view, "#create_proxy_user_method_api_key")
+      assert has_element?(view, "#create_proxy_user_method_jwt")
       assert has_element?(view, "#create_proxy_user_reverse_site_#{site_a.id}")
 
       submit_create(view, %{
         "display_name" => "Reverse client",
         "method_password" => "false",
+        "method_api_key" => "true",
         "method_ip" => "false",
         "method_client_cert" => "false",
         "all_reverse_sites" => "false",
@@ -292,12 +294,12 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTabApiKeysTest do
 
       refute has_element?(view, "#create-proxy-user-error")
       assert [user] = tenant_proxy_users(tenant)
-      assert user.auth_methods == []
+      assert user.auth_methods == [:api_key]
       assert user.all_reverse_sites == false
       assert user.reverse_site_ids == [site_a.id]
 
       assert_eventually(fn ->
-        assert has_element?(view, "#proxy-user-no-forward-methods-#{user.id}")
+        assert has_element?(view, "#proxy-user-auth-method-api_key-#{user.id}")
       end)
 
       assert has_element?(view, "#proxy-user-reverse-sign-in-#{user.id}")
@@ -360,7 +362,10 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTabApiKeysTest do
       assert reload_user(user, tenant).reverse_site_ids == []
     end
 
-    test "edit can drop every forward method", %{conn: conn, tenant: tenant} do
+    test "edit can trade every forward method for an API key, not for nothing", %{
+      conn: conn,
+      tenant: tenant
+    } do
       user = create_proxy_user(tenant, %{})
       view = open_tab(conn, tenant)
 
@@ -372,8 +377,17 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTabApiKeysTest do
       })
       |> render_submit()
 
+      assert has_element?(view, "#edit-proxy-user-error", "at least one")
+      assert reload_user(user, tenant).auth_methods == [:password]
+
+      view
+      |> form("form#edit-proxy-user-form", %{
+        "edit_proxy_user_form" => %{"method_password" => "false", "method_api_key" => "true"}
+      })
+      |> render_submit()
+
       refute has_element?(view, "#edit-proxy-user-error")
-      assert reload_user(user, tenant).auth_methods == []
+      assert reload_user(user, tenant).auth_methods == [:api_key]
     end
   end
 
@@ -391,7 +405,8 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTabApiKeysTest do
       open_create_modal(view)
 
       refute has_element?(view, "#create_proxy_user_reverse_sites_field")
-      refute has_element?(view, "#create_proxy_user_no_methods_hint")
+      refute has_element?(view, "#create_proxy_user_method_api_key")
+      refute has_element?(view, "#create_proxy_user_method_jwt")
       assert has_element?(view, "#create_proxy_user_methods_hint")
 
       submit_create(view, %{

@@ -49,6 +49,8 @@ defmodule AlterneraProxy.TrustedProxies do
   not the internet.
   """
 
+  alias AlterneraProxy.IpBlock
+
   # Read on every request, written once at boot.
   @trusted_key {__MODULE__, :trusted_proxies}
 
@@ -115,97 +117,16 @@ defmodule AlterneraProxy.TrustedProxies do
   end
 
   defp parse_block!(entry) do
-    {address, prefix} =
-      case String.split(entry, "/", parts: 2) do
-        [address] -> {address, nil}
-        [address, prefix] -> {address, prefix}
-      end
-
-    case {parse_address(address), prefix} do
-      {nil, _} ->
-        raise ArgumentError,
-              "WEB_TRUSTED_PROXIES: #{inspect(entry)} is not an IP address or CIDR block"
-
-      {ip, nil} ->
-        {ip, full_prefix(ip)}
-
-      {ip, prefix} ->
-        {ip, parse_prefix!(prefix, ip, entry)}
+    case IpBlock.parse(entry) do
+      {:ok, block} -> block
+      {:error, reason} -> raise ArgumentError, "WEB_TRUSTED_PROXIES: #{reason}"
     end
   end
 
-  defp parse_prefix!(prefix, ip, entry) do
-    max = full_prefix(ip)
+  defp parse_address(value), do: IpBlock.parse_address(value)
 
-    case Integer.parse(prefix) do
-      {length, ""} when length >= 0 and length <= max ->
-        length
-
-      _ ->
-        raise ArgumentError,
-              "WEB_TRUSTED_PROXIES: #{inspect(entry)} has a prefix length outside 0..#{max}"
-    end
-  end
-
-  defp full_prefix(ip) when tuple_size(ip) == 4, do: 32
-  defp full_prefix(ip) when tuple_size(ip) == 8, do: 128
-
-  defp parse_address(value) when is_binary(value) do
-    case value
-         |> String.trim()
-         |> strip_brackets()
-         |> String.to_charlist()
-         |> :inet.parse_address() do
-      {:ok, ip} -> normalize(ip)
-      {:error, _} -> nil
-    end
-  end
-
-  defp parse_address(_), do: nil
-
-  # A bracketed literal is how a port-carrying IPv6 entry is written; the port
-  # itself is not part of the address and is dropped by the parse.
-  defp strip_brackets("[" <> rest) do
-    rest |> String.split("]", parts: 2) |> hd()
-  end
-
-  defp strip_brackets(value), do: value
-
-  # An IPv4-mapped IPv6 address (`::ffff:10.0.0.1`) is the same host as its
-  # IPv4 form, and a dual-stack listener reports peers either way — so both
-  # sides of a comparison are folded to IPv4 first.
-  defp normalize({0, 0, 0, 0, 0, 0xFFFF, ab, cd}) do
-    <<a, b>> = <<ab::16>>
-    <<c, d>> = <<cd::16>>
-    {a, b, c, d}
-  end
-
-  defp normalize(ip), do: ip
-
-  defp trusted?(ip, trusted) when is_tuple(ip) do
-    ip = normalize(ip)
-    Enum.any?(trusted, fn {block, prefix} -> in_block?(ip, block, prefix) end)
-  end
-
+  defp trusted?(ip, trusted) when is_tuple(ip), do: IpBlock.member?(ip, trusted)
   defp trusted?(_ip, _trusted), do: false
-
-  defp in_block?(ip, block, prefix) when tuple_size(ip) == tuple_size(block) do
-    bits = bit_size_of(ip)
-    <<ip_prefix::bitstring-size(^prefix), _::bitstring>> = encode(ip, bits)
-    <<block_prefix::bitstring-size(^prefix), _::bitstring>> = encode(block, bits)
-    ip_prefix == block_prefix
-  end
-
-  defp in_block?(_ip, _block, _prefix), do: false
-
-  defp bit_size_of(ip) when tuple_size(ip) == 4, do: 8
-  defp bit_size_of(ip) when tuple_size(ip) == 8, do: 16
-
-  defp encode(ip, bits) do
-    ip
-    |> Tuple.to_list()
-    |> Enum.reduce(<<>>, fn part, acc -> <<acc::bitstring, part::size(bits)>> end)
-  end
 
   @doc """
   Parses `WEB_TRUSTED_PROXIES` and installs the result for this node. Called

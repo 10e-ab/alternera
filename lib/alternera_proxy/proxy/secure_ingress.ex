@@ -42,6 +42,7 @@ defmodule AlterneraProxy.Proxy.SecureIngress do
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.Proxy.Authenticator
   alias AlterneraProxy.Proxy.AuthRateLimiter
+  alias AlterneraProxy.Proxy.CallerNetworks
   alias AlterneraProxy.Proxy.CertificateErrorRecorder
   alias AlterneraProxy.Proxy.Connect
   alias AlterneraProxy.Proxy.ConnectionAdmission
@@ -524,15 +525,22 @@ defmodule AlterneraProxy.Proxy.SecureIngress do
             # allowlist — evaluated here, at handshake time (contract §3).
             # The :password member (if any) is request-scoped and enforced
             # by the dispatcher on the head request.
-            if ip_extra_satisfied?(entry, client_ip) do
-              {:ok,
-               %{
-                 ssl_socket: ssl_socket,
-                 handshake_duration_us: duration_us,
-                 identity: %{fingerprint: fingerprint, entry: entry}
-               }}
-            else
-              refuse_unmatched_cert(ssl_socket, fingerprint, :ip_mismatch, client_ip)
+            # The user's allowed networks (`Proxy.CallerNetworks`) are a
+            # second layer over every method, the certificate too.
+            cond do
+              not ip_extra_satisfied?(entry, client_ip) ->
+                refuse_unmatched_cert(ssl_socket, fingerprint, :ip_mismatch, client_ip)
+
+              CallerNetworks.check(entry.proxy_user_id, client_ip) != :ok ->
+                refuse_unmatched_cert(ssl_socket, fingerprint, :source_not_allowed, client_ip)
+
+              true ->
+                {:ok,
+                 %{
+                   ssl_socket: ssl_socket,
+                   handshake_duration_us: duration_us,
+                   identity: %{fingerprint: fingerprint, entry: entry}
+                 }}
             end
 
           {:error, reason} ->

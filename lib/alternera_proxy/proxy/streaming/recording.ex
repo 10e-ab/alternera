@@ -1250,6 +1250,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
              :no_upstream,
              :unauthenticated,
              :sign_in_blocked,
+             :source_not_allowed,
              :rate_limited,
              :quota_exceeded
            ] ->

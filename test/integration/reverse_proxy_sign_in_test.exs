@@ -5,7 +5,9 @@ defmodule AlterneraProxy.Integration.ReverseProxySignInTest do
   policy, the key removed before the upstream and the recording see it, a
   refusal answered 401 and recorded as `proxy_refused` / `unauthenticated`,
   ten failed sign-ins from an address answered 429 (`sign_in_blocked`) until
-  the block lapses, and the answer decided per request on a keep-alive
+  the block lapses, a caller outside its proxy user's allowed networks
+  answered 403 (`source_not_allowed`), and the answer decided per request
+  on a keep-alive
   connection. The
   HTTP/2 door's twin is in `ReverseProxyH2Test`.
   """
@@ -37,7 +39,7 @@ defmodule AlterneraProxy.Integration.ReverseProxySignInTest do
 
     user =
       create_proxy_user(tenant, %{
-        auth_methods: [],
+        auth_methods: [:api_key, :jwt, :client_cert],
         groups: ["partners"],
         reverse_site_ids: [site.id]
       })
@@ -132,7 +134,12 @@ defmodule AlterneraProxy.Integration.ReverseProxySignInTest do
           expires_at: DateTime.add(DateTime.utc_now(), -60, :second)
         })
 
-      elsewhere = create_proxy_user(ctx.tenant, %{auth_methods: [], reverse_site_ids: []})
+      elsewhere =
+        create_proxy_user(ctx.tenant, %{
+          auth_methods: [:api_key, :jwt, :client_cert],
+          reverse_site_ids: []
+        })
+
       elsewhere_key = mint_key!(elsewhere, ctx.tenant)
 
       for key <- [plaintext(off), plaintext(expired), elsewhere_key] do
@@ -224,6 +231,42 @@ defmodule AlterneraProxy.Integration.ReverseProxySignInTest do
 
         refute headers =~ ctx.key
       end)
+    end
+
+    test "a caller outside its user's allowed networks gets 403, not counted", ctx do
+      update_user!(ctx.user, %{allowed_networks: ["198.51.100.0/24"]})
+      headers = [{"Host", ctx.host}, {"Authorization", "Bearer " <> ctx.key}]
+
+      # More than the ten failures that block an address: none is counted.
+      for _ <- 1..11 do
+        assert {:ok, %{status: 403, body: "Forbidden"}} =
+                 h1_request(ctx.http_port, "GET", "/outside", headers)
+      end
+
+      assert upstream_request_count(ctx.upstream) == 0
+
+      assert_eventually(fn ->
+        rows =
+          exchange_rows(
+            ctx.tenant.id,
+            "/outside",
+            "status_code, termination, termination_reason, upstream, request_headers::text"
+          )
+
+        assert length(rows) == 11
+
+        for [status, termination, reason, upstream, recorded] <- rows do
+          assert [status, termination, reason, upstream] ==
+                   [403, "proxy_refused", "source_not_allowed", "not_called"]
+
+          refute recorded =~ ctx.key
+        end
+      end)
+
+      update_user!(ctx.user, %{allowed_networks: ["127.0.0.0/8", "::1"]})
+
+      assert {:ok, %{status: 200, body: "upstream-ok"}} =
+               h1_request(ctx.http_port, "GET", "/inside", headers)
     end
 
     test "a request without a key is refused but not counted", ctx do
@@ -331,7 +374,7 @@ defmodule AlterneraProxy.Integration.ReverseProxySignInTest do
     test "refuses another caller with 403, without falling through", ctx do
       other =
         create_proxy_user(ctx.tenant, %{
-          auth_methods: [],
+          auth_methods: [:api_key, :jwt, :client_cert],
           groups: ["ops"],
           all_reverse_sites: true
         })
@@ -474,6 +517,10 @@ defmodule AlterneraProxy.Integration.ReverseProxySignInTest do
 
   defp plaintext(%ProxyUserApiKey{} = key), do: key.__metadata__.plaintext_key
   defp plaintext(key) when is_binary(key), do: key
+
+  defp update_user!(user, attrs) do
+    user |> Ash.Changeset.for_update(:update, attrs) |> Ash.update!(authorize?: false)
+  end
 
   defp update_key!(key, attrs) do
     key |> Ash.Changeset.for_update(:update, attrs) |> Ash.update!(authorize?: false)

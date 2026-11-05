@@ -173,8 +173,17 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
       end
 
       argument :sign_in_methods, {:array, :atom} do
-        description "How callers sign in under optional and required: any of api_key (a proxy user's API key), jwt (a token from one of trusted_issuer_ids), tenant_token (an access token from the tenant's own token endpoint, minted for this site) and client_certificate (a proxy user's registered client certificate, asked for in the TLS handshake). Default [api_key]. Changing it needs the client_auth licensed feature"
-        constraints items: [one_of: [:api_key, :jwt, :tenant_token, :client_certificate]]
+        description "How callers sign in under optional and required: any of api_key (a proxy user's API key), jwt (a token from one of trusted_issuer_ids), tenant_token (an access token from the tenant's own token endpoint, minted for this site), client_certificate (a proxy user's registered client certificate, asked for in the TLS handshake) and client_address (an IP address reserved to a proxy user that signs in by address; only when the request presents no other credential, and only the connection's own address: behind a load balancer it is the balancer's). Default [api_key]. Changing it needs the client_auth licensed feature"
+
+        constraints items: [
+                      one_of: [
+                        :api_key,
+                        :jwt,
+                        :tenant_token,
+                        :client_certificate,
+                        :client_address
+                      ]
+                    ]
       end
 
       argument :trusted_issuer_ids, {:array, :uuid} do
@@ -337,8 +346,17 @@ defmodule AlterneraProxy.Mcp.ReverseProxyTools do
       end
 
       argument :sign_in_methods, {:array, :atom} do
-        description "How callers sign in under optional and required: any of api_key (a proxy user's API key), jwt (a token from one of trusted_issuer_ids), tenant_token (an access token from the tenant's own token endpoint, minted for this site) and client_certificate (a proxy user's registered client certificate, asked for in the TLS handshake). Default [api_key]. Changing it needs the client_auth licensed feature"
-        constraints items: [one_of: [:api_key, :jwt, :tenant_token, :client_certificate]]
+        description "How callers sign in under optional and required: any of api_key (a proxy user's API key), jwt (a token from one of trusted_issuer_ids), tenant_token (an access token from the tenant's own token endpoint, minted for this site), client_certificate (a proxy user's registered client certificate, asked for in the TLS handshake) and client_address (an IP address reserved to a proxy user that signs in by address; only when the request presents no other credential, and only the connection's own address: behind a load balancer it is the balancer's). Default [api_key]. Changing it needs the client_auth licensed feature"
+
+        constraints items: [
+                      one_of: [
+                        :api_key,
+                        :jwt,
+                        :tenant_token,
+                        :client_certificate,
+                        :client_address
+                      ]
+                    ]
       end
 
       argument :trusted_issuer_ids, {:array, :uuid} do

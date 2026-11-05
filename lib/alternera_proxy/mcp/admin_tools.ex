@@ -362,19 +362,23 @@ defmodule AlterneraProxy.Mcp.AdminTools do
 
       argument :auth_methods, {:array, :atom} do
         description """
-        Forward-proxy authentication methods for this user: any subset of
-        password, ip, client_cert. client_cert refers to registered proxy
-        client certificates presented on the secure forward-proxy TLS port.
-        None makes a user that signs in only at reverse sites, with an API
-        key; that requires the client_auth licence.
+        How this user proves who it is, at both doors: any subset of
+        password (forward proxy port), api_key (its API keys and the
+        tenant's tokens minted from one, at reverse sites), jwt (a trusted
+        issuer's token for one of its subjects, at reverse sites),
+        client_cert (a registered access certificate, at both) and ip (a
+        reserved address, at the forward port and at reverse sites that
+        accept the client address). Each door checks the methods it can.
+        api_key and jwt require the client_auth licence. Where the user may
+        call from is allowed_networks, not a method.
         """
 
         default [:password]
-        constraints items: [one_of: [:password, :ip, :client_cert]]
+        constraints items: [one_of: [:password, :api_key, :jwt, :client_cert, :ip]]
       end
 
       argument :auth_match, :atom do
-        description "How the selected methods combine: any (OR, default) or all (AND)"
+        description "How the selected methods combine at each door: any (OR, default) or all (AND, every method the door can check)"
         default :any
         constraints one_of: [:any, :all]
       end
@@ -436,6 +440,19 @@ defmodule AlterneraProxy.Mcp.AdminTools do
         default []
       end
 
+      argument :allowed_networks, {:array, :string} do
+        description """
+        The networks this user may call from: IP addresses or CIDR blocks
+        (203.0.113.0/24, 2001:db8::/32), at most 32. Empty (the default):
+        anywhere. Set: however the user signs in, a request from another
+        address is refused (403 at reverse sites and the token endpoint,
+        407 at the forward port). These never sign anyone in. Requires the
+        client_auth licence.
+        """
+
+        default []
+      end
+
       argument :all_reverse_sites, :boolean do
         description """
         Whether this user's API keys sign in at every reverse site of the
@@ -478,6 +495,7 @@ defmodule AlterneraProxy.Mcp.AdminTools do
             pipelines_may_act_as: input.arguments[:pipelines_may_act_as] || false,
             groups: input.arguments[:groups] || [],
             token_scopes: input.arguments[:token_scopes] || [],
+            allowed_networks: input.arguments[:allowed_networks] || [],
             all_reverse_sites: input.arguments[:all_reverse_sites] || false,
             reverse_site_ids: input.arguments[:reverse_site_ids] || [],
             usage_plan_id: input.arguments[:usage_plan_id]
@@ -535,12 +553,14 @@ defmodule AlterneraProxy.Mcp.AdminTools do
 
       argument :auth_methods, {:array, :atom} do
         description """
-        Updated authentication methods: any subset of password, ip,
-        client_cert (at least one). Adding password to a user that never
-        had one mints a new password, returned once in the response.
+        Updated sign-in methods, as for create_proxy_user: any subset of
+        password, api_key, jwt, client_cert and ip (at least one). Adding
+        password to a user that never had one mints a new password, returned
+        once in the response.
         """
 
-        constraints items: [one_of: [:password, :ip, :client_cert]], min_length: 1
+        constraints items: [one_of: [:password, :api_key, :jwt, :client_cert, :ip]],
+                    min_length: 1
       end
 
       argument :auth_match, :atom do
@@ -590,6 +610,15 @@ defmodule AlterneraProxy.Mcp.AdminTools do
         (omitted = leave unchanged, [] = none). Same form as on
         create_proxy_user. Setting any requires the client_auth licence;
         clearing them never does.
+        """
+      end
+
+      argument :allowed_networks, {:array, :string} do
+        description """
+        Replaces the networks this user may call from (omitted = leave
+        unchanged, [] = anywhere). Same form as on create_proxy_user.
+        Setting any requires the client_auth licence; clearing them never
+        does.
         """
       end
 
@@ -2455,15 +2484,16 @@ defmodule AlterneraProxy.Mcp.AdminTools do
     end)
   end
 
-  # Groups, token scopes, the reverse sites a user's API keys sign in at,
-  # and a user with no forward methods (a reverse-only client) are the
-  # licensed client auth.
+  # Groups, token scopes, allowed networks, the reverse sites a user's API
+  # keys sign in at, and a user with no forward methods (a reverse-only
+  # client) are the licensed client auth.
   # These tools run with authorize?: false, so ProxyUser's policy over them
   # does not apply here: gate explicitly. As in the policy, writing a value
   # back to its default, or the value the user already has, stays free.
   @client_auth_attributes [
     :groups,
     :token_scopes,
+    :allowed_networks,
     :all_reverse_sites,
     :reverse_site_ids,
     :usage_plan_id
@@ -2472,10 +2502,17 @@ defmodule AlterneraProxy.Mcp.AdminTools do
   defp client_auth_gated(user, attrs) do
     gated = Enum.filter(@client_auth_attributes, &client_auth_change?(user, attrs, &1))
 
-    no_methods? =
-      Map.get(attrs, :auth_methods) == [] and (is_nil(user) or user.auth_methods != [])
+    # The methods only a reverse site checks need the licence to add, as
+    # the reverse-site settings do; one the user already has stays.
+    had = if user, do: user.auth_methods || [], else: []
 
-    if no_methods?, do: gated ++ [:auth_methods], else: gated
+    adds_reverse_method? =
+      attrs
+      |> Map.get(:auth_methods, [])
+      |> List.wrap()
+      |> Enum.any?(&(&1 in [:api_key, :jwt] and &1 not in had))
+
+    if adds_reverse_method?, do: gated ++ [:auth_methods], else: gated
   end
 
   defp client_auth_change?(user, attrs, attr) do
@@ -2541,6 +2578,7 @@ defmodule AlterneraProxy.Mcp.AdminTools do
       pipelines_may_act_as: user.pipelines_may_act_as,
       groups: user.groups,
       token_scopes: user.token_scopes,
+      allowed_networks: user.allowed_networks,
       all_reverse_sites: user.all_reverse_sites,
       reverse_site_ids: user.reverse_site_ids,
       usage_plan_id: user.usage_plan_id,

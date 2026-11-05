@@ -93,6 +93,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
   # The body of the 429 to an address blocked for failed sign-ins
   # (`refuse_sign_in_blocked/6`), the same as the HTTP/1.1 door's.
   @sign_in_blocked_body "Too Many Requests"
+
+  # The body of a reverse site's 403 to a caller outside its allowed
+  # networks, as the HTTP/1.1 door's.
+  @source_not_allowed_body "Forbidden"
+
   # Retry-After for the synthesized 503 on bridge `:pool_full` — pool pressure
   # clears on the StreamBudget tick / pool drain cadence (seconds).
   @bridge_retry_after_seconds 2
@@ -1374,6 +1379,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
           AuthRateLimiter.record_failure(client_ip)
           refuse_unauthenticated(state, sid, decoded, end_stream?, arrival, detail)
 
+        {:forbidden, detail} ->
+          refuse_source_not_allowed(state, sid, decoded, end_stream?, arrival, detail)
+
         {:refuse, detail} ->
           refuse_unauthenticated(state, sid, decoded, end_stream?, arrival, detail)
       end
@@ -1450,6 +1458,23 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       @unauthenticated_body,
       headers,
       :unauthenticated
+    })
+  end
+
+  # 403 on the stream of a caller that signed in from an address outside its
+  # proxy user's allowed networks (`Proxy.CallerNetworks`), counting
+  # nothing. Recorded as `proxy_refused` / `source_not_allowed`.
+  defp refuse_source_not_allowed(state, sid, decoded, end_stream?, arrival, detail) do
+    Logger.warning(
+      "[H2HolderCodec] refusing stream #{sid} on reverse site #{state.reverse.site_id}: " <>
+        "#{detail}: 403"
+    )
+
+    refuse_sign_in(state, sid, decoded, end_stream?, arrival, {
+      403,
+      @source_not_allowed_body,
+      [],
+      :source_not_allowed
     })
   end
 

@@ -32,6 +32,7 @@ defmodule AlterneraProxy.SSL.ProxyClientCertStore do
 
   require Logger
 
+  alias AlterneraProxy.Accounts.SignInMethods
   alias AlterneraProxy.SSL.ProxyClientCertificate
   alias AlterneraProxy.SSL.X509
 
@@ -105,10 +106,11 @@ defmodule AlterneraProxy.SSL.ProxyClientCertStore do
 
   @doc """
   Resolve a client certificate presented at reverse site `site_id`
-  (`Proxy.ReverseSignIn`). As `match/1`, but the forward door's method list
-  (`auth_methods`) does not apply: the reverse door asks instead whether the
-  proxy user may sign in at the site (`all_reverse_sites`,
-  `reverse_site_ids`), and `:site_not_allowed` when not.
+  (`Proxy.ReverseSignIn`). As `match/1`, but without the method check:
+  the reverse door asks whether the proxy user may sign in at the site
+  (`all_reverse_sites`, `reverse_site_ids`), `:site_not_allowed` when not,
+  and `ReverseSignIn` then whether the user signs in with a certificate
+  (`Accounts.SignInMethods`).
   """
   @spec match_at_reverse_site(binary(), binary()) ::
           {:ok, entry()} | {:error, match_error() | :site_not_allowed}
@@ -417,7 +419,7 @@ defmodule AlterneraProxy.SSL.ProxyClientCertStore do
     %{
       display_name: proxy_user.display_name,
       proxy_user_active: proxy_user.active == true,
-      auth_methods: proxy_user.auth_methods || [],
+      auth_methods: SignInMethods.forward(proxy_user.auth_methods || []),
       auth_match: proxy_user.auth_match || :any,
       all_reverse_sites: proxy_user.all_reverse_sites == true,
       reverse_site_ids: proxy_user.reverse_site_ids || [],

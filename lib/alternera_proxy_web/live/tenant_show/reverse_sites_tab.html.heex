@@ -556,6 +556,19 @@
               are the proxy users' registered client certificates. A plain HTTP request carries none.
             </.callout>
 
+            <.callout
+              :if={method_checked?(@site_form, "client_address")}
+              id="reverse-site-client-address-note"
+              kind={:warning}
+              size={:sm}
+            >
+              <:title>Only for callers that connect directly</:title>
+              A request that presents no other credential signs in as the proxy user that reserved
+              its address and signs in by address. The address is the connection's own: behind a
+              load balancer every caller has the balancer's, so use this only on a private network
+              where callers reach the proxy directly.
+            </.callout>
+
             <div id="reverse-site-usage-plans" class="space-y-3">
               <.alternera_select
                 id="reverse-site-default-usage-plan"

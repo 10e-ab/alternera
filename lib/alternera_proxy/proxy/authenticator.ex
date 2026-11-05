@@ -18,10 +18,12 @@ defmodule AlterneraProxy.Proxy.Authenticator do
 
   require Logger
   alias AlterneraProxy.Accounts.ProxyUser
+  alias AlterneraProxy.Accounts.SignInMethods
   alias AlterneraProxy.Proxy.ApiKeySignIn
   alias AlterneraProxy.Proxy.AuthRateLimiter
   alias AlterneraProxy.Proxy.CallerAssertion
   alias AlterneraProxy.Proxy.CallerGroups
+  alias AlterneraProxy.Proxy.CallerNetworks
   alias AlterneraProxy.Proxy.InternalAuth
   alias AlterneraProxy.Proxy.JwtSignIn
   alias AlterneraProxy.Settings.Defaults
@@ -88,6 +90,7 @@ defmodule AlterneraProxy.Proxy.Authenticator do
     create_named_table(ip_table)
     CallerGroups.init_cache()
     ApiKeySignIn.init_cache()
+    CallerNetworks.init_cache()
     JwtSignIn.init_cache()
     CallerAssertion.init_cache()
 
@@ -130,7 +133,9 @@ defmodule AlterneraProxy.Proxy.Authenticator do
     start_time = System.monotonic_time(:microsecond)
 
     result =
-      do_authenticate(headers, client_ip)
+      headers
+      |> do_authenticate(client_ip)
+      |> within_networks(client_ip)
 
     duration = System.monotonic_time(:microsecond) - start_time
 
@@ -243,6 +248,30 @@ defmodule AlterneraProxy.Proxy.Authenticator do
         granted.("both")
     end
   end
+
+  # The second layer over a password or a reserved address: a user with
+  # allowed networks (`Proxy.CallerNetworks`) is refused from any other
+  # address. The forward door answers it as it answers every refusal (407,
+  # counted against the address), since it has no response that says a
+  # credential was right but its place was wrong. The proxy's own internal
+  # token names no proxy user and is not checked.
+  defp within_networks({:ok, proxy_user_id, _info} = result, client_ip)
+       when is_binary(proxy_user_id) do
+    case CallerNetworks.check(proxy_user_id, client_ip) do
+      :ok ->
+        result
+
+      {:error, detail} ->
+        Logger.warning("Authentication failed - proxy user #{proxy_user_id}: #{detail}")
+        {:error, :source_not_allowed}
+
+      {:unavailable, detail} ->
+        Logger.warning("Authentication failed - proxy user #{proxy_user_id}: #{detail}")
+        {:error, :authentication_unavailable}
+    end
+  end
+
+  defp within_networks(result, _client_ip), do: result
 
   defp extract_auth_method({:ok, _, %{method: method}}), do: method
   defp extract_auth_method(_), do: nil
@@ -370,6 +399,29 @@ defmodule AlterneraProxy.Proxy.Authenticator do
         false
     end
   end
+
+  @doc """
+  The proxy user that reserved the address `client_ip` (a string), from
+  the IP cache, which holds only users with `:ip` among their methods:
+  who a reverse site that accepts the client address signs a caller in as
+  (`Proxy.ReverseSignIn`), which applies the user's own policy; nil when
+  no user reserved the address.
+  """
+  @spec reserved_address_user(String.t() | nil) ::
+          %{proxy_user_id: String.t(), tenant_id: String.t(), display_name: String.t() | nil}
+          | nil
+  def reserved_address_user(client_ip) when is_binary(client_ip) do
+    case authenticate_by_ip(client_ip) do
+      {:ok, proxy_user_id, _ip, _methods_match, tenant_id, display_name, _mock_version,
+       _spy_version, _pipeline_version} ->
+        %{proxy_user_id: proxy_user_id, tenant_id: tenant_id, display_name: display_name}
+
+      _ ->
+        nil
+    end
+  end
+
+  def reserved_address_user(_client_ip), do: nil
 
   @doc """
   Resolve `Proxy-Authorization` basic credentials to a proxy user WITHOUT
@@ -686,7 +738,7 @@ defmodule AlterneraProxy.Proxy.Authenticator do
         if password_verified?(proxy_user, password) do
           {:ok, proxy_user.id, proxy_user.tenant_id, proxy_user.display_name,
            proxy_user.mock_version, proxy_user.spy_version, proxy_user.compiled_pipelines_version,
-           proxy_user.auth_methods, proxy_user.auth_match}
+           SignInMethods.forward(proxy_user.auth_methods), proxy_user.auth_match}
         else
           Logger.warning("Invalid password for proxy user: #{username}")
           {:error, :invalid_credentials}
@@ -1016,6 +1068,11 @@ defmodule AlterneraProxy.Proxy.Authenticator do
       :client_cert ->
         [:client_cert]
 
+      # Methods of the reverse door (`Accounts.SignInMethods`): this door
+      # cannot check them, so they take no part in its policy.
+      reverse_only when reverse_only in ["api_key", "jwt", :api_key, :jwt] ->
+        []
+
       other ->
         Logger.warning("Unknown auth_method #{inspect(other)} in IP cache load — ignoring")
         []
@@ -1179,6 +1236,7 @@ defmodule AlterneraProxy.Proxy.Authenticator do
 
     CallerGroups.forget(proxy_user_id)
     ApiKeySignIn.forget_user(proxy_user_id)
+    CallerNetworks.forget_user(proxy_user_id)
     JwtSignIn.forget_user(proxy_user_id)
 
     :ok
@@ -1202,6 +1260,7 @@ defmodule AlterneraProxy.Proxy.Authenticator do
 
     CallerGroups.clear()
     ApiKeySignIn.clear()
+    CallerNetworks.clear()
     JwtSignIn.clear()
     CallerAssertion.clear()
 

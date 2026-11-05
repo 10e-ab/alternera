@@ -236,7 +236,12 @@ authentication, does that:
 more methods; a credential of a method not ticked is not looked at, and
 ticking the token method needs at least one issuer ticked under it. Each caller is one of the site's
 [proxy users](members-and-proxy-users.md#signing-in-at-reverse-sites),
-except a token caller the issuer lets in without one:
+except a token caller the issuer lets in without one. The site says
+what it accepts; the proxy user says what it signs in with, under
+[its methods](members-and-proxy-users.md#authentication-methods): a key
+of a user without **API key**, for instance, is refused like a revoked
+one, and a user under **All** must prove here every method a reverse
+site checks.
 
 - **API key**: a proxy user's [API key](members-and-proxy-users.md#api-keys),
   sent as `Authorization: Bearer <key>`. **Key header** names another
@@ -255,6 +260,20 @@ except a token caller the issuer lets in without one:
   The site then asks for a certificate when a client connects over TLS; a
   client that sends none still connects, and its requests are treated as
   carrying no credential. A request over plain HTTP carries none.
+- **Client address**: the address the connection comes from, when it is
+  one of a proxy user's [reserved IP addresses](members-and-proxy-users.md#allowing-a-client-by-ip-address)
+  and that user signs in by address alone here (**IP address** ticked,
+  under **Any**, or the only method a reverse site checks). It counts
+  only for a request that carries no `Authorization` header and no key
+  header: a key or token names its caller, one that fails is refused
+  rather than handed to whoever reserved the address, and a header this
+  site cannot read (`Bearer wrong`) gets `401` like any request without
+  a credential. Under **All** the address is also how a user that needs
+  **IP address** proves it next to a key. The site sees the address of the connection itself, never an
+  `X-Forwarded-For` header, so behind a load balancer every caller has
+  the balancer's. Tick it only for callers that reach the proxy
+  directly, such as services on a private network; the form warns when it
+  is ticked.
 
 Under Optional, a bearer token that is neither a key nor a token of a
 trusted issuer or of the tenant is meant for the upstream and goes there as it came. A
@@ -278,7 +297,8 @@ a [Caller Group](pipelines.md#conditions) condition matches the caller's
 groups, a pipeline's
 [access settings](pipelines.md#who-may-run-a-pipeline) refuse a caller
 they do not name or that lacks a scope, and the exchange records **Auth
-Method** (`api_key`, `jwt`, `tenant_token` or `client_certificate`) and the proxy user.
+Method** (`api_key`, `jwt`, `tenant_token`, `client_certificate` or
+`client_address`) and the proxy user.
 A step's templates read the caller as variables, and a script as
 `req.caller` (nil for an anonymous caller):
 
@@ -286,7 +306,7 @@ A step's templates read the caller as variables, and a script as
 |---|---|
 | `${caller.id}` | The proxy user's id; empty for a token caller mapped to none |
 | `${caller.name}` | The proxy user's name, or the token's subject |
-| `${caller.method}` | How it signed in: `api_key`, `jwt`, `tenant_token`, `client_certificate`, or the forward door's method |
+| `${caller.method}` | How it signed in: `api_key`, `jwt`, `tenant_token`, `client_certificate`, `client_address`, or the forward door's method |
 | `${caller.subject}` | The token's subject, for a caller that signed in with a token |
 | `${caller.issuer}` | The `iss` of that token |
 | `${caller.groups}` | Its groups, joined with a comma |
@@ -331,13 +351,21 @@ both numbers, and each node counts on its own. The address is the one the
 connection comes from, so behind a load balancer every caller shares the
 balancer's, and one caller guessing keys blocks them all.
 
+A proxy user with networks under [**Only from**](members-and-proxy-users.md#limiting-where-a-user-may-call-from)
+signs in only from them. A caller whose credential signs in, by any
+method, from an address outside them gets `403 Forbidden` before any
+pipeline runs, recorded as **Proxy refused** with the reason
+`source_not_allowed`. The credential was right, so this does not count
+towards the per-address block. A token caller mapped to no proxy user
+has no networks to check.
+
 The list shows a site that signs callers in with a **Sign-in: optional**
 or **Sign-in: required** badge. A site keeps its sign-in policy if the
 licence lapses, and its credentials keep signing in: a protected API does
 not open by itself. Changing the policy then needs the licence, except
 going back to Open. Over the MCP tools the fields are `sign_in` (`open`,
 `optional`, `required`), `sign_in_methods` (`api_key`, `jwt`,
-`tenant_token`, `client_certificate`), `api_key_header`, `trusted_issuer_ids` and
+`tenant_token`, `client_certificate`, `client_address`), `api_key_header`, `trusted_issuer_ids` and
 `pass_token_upstream` on `create_reverse_site` and `update_reverse_site`.
 
 A change to a key, a token subject, a trusted issuer or a proxy user
@@ -429,9 +457,16 @@ The answer is `{"access_token": …, "token_type": "Bearer",
 "expires_in": 600, "scope": …}`, never cached. A refusal is an OAuth
 error: `401` with `invalid_client` for credentials that do not sign in,
 `400` with `invalid_scope`, `invalid_target` (no site fits),
-`unsupported_grant_type` or `invalid_request`. Failed client
-authentication counts towards the same per-address block as failed proxy
-sign-ins.
+`unsupported_grant_type` or `invalid_request`, and `403` with
+`access_denied` for a client whose proxy user's
+[**Only from**](members-and-proxy-users.md#limiting-where-a-user-may-call-from)
+networks do not hold the address it asks from, and `400` with
+`unauthorized_client` for one whose proxy user does not sign in with
+**API key**. Failed client authentication
+counts towards the same per-address block as failed proxy sign-ins; an
+address outside the networks does not. A token is checked against the
+networks again wherever it is used, so a token carried to another
+network signs in nowhere.
 
 The token is a JWT signed with the tenant's
 [caller assertion key](plugin-assert_caller.md), so an upstream can

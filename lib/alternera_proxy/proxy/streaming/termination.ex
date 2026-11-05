@@ -71,6 +71,9 @@ defmodule AlterneraProxy.Proxy.Streaming.Termination do
   # reverse site that signs callers in, for a request without a key that
   # signs in (`Proxy.ReverseSignIn`), and `sign_in_blocked` its 429 to an
   # address `AuthRateLimiter` blocked after too many that did not.
+  # `source_not_allowed` is its 403 to a caller that signed in from an
+  # address outside its proxy user's allowed networks
+  # (`Proxy.CallerNetworks`).
   # `rate_limited` and `quota_exceeded` are the 429 of a caller over its
   # usage plan's rate or quota (`Proxy.CallerLimits`). `refused_address` is the SSRF guard
   # refusing the address a dial would reach (loopback, private, link-local,
@@ -88,6 +91,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Termination do
     :no_upstream,
     :unauthenticated,
     :sign_in_blocked,
+    :source_not_allowed,
     :rate_limited,
     :quota_exceeded
   ]
