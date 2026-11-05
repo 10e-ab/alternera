@@ -184,13 +184,33 @@ defmodule AlterneraProxyWeb.PipelinesLive.ForEachInlineEditorTest do
 
     save(view, pipeline)
 
-    # `For each: input 2: region is passed twice`, at the second row, which
-    # shows the name.
-    assert has_element?(view, "##{@card}-row-1-loc-source-error", "This input is passed twice")
-    refute has_element?(view, "##{@card}-row-0-loc-source-error")
+    # `For each: input 2: region is passed twice`, under the second row's
+    # name, which it is about, and not under its source.
+    assert has_element?(view, "##{@card}-row-1-name-error", "This input is passed twice")
+    assert has_element?(view, "##{@card}-row-1-name.alternera-input-error[aria-invalid='true']")
+    refute has_element?(view, "##{@card}-row-1-loc-source-error")
+    refute has_element?(view, "##{@card}-row-0-name-error")
     refute has_element?(view, "##{@card}-errors", "input 2")
     assert [%{"settings" => settings}] = stored(pipeline, tenant).before
     refute Map.has_key?(settings, "inputs")
+  end
+
+  test "a refusal of the Each location shows at the Each picker", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    pipeline = create_pipeline(tenant, [inline_loop()])
+    view = open(conn, pipeline)
+
+    # A variable with no name, which the plugin refuses as
+    # `For each: each: …`.
+    id = "#{@card}-loc-source-in"
+    view |> element("##{id}") |> render_change(%{"_target" => [id], id => "vars"})
+    save(view, pipeline)
+
+    assert has_element?(view, "##{@card}-loc-source-error")
+    refute view |> element("##{@card}-loc-source-error") |> render() =~ "For each: each:"
+    refute has_element?(view, "##{@card}-errors")
   end
 
   test "Inline and back to Pipeline keeps the chosen pipeline", %{conn: conn, tenant: tenant} do

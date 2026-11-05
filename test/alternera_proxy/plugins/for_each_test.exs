@@ -109,12 +109,14 @@ defmodule AlterneraProxy.Plugins.ForEachTest do
                ForEach.init(%{"pipeline_id" => "p", "each" => each})
 
       assert {:error, [_]} = ForEach.init(%{"each" => each})
-      assert {:error, ["a for each names the array" <> _]} = ForEach.init(%{"pipeline_id" => "p"})
 
-      assert {:error, [_]} =
+      assert {:error, ["For each: each: name the array it runs over"]} =
+               ForEach.init(%{"pipeline_id" => "p"})
+
+      assert {:error, ["For each: max_items is a whole number" <> _]} =
                ForEach.init(%{"pipeline_id" => "p", "each" => each, "max_items" => 1001})
 
-      assert {:error, [_]} =
+      assert {:error, ["For each: on_item_error is stop or collect" <> _]} =
                ForEach.init(%{"pipeline_id" => "p", "each" => each, "on_item_error" => "skip"})
 
       assert {:error, ["For each: input 2: every iteration sets item and index itself"]} =
@@ -128,7 +130,7 @@ defmodule AlterneraProxy.Plugins.ForEachTest do
                })
     end
 
-    test "name the plugin and the row in a refused input or To row" do
+    test "name the plugin and the place in a refused Each, input or To row" do
       each = %{"in" => "vars", "name" => "list"}
 
       assert {:error, ["For each: input 2: a is passed twice"]} =
@@ -137,6 +139,9 @@ defmodule AlterneraProxy.Plugins.ForEachTest do
                  "each" => each,
                  "inputs" => [%{"name" => "a", "value" => "x"}, %{"name" => "a", "value" => "y"}]
                })
+
+      assert {:error, ["For each: each: a variable needs a name" <> _]} =
+               ForEach.init(%{"pipeline_id" => "p", "each" => %{"in" => "vars", "name" => ""}})
 
       assert {:error, ["For each: To row 1 (size): no output" <> _]} =
                ForEach.init(%{

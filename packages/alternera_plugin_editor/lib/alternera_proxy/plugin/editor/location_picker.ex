@@ -305,24 +305,29 @@ defmodule AlterneraProxy.Plugin.Editor.LocationPicker do
   end
 
   @doc """
-  The role a save error is about (`"source"`, `"target"`, `"input"`), or
-  nil: the plugins word a location's refusal as `Transform source: …`,
-  `Script target: …`, or `Transform: a request step cannot read …` /
-  `… cannot write …` for one its direction does not allow, and a Request
-  step's as `Request: source: …` / `Request: target…`
-  (`Plugin.Location.allowed/3`), and a row of any plugin's To list as
-  `Request: To row 2 (…): …` (whatever the plugin puts before `To row`,
-  `Plugin.Targets.row_error/1`), a target shown at its row by
-  `TargetList` (a one-row list, Transform's, at its target picker), and a
-  Set step's row as `Set value 2: …`, which
+  The role a save error is about (`"source"`, `"target"`, `"input"`,
+  `"each"`), or nil: the plugins word a location's refusal as
+  `Transform source: …`, `Script target: …`, or `Transform: a request
+  step cannot read …` / `… cannot write …` for one its direction does
+  not allow, and a Request step's as `Request: source: …` /
+  `Request: target…` (`Plugin.Location.allowed/3`), and a row of any
+  plugin's To list as `Request: To row 2 (…): …` (whatever the plugin
+  puts before `To row`, `Plugin.Targets.row_error/1`), a target shown at
+  its row by `TargetList` (a one-row list, Transform's, at its target
+  picker), and a Set step's row as `Set value 2: …`, which
   `Plugins.Set.Editor` shows at the row; `"input"` is a Call's or a For
   each's input row, `Call: input 2: …` (`Plugin.RowError`), which the
-  Call editor shows at the input. The pipeline editor leaves these out
-  of the step's error box, since the editor shows them at their row.
+  Call editor shows at the input; `"each"` is a For each's array,
+  `For each: each: …`, shown at its Each picker. The pipeline editor
+  leaves these out of the step's error box, since the editor shows them
+  at their place.
   """
   @spec role_of_error(String.t()) :: String.t() | nil
   def role_of_error(message) when is_binary(message) do
     cond do
+      String.starts_with?(message, "For each: each: ") ->
+        "each"
+
       String.starts_with?(message, [
         "Transform source:",
         "Script source:",
