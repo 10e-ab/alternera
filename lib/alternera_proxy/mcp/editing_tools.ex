@@ -147,10 +147,12 @@ defmodule AlterneraProxy.Mcp.EditingTools do
       Save a joined draft as the pipeline or test. When the draft renames a
       name other pipelines use (an input parameter their Call or For each
       steps pass, an inner parameter the pipelines inside fill, a context
-      name the pipelines inside read), nothing is saved at first: the answer
-      is `committed: false` with `renamed` and `affected`, each affected
-      pipeline's places old and new and what the plan is not sure of. Commit
-      again with `update` to say which to update in the same save.
+      name the pipelines inside read, a variable or a store a step writes),
+      nothing is saved at first: the answer is `committed: false` with
+      `renamed`, `affected` (each affected pipeline's places old and new and
+      what the plan is not sure of) and `notes` (what stays as it is either
+      way). Commit again with `update` to say which to update in the same
+      save.
       """
 
       argument :token, :string, allow_nil?: false, description: "From join_editing_session"
@@ -441,6 +443,7 @@ defmodule AlterneraProxy.Mcp.EditingTools do
            renamed:
              Enum.map(changes, fn {kind, old, new} -> %{kind: kind, from: old, to: new} end),
            affected: Enum.map(items, &affected_json(&1, changes)),
+           notes: RenamePlan.general_notes(edited, changes),
            next:
              ~s|Commit again with update: "all", "none" or the ids of the pipelines to update in the same save.|
          })}

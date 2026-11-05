@@ -13,7 +13,8 @@ defmodule AlterneraProxy.Editing.RenameApply do
       (`expected_updated_at`), like any stale save;
     * when its draft is to take the rename along (`carry?`), the draft row
       gets the renamed document and a log entry (`"rename_input"`,
-      `"rename_inner"`, `"rename_context"`, by the saving person), compare-and-set on the `rev` the plan read
+      `"rename_inner"`, `"rename_context"`, `"rename_store"`, by the saving
+      person), compare-and-set on the `rev` the plan read
       (`Draft`'s `:carry_rename`). A draft that was in step with the stored
       version moves onto the version written here, so opening it shows no
       outside change; one that was not keeps its base, and its editor has
@@ -87,7 +88,7 @@ defmodule AlterneraProxy.Editing.RenameApply do
 
   defp stale_phrase({:input, old, _new}), do: "passes #{old}"
   defp stale_phrase({:inner, _old, new}), do: "does not fill inner parameter #{new}"
-  defp stale_phrase({:context, _old, _new}), do: nil
+  defp stale_phrase({_kind, _old, _new}), do: nil
 
   @doc """
   `writes/4` for `changes` of `edited` (the pipeline being saved), as
@@ -253,8 +254,9 @@ defmodule AlterneraProxy.Editing.RenameApply do
     }
   end
 
-  # The draft's log entry: `rename_input`, `rename_inner` or
-  # `rename_context` for the one kind the draft uses (`rename` for more),
+  # The draft's log entry: `rename_input`, `rename_inner`,
+  # `rename_context` or `rename_store` for the one kind the draft uses
+  # (`rename` for more),
   # naming the names of that kind.
   defp entry(item, opts) do
     kinds = item.draft.sites |> Enum.map(& &1.kind) |> Enum.uniq()
@@ -264,7 +266,7 @@ defmodule AlterneraProxy.Editing.RenameApply do
 
     type =
       case kinds do
-        [kind] when kind in [:input, :inner, :context] -> "rename_#{kind}"
+        [kind] when kind in [:input, :inner, :context, :store] -> "rename_#{kind}"
         _more -> "rename"
       end
 

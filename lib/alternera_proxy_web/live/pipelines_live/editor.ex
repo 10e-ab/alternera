@@ -42,6 +42,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   require Logger
 
   alias AlterneraProxy.Accounts.ProxyUser
+  alias AlterneraProxy.Editing.RenamePlan
   alias AlterneraProxy.Editing.StepRename
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.CallInputs
@@ -239,6 +240,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
           sections
           |> EditorTree.update_node(key, &Map.put(&1, :settings, settings))
           |> with_renamed_outputs(sections, step, settings)
+          |> with_renamed_writes(sections, step, settings)
 
         {:ok,
          socket
@@ -1419,6 +1421,25 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       </div>
     </div>
     """
+  end
+
+  # A variable or a store the step writes under a new name takes the
+  # pipeline's own uses along (`RenamePlan.write_renames/4`,
+  # `EditorTree.rename/5`): the other pipelines follow at save.
+  defp with_renamed_writes(sections, before, step, settings) do
+    old_step = %{
+      "id" => step[:step_id],
+      "plugin" => step.plugin,
+      "settings" => step.settings || %{}
+    }
+
+    new_step = Map.put(old_step, "settings", settings)
+
+    old_step
+    |> RenamePlan.write_renames(new_step, before, sections)
+    |> Enum.reduce(sections, fn {kind, old, new}, acc ->
+      EditorTree.rename(acc, kind, old, new)
+    end)
   end
 
   # A key of the step's output renamed in its declaration (a Script's

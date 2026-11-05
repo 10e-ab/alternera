@@ -70,18 +70,23 @@ defmodule AlterneraProxy.Pipelines.StoreRefs do
         }
   end
 
-  defp step_sites(%{"plugin" => "store", "settings" => %{"store" => name} = settings})
-       when is_binary(name) do
-    case settings["operation"] do
-      op when op in ["get", "list"] -> [{name, :location, :read}]
-      op when op in ["put", "update"] -> [{name, :location, :write}]
-      _other -> []
-    end
-  end
-
+  # A stored step has string keys, an editor's tree node atom keys for its
+  # own fields (`Walk.field/2` reads either).
   defp step_sites(step) do
-    {reads, writes} = StepAnalysis.stores(step)
-    for(name <- reads, do: {name, :lua, :read}) ++ for(name <- writes, do: {name, :lua, :write})
+    case {Walk.field(step, "plugin"), Walk.fetch_settings(step)} do
+      {"store", %{"store" => name} = settings} when is_binary(name) ->
+        case settings["operation"] do
+          op when op in ["get", "list"] -> [{name, :location, :read}]
+          op when op in ["put", "update"] -> [{name, :location, :write}]
+          _other -> []
+        end
+
+      _other ->
+        {reads, writes} = StepAnalysis.stores(step)
+
+        for(name <- reads, do: {name, :lua, :read}) ++
+          for(name <- writes, do: {name, :lua, :write})
+    end
   end
 
   @doc """

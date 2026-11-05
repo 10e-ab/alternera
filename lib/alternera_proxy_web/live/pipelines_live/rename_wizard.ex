@@ -1,11 +1,12 @@
 defmodule AlterneraProxyWeb.PipelinesLive.RenameWizard do
   @moduledoc """
-  The save-time wizard for a renamed declaration (`docs/user/pipelines.md`,
-  *Renaming a parameter or a context name*): when a save renames an input
+  The save-time wizard for a renamed name (`docs/user/pipelines.md`,
+  *Renaming parameters, context and stores*): when a save renames an input
   parameter other pipelines pass in their Call and For each steps, an
-  inner parameter the pipelines inside fill, or a context name the
-  pipelines inside read, Save asks, one affected pipeline at a time,
-  whether to update it too.
+  inner parameter the pipelines inside fill, a context name the pipelines
+  inside read, or a store other pipelines use, Save asks, one affected
+  pipeline at a time, whether to update it too. What stays as it is either
+  way (the values kept under a store's old name) is said above the steps.
 
   Both editors open it from their Save, the flow page's canvas
   (`FlowEditing.save/2`, the state's `rename_wizard`) and the Parallel
@@ -55,6 +56,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizard do
   @type t :: %{
           pipeline: map(),
           changes: [RenamePlan.change()],
+          notes: [String.t()],
           items: [RenamePlan.item()],
           index: non_neg_integer(),
           choices: %{String.t() => RenameApply.choice()},
@@ -76,15 +78,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizard do
   @spec prepare(pid(), String.t(), term()) :: :none | {:open, t()} | {:error, String.t()}
   def prepare(session, tenant_id, actor) do
     case RenamePlan.for_session(session, tenant_id, actor) do
-      {:ok, edited, changes, items} -> {:open, new(edited, changes, items)}
-      other -> other
+      {:ok, edited, changes, items} ->
+        {:open, new(edited, changes, items, RenamePlan.general_notes(edited, changes))}
+
+      other ->
+        other
     end
   end
 
-  defp new(edited, changes, items) do
+  defp new(edited, changes, items, notes) do
     %{
       pipeline: edited,
       changes: changes,
+      notes: notes,
       items: items,
       index: 0,
       choices: Map.new(items, &{RenameApply.key(&1), %{update?: nil, carry?: true}}),
@@ -359,6 +365,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizard do
         </nav>
 
         <.callout :if={@wizard.notice} kind={:warning} class="mb-3">{@wizard.notice}</.callout>
+        <.callout :if={@wizard.notes != []} id={"#{@id}-general"} kind={:info} class="mb-3">
+          <p :for={note <- @wizard.notes}>{note}</p>
+        </.callout>
 
         <div :if={@item} id={"#{@id}-item"}>
           <h3 class="text-base font-semibold text-gray-900 dark:text-gray-100">
@@ -547,7 +556,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizard do
       changes
       |> Enum.group_by(&elem(&1, 0), fn {_kind, old, new} -> "#{old} → #{new}" end)
       |> Enum.sort_by(fn {kind, _names} ->
-        Enum.find_index([:input, :inner, :context], &(&1 == kind))
+        Enum.find_index([:input, :inner, :context, :store], &(&1 == kind))
       end)
       |> Enum.map_join("; ", fn {kind, names} ->
         "#{kind_text(kind, length(names))} #{Enum.join(names, ", ")}"
@@ -561,13 +570,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizard do
   defp kind_text(:inner, 1), do: "inner parameter"
   defp kind_text(:inner, _many), do: "inner parameters"
   defp kind_text(:context, _count), do: "context"
+  defp kind_text(:store, 1), do: "store"
+  defp kind_text(:store, _many), do: "stores"
 
   # What a step does with the name: passes an input, fills an inner
   # parameter, reads or writes a context name.
   defp use_text(%{kind: :input}), do: "passes"
   defp use_text(%{kind: :inner}), do: "fills"
-  defp use_text(%{kind: :context, role: :write}), do: "writes"
-  defp use_text(%{kind: :context}), do: "reads"
+  defp use_text(%{role: :write}), do: "writes"
+  defp use_text(%{role: :read}), do: "reads"
   defp use_text(_site), do: "uses"
 
   defp pipelines_text(1, true), do: "One pipeline calls"

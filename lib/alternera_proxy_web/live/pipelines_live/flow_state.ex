@@ -863,26 +863,39 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   # The step's new settings, and what follows a key of its output renamed
   # in its declaration (`StepRename.output_renames/3`): the step's own
   # text and To rows in the same `set_settings`, the readers of the old
-  # key in the draft after it (`StepRename.output_ops/5`).
+  # key in the draft after it (`StepRename.output_ops/5`). Then a variable
+  # or a store the step writes under a new name takes the draft's own uses
+  # along the same way (`StepRename.write_follow/4`).
   defp settings_ops(draft, step_id, plugin, settings) do
     with {:ok, document} <- draft_document(draft.session),
-         %{} = stored <- draft_node(document, step_id),
-         step = %{"id" => step_id, "plugin" => plugin, "settings" => stored["settings"] || %{}},
-         [_ | _] = renames <- StepRename.output_renames(document, step, settings) do
-      own =
-        Enum.reduce(renames, %{step | "settings" => settings}, fn {output, old, new}, acc ->
-          StepRename.rename_own_output(acc, output, old, new)
-        end)
-
-      readers =
-        for {output, old, new} <- renames,
-            op <- StepRename.output_ops(document, step_id, output, old, new),
-            not (op["type"] == "set_settings" and op["id"] == step_id),
-            do: op
-
-      [%{"type" => "set_settings", "id" => step_id, "settings" => own["settings"]} | readers]
+         %{} = stored <- draft_node(document, step_id) do
+      step = %{"id" => step_id, "plugin" => plugin, "settings" => stored["settings"] || %{}}
+      {own, readers} = output_follow(document, step, settings)
+      {own, more} = StepRename.write_follow(document, step, own, readers)
+      [%{"type" => "set_settings", "id" => step_id, "settings" => own} | readers ++ more]
     else
-      _no_rename -> [%{"type" => "set_settings", "id" => step_id, "settings" => settings}]
+      _no_step -> [%{"type" => "set_settings", "id" => step_id, "settings" => settings}]
+    end
+  end
+
+  defp output_follow(document, %{"id" => step_id} = step, settings) do
+    case StepRename.output_renames(document, step, settings) do
+      [] ->
+        {settings, []}
+
+      renames ->
+        own =
+          Enum.reduce(renames, %{step | "settings" => settings}, fn {output, old, new}, acc ->
+            StepRename.rename_own_output(acc, output, old, new)
+          end)
+
+        readers =
+          for {output, old, new} <- renames,
+              op <- StepRename.output_ops(document, step_id, output, old, new),
+              not (op["type"] == "set_settings" and op["id"] == step_id),
+              do: op
+
+        {own["settings"], readers}
     end
   end
 
@@ -896,7 +909,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
         other ->
           Logger.warning(
-            "Pipeline flow: a renamed output's reader #{inspect(op["id"])} not moved: #{inspect(other)}"
+            "Pipeline flow: a renamed name's reader #{inspect(op["id"])} not moved: #{inspect(other)}"
           )
       end
     end)
