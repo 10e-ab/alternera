@@ -5171,6 +5171,19 @@ someone else's write. The caches are cleared after the commit
 (`ClearCacheAfterChange.announce/1`); cleared inside the transaction a
 concurrent request would refill them from the old rows.
 
+`Releases.served/2` is what one side of a comparison serves, for the
+Workbench's `ReleaseCompareItem`: `:live` and `:saved` are
+`live_pipelines/1` and `candidate_pipelines/1`; a ready release is what is
+live with its `selection` over it, as a preview aimed at it gets; an
+activated one is its `items`, each read back with `Revisions.fetch_whole/3`,
+so a pipeline deleted since is still in it and one disabled at that
+revision is not. A revision no whole version holds is left out and named,
+rather than failing the comparison. `PipelinesLive.ReleaseCompare.compare/2`
+compares two such lists in memory: by pipeline id and revision, by host
+pattern in evaluation order (`{priority, name}`, as `live_pipelines/1`
+sorts), and within a changed pipeline with `FlowHistory.diff/3`, the marks
+History draws on the canvas.
+
 `Pipelines.ReleaseApi` is the same operations for the JSON:API
 (`/tenants/:tenant_id/pipeline-releases`, `PipelineRelease`'s generic actions)
 and MCP (`Mcp.PipelinesTools`). A write needs a tenant admin. It refuses Activate

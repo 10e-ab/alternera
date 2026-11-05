@@ -30,7 +30,9 @@ defmodule AlterneraProxyWeb.Workbench do
   as `"pipeline-test:new:<uuid>"` (`Workbench.PipelineTestEditorItem`),
   and Replay, `"replay:<exchange id>"`, `"replay:<exchange id>?pipeline=<id>"`,
   `"replay:copy:<exchange id>?pipeline=<id>"` and `"replay:new?pipeline=<id>"`
-  (`Workbench.ReplayItem`).
+  (`Workbench.ReplayItem`),
+  and a comparison of two sets of pipelines, `"release-compare:<from>..<to>"`,
+  each side `live`, `saved` or a release's id (`Workbench.ReleaseCompareItem`).
   Two ways in:
 
     * **a link** marked `data-workbench-open="trace:<id>"`: the `Workbench`
@@ -56,6 +58,7 @@ defmodule AlterneraProxyWeb.Workbench do
   alias AlterneraProxyWeb.Workbench.PipelineFlowItem
   alias AlterneraProxyWeb.Workbench.PipelineHistoryItem
   alias AlterneraProxyWeb.Workbench.PipelineTestEditorItem
+  alias AlterneraProxyWeb.Workbench.ReleaseCompareItem
   alias AlterneraProxyWeb.Workbench.ReplayItem
   alias AlterneraProxyWeb.Workbench.TestEditorItem
   alias AlterneraProxyWeb.Workbench.TestExecutionItem
@@ -204,7 +207,8 @@ defmodule AlterneraProxyWeb.Workbench do
           TestEditorItem,
           PipelineEditorItem,
           PipelineTestEditorItem,
-          ReplayItem
+          ReplayItem,
+          ReleaseCompareItem
         ],
         &{&1.type(), &1}
       )

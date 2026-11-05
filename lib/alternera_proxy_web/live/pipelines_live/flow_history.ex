@@ -265,7 +265,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistory do
 
     case {fetch(state, older), fetch(state, newer)} do
       {{:ok, old}, {:ok, new}} ->
-        %{state | history: %{history | text: DiffHelper.numbered_diff(yaml(old), yaml(new))}}
+        %{state | history: %{history | text: text_diff(old, new)}}
 
       _failed ->
         %{state | history: %{history | text?: false}}
@@ -400,8 +400,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowHistory do
   defp field(map, key) when key in @access_fields, do: Map.get(map, key) || []
   defp field(map, key), do: Map.get(map, key)
 
-  # The pipeline as the export writes it, without its tests: they are not
-  # part of a version.
+  @doc """
+  The line diff (`DiffHelper.numbered_diff/2`) of two pipelines as the
+  export writes them, without their tests: they are not part of a version.
+  An empty list when they read the same.
+  """
+  @spec text_diff(map(), map()) :: [map()]
+  def text_diff(old, new), do: DiffHelper.numbered_diff(yaml(old), yaml(new))
+
   defp yaml(pipeline) do
     pipeline
     |> Exporter.export_pipeline(%{}, %{})

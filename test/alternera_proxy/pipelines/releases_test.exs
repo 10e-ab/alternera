@@ -296,6 +296,38 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
     end
   end
 
+  describe "served/2, what a side of a comparison serves" do
+    setup ctx do
+      %{tenant: turn_on!(ctx)}
+    end
+
+    defp served!(tenant_id, side) do
+      {:ok, pipelines, []} = Releases.served(tenant_id, side)
+      Map.new(pipelines, &{&1.id, &1.revision})
+    end
+
+    test "live, saved and a ready release as its activation would serve it", ctx do
+      other = create!(ctx.tenant, ctx.user, "Other")
+      saved = update!(ctx.pipeline, %{priority: 50}, ctx)
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, pipeline_ids: [saved.id])
+
+      assert served!(ctx.tenant.id, :live) == %{ctx.pipeline.id => 1}
+      assert served!(ctx.tenant.id, :saved) == %{saved.id => saved.revision, other.id => 1}
+      assert served!(ctx.tenant.id, ready) == %{saved.id => saved.revision}
+    end
+
+    test "an activated release as it served then, whatever was saved since", ctx do
+      saved = update!(ctx.pipeline, %{priority: 50}, ctx)
+      {:ok, active} = release(ctx)
+      update!(saved, %{priority: 60}, ctx)
+      {:ok, _next} = release(ctx)
+
+      assert served!(ctx.tenant.id, active) == %{saved.id => saved.revision}
+      assert {:ok, [pipeline], []} = Releases.served(ctx.tenant.id, active)
+      assert pipeline.priority == 50
+    end
+  end
+
   describe "on a tenant with an active compiled version" do
     setup ctx do
       saved = update!(ctx.pipeline, %{priority: 50}, ctx)

@@ -367,6 +367,55 @@ defmodule AlterneraProxy.Pipelines.Releases do
     end
   end
 
+  @doc """
+  What one side of a comparison serves, for `ReleaseCompare`: `:live`,
+  what everyone gets now (`live_pipelines/1`); `:saved`, what is stored
+  (`candidate_pipelines/1`); or a release: a ready one as its activation
+  would serve it now (what is live with its selection over it, as a
+  preview aimed at it gets), an activated one as it served when it went
+  live (its `items`, each read back at its revision, a pipeline deleted
+  since included; disabled at that revision left out).
+
+  `{:ok, pipelines, unreadable}`, in evaluation order, `unreadable` the ids
+  of an activated release's pipelines no whole version holds (logged); or
+  `:error` (logged).
+  """
+  @spec served(String.t(), :live | :saved | PipelineRelease.t()) ::
+          {:ok, [Pipeline.t()], [String.t()]} | :error
+  def served(tenant_id, :live), do: with_none_unreadable(live_pipelines(tenant_id))
+  def served(tenant_id, :saved), do: with_none_unreadable(candidate_pipelines(tenant_id))
+
+  def served(tenant_id, %PipelineRelease{activated_at: nil, selection: selection}),
+    do: with_none_unreadable(released_pipelines(tenant_id, selection || %{}))
+
+  def served(tenant_id, %PipelineRelease{items: items, number: number}) do
+    {pipelines, unreadable} =
+      (items || %{})
+      |> Enum.sort()
+      |> Enum.reduce({[], []}, fn {id, revision}, {acc, unreadable} ->
+        case Revisions.fetch_whole(tenant_id, id, revision) do
+          {:ok, %{enabled: true} = pipeline, _saved_at} ->
+            {[pipeline | acc], unreadable}
+
+          {:ok, _disabled, _saved_at} ->
+            {acc, unreadable}
+
+          {:error, error} ->
+            Logger.warning(
+              "Release #{number} of tenant #{tenant_id}: revision #{revision} of pipeline " <>
+                "#{id} cannot be read (#{inspect(error)}), left out of the comparison"
+            )
+
+            {acc, [id | unreadable]}
+        end
+      end)
+
+    {:ok, Enum.sort_by(pipelines, &{&1.priority, &1.name}), Enum.reverse(unreadable)}
+  end
+
+  defp with_none_unreadable({:ok, pipelines}), do: {:ok, pipelines, []}
+  defp with_none_unreadable(:error), do: :error
+
   @doc "The candidates as a preview request's Call steps find them."
   @spec call_targets([map()], String.t()) :: map()
   def call_targets(pipelines, tenant_id), do: CallTargets.by_id_and_name(pipelines, tenant_id)

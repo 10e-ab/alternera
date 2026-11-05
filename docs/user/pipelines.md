@@ -4132,6 +4132,31 @@ The release that went live last is **Active**, the ones before it
 **Earlier**; they stay as the log. **Roll back** on an earlier one makes
 a new active release of the whole set that was live then.
 
+**Compare** shows what a release changes before you activate it. It
+opens in the Workbench: on a ready release it compares what is live with
+what activating it would serve, on an earlier one what rolling back to it
+does, on the active one what it changed from the release before it, and
+**Compare saved with live** under **Not released** what releasing
+everything saved would do. Both sides can be changed at the top (**Live**,
+**Saved** or any release); each pair opens a tab of its own, and **Swap
+sides** turns it round. The comparison reads from the top down:
+
+- the counts of pipelines **New**, **Changed**, **Leaving** and **The
+  same**;
+- **What runs, by host**: for each host pattern where something differs,
+  the pipelines it runs before and after, in evaluation order, each
+  marked **new**, **changed** or **leaves**, and **order changed** when a
+  priority moved them. Private pipelines, which only a Call runs, have a
+  row of their own. A request also runs what a wider pattern matches
+  (`*.example.com`, `*`), which has its own row;
+- **Pipelines**: a line per pipeline that differs, with its revisions and
+  how many steps were added, changed or removed. Open one for its steps
+  (marked as History marks them), its settings old and new, and its host,
+  conditions and private switch. **Show text diff** shows the pipeline's
+  two revisions as the export writes them, and **Open on canvas** opens
+  its flow on History with the two revisions compared (a new or leaving
+  pipeline at the revision the release holds).
+
 Disabling or deleting a pipeline takes effect at once, without a
 release. Mocks and spies are not part of releases: they go live when
 saved. Pipeline tests and the editor's preview run what is saved; a
