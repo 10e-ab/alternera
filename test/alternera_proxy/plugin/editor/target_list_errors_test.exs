@@ -66,6 +66,11 @@ defmodule AlterneraProxy.Plugin.Editor.TargetListErrorsTest do
       end
     end
 
+    test "a For each's array is each" do
+      assert LocationPicker.role_of_error("For each: each: a variable needs a name") == "each"
+      assert LocationPicker.role_of_error("For each: max_items is a whole number") == nil
+    end
+
     test "an input row of a Call or a For each is an input" do
       assert LocationPicker.role_of_error("Call: input 2: page is passed twice") == "input"
       assert LocationPicker.role_of_error("For each: input 1: x") == "input"

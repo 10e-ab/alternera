@@ -149,12 +149,14 @@ defmodule AlterneraProxy.Plugins.ForEach do
   defp direction("answer"), do: {:request, :answer}
   defp direction(_request), do: {:request, :request}
 
-  defp each(nil, _access), do: {:error, "a for each names the array it runs over (each)"}
+  # A refusal of the Each location names it (`For each: each: …`), so the
+  # editor shows it at the Each picker (`LocationPicker.role_of_error/1`).
+  defp each(nil, _access), do: {:error, "For each: each: name the array it runs over"}
 
   defp each(each, access) do
     case CallInputs.parse([%{"name" => CallInputs.each_input(), "from" => each}], access) do
       {:ok, [input]} -> {:ok, input}
-      {:error, message} -> {:error, "each: " <> strip_row(message)}
+      {:error, message} -> {:error, "For each: each: " <> strip_row(message)}
     end
   end
 
@@ -186,10 +188,12 @@ defmodule AlterneraProxy.Plugins.ForEach do
     do: {:ok, String.to_existing_atom(value)}
 
   defp on_item_error(value),
-    do: {:error, "on_item_error is stop or collect, not #{inspect(value)}"}
+    do: {:error, "For each: on_item_error is stop or collect, not #{inspect(value)}"}
 
   defp max_items(value) when is_integer(value) and value in 1..@max_items, do: {:ok, value}
-  defp max_items(_value), do: {:error, "max_items is a whole number from 1 to #{@max_items}"}
+
+  defp max_items(_value),
+    do: {:error, "For each: max_items is a whole number from 1 to #{@max_items}"}
 
   defp targets(settings, access) do
     case Targets.parse(Map.take(settings, ["targets", "target"]), outputs(), access) do

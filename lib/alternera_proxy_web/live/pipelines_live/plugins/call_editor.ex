@@ -66,11 +66,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   private pipeline.
 
   A save error about an input (`Call: input N: …` or `For each: input N:
-  …`, `Plugin.RowError`) shows at that input: under its inline row's
-  source (`<prefix>-row-<n>-loc-source-error`) or under the called
-  pipeline's field of that name (`<prefix>-input-<name>-error`), and
+  …`, `Plugin.RowError`) shows at that input: in an inline row, under
+  its name (`<prefix>-row-<n>-name-error`) when the name is the trouble
+  (missing, passed twice, one the loop sets) and under its source
+  (`<prefix>-row-<n>-loc-source-error`) otherwise; under the called
+  pipeline's field of that name (`<prefix>-input-<name>-error`); and
   above the inputs (`<prefix>-inputs-error-<n>`) when neither shows it,
-  as for an input with no name.
+  as for an input with no name. A For each's refusal of its array
+  (`For each: each: …`) shows at the Each picker.
 
   Every change keeps the settings it does not touch.
 
@@ -431,11 +434,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
 
   # The save errors about inputs (`Call: input N: …`, `CallInputs.parse/2`
   # counting every stored entry from 1), placed where the editor shows
-  # that input: `rows`, by the inline row (from 0), `fields`, by the called
-  # pipeline's field name, and `others`, the ones neither shows (an entry
-  # that is no object, a name that is no field, a row past the last), for
-  # the line above the inputs. `LocationPicker.role_of_error/1` keeps them
-  # all out of the step's error box.
+  # that input: `rows`, by the inline row (from 0), as `%{place: :name |
+  # :source, text: …}`; `fields`, by the called pipeline's field name; and
+  # `others`, the ones neither shows (an entry that is no object, a name
+  # that is no field, a row past the last), for the line above the
+  # inputs. `LocationPicker.role_of_error/1` keeps them all out of the
+  # step's error box.
   defp input_errors(errors, settings, inline?, field_names) do
     stored = if is_list(settings["inputs"]), do: settings["inputs"], else: []
     {by_entry, rest} = RowErrors.split(errors, "input", length(stored))
@@ -458,7 +462,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
 
       case {Map.get(row_of, entry), inline?} do
         {{row, input}, true} ->
-          put_in(acc, [:rows, row], at_input(reason, input["name"]))
+          put_in(acc, [:rows, row], %{
+            place: input_place(reason),
+            text: at_input(reason, input["name"])
+          })
 
         {{_row, %{"name" => name}}, false} when is_binary(name) ->
           if name in field_names,
@@ -469,6 +476,34 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
           unplaced_input(acc, entry, reason)
       end
     end)
+  end
+
+  # For each's refusal of its array (`For each: each: …`), at the Each
+  # picker, which names it already.
+  defp each_error(errors) do
+    case LocationPicker.error_for(errors, "each") do
+      nil ->
+        nil
+
+      message ->
+        message |> String.replace_prefix("For each: each: ", "") |> RowErrors.capitalize()
+    end
+  end
+
+  defp name_error(%{place: :name, text: text}), do: text
+  defp name_error(_row_error), do: nil
+
+  defp source_error(%{place: :source, text: text}), do: text
+  defp source_error(_row_error), do: nil
+
+  # Whether a reason about an inline row is about its name (missing,
+  # passed twice, one the loop sets itself) or about where it reads from.
+  defp input_place(reason) do
+    if String.starts_with?(reason, "an input needs a name") or
+         String.ends_with?(reason, " is passed twice") or
+         String.ends_with?(reason, "every iteration sets item and index itself"),
+       do: :name,
+       else: :source
   end
 
   # The first reason about each entry, as the plugin wrote it.
@@ -885,7 +920,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
             prefix={@prefix}
             role="source"
             label="Each"
-            error={LocationPicker.error_for(@errors, "each")}
+            error={each_error(@errors)}
             side={@side}
             settings={@picker_settings}
             hints={@location_hints}
@@ -963,12 +998,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
                 value={row["name"]}
                 placeholder="Name"
                 aria-label={"Input #{at + 1}: name"}
+                aria-invalid={name_error(@input_errors.rows[at]) && "true"}
+                aria-describedby={
+                  name_error(@input_errors.rows[at]) && "#{@prefix}-row-#{at}-name-error"
+                }
                 autocomplete="off"
                 spellcheck="false"
                 phx-change="input_row"
                 phx-debounce="300"
                 phx-target={@myself}
-                class={[@input_class, "flex-1 min-w-0 font-mono"]}
+                class={[
+                  @input_class,
+                  "flex-1 min-w-0 font-mono",
+                  name_error(@input_errors.rows[at]) && "alternera-input-error"
+                ]}
               />
               <button
                 type="button"
@@ -982,13 +1025,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
                 <.icon name="hero-trash" class="h-3 w-3" />
               </button>
             </div>
+            <p
+              :if={name_error(@input_errors.rows[at])}
+              id={"#{@prefix}-row-#{at}-name-error"}
+              role="alert"
+              class="flex items-start gap-1 text-xs font-medium text-red-700 dark:text-red-300"
+            >
+              <.icon name="hero-exclamation-circle" class="mt-px h-3.5 w-3.5 shrink-0" />
+              {name_error(@input_errors.rows[at])}
+            </p>
             <LocationPicker.grid id={"#{@prefix}-row-#{at}-locations"}>
               <LocationPicker.picker
                 prefix={"#{@prefix}-row-#{at}"}
                 role="source"
                 label="From"
                 event="input_row"
-                error={@input_errors.rows[at]}
+                error={source_error(@input_errors.rows[at])}
                 kinds={@source_kinds}
                 side={@side}
                 settings={%{"source" => row_source(row)}}
@@ -999,7 +1051,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
               />
             </LocationPicker.grid>
             <p
-              :if={row["name"] in @reserved}
+              :if={row["name"] in @reserved and !name_error(@input_errors.rows[at])}
               id={"#{@prefix}-row-#{at}-reserved"}
               class="text-xs text-amber-700 dark:text-amber-300"
             >
