@@ -80,6 +80,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   import Phoenix.Component, only: [assign: 2, assign: 3, to_form: 1, update: 3]
   import Phoenix.LiveView, only: [push_event: 3, start_async: 3]
 
+  alias AlterneraProxy.Editing.RenamePlan
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.ApiActions
@@ -91,6 +92,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.PreviewUpstream
   alias AlterneraProxy.Pipelines.Private
+  alias AlterneraProxy.Pipelines.Refs
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepEditing
@@ -117,6 +119,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   alias AlterneraProxyWeb.PipelinesLive.GuardText
   alias AlterneraProxyWeb.PipelinesLive.NewStep
   alias AlterneraProxyWeb.PipelinesLive.OnErrorRaises
+  alias AlterneraProxyWeb.PipelinesLive.RenameWizard
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
   alias AlterneraProxyWeb.PipelineWriteAccess
 
@@ -172,6 +175,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
   # The text mode (the flow's Text layout), its own module.
   def handle(event, params, socket) when event in @text_events,
     do: TextMode.handle(event, params, socket)
+
+  # Save's question about the pipelines a renamed input reaches.
+  def handle("rename_wizard_" <> _ = event, params, socket),
+    do: rename_wizard_event(event, params, socket)
 
   # ── session ─────────────────────────────────────────────
   #
@@ -1860,7 +1867,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     socket = SessionBridge.sync_session(socket)
 
     if socket.assigns.editing_refused == [] do
-      commit(socket, close?)
+      %{editing: editing, tenant_id: tenant_id, current_user: user} = socket.assigns
+
+      case RenameWizard.prepare(editing.pid, tenant_id, user) do
+        :none ->
+          commit(socket, close?, [])
+
+        {:open, wizard} ->
+          {:noreply, assign(socket, :rename_wizard, %{wizard | close?: close?})}
+
+        {:error, message} ->
+          {:noreply, assign(socket, :form_error, "The pipeline was not saved: #{message}")}
+      end
     else
       # A change the session refused (a malformed or taken step id) is
       # still on the page: saving now would store something else than
@@ -1886,20 +1904,64 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     |> Map.fetch!(:step_errors)
   end
 
-  defp commit(socket, close?) do
+  # The rename wizard's events (`RenameWizard`): its next step, or the save
+  # it asks for, with the writes to the pipelines said Yes to, or alone.
+  defp rename_wizard_event(event, _params, %{assigns: %{rename_wizard: nil}} = socket) do
+    Editor.log(:warning, "PipelinesLive.Editor: #{event} with no rename wizard open")
+    {:noreply, socket}
+  end
+
+  defp rename_wizard_event(event, params, socket) do
+    wizard = socket.assigns.rename_wizard
+
+    case RenameWizard.event(wizard, event, params) do
+      {:ok, wizard} ->
+        {:noreply, assign(socket, :rename_wizard, wizard)}
+
+      :cancel ->
+        {:noreply, assign(socket, :rename_wizard, nil)}
+
+      :save_only ->
+        socket |> assign(:rename_wizard, nil) |> commit(wizard.close?, [])
+
+      :save ->
+        case RenameWizard.final(wizard, socket.assigns.current_user) do
+          {:ok, writes} ->
+            commit(socket, wizard.close?, writes)
+
+          {:moved, wizard} ->
+            {:noreply, assign(socket, :rename_wizard, wizard)}
+
+          {:error, message} ->
+            {:noreply, assign(socket, :rename_wizard, %{wizard | notice: message})}
+        end
+    end
+  end
+
+  defp commit(socket, close?, writes) do
     editing = socket.assigns.editing
 
-    case Session.commit(editing.pid, editing.client_id, close: close?) do
+    case Session.commit(editing.pid, editing.client_id, close: close?, with: writes) do
       {:ok, %{created: true, pipeline_id: id} = info} ->
         Save.created(socket, id, close?, save_warnings(info))
-        {:noreply, assign(socket, :editing, nil)}
+        {:noreply, socket |> assign(:editing, nil) |> assign(:rename_wizard, nil)}
 
       {:ok, %{pipeline_id: id} = info} ->
-        saved(socket, id, close?, save_warnings(info))
+        info = RenameWizard.settled(socket.assigns.rename_wizard, info)
+        saved(assign(socket, :rename_wizard, nil), id, close?, save_warnings(info))
+
+      {:error, {:with, index, reason}} when socket.assigns.rename_wizard != nil ->
+        {:noreply,
+         assign(
+           socket,
+           :rename_wizard,
+           RenameWizard.failed(socket.assigns.rename_wizard, index, reason)
+         )}
 
       {:error, {:base_moved, info}} ->
         {:noreply,
          socket
+         |> assign(:rename_wizard, nil)
          |> assign(:editing_diverged, info)
          |> assign(:editing_confirm, nil)
          |> assign(:form_error, nil)}
@@ -1912,7 +1974,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
           do: Editor.log(:error, "Failed to create pipeline: #{inspect(error)}"),
           else: Editor.log(:error, "Failed to update pipeline: #{inspect(error)}")
 
-        {:noreply, Save.assign_save_error(socket, error)}
+        {:noreply, socket |> assign(:rename_wizard, nil) |> Save.assign_save_error(error)}
     end
   catch
     :exit, reason ->
@@ -2665,12 +2727,32 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     end
   end
 
+  # A renamed input parameter takes the pipeline's own reads along
+  # (`RenamePlan.parameter_renames/2`, `EditorTree.rename/5`), when the new
+  # name is read nowhere yet: the pipelines that call it follow at save.
   defp put_parameters(socket, rows) do
+    before = Map.get(socket.assigns.pipeline, :parameters) || []
+
     socket
+    |> rename_inputs(RenamePlan.parameter_renames(before, rows))
     |> assign(:pipeline, Map.put(socket.assigns.pipeline, :parameters, rows))
     |> assign(:parameter_errors, [])
     # The preview binds a call by the declaration (and lists its fields).
     |> PreviewRuntime.refresh_preview()
+  end
+
+  defp rename_inputs(socket, []), do: socket
+
+  defp rename_inputs(socket, renames) do
+    sections = socket.assigns.sections
+    read = sections |> Refs.sites(:input) |> Refs.names()
+
+    renamed =
+      Enum.reduce(renames, sections, fn {old, new}, acc ->
+        if new in read, do: acc, else: EditorTree.rename(acc, :input, old, new)
+      end)
+
+    if renamed == sections, do: socket, else: Editor.put_sections(socket, renamed)
   end
 
   defp put_context(socket, rows) do

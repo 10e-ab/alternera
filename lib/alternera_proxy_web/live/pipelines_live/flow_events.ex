@@ -86,6 +86,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   alias AlterneraProxyWeb.PipelinesLive.FlowTestActions
   alias AlterneraProxyWeb.PipelinesLive.FlowTestEditing
   alias AlterneraProxyWeb.PipelinesLive.FlowTests
+  alias AlterneraProxyWeb.PipelinesLive.RenameWizard
 
   @events ~w(editing_mark_seen flow_edit flow_close_stay flow_save flow_discard flow_dismiss_notice flow_noop flow_layout
              flow_set_meta flow_clear_access flow_add_label flow_add_path_label flow_set_label flow_remove_label flow_add_at
@@ -118,7 +119,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
 
   @doc "The events `handle/4` takes."
   @spec events() :: [String.t()]
-  def events, do: @events
+  def events, do: @events ++ RenameWizard.events()
 
   @doc "The state after `event`, with `params`, as `user`."
   @spec handle(String.t(), map(), FlowState.t(), term()) :: FlowState.t()
@@ -136,6 +137,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEvents do
   def handle("flow_toggle_result", _params, state, _user), do: FlowState.toggle_result(state)
   def handle("flow_save", _params, state, user), do: FlowEditing.save(state, user)
   def handle("flow_discard", _params, state, user), do: FlowEditing.discard(state, user)
+
+  def handle("rename_wizard_" <> _ = event, params, state, user),
+    do: FlowEditing.rename_wizard(state, event, params, user)
+
   def handle("flow_dismiss_notice", _params, state, _user), do: FlowEditing.dismiss_notice(state)
   # Enter in one of the flow's forms: their fields send their own changes.
   def handle("flow_noop", _params, state, _user), do: state

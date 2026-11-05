@@ -37,6 +37,8 @@ defmodule AlterneraProxy.Mcp.EditingTools do
   alias AlterneraProxy.Editing.ClientToken
   alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.Editing.Kind
+  alias AlterneraProxy.Editing.RenameApply
+  alias AlterneraProxy.Editing.RenamePlan
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.Sessions
   alias AlterneraProxy.Mcp.ErrorLog
@@ -141,7 +143,13 @@ defmodule AlterneraProxy.Mcp.EditingTools do
     end
 
     action :commit_editing_session, :map do
-      description "Save a joined draft as the pipeline or test."
+      description """
+      Save a joined draft as the pipeline or test. When the draft renames an
+      input parameter that other pipelines pass in their Call or For each
+      steps, nothing is saved at first: the answer is `committed: false` with
+      `renamed_inputs` and `callers`, each caller's places old and new. Commit
+      again with `callers` to say which to update in the same save.
+      """
 
       argument :token, :string, allow_nil?: false, description: "From join_editing_session"
 
@@ -150,22 +158,19 @@ defmodule AlterneraProxy.Mcp.EditingTools do
         default false
       end
 
+      argument :callers, :string do
+        description ~s|For a renamed input that other pipelines pass: "all" to update every caller in the same save, "none" to save this pipeline alone, or the callers' ids, comma-separated, to update those. Omit to be shown the callers first.|
+      end
+
+      argument :carry_into_drafts, :boolean do
+        description "With callers updated: also rename the input in their open drafts with unsaved changes (default true)"
+        default true
+      end
+
       run fn input, context ->
         with_session(context, input.arguments.token, "commit editing session", fn pid,
                                                                                   client_id ->
-          close = input.arguments[:close] == true
-
-          case Session.commit(pid, client_id, close: close) do
-            {:ok, info} ->
-              {:ok, jsonify(Map.put(info, :committed, true))}
-
-            {:error, {:base_moved, info}} ->
-              {:ok,
-               jsonify(%{committed: false, base_moved: base_moved(context.tenant, pid, info)})}
-
-            {:error, reason} ->
-              session_error("commit editing session", reason)
-          end
+          commit_with_callers(pid, client_id, input.arguments, context)
         end)
       end
     end
@@ -395,6 +400,145 @@ defmodule AlterneraProxy.Mcp.EditingTools do
   end
 
   # ── token and session ───────────────────────────────────────────────────
+
+  # A save that renames an input other pipelines pass: shown first
+  # (`callers` omitted), else saved with the callers it names
+  # (`Editing.RenameApply`), in one transaction.
+  defp commit_with_callers(pid, client_id, arguments, context) do
+    case kind_of_session(pid) do
+      :pipeline ->
+        case RenamePlan.for_session(pid, context.tenant, context.actor) do
+          :none ->
+            commit(pid, client_id, arguments, context, nil)
+
+          {:ok, callee, renames, items} ->
+            answer_callers(pid, client_id, arguments, context, {callee, renames, items})
+
+          {:error, message} ->
+            {:error, message}
+        end
+
+      _test ->
+        commit(pid, client_id, arguments, context, nil)
+    end
+  end
+
+  defp kind_of_session(pid) do
+    case Session.snapshot(pid) do
+      %{kind: kind} when kind in [:pipeline, "pipeline"] -> :pipeline
+      _other -> :other
+    end
+  end
+
+  defp answer_callers(pid, client_id, arguments, context, {callee, renames, items} = plan) do
+    case chosen(arguments[:callers], items) do
+      :ask ->
+        {:ok,
+         jsonify(%{
+           committed: false,
+           renamed_inputs: Enum.map(renames, fn {old, new} -> %{from: old, to: new} end),
+           callers: Enum.map(items, &caller_json(&1, renames)),
+           next:
+             ~s|Commit again with callers: "all", "none" or the ids of the callers to update in the same save.|
+         })}
+
+      {:error, message} ->
+        {:error, message}
+
+      yes ->
+        carry? = arguments[:carry_into_drafts] != false
+
+        choices =
+          Map.new(items, fn item ->
+            {RenameApply.key(item), %{update?: RenameApply.key(item) in yes, carry?: carry?}}
+          end)
+
+        writes = RenameApply.rename_writes(items, choices, callee, renames, context.actor)
+
+        commit(pid, client_id, arguments, context, {plan, choices, writes})
+    end
+  end
+
+  defp chosen(nil, _items), do: :ask
+  defp chosen("all", items), do: Enum.map(items, &RenameApply.key/1)
+  defp chosen("none", _items), do: []
+
+  defp chosen(ids, items) when is_binary(ids) do
+    asked = ids |> String.split(",", trim: true) |> Enum.map(&String.trim/1)
+    known = Enum.map(items, &RenameApply.key/1)
+
+    case asked -- known do
+      [] -> asked
+      unknown -> {:error, "Not a caller of this pipeline: #{Enum.join(unknown, ", ")}"}
+    end
+  end
+
+  defp caller_json(item, renames) do
+    new_names = Map.new(renames)
+
+    places = fn sites, where ->
+      Enum.map(sites, &%{in: where, step: &1.node, passes: &1.name, becomes: new_names[&1.name]})
+    end
+
+    %{
+      id: RenameApply.key(item),
+      name: item.name,
+      places:
+        places.((item.stored && item.stored.sites) || [], "saved") ++
+          places.((item.draft && item.draft.sites) || [], "draft"),
+      editing: item.draft && (item.draft.editing || []),
+      notes: item.notes
+    }
+  end
+
+  defp commit(pid, client_id, arguments, context, renaming) do
+    close = arguments[:close] == true
+    writes = if renaming, do: elem(renaming, 2), else: []
+
+    case Session.commit(pid, client_id, close: close, with: writes) do
+      {:ok, info} ->
+        info =
+          case renaming do
+            {{_callee, renames, items}, choices, _writes} ->
+              RenameApply.settled(info, items, choices, renames)
+
+            nil ->
+              info
+          end
+
+        {:ok, jsonify(Map.put(info, :committed, true))}
+
+      {:error, {:base_moved, info}} ->
+        {:ok, jsonify(%{committed: false, base_moved: base_moved(context.tenant, pid, info)})}
+
+      {:error, {:with, index, reason}} ->
+        ErrorLog.log("commit editing session", {:caller_refused, index, reason})
+
+        {:ok,
+         jsonify(%{committed: false, caller_refused: refused_caller(renaming, index, reason)})}
+
+      {:error, reason} ->
+        session_error("commit editing session", reason)
+    end
+  end
+
+  defp refused_caller({{_callee, _renames, items}, choices, _writes}, index, reason) do
+    item =
+      items
+      |> Enum.filter(&match?(%{update?: true}, Map.get(choices, RenameApply.key(&1))))
+      |> Enum.at(index)
+
+    %{
+      id: item && RenameApply.key(item),
+      name: item && item.name,
+      message: refusal_text(reason),
+      next: "Nothing was saved. Commit again without this caller, or fix it first."
+    }
+  end
+
+  defp refusal_text({:pipeline, _id, error}), do: AlterneraProxy.ErrorMessage.human(error)
+  defp refusal_text({:draft, _id, _error}), do: "its draft changed meanwhile"
+  defp refusal_text(other), do: inspect(other)
 
   defp with_session(context, token, operation, fun) do
     with {:ok, tenant_id} <- tenant(context),

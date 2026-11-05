@@ -140,6 +140,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           edit_notice: {:info | :error, String.t()} | nil,
           edit_gen: non_neg_integer(),
           save_tried?: boolean(),
+          rename_wizard: AlterneraProxyWeb.PipelinesLive.RenameWizard.t() | nil,
           typed_host: String.t() | nil,
           unseen_draft?: boolean(),
           details_tab: :configuration | :tests | :executions | :history,
@@ -493,6 +494,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
       edit_notice: nil,
       edit_gen: 0,
       save_tried?: false,
+      # Save's question about the pipelines a renamed input reaches
+      # (`RenameWizard`), nil when not asked.
+      rename_wizard: nil,
       typed_host: nil,
       created: nil,
       created_by: nil

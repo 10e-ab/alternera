@@ -39,6 +39,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   require Logger
 
   alias AlterneraProxy.Editing.Document
+  alias AlterneraProxy.Editing.RenamePlan
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.Sessions
   alias AlterneraProxy.Editing.StepRename
@@ -46,6 +47,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.Refs
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.Step
   alias AlterneraProxy.Pipelines.StepEditing
@@ -64,6 +66,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   alias AlterneraProxyWeb.PipelinesLive.GuardText
   alias AlterneraProxyWeb.PipelinesLive.NewStep
   alias AlterneraProxyWeb.PipelinesLive.OnErrorRaises
+  alias AlterneraProxyWeb.PipelinesLive.RenameWizard
 
   @call_ms 5_000
 
@@ -961,15 +964,53 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
           changed = rows |> fun.() |> Enum.take(DeclarationRows.max(what))
 
           cond do
-            changed == rows -> {:ok, []}
-            what == :parameters -> {:ok, [%{"type" => "set_parameters", "parameters" => changed}]}
-            true -> {:ok, [%{"type" => "set_context", "context" => changed}]}
+            changed == rows ->
+              {:ok, []}
+
+            what == :parameters ->
+              {:ok,
+               [%{"type" => "set_parameters", "parameters" => changed}] ++
+                 input_ops(doc, rows, changed)}
+
+            true ->
+              {:ok, [%{"type" => "set_context", "context" => changed}]}
           end
         end,
         user
       )
 
     state
+  end
+
+  # A renamed input parameter takes the pipeline's own reads along
+  # (`RenamePlan.parameter_renames/2`, `StepRename.input_ops/3`), when the
+  # new name is read nowhere yet: the pipelines that call it follow at save.
+  defp input_ops(doc, rows, changed) do
+    lists = Map.new(Flow.names(), &{&1, List.wrap(doc[&1])})
+    read = lists |> Refs.sites(:input) |> Refs.names()
+
+    {ops, _doc} =
+      rows
+      |> RenamePlan.parameter_renames(changed)
+      |> Enum.reject(fn {_old, new} -> new in read end)
+      |> Enum.reduce({[], doc}, fn {old, new}, {ops, doc} ->
+        more = StepRename.input_ops(doc, old, new)
+        {ops ++ more, apply_ops(doc, more)}
+      end)
+
+    ops
+  end
+
+  # The document as `ops` leave it, for the next rename to read.
+  defp apply_ops(doc, []), do: doc
+
+  defp apply_ops(doc, ops) do
+    Enum.reduce(ops, doc, fn op, doc ->
+      case Document.apply(doc, op) do
+        {:ok, doc, _applied} -> doc
+        {:error, _refused} -> doc
+      end
+    end)
   end
 
   @doc "The declared `:parameters` or `:context` rows of a pipeline or draft document."
@@ -1300,10 +1341,68 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
   @spec save(FlowState.t(), term()) :: FlowState.t()
   def save(state, user) do
     with {:ok, state} <- ensure_client(state, user),
-         {:ok, info} <- commit(state) do
-      save_done(state, info, user)
+         {:none, state} <- ask_renames(state, user) do
+      commit_and_finish(state, user, [])
     else
+      {:open, wizard, state} -> %{state | rename_wizard: wizard}
       {:error, message} -> %{state | edit_notice: {:error, message}, save_tried?: true}
+    end
+  end
+
+  # Save asks first when the draft renames an input other pipelines pass.
+  defp ask_renames(state, user) do
+    case RenameWizard.prepare(state.draft.session, state.tenant_id, user) do
+      :none -> {:none, state}
+      {:open, wizard} -> {:open, wizard, state}
+      {:error, message} -> {:error, message}
+    end
+  end
+
+  @doc """
+  The state after one of the rename wizard's events (`RenameWizard.events/0`):
+  its next step, or the save it asks for, with the writes to the pipelines
+  said Yes to, or the edited pipeline alone.
+  """
+  @spec rename_wizard(FlowState.t(), String.t(), map(), term()) :: FlowState.t()
+  def rename_wizard(%{rename_wizard: nil} = state, event, _params, _user) do
+    Logger.warning("Pipeline flow: #{event} with no rename wizard open")
+    state
+  end
+
+  def rename_wizard(%{rename_wizard: wizard} = state, event, params, user) do
+    case RenameWizard.event(wizard, event, params) do
+      {:ok, wizard} ->
+        %{state | rename_wizard: wizard}
+
+      :cancel ->
+        %{state | rename_wizard: nil}
+
+      :save_only ->
+        commit_and_finish(%{state | rename_wizard: nil}, user, [])
+
+      :save ->
+        case RenameWizard.final(wizard, user) do
+          {:ok, writes} -> commit_and_finish(state, user, writes)
+          {:moved, wizard} -> %{state | rename_wizard: wizard}
+          {:error, message} -> %{state | rename_wizard: %{wizard | notice: message}}
+        end
+    end
+  end
+
+  defp commit_and_finish(state, user, writes) do
+    case commit(state, writes) do
+      {:ok, info} ->
+        save_done(
+          %{state | rename_wizard: nil},
+          RenameWizard.settled(state.rename_wizard, info),
+          user
+        )
+
+      {:with, index, reason} ->
+        %{state | rename_wizard: RenameWizard.failed(state.rename_wizard, index, reason)}
+
+      {:error, message} ->
+        %{state | edit_notice: {:error, message}, save_tried?: true, rename_wizard: nil}
     end
   end
 
@@ -1354,10 +1453,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
     |> FlowTestActions.run_after_save()
   end
 
-  defp commit(state) do
-    case Session.commit(state.draft.session, state.draft.client_id) do
+  defp commit(state, writes) do
+    case Session.commit(state.draft.session, state.draft.client_id, with: writes) do
       {:ok, info} ->
         {:ok, info}
+
+      {:error, {:with, index, reason}} when state.rename_wizard != nil ->
+        {:with, index, reason}
 
       {:error, {:base_moved, _info}} ->
         Logger.warning(

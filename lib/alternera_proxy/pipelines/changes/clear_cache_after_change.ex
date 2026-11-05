@@ -21,6 +21,14 @@ defmodule AlterneraProxy.Pipelines.Changes.ClearCacheAfterChange do
 
   `meta` is a `AlterneraProxy.Changes.Meta`. A failed tenant broadcast is
   logged and never fails the write.
+
+  A write made inside a surrounding transaction (a save that updates other
+  pipelines with it, `Editing.Session.commit/3`'s `with:`) would run this
+  hook before that transaction commits: a reader told of the change could
+  read the old row back into the cache, and a rollback would leave the
+  change announced. Such a write sets `announce: :after_commit` in its
+  changeset's context; the hook then does nothing, and whoever runs the
+  transaction calls `committed/3` once it has committed.
   """
 
   use Ash.Resource.Change
@@ -32,6 +40,9 @@ defmodule AlterneraProxy.Pipelines.Changes.ClearCacheAfterChange do
   @impl true
   def change(changeset, _opts, context) do
     Ash.Changeset.after_transaction(changeset, fn
+      %{context: %{announce: :after_commit}}, {:ok, _record} = result ->
+        result
+
       changeset, {:ok, record} = result ->
         clear_cache(changeset, record, context)
         result
@@ -73,6 +84,17 @@ defmodule AlterneraProxy.Pipelines.Changes.ClearCacheAfterChange do
     ArgumentError ->
       Logger.debug("ETS table not found, skipping ETS cache clear")
       :ok
+  end
+
+  @doc """
+  What the hook does, for a write whose changeset deferred it
+  (`announce: :after_commit`), once the surrounding transaction committed:
+  the caches cleared and the change broadcast, by `actor`.
+  """
+  @spec committed(Ash.Changeset.t(), struct(), term()) :: :ok
+  def committed(changeset, record, actor) do
+    clear_cache(changeset, record, %{actor: actor})
+    :ok
   end
 
   defp clear_cache(changeset, record, context) do

@@ -336,6 +336,74 @@ every expectation map with that pair, in any test of the tenant. It runs
 before the save returns, so the tests run after a save already see the
 new ids.
 
+*Renaming an input parameter across pipelines.* An input parameter
+renamed in the Parameters panel takes the pipeline's own reads along
+when the field is left (`phx-debounce="blur"`): both editors compare the
+parameter lists by position (`Editing.RenamePlan.parameter_renames/2`:
+same entry, kind `input` and type kept, a name it had changed, the old
+name gone and the new one not taken), drop a rename whose new name the
+pipeline already reads, and run `Refs.rename/5` with kind `:input`. The
+Parallel editor renames its tree (`EditorTree.rename/5`, which puts each
+step's `:stored` copy back); the canvas sends `set_parameters`, then
+`StepRename.input_ops/3`, the `set_settings`, `replace_condition` and
+`set_cache` operations that turn the draft's nodes into the renamed ones
+(`StepRename.ops_between/2`).
+
+The pipelines that call it follow at save, in the wizard
+(`PipelinesLive.RenameWizard`), which both editors open from Save: plain
+state in the host (`FlowState.rename_wizard`, the Parallel editor's
+`:rename_wizard` assign) and a function component, since the canvas is a
+state machine of pure functions behind `FlowEvents.handle/4`.
+`RenamePlan.for_session/3` reads the session's draft and the stored
+pipeline and, when the draft renames an input, builds the plan
+(`RenamePlan.plan/3`): the tenant's other pipelines and the documents of
+their dirty drafts (`Sessions.drafts/2`, `Sessions.draft/1`, the edited
+pipeline's own left out, `new:` drafts kept), each searched for Call and
+For each steps that call it (`Pipelines.Callers.targets/1`,
+`calls_step?/2`, by id or by name) and pass the old name, each such
+`settings.inputs` entry a `Refs.Ref` of form `:call_input`, renamed by
+`Refs.Rewrite.apply/5`. A step that calls it from a script
+(`StepAnalysis.pipelines_called/1`) is a note: its table is not read.
+No plan item, no wizard, and Save commits as before. Nothing is kept:
+the plan is built again at the final save (`RenameWizard.final/2`), and
+an item said Yes to whose `updated_at`, draft `rev` or count of places
+changed sends the wizard back to it instead of saving.
+
+The final save is `Session.commit/3` with `with:`, the writes
+`Editing.RenameApply.rename_writes/5` makes for the Yes items: each
+updates the stored caller as the saving user through its `:update` with
+`expected_updated_at` (so a caller saved meanwhile is refused), then,
+when its draft is ticked, updates the `Editing.Draft` row with
+`:carry_rename` (`Changes.CarryRename`: compare-and-set on the `rev` the
+plan read, the renamed document, a log entry of type `rename_input` by
+the saving person with `client_kind` `"refactoring"`, and the base moved
+to the version just written when the row's base was the version the
+plan read). The session runs its own update and the writes in one
+`Ash.transact/3` over the resource and `Draft`; a refused write rolls
+everything back and comes back as `{:with, index, reason}`
+(`Editing.Errors.WriteRefused` carries it through the transaction), which
+the wizard shows against that pipeline with *Save without it*. The
+updates inside that transaction set `Pipelines.in_transaction_context/0`
+(`announce: :after_commit`): `ClearCacheAfterChange` skips its
+`after_transaction` hook, which would otherwise run before the commit
+(a reader could cache the old row, a rollback would leave the change
+announced), and the session runs it once the transaction committed,
+through the kind's optional `committed/2` for its own pipeline and the
+function each write answered with for the callers
+(`Pipelines.announce_committed/3`). The edited pipeline's save checks
+ran before its callers were written, so `RenameApply.settled/4` drops
+their warnings about a caller said Yes to passing the old name.
+
+A caller's live session learns of its carried row through the stored
+write's `pipeline_changed`: `follow_stored` finds the draft row ahead of
+its own `rev` with its base equal to the stored `updated_at` and takes
+the row (`follow_moved/2`, a resync to its clients and a revalidation)
+instead of marking the draft diverged. The MCP save
+(`commit_editing_session`) builds the same plan: without `callers` it
+answers `committed: false` with the callers and their places, and with
+`callers` (`all`, `none` or ids) and `carry_into_drafts` it commits with
+the same writes.
+
 ifdef::env-github[]
 image::images/editing-session.svg[editing session]
 endif::[]

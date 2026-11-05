@@ -48,6 +48,7 @@ defmodule AlterneraProxy.Pipelines do
   end
 
   alias AlterneraProxy.Pipelines.Cache
+  alias AlterneraProxy.Pipelines.Changes.ClearCacheAfterChange
 
   @doc """
   Starts the ETS cache for pipelines.
@@ -58,4 +59,21 @@ defmodule AlterneraProxy.Pipelines do
   Clears the pipelines cache for a specific tenant or all tenants.
   """
   def clear_cache(tenant_id \\ :all), do: Cache.clear(tenant_id)
+
+  @doc """
+  The context a pipeline write made inside a surrounding transaction sets,
+  so its caches are cleared and its change announced only after that
+  transaction commits, by `announce_committed/3`
+  (`Changes.ClearCacheAfterChange`).
+  """
+  @spec in_transaction_context() :: map()
+  def in_transaction_context, do: %{announce: :after_commit, warn_on_transaction_hooks?: false}
+
+  @doc """
+  Clears the caches and announces a pipeline write made with
+  `in_transaction_context/0`, once its transaction committed.
+  """
+  @spec announce_committed(Ash.Changeset.t(), struct(), term()) :: :ok
+  def announce_committed(changeset, record, actor),
+    do: ClearCacheAfterChange.committed(changeset, record, actor)
 end

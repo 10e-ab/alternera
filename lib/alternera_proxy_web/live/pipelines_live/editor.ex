@@ -54,7 +54,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   alias AlterneraProxy.Pipelines.PreviewInputs
   alias AlterneraProxy.Pipelines.PreviewUpstream
   alias AlterneraProxy.Pipelines.Private
-  alias AlterneraProxy.Pipelines.Refs
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Pipelines.StepEditing
@@ -82,6 +81,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
   alias AlterneraProxyWeb.PipelinesLive.LoopPipeline
   alias AlterneraProxyWeb.PipelinesLive.PreviewPanel
+  alias AlterneraProxyWeb.PipelinesLive.RenameWizard
   alias AlterneraProxyWeb.PipelinesLive.TestSchedule
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
   alias AlterneraProxyWeb.PipelineWriteAccess
@@ -118,7 +118,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
                         run_step forget_step_output use_recorded_call
                         editing_confirm_resolve editing_take_theirs editing_overwrite
                         editing_discard_ask editing_discard_cancel editing_discard
-                        editing_discard_close)
+                        editing_discard_close) ++ RenameWizard.events()
 
   # No value typed over a recorded input (`Pipelines.PreviewInputs`).
   @no_input_edits %{start: %{}, inner: %{}}
@@ -450,6 +450,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
       |> assign_new(:editing, fn -> nil end)
       |> assign_new(:editing_diverged, fn -> nil end)
       |> assign_new(:editing_confirm, fn -> nil end)
+      |> assign_new(:rename_wizard, fn -> nil end)
       |> assign_new(:editing_discard_confirm, fn -> false end)
       |> assign_new(:editing_dirty, fn -> false end)
       |> assign_new(:editing_clients, fn -> [] end)
@@ -1138,6 +1139,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
           dom_prefix={@dom_prefix}
         />
 
+        <RenameWizard.wizard
+          :if={@rename_wizard}
+          id={@dom_prefix <> "pipeline-rename-wizard"}
+          wizard={@rename_wizard}
+          target={@myself}
+        />
+
         <%!-- The preview sits to the right of the form on wide screens, each
            column scrolling on its own so the preview stays in view while
            the form scrolls; below xl it stacks under the form. Without an
@@ -1415,40 +1423,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
 
   # A key of the step's output renamed in its declaration (a Script's
   # declared named values) takes what reads it along, the step's own text
-  # and To rows included (`StepRename.output_renames/3`, `Refs.rename/5`).
+  # and To rows included (`StepRename.output_renames/3`, `EditorTree.rename/5`).
   # The nodes' `stored` stays: it stands for what is stored until the save.
   defp with_renamed_outputs(sections, before, step, settings) do
     old_step = %{step_id: step[:step_id], plugin: step.plugin, settings: step.settings || %{}}
 
-    case StepRename.output_renames(before, old_step, settings) do
-      [] ->
+    case {StepRename.output_renames(before, old_step, settings), step[:step_id]} do
+      {[], _id} ->
         sections
 
-      renames ->
+      {renames, id} when is_binary(id) and id != "" ->
         Enum.reduce(renames, sections, fn {output, old, new}, acc ->
-          case step[:step_id] do
-            id when is_binary(id) and id != "" ->
-              case Refs.rename(acc, :step_output, old, new, scope: {id, output}) do
-                {:ok, renamed, _done} -> keep_stored(renamed, acc)
-                {:partial, renamed, _done, _left} -> keep_stored(renamed, acc)
-              end
-
-            _no_id ->
-              acc
-          end
+          EditorTree.rename(acc, :step_output, old, new, scope: {id, output})
         end)
+
+      {_renames, _no_id} ->
+        sections
     end
-  end
-
-  defp keep_stored(renamed, sections) do
-    sections
-    |> EditorTree.walk()
-    |> Enum.reduce(renamed, fn
-      {%{key: key, stored: stored}, _list, _index}, acc ->
-        EditorTree.update_node(acc, key, &Map.put(&1, :stored, stored))
-
-      _other, acc ->
-        acc
-    end)
   end
 end

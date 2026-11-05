@@ -1,0 +1,332 @@
+defmodule AlterneraProxy.Editing.RenamePlanTest do
+  @moduledoc """
+  Renaming a pipeline's input parameters across the pipelines that call it
+  (`Editing.RenamePlan`, `Editing.RenameApply`): which parameters a save
+  renames, the plan of the callers' Call steps, a save that updates the
+  callers in the same transaction or none of them, and a caller's open
+  draft that takes the rename along.
+  """
+
+  # async: false — sessions are registered in the application-wide
+  # registry, and a session hears pipeline writes on the tenant's topic.
+  use AlterneraProxy.DataCase, async: false
+
+  import AlterneraProxy.TestHelpers
+
+  alias AlterneraProxy.Editing.Draft
+  alias AlterneraProxy.Editing.RenameApply
+  alias AlterneraProxy.Editing.RenamePlan
+  alias AlterneraProxy.Editing.Session
+  alias AlterneraProxy.Editing.Sessions
+  alias AlterneraProxy.Editing.StepRename
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.SystemActor
+
+  defp param(name, type \\ "text"),
+    do: %{"name" => name, "type" => type, "kind" => "input", "required" => false}
+
+  describe "parameter_renames/2" do
+    test "an entry renamed in its place is a rename" do
+      assert RenamePlan.parameter_renames([param("a"), param("b")], [param("a"), param("c")]) ==
+               [{"b", "c"}]
+    end
+
+    test "a removed, added, retyped or swapped entry is not" do
+      assert RenamePlan.parameter_renames([param("a"), param("b")], [param("b")]) == []
+      assert RenamePlan.parameter_renames([param("a")], [param("a"), param("b")]) == []
+      assert RenamePlan.parameter_renames([param("a")], [param("b", "number")]) == []
+
+      assert RenamePlan.parameter_renames([param("a"), param("b")], [param("b"), param("a")]) ==
+               []
+    end
+
+    test "an invalid new name, a name given to a new entry and an inner parameter are not" do
+      assert RenamePlan.parameter_renames([param("a")], [param("1x")]) == []
+      assert RenamePlan.parameter_renames([param("")], [param("region")]) == []
+
+      inner = &Map.put(param(&1), "kind", "inner")
+      assert RenamePlan.parameter_renames([inner.("a")], [inner.("b")]) == []
+    end
+  end
+
+  setup do
+    tenant = create_tenant(%{name: "Rename #{System.unique_integer([:positive])}"})
+    admin = create_user(%{name: "Ada"})
+    create_membership(admin, tenant, "tenant_admin")
+
+    callee =
+      create_pipeline!(admin, tenant, "Lookup", %{
+        parameters: [param("part_no")],
+        before: [
+          %{
+            "id" => "seen",
+            "plugin" => "rewrite",
+            "settings" => %{
+              "rewrites" => [%{"type" => "headers", "set" => %{"x-part" => "${input.part_no}"}}]
+            }
+          }
+        ]
+      })
+
+    caller =
+      create_pipeline!(admin, tenant, "Orders", %{
+        before: [
+          %{
+            "id" => "lookup",
+            "plugin" => "call",
+            "settings" => %{
+              "pipeline_id" => to_string(callee.id),
+              "inputs" => [%{"name" => "part_no", "value" => "42"}]
+            }
+          }
+        ]
+      })
+
+    %{tenant: tenant, admin: admin, callee: callee, caller: caller}
+  end
+
+  defp create_pipeline!(actor, tenant, name, attrs) do
+    Pipeline
+    |> Ash.Changeset.for_create(
+      :create,
+      Map.merge(
+        %{
+          tenant_id: tenant.id,
+          name: "#{name} #{System.unique_integer([:positive])}",
+          host_pattern: "#{String.downcase(name)}.example.com"
+        },
+        attrs
+      )
+    )
+    |> Ash.create!(actor: actor)
+  end
+
+  defp reload(pipeline, tenant),
+    do: Ash.get!(Pipeline, pipeline.id, actor: SystemActor.new(), tenant: tenant.id)
+
+  defp passed(pipeline) do
+    [%{"settings" => %{"inputs" => inputs}}] = pipeline.before
+    Enum.map(inputs, & &1["name"])
+  end
+
+  defp open(pipeline, tenant) do
+    key = Sessions.key(tenant.id, :pipeline, pipeline.id)
+    {:ok, session} = Sessions.open(key, idle_ms: 60_000)
+
+    on_exit(fn ->
+      if pid = Sessions.lookup(key),
+        do: DynamicSupervisor.terminate_child(AlterneraProxy.Editing.SessionSupervisor, pid)
+    end)
+
+    {key, session}
+  end
+
+  # The parameter renamed as the editors rename it: the list, then the
+  # pipeline's own reads (`StepRename.input_ops/3`).
+  defp rename_part(session, client) do
+    {:ok, _rev} =
+      Session.apply(session, client, %{
+        "type" => "set_parameters",
+        "parameters" => [param("part")]
+      })
+
+    doc = :sys.get_state(session).document
+
+    for op <- StepRename.input_ops(doc, "part_no", "part"),
+        do: {:ok, _rev} = Session.apply(session, client, op)
+  end
+
+  describe "plan/3" do
+    test "names each caller with its Call steps renamed", ctx do
+      assert {:ok, [item]} = RenamePlan.plan(ctx.callee, [{"part_no", "part"}])
+      assert item.id == to_string(ctx.caller.id)
+      assert item.draft == nil
+      assert [%{form: :call_input, node: "lookup"}] = item.stored.sites
+
+      assert [%{"settings" => %{"inputs" => [%{"name" => "part", "value" => "42"}]}}] =
+               item.stored.renamed.before
+    end
+
+    test "a caller calling it by name and a Script caller", ctx do
+      create_pipeline!(ctx.admin, ctx.tenant, "Script", %{
+        before: [
+          %{
+            "id" => "lua",
+            "plugin" => "script",
+            "settings" => %{
+              "language" => "lua",
+              "source" => "pipeline.call(#{inspect(ctx.callee.name)}, {part_no = 1})\nreturn nil"
+            }
+          }
+        ]
+      })
+
+      assert {:ok, items} = RenamePlan.plan(ctx.callee, [{"part_no", "part"}])
+      script = Enum.find(items, &(&1.stored == nil))
+      assert [note] = script.notes
+      assert note =~ "Step lua calls this pipeline from its script"
+    end
+
+    test "no renames, no plan; a pipeline nobody calls, no items", ctx do
+      assert {:ok, []} = RenamePlan.plan(ctx.callee, [])
+      assert {:ok, []} = RenamePlan.plan(ctx.caller, [{"part_no", "part"}])
+    end
+  end
+
+  describe "a save with the callers' writes" do
+    test "renames the callee's own reads and its callers in one save", ctx do
+      {_key, session} = open(ctx.callee, ctx.tenant)
+      {:ok, client, _} = Session.join(session, ctx.admin)
+
+      rename_part(session, client)
+
+      {:ok, items} = RenamePlan.plan(ctx.callee, [{"part_no", "part"}])
+
+      writes =
+        RenameApply.writes(
+          items,
+          %{to_string(ctx.caller.id) => %{update?: true, carry?: true}},
+          ctx.tenant.id,
+          actor: ctx.admin,
+          by: "Ada"
+        )
+
+      assert {:ok, _info} = Session.commit(session, client, with: writes)
+      assert passed(reload(ctx.caller, ctx.tenant)) == ["part"]
+      assert [%{"name" => "part"}] = reload(ctx.callee, ctx.tenant).parameters
+    end
+
+    test "a caller that moved since the plan rolls the whole save back", ctx do
+      {_key, session} = open(ctx.callee, ctx.tenant)
+      {:ok, client, _} = Session.join(session, ctx.admin)
+      rename_part(session, client)
+
+      {:ok, items} = RenamePlan.plan(ctx.callee, [{"part_no", "part"}])
+
+      # Someone saves the caller in between.
+      ctx.caller
+      |> Ash.Changeset.for_update(:update, %{description: "moved"})
+      |> Ash.update!(actor: ctx.admin)
+
+      writes =
+        RenameApply.writes(
+          items,
+          %{to_string(ctx.caller.id) => %{update?: true, carry?: false}},
+          ctx.tenant.id,
+          actor: ctx.admin,
+          by: "Ada"
+        )
+
+      assert {:error, {:with, 0, {:pipeline, _id, _error}}} =
+               Session.commit(session, client, with: writes)
+
+      assert [%{"name" => "part_no"}] = reload(ctx.callee, ctx.tenant).parameters
+      assert passed(reload(ctx.caller, ctx.tenant)) == ["part_no"]
+    end
+
+    test "a No leaves the caller as it was", ctx do
+      {_key, session} = open(ctx.callee, ctx.tenant)
+      {:ok, client, _} = Session.join(session, ctx.admin)
+      rename_part(session, client)
+      {:ok, items} = RenamePlan.plan(ctx.callee, [{"part_no", "part"}])
+
+      writes =
+        RenameApply.writes(
+          items,
+          %{to_string(ctx.caller.id) => %{update?: false, carry?: false}},
+          ctx.tenant.id,
+          actor: ctx.admin,
+          by: "Ada"
+        )
+
+      assert writes == []
+      assert {:ok, _info} = Session.commit(session, client, with: writes)
+      assert passed(reload(ctx.caller, ctx.tenant)) == ["part_no"]
+    end
+  end
+
+  describe "a caller's open draft" do
+    test "takes the rename along, moves onto the saved version and keeps its edits", ctx do
+      {caller_key, caller_session} = open(ctx.caller, ctx.tenant)
+      {:ok, caller_client, _} = Session.join(caller_session, ctx.admin)
+
+      Session.apply(caller_session, caller_client, %{
+        "type" => "set_meta",
+        "field" => "description",
+        "value" => "unsaved"
+      })
+
+      {_key, session} = open(ctx.callee, ctx.tenant)
+      {:ok, client, _} = Session.join(session, ctx.admin)
+      rename_part(session, client)
+
+      {:ok, [item]} = RenamePlan.plan(ctx.callee, [{"part_no", "part"}])
+      assert item.draft.document_id == to_string(ctx.caller.id)
+
+      writes =
+        RenameApply.writes(
+          [item],
+          %{to_string(ctx.caller.id) => %{update?: true, carry?: true}},
+          ctx.tenant.id,
+          actor: ctx.admin,
+          by: "Ada",
+          callee: ctx.callee.name,
+          old: "part_no",
+          new: "part"
+        )
+
+      assert {:ok, _info} = Session.commit(session, client, with: writes)
+
+      {:ok, row} = Sessions.draft(caller_key)
+      stored = reload(ctx.caller, ctx.tenant)
+      assert DateTime.compare(row.base_updated_at, stored.updated_at) == :eq
+      assert row.dirty
+      assert row.diverged_at == nil
+      assert %{"description" => "unsaved"} = row.document
+      assert [%{"settings" => %{"inputs" => [%{"name" => "part"}]}}] = row.document["before"]
+      assert %{"type" => "rename_input", "by" => "Ada"} = List.last(row.log)
+
+      # The caller's session takes the row when it hears of the save.
+      snapshot =
+        Enum.find_value(1..50, fn _ ->
+          Process.sleep(20)
+          snap = :sys.get_state(caller_session)
+          if snap.rev == row.rev, do: snap
+        end)
+
+      assert snapshot, "the caller's session did not take the carried draft"
+      assert snapshot.diverged == nil
+      assert [%{"settings" => %{"inputs" => [%{"name" => "part"}]}}] = snapshot.document["before"]
+    end
+
+    test "unticked, the draft is left and diverges as after any outside save", ctx do
+      {caller_key, caller_session} = open(ctx.caller, ctx.tenant)
+      {:ok, caller_client, _} = Session.join(caller_session, ctx.admin)
+
+      Session.apply(caller_session, caller_client, %{
+        "type" => "set_meta",
+        "field" => "description",
+        "value" => "unsaved"
+      })
+
+      {_key, session} = open(ctx.callee, ctx.tenant)
+      {:ok, client, _} = Session.join(session, ctx.admin)
+      rename_part(session, client)
+      {:ok, [item]} = RenamePlan.plan(ctx.callee, [{"part_no", "part"}])
+
+      writes =
+        RenameApply.writes(
+          [item],
+          %{to_string(ctx.caller.id) => %{update?: true, carry?: false}},
+          ctx.tenant.id,
+          actor: ctx.admin,
+          by: "Ada"
+        )
+
+      assert {:ok, _info} = Session.commit(session, client, with: writes)
+
+      {:ok, %Draft{} = row} = Sessions.draft(caller_key)
+      assert [%{"settings" => %{"inputs" => [%{"name" => "part_no"}]}}] = row.document["before"]
+    end
+  end
+end

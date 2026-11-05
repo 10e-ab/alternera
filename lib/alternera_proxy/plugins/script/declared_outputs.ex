@@ -29,7 +29,7 @@ defmodule AlterneraProxy.Plugins.Script.DeclaredOutputs do
   @max 32
   @types ~w(text number boolean json)
   @keys ~w(name type description)
-  @name ~r/^[A-Za-z_][A-Za-z0-9_]{0,63}$/
+  @name ~r/\A[A-Za-z_][A-Za-z0-9_]{0,63}\z/
   @keywords ~w(and break do else elseif end false for function goto if in local nil not or
                repeat return then true until while)
 

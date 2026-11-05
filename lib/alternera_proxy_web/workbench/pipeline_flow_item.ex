@@ -746,6 +746,11 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   defp close_unless_refused(socket, %{edit_notice: {:error, _message}} = state),
     do: put_state(socket, FlowEditing.stay(state))
 
+  # Save asks about the pipelines a renamed input reaches first
+  # (`RenameWizard`): the tab stays open on the question.
+  defp close_unless_refused(socket, %{rename_wizard: %{}} = state),
+    do: put_state(socket, FlowEditing.stay(state))
+
   defp close_unless_refused(socket, state) do
     send(self(), {:workbench_close, socket.assigns.key})
     put_state(socket, state)

@@ -81,6 +81,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.Node
+  alias AlterneraProxy.Pipelines.Refs
   alias AlterneraProxy.Pipelines.Step
 
   @type node_map :: map()
@@ -1675,4 +1676,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTree do
   @spec list_path(String.t(), String.t() | nil) :: String.t()
   def list_path(parent, nil), do: parent
   def list_path(parent, segment), do: "#{parent}/#{segment}"
+
+  @doc """
+  `sections` with every place that names `old` of `kind` pointing at `new`
+  (`Pipelines.Refs.rename/5`, `opts` its options), each step's `stored`
+  kept as it was: a rename changes the draft, not what was saved.
+  """
+  @spec rename(map(), Refs.Ref.kind(), String.t(), String.t(), keyword()) :: map()
+  def rename(sections, kind, old, new, opts \\ []) do
+    case Refs.rename(sections, kind, old, new, opts) do
+      {:ok, renamed, _done} -> keep_stored(renamed, sections)
+      {:partial, renamed, _done, _left} -> keep_stored(renamed, sections)
+    end
+  end
+
+  @doc "`renamed` with each step's `stored` as `sections` has it."
+  @spec keep_stored(map(), map()) :: map()
+  def keep_stored(renamed, sections) do
+    sections
+    |> walk()
+    |> Enum.reduce(renamed, fn
+      {%{key: key, stored: stored}, _list, _index}, acc ->
+        update_node(acc, key, &Map.put(&1, :stored, stored))
+
+      _other, acc ->
+        acc
+    end)
+  end
 end

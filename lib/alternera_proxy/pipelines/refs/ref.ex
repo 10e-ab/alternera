@@ -2,10 +2,12 @@ defmodule AlterneraProxy.Pipelines.Refs.Ref do
   @moduledoc """
   One place a pipeline names something by name (`Pipelines.Refs`).
 
-    * `kind`: what is named: a step (`:step`), one of a step's outputs
-      (`:step_output`, `scope` the step id), a variable (`:var`), a context
-      value (`:context`), an input parameter (`:input`), an inner parameter
-      (`:inner`) or a store (`:store`).
+    * `kind`: what is named: a step (`:step`), a key of a step's keyed
+      output (`:step_output`, `scope` `{step_id, output}`, the output nil
+      for a place that reads the step whole), a variable (`:var`), a
+      context value (`:context`), an input parameter (`:input`; a Call or
+      For each step's passed input is one, `:call_input`, in the calling
+      pipeline), an inner parameter (`:inner`) or a store (`:store`).
     * `name`: the name; nil for a place that may name any of its kind (a
       script reaching `steps` by a computed name, or reading the whole
       `context`), which is then `{:uncertain, reason}`.
@@ -30,7 +32,7 @@ defmodule AlterneraProxy.Pipelines.Refs.Ref do
   @type t :: %__MODULE__{
           kind: kind(),
           name: String.t() | nil,
-          scope: String.t() | nil,
+          scope: {String.t(), String.t() | nil} | nil,
           pipeline_id: String.t() | nil,
           section: atom() | nil,
           node: String.t() | nil,
