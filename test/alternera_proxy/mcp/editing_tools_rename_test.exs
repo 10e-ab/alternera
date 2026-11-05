@@ -6,6 +6,8 @@ defmodule AlterneraProxy.Mcp.EditingToolsRenameTest do
   `Editing.RenameApply`).
   """
 
+  # async: false — an editing session runs, registered by its pipeline's
+  # key in the application-wide registry, and hears the tenant's topic.
   use AlterneraProxy.DataCase, async: false
 
   import AlterneraProxy.TestHelpers
