@@ -99,6 +99,18 @@ defmodule AlterneraProxy.Editing.Kinds.Pipeline do
 
   def saved(_before, _saved, _log), do: :ok
 
+  @impl true
+  def in_transaction_context, do: AlterneraProxy.Pipelines.in_transaction_context()
+
+  @impl true
+  def committed(changeset, saved) do
+    AlterneraProxy.Pipelines.announce_committed(
+      changeset,
+      saved,
+      get_in(changeset.context, [:private, :actor])
+    )
+  end
+
   defp step_ids(%Pipeline{} = pipeline) do
     Flow.keys()
     |> Enum.flat_map(&Node.ids(Map.get(pipeline, &1) || []))

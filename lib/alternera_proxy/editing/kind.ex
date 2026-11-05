@@ -62,7 +62,16 @@ defmodule AlterneraProxy.Editing.Kind do
   """
   @callback saved(before :: struct(), saved :: struct(), log :: [map()]) :: :ok
 
-  @optional_callbacks saved: 3
+  @doc """
+  The context a save sets on its changeset when other writes go with it in
+  one transaction (`Session.commit/3`'s `with:`), and what follows once that
+  transaction committed (`committed/2`): for a kind whose actions announce a
+  change after their own transaction, that announcement.
+  """
+  @callback in_transaction_context() :: map()
+  @callback committed(changeset :: Ash.Changeset.t(), saved :: struct()) :: :ok
+
+  @optional_callbacks saved: 3, in_transaction_context: 0, committed: 2
 
   @doc "The module of `kind`."
   @spec module(:pipeline | :test) :: module()

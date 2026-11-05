@@ -15,7 +15,9 @@ defmodule AlterneraProxy.Editing.StepRename do
   A key of a step's keyed output renamed in its declaration (a Script's
   declared named values) takes its readers along the same way
   (`output_renames/4`, `output_ops/5`), in the pipeline the step is in:
-  outputs never leave it.
+  outputs never leave it. A renamed input parameter takes the pipeline's
+  own reads along (`input_ops/3`); the pipelines that call it follow at
+  save (`Editing.RenamePlan`).
   """
 
   alias AlterneraProxy.Pipelines.Flow
@@ -85,6 +87,86 @@ defmodule AlterneraProxy.Editing.StepRename do
   end
 
   def output_ops(_doc, _step_id, _output, _old, _new), do: []
+
+  @doc """
+  The operations that point what `doc` reads of input parameter `old` at
+  `new` (`Refs.rename/5`, kind `:input`): its `${input.…}` templates,
+  `input` locations and conditions, and its scripts' `input.…` reads, in
+  the pipeline itself. The declaration is the caller's to change.
+  """
+  @spec input_ops(map(), String.t(), String.t()) :: [map()]
+  def input_ops(doc, old, new)
+      when is_binary(old) and is_binary(new) and old != new and is_map(doc) do
+    lists = Map.new(Flow.names(), &{&1, List.wrap(doc[&1])})
+
+    renamed =
+      case Refs.rename(lists, :input, old, new) do
+        {:ok, renamed, _done} -> renamed
+        {:partial, renamed, _done, _left} -> renamed
+      end
+
+    ops_between(lists, renamed)
+  end
+
+  def input_ops(_doc, _old, _new), do: []
+
+  @doc """
+  The operations that turn `doc`'s nodes into `renamed`'s, for a `renamed`
+  that differs from `doc` in values alone (a rename never adds or moves a
+  node): `set_settings` for a step, `replace_condition` for a branch or
+  catch condition, `set_cache` for a cache's conditions.
+  """
+  @spec ops_between(map(), map()) :: [map()]
+  def ops_between(doc, renamed) do
+    Enum.flat_map(Flow.names(), fn section ->
+      before = Node.flatten(List.wrap(doc[section]), section)
+      later = Node.flatten(List.wrap(renamed[section]), section)
+
+      before
+      |> Enum.zip(later)
+      |> Enum.flat_map(fn {{node, _path}, {node_later, _path_later}} ->
+        pair_ops(node, node_later)
+      end)
+    end)
+  end
+
+  defp pair_ops(same, same), do: []
+
+  defp pair_ops(node, later) do
+    case Node.type(node) do
+      :step -> settings_pair(node, later)
+      :choice -> conditions_pair(node["branches"], later["branches"])
+      :try -> conditions_pair(node["catches"], later["catches"])
+      :cache -> cache_pair(node, later)
+      _guard -> []
+    end
+  end
+
+  defp settings_pair(%{"id" => id, "settings" => settings}, %{"settings" => renamed})
+       when is_binary(id) and settings != renamed,
+       do: [%{"type" => "set_settings", "id" => id, "settings" => renamed}]
+
+  defp settings_pair(_node, _later), do: []
+
+  defp conditions_pair(parts, later_parts) do
+    for {%{} = part, %{} = later} <- Enum.zip(List.wrap(parts), List.wrap(later_parts)),
+        {%{@eid => eid} = condition, renamed} <-
+          Enum.zip(List.wrap(part["when"]), List.wrap(later["when"])),
+        is_binary(eid) and renamed != condition,
+        do: %{
+          "type" => "replace_condition",
+          "id" => eid,
+          "condition" => Map.delete(renamed, @eid)
+        }
+  end
+
+  defp cache_pair(%{"id" => id} = node, later) do
+    for field <- ~w(skip_lookup_when store_when),
+        node[field] != later[field],
+        do: %{"type" => "set_cache", "id" => id, "field" => field, "value" => later[field]}
+  end
+
+  defp cache_pair(_node, _later), do: []
 
   @doc """
   `step` (a stored step or the editor's node, with its id, plugin and

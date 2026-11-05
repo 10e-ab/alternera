@@ -35,6 +35,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ActivityText do
     "set_label" => "{by} set the label {target}",
     "remove_label" => "{by} removed the label {target}",
     "set_parameters" => "{by} changed the parameters",
+    # A rename saved in another pipeline and carried into this draft
+    # (`Editing.RenameApply`): `target` that pipeline's name.
+    "rename_input" => "{by} renamed the input {name} to {new_name}, a parameter of {target}",
     "set_linked_exchange" => "{by} changed the connected exchange",
     "save" => "Saved by {by}",
     "take theirs" => "Taken from the stored pipeline by {by}",

@@ -77,6 +77,23 @@ defmodule AlterneraProxy.Editing.Draft do
       change AlterneraProxy.Editing.Changes.Rebase
     end
 
+    # A rename made in another pipeline, carried into this draft by the
+    # save that made it (`Editing.RenameApply`): the draft keeps its unsaved
+    # edits, takes the rename, and moves onto the stored version that save
+    # wrote, so opening it finds base and stored in step.
+    update :carry_rename do
+      require_atomic? false
+
+      argument :base_rev, :integer, allow_nil?: false
+      argument :document, :map, allow_nil?: false
+      argument :base_updated_at, :utc_datetime_usec, allow_nil?: true
+      argument :base_version_id, :uuid, allow_nil?: true
+      argument :move_base?, :boolean, default: false
+      argument :entry, :map, allow_nil?: false
+
+      change AlterneraProxy.Editing.Changes.CarryRename
+    end
+
     update :mark_diverged do
       accept [:diverged_at, :diverged_by]
     end

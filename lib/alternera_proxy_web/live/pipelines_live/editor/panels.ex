@@ -288,7 +288,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
               autocomplete="off"
               spellcheck="false"
               phx-change="parameter_change"
-              phx-debounce="300"
+              phx-debounce="blur"
               phx-target={@myself}
               class="alternera-input-sm grow basis-32 min-w-0 font-mono"
             />

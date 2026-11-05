@@ -174,7 +174,12 @@ defmodule AlterneraProxy.Pipelines.Callers do
 
   defp step_targets(step), do: StepAnalysis.pipelines_called(step) || []
 
-  defp targets(%{id: id} = pipeline), do: [to_string(id) | List.wrap(Map.get(pipeline, :name))]
+  @doc """
+  What a step names `pipeline` by: its id and its name (`CallTargets.fetch/2`
+  resolves either).
+  """
+  @spec targets(map()) :: [String.t()]
+  def targets(%{id: id} = pipeline), do: [to_string(id) | List.wrap(Map.get(pipeline, :name))]
 
   defp others(%{id: id, tenant_id: tenant_id}) do
     Pipeline
@@ -202,16 +207,20 @@ defmodule AlterneraProxy.Pipelines.Callers do
     |> Enum.any?(&calls_step?(&1, targets))
   end
 
-  # Trimmed, as `Plugins.Call.init/1` trims it before the step runs, and
-  # matched by id or name: `CallTargets.fetch/2` resolves either (a save
-  # checks for an id, an import does not).
-  defp calls_step?(%{"plugin" => plugin} = step, targets) when plugin in ["call", "for_each"] do
+  @doc """
+  Whether `step` calls the pipeline named by `targets` (`targets/1`): a
+  Call or For each step whose `pipeline_id`, trimmed as `Plugins.Call.init/1`
+  trims it, is one of them, or a step whose plugin says it calls one by a
+  name its settings show (`StepAnalysis.pipelines_called/1`).
+  """
+  @spec calls_step?(map(), [String.t()]) :: boolean()
+  def calls_step?(%{"plugin" => plugin} = step, targets) when plugin in ["call", "for_each"] do
     case get_in(step, ["settings", "pipeline_id"]) do
       stored when is_binary(stored) -> String.trim(stored) in targets
       _other -> false
     end
   end
 
-  defp calls_step?(step, targets),
+  def calls_step?(step, targets),
     do: Enum.any?(StepAnalysis.pipelines_called(step) || [], &(&1 in targets))
 end

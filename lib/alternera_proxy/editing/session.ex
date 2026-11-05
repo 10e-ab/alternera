@@ -115,6 +115,7 @@ defmodule AlterneraProxy.Editing.Session do
   alias AlterneraProxy.Editing.Client, as: ClientRow
   alias AlterneraProxy.Editing.Draft
   alias AlterneraProxy.Editing.EndedDrafts
+  alias AlterneraProxy.Editing.Errors.WriteRefused
   alias AlterneraProxy.Editing.Fields
   alias AlterneraProxy.Editing.Kind
   alias AlterneraProxy.InstanceIdentity
@@ -256,7 +257,11 @@ defmodule AlterneraProxy.Editing.Session do
     do: GenServer.cast(session, {:cursor, client_id, kind, position})
 
   @doc """
-  Saves the working copy. `close: true` also leaves. Returns
+  Saves the working copy. `close: true` also leaves. `with:` a list of
+  writes (`(-> {:ok, term} | {:error, term})`) that go with the save, run in
+  the same transaction as its update: the first refusal rolls the save back
+  and returns `{:error, {:with, index, reason}}` (a new document's create
+  takes none). Returns
   `{:ok, %{version_id, pipeline_id, created, warnings}}` (`warnings`: the
   save's own, a list of strings), or
   `{:error, {:base_moved, info}}`, or the action's error.
@@ -1123,7 +1128,7 @@ defmodule AlterneraProxy.Editing.Session do
         actor: client.actor,
         context: save_context(client, opts)
       )
-      |> Ash.update()
+      |> update_with(Keyword.get(opts, :with, []), kind_of(state))
       |> case do
         {:ok, updated} ->
           saved(state, current, updated)
@@ -1173,6 +1178,72 @@ defmodule AlterneraProxy.Editing.Session do
       {:error, error} ->
         {:error, error, state}
     end
+  end
+
+  # The save's update and the writes that go with it (`commit/3`'s `with`),
+  # in one transaction: the first refusal rolls them all back and is
+  # returned as `{:with, index, reason}`.
+  defp update_with(changeset, [], _kind), do: Ash.update(changeset)
+
+  # The save and the writes that go with it in one transaction. Their
+  # changesets defer what their actions do after a transaction (the kind's
+  # `in_transaction_context/0`): it runs once this one committed, the save's
+  # through the kind's `committed/2`, each write's as the function it
+  # answered with, and not at all on a rollback.
+  defp update_with(changeset, writes, kind) do
+    changeset =
+      if function_exported?(kind, :in_transaction_context, 0),
+        do: Ash.Changeset.set_context(changeset, kind.in_transaction_context()),
+        else: changeset
+
+    [changeset.resource, Draft]
+    |> Ash.transact(fn ->
+      with {:ok, updated} <- Ash.update(changeset),
+           {:ok, after_commit} <- run_writes(writes) do
+        {updated, after_commit}
+      end
+    end)
+    |> case do
+      {:ok, {updated, after_commit}} ->
+        if function_exported?(kind, :committed, 2), do: kind.committed(changeset, updated)
+        Enum.each(after_commit, & &1.())
+        {:ok, updated}
+
+      {:error, %WriteRefused{index: index, reason: reason}} ->
+        {:error, {:with, index, reason}}
+
+      {:error, %{errors: [_ | _] = errors} = error} ->
+        case Enum.find(errors, &match?(%WriteRefused{}, &1)) do
+          %WriteRefused{index: index, reason: reason} -> {:error, {:with, index, reason}}
+          nil -> {:error, error}
+        end
+
+      other ->
+        other
+    end
+  end
+
+  # Each write answers `{:ok, after_commit}`, a function to run once the
+  # transaction committed, or `{:ok, anything}` for nothing to run.
+  defp run_writes(writes) do
+    writes
+    |> Enum.with_index()
+    |> Enum.reduce_while({:ok, []}, fn {write, index}, {:ok, after_commit} ->
+      case write.() do
+        {:ok, fun} when is_function(fun, 0) ->
+          {:cont, {:ok, after_commit ++ [fun]}}
+
+        {:ok, _result} ->
+          {:cont, {:ok, after_commit}}
+
+        {:error, reason} ->
+          Logger.warning(
+            "Editing session: accompanying write #{index} refused: #{inspect(reason)}"
+          )
+
+          {:halt, {:error, WriteRefused.exception(index: index, reason: reason)}}
+      end
+    end)
   end
 
   # The kind's follow-up to a save (`Editing.Kind`'s `saved/3`), before the
@@ -1268,16 +1339,43 @@ defmodule AlterneraProxy.Editing.Session do
     else
       case read_stored(state) do
         {:ok, %{} = stored} ->
-          cond do
-            same_time?(stored.updated_at, state.base_updated_at) -> state
-            state.dirty and state.diverged == nil -> mark_diverged(%{state | stored: stored})
-            state.dirty -> rechange(%{state | stored: stored})
-            true -> rebase_quietly(state, stored)
-          end
+          if same_time?(stored.updated_at, state.base_updated_at),
+            do: state,
+            else: follow_moved(state, stored)
 
         _ ->
           state
       end
+    end
+  end
+
+  # The draft row, when the save that wrote `stored` also carried a rename
+  # into it (`Draft`'s `:carry_rename`): its base is already `stored` and
+  # its rev past the session's. nil otherwise.
+  defp carried(state, stored) do
+    case read_draft(state) do
+      {:ok, %Draft{} = draft} ->
+        if draft.rev > state.rev and same_time?(draft.base_updated_at, stored.updated_at),
+          do: draft
+
+      _none ->
+        nil
+    end
+  end
+
+  defp follow_moved(state, stored) do
+    case carried(state, stored) do
+      %Draft{} = draft ->
+        state = from_draft(%{state | stored: stored}, draft)
+        broadcast(state, {:resync, snapshot_of(state)})
+        revalidate(state)
+
+      nil ->
+        cond do
+          state.dirty and state.diverged == nil -> mark_diverged(%{state | stored: stored})
+          state.dirty -> rechange(%{state | stored: stored})
+          true -> rebase_quietly(state, stored)
+        end
     end
   end
 
@@ -1986,7 +2084,12 @@ defmodule AlterneraProxy.Editing.Session do
 
   # The assistant's conversation key (spec 057) is named after its
   # conversation id; the editor shows whose assistant it is instead.
-  defp display_name(actor) do
+  @doc """
+  The name `actor` goes by in a session's activity: an assistant's for its
+  person, an API key's own, else the person's.
+  """
+  @spec display_name(term()) :: String.t()
+  def display_name(actor) do
     case ApiKey.from_actor(actor) do
       %{conversation_id: id} when is_binary(id) ->
         "Assistant for " <> person_name(actor)

@@ -2316,6 +2316,49 @@ endpoint the request reaches fills it (`inner_parameters`);
 `get_pipeline` lists a wrapper's endpoints and an endpoint's wrappers
 with their inner parameters and what each fills.
 
+### Renaming a parameter
+
+Renaming an input parameter in the Parameters panel, on the canvas or in
+the editor, takes the pipeline's own reads along as you leave the field:
+its `${input.<name>}` templates, **Input** sources and conditions, and a
+script's `input.<name>` name the new one, in the same change, once the
+new name is valid and nothing in the pipeline reads it yet. A rename is
+the same entry with another name: it stays where it is and keeps its
+kind and type. A parameter moved and renamed at once, removed and added
+again, or given another type is not followed, and neither is an inner
+parameter.
+
+When you save, the pipelines whose Call or For each steps pass the old
+name are put to you one at a time, before anything is saved. Each shows
+the steps whose input changes, the old name and the new. **Yes** updates
+that pipeline in the same save; **No** leaves it passing the old name,
+and the save then warns that it passes a parameter this pipeline does
+not declare. **Summary** lists your answers, and **Save** writes this
+pipeline and every Yes together, or none of them: a pipeline whose
+checks refuse the change is named with their message, nothing is saved,
+and **Save without** it answers No for it. A pipeline someone saved
+since you were shown it is shown again, with nothing saved.
+**Save only this pipeline**, on every step, saves this pipeline alone.
+
+A step that calls the pipeline from a script (`pipeline.call`) passes a
+table the proxy does not read: the question names the step and leaves
+its script as it is.
+
+When someone has unsaved changes to a calling pipeline, its step says
+who, with **Carry the rename into the draft too**, ticked. Ticked, their
+draft takes the new name in the same save, shown in its activity as your
+change, and stays on the saved version: they are not asked to take the
+saved version or overwrite it. Unticked, the draft is left as it is and
+they get that question, as after any save made elsewhere. A pipeline not
+created yet whose draft calls this one is a step of its own, and Yes
+renames its draft.
+
+An agent saving over MCP (`commit_editing_session`) is answered with the
+callers instead, `committed: false`, each with the places it would
+change. It saves when it calls again with `callers`: `all`, `none`, or
+the ids of the callers to update, comma-separated; `carry_into_drafts`
+(true unless set false) carries the rename into their drafts.
+
 ### Context
 
 Inner parameters carry a value outward, from the pipelines inside to

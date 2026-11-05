@@ -61,6 +61,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
   alias AlterneraProxyWeb.PipelinesLive.LastMatch
   alias AlterneraProxyWeb.PipelinesLive.OnErrorRaises
   alias AlterneraProxyWeb.PipelinesLive.PreviewPanel
+  alias AlterneraProxyWeb.PipelinesLive.RenameWizard
   alias AlterneraProxyWeb.PipelinesLive.TestsPanel
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
   alias AlterneraProxyWeb.Workbench.PipelineEditorItem
@@ -913,6 +914,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           />
         </div>
       </div>
+      <RenameWizard.wizard
+        :if={@state.rename_wizard}
+        id={"#{@id}-rename-wizard"}
+        wizard={@state.rename_wizard}
+        target={@target}
+      />
     </div>
     """
   end
