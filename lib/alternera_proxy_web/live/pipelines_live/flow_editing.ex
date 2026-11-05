@@ -973,7 +973,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
                  input_ops(doc, rows, changed)}
 
             true ->
-              {:ok, [%{"type" => "set_context", "context" => changed}]}
+              {:ok,
+               [%{"type" => "set_context", "context" => changed}] ++
+                 context_ops(doc, rows, changed)}
           end
         end,
         user
@@ -982,19 +984,34 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditing do
     state
   end
 
-  # A renamed input parameter takes the pipeline's own reads along
-  # (`RenamePlan.parameter_renames/2`, `StepRename.input_ops/3`), when the
-  # new name is read nowhere yet: the pipelines that call it follow at save.
+  # A renamed input or inner parameter takes the pipeline's own reads along
+  # (`RenamePlan.own_renames/2`, `StepRename.input_ops/3`), when the new
+  # name is read nowhere yet: the pipelines that pass or fill it follow at
+  # save.
   defp input_ops(doc, rows, changed) do
+    rows
+    |> RenamePlan.own_renames(changed)
+    |> follow(doc, :input, &StepRename.input_ops/3)
+  end
+
+  # A renamed context name takes the pipeline's own reads and writes along
+  # (`RenamePlan.context_renames/2`, `StepRename.context_ops/3`), when the
+  # new name is used nowhere yet: the pipelines inside follow at save.
+  defp context_ops(doc, rows, changed) do
+    rows
+    |> RenamePlan.context_renames(changed)
+    |> follow(doc, :context, &StepRename.context_ops/3)
+  end
+
+  defp follow(renames, doc, kind, ops_of) do
     lists = Map.new(Flow.names(), &{&1, List.wrap(doc[&1])})
-    read = lists |> Refs.sites(:input) |> Refs.names()
+    used = lists |> Refs.sites(kind) |> Refs.names()
 
     {ops, _doc} =
-      rows
-      |> RenamePlan.parameter_renames(changed)
-      |> Enum.reject(fn {_old, new} -> new in read end)
+      renames
+      |> Enum.reject(fn {_old, new} -> new in used end)
       |> Enum.reduce({[], doc}, fn {old, new}, {ops, doc} ->
-        more = StepRename.input_ops(doc, old, new)
+        more = ops_of.(doc, old, new)
         {ops ++ more, apply_ops(doc, more)}
       end)
 

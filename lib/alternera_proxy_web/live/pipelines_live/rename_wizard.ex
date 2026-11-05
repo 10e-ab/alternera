@@ -1,9 +1,11 @@
 defmodule AlterneraProxyWeb.PipelinesLive.RenameWizard do
   @moduledoc """
-  The save-time wizard for a renamed input parameter (`docs/user/pipelines.md`,
-  *Renaming across pipelines*): when a save renames input parameters that
-  other pipelines pass in their Call and For each steps, Save asks, one
-  affected pipeline at a time, whether to update it too.
+  The save-time wizard for a renamed declaration (`docs/user/pipelines.md`,
+  *Renaming a parameter or a context name*): when a save renames an input
+  parameter other pipelines pass in their Call and For each steps, an
+  inner parameter the pipelines inside fill, or a context name the
+  pipelines inside read, Save asks, one affected pipeline at a time,
+  whether to update it too.
 
   Both editors open it from their Save, the flow page's canvas
   (`FlowEditing.save/2`, the state's `rename_wizard`) and the Parallel
@@ -15,11 +17,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizard do
   `wizard/1`.
 
   `prepare/3` reads the session's draft and the stored pipeline, finds the
-  input parameters the draft renames and builds the plan
-  (`RenamePlan.for_session/3`); no affected pipeline, no wizard, and the
-  save goes through as before. Each step shows the pipeline, the
-  Call steps whose passed inputs change (old and new names), what the plan
-  leaves as it is (a script's `pipeline.call`), and, when someone has the
+  names the draft renames and builds the plan (`RenamePlan.for_session/3`);
+  no affected pipeline, no wizard, and the save goes through as before.
+  Each step shows the pipeline, the steps whose names change (what each
+  does with the name, old and new), what the plan leaves as it is or is not
+  sure of (a script's `pipeline.call`, a match that only overlaps the
+  wrapper's), and, when someone has the
   pipeline open with unsaved edits, a box, ticked, to carry the rename
   into their draft. **Yes** and **No** answer and go on; after the last
   pipeline the summary saves. **Save only this pipeline** on every step
@@ -50,8 +53,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizard do
 
   @typedoc "The wizard's state, nil when closed."
   @type t :: %{
-          callee: map(),
-          renames: [RenamePlan.rename()],
+          pipeline: map(),
+          changes: [RenamePlan.change()],
           items: [RenamePlan.item()],
           index: non_neg_integer(),
           choices: %{String.t() => RenameApply.choice()},
@@ -66,22 +69,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizard do
 
   @doc """
   The wizard for saving the draft of `session` (an editing session's pid),
-  as `actor`: `:none` when the save renames no input another pipeline
-  passes (save as before), `{:open, wizard}`, or `{:error, message}` when
-  the plan could not be read (logged).
+  as `actor`: `:none` when the save renames nothing another pipeline uses
+  (save as before), `{:open, wizard}`, or `{:error, message}` when the plan
+  could not be read (logged).
   """
   @spec prepare(pid(), String.t(), term()) :: :none | {:open, t()} | {:error, String.t()}
   def prepare(session, tenant_id, actor) do
     case RenamePlan.for_session(session, tenant_id, actor) do
-      {:ok, callee, renames, items} -> {:open, new(callee, renames, items)}
+      {:ok, edited, changes, items} -> {:open, new(edited, changes, items)}
       other -> other
     end
   end
 
-  defp new(callee, renames, items) do
+  defp new(edited, changes, items) do
     %{
-      callee: %{id: callee.id, name: callee.name, tenant_id: callee.tenant_id},
-      renames: renames,
+      pipeline: edited,
+      changes: changes,
       items: items,
       index: 0,
       choices: Map.new(items, &{RenameApply.key(&1), %{update?: nil, carry?: true}}),
@@ -178,7 +181,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizard do
   @spec final(t(), term()) ::
           {:ok, [(-> {:ok, term()} | {:error, term()})]} | {:moved, t()} | {:error, String.t()}
   def final(wizard, actor) do
-    case RenamePlan.plan(wizard.callee, wizard.renames) do
+    case RenamePlan.plan(wizard.pipeline, wizard.changes) do
       {:ok, fresh} ->
         case moved(wizard, fresh) do
           [] ->
@@ -205,7 +208,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizard do
         end
 
       {:error, _logged} ->
-        {:error, "The pipelines that call this one could not be read."}
+        {:error, "The pipelines this rename reaches could not be read."}
     end
   end
 
@@ -234,19 +237,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizard do
   defp draft_rev(_item), do: nil
 
   defp writes(wizard, items, actor),
-    do: RenameApply.rename_writes(items, wizard.choices, wizard.callee, wizard.renames, actor)
+    do: RenameApply.rename_writes(items, wizard.choices, wizard.pipeline, wizard.changes, actor)
 
   @doc """
   The save's `info` (`Session.commit/3`) without the warnings its checks
-  gave about a caller the same save updated: they ran on the edited
-  pipeline before the callers were written, and say a caller passes an old
-  name it no longer passes. Without a wizard, `info` as it is.
+  gave about a pipeline the same save updated: they ran on the edited
+  pipeline before the others were written, and say a caller passes an old
+  name, or an endpoint fills one, it no longer does. Without a wizard,
+  `info` as it is.
   """
   @spec settled(t() | nil, map()) :: map()
   def settled(nil, info), do: info
 
   def settled(wizard, info),
-    do: RenameApply.settled(info, wizard.items, wizard.choices, wizard.renames)
+    do: RenameApply.settled(info, wizard.items, wizard.choices, wizard.changes)
 
   @doc """
   The wizard after the final save refused the write at `index` of the
@@ -293,24 +297,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizard do
         item: item,
         total: length(wizard.items),
         choice: item && choice(wizard, item),
-        new_names: Map.new(wizard.renames),
-        renamed: Enum.map_join(wizard.renames, ", ", fn {old, new} -> "#{old} → #{new}" end)
+        new_names: Map.new(wizard.changes, fn {kind, old, new} -> {{kind, old}, new} end),
+        inputs?: Enum.all?(wizard.changes, &match?({:input, _old, _new}, &1)),
+        one?: length(wizard.changes) == 1
       )
 
     ~H"""
     <.alternera_modal
       id={@id}
-      title={"Renamed #{if length(@wizard.renames) == 1, do: "input", else: "inputs"}: #{@renamed}"}
+      title={title(@wizard.changes)}
       size="lg"
       on_cancel="rename_wizard_cancel"
       on_cancel_target={@target}
     >
       <:body>
         <p class="text-sm text-gray-600 dark:text-gray-300 mb-3">
-          {pipelines_text(@total)} <span class="font-medium">{@wizard.callee.name}</span>.
-          Update each to pass the new {if length(@wizard.renames) == 1,
+          {pipelines_text(@total, @inputs?)}
+          <span class="font-medium">{@wizard.pipeline.name}</span>{if @inputs?,
+            do: ".",
+            else: " renames."} Update each to {if @inputs?, do: "pass", else: "use"} the new {if @one?,
             do: "name",
-            else: "names"}, or leave it passing the old.
+            else: "names"}, or leave it on the old.
         </p>
         <nav
           id={"#{@id}-steps"}
@@ -515,15 +522,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizard do
         <thead>
           <tr>
             <th>Step</th>
-            <th>Passes</th>
+            <th>Uses</th>
             <th>Becomes</th>
           </tr>
         </thead>
         <tbody>
           <tr :for={site <- @sites}>
             <td class="font-mono">{site.node || "a step"}</td>
-            <td class="font-mono line-through decoration-gray-400">{site.name}</td>
-            <td class="font-mono">{Map.get(@new_names, site.name)}</td>
+            <td>
+              <span class="text-gray-600 dark:text-gray-300">{use_text(site)}</span>
+              <span class="font-mono line-through decoration-gray-400">{site.name}</span>
+            </td>
+            <td class="font-mono">{Map.get(@new_names, {site.kind, site.name})}</td>
           </tr>
         </tbody>
       </table>
@@ -531,8 +541,39 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizard do
     """
   end
 
-  defp pipelines_text(1), do: "One pipeline calls"
-  defp pipelines_text(count), do: "#{count} pipelines call"
+  # The modal's title: what the save renames, by kind.
+  defp title(changes) do
+    renamed =
+      changes
+      |> Enum.group_by(&elem(&1, 0), fn {_kind, old, new} -> "#{old} → #{new}" end)
+      |> Enum.sort_by(fn {kind, _names} ->
+        Enum.find_index([:input, :inner, :context], &(&1 == kind))
+      end)
+      |> Enum.map_join("; ", fn {kind, names} ->
+        "#{kind_text(kind, length(names))} #{Enum.join(names, ", ")}"
+      end)
+
+    "Renamed #{renamed}"
+  end
+
+  defp kind_text(:input, 1), do: "input"
+  defp kind_text(:input, _many), do: "inputs"
+  defp kind_text(:inner, 1), do: "inner parameter"
+  defp kind_text(:inner, _many), do: "inner parameters"
+  defp kind_text(:context, _count), do: "context"
+
+  # What a step does with the name: passes an input, fills an inner
+  # parameter, reads or writes a context name.
+  defp use_text(%{kind: :input}), do: "passes"
+  defp use_text(%{kind: :inner}), do: "fills"
+  defp use_text(%{kind: :context, role: :write}), do: "writes"
+  defp use_text(%{kind: :context}), do: "reads"
+  defp use_text(_site), do: "uses"
+
+  defp pipelines_text(1, true), do: "One pipeline calls"
+  defp pipelines_text(count, true), do: "#{count} pipelines call"
+  defp pipelines_text(1, false), do: "One pipeline uses what"
+  defp pipelines_text(count, false), do: "#{count} pipelines use what"
 
   defp answer_text(true), do: "· Yes"
   defp answer_text(false), do: "· No"
@@ -544,7 +585,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizard do
     do: "updated, its draft too"
 
   defp summary_text(_item, %{update?: true}), do: "updated"
-  defp summary_text(_item, %{update?: false}), do: "left passing the old name"
+  defp summary_text(_item, %{update?: false}), do: "left on the old name"
   defp summary_text(_item, %{update?: nil}), do: "not answered yet"
 
   defp draft_text(%{editing: [_ | _] = names}),

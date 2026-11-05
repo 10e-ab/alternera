@@ -2316,48 +2316,76 @@ endpoint the request reaches fills it (`inner_parameters`);
 `get_pipeline` lists a wrapper's endpoints and an endpoint's wrappers
 with their inner parameters and what each fills.
 
-### Renaming a parameter
+### Renaming a parameter or a context name
 
-Renaming an input parameter in the Parameters panel, on the canvas or in
-the editor, takes the pipeline's own reads along as you leave the field:
-its `${input.<name>}` templates, **Input** sources and conditions, and a
-script's `input.<name>` name the new one, in the same change, once the
-new name is valid and nothing in the pipeline reads it yet. A rename is
-the same entry with another name: it stays where it is and keeps its
-kind and type. A parameter moved and renamed at once, removed and added
-again, or given another type is not followed, and neither is an inner
-parameter.
+Renaming an input or inner parameter in the Parameters panel, on the
+canvas or in the editor, takes the pipeline's own reads along as you
+leave the field: its `${input.<name>}` templates, **Input** sources and
+conditions, and a script's `input.<name>` name the new one, in the same
+change, once the new name is valid and nothing in the pipeline reads it
+yet. Renaming a name in the Context panel does the same for the
+pipeline's `${context.<name>}` templates, **Context** sources and
+conditions, a script's `context.<name>`, and the steps that write it.
+A rename is the same entry with another name: it stays where it is and
+keeps its kind and type. An entry moved and renamed at once, removed and
+added again, or given another type is not followed.
 
-When you save, the pipelines whose Call or For each steps pass the old
-name are put to you one at a time, before anything is saved. Each shows
-the steps whose input changes, the old name and the new. **Yes** updates
-that pipeline in the same save; **No** leaves it passing the old name,
-and the save then warns that it passes a parameter this pipeline does
-not declare. **Summary** lists your answers, and **Save** writes this
-pipeline and every Yes together, or none of them: a pipeline whose
-checks refuse the change is named with their message, nothing is saved,
-and **Save without** it answers No for it. A pipeline someone saved
-since you were shown it is shown again, with nothing saved.
-**Save only this pipeline**, on every step, saves this pipeline alone.
+When you save, the other pipelines that use the old name are put to you
+one at a time, before anything is saved:
 
-A step that calls the pipeline from a script (`pipeline.call`) passes a
-table the proxy does not read: the question names the step and leaves
-its script as it is.
+* for an input parameter, the pipelines whose Call or For each steps
+  pass it;
+* for an inner parameter, the pipelines that can run inside this one
+  and fill it;
+* for a context name, the pipelines that can run inside this one and
+  read it, and the pipelines those call that read it.
 
-When someone has unsaved changes to a calling pipeline, its step says
+Callers come first, then the pipelines inside. Each shows the steps that
+change, what each does with the name (passes, fills, reads, writes), the
+old name and the new. **Yes** updates that pipeline in the same save;
+**No** leaves it on the old name, and that pipeline's checks then say
+so: a caller passes a parameter this pipeline does not declare, an
+endpoint fills an inner parameter no wrapper has, a pipeline reads a
+context name nothing declares. **Summary** lists your answers, and
+**Save** writes this pipeline and every Yes together, or none of them: a
+pipeline whose checks refuse the change is named with their message,
+nothing is saved, and **Save without** it answers No for it. A pipeline
+someone saved since you were shown it is shown again, with nothing
+saved. **Save only this pipeline**, on every step, saves this pipeline
+alone.
+
+A step lists what the save cannot be sure of, and leaves the decision to
+you:
+
+* a step that calls the pipeline from a script (`pipeline.call`) passes
+  a table the proxy does not read: the step is named and its script left
+  as it is;
+* a pipeline whose host or conditions only overlap this one's may run
+  inside it for some requests and not for others;
+* a pipeline that reads the context because a pipeline inside calls it
+  reads the context around whoever calls it, which may be another
+  pipeline;
+* a pipeline that also runs inside another pipeline declaring the same
+  name;
+* a script that reads the whole `context` table, or whose text cannot be
+  rewritten safely, is named and left as it is.
+
+When someone has unsaved changes to an affected pipeline, its step says
 who, with **Carry the rename into the draft too**, ticked. Ticked, their
 draft takes the new name in the same save, shown in its activity as your
 change, and stays on the saved version: they are not asked to take the
 saved version or overwrite it. Unticked, the draft is left as it is and
 they get that question, as after any save made elsewhere. A pipeline not
-created yet whose draft calls this one is a step of its own, and Yes
+created yet whose draft uses the name is a step of its own, and Yes
 renames its draft.
 
 An agent saving over MCP (`commit_editing_session`) is answered with the
-callers instead, `committed: false`, each with the places it would
-change. It saves when it calls again with `callers`: `all`, `none`, or
-the ids of the callers to update, comma-separated; `carry_into_drafts`
-(true unless set false) carries the rename into their drafts.
+affected pipelines instead, `committed: false`: `renamed` lists the names
+with their kind, and `affected` each pipeline with the places it would
+change and its notes. It saves when it calls again with `update`: `all`,
+`none`, or the ids of the pipelines to update, comma-separated;
+`carry_into_drafts` (true unless set false) carries the rename into their
+drafts.
 
 ### Context
 

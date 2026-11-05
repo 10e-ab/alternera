@@ -2727,36 +2727,41 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Events do
     end
   end
 
-  # A renamed input parameter takes the pipeline's own reads along
-  # (`RenamePlan.parameter_renames/2`, `EditorTree.rename/5`), when the new
-  # name is read nowhere yet: the pipelines that call it follow at save.
+  # A renamed input or inner parameter takes the pipeline's own reads along
+  # (`RenamePlan.own_renames/2`, `EditorTree.rename/5`), when the new name
+  # is read nowhere yet: the pipelines that pass or fill it follow at save.
   defp put_parameters(socket, rows) do
     before = Map.get(socket.assigns.pipeline, :parameters) || []
 
     socket
-    |> rename_inputs(RenamePlan.parameter_renames(before, rows))
+    |> rename_own(:input, RenamePlan.own_renames(before, rows))
     |> assign(:pipeline, Map.put(socket.assigns.pipeline, :parameters, rows))
     |> assign(:parameter_errors, [])
     # The preview binds a call by the declaration (and lists its fields).
     |> PreviewRuntime.refresh_preview()
   end
 
-  defp rename_inputs(socket, []), do: socket
+  defp rename_own(socket, _kind, []), do: socket
 
-  defp rename_inputs(socket, renames) do
+  defp rename_own(socket, kind, renames) do
     sections = socket.assigns.sections
-    read = sections |> Refs.sites(:input) |> Refs.names()
+    used = sections |> Refs.sites(kind) |> Refs.names()
 
     renamed =
       Enum.reduce(renames, sections, fn {old, new}, acc ->
-        if new in read, do: acc, else: EditorTree.rename(acc, :input, old, new)
+        if new in used, do: acc, else: EditorTree.rename(acc, kind, old, new)
       end)
 
     if renamed == sections, do: socket, else: Editor.put_sections(socket, renamed)
   end
 
+  # A renamed context name takes the pipeline's own reads and writes along
+  # (`RenamePlan.context_renames/2`), as a parameter does.
   defp put_context(socket, rows) do
+    before = Map.get(socket.assigns.pipeline, :context) || []
+
     socket
+    |> rename_own(:context, RenamePlan.context_renames(before, rows))
     |> assign(:pipeline, Map.put(socket.assigns.pipeline, :context, rows))
     |> assign(:context_errors, [])
     # The preview's steps write by the declaration.

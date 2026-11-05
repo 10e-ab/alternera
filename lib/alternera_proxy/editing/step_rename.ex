@@ -92,15 +92,28 @@ defmodule AlterneraProxy.Editing.StepRename do
   The operations that point what `doc` reads of input parameter `old` at
   `new` (`Refs.rename/5`, kind `:input`): its `${input.…}` templates,
   `input` locations and conditions, and its scripts' `input.…` reads, in
-  the pipeline itself. The declaration is the caller's to change.
+  the pipeline itself. The declaration is the caller's to change. An inner
+  parameter is read the same way, so the same operations follow it.
   """
   @spec input_ops(map(), String.t(), String.t()) :: [map()]
-  def input_ops(doc, old, new)
-      when is_binary(old) and is_binary(new) and old != new and is_map(doc) do
+  def input_ops(doc, old, new), do: name_ops(doc, :input, old, new)
+
+  @doc """
+  The operations that point what `doc` reads and writes of context name
+  `old` at `new` (`Refs.rename/5`, kind `:context`): its `${context.…}`
+  templates, `context` locations and conditions, its scripts'
+  `context.…` reads, and the To rows and step targets that write it, in
+  the pipeline itself. The declaration is the caller's to change.
+  """
+  @spec context_ops(map(), String.t(), String.t()) :: [map()]
+  def context_ops(doc, old, new), do: name_ops(doc, :context, old, new)
+
+  defp name_ops(doc, kind, old, new)
+       when is_binary(old) and is_binary(new) and old != new and is_map(doc) do
     lists = Map.new(Flow.names(), &{&1, List.wrap(doc[&1])})
 
     renamed =
-      case Refs.rename(lists, :input, old, new) do
+      case Refs.rename(lists, kind, old, new) do
         {:ok, renamed, _done} -> renamed
         {:partial, renamed, _done, _left} -> renamed
       end
@@ -108,7 +121,7 @@ defmodule AlterneraProxy.Editing.StepRename do
     ops_between(lists, renamed)
   end
 
-  def input_ops(_doc, _old, _new), do: []
+  defp name_ops(_doc, _kind, _old, _new), do: []
 
   @doc """
   The operations that turn `doc`'s nodes into `renamed`'s, for a `renamed`
