@@ -25,6 +25,20 @@ defmodule AlterneraProxy.Pipelines.StepAnalysis do
     {MapSet.new(reads), MapSet.new(writes)}
   end
 
+  @doc """
+  `step`'s settings with its plugin's own text pointing at `new` wherever it
+  names `old` of `kind` (`c:AlterneraProxy.Plugin.Provisional.Analysis.rename/4`):
+  `{:ok, settings}`, or `:unknown` when the plugin cannot say, does not
+  rewrite its text, or is not installed.
+  """
+  @spec rename(map(), atom(), String.t(), String.t()) :: {:ok, map()} | :unknown
+  def rename(step, kind, old, new) do
+    case ask(step, :rename, [kind, old, new], :unknown) do
+      {:ok, settings} when is_map(settings) -> {:ok, settings}
+      _unknown -> :unknown
+    end
+  end
+
   @doc "See `c:AlterneraProxy.Plugin.Provisional.Analysis.secret_references?/1`."
   @spec secret_references?(String.t(), map()) :: boolean()
   def secret_references?(plugin, settings) do
@@ -38,11 +52,15 @@ defmodule AlterneraProxy.Pipelines.StepAnalysis do
       module.own_heap?()
   end
 
-  defp ask(step, callback, default) do
+  defp ask(step, callback, default), do: ask(step, callback, [], default)
+
+  defp ask(step, callback, args, default) do
     with %{} = settings <- field(step, "settings"),
          {:ok, module} <- PluginRegistry.fetch(to_string(field(step, "plugin"))),
-         true <- Code.ensure_loaded?(module) and function_exported?(module, callback, 1) do
-      apply(module, callback, [settings])
+         true <-
+           Code.ensure_loaded?(module) and
+             function_exported?(module, callback, length(args) + 1) do
+      apply(module, callback, [settings | args])
     else
       _none -> default
     end

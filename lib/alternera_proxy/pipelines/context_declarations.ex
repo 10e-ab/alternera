@@ -21,6 +21,7 @@ defmodule AlterneraProxy.Pipelines.ContextDeclarations do
 
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Pipelines.Declarations
+  alias AlterneraProxy.Pipelines.Refs.Ref
 
   @max 32
   @keys ~w(name type description)
@@ -113,6 +114,34 @@ defmodule AlterneraProxy.Pipelines.ContextDeclarations do
         "description" => get(entry, "description") || ""
       }
     end)
+  end
+
+  @doc """
+  The places `pipeline` (a map holding `context`) declares a context name
+  (`Pipelines.Refs.Ref`, kind `:context`, form `:declaration`), in order:
+  `path` leads to the entry.
+  """
+  @spec sites(map()) :: [Ref.t()]
+  def sites(pipeline) when is_map(pipeline) do
+    key = if Map.has_key?(pipeline, "context"), do: "context", else: :context
+
+    case Map.get(pipeline, key) do
+      list when is_list(list) ->
+        for {entry, index} <- Enum.with_index(list),
+            is_map(entry),
+            name = trim(get(entry, "name")),
+            is_binary(name),
+            do: %Ref{
+              kind: :context,
+              name: name,
+              path: [key, index],
+              form: :declaration,
+              role: :declare
+            }
+
+      _none ->
+        []
+    end
   end
 
   @doc "The declared names, in order."

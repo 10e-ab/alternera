@@ -227,6 +227,27 @@ down; Luerl's own sources compile with deprecation warnings, which do not
 fail the build because `--warnings-as-errors` applies to the project,
 not its dependencies.
 
+`rename/4` (`Plugin.Provisional.Analysis`, used by `Pipelines.Refs`)
+points the script's reads of a renamed step, input, context value,
+variable or store at the new name (`Script.Rename`): `steps.<id>` and
+`steps["<id>"]` (an id that is no Lua name is written indexed),
+`input.<name>`, `context.<name>`, `vars.<name>` and their indexed forms,
+and the literal first argument of `store.get`, `store.list`, `store.put`
+and `store.update`. Luerl's tokens carry a line but no column, so the
+rewrite is by pattern, and only a match that starts in code is rewritten:
+a scan of the source marks its strings (quoted and long) and comments
+(line and long), and a match starting in one stays. The answer is
+`:unknown`, and the step keeps its text, when the script does not parse,
+declares a variable of the table's name itself (a `local`, a parameter
+or a loop variable anywhere in the chunk), reaches `steps` by a computed
+name (`steps_unknown`) for a step's rename, when the new name cannot be
+written there, and when the script read again does not read what it
+read before with the old name turned into the new: `Reads.analyse/1`
+for steps, inputs and context, the same reading `Pipelines.VarRefs`
+makes (outside comments, so a `vars.a` in a string counts) for
+variables, `Reads.store_names/1` for stores. A read the patterns miss (a
+long string as the key) fails that check rather than being left behind.
+
 `Plugins.Script.Cache` keeps one prepared state per hash in
 `:persistent_term`, under `{Script.Cache, table, hash}`, so a call reads it
 without copying it into its process; from ETS, every call copied the whole

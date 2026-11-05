@@ -26,6 +26,9 @@ defmodule AlterneraProxy.Pipelines.VarRefs do
   (`Script.Reads`, `StepOutputs.script_refs/1`).
   """
 
+  alias AlterneraProxy.Pipelines.Refs
+  alias AlterneraProxy.Pipelines.Refs.Ref
+  alias AlterneraProxy.Pipelines.Refs.Walk
   alias AlterneraProxy.Pipelines.StepAnalysis
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.StepOutputs
@@ -36,17 +39,78 @@ defmodule AlterneraProxy.Pipelines.VarRefs do
 
   @doc "The variable names `sections` (stored form, any nesting) read."
   @spec reads(term()) :: [String.t()]
-  def reads(sections) do
-    sections
-    |> collect(&read_names/2, MapSet.new(location_reads(sections)))
+  def reads(sections), do: sections |> sites() |> names(:read)
+
+  @doc "The variable names `sections` (stored form, any nesting) write."
+  @spec writes(term()) :: [String.t()]
+  def writes(sections), do: sections |> sites() |> names(:write)
+
+  @doc """
+  Every place `term` (a pipeline's lists, or any stored term) reads or
+  writes a variable (`Pipelines.Refs.Ref`, kind `:var`): a `:location`, a
+  `var` `:condition`, a `:template` and a script's `:lua` read (`path` its
+  settings), each with its section and node when `term` is a pipeline's
+  lists. What `reads/1` and `writes/1` name.
+  """
+  @spec sites(term()) :: [Ref.t()]
+  def sites(term) do
+    index = Walk.index(term)
+
+    for {path, value} <- Walk.values(term),
+        {name, form, role, at} <- match(path, value),
+        do: Refs.place(%Ref{kind: :var, name: name, path: at, form: form, role: role}, index)
+  end
+
+  @doc "The variable names the `${var.…}` templates in `text` read, in order."
+  @spec text_names(String.t()) :: [String.t()]
+  def text_names(text) when is_binary(text), do: scan(@template, text, 0)
+
+  defp names(sites, role) do
+    for(%Ref{role: ^role, name: name} <- sites, into: MapSet.new(), do: name)
     |> without_reserved()
     |> sorted()
   end
 
-  @doc "The variable names `sections` (stored form, any nesting) write."
-  @spec writes(term()) :: [String.t()]
-  def writes(sections),
-    do: sections |> collect(&written_names/2, MapSet.new()) |> without_reserved() |> sorted()
+  # What the map or text at `path` names: `{name, form, role, path}`. A
+  # script's source is Lua; any other text may hold a template.
+  defp match(path, %{} = map) do
+    lua =
+      case get(map, :source) do
+        source when is_binary(source) ->
+          for name <- lua_reads(source), do: {name, :lua, :read, path}
+
+        _none ->
+          []
+      end
+
+    lua ++ location(path, map)
+  end
+
+  defp match(path, text) when is_binary(text),
+    do: for(name <- text_names(text), do: {name, :template, :read, path})
+
+  # A `{"in": "vars"}` location under a To row's `to` or a step's `target`
+  # writes, any other reads, and so does a `var` condition. `to` and
+  # `target` are the only keys a stored step writes a location under
+  # (`Plugin.Targets`): a plugin that adds another must be added here, or
+  # its writes count as reads and the save refuses them.
+  defp location(path, location) do
+    if List.last(path) in ["to", "target", :to, :target],
+      do: write(path, location),
+      else: read(path, location)
+  end
+
+  defp write(path, location) do
+    for name <- var_name(location), do: {name, :location, :write, path}
+  end
+
+  defp read(path, %{"in" => "vars", "name" => name}) when is_binary(name),
+    do: [{String.trim(name), :location, :read, path}]
+
+  defp read(path, %{"type" => "var", "name" => name}) when is_binary(name),
+    do: [{String.trim(name), :condition, :read, path}]
+
+  defp read(_path, _map), do: []
 
   @doc """
   The step outputs `sections` (stored form, any nesting) read, as
@@ -98,17 +162,6 @@ defmodule AlterneraProxy.Pipelines.VarRefs do
 
   defp collect(text, fun, acc) when is_binary(text), do: fun.(text, acc)
   defp collect(_other, _fun, acc), do: acc
-
-  # A script's source is Lua; any other string may hold a template.
-  defp read_names(%{} = map, acc) do
-    case get(map, :source) do
-      source when is_binary(source) -> add(acc, lua_reads(source))
-      _none -> acc
-    end
-  end
-
-  defp read_names(text, acc) when is_binary(text),
-    do: add(acc, scan(@template, text, 0))
 
   defp lua_reads(source) do
     code = without_comments(source)
@@ -183,46 +236,11 @@ defmodule AlterneraProxy.Pipelines.VarRefs do
   defp take_string(<<byte, rest::binary>>, quote, acc),
     do: take_string(rest, quote, [<<byte>> | acc])
 
-  # The `{"in": "vars"}` locations steps read (not a To row's `to` or a
-  # step's `target`, which write) and the `var` conditions. `to` and
-  # `target` are the only keys a stored step writes a location under
-  # (`Plugin.Targets`, and `written_names/2` here): a plugin that adds
-  # another must be added to both, or its writes count as reads and the
-  # save refuses them.
-  defp location_reads(%{"in" => "vars", "name" => name} = location) when is_binary(name),
-    do: [String.trim(name) | location_reads(Map.drop(location, ["in", "name"]))]
-
-  defp location_reads(%{"type" => "var", "name" => name} = condition) when is_binary(name),
-    do: [String.trim(name) | location_reads(Map.drop(condition, ["type", "name"]))]
-
-  defp location_reads(%_{} = _struct), do: []
-
-  defp location_reads(%{} = map) do
-    Enum.flat_map(map, fn
-      {key, %{"in" => "vars"}} when key in ["to", "target", :to, :target] -> []
-      {_key, value} -> location_reads(value)
-    end)
-  end
-
-  defp location_reads(list) when is_list(list), do: Enum.flat_map(list, &location_reads/1)
-  defp location_reads(_other), do: []
-
   defp scan(regex, text, index) do
     regex
     |> Regex.scan(text, capture: :all_but_first)
     |> Enum.map(&Enum.at(&1, index))
   end
-
-  defp written_names(%{} = map, acc) do
-    Enum.reduce([:target, :to], acc, fn key, acc ->
-      case get(map, key) do
-        %{} = location -> add(acc, var_name(location))
-        _none -> acc
-      end
-    end)
-  end
-
-  defp written_names(_text, acc), do: acc
 
   defp var_name(location) do
     case {to_string(get(location, :in)), get(location, :name)} do
@@ -231,7 +249,6 @@ defmodule AlterneraProxy.Pipelines.VarRefs do
     end
   end
 
-  defp add(acc, names), do: Enum.reduce(names, acc, &MapSet.put(&2, &1))
   defp sorted(set), do: set |> MapSet.to_list() |> Enum.sort()
 
   # The key the values written to Outer pipeline parameters are held under in

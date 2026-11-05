@@ -107,6 +107,7 @@ defmodule AlterneraProxy.Plugins.Script do
   alias AlterneraProxy.Plugins.Script.JsonPathSeek
   alias AlterneraProxy.Plugins.Script.Lua
   alias AlterneraProxy.Plugins.Script.Reads
+  alias AlterneraProxy.Plugins.Script.Rename
   alias AlterneraProxy.Plugins.Script.Sandbox
   alias AlterneraProxy.Plugins.Script.Settings
   alias AlterneraProxy.Plugins.Script.Starter
@@ -137,6 +138,23 @@ defmodule AlterneraProxy.Plugins.Script do
 
   @impl AlterneraProxy.Plugin.Provisional.Analysis
   def own_heap?, do: true
+
+  # Its script's reads of a renamed step, input, context value, variable or
+  # store follow the rename (`Script.Rename`); `:unknown` when the script
+  # cannot be shown to read the same with the new name.
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def rename(settings, kind, old, new) do
+    key = if Map.has_key?(settings, :source), do: :source, else: "source"
+
+    case source_of(settings) do
+      nil ->
+        {:ok, settings}
+
+      source ->
+        with {:ok, renamed} <- Rename.rename(source, kind, old, new),
+             do: {:ok, Map.put(settings, key, renamed)}
+    end
+  end
 
   # A new step's script returns its side's body as it is; the pipeline editor
   # puts the starter of its input in place of it when there is one.

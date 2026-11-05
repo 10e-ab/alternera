@@ -41,10 +41,11 @@ defmodule AlterneraProxy.Editing.StepRename do
     end
   end
 
-  defp settings_ops(%{"id" => id, "settings" => %{} = settings}, old, new) do
-    case StepRefs.rename(settings, old, new) do
-      ^settings -> []
-      renamed -> [%{"type" => "set_settings", "id" => id, "settings" => renamed}]
+  # The step whole, so its plugin can rewrite its own text.
+  defp settings_ops(%{"id" => id, "settings" => %{} = settings} = step, old, new) do
+    case StepRefs.rename(Map.take(step, ["plugin", "settings"]), old, new) do
+      %{"settings" => ^settings} -> []
+      %{"settings" => renamed} -> [%{"type" => "set_settings", "id" => id, "settings" => renamed}]
     end
   end
 

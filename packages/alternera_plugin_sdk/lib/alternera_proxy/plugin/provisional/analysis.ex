@@ -40,9 +40,23 @@ defmodule AlterneraProxy.Plugin.Provisional.Analysis do
   @doc "Whether the plugin limits its own heap, so the runner does not limit the step's."
   @callback own_heap?() :: boolean()
 
+  @doc """
+  `settings` with the plugin's own text pointing at `new` wherever it names
+  `old`, a name of `kind` (`:step`, `:step_output`, `:var`, `:context`,
+  `:input`, `:inner` or `:store`): the references `step_reads/1` and
+  `stores/1` report, which the proxy cannot rewrite itself because it does
+  not know the plugin's language. `:unknown` when the plugin cannot say that
+  the rewrite moves exactly those references and nothing else; the proxy then
+  leaves the settings as they are. The proxy rewrites the settings' locations,
+  conditions and templates itself: a plugin rewrites only what it alone reads.
+  """
+  @callback rename(settings :: map(), kind :: atom(), old :: String.t(), new :: String.t()) ::
+              {:ok, map()} | :unknown
+
   @optional_callbacks step_reads: 1,
                       pipelines_called: 1,
                       stores: 1,
                       secret_references?: 1,
-                      own_heap?: 0
+                      own_heap?: 0,
+                      rename: 4
 end

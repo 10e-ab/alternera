@@ -29,6 +29,9 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
 
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
+  alias AlterneraProxy.Pipelines.Refs
+  alias AlterneraProxy.Pipelines.Refs.Ref
+  alias AlterneraProxy.Pipelines.Refs.Walk
   alias AlterneraProxy.Pipelines.StepAnalysis
   alias AlterneraProxy.Plugin.Input
   alias AlterneraProxy.Plugin.JsonPath
@@ -237,17 +240,53 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
   """
   @spec refs(map()) :: [String.t()]
   def refs(lists) when is_map(lists) do
-    # What an inline For each's steps read is that loop's, not the pipeline's.
-    nodes = Enum.flat_map(Flow.keys(), &Node.without_inline(Flow.get(lists, &1)))
+    for(%Ref{name: name} <- sites(lists), uniq: true, do: name) |> Enum.sort()
+  end
+
+  @doc """
+  Every place `lists` (a pipeline's sections) read an input
+  (`Pipelines.Refs.Ref`, kind `:input`): `input` `:location`s, `:condition`s
+  and `:template`s in any of the nodes' values, and a script's `:lua` reads
+  (`path` its settings). What an inline For each's steps read is that
+  loop's, not the pipeline's, and is left out. What `refs/1` names.
+  """
+  @spec sites(map()) :: [Ref.t()]
+  def sites(lists) when is_map(lists) do
+    Enum.flat_map(Flow.keys(), fn section ->
+      case Walk.section_key(lists, section) do
+        nil -> []
+        key -> list_sites(Node.without_inline(Map.fetch!(lists, key)), section, [key])
+      end
+    end)
+  end
+
+  defp list_sites(nodes, section, base) do
+    entries = Walk.list_nodes(nodes, section, base)
+    index = Map.new(entries, &{&1.at, &1})
+
+    values =
+      for {path, value} <- Walk.values(nodes, base),
+          {name, form} <- match(path, value),
+          do: Refs.place(input_ref(name, form, path), index)
 
     scripts =
-      nodes
-      |> Node.steps_in()
-      |> Enum.flat_map(fn step ->
-        analysed_refs(step)
-      end)
+      for %{node: node} = entry <- entries,
+          Node.type(node) == :step,
+          {name, path} <- script_sites(node, entry.at),
+          do: %{input_ref(name, :lua, path) | section: entry.section, node: entry.label}
 
-    (settings_refs(nodes) ++ scripts) |> Enum.uniq() |> Enum.sort()
+    values ++ scripts
+  end
+
+  defp input_ref(name, form, path),
+    do: %Ref{kind: :input, name: name, path: path, form: form, role: :read}
+
+  @doc "The input names the `${input.…}` templates in `text` read, in order."
+  @spec text_names(String.t()) :: [String.t()]
+  def text_names(text) when is_binary(text) do
+    if String.contains?(text, "${input."),
+      do: Regex.scan(@template, text, capture: :all_but_first) |> Enum.map(&hd/1),
+      else: []
   end
 
   @doc """
@@ -315,25 +354,27 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
   end
 
   defp own_refs(node) when is_map(node) do
-    names =
+    parts =
       case Node.type(node) do
         :step ->
-          settings_refs(node_get(node, "settings")) ++ analysed_refs(node)
+          [node_get(node, "settings")]
 
         :choice ->
-          settings_refs(without_steps(Map.get(node, "branches") || Map.get(node, :branches)))
+          [without_steps(Map.get(node, "branches") || Map.get(node, :branches))]
 
         :try ->
-          settings_refs(without_steps(Map.get(node, "catches") || Map.get(node, :catches)))
+          [without_steps(Map.get(node, "catches") || Map.get(node, :catches))]
 
         :cache ->
-          settings_refs(Map.take(node, ["key", "skip_lookup_when", "store_when"]))
+          [Map.take(node, ["key", "skip_lookup_when", "store_when"])]
 
         guard when guard in [:throttle, :circuit_breaker] ->
           []
       end
 
-    names |> Enum.uniq() |> Enum.sort()
+    scripts = if Node.type(node) == :step, do: analysed_refs(node), else: []
+
+    (Enum.flat_map(parts, &settings_refs/1) ++ scripts) |> Enum.uniq() |> Enum.sort()
   end
 
   defp without_steps(list) when is_list(list),
@@ -348,6 +389,11 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
     end
   end
 
+  defp script_sites(step, at) do
+    path = at ++ [Walk.settings_key(step)]
+    for name <- analysed_refs(step), do: {name, path}
+  end
+
   @doc "The input names a Script's `Script.Reads` analysis reads."
   @spec script_refs(map()) :: [String.t()]
   def script_refs(%{fields: fields}) do
@@ -356,24 +402,21 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
 
   @doc "The input names `term` (stored settings, nodes or a string) reads."
   @spec settings_refs(term()) :: [String.t()]
-  def settings_refs(%{"in" => "input", "name" => name} = location) when is_binary(name),
-    do: [String.trim(name) | settings_refs(Map.drop(location, ["in", "name"]))]
-
-  def settings_refs(%{"type" => "input", "name" => name} = condition) when is_binary(name),
-    do: [String.trim(name) | settings_refs(Map.drop(condition, ["type", "name"]))]
-
-  def settings_refs(%{} = map) when not is_struct(map),
-    do: Enum.flat_map(map, fn {_key, value} -> settings_refs(value) end)
-
-  def settings_refs(list) when is_list(list), do: Enum.flat_map(list, &settings_refs/1)
-
-  def settings_refs(text) when is_binary(text) do
-    if String.contains?(text, "${input."),
-      do: Regex.scan(@template, text, capture: :all_but_first) |> Enum.map(&hd/1),
-      else: []
+  def settings_refs(term) do
+    for {path, value} <- Walk.values(term), {name, _form} <- match(path, value), do: name
   end
 
-  def settings_refs(_other), do: []
+  # What the map or text at `path` reads: `{name, form}`.
+  defp match(_path, %{"in" => "input", "name" => name}) when is_binary(name),
+    do: [{String.trim(name), :location}]
+
+  defp match(_path, %{"type" => "input", "name" => name}) when is_binary(name),
+    do: [{String.trim(name), :condition}]
+
+  defp match(_path, text) when is_binary(text),
+    do: for(name <- text_names(text), do: {name, :template})
+
+  defp match(_path, _map), do: []
 
   # A stored node has string keys, a node built in code atom keys: the
   # keys read here and their atoms.

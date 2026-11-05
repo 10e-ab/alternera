@@ -45,6 +45,8 @@ defmodule AlterneraProxy.Pipelines.Nesting do
   alias AlterneraProxy.Pipelines.Matcher
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Private
+  alias AlterneraProxy.Pipelines.Refs.Ref
+  alias AlterneraProxy.Pipelines.Refs.Walk
 
   @type class :: :matches | :may_match | :never
 
@@ -390,14 +392,11 @@ defmodule AlterneraProxy.Pipelines.Nesting do
     |> Enum.sort()
   end
 
-  defp place_writes(nodes, section, place) when is_list(nodes) do
+  defp place_writes(nodes, section, place) do
     nodes
-    |> Node.walk(section, fn node, path -> {Node.id(node) || path, own(node)} end)
-    |> Enum.map(fn {id, own} -> {id, own |> writes(place) |> Enum.uniq() |> Enum.sort()} end)
-    |> Enum.reject(fn {_id, names} -> names == [] end)
+    |> place_writes_at(section, place)
+    |> Enum.map(fn {node, _path, names} -> {node, names} end)
   end
-
-  defp place_writes(_other, _section, _place), do: []
 
   @doc """
   As `outer_writes/2` for any write-only place (`"outer"`, `"context"`),
@@ -405,15 +404,53 @@ defmodule AlterneraProxy.Pipelines.Nesting do
   """
   @spec place_writes_at([map()] | term(), atom() | String.t(), String.t()) ::
           [{String.t(), String.t(), [String.t()]}]
-  def place_writes_at(nodes, section, place) when is_list(nodes) do
+  def place_writes_at(nodes, section, place) do
     nodes
-    |> Node.walk(section, fn node, path ->
-      {Node.id(node) || path, path, own_writes(node, place)}
+    |> place_sites(section, place, [section])
+    |> Enum.chunk_by(& &1.path)
+    |> Enum.map(fn [first | _rest] = sites ->
+      {first.node, first.path, sites |> Enum.map(& &1.name) |> Enum.uniq() |> Enum.sort()}
     end)
-    |> Enum.reject(fn {_id, _path, names} -> names == [] end)
   end
 
-  def place_writes_at(_other, _section, _place), do: []
+  @doc """
+  Every place a node of `nodes` (under `section`, at key path `base`)
+  writes a name to `place` itself (a To row's `to`, a step's `target`), in
+  the order of `Node.walk/4`: `%{name, node, path, at}`, `node` the node's id
+  or its path, `path` its path and `at` the key path to the location.
+  """
+  @spec place_sites([map()] | term(), atom() | String.t(), String.t(), [term()]) :: [
+          %{name: String.t(), node: String.t(), path: String.t(), at: [term()]}
+        ]
+  def place_sites(nodes, section, place, base) when is_list(nodes) do
+    for entry <- Walk.list_nodes(nodes, section, base),
+        {name, at} <- own_sites(entry.node, entry.at, place),
+        do: %{name: name, node: entry.label, path: entry.path, at: at}
+  end
+
+  def place_sites(_other, _section, _place, _base), do: []
+
+  @doc """
+  The places `lists` (a pipeline's sections) write an inner parameter of
+  the pipelines around (`Pipelines.Refs.Ref`, kind `:inner`): a To row's
+  `to` or a step's `target` of `{"in": "outer"}`.
+  """
+  @spec outer_sites(map()) :: [Ref.t()]
+  def outer_sites(lists) when is_map(lists) do
+    for section <- Flow.keys(),
+        key = Walk.section_key(lists, section),
+        key != nil,
+        site <- place_sites(Map.fetch!(lists, key), section, "outer", [key]),
+        do: %Ref{
+          kind: :inner,
+          name: site.name,
+          section: section,
+          node: site.node,
+          path: site.at,
+          form: :location,
+          role: :write
+        }
+  end
 
   @doc """
   The names `node` writes to `place` itself, sorted: a container's own
@@ -421,35 +458,54 @@ defmodule AlterneraProxy.Pipelines.Nesting do
   """
   @spec own_writes(map(), String.t()) :: [String.t()]
   def own_writes(node, place) when is_map(node),
-    do: node |> own() |> writes(place) |> Enum.uniq() |> Enum.sort()
+    do: node |> own_sites([], place) |> Enum.map(&elem(&1, 0)) |> Enum.uniq() |> Enum.sort()
 
-  # What a node holds itself: a step whole, a container's conditions.
-  defp own(node) when is_map(node) do
+  # The names `node`, at key path `at`, writes to `place` itself, with the
+  # key path of each location: a step whole, a container's conditions.
+  defp own_sites(node, at, place) when is_map(node) do
     case Node.type(node) do
-      :step -> node
-      :choice -> %{"branches" => without_steps(Map.get(node, "branches"))}
-      :try -> %{"catches" => without_steps(Map.get(node, "catches"))}
-      :cache -> Map.take(node, ["key", "skip_lookup_when", "store_when"])
-      guard when guard in [:throttle, :circuit_breaker] -> %{}
+      :step -> writes(node, at, place)
+      :choice -> parts_writes(node, "branches", at, place)
+      :try -> parts_writes(node, "catches", at, place)
+      :cache -> node |> Map.take(["key", "skip_lookup_when", "store_when"]) |> writes(at, place)
+      guard when guard in [:throttle, :circuit_breaker] -> []
     end
   end
 
-  defp without_steps(list) when is_list(list),
-    do: Enum.map(list, &if(is_map(&1), do: Map.drop(&1, ["steps", :steps]), else: &1))
+  defp parts_writes(node, key, at, place) do
+    case Map.get(node, key) do
+      parts when is_list(parts) ->
+        parts
+        |> Enum.with_index()
+        |> Enum.flat_map(fn
+          {%{} = part, index} ->
+            part |> Map.drop(["steps", :steps]) |> writes(at ++ [key, index], place)
 
-  defp without_steps(_other), do: []
+          {other, index} ->
+            writes(other, at ++ [key, index], place)
+        end)
 
-  defp writes(%{} = map, place) when not is_struct(map) do
+      _none ->
+        []
+    end
+  end
+
+  defp writes(%{} = map, at, place) when not is_struct(map) do
     Enum.flat_map(map, fn
       {key, %{"in" => ^place, "name" => name}}
       when key in ["to", "target"] and is_binary(name) ->
-        [String.trim(name)]
+        [{String.trim(name), at ++ [key]}]
 
-      {_key, value} ->
-        writes(value, place)
+      {key, value} ->
+        writes(value, at ++ [key], place)
     end)
   end
 
-  defp writes(list, place) when is_list(list), do: Enum.flat_map(list, &writes(&1, place))
-  defp writes(_other, _place), do: []
+  defp writes(list, at, place) when is_list(list) do
+    list
+    |> Enum.with_index()
+    |> Enum.flat_map(fn {value, index} -> writes(value, at ++ [index], place) end)
+  end
+
+  defp writes(_other, _at, _place), do: []
 end

@@ -239,10 +239,11 @@ the feature's session-protocol contract) applied by the pure
 second value, and an operation on something removed is refused as `:gone`.
 
 A step's new id takes what reads the step along
-(`Pipelines.StepRefs.rename/3`: step output locations, `step`
-conditions, `${steps.<id>…}` templates, a script's `steps["<id>"]` and
-`steps.<id>`, the Lua forms only in a text under `"source"`, the one
-setting that holds a script). The Parallel editor rewrites its tree as
+(`Pipelines.StepRefs.rename/3`, over `Pipelines.Refs`: step output
+locations, `step` conditions, `${steps.<id>…}` templates, and a script's
+`steps["<id>"]` and `steps.<id>`, which the Script plugin rewrites
+itself, asked with the whole step; settings passed without their step
+keep their text). The Parallel editor rewrites its tree as
 the id is typed, once it is valid, no other node's and named by no
 reference yet, and keeps the id the references point at on the node
 (`refs_id`) so that a typed id passing through another step's, or a
@@ -254,6 +255,44 @@ applied one by one (`apply_each/2`): a refused id moves nothing, but a
 later operation refused (its node removed meanwhile) leaves the ones
 before it applied. `Document.apply/2` itself renames nothing: an API or
 MCP `set_node` changes the step alone.
+
+`Pipelines.Refs` is the one model of the names a pipeline uses, under
+the finders the save checks call. `Refs.sites/2` returns every place a
+pipeline names a step, a step output, a variable, a context value, an
+input or inner parameter or a store as a `Refs.Ref`: the kind and name
+(a step output scoped by its step id), the section and node (its id, or
+its `Node` path), the key path from the root of the term read, the form
+(`:location`, `:condition`, `:template`, `:lua`, `:declaration`), the
+role (`:read`, `:write`, `:declare`) and a certainty. Each finder builds
+its own: `VarRefs.sites/1`, `ContextRefs.sites/1`, `CallInputs.sites/1`,
+`StoreRefs.sites/1`, `Nesting.outer_sites/1` and, for steps and their
+outputs, the SDK's `Plugin.StepOutputs.sites/2` plus the plugin's
+analysis of its own text (`StepAnalysis.reads/1`); `Declarations.sites/1`
+and `ContextDeclarations.sites/1` give the declarations. The name-only
+functions the save checks call (`VarRefs.reads/1`, `ContextRefs.reads/1`,
+`CallInputs.refs/1`, `StoreRefs.refs/1`, `Nesting.place_writes_at/3`,
+`StepOutputs.settings_refs/1`) are the names of those sites, so a
+reference form is recognised in one place; `Refs.Walk` is the walk they
+share (the nodes of a pipeline's lists with their key paths, every map
+and text of a term with its path). A place that may name anything of its
+kind, a script reaching `steps` by a computed name or reading the whole
+`context`, is a site with no name and `{:uncertain, reason}`.
+
+`Refs.rename/5` rewrites the sites that name `old` (`Refs.Rewrite`) and
+answers `{:ok, term, renamed}` or `{:partial, term, renamed, left}`. A
+location, a condition or a declaration is changed in its map at its
+path, exactly. A template is rewritten by the kind's pattern and kept
+only when the finder, run again on the new text, reads what it read
+before with `old` turned into `new`; otherwise the text stays and the
+site comes back uncertain. A step's own text is its plugin's to rewrite,
+through the optional `Plugin.Provisional.Analysis.rename/4` callback
+(`StepAnalysis.rename/4`), asked first and with the step's settings as
+they were, so the structural rewrites land on what it returns; a plugin
+without the callback, one that answers `:unknown`, and a text whose step
+is not in the term leave the site uncertain. `StepRefs` is a wrapper for
+kind `:step` that keeps the rewritten term whatever is left.
+`Editing.StepRename.ops/3` passes each step whole (plugin and settings)
+for that reason.
 
 A save takes the pipeline tests along. The session's log records each
 `set_node` of a `step_id` with its new id; after a successful update the
