@@ -299,6 +299,89 @@ defmodule AlterneraProxy.Editing.RenamePlanTest do
       assert [%{"settings" => %{"inputs" => [%{"name" => "part"}]}}] = snapshot.document["before"]
     end
 
+    test "is carried only for one who may write the pipeline it drafts", ctx do
+      # A pipeline that calls the callee in its draft alone: the draft is
+      # the only write the rename makes to it.
+      other = create_pipeline!(ctx.admin, ctx.tenant, "Other", %{})
+      {other_key, other_session} = open(other, ctx.tenant)
+      {:ok, other_client, _} = Session.join(other_session, ctx.admin)
+
+      {:ok, _rev} =
+        Session.apply(other_session, other_client, %{
+          "type" => "insert_node",
+          "list" => "before",
+          "node" => hd(ctx.caller.before)
+        })
+
+      viewer = create_user(%{name: "Vic"})
+      create_membership(viewer, ctx.tenant, "log_viewer")
+
+      {_key, session} = open(ctx.callee, ctx.tenant)
+      {:ok, client, _} = Session.join(session, ctx.admin)
+      rename_part(session, client)
+
+      {:ok, items} = RenamePlan.plan(ctx.callee, [{"part_no", "part"}])
+      item = Enum.find(items, &(&1.id == to_string(other.id)))
+      assert item.stored == nil
+
+      writes =
+        RenameApply.writes(
+          [item],
+          %{to_string(other.id) => %{update?: true, carry?: true}},
+          ctx.tenant.id,
+          actor: viewer,
+          by: "Vic"
+        )
+
+      assert {:error, {:with, 0, {:draft, _id, :forbidden}}} =
+               Session.commit(session, client, with: writes)
+
+      {:ok, row} = Sessions.draft(other_key)
+      assert [%{"settings" => %{"inputs" => [%{"name" => "part_no"}]}}] = row.document["before"]
+    end
+
+    test "a pipeline not created yet: carried for one who may create it", ctx do
+      document_id = "new:#{Ecto.UUID.generate()}"
+      new_key = Sessions.key(ctx.tenant.id, :pipeline, document_id)
+      {:ok, new_session} = Sessions.open(new_key, idle_ms: 60_000)
+
+      on_exit(fn ->
+        if pid = Sessions.lookup(new_key),
+          do: DynamicSupervisor.terminate_child(AlterneraProxy.Editing.SessionSupervisor, pid)
+      end)
+
+      {:ok, new_client, _} = Session.join(new_session, ctx.admin)
+
+      {:ok, _rev} =
+        Session.apply(new_session, new_client, %{
+          "type" => "insert_node",
+          "list" => "before",
+          "node" => hd(ctx.caller.before)
+        })
+
+      viewer = create_user(%{name: "Vic"})
+      create_membership(viewer, ctx.tenant, "log_viewer")
+
+      {_key, session} = open(ctx.callee, ctx.tenant)
+      {:ok, client, _} = Session.join(session, ctx.admin)
+      rename_part(session, client)
+
+      {:ok, items} = RenamePlan.plan(ctx.callee, [{"part_no", "part"}])
+      item = Enum.find(items, &(RenameApply.key(&1) == document_id))
+      choices = %{document_id => %{update?: true, carry?: true}}
+
+      as = fn actor, by ->
+        RenameApply.writes([item], choices, ctx.tenant.id, actor: actor, by: by)
+      end
+
+      assert {:error, {:with, 0, {:draft, ^document_id, :forbidden}}} =
+               Session.commit(session, client, with: as.(viewer, "Vic"))
+
+      assert {:ok, _info} = Session.commit(session, client, with: as.(ctx.admin, "Ada"))
+      {:ok, row} = Sessions.draft(new_key)
+      assert [%{"settings" => %{"inputs" => [%{"name" => "part"}]}}] = row.document["before"]
+    end
+
     test "unticked, the draft is left and diverges as after any outside save", ctx do
       {caller_key, caller_session} = open(ctx.caller, ctx.tenant)
       {:ok, caller_client, _} = Session.join(caller_session, ctx.admin)

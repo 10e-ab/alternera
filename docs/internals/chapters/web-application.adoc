@@ -374,11 +374,15 @@ The final save is `Session.commit/3` with `with:`, the writes
 updates the stored caller as the saving user through its `:update` with
 `expected_updated_at` (so a caller saved meanwhile is refused), then,
 when its draft is ticked, updates the `Editing.Draft` row with
-`:carry_rename` (`Changes.CarryRename`: compare-and-set on the `rev` the
-plan read, the renamed document, a log entry of type `rename_input` by
-the saving person with `client_kind` `"refactoring"`, and the base moved
-to the version just written when the row's base was the version the
-plan read). The session runs its own update and the writes in one
+`:carry_rename`. The row is written as the system, as a session writes
+its own, so `RenameApply` first asks `Ash.can/3` whether the saving
+user may `:update` the pipeline the draft is of (`:create`, for a draft
+of a pipeline not created yet) and refuses the write with `:forbidden`
+otherwise. `Changes.CarryRename` then writes, compare-and-set on the
+`rev` the plan read, the renamed document, a log entry of type
+`rename_input` by the saving person with `client_kind` `"refactoring"`,
+and the base moved to the version just written when the row's base was
+the version the plan read. The session runs its own update and the writes in one
 `Ash.transact/3` over the resource and `Draft`; a refused write rolls
 everything back and comes back as `{:with, index, reason}`
 (`Editing.Errors.WriteRefused` carries it through the transaction), which

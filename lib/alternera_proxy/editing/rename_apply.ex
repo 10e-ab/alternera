@@ -152,8 +152,62 @@ defmodule AlterneraProxy.Editing.RenameApply do
 
   defp carry(%{draft: draft} = item, _choice, stored, tenant_id, opts) do
     key = Sessions.key(tenant_id, :pipeline, draft.document_id)
+    actor = Keyword.fetch!(opts, :actor)
 
-    case Sessions.draft(key) do
+    with :ok <- may_write(draft.document_id, tenant_id, actor) do
+      carry_row(Sessions.draft(key), item, stored, tenant_id, opts)
+    end
+  end
+
+  # The draft is written as the system, as a session writes its own row;
+  # the person saving must be one who may write the pipeline it drafts (a
+  # draft of a pipeline not yet created: one who may create it), as the
+  # stored write checks for itself.
+  defp may_write("new:" <> _ = document_id, tenant_id, actor) do
+    Pipeline
+    |> Ash.Changeset.new()
+    |> Ash.Changeset.force_change_attribute(:tenant_id, tenant_id)
+    |> Ash.Changeset.for_create(:create, %{}, actor: actor, tenant: tenant_id)
+    |> Ash.can(actor, tenant: tenant_id, maybe_is: false)
+    |> permitted(document_id)
+  end
+
+  defp may_write(document_id, tenant_id, actor) do
+    case Ash.get(Pipeline, document_id, authorize?: false, tenant: tenant_id) do
+      {:ok, pipeline} ->
+        {pipeline, :update}
+        |> Ash.can(actor, tenant: tenant_id, maybe_is: false)
+        |> permitted(document_id)
+
+      {:error, error} ->
+        Logger.warning("Rename: pipeline #{document_id} of a draft not read: #{inspect(error)}")
+        {:error, {:draft, document_id, error}}
+    end
+  end
+
+  defp permitted({:ok, true}, _document_id), do: :ok
+  defp permitted({:ok, true, _subject}, _document_id), do: :ok
+  defp permitted({:ok, true, _changeset, _query}, _document_id), do: :ok
+
+  defp permitted({:ok, false_or_maybe}, document_id) when false_or_maybe in [false, :maybe],
+    do: forbidden(document_id)
+
+  defp permitted({:ok, false, _error}, document_id), do: forbidden(document_id)
+
+  defp permitted({:error, error}, document_id) do
+    Logger.warning("Rename: draft #{document_id} not authorized: #{inspect(error)}")
+    {:error, {:draft, document_id, error}}
+  end
+
+  defp forbidden(document_id) do
+    Logger.warning("Rename: draft #{document_id} not carried: the actor may not write it")
+    {:error, {:draft, document_id, :forbidden}}
+  end
+
+  defp carry_row(read, item, stored, tenant_id, opts) do
+    draft = item.draft
+
+    case read do
       {:ok, %Draft{} = row} ->
         row
         |> Ash.Changeset.for_update(:carry_rename, carry_args(row, item, stored, opts))
@@ -172,6 +226,7 @@ defmodule AlterneraProxy.Editing.RenameApply do
         {:error, {:draft, draft.document_id, :gone}}
 
       {:error, error} ->
+        Logger.warning("Rename: draft #{draft.document_id} not read: #{inspect(error)}")
         {:error, {:draft, draft.document_id, error}}
     end
   end
