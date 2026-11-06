@@ -4049,7 +4049,9 @@ step too, and on a For each step the inputs its iterations share.
   dimmed until **Tab** takes it (**Esc** or another key drops it).
   Changes go into the draft as you type and the preview reruns; steps
   added without an `id` get one. Text that cannot be read (broken YAML,
-  an unknown field or plugin) changes nothing: a red dot marks its line
+  an unknown field or plugin, a top-level key such as `before:` written
+  twice, a key a step does not have, such as a setting written beside
+  `configuration:` instead of under it) changes nothing: a red dot marks its line
   with the reason at the line's end, an open bracket or quote is marked
   where it opened, a banner repeats the problem (or counts the lines to
   fix), and the browser asks before you leave while it stands. The

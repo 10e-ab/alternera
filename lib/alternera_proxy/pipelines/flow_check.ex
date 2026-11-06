@@ -127,6 +127,10 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   @max_ttl_seconds 31_536_000
   @max_wait_ms 60_000
   @guard_keys ~w(id type description enabled steps)
+  # The keys a step keeps (`Step.normalize/1`). Any other is refused rather
+  # than dropped: a setting written beside "settings" instead of under it
+  # would otherwise save a step without it, and nothing would say so.
+  @step_keys ~w(id plugin settings description enabled on_error timeout_ms)
   @branch_keys ~w(id description when steps)
   @catch_keys ~w(errors when steps then)
 
@@ -1742,13 +1746,14 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
   # ── steps ──────────────────────────────────────────────────────────────
 
-  defp check_step(step, path, ctx) do
-    case Step.normalize(step) do
+  defp check_step(raw, path, ctx) do
+    case Step.normalize(raw) do
       {:ok, step} ->
         {step, inline_errors} = check_inline(step, path, ctx)
 
         errors =
-          inline_errors ++
+          step_key_errors(raw, step, path, ctx) ++
+            inline_errors ++
             identity_errors(step, path, ctx) ++
             policy_errors(step, path, ctx) ++
             direction_errors(step, path, ctx) ++
@@ -1762,15 +1767,35 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
         end
 
       :error ->
-        {step,
+        {raw,
          [
            err(
              ctx,
-             step,
+             raw,
              path,
              ~s(must be an object with a "plugin", optional "settings", "id", "description", "enabled", "on_error" and "timeout_ms")
            )
          ]}
+    end
+  end
+
+  defp step_key_errors(raw, step, path, ctx) do
+    allowed = if step["plugin"] == "for_each", do: ["steps" | @step_keys], else: @step_keys
+
+    case raw |> Map.keys() |> Enum.map(&to_string/1) |> Enum.reject(&(&1 in allowed)) do
+      [] ->
+        []
+
+      extra ->
+        [
+          err(
+            ctx,
+            step,
+            path,
+            "#{Enum.join(Enum.sort(extra), ", ")} is not part of a step; " <>
+              "a plugin's settings go under settings"
+          )
+        ]
     end
   end
 

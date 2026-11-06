@@ -70,7 +70,11 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
       retry's own event follows, under the same step).
     * `[:alternera_proxy, :assistant, :tool_call, :stop]` — `:duration`
       (a card's wait included) and `:result_bytes`; metadata `:tool`,
-      `:offered?`, `:is_error` and `:cut?` (cut at the result cap).
+      `:offered?`, `:is_error` and `:cut?` (cut at the result cap); a
+      call that stayed nameless adds `:input_keys`.
+    * `[:alternera_proxy, :assistant, :context, :cleared]` — `:results`,
+      `:bytes_before` and `:bytes_after` (the messages, JSON): old tool
+      results cleared to make room (`Turn.ContextClearing`).
     * `[:alternera_proxy, :assistant, :turn, :stop]` — `:duration` and
       `:steps`; metadata `:result` (the subtype, or the error).
   """
@@ -83,6 +87,7 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
   alias AlterneraProxy.Assistant.McpClient
   alias AlterneraProxy.Assistant.Permissions
   alias AlterneraProxy.Assistant.ToolScope
+  alias AlterneraProxy.Assistant.Turn.ContextClearing
   alias AlterneraProxy.Assistant.Turn.ToolProfile
 
   @batch_ms 150
@@ -269,8 +274,17 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
         |> Map.put(:wrapped_tools, wrapped)
         |> Map.put(:callable, callable)
         |> Map.put(:all_tools, tools)
+        |> Map.update(:system_prompt, nil, &ToolProfile.prompt(&1, spec.config[:tools]))
 
       tools = offered
+
+      spec =
+        Map.put(
+          spec,
+          :prefix_bytes,
+          byte_size(Jason.encode!(tools)) + byte_size(spec.system_prompt || "")
+        )
+
       send(turn, {:worker, {:init, %{session_id: spec.session_id, model: spec.config[:model]}}})
 
       # What every request opens with, before any message: the prefix a
@@ -301,6 +315,38 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
     do: {:ok, "error_max_turns", ["The assistant stopped after #{@max_steps} steps."], @max_steps}
 
   defp loop(turn, spec, client, tools, messages, step) do
+    with {:ok, messages} <- make_room(spec, messages, step) do
+      ask(turn, spec, client, tools, messages, step)
+    end
+  end
+
+  # Old large tool results give way to a note once the request passes its
+  # size (`Turn.ContextClearing`); the cleared history is the one kept.
+  defp make_room(spec, messages, step) do
+    case ContextClearing.clear(messages, spec.prefix_bytes) do
+      {messages, 0} ->
+        {:ok, messages}
+
+      {cleared_messages, count} ->
+        Logger.info(
+          "[Assistant] conversation #{spec.conversation_id}: cleared #{count} old tool results to make room"
+        )
+
+        :telemetry.execute(
+          [:alternera_proxy, :assistant, :context, :cleared],
+          %{
+            results: count,
+            bytes_before: byte_size(Jason.encode!(messages)),
+            bytes_after: byte_size(Jason.encode!(cleared_messages))
+          },
+          event_metadata(spec, step)
+        )
+
+        with :ok <- save(spec, cleared_messages, []), do: {:ok, cleared_messages}
+    end
+  end
+
+  defp ask(turn, spec, client, tools, messages, step) do
     request = %{system: spec.system_prompt, messages: messages, tools: tools}
     started = System.monotonic_time()
     first_text = :atomics.new(1, signed: true)
@@ -495,16 +541,32 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
         is_error: result.is_error,
         cut?: String.contains?(result.content, "\n[Result cut at ")
       })
+      |> nameless_keys(use)
     )
 
     result
   end
 
+  # A call that stays nameless carries the keys of its input (not the
+  # values), so that the assistant eval can record what shape a local
+  # server's parser left.
+  defp nameless_keys(metadata, %{name: "", input: %{} = input}),
+    do: Map.put(metadata, :input_keys, input |> Map.keys() |> Enum.sort())
+
+  defp nameless_keys(metadata, _use), do: metadata
+
   defp run_tool(_spec, _client, _names, %{input: nil} = use),
     do: tool_result(use, "The tool input was not a valid JSON object; call the tool again.", true)
 
-  defp run_tool(_spec, _client, _names, %{name: ""} = use),
-    do: tool_result(use, "The tool call had no tool name; call the tool again by its name.", true)
+  defp run_tool(_spec, _client, _names, %{name: ""} = use) do
+    # The keys and the kind of a `name` only: the values may be anything.
+    Logger.warning(
+      "[Assistant] a tool call came without a name; its input has the keys " <>
+        "#{inspect(Map.keys(use.input))}, name #{inspect(kind(use.input["name"]))}"
+    )
+
+    tool_result(use, "The tool call had no tool name; call the tool again by its name.", true)
+  end
 
   defp run_tool(spec, client, names, use) do
     cond do
@@ -593,7 +655,9 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
   # offered as listed.
   @spec flatten_tools([map()]) :: {[map()], %{String.t() => :plain | :own_input}}
   def flatten_tools(tools) do
-    Enum.map_reduce(tools, %{}, fn tool, wrapped ->
+    tools
+    |> Enum.map(&%{&1 | input_schema: dedupe_items(&1.input_schema)})
+    |> Enum.map_reduce(%{}, fn tool, wrapped ->
       case tool.input_schema do
         %{"type" => "object", "properties" => %{"input" => %{"type" => "object"} = inner} = props}
         when map_size(props) == 1 ->
@@ -614,6 +678,20 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
   # flattening shows the model calls in that shape), unless the tool takes
   # an argument named `input` of its own: then that is its argument, and
   # the call is wrapped like any other.
+  # AshAi gives an array argument's items the argument's own description
+  # again, so a long one (a pipeline's parameters, 1.5 KB) is read twice.
+  # The copy says nothing the array's does not; dropped wherever it repeats.
+  defp dedupe_items(
+         %{"items" => %{"description" => same} = items, "description" => same} = schema
+       ),
+       do: dedupe_items(%{schema | "items" => Map.delete(items, "description")})
+
+  defp dedupe_items(%{} = schema),
+    do: Map.new(schema, fn {key, value} -> {key, dedupe_items(value)} end)
+
+  defp dedupe_items(list) when is_list(list), do: Enum.map(list, &dedupe_items/1)
+  defp dedupe_items(other), do: other
+
   defp wrap_input(%{input: input} = use, spec) when is_map(input) do
     case {Map.get(spec.wrapped_tools, use.name), input} do
       {nil, _input} -> use
@@ -623,6 +701,11 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
   end
 
   defp wrap_input(use, _spec), do: use
+
+  defp kind(value) when is_binary(value), do: {:string, byte_size(value)}
+  defp kind(value) when is_map(value), do: :map
+  defp kind(value) when is_list(value), do: :list
+  defp kind(value), do: value
 
   defp tool_result(use, content, error?),
     do: %{tool_use_id: use.id, content: content, is_error: error?}

@@ -726,6 +726,202 @@ something a model could not know:
 With both fixed, all four passed: the model created the mock, read the
 warning, and set its conditions with `update_test`.
 
+## 8. Step 4: settings, smaller schemas, clearing, a test brief
+
+- **A Tools setting.** Both API backends, on the System tab and on a
+  tenant's own backends, have a **Tools** select: All tools or Compact.
+  `Backends.api_config/2` passes it to the turn as `tools`.
+- **Each description once.** AshAi copies an array argument's
+  description into its `items`. The API turn now drops the copy
+  (`Turn.Api.dedupe_items/1`); external MCP clients still get both,
+  which is AshAi's to fix.
+- **A smaller create_pipeline.** Its `parameters` and `context`
+  arguments carried the whole explanation of both; they now give the
+  row shape and point to two new guide topics, `parameters` and
+  `context`, which hold the former text. Every tool's definitions fell
+  from 164–205 KB to under 136–171 KB; the largest tool is under 8.8 KB.
+- **Clearing old tool results.** `Turn.ContextClearing`: once a request
+  passes 160,000 bytes (about 40,000 tokens), every tool result of
+  1,000 bytes or more except the last four is replaced by a note naming
+  the tool and saying to call it again. It happens in one go and the
+  cleared history is saved, so the requests after it share a prefix
+  again. Telemetry: `[:alternera_proxy, :assistant, :context,
+  :cleared]`.
+- **A brief for mocks and spies.** `get_test_guide`
+  (`Mcp.TestGuide.brief/0`), the counterpart of the Script brief: the
+  condition rows, a mock's answer and `response_script`, a spy's
+  assertions, with examples a test saves, matches, serves and evaluates.
+  It is in the compact core, and `create_test`'s description points to
+  it.
+- **Three tasks outside pipelines.** `find_failed_requests` (traffic
+  search, at the masked level), `certificate_expiry` and
+  `create_reverse_site`. In the compact profile each needs `find_tools`.
+
+### Measured after step 4 (2026-11-06)
+
+Compact profile, thinking off, machine in low-power mode with other
+work on it.
+
+The four tasks of step 3, three runs each: **12 of 12 passed**.
+
+| Task | Runs | Time per run | Largest request |
+|---|---|---|---|
+| `add_request_header` | 3/3 | 26–37 s | 14–29k tokens |
+| `script_fix` | 3/3 | 8–21 s | 10–16k |
+| `script_response_body` | 3/3 | 42–66 s | 31–33k |
+| `create_mock` | 3/3 | 8–13 s | 10–11k |
+
+The three new tasks, one run each:
+
+- `certificate_expiry` passed in 6 s, and `create_reverse_site` in 17 s;
+  both found their tools with `find_tools`.
+- `find_failed_requests` failed at first for a reason in the eval, not
+  the model: the eval ran at the configuration-only level, which offers
+  no traffic tools, and the model said so. At the masked level the model
+  found `search_http_proxy_logs`, recovered from two refused calls (a
+  `host` argument that does not exist, and no time range), and answered
+  correctly. Its check had counted `/refunds` against it, which the
+  answer named only to say it was another host's; the check now allows
+  that. Not rerun since.
+
+What the runs point at next:
+
+- `search_http_proxy_logs` refused a search without a time range, and
+  the model learned it only from the refusal. Its description now says
+  so up front, and that the host is matched with `url_contains`.
+- `script_response_body` is the slowest task and reaches 33k tokens:
+  it reads the Script topic and the response it changes. Clearing does
+  not start until 40k, so it never ran in these tasks; it needs a longer
+  task to be measured.
+
+## 9. Step 5: the pipeline as YAML text
+
+- **Three tools.** `get_pipeline_text` returns a pipeline as the Text
+  layout's YAML, with its `updated_at`. `check_pipeline_text` checks a
+  text without saving. `save_pipeline_text` saves a whole text, over
+  `pipeline_id` or as a new pipeline. A save reads the text, runs the
+  save check, places each problem on its line, and only then runs
+  `create_pipeline` or `update_pipeline` with the fields, so their
+  policies, draft guard and `expected_updated_at` apply. The save asks
+  through the permission card; reading and checking do not. All three
+  are in the compact core (23 tools, 34 KB).
+- **Not into a draft.** Section 3 proposed writing the text into the
+  shared draft. A whole-text save through the existing actions was
+  simpler and keeps the card; joining a draft stays the way to work on
+  the pipeline the user has open.
+- **A key written twice.** The text of a pipeline with no Before steps
+  has `before: []`. A text with a second `before:` added below it was
+  read without a word, keeping the empty list. `YamlText.read/2` now
+  refuses a top-level key written twice, on its second line, for the
+  MCP tools and every Text layout.
+- **The system prompt** now names the text tools as the way to create or
+  change a pipeline the user is not on.
+
+### Measured (2026-11-06)
+
+One run each, compact profile, thinking off:
+
+- `add_request_header` and `remove_response_header` passed (42 s and
+  68 s), both through `get_pipeline_text`, `check_pipeline_text` and
+  `save_pipeline_text`. The model still read `get_pipeline` first, which
+  the text makes unnecessary.
+- `change_host` (4 s), `create_maintenance_pipeline` (33 s) and
+  `script_response_body` (42 s) passed.
+- `find_failed_requests` failed twice more before it passed:
+  - Calls with no name. The model wrote a call as `{"name": <tool>,
+    "arguments": {…}}` (or `"parameters"`), and the server passed that
+    whole object as the arguments of a call with an empty name: 4 of 6
+    errors in one run, 8 of 8 in the next. A nameless call whose
+    arguments are exactly `find_tools`' or `call_tool`'s shape is now
+    read as that tool, and the shape of any other is logged. Why the
+    second run's calls were not recovered is not known yet: the run
+    after had none to show.
+  - A model that thinks it cannot. Told it may read traffic but offered
+    no traffic tool, the model said it could not. The compact profile
+    now adds a line to the system prompt: the list is not every tool,
+    and `find_tools` reaches traffic, certificates, reverse-proxy sites
+    and the rest. With it the task passed in 11 s, and
+    `certificate_expiry` and `create_reverse_site` passed again in 7 s
+    and 11 s.
+
+- **Follow-ups.** The model kept reading `get_pipeline` before the
+  text. `get_pipeline`'s description now points to `get_pipeline_text`
+  for a change; with that alone it still began with `get_pipeline` (both
+  tasks passed: the header edit in 53 s, the traffic task in 19 s with no
+  nameless call). The page line that names the user's pipeline now says
+  to read it with `get_pipeline_text`; in the one run after, the model
+  began with the text but took 8 calls instead of 5 (68 s, passed). One
+  run cannot tell the line's effect from the run-to-run spread.
+  Nameless calls shaped `{"name", "parameters"}` are now read as
+  `call_tool` too, and a call that stays nameless records its input's
+  keys in telemetry, so the eval's results show the shape the parser
+  left (`nameless_inputs`).
+
+- **The whole guide.** The stored conversations showed where a header
+  edit's 76–83 KB of tool results came from: `get_pipeline_guide` with
+  topic `all`, 75 KB, read for a one-step change. The core's index named
+  `all` with its size, and so did the topic argument and the error that
+  lists the topics. `all` still works for a client that asks for it, but
+  nothing a model reads names it any more. The next run of
+  `add_request_header` passed in 25 s with 4 tool calls; its tool results
+  were 14 KB instead of 83 KB and its input 58k tokens instead of 212k.
+  The eval now records each call's result bytes (`tool_bytes`), and its
+  summary names any result of 20 KB or more.
+
+- **A smaller compact list.** With the text tools in the core, the JSON
+  tools for the same work (`get_pipeline`, `create_pipeline`,
+  `update_pipeline`, `validate_pipeline`: 14 KB of the core's 34 KB) left
+  it for `find_tools`. `get_test_guide`'s description now says a change
+  to a pipeline does not need it.
+
+### Baseline after these changes (2026-11-06)
+
+One pass of eight tasks, compact profile, thinking off, Low Power Mode
+with other work running (load average 3–6): 18 tools and 15 KB of tool
+definitions per request.
+
+| Task | Result | Wall | Input tokens | Tool calls | Before (section 9 runs) |
+| --- | --- | --- | --- | --- | --- |
+| `add_request_header` | pass | 32 s | 103k | 10 | 42 s |
+| `remove_response_header` | pass | 29 s | 84k | 8 | 68 s |
+| `script_response_body` | pass | 23 s | 52k | 5 | 42 s |
+| `create_maintenance_pipeline` | pass | 22 s | 69k | 6 | 33 s |
+| `change_host` | pass | 12 s | 25k | 3 | 4 s |
+| `find_failed_requests` | pass | 22 s | 42k | 4 | 11 s |
+| `certificate_expiry` | pass | 7 s | 19k | 2 | 7 s |
+| `create_reverse_site` | pass | 14 s | 21k | 2 | 11 s |
+
+8 of 8 passed. No tool result reached 20 KB and no call came without a
+name. Two things the run showed:
+
+- `add_request_header` spent two `find_tools` calls finding
+  `list_editing_sessions`, which the system prompt asks for before every
+  save but the core did not hold. It is in the core now (20 tools, about
+  21 KB at the masked level); not run since.
+- `create_maintenance_pipeline` called `create_test` once, which the task
+  does not need, and saved twice. It passed.
+
+- **Previewing text.** `preview_pipeline` takes the text as `text`, so
+  a model can preview a change in the form it saves it.
+- **A step key the save drops.** One `add_request_header` run failed
+  after a valid save: the model wrote the Set step's `values` beside
+  `configuration` instead of under it. The reader passed the key
+  through, the save check did not look at it, and the save dropped it
+  (`Step.normalize/1`), leaving a Set step with nothing to set. The text
+  reader now refuses a key a step does not keep, on the step's line,
+  and says the settings go under `configuration`. The next run passed
+  (38 s). The save check now refuses such a key on every save as well
+  (`FlowCheck`), so the JSON tools, the API and an import say so instead
+  of dropping it. A Set step with no values still passes the save check:
+  the editor adds a new Set step without values.
+- `remove_response_header` used `list_editing_sessions` from the core
+  this time, with no `find_tools` call for it.
+
+- **The eval's users.** Rows stay in the eval's database, and
+  `TestHelpers.create_user/1` numbers its emails from 1 in every run, so
+  a run could sign up an address an earlier run had: four tasks failed
+  in setup. The eval now gives its users unique emails.
+
 ## Sources
 
 **Tool and agent design**

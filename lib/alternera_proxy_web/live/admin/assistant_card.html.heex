@@ -296,6 +296,14 @@
                   options={@effort_options}
                   error={@assistant_errors[:anthropic_api_effort]}
                 />
+                <.assistant_select_field
+                  id="system-assistant-anthropic-tools"
+                  field={@assistant_form[:anthropic_api_tools]}
+                  label="Tools"
+                  options={@anthropic_tool_options}
+                  error={@assistant_errors[:anthropic_api_tools]}
+                  help="Compact offers the tools most tasks need and finds the rest on demand: about a fifth of the prompt, for a local model."
+                />
                 <.assistant_key_field
                   backend="anthropic_api"
                   id_prefix="system-assistant-anthropic"
@@ -326,6 +334,14 @@
                   options={@reasoning_options}
                   error={@assistant_errors[:openai_api_effort]}
                   help="Sent as reasoning_effort when set. Off turns a thinking model's thinking off; leave it at the default for a service that does not take the field."
+                />
+                <.assistant_select_field
+                  id="system-assistant-openai-tools"
+                  field={@assistant_form[:openai_api_tools]}
+                  label="Tools"
+                  options={@openai_tool_options}
+                  error={@assistant_errors[:openai_api_tools]}
+                  help="Compact offers the tools most tasks need and finds the rest on demand: about a fifth of the prompt, for a local model."
                 />
                 <.assistant_key_field
                   backend="openai_api"

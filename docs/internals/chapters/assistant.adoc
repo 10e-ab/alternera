@@ -168,7 +168,8 @@ with `scripts/assistant_spike.sh`:
   `update_tenant_*` settings tool, and the tools that change trust or
   routing (certificates and CAs, reverse sites, the active compiled
   pipelines, auth profiles and their tokens), every pipeline save
-  (`create_pipeline`, `update_pipeline`, `commit_editing_session`: while
+  (`create_pipeline`, `update_pipeline`, `save_pipeline_text`,
+  `commit_editing_session`: while
   the tenant runs interpreted a saved pipeline serves traffic at once), and
   the tools that send a real request from the proxy and return its answer
   (`run_scenario`, `run_pipeline_step`: the agent can set their target
@@ -195,9 +196,10 @@ with `scripts/assistant_spike.sh`:
   asked for. The card stays the guard; the prompt is only manners. It
   keeps drafts to the one pipeline the user's page names, or one whose
   draft the user agreed to join after being asked; creating a pipeline,
-  changing another or changing several goes through `create_pipeline` and
-  `update_pipeline`, each save with its card. Before `update_pipeline` the
-  agent checks `list_editing_sessions`: if the pipeline has a draft open,
+  changing another or changing several goes through the pipeline's text
+  (`get_pipeline_text`, `check_pipeline_text`, `save_pipeline_text`) or
+  `create_pipeline` and `update_pipeline`, each save with its card. Before
+  `update_pipeline` or `save_pipeline_text` the agent checks `list_editing_sessions`: if the pipeline has a draft open,
   or the save is refused with `editing_session_open`, it does not retry
   but says who has it open and asks whether to join, and passes `force`
   only if the user asks for it in a message.
@@ -453,20 +455,37 @@ kind ran. A worker process runs the loop:
   shows, is left alone). The model reads one level less, and Ollama,
   which writes a nested schema's keys in no fixed order, gets the same
   prompt prefix at every step and reuses its cache instead of reading
-  the whole prompt again.
-. With the backend config's `tools: "compact"` (`Turn.ToolProfile`;
-  today only `mix assistant.eval --tools compact` sets it) the request
+  the whole prompt again. AshAi also copies an array argument's
+  description into its `items`; `dedupe_items/1` drops the copy, so the
+  model reads each description once (an external MCP client still gets
+  both).
+. With the backend config's `tools: "compact"` (`Turn.ToolProfile`; the
+  **Tools** field of an API backend's settings, which
+  `Backends.api_config/2` passes on as `tools`, or `mix assistant.eval
+  --tools compact`) the request
   carries the core tools of `ToolProfile.core/0`, the ones that read and
-  change pipelines, mocks and variables and search the user guide, and
+  change pipelines (as YAML text: the JSON tools `get_pipeline`,
+  `create_pipeline`, `update_pipeline` and `validate_pipeline`, 14 KB of
+  definitions, are left to `find_tools`), mocks and variables and search
+  the user guide, and
   two of the turn's own: `find_tools`, run in the turn, which ranks every
   tool the key may use by its words in the name (three points) and the
   description (one) and returns the best six, the first three with their
   input schemas; and `call_tool`, which `ToolProfile.unwrap/1` turns into
   a call of the tool it names before the card, the sidebar, the telemetry
   and the MCP call see it. A call through `call_tool` that fails is
-  answered with the tool's input schema after the error. The list stays
+  answered with the tool's input schema after the error. The profile
+  also adds a line to the system prompt (`ToolProfile.prompt/2`) saying
+  the list is not every tool and that `find_tools` reaches traffic,
+  certificates, reverse-proxy sites and the rest: without it a model told
+  it may read traffic, but offered no traffic tool, said it could not. A
+  call that arrives without a name, which a local server's tool-call
+  parser can produce, is read as `find_tools` when its arguments are
+  exactly `{"query"}` and as `call_tool` when they are exactly `{"name",
+  "arguments"}` or `{"name", "parameters"}`; any other is answered as nameless, and its keys go to
+  the log. The list stays
   the same at every step, so the prefix cache keeps serving it: about
-  39 KB at the masked level against 209 KB for every tool.
+  30 KB at the masked level against some 170 KB for every tool.
 . The history is loaded, the user's message appended, and the model asked
   (`Agent.Api.answer/3`), streaming. The system prompt is
   `PageContext.api_system_prompt/1`, the guidance the CLI gets, which
@@ -504,7 +523,15 @@ kind ran. A worker process runs the loop:
 
 The history is the provider's own message format, kept per agent session
 in `<assistant_dir>/history/<conversation_id>/<session_id>.json`, rewritten
-after every step and only ever appended to: an Anthropic assistant message
+after every step and appended to, with one exception: before a request
+whose system prompt, tools and messages together pass
+`:assistant_clear_at_bytes` (160,000 bytes of JSON by default, some
+40,000 tokens), `Turn.ContextClearing` replaces every tool result of
+1,000 bytes or more except the last four with a note naming the tool and
+its size and saying to call it again, and that cleared history is what is
+kept. It happens in one go, so a server's prompt cache is lost once, at
+the first cleared message, and the requests after share their prefix
+again; the sidebar's rows keep the results as they were. An Anthropic assistant message
 goes back with every block as it streamed in, thinking blocks and their
 signatures included, since a changed earlier turn invalidates them. A call
 a stopped turn never answered is answered "stopped" when the history is
@@ -545,7 +572,9 @@ text and the tokens it read, read from cache and wrote (nil where the
 provider reports none), or `:exception` with the reason when the call
 failed; `[..., :tool_call, :stop]` per tool call, with its duration (a
 card's wait included), the result's bytes and whether it was an error,
-offered at all, or cut at the result cap; and `[..., :turn, :stop]` with
+offered at all, or cut at the result cap (a call that stayed nameless
+adds `:input_keys`, the keys of its input without their values); and
+`[..., :turn, :stop]` with
 the turn's duration, steps and result. Nothing in the proxy attaches a
 handler; the CLI backend reports none, since the CLI runs its own loop.
 
@@ -559,8 +588,11 @@ asks no model: a pipeline by what the pipeline editor's preview
 `TestMatcher` matches, a setting by what is stored. A task the check does
 not pass yet gets one follow-up, "Yes, go ahead and save it.", since the
 assistant asks before it saves. Each result is one JSON line under
-`tmp/assistant_eval/`, with the events' totals and the machine's power
-mode and load average. `AssistantEval.ReferenceTest`, in the suite,
+`tmp/assistant_eval/`, with the events' totals, each tool call's time
+and result bytes, the input keys of any call that stayed nameless, and
+the machine's power mode and load average; the summary names any tool
+result of 20,000 bytes or more, since it rides along in every later
+request of the turn. `AssistantEval.ReferenceTest`, in the suite,
 applies each task's reference solution to show its check fails before it
 and passes after.
 

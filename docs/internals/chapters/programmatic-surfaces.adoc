@@ -258,6 +258,25 @@ vocabulary alone, and with neither all of it, which the JSON:API
 (`Catalogue.installed/0`): one row per installed plugin with its `source`
 (`PluginRegistry.source/1`: `built_in`, `configured` or `experimental`)
 and the OTP application and version its module belongs to.
+`get_pipeline_text`, `check_pipeline_text` and `save_pipeline_text`
+(`Mcp.PipelineTextTools`) carry a pipeline as the Text layout's YAML
+(`ExportImport.PipelineText`). A save reads the text (`parse/2`), checks
+it with `Pipelines.Validation.validate/2`, places each error on its line
+(`diagnostics/2`) and only then runs the `create_pipeline` or
+`update_pipeline` action with the fields, so the policies, `DraftGuard`
+and `expected_updated_at` are theirs; `save_pipeline_text` asks through
+the permission card as they do. `YamlText.read/2` refuses a top-level
+key written twice, on its second line, for every Text layout, and
+`PipelineText.parse/2` a key a step does not keep, on the step's line
+(the save check refuses it too, for every save; see
+<<interception>>). `preview_pipeline` takes a
+text as `text` (`PipelineTextTools.preview_arguments/2`), read the same
+way; the JSON:API route has no such argument.
+`get_test_guide` is the same for mocks and spies: `Mcp.TestGuide.brief/0`,
+the text of `lib/alternera_proxy/mcp/docs/test_brief.md` (the condition
+rows, a mock's answer and its `response_script`, a spy's assertions),
+whose examples `TestBriefTest` saves through `create_test`, matches,
+serves and evaluates.
 
 The allowlist is also narrowed per request. `McpNormalizeInput`, the plug
 the router forwards to, drops the seven scenario tools from it while

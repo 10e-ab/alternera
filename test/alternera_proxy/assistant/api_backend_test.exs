@@ -106,6 +106,32 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
     {conversation, server, fake}
   end
 
+  test "past the size, old large tool results are cleared and the cleared history is kept", ctx do
+    put_env(:assistant_clear_at_bytes, 1)
+    calls = for _i <- 1..5, do: {:tool, "get_pipeline_guide", %{}}
+
+    {conversation, server, fake} = open(ctx, "openai_api", calls ++ [{:text, "Done."}])
+
+    :ok = ConversationServer.send_message(server, "tell me about pipelines", ctx.admin)
+    assert %{outcome: :success} = await_turn()
+
+    requests = FakeModelApi.requests(fake)
+
+    results = fn request ->
+      for %{"role" => "tool", "content" => c} <- request["messages"], do: c
+    end
+
+    # Five results by the last request; the oldest gave way, the last four stay.
+    [first | rest] = results.(List.last(requests))
+    assert first =~ "[Cleared to make room: the result of get_pipeline_guide"
+    assert length(rest) == 4
+    refute Enum.any?(rest, &(&1 =~ "[Cleared"))
+
+    # The sidebar still shows what the tool returned.
+    assert [row | _] = Enum.filter(rows(conversation), &(&1.kind == :tool_call))
+    refute row.result_preview =~ "[Cleared"
+  end
+
   describe "the compact tool profile" do
     test "offers the core and two tools of its own; call_tool runs the tool it names", ctx do
       {conversation, server, fake} =

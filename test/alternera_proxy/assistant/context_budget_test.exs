@@ -34,14 +34,17 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
 
   # Bytes of JSON, as sent; about four bytes make a token of this text.
   @budgets %{
-    config_only: %{tools: 168_000, count: 166},
-    masked: %{tools: 209_000, count: 204},
-    # The compact profile (`Turn.ToolProfile`), at the masked level.
-    compact: %{tools: 40_000, count: 20},
+    config_only: %{tools: 136_000, count: 166},
+    masked: %{tools: 171_000, count: 204},
+    # The compact profile (`Turn.ToolProfile`), at the masked level: 20
+    # tools and about 21 KB. A pipeline is read and written as YAML text
+    # there; the JSON tools for the same (get, create, update and
+    # validate_pipeline, 14 KB) are left to find_tools.
+    compact: %{tools: 22_000, count: 20},
     # It names the small pieces below, so a model reads those and not
     # the whole guide and catalogue.
     system_prompt: 5_600,
-    largest_tool: 12_300,
+    largest_tool: 8_800,
     # get_pipeline_guide without a topic: the core, which step for which
     # change, and an index.
     guide_core: 14_800,

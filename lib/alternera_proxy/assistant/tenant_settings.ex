@@ -9,7 +9,7 @@ defmodule AlterneraProxy.Assistant.TenantSettings do
       or `:chosen` (tenant admins and the members whose membership has
       `assistant_allowed`). A super admin always may.
     * `backends` — the tenant's own API backends, keyed by backend id with
-      string keys: `"enabled"`, `"model"`, `"models"`, `"effort"` and, for
+      string keys: `"enabled"`, `"model"`, `"models"`, `"effort"`, `"tools"` and, for
       `"openai_api"`, `"base_url"`. The coding agent CLI is never here: it
       runs on the proxy's machine and only the installation configures it.
     * `default_backend` — the backend a new conversation starts on when its
@@ -168,7 +168,7 @@ defmodule AlterneraProxy.Assistant.TenantSettings do
       default %{}
       public? true
 
-      description "The tenant's own API backends keyed by backend id (anthropic_api, openai_api), each with string keys enabled, model, models, effort and, for openai_api, base_url. Their keys are stored apart and never returned."
+      description "The tenant's own API backends keyed by backend id (anthropic_api, openai_api), each with string keys enabled, model, models, effort, tools (compact for the compact tool list, else every tool) and, for openai_api, base_url. Their keys are stored apart and never returned."
     end
 
     attribute :default_backend, :string do

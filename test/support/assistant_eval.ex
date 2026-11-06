@@ -110,10 +110,20 @@ defmodule AlterneraProxy.AssistantEval do
     on_exit(fn -> SystemSettings.delete_test_override(:assistant) end)
 
     tenant = TestHelpers.create_tenant()
-    admin = TestHelpers.create_user(%{is_super_admin: true, name: "Eval"})
+    admin = TestHelpers.create_user(%{is_super_admin: true, name: "Eval", email: email()})
     TestHelpers.create_membership(admin, tenant, "tenant_admin")
-    %{tenant: tenant, admin: admin, actor: TestHelpers.member_with_key(tenant, :tenant_admin)}
+
+    # TestHelpers.member_with_key/2 with an email of its own.
+    member = TestHelpers.create_user(%{email: email()})
+    TestHelpers.create_membership(member, tenant, "tenant_admin")
+
+    %{tenant: tenant, admin: admin, actor: TestHelpers.with_api_key(member, :tenant_admin)}
   end
+
+  # The eval's rows stay in its database from one run to the next, and
+  # create_user/1's default email counts from 1 again in every run: two
+  # runs would sign up the same address.
+  defp email, do: "eval-#{Ecto.UUID.generate()}@test.com"
 
   defp put_env(key, value) do
     previous = Application.fetch_env(:alternera_proxy, key)
@@ -323,8 +333,10 @@ defmodule AlterneraProxy.AssistantEval do
       first_call_ms: calls |> List.first() |> then(&(&1 && ms.(elem(&1, 0).duration))),
       tool_calls: Enum.map(tools, &elem(&1, 1).tool),
       tool_ms: Enum.map(tools, &[elem(&1, 1).tool, ms.(elem(&1, 0).duration)]),
+      tool_bytes: Enum.map(tools, &[elem(&1, 1).tool, elem(&1, 0).result_bytes]),
       tool_errors: Enum.count(tools, &elem(&1, 1).is_error),
       unknown_tools: Enum.count(tools, &(not elem(&1, 1).offered?)),
+      nameless_inputs: for({_m, %{input_keys: keys}} <- tools, do: keys),
       cut_results: Enum.count(tools, &elem(&1, 1).cut?),
       tool_result_bytes: sum.(tools, :result_bytes)
     }

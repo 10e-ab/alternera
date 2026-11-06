@@ -188,6 +188,12 @@ defmodule AlterneraProxy.Assistant.PageContext do
       context.review_item &&
         " Read the open review item with get_review_item (item = that value)."
 
+    # A bare id makes get_pipeline the obvious first call; the text is the
+    # same pipeline in a quarter of the bytes, in the form a save takes.
+    pipeline =
+      context.pipeline_id &&
+        " Read that pipeline with get_pipeline_text, not get_pipeline."
+
     case lines do
       [] ->
         ""
@@ -195,7 +201,8 @@ defmodule AlterneraProxy.Assistant.PageContext do
       lines ->
         "Where the user is in the proxy's web UI: " <>
           Enum.join(lines, ", ") <>
-          "." <> (review || "") <> (modal_hint(context, opts[:data_access]) || "")
+          "." <>
+          (pipeline || "") <> (review || "") <> (modal_hint(context, opts[:data_access]) || "")
     end
   end
 
@@ -286,13 +293,18 @@ defmodule AlterneraProxy.Assistant.PageContext do
         "an index), then only the topics the change needs, such as a plugin's id for its step's " <>
         "settings. Call describe_pipelines only with plugin set: without it, it " <>
         "returns the whole catalogue.",
+      "Before you create a mock or a spy, read get_test_guide: the condition rows, a mock's " <>
+        "answer and a spy's assertions, with examples.",
       "Join a draft only to change one pipeline: the one the user's page names, or one whose draft " <>
         "the user agreed to join after being asked. To create a pipeline, or to change one the user " <>
-        "is not on, use create_pipeline or update_pipeline, with validate_pipeline and " <>
-        "preview_pipeline first; the sidebar asks the user to confirm each save. A refactor across " <>
+        "is not on, read it with get_pipeline_text (not get_pipeline), change the text and save it whole with " <>
+        "save_pipeline_text after check_pipeline_text (or use create_pipeline or update_pipeline " <>
+        "with validate_pipeline), and preview_pipeline before the save (it takes the changed " <>
+        "text as text); the sidebar asks the user " <>
+        "to confirm each save. A refactor across " <>
         "several pipelines uses these tools too, never a draft per pipeline.",
-      "Before update_pipeline, check list_editing_sessions. If that pipeline has a draft open, or " <>
-        "update_pipeline answers editing_session_open, do not retry the save: tell the user who has " <>
+      "Before update_pipeline or save_pipeline_text, check list_editing_sessions. If that " <>
+        "pipeline has a draft open, or the save answers editing_session_open, do not retry the save: tell the user who has " <>
         "it open and ask whether to join the draft. If they agree, join it and work as in any other " <>
         "draft. If the pipeline is part of a refactor across several, ask what to do with it instead " <>
         "of offering to join. Pass force only if the user asks for it in a message.",

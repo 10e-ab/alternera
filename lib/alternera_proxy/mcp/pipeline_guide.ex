@@ -561,7 +561,10 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     * nil — the core: the opening, "The sections" (what a pipeline and a
       node are) and an index of the other topics, so a model reads a few
       thousand tokens first and fetches only the part it needs;
-    * `"all"` — the whole format (`format/0`);
+    * `"all"` — the whole format (`format/0`), about 75 KB. Accepted
+      but named nowhere a model reads (the index, the tool's description,
+      the list of topics in an error): a model told of it read the whole
+      of it for a one-step change, five times the core;
     * a topic's slug (`topics/0`) — that part;
     * a plugin's id — that plugin's entry, and for `script` the Lua brief
       (`brief/0` on the Script plugin).
@@ -589,7 +592,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
         {:error,
          "There is no topic #{inspect(topic)}. Topics: " <>
            Enum.map_join(topics(), ", ", &elem(&1, 0)) <>
-           ", all, or a plugin id: " <>
+           ", or a plugin id: " <>
            Enum.join(plugin_ids(), ", ") <>
            ". An installed plugin outside these has no notes here: call " <>
            "describe_pipelines with plugin set to its id."}
@@ -652,7 +655,6 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
       #{index}
       - a plugin id, for that plugin's settings and notes: #{Enum.join(plugin_ids(), ", ")}
         (topic "script" adds a brief of the Lua its steps run)
-      - all: the whole guide (#{div(byte_size(format()), 1024)} KB)
       """
   end
 
@@ -1066,6 +1068,49 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     which runs in the body phase, but this step runs on the head, before
     it, and would read nothing"). A call step's body output is the called
     pipeline's result; the called pipeline's own step outputs stay in it.
+
+    #### Parameters
+    A pipeline's parameters, like a function signature, are declared in
+    its "parameters", in order: [{"name", "required": true or false
+    (default false), "type": "text" (default), "number", "boolean" or
+    "json", "kind": "input" (default) or "inner", "default": what an
+    omitted optional one gets, "description"}], at most 32, each name
+    once; both kinds are read as input (${input.<name>}, {"in": "input",
+    "name": ...}, an input condition, Lua input.<name>), and a step may
+    read only declared names. An input parameter is passed by a caller (a
+    Call step's inputs, Lua pipeline.call): a caller passing another name
+    or an inner parameter is refused at its save, one omitting a required
+    one is warned about; at run time defaults are filled and values
+    converted before any step runs, and a missing required one fails the
+    Call with input_error. An inner parameter (only on a pipeline whose
+    Implementation is a Continue) is filled by the pipelines inside it
+    with a To row to {"in": "outer", "name": ...} and read only once the
+    pipelines inside have answered (in After, On error, or a catch around
+    the Continue), as written or else its default; save refuses an inner
+    pipeline writing a name no wrapper around it declares and warns about
+    an endpoint that matches and does not fill a required one; at run
+    time, when the response comes back from an endpoint that fills any of
+    them, a required one missing or of the wrong type fails the Continue
+    with input_error before the After runs. Omit or [] to declare nothing
+    (any input is passed through).
+
+    #### Context
+    The context a pipeline owns is declared in its "context", in order:
+    [{"name", "type": "text" (default), "number", "boolean" or "json",
+    "description"}], at most 32, each name once, none also a parameter.
+    The pipeline writes a name once, with a To row (or a target) to {"in":
+    "context", "name": ...} from a Before step on the request head (not
+    one that reads the request body), converted to its type; a second
+    write of a set name fails the step. Every pipeline entered after it in
+    the cascade, the pipelines they call and its own later steps read it
+    as ${context.<name>}, {"in": "context", "name": ...} (optional path),
+    a context condition and Lua context.<name>; a pipeline entered before
+    it reads missing. Save refuses writing an undeclared name, writing
+    outside Before, two steps writing one name (two branches of one choice
+    may), a read of a name no pipeline of the tenant declares, and a name
+    a pipeline around or inside it declares too; it warns about a read no
+    pipeline around it (or around a caller) declares. Omit or [] to
+    declare none.
 
     #### Plugins
     #{plugins()}

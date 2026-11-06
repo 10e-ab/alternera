@@ -823,7 +823,11 @@ of the step's identity and not prepared, run or recorded. A disabled step
 carries `"enabled" => false`; `Step.normalize/1` drops `"enabled" => true`,
 so an enabled step stores no key and steps stored before the key existed
 are enabled without a migration (`Step.enabled?/1`); a disabled choice or
-try disables everything in it. A pipeline may answer the exchange itself
+try disables everything in it. A step keeps `id`, `plugin`, `settings`,
+`description`, `enabled`, `on_error`, `timeout_ms` and, for a For each,
+`steps`; a save refuses any other key (`FlowCheck`, "… is not part of a
+step"), since `Step.normalize/1` would drop it and a setting written
+beside `settings` would leave the step without it. A pipeline may answer the exchange itself
 (`Plugins.Respond`, or On error answering an error): <<local-answers>>.
 
 `labels` is a map of string keys to string values for organizing

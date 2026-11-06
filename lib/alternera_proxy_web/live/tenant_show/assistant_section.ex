@@ -90,6 +90,14 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
     {"The model's default", ""}
     | Enum.map(Backends.efforts("openai_api"), fn {value, label} -> {label, value} end)
   ]
+  # The tool list each API backend offers its model: every tool, stored as
+  # no value, or the compact list.
+  @tool_options %{
+    "anthropic_api" =>
+      Enum.map(Backends.tool_profiles("anthropic_api"), fn {value, label} -> {label, value} end),
+    "openai_api" =>
+      Enum.map(Backends.tool_profiles("openai_api"), fn {value, label} -> {label, value} end)
+  }
 
   # Backend id => {key form field, clear form field}
   @key_fields %{
@@ -108,6 +116,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
      |> assign(:data_access_options, DataAccess.options())
      |> assign(:effort_options, @effort_options)
      |> assign(:reasoning_options, @reasoning_options)
+     |> assign(:tool_options, @tool_options)
      |> assign(:api_backends, TenantConfig.api_backends())}
   end
 
@@ -315,11 +324,13 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
       "anthropic_api_model" => string_value(anthropic["model"]),
       "anthropic_api_models" => Enum.join(model_values(anthropic["models"]), ", "),
       "anthropic_api_effort" => string_value(anthropic["effort"]),
+      "anthropic_api_tools" => string_value(anthropic["tools"]),
       "openai_api_enabled" => to_string(openai["enabled"] == true),
       "openai_api_base_url" => string_value(openai["base_url"]),
       "openai_api_model" => string_value(openai["model"]),
       "openai_api_models" => Enum.join(model_values(openai["models"]), ", "),
       "openai_api_effort" => string_value(openai["effort"]),
+      "openai_api_tools" => string_value(openai["tools"]),
       "assistant_data_access" => DataAccess.value(tenant.assistant_data_access),
       "clear_anthropic_api_key" => "false",
       "clear_openai_api_key" => "false"
@@ -392,6 +403,21 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
       :openai_api_effort,
       "is not a known reasoning setting"
     )
+    |> put_error_if(
+      Map.has_key?(params, "anthropic_api_tools") and
+        params["anthropic_api_tools"] not in Enum.map(
+          @tool_options["anthropic_api"],
+          &elem(&1, 1)
+        ),
+      :anthropic_api_tools,
+      "is not a known tool list"
+    )
+    |> put_error_if(
+      Map.has_key?(params, "openai_api_tools") and
+        params["openai_api_tools"] not in Enum.map(@tool_options["openai_api"], &elem(&1, 1)),
+      :openai_api_tools,
+      "is not a known tool list"
+    )
   end
 
   # The rule `TenantConfig.put/3` applies on save, shown while typing.
@@ -448,6 +474,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
         "enabled" => params["anthropic_api_enabled"] == "true",
         "model" => trimmed(params["anthropic_api_model"]),
         "effort" => trimmed(params["anthropic_api_effort"]),
+        "tools" => trimmed(params["anthropic_api_tools"]),
         "models" => model_list(params["anthropic_api_models"])
       })
       |> put_backend("openai_api", %{
@@ -455,6 +482,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
         "base_url" => trimmed(params["openai_api_base_url"]),
         "model" => trimmed(params["openai_api_model"]),
         "effort" => trimmed(params["openai_api_effort"]),
+        "tools" => trimmed(params["openai_api_tools"]),
         "models" => model_list(params["openai_api_models"])
       })
 
@@ -545,6 +573,13 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
     case List.keyfind(Backends.efforts(id), value, 0) do
       {_value, label} -> label
       nil -> "The model's default"
+    end
+  end
+
+  defp tool_profile_label(id, value) do
+    case List.keyfind(Backends.tool_profiles(id), value, 0) do
+      {_value, label} -> label
+      nil -> "All tools"
     end
   end
 

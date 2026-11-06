@@ -22,7 +22,8 @@ defmodule AlterneraProxy.Assistant.PageContextDraftsTest do
     prompt = PageContext.api_system_prompt()
 
     assert prompt =~ "Join a draft only to change one pipeline: the one the user's page names"
-    assert prompt =~ "use create_pipeline or update_pipeline"
+    assert prompt =~ "save it whole with save_pipeline_text"
+    assert prompt =~ "or use create_pipeline or update_pipeline"
     assert prompt =~ "never a draft per pipeline"
   end
 
@@ -30,7 +31,7 @@ defmodule AlterneraProxy.Assistant.PageContextDraftsTest do
     prompt = PageContext.api_system_prompt()
 
     assert prompt =~ "or one whose draft the user agreed to join after being asked"
-    assert prompt =~ "Before update_pipeline, check list_editing_sessions"
+    assert prompt =~ "Before update_pipeline or save_pipeline_text, check list_editing_sessions"
     assert prompt =~ "do not retry the save"
     assert prompt =~ "Pass force only if the user asks for it in a message"
   end

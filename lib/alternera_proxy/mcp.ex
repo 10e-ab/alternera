@@ -36,7 +36,9 @@ defmodule AlterneraProxy.Mcp do
   tools do
     tool :search_http_proxy_logs, AlterneraProxy.Mcp.ProxyTools, :search_http_proxy_logs do
       description """
-      Search HTTP proxy traffic logs with advanced filtering.
+      Search HTTP proxy traffic logs with advanced filtering. Needs a time
+      range (hours, or date_from with an optional date_to) or a
+      request_id; the host is matched with url_contains.
 
       Supports filtering by:
       - HTTP methods (array of strings like ["GET", "POST"])
@@ -109,13 +111,20 @@ defmodule AlterneraProxy.Mcp do
       """
     end
 
+    tool :get_test_guide, AlterneraProxy.Mcp.TestingTools, :get_test_guide do
+      description """
+      How to write a mock or a spy, with examples: which requests a test
+      takes (host_pattern and condition rows), a mock's answer and
+      response_script, a spy's assertions. Read it before create_test;
+      a change to a pipeline does not need it.
+      """
+    end
+
     tool :create_test, AlterneraProxy.Mcp.TestingTools, :create_test do
       description """
-      Create a new test (mock or spy).
-
-      For mock tests, specify status_code and optionally response_headers, response_text_body.
-      For spy tests, specify assertions configuration.
-      Both types can use conditions for matching requests.
+      Create a new test (mock or spy). Read get_test_guide first (once per
+      conversation): the condition rows, a mock's answer, a spy's
+      assertions.
       """
     end
 
@@ -216,7 +225,9 @@ defmodule AlterneraProxy.Mcp do
       Returns the full pipeline details including conditions, steps and
       declared parameters and context, and callers: the other pipelines that call it
       (id, name, and calls: each calling step's step_id and the input names
-      it passes), which keep it from being deleted.
+      it passes), which keep it from being deleted. To change a pipeline,
+      read it with get_pipeline_text instead: the same pipeline, smaller,
+      in the form save_pipeline_text takes back.
       """
     end
 
@@ -239,6 +250,34 @@ defmodule AlterneraProxy.Mcp do
       pipeline (sections, steps, try and choice nodes, conditions,
       locations, parameters, context, errors and limits), as a save
       enforces it. Read it before writing or changing a pipeline.
+      """
+    end
+
+    tool :get_pipeline_text, AlterneraProxy.Mcp.PipelinesTools, :get_pipeline_text do
+      description """
+      A pipeline as YAML text, the form the editor's Text layout shows:
+      every field and step in one piece, smaller than get_pipeline. Edit
+      it and pass it whole to save_pipeline_text.
+      """
+    end
+
+    tool :check_pipeline_text, AlterneraProxy.Mcp.PipelinesTools, :check_pipeline_text do
+      description """
+      Check a pipeline's YAML text without saving: what save_pipeline_text
+      would refuse, each problem with its line. With pipeline_id, checked
+      as a change of that pipeline.
+      """
+    end
+
+    tool :save_pipeline_text, AlterneraProxy.Mcp.PipelinesTools, :save_pipeline_text do
+      description """
+      Save a pipeline from its whole YAML text (the form get_pipeline_text
+      returns): with pipeline_id over that pipeline, else as a new one. A
+      list the text leaves out is saved empty; a field left out keeps its
+      value. Refused with each problem's line when the text does not read
+      or does not pass the save check. expected_updated_at (from
+      get_pipeline_text) refuses the save if the pipeline changed since;
+      force as update_pipeline takes it.
       """
     end
 
@@ -507,8 +546,8 @@ defmodule AlterneraProxy.Mcp do
 
     tool :preview_pipeline, AlterneraProxy.Mcp.PipelinesTools, :preview_pipeline do
       description """
-      Run a pipeline (stored, or the fields given) against a recorded
-      exchange without sending anything: match, request and response before
+      Run a pipeline (stored, the fields given, or its YAML text as
+      text) against a recorded exchange without sending anything: match, request and response before
       and after, bodies and each step's outcome, masked for you. For a
       pipeline another calls, inputs passes the parameters as a Call would
       (a missing required one fails with input_error); for a wrapper,

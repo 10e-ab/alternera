@@ -197,5 +197,29 @@ defmodule AlterneraProxy.Pipelines.FlowCheckTest do
       assert [message] = messages(check(%{"on_receive" => [step("a")]}))
       assert message =~ "implementation"
     end
+
+    test "a key a step does not have is refused, not dropped" do
+      # A Set step's values written beside its settings: dropped, the step
+      # would save with nothing to set.
+      set = %{
+        "id" => "tag",
+        "plugin" => "set",
+        "settings" => %{},
+        "values" => [%{"to" => %{"in" => "request_headers", "name" => "X-Env"}, "value" => "a"}]
+      }
+
+      assert [message] =
+               messages(check(%{"before" => [set], "implementation" => [upstream()]}))
+
+      assert message =~ "tag"
+      assert message =~ "values is not part of a step"
+
+      # The keys a step keeps pass.
+      kept =
+        step("kept")
+        |> Map.merge(%{"description" => "d", "enabled" => true, "timeout_ms" => 1000})
+
+      assert {:ok, _} = check(%{"before" => [kept], "implementation" => [upstream()]})
+    end
   end
 end

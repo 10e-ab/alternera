@@ -49,6 +49,9 @@ defmodule Mix.Tasks.Assistant.Eval do
 
   use Mix.Task
 
+  # Bytes from which a tool result is named in the summary.
+  @large_result 20_000
+
   @switches [
     model: :string,
     effort: :string,
@@ -173,6 +176,13 @@ defmodule Mix.Tasks.Assistant.Eval do
           ms >= 10_000,
           do: Mix.shell().info("    #{tool} took #{div(ms, 1000)} s")
     end
+
+    # A large result rides along in every later request of the turn, so
+    # name it whatever the outcome.
+    for row <- rows,
+        [tool, bytes] <- row["tool_bytes"] || [],
+        bytes >= @large_result,
+        do: Mix.shell().info("  #{row["task"]}: #{tool} returned #{div(bytes, 1024)} KB")
 
     by_category =
       rows

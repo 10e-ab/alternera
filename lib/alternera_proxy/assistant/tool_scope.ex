@@ -183,6 +183,9 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :describe_pipelines,
     :list_pipeline_plugins,
     :get_pipeline_guide,
+    :get_pipeline_text,
+    :check_pipeline_text,
+    :save_pipeline_text,
     :match_test_pipelines,
     :forget_pipeline_step_output,
     :compile_pipelines,
@@ -217,6 +220,7 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     # Tests and scenarios
     :list_tests,
     :get_test,
+    :get_test_guide,
     :create_test,
     :update_test,
     :delete_test,
@@ -424,6 +428,7 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     # (apply_editing_ops) stay pre-approved; only the save goes live.
     :create_pipeline,
     :update_pipeline,
+    :save_pipeline_text,
     :commit_editing_session,
     # Real outbound calls from the proxy's position on the network, whose
     # answer goes back to the agent: the agent can set their target without

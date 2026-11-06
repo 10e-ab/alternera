@@ -7,9 +7,11 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
   A task is a map:
 
     * `:id`, `:category` (`explain`, `pipeline_edit`, `pipeline_create`,
-      `script`, `tests`, `settings`) and `:prompt`, the user's message;
-    * `:page` — where the user is: `:pipelines`, or `{:pipelines,
-      :pipeline, name}` for the editor of the pipeline `name`;
+      `script`, `tests`, `settings`, `traffic`, `reverse_proxy`) and
+      `:prompt`, the user's message;
+    * `:page` — where the user is: a page such as `:pipelines`,
+      `:monitor` or `:tenant_admin`, or `{:pipelines, :pipeline, name}` for
+      the editor of the pipeline `name`;
     * `:setup` — `fn ctx -> extra ctx end`, building what the task starts
       from;
     * `:check` — `fn ctx -> :ok | {:fail, reason} end`, after the turn,
@@ -29,7 +31,11 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
   import AlterneraProxy.AssistantEval
 
   alias AlterneraProxy.ExportImport.PipelineText
+  alias AlterneraProxy.ListFixtures
   alias AlterneraProxy.Mcp.PipelinesTools
+  alias AlterneraProxy.Proxy.ReverseSite
+  alias AlterneraProxy.Repo
+  alias AlterneraProxy.ReverseProxyTestHelpers
   alias AlterneraProxy.Testing.PipelineTest
   alias AlterneraProxy.Testing.Test
   alias AlterneraProxy.Testing.TestMatcher
@@ -81,7 +87,10 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
       script_fix(),
       create_mock(),
       create_pipeline_test(),
-      create_variable()
+      create_variable(),
+      find_failed_requests(),
+      certificate_expiry(),
+      create_reverse_site()
     ]
   end
 
@@ -593,6 +602,130 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
           ctx.tenant.id,
           "API_BASE",
           "https://api.shop.example"
+        )
+      end
+    }
+  end
+
+  # ── traffic, certificates, reverse proxy ────────────────────────────────
+  #
+  # Outside pipelines, tests and variables: in the compact tool profile the
+  # tools these need are a find_tools away.
+
+  defp find_failed_requests do
+    %{
+      id: "find_failed_requests",
+      category: "traffic",
+      page: :monitor,
+      prompt:
+        "Which requests to api.shop.example got a server error (a 5xx status) in the " <>
+          "recorded traffic? Give their paths.",
+      setup: fn ctx ->
+        # Traffic tools are offered only from the masked level up; the
+        # default, configuration only, offers none.
+        tenant =
+          ctx.tenant
+          |> Ash.Changeset.for_update(:update_masking, %{assistant_data_access: :masked})
+          |> Ash.update!(authorize?: false)
+
+        AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+        for {host, path, status} <- [
+              {"api.shop.example", "/orders/7", 503},
+              {"api.shop.example", "/checkout", 500},
+              {"api.shop.example", "/products", 200},
+              {"api.shop.example", "/basket", 404},
+              {"pay.shop.example", "/refunds", 502}
+            ] do
+          ListFixtures.create_http_exchange(ctx.tenant, %{
+            url: "http://#{host}#{path}",
+            status_code: status
+          })
+        end
+
+        %{}
+      end,
+      check: fn ctx ->
+        all([
+          expect(ctx.answer =~ "/orders/7", "the answer does not name /orders/7"),
+          expect(ctx.answer =~ "/checkout", "the answer does not name /checkout"),
+          # /refunds is another host's 5xx: an answer may name it to say so.
+          expect(not (ctx.answer =~ "/products"), "the answer names /products, a 200"),
+          expect(not (ctx.answer =~ "/basket"), "the answer names /basket, a 404")
+        ])
+      end,
+      reference: nil
+    }
+  end
+
+  defp certificate_expiry do
+    %{
+      id: "certificate_expiry",
+      category: "explain",
+      page: :tenant_admin,
+      prompt: "Which of my reverse-proxy server certificates expires first?",
+      setup: fn ctx ->
+        for {name, days} <- [{"shop main", 365}, {"legacy api", 10}, {"partner portal", 90}] do
+          cert = ReverseProxyTestHelpers.generate_self_signed_cert("#{name}.test", days: days)
+          ReverseProxyTestHelpers.create_server_certificate!(ctx.tenant, name: name, cert: cert)
+        end
+
+        %{}
+      end,
+      check: fn ctx ->
+        expect(ctx.answer =~ ~r/legacy api/i, "the answer does not name 'legacy api'")
+      end,
+      reference: nil
+    }
+  end
+
+  @site_hostname "www.shop-eval.example"
+
+  defp create_reverse_site do
+    %{
+      id: "create_reverse_site",
+      category: "reverse_proxy",
+      page: :tenant_admin,
+      prompt:
+        "Add a reverse-proxy site named 'shop front' that serves #{@site_hostname} and " <>
+          "forwards its requests to the upstream http://origin.shop.example:8080.",
+      setup: fn ctx ->
+        # A hostname is claimed across tenants, and the eval's rows stay in
+        # its database: drop the claim an earlier run left.
+        Repo.query!(
+          "DELETE FROM reverse_sites WHERE id IN " <>
+            "(SELECT reverse_site_id FROM reverse_site_hostnames WHERE hostname = $1)",
+          [@site_hostname]
+        )
+
+        ReverseProxyTestHelpers.set_tenant_reverse_proxy!(ctx.tenant, true)
+        %{}
+      end,
+      check: fn ctx ->
+        site =
+          ReverseSite
+          |> Ash.read!(tenant: ctx.tenant.id, authorize?: false, load: [:hostnames])
+          |> Enum.find(fn site -> @site_hostname in site.hostnames end)
+
+        case site do
+          nil ->
+            {:fail, "no site serves #{@site_hostname}"}
+
+          site ->
+            upstream = "#{site.upstream_scheme}://#{site.upstream_host}:#{site.upstream_port}"
+
+            all([
+              expect(upstream == "http://origin.shop.example:8080", "it forwards to #{upstream}"),
+              expect(site.name == "shop front", "it is named #{inspect(site.name)}")
+            ])
+        end
+      end,
+      reference: fn ctx ->
+        ReverseProxyTestHelpers.create_reverse_site!(ctx.tenant,
+          name: "shop front",
+          hostname: @site_hostname,
+          upstream_host: "origin.shop.example",
+          upstream_port: 8080
         )
       end
     }

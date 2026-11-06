@@ -153,6 +153,20 @@ defmodule AlterneraProxy.Assistant.Backends do
     if is_binary(mode) and List.keymember?(permission_modes(id), mode, 0), do: mode, else: nil
   end
 
+  # The tool lists an API backend may offer its model
+  # (`Assistant.Turn.ToolProfile`): every tool, or the compact list, about a
+  # fifth of the size, for a local model that reads its whole prompt on a
+  # cold cache. Empty for the coding agent, which lists its own tools.
+  @tool_profiles [{"", "All tools"}, {"compact", "Compact"}]
+
+  @doc """
+  The tool lists an API backend may offer, as `{value, label}`; `""` is
+  every tool. Empty for the coding agent.
+  """
+  @spec tool_profiles(String.t()) :: [{String.t(), String.t()}]
+  def tool_profiles(id) when id in ["anthropic_api", "openai_api"], do: @tool_profiles
+  def tool_profiles(_id), do: []
+
   @doc """
   The reasoning levels a conversation on `id` may pick, as `{value, label}`
   in order: what the System tab offers as the installation's default and
@@ -280,7 +294,8 @@ defmodule AlterneraProxy.Assistant.Backends do
       api_key: SystemSettings.assistant_api_key(id),
       model: present(config["model"]) || default_model(id),
       base_url: present(config["base_url"]) || adapter.default_base_url(),
-      effort: present(config["effort"])
+      effort: present(config["effort"]),
+      tools: tool_profile(config["tools"])
     }
   end
 
@@ -315,6 +330,7 @@ defmodule AlterneraProxy.Assistant.Backends do
            model: present(config["model"]) || default_model(id),
            base_url: pinned_url,
            effort: present(config["effort"]),
+           tools: tool_profile(config["tools"]),
            req_options: req_options
          }}
 
@@ -384,4 +400,7 @@ defmodule AlterneraProxy.Assistant.Backends do
   end
 
   defp present(_value), do: nil
+
+  defp tool_profile("compact"), do: "compact"
+  defp tool_profile(_value), do: nil
 end

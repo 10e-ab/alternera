@@ -5,8 +5,8 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
   conversation retention and the backends
   (`AlterneraProxy.Assistant.Backends`): per backend a switch and its status
   (`Backends.problem/1`; for the coding agent what detection found,
-  `AlterneraProxy.Assistant.Availability`), the Anthropic model, effort and
-  key, the OpenAI-compatible base URL, model, reasoning and key, and the
+  `AlterneraProxy.Assistant.Availability`), the Anthropic model, effort, tool list and
+  key, the OpenAI-compatible base URL, model, reasoning, tool list and key, and the
   default backend. All saved with one `SystemSettings.put_assistant/1`
   call, which gets the whole `backends` map (each backend's stored config
   with the form's fields put over it, so a key the form does not show
@@ -73,6 +73,11 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
   @effort_options [{"", "The model's default"} | Backends.efforts("anthropic_api")]
   @reasoning_options [{"", "The model's default"} | Backends.efforts("openai_api")]
 
+  # The tool list each API backend offers its model (`Backends.tool_profiles/1`):
+  # every tool, stored as no value, or the compact list.
+  @anthropic_tool_options Backends.tool_profiles("anthropic_api")
+  @openai_tool_options Backends.tool_profiles("openai_api")
+
   # Backend id => {key form field, clear form field, its environment variable}
   @api_key_fields %{
     "anthropic_api" =>
@@ -87,7 +92,9 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
      |> assign(:initialized, false)
      |> assign(:assistant_form_version, 0)
      |> assign(:effort_options, @effort_options)
-     |> assign(:reasoning_options, @reasoning_options)}
+     |> assign(:reasoning_options, @reasoning_options)
+     |> assign(:anthropic_tool_options, @anthropic_tool_options)
+     |> assign(:openai_tool_options, @openai_tool_options)}
   end
 
   @impl true
@@ -312,10 +319,12 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
         "anthropic_api_enabled" => to_string(Backends.enabled?("anthropic_api")),
         "anthropic_api_model" => string_value(anthropic["model"]),
         "anthropic_api_effort" => string_value(anthropic["effort"]),
+        "anthropic_api_tools" => string_value(anthropic["tools"]),
         "openai_api_enabled" => to_string(Backends.enabled?("openai_api")),
         "openai_api_base_url" => string_value(openai["base_url"]),
         "openai_api_model" => string_value(openai["model"]),
         "openai_api_effort" => string_value(openai["effort"]),
+        "openai_api_tools" => string_value(openai["tools"]),
         "clear_anthropic_api_key" => "false",
         "clear_openai_api_key" => "false"
       }),
@@ -373,6 +382,18 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
         params["openai_api_effort"] not in Enum.map(@reasoning_options, &elem(&1, 0)),
       :openai_api_effort,
       "is not a known reasoning setting"
+    )
+    |> put_error_if(
+      Map.has_key?(params, "anthropic_api_tools") and
+        params["anthropic_api_tools"] not in Enum.map(@anthropic_tool_options, &elem(&1, 0)),
+      :anthropic_api_tools,
+      "is not a known tool list"
+    )
+    |> put_error_if(
+      Map.has_key?(params, "openai_api_tools") and
+        params["openai_api_tools"] not in Enum.map(@openai_tool_options, &elem(&1, 0)),
+      :openai_api_tools,
+      "is not a known tool list"
     )
   end
 
@@ -449,6 +470,7 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
           "enabled" => params["anthropic_api_enabled"] == "true",
           "model" => trimmed(params["anthropic_api_model"]),
           "effort" => trimmed(params["anthropic_api_effort"]),
+          "tools" => trimmed(params["anthropic_api_tools"]),
           "models" => model_list(params["anthropic_api_models"])
         })
       )
@@ -459,6 +481,7 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
           "base_url" => trimmed(params["openai_api_base_url"]),
           "model" => trimmed(params["openai_api_model"]),
           "effort" => trimmed(params["openai_api_effort"]),
+          "tools" => trimmed(params["openai_api_tools"]),
           "models" => model_list(params["openai_api_models"])
         })
       )

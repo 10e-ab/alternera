@@ -846,12 +846,12 @@ cursor, as in a pipeline's [Text layout](pipelines.md): it shows dimmed
 until **Tab** takes it.
 
 A change goes into the draft as you type, as a change in the form does.
-Text that cannot be read (broken YAML, a field a test does not have, a
-priority that is not a number) changes nothing: a red dot in the margin
-marks its line, and the reason is written at the line's end; a bracket
-or quote left open is marked where it opened. Such text is not in the
-draft yet, so the browser asks before you reload or leave the page while
-it stands. What **Save** would refuse (a status outside 200–599, a host
+Text that cannot be read (broken YAML, a field written twice, a field a
+test does not have, a priority that is not a number) changes nothing: a
+red dot in the margin marks its line, and the reason is written at the
+line's end; a bracket or quote left open is marked where it opened.
+Such text is not in the draft yet, so the browser asks before you reload
+or leave the page while it stands. What **Save** would refuse (a status outside 200–599, a host
 that is not a host) is marked on its line too, but does not hold the
 change back. Values the tenant masks read masked, as they do in Parallel
 until you reveal them: left as they are they keep the stored value.

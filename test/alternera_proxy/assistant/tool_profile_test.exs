@@ -58,4 +58,38 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfileTest do
     plain = %{id: "2", name: "list_pipelines", input: %{}}
     assert ToolProfile.unwrap(plain) == plain
   end
+
+  test "the compact profile tells the model that find_tools reaches the rest" do
+    assert ToolProfile.prompt("Be brief.", nil) == "Be brief."
+    assert ToolProfile.prompt("Be brief.", "compact") =~ ~r/\ABe brief\.\n\nYour tool list/
+    assert ToolProfile.prompt(nil, "compact") =~ "recorded traffic"
+  end
+
+  test "a nameless use with one of the profile's own shapes is read as that tool" do
+    assert %{name: "find_tools", input: %{"query" => "certificates"}} =
+             ToolProfile.unwrap(%{id: "1", name: "", input: %{"query" => "certificates"}})
+
+    assert %{name: "list_pipelines", input: %{"a" => 1}, via_call: true} =
+             ToolProfile.unwrap(%{
+               id: "2",
+               name: "",
+               input: %{"name" => "list_pipelines", "arguments" => %{"a" => 1}}
+             })
+
+    assert %{name: "list_tests", input: %{"b" => 2}, via_call: true} =
+             ToolProfile.unwrap(%{
+               id: "4",
+               name: "",
+               input: %{"name" => "list_tests", "parameters" => %{"b" => 2}}
+             })
+
+    # Anything else stays nameless, to be answered as such.
+    for input <- [
+          %{"query" => "x", "limit" => 1},
+          %{"name" => "x", "description" => "y"},
+          %{"name" => "x", "arguments" => %{}, "parameters" => %{}}
+        ] do
+      assert %{name: ""} = ToolProfile.unwrap(%{id: "3", name: "", input: input})
+    end
+  end
 end

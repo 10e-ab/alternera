@@ -26,13 +26,18 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
 
   # Reading and changing pipelines, mocks (tests) and variables, and the
   # user guide: what the assistant eval's tasks need. Everything else is a
-  # find_tools away.
+  # find_tools away. A pipeline is read and written as text here:
+  # get_pipeline, create_pipeline, update_pipeline and validate_pipeline
+  # (14 KB of definitions, the JSON way to do the same) are left to
+  # find_tools. list_editing_sessions is here because the system prompt
+  # asks for it before every save.
   @core ~w(
     search_user_docs get_user_doc
     get_pipeline_guide describe_pipelines
-    list_pipelines get_pipeline create_pipeline update_pipeline
-    validate_pipeline preview_pipeline
-    list_tests get_test create_test update_test
+    list_pipelines
+    get_pipeline_text check_pipeline_text save_pipeline_text
+    preview_pipeline list_editing_sessions
+    list_tests get_test get_test_guide create_test update_test
     list_variables create_variable update_variable
   )
 
@@ -56,6 +61,24 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
 
   def offer(tools, _profile), do: {tools, MapSet.new(tools, & &1.name)}
 
+  @doc """
+  The system prompt for `profile`: under the compact one, with a line that
+  says the tools offered are not all there are. Without it a model told it
+  may read traffic, but offered no traffic tool, answered that it cannot.
+  The line is the same in every request, so the prompt prefix stays fixed.
+  """
+  @spec prompt(String.t() | nil, String.t() | nil) :: String.t() | nil
+  def prompt(system_prompt, "compact") do
+    note =
+      "Your tool list holds the tools most tasks need, not all of them. For anything else " <>
+        "(recorded traffic, certificates, reverse-proxy sites, settings, users, stores, " <>
+        "releases), call find_tools with a few words of what you need, then call_tool."
+
+    if system_prompt in [nil, ""], do: note, else: system_prompt <> "\n\n" <> note
+  end
+
+  def prompt(system_prompt, _profile), do: system_prompt
+
   @doc "Whether `name` is `find_tools`, which runs here and reads nothing."
   @spec find?(String.t()) :: boolean()
   def find?(name), do: name == @find
@@ -64,8 +87,36 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
   A `call_tool` use as a use of the tool it names, marked `via_call: true`;
   any other use as it is. Arguments that are not an object leave the input
   nil, which is answered as a call that did not parse.
+
+  A use without a name whose arguments are exactly one of this profile's
+  own two shapes is read as that tool: `{"query"}` as `find_tools`,
+  `{"name", "arguments"}` (or `{"name", "parameters"}`, the general
+  function-call shape) as `call_tool`. A local server's tool-call parser
+  can drop the name of a call (Ollama did, in the assistant eval, for
+  several calls in a row), and the arguments still say which was meant.
+  Any other nameless use stays nameless and is answered as such.
   """
   @spec unwrap(map()) :: map()
+  def unwrap(%{name: "", input: %{"query" => query} = input} = use)
+      when map_size(input) == 1 and is_binary(query),
+      do: %{use | name: @find}
+
+  def unwrap(%{name: "", input: %{"name" => name} = input} = use) when is_binary(name) do
+    case Map.delete(input, "name") do
+      arguments when arguments == %{} ->
+        unwrap(%{use | name: @call})
+
+      %{"arguments" => _} = arguments when map_size(arguments) == 1 ->
+        unwrap(%{use | name: @call})
+
+      %{"parameters" => parameters} = arguments when map_size(arguments) == 1 ->
+        unwrap(%{use | name: @call, input: %{"name" => name, "arguments" => parameters}})
+
+      _other ->
+        use
+    end
+  end
+
   def unwrap(%{name: @call, input: %{} = input} = use) do
     name = input["name"]
     arguments = Map.get(input, "arguments", %{})

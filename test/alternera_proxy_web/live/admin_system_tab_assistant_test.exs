@@ -420,6 +420,52 @@ defmodule AlterneraProxyWeb.AdminSystemTabAssistantTest do
       assert has_element?(view, "#system-assistant-anthropic-key[value='']")
     end
 
+    test "each API backend's tool list is saved, loaded back and cleared", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @path)
+      assert has_element?(view, "#system-assistant-anthropic-tools option[value='compact']")
+      assert has_element?(view, "#system-assistant-openai-tools option[value='compact']")
+
+      submit(view, %{"anthropic_api_tools" => "compact", "openai_api_tools" => "compact"})
+
+      assert_push_event(view, "notification", %{type: "success"})
+      saved = SystemSettings.assistant()
+      assert saved.backends["anthropic_api"]["tools"] == "compact"
+      assert saved.backends["openai_api"]["tools"] == "compact"
+      assert Backends.api_config("openai_api").tools == "compact"
+
+      {:ok, view, _html} = live(conn, @path)
+
+      assert has_element?(
+               view,
+               "#system-assistant-openai-tools option[value='compact'][selected]"
+             )
+
+      submit(view, %{"anthropic_api_tools" => "", "openai_api_tools" => ""})
+
+      saved = SystemSettings.assistant()
+      assert saved.backends["anthropic_api"]["tools"] in [nil, ""]
+      assert saved.backends["openai_api"]["tools"] in [nil, ""]
+      assert Backends.api_config("openai_api").tools == nil
+    end
+
+    test "an unknown tool list is refused on its field", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @path)
+
+      view
+      |> element(@form)
+      |> render_submit(%{
+        "assistant" => %{
+          "enabled" => "true",
+          "retention_days" => "30",
+          "default_backend" => "claude_code",
+          "openai_api_tools" => "everything"
+        }
+      })
+
+      assert has_element?(view, "#system-assistant-openai-tools-wrap", "is not a known tool list")
+      assert SystemSettings.assistant().backends["openai_api"] == nil
+    end
+
     test "the models users may pick are saved per backend, trimmed and without repeats", %{
       conn: conn
     } do

@@ -107,6 +107,52 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
     assert has_element?(view, "#tenant-assistant-pipeline-suggestions-value", "No")
   end
 
+  test "a tenant admin picks an API backend's tool list, shown on the card", %{
+    conn: conn,
+    owner: owner,
+    tenant: tenant
+  } do
+    view = open(conn, owner, tenant) |> edit()
+    assert has_element?(view, "#tenant-assistant-openai_api-tools option[value='compact']")
+
+    view
+    |> form(@form, %{"tenant_assistant" => %{"openai_api_tools" => "compact"}})
+    |> render_submit()
+
+    assert TenantConfig.get(tenant.id).backends["openai_api"]["tools"] == "compact"
+    assert has_element?(view, "#tenant-assistant-openai_api-tools-summary", "Tools: Compact")
+    refute has_element?(view, "#tenant-assistant-anthropic_api-tools-summary")
+
+    edit(view)
+
+    assert has_element?(
+             view,
+             "#tenant-assistant-openai_api-tools option[value='compact'][selected]"
+           )
+
+    view
+    |> form(@form, %{"tenant_assistant" => %{"openai_api_tools" => ""}})
+    |> render_submit()
+
+    assert TenantConfig.get(tenant.id).backends["openai_api"]["tools"] in [nil, ""]
+    refute has_element?(view, "#tenant-assistant-openai_api-tools-summary")
+  end
+
+  test "an unknown tool list is refused and nothing is saved", %{
+    conn: conn,
+    owner: owner,
+    tenant: tenant
+  } do
+    view = open(conn, owner, tenant) |> edit()
+
+    view
+    |> element(@form)
+    |> render_submit(%{"tenant_assistant" => %{"anthropic_api_tools" => "everything"}})
+
+    assert has_element?(view, @form, "is not a known tool list")
+    assert TenantConfig.get(tenant.id).backends == %{}
+  end
+
   test "a refused model-server address keeps the form open and the key", %{
     conn: conn,
     owner: owner,

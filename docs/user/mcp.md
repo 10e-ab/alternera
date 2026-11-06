@@ -96,10 +96,10 @@ The full list, with every argument, is generated from the code on
 |---------------------------|----------------------------------------------------------------------------------|----------------------------------------------|
 | Proxy traffic             | `search_http_proxy_logs`, `get_http_traffic_timeline`, `get_http_exchange_body`  | Any tenant role                              |
 | Saved searches            | `describe_search_fields`, `list_saved_searches`, `create_saved_search`, `run_saved_search` | Any tenant role; changes only your own searches |
-| Tests                     | `list_tests`, `create_test`, `create_test_from_exchange`                         | Writes need `test_admin` or above            |
+| Tests                     | `list_tests`, `get_test_guide`, `create_test`, `create_test_from_exchange`       | Writes need `test_admin` or above            |
 | Pipeline tests            | `list_pipeline_tests`, `create_pipeline_test`, `run_pipeline_tests`, `set_pipeline_test_schedule` | Reads any role; writes and runs `test_admin` or above |
 | Pipeline releases         | `list_pipeline_releases`, `create_pipeline_release`, `activate_pipeline_release`, `export_pipeline_release`, `discard_pipeline_release`, `new_release_preview_token`, `revoke_release_preview_token` | Reads any role; writes `tenant_admin`   |
-| Pipelines                 | `list_pipelines`, `get_pipeline_guide`, `describe_pipelines`, `list_pipeline_plugins`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `run_pipeline_step`, `compile_pipelines` | Reads any role; writes and `run_pipeline_step` `tenant_admin` |
+| Pipelines                 | `list_pipelines`, `get_pipeline_guide`, `describe_pipelines`, `list_pipeline_plugins`, `get_pipeline_text`, `check_pipeline_text`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `save_pipeline_text`, `run_pipeline_step`, `compile_pipelines` | Reads any role; writes and `run_pipeline_step` `tenant_admin` |
 | Stores                    | `list_stores`, `list_store_keys`, `get_store_entry`, `clear_store`, `update_store_config` | Reads any role; writes `tenant_admin`        |
 | Tenant settings           | `get_tenant_settings`, one `update_tenant_<group>` tool per settings group       | Reads any role; writes `tenant_admin`        |
 | Certificates              | `list_tenant_certificates`, `create_upstream_client_cert`, `generate_proxy_client_cert` | Reads any role; writes `tenant_admin`   |
@@ -227,6 +227,10 @@ type is refused, naming the row. A mock or spy saved without conditions
 matches only a request that names it in its test-id header, whatever its
 host, and the result of `create_test` carries a `warning` saying so.
 
+`get_test_guide` returns a short guide to writing one, with examples:
+the condition rows, a mock's answer and its response script, and a spy's
+assertions.
+
 ### Building a pipeline from a program
 
 The tools give an assistant what the [pipeline editor](pipelines.md)
@@ -264,6 +268,21 @@ passes a save:
 5. `match_test_pipelines` runs a request you describe through the
    tenant's saved pipelines, as the editor's Test tab does, and lists
    every pipeline that matched with what its steps did.
+
+A pipeline can also be read and written as YAML text, the form the
+editor's **Text** layout shows. `get_pipeline_text` returns it with its
+`updated_at`; `check_pipeline_text` checks a text without saving; and
+`save_pipeline_text` saves a whole text, over `pipeline_id` or as a new
+pipeline, through the same checks as `create_pipeline` and
+`update_pipeline`, including `expected_updated_at`. A text that does not
+read, or that the save check refuses, is refused with the line of each
+problem, and nothing is saved. A list the text leaves out is saved
+empty; a field it leaves out keeps its value. A top-level key written
+twice is refused, here and in the Text layout, because only one of the
+two would be read, and so is a key a step does not have, such as a
+setting written beside `configuration:` instead of under it, because a
+save would drop it. `preview_pipeline` takes a text as `text`, to
+preview a change before it is saved.
 
 `get_pipeline` also lists the pipeline's callers: the pipelines that
 call it, which keep it from being deleted. The pipeline format is

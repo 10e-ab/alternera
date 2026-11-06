@@ -188,6 +188,28 @@ defmodule AlterneraProxy.ExportImport.PipelineTextTest do
              ] = errors
     end
 
+    test "a key a step does not have is refused, not dropped by the save" do
+      # A model wrote a Set step's values beside configuration: a save
+      # would keep the step and drop the values, leaving it empty.
+      text = """
+      name: x
+      before:
+        - id: tag
+          plugin: set
+          values:
+            - to: {in: request_headers, name: X-Env}
+              value: staging
+        - id: loop
+          plugin: for_each
+          configuration: {inline: true, items: "request.headers"}
+          steps: []
+      """
+
+      assert {:error, [%{line: 3, message: message}]} = PipelineText.parse(text)
+      assert message =~ "Step tag: values is not a key of a step"
+      assert message =~ "go under configuration"
+    end
+
     test "an unclosed bracket or quote is marked where it opened, not where YAML gave up" do
       text = "name: x\npriority: [1\nbefore:\n  - id: a\n    plugin: rewrite\n"
 

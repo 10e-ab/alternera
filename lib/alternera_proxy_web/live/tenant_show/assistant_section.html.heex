@@ -208,6 +208,20 @@
                 />
               </div>
 
+              <div class="max-w-xs">
+                <.input
+                  id={"tenant-assistant-#{id}-tools"}
+                  type="select"
+                  field={@form[:"#{id}_tools"]}
+                  label="Tools"
+                  options={@tool_options[id]}
+                />
+              </div>
+              <p class="-mt-2 text-xs text-gray-500 dark:text-gray-300">
+                Compact offers the tools most tasks need and finds the rest on demand: about a
+                fifth of the prompt, for a local model.
+              </p>
+
               <div>
                 <div id={"tenant-assistant-#{id}-key-wrap-#{@form_version}"} phx-update="ignore">
                   <.input
@@ -382,6 +396,13 @@
                     id,
                     backend_config(@config, id)["effort"]
                   )}
+                </span>
+                <span
+                  :if={(backend_config(@config, id)["tools"] || "") != ""}
+                  id={"tenant-assistant-#{id}-tools-summary"}
+                  class="text-xs text-gray-500 dark:text-gray-300"
+                >
+                  Tools: {tool_profile_label(id, backend_config(@config, id)["tools"])}
                 </span>
                 <span
                   :if={key_set?(@config, id)}

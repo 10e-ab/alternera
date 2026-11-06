@@ -30,8 +30,12 @@ card of the [**System**](app:/admin?admin_tab=system) tab (on an
 installation with a single user, that card is on the tenant's
 [**Configuration**](app:/tenants/{tenant}?tenants_tab=settings) tab
 instead): the model, the default reasoning level (**Effort** for the
-provider API, **Reasoning** for the chat completions one), the address
-(chat completions), the API key, and the default backend. A key is
+provider API, **Reasoning** for the chat completions one), the
+**Tools** list, the address (chat completions), the API key, and the
+default backend. **Tools** set to **Compact** offers the model the tools
+most tasks need and lets it find the rest on demand, which makes the
+prompt about a fifth of the size: worth it for a model on the proxy's
+own machine, which reads the whole prompt anew each turn. A key is
 stored encrypted and never shown again. To keep keys out of the
 database, set them in the proxy's environment instead; a key from the
 environment replaces the stored one, and the card says so.
@@ -62,15 +66,21 @@ the image and give it a login through the container's environment.
 
 A model server on your own machine needs a context window large enough
 for what the assistant sends with every message: its instructions and the
-descriptions of the tools it may use, some 45,000 tokens at the
-**Configuration only** data access level and 55,000 at the traffic
-levels. The proxy does not set the window; the model server does, and
+descriptions of the tools it may use, some 35,000 tokens at the
+**Configuration only** data access level and 45,000 at the traffic
+levels, or about 6,000 with **Tools** set to **Compact**. The proxy does
+not set the window; the model server does, and
 some start with a small one and silently drop what does not fit, so the
 model never sees most of its tools. Give it at least 65,536 tokens, with
 the context length setting its documentation names. The first message
 of a conversation is the slow one: the model reads all of that before it
 answers, which can take a minute on a local machine; later messages reuse
 what it read.
+
+A long task adds tool results to that with every step. When what the
+assistant sends passes about 40,000 tokens, the oldest large results are
+replaced by a short note naming the tool, and the model calls the tool
+again if it still needs the result.
 
 ## Who sees it
 
@@ -120,8 +130,8 @@ A tenant administrator sets up the assistant for the tenant on the
   every member who may use the assistant can run on.
 - **This tenant's own API backends**: the **Model provider API** and the
   **Chat completions API**, each with its own switch, API key, model,
-  **Models members may pick** and default reasoning level, as on the
-  System tab. A tenant's own backend is used instead of the
+  **Models members may pick**, default reasoning level and **Tools**
+  list, as on the System tab. A tenant's own backend is used instead of the
   installation's of the same kind, and its usage is billed to the
   tenant's key. A key is stored encrypted and never shown again;
   **Remove the stored key** removes it. **Fetch models** reads the

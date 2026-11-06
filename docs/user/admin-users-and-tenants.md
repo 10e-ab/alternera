@@ -847,6 +847,10 @@ here, and a shared API backend spends the installation's key.
   sends it the conversation, so it reaches whatever that machine
   reaches, internal hosts included. Point it only at a model service you
   trust.
+- **Tools**, on both API backends, picks the tool list the model is
+  offered: **All tools**, or **Compact**, the tools most tasks need, with
+  the rest found on demand. Compact makes the prompt about a fifth of the
+  size, which a model on the proxy's own machine answers far sooner.
 
 A key field is never filled in again after a save: the card says a key is
 stored, and **Remove the stored key** removes it; leaving the field blank

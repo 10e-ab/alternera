@@ -33,6 +33,7 @@ defmodule AlterneraProxy.Mcp.TestingTools do
 
   alias AlterneraProxy.Mcp.DraftGuard
   alias AlterneraProxy.Mcp.ErrorLog
+  alias AlterneraProxy.Mcp.TestGuide
 
   actions do
     action :list_tests, :map do
@@ -137,6 +138,16 @@ defmodule AlterneraProxy.Mcp.TestingTools do
             {:error, "Error processing request: #{Exception.message(error)}"}
         end
       end
+    end
+
+    action :get_test_guide, :string do
+      description """
+      How to write a mock or a spy (`Mcp.TestGuide.brief/0`): the condition rows,
+      a mock's answer and response_script, a spy's assertions, with
+      examples a test runs.
+      """
+
+      run fn _input, _context -> {:ok, TestGuide.brief()} end
     end
 
     action :create_test, :map do
@@ -1149,6 +1160,7 @@ defmodule AlterneraProxy.Mcp.TestingTools do
     policy action([
              :list_tests,
              :get_test,
+             :get_test_guide,
              :list_test_executions,
              :list_scenarios,
              :get_scenario,

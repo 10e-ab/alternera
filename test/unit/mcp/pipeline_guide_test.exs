@@ -37,6 +37,12 @@ defmodule AlterneraProxy.Mcp.PipelineGuideTest do
     assert core =~ "#### The sections"
     assert byte_size(core) * 4 < byte_size(all)
 
+    # "all" works but is named nowhere a model reads: told of it, a model
+    # read the whole guide for a one-step change.
+    refute core =~ "- all:"
+    assert {:error, unknown} = PipelineGuide.guide("nope")
+    refute unknown =~ ", all,"
+
     # "plugins" is the plugins' index, each plugin a topic of its own.
     for {slug, _title, text} <- PipelineGuide.topics(), slug != "plugins" do
       assert {:ok, ^text} = guide(%{topic: slug})

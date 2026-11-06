@@ -13,6 +13,8 @@ defmodule AlterneraProxy.YamlText do
       a body) are skipped, as their brackets and quotes are not YAML's. The
       parser's own words name its tokens: they go to the log, and the
       reason shown says what to check, with the line when one is known.
+      A top-level key written twice is refused on its second line: the
+      parser would keep one of the two without a word.
     * `unknown_fields/4` refuses the top-level keys a document does not
       have, each on its line.
     * `write/2` writes a map with its keys in reading order
@@ -52,7 +54,10 @@ defmodule AlterneraProxy.YamlText do
     else
       case YamlElixir.read_from_string(text) do
         {:ok, %{} = data} ->
-          {:ok, data}
+          case twice(text) do
+            [] -> {:ok, data}
+            errors -> {:error, errors}
+          end
 
         {:ok, _other} ->
           {:error,
@@ -77,6 +82,34 @@ defmodule AlterneraProxy.YamlText do
           {:error, [error(line, yaml_message(error.line || open_line(lines), line))]}
       end
     end
+  end
+
+  # A top-level key written twice: the parser keeps one of the two without
+  # a word, so a list added under a key the text already has (`before: []`
+  # and a second `before:` below) would be lost. A top-level key starts its
+  # line; a block scalar's lines are indented under their key.
+  @top_key ~r/\A([A-Za-z_][A-Za-z0-9_-]*)\s*:(\s|\z)/
+
+  defp twice(text) do
+    text
+    |> String.split("\n")
+    |> Enum.with_index(1)
+    |> Enum.flat_map(fn {line, number} ->
+      case Regex.run(@top_key, line, capture: :all_but_first) do
+        [key | _space] -> [{key, number}]
+        nil -> []
+      end
+    end)
+    |> Enum.group_by(&elem(&1, 0), &elem(&1, 1))
+    |> Enum.filter(fn {_key, lines} -> length(lines) > 1 end)
+    |> Enum.sort_by(fn {_key, [first | _]} -> first end)
+    |> Enum.map(fn {key, [first, second | _]} ->
+      error(
+        second,
+        "#{key} is written twice (lines #{first} and #{second}); write it once, " <>
+          "with everything it holds."
+      )
+    end)
   end
 
   @doc """
