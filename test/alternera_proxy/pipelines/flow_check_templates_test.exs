@@ -69,6 +69,28 @@ defmodule AlterneraProxy.Pipelines.FlowCheckTemplatesTest do
     assert {:ok, _} = FlowCheck.check(%{"before" => [set("hi ${var.greeting}")]}, %{})
   end
 
+  test "a Set default says so, and is still read as its row" do
+    step =
+      put_in(set("fine")["settings"]["values"], [
+        %{
+          "to" => %{"in" => "vars", "name" => "a"},
+          "from" => %{"in" => "vars", "name" => "b"},
+          "default" => "${var.c}"
+        },
+        %{
+          "to" => %{"in" => "vars", "name" => "d"},
+          "from" => %{"in" => "vars", "name" => "e"},
+          "default" => "${vars.c}"
+        }
+      ])
+
+    assert [message] = messages(FlowCheck.check(%{"before" => [step]}, %{}))
+    assert message =~ "Set value 2 (default): ${vars.c} is not a reference"
+
+    assert {1, "${vars.c} is not a reference: did you mean ${var.c}?"} =
+             AlterneraProxy.Plugin.RowError.parse(message, "Set value")
+  end
+
   test "a stored step keeps its text; changing it makes it checked" do
     stored = %{"before" => [set("hi ${vars.greeting}")]}
     assert {:ok, _} = FlowCheck.check(stored, stored)

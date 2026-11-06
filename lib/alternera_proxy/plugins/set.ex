@@ -420,10 +420,10 @@ defmodule AlterneraProxy.Plugins.Set do
   @impl true
   def exchange_templates(settings) when is_map(settings) do
     for {%{} = row, index} <- Enum.with_index(List.wrap(Map.get(settings, "values")), 1),
-        key <- ["value", "default"],
+        {key, label} <- [{"value", ""}, {"default", " (default)"}],
         value = Map.get(row, key),
         is_binary(value),
-        do: {"Set value #{index}", value}
+        do: {"Set value #{index}#{label}", value}
   end
 
   def exchange_templates(_settings), do: []
