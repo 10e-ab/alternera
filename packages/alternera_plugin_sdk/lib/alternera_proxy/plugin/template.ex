@@ -34,6 +34,9 @@ defmodule AlterneraProxy.Plugin.Template do
   # of names with a part after a dot.
   @facts ~w(method path client_ip request_id timestamp allowed_methods)
   @namespaces ~w(var error steps input context path client_cert caller)
+  # The fields `${error.…}` takes, as `Variables` substitutes them; the
+  # other namespaces take names that only the pipeline knows.
+  @error_fields ~w(type message step_id status target attempt outputs step request response cause answer)
   @reference ~r/\$\{([^}]*)\}/
   # Likely slips, by what they meant: the request facts written as fields
   # of `request`, and the plurals and long forms of the namespaces.
@@ -66,7 +69,8 @@ defmodule AlterneraProxy.Plugin.Template do
 
   @doc """
   `:ok`, or `{:error, message}` naming the first `${…}` in `text` that no
-  template resolves (nor a `{{…}}` tenant variable, which is checked where
+  template resolves (by its name or namespace; of `${error.…}` the field
+  too, the other namespaces taking names only the pipeline knows) (nor a `{{…}}` tenant variable, which is checked where
   it resolves), with the reference it most likely meant when there is one.
   """
   @spec check(String.t()) :: :ok | {:error, String.t()}
@@ -99,9 +103,22 @@ defmodule AlterneraProxy.Plugin.Template do
   end
 
   defp known?(head, nil), do: head in @facts
+  defp known?("error", rest), do: error_field(rest) in @error_fields
   defp known?(head, _rest), do: head in @namespaces
 
+  defp error_field(rest), do: rest |> String.split(".", parts: 2) |> hd()
+
   defp meant("request", rest) when rest in @facts, do: "${#{rest}}"
+
+  defp meant("error", rest) do
+    field = error_field(rest)
+
+    case closest(field, @error_fields) do
+      nil -> nil
+      known -> "${error.#{known}#{String.replace_prefix(rest, field, "")}}"
+    end
+  end
+
   defp meant(head, nil) when is_map_key(@slips, head), do: nil
 
   defp meant(head, rest) when is_map_key(@slips, head) and is_binary(rest),

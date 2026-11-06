@@ -7,6 +7,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheckTemplatesTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Pipelines.FlowCheck
+  alias AlterneraProxy.Plugin.RowError
   alias AlterneraProxy.Plugin.Template
 
   @sdk_lib Path.expand(
@@ -80,6 +81,14 @@ defmodule AlterneraProxy.Pipelines.FlowCheckTemplatesTest do
       assert found == MapSet.new(facts ++ namespaces)
     end
 
+    test "an error field is checked too, its fixed names known" do
+      for text <- ["${error.message}", "${error.outputs.code}", "${error.response.status}"],
+          do: assert(Template.check(text) == :ok, text)
+
+      assert {:error, "${error.mesage} is not a reference: did you mean ${error.message}?"} =
+               Template.check("${error.mesage}")
+    end
+
     test "one far from every reference lists what a template takes" do
       assert {:error, message} = Template.check("${header.x-api-key}")
       assert message =~ "${header.x-api-key} is not a reference a template knows"
@@ -117,7 +126,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheckTemplatesTest do
     assert message =~ "Set value 2 (default): ${vars.c} is not a reference"
 
     assert {1, "${vars.c} is not a reference: did you mean ${var.c}?"} =
-             AlterneraProxy.Plugin.RowError.parse(message, "Set value")
+             RowError.parse(message, "Set value")
   end
 
   test "a stored step keeps its text; changing it makes it checked" do
