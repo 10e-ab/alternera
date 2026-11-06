@@ -5164,7 +5164,22 @@ per-tenant advisory lock, and rereads `activated_at` under it, so a second
 Activate of the same row fails. A ready release can be deleted (`:discard`);
 an activated one is the log, and `Changes.GuardDiscard` takes the same lock
 and rereads the row, so a Delete that read it ready cannot remove it once an
-Activate has committed. The `UPDATE` goes past the Pipeline actions on
+Activate has committed. `Releases.change_selection/4`
+(`:change_selection`, `Changes.EditSelection`) changes what a ready release
+holds under the same lock and reread: pipelines added at their current
+revision, pinned (`Revisions.pin/2`) with their tests frozen into
+`pinned_tests`, others taken out; it refuses an activated release and one it
+would leave empty; `revisions` pins an exact revision instead of the
+current one (`Revisions.whole_revisions/2` lists those a whole version
+holds). Nothing live moves, and a preview aimed at the release reads the
+new selection on its next request. `Releases.leave_out/5` takes single
+changes out and keeps them saved: a release holds whole revisions, so in
+one transaction it saves the revision the release holds with the picked
+changes undone as the live revision has them (`Pipelines.ChangeRevert`,
+steps found by id at any depth, a container's own fields reverted while its
+inner steps stay), pins that save, and saves the pipeline again as it was,
+so what is saved differs from the release by just those changes. It needs
+release control on, so neither save is live. The `UPDATE` goes past the Pipeline actions on
 purpose: a release is no save, so it takes no revision,
 writes no version and leaves `updated_at`, which an open editor reads as
 someone else's write. The caches are cleared after the commit
@@ -5173,7 +5188,9 @@ concurrent request would refill them from the old rows.
 
 `Releases.served/2` is what one side of a comparison serves, for the
 Workbench's `ReleaseCompareItem`: `:live` and `:saved` are
-`live_pipelines/1` and `candidate_pipelines/1`; a ready release is what is
+`live_pipelines/1` and `candidate_pipelines/1`; `{:selected, ids}` is
+what is live with those pipelines' saved revisions over it, what a release
+of just them would serve; a ready release is what is
 live with its `selection` over it, as a preview aimed at it gets; an
 activated one is its `items`, each read back with `Revisions.fetch_whole/3`,
 so a pipeline deleted since is still in it and one disabled at that

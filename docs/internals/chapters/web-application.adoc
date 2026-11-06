@@ -1898,8 +1898,9 @@ runs while a pipeline tab or a pipeline test tab is open (`@draft_types`).
 Closing an editor with unsaved changes asks first (`Item.request_close/1`).
 
 A release comparison is a tab (`Workbench.ReleaseCompareItem`), keyed
-`release-compare:<from>..<to>`, each side `live`, `saved` or a release's id,
-opened from the Releases tab's Compare buttons (`Workbench.open_or_queue/2`).
+`release-compare:<from>..<to>`, each side `live`, `saved`,
+`pick:<id>,<id>…` (the ticked pipelines, `ReleaseCompareItem.pick_side/1`)
+or a release's id, opened from the Releases tab's Compare buttons (`Workbench.open_or_queue/2`).
 `load/2` reads the tenant's releases as the user, so a non-member opens
 nothing, then both sides (`Releases.served/2`) once, and keeps the
 comparison (`PipelinesLive.ReleaseCompare`) in the tab's state with the
@@ -1909,7 +1910,12 @@ per comparison. Open on canvas opens the pipeline's flow tab with
 `?compare=<a>,<b>`, which `PipelineFlowItem` turns into `compare_asked`
 and, when the tab is next drawn, History with both revisions ticked
 (`FlowHistory.toggle_compare/3`); a tab already open does the same through
-`reopen/2`.
+`reopen/2`. With a ready release on the right, a user who may write pipelines
+changes what it holds: ticked cards taken out, a card's revision chosen
+among the saves since what is live (`Releases.change_selection/4`), or a
+card's ticked changes taken out (`Releases.leave_out/5`, an opener and its
+Close together); the tab then loads both sides again, keeping the cards
+still there open.
 
 Replay is a tab (`Workbench.ReplayItem`), from every page and item, which draws
 `Components.ReplayModal` with `embedded`: the same body, no modal around it. Its

@@ -3,7 +3,8 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
   Two sets of a tenant's pipelines compared, as a Workbench item
   (`AlterneraProxyWeb.Workbench.Item`), keyed
   `"release-compare:<from>..<to>"`, each side `live` (what everyone gets
-  now), `saved` (what is stored) or a release's id. The Releases tab's
+  now), `saved` (what is stored), `pick:<id>,<id>…` (what releasing just
+  those pipelines would serve) or a release's id. The Releases tab's
   Compare buttons open it (`workbench_key/2`): a ready release against what is live
   is what its Activate changes, what is live against an earlier release
   what a Roll back to it does.
@@ -19,6 +20,12 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
 
   Choosing other sides opens another tab, so each comparison is a tab of
   its own and Back goes to the one before.
+
+  When the side compared to is a ready release, a user who may write
+  pipelines changes what it holds from here, and the comparison is read
+  again: ticked cards taken out, a card's revision chosen among the saves
+  since what is live (`Releases.change_selection/4`), or single changes of
+  a card taken out (`Releases.leave_out/5`, a new save without them).
   """
 
   use AlterneraProxyWeb, :live_component
@@ -27,18 +34,27 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
 
   require Logger
 
+  import AlterneraProxyWeb.NotificationHelpers
+
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.Revisions
   alias AlterneraProxyWeb.Components.VersionDiff
   alias AlterneraProxyWeb.PipelinesLive.FlowHistory
   alias AlterneraProxyWeb.PipelinesLive.FlowHistoryPanel
   alias AlterneraProxyWeb.PipelinesLive.ReleaseCompare
+  alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.Workbench
 
   @log "Workbench.ReleaseCompareItem"
 
-  @doc ~s(The tab's key comparing `from` with `to`: `"live"`, `"saved"` or a release's id.)
+  @doc ~s(The tab's key comparing `from` with `to`: `"live"`, `"saved"`, `pick_side/1` or a release's id.)
   @spec workbench_key(String.t(), String.t()) :: String.t()
   def workbench_key(from, to), do: "release-compare:#{from}..#{to}"
+
+  @doc "The side that serves what releasing just the pipelines `ids` would."
+  @spec pick_side(Enumerable.t()) :: String.t()
+  def pick_side(ids),
+    do: "pick:" <> (ids |> Enum.map(&to_string/1) |> Enum.sort() |> Enum.join(","))
 
   # ---- Item ----------------------------------------------------------------
 
@@ -58,6 +74,7 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
   end
 
   defp side?(side) when side in ["live", "saved"], do: true
+  defp side?("pick:" <> ids), do: match?({:ok, _ids}, pick_ids(ids))
   defp side?(side), do: match?({:ok, _uuid}, Ecto.UUID.cast(side))
 
   @impl AlterneraProxyWeb.Workbench.Item
@@ -77,18 +94,68 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
          from_label: label(from_side, current),
          to_label: label(to_side, current),
          meaning: meaning(from_side, to_side, current),
-         options: options(releases, current),
+         options: options(releases, current, [{from, from_side}, {to, to_side}]),
          control?: Releases.control?(tenant_id),
          result: ReleaseCompare.compare(old, new),
          unreadable: Enum.uniq(old_unreadable ++ new_unreadable),
          open: MapSet.new(),
          lanes_open: MapSet.new(),
-         texts: %{}
+         texts: %{},
+         editable: editable(to_side, user, tenant_id),
+         picked: MapSet.new(),
+         taken_out: %{}
        }}
     else
       :error -> {:error, "#{id} is not a comparison of tenant #{tenant_id}"}
       {:error, reason} -> {:error, reason}
     end
+  end
+
+  # A ready release on the right is changed from here. For each pipeline
+  # it holds: the revision held, the latest save, what is live and the
+  # revisions it can hold instead (the saves since what is live).
+  defp editable(%{activated_at: nil} = release, user, tenant_id) do
+    selection = release.selection || %{}
+
+    rows =
+      case Releases.candidate_pipelines(tenant_id) do
+        {:ok, rows} -> Map.new(rows, &{to_string(&1.id), &1})
+        :error -> %{}
+      end
+
+    %{
+      id: release.id,
+      number: release.number,
+      held: MapSet.new(Map.keys(selection)),
+      pipelines:
+        for {id, revision} <- selection, row = rows[id], into: %{} do
+          {id,
+           %{
+             revision: revision,
+             head: row.revision,
+             live: row.released_revision,
+             revisions: choosable(tenant_id, id, row, revision)
+           }}
+        end,
+      can_write?: PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id))
+    }
+  end
+
+  defp editable(_side, _user, _tenant_id), do: nil
+
+  defp choosable(tenant_id, id, row, held) do
+    since = row.released_revision || 0
+
+    revisions =
+      case Revisions.whole_revisions(tenant_id, id) do
+        {:ok, revisions} -> revisions
+        {:error, _logged} -> []
+      end
+
+    # The latest save can be pinned without a version: `pin/2` writes it.
+    [held, row.revision | Enum.filter(revisions, &(&1 > since))]
+    |> Enum.uniq()
+    |> Enum.sort(:desc)
   end
 
   defp read_releases(tenant_id, user) do
@@ -101,11 +168,24 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
   defp side("live", _releases), do: {:ok, :live}
   defp side("saved", _releases), do: {:ok, :saved}
 
+  defp side("pick:" <> ids, _releases) do
+    {:ok, ids} = pick_ids(ids)
+    {:ok, {:selected, ids}}
+  end
+
   defp side(id, releases) do
     case Enum.find(releases, &(&1.id == id)) do
       nil -> {:error, "release #{id} is not one of the tenant's"}
       release -> {:ok, release}
     end
+  end
+
+  defp pick_ids(ids) do
+    ids = String.split(ids, ",")
+
+    if ids != [] and Enum.all?(ids, &match?({:ok, _uuid}, Ecto.UUID.cast(&1))),
+      do: {:ok, ids},
+      else: :error
   end
 
   defp serve(tenant_id, side) do
@@ -127,6 +207,7 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
 
   defp label(:live, _current), do: "Live"
   defp label(:saved, _current), do: "Saved"
+  defp label({:selected, ids}, _current), do: "Selected (#{length(ids)})"
 
   defp label(release, current) do
     Releases.label(release) <>
@@ -147,13 +228,25 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
   defp meaning(:live, :saved, _current),
     do: "What releasing everything saved would change for traffic."
 
+  defp meaning(:live, {:selected, [_one]}, _current),
+    do: "What releasing the selected pipeline would change for traffic."
+
+  defp meaning(:live, {:selected, ids}, _current),
+    do: "What releasing the #{length(ids)} selected pipelines would change for traffic."
+
   defp meaning(%{activated_at: %DateTime{}} = before, %{activated_at: %DateTime{}} = release, _),
     do: "What changed from release #{before.number} to release #{release.number}."
 
   defp meaning(_from, _to, _current), do: nil
 
-  defp options(releases, current),
-    do: [{"Live", "live"}, {"Saved", "saved"} | Enum.map(releases, &{label(&1, current), &1.id})]
+  # A selection is offered only where it is one of the sides: the tab
+  # cannot make up another.
+  defp options(releases, current, sides) do
+    picks = for {token, {:selected, _ids} = side} <- sides, do: {label(side, current), token}
+
+    [{"Live", "live"}, {"Saved", "saved"}] ++
+      Enum.uniq(picks) ++ Enum.map(releases, &{label(&1, current), &1.id})
+  end
 
   @impl AlterneraProxyWeb.Workbench.Item
   def title(state), do: "Compare · #{state.from_label} → #{state.to_label}"
@@ -190,6 +283,7 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
      |> assign(:key, tab.key)
      |> assign(:state, tab.state)
      |> assign(:tenant_id, tab.tenant_id)
+     |> assign(:current_user, assigns[:current_user])
      |> assign(:dom_prefix, Workbench.dom_prefix(assigns[:pane] || 0))}
   end
 
@@ -279,6 +373,34 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
       </.alternera_section>
 
       <.alternera_section title="Pipelines" padding="compact">
+        <div
+          :if={@state.editable}
+          id={"#{@p}-edit"}
+          class="mb-3 flex flex-wrap items-center gap-2 text-sm"
+        >
+          <label class="inline-flex items-center gap-2 text-gray-600 dark:text-gray-300">
+            <input
+              type="checkbox"
+              id={"#{@p}-pick-all"}
+              checked={all_picked?(@state)}
+              phx-click="pick_all"
+              phx-target={@myself}
+              class="alternera-check"
+            /> Tick the pipelines to take out of release {@state.editable.number}.
+          </label>
+          <span class="flex-1"></span>
+          <button
+            type="button"
+            id={"#{@p}-remove"}
+            phx-click="remove"
+            phx-target={@myself}
+            disabled={not @state.editable.can_write? or MapSet.size(@state.picked) == 0}
+            data-confirm={"Take #{MapSet.size(@state.picked)} pipeline(s) out of release #{@state.editable.number}?"}
+            class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
+          >
+            Remove from release ({MapSet.size(@state.picked)})
+          </button>
+        </div>
         <p
           :if={@state.result.pipelines == []}
           id={"#{@p}-pipelines-none"}
@@ -293,6 +415,9 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
             entry={entry}
             open={MapSet.member?(@state.open, entry.id)}
             text={Map.get(@state.texts, entry.id)}
+            pickable={@state.editable && MapSet.member?(@state.editable.held, entry.id)}
+            picked={MapSet.member?(@state.picked, entry.id)}
+            edit={edit(@state, entry.id)}
             target={@myself}
           />
         </div>
@@ -436,143 +561,322 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
   attr :entry, :map, required: true
   attr :open, :boolean, required: true
   attr :text, :list, default: nil
+  attr :pickable, :boolean, default: false
+  attr :picked, :boolean, default: false
+  attr :edit, :map, default: nil
   attr :target, :any, required: true
 
   defp pipeline(assigns) do
+    %{edit: edit, entry: entry} = assigns
+
     assigns =
-      assign(assigns, :marks, assigns.entry.steps |> Enum.map(& &1.mark) |> Enum.frequencies())
+      assigns
+      |> assign(:marks, entry.steps |> Enum.map(& &1.mark) |> Enum.frequencies())
+      |> assign(:split?, split?(edit, entry))
+      |> assign(:taken_out, (edit && edit.taken_out) || MapSet.new())
 
     ~H"""
-    <div id={@id} class="py-2">
-      <button
-        type="button"
-        id={"#{@id}-toggle"}
-        phx-click="toggle"
+    <div id={@id} class="flex items-start gap-2 py-2">
+      <input
+        :if={@pickable}
+        type="checkbox"
+        id={"#{@id}-pick"}
+        checked={@picked}
+        phx-click="pick"
         phx-value-id={@entry.id}
         phx-target={@target}
-        aria-expanded={to_string(@open)}
-        class="flex w-full flex-wrap items-center gap-2 text-left"
-      >
-        <.disclosure_chevron open={@open} size={:sm} class="text-gray-400" />
-        <span class="font-medium text-gray-900 dark:text-gray-100">{@entry.name}</span>
-        <FlowHistoryPanel.diff_badge mark={status_mark(@entry.status)} />
-        <span class="text-xs text-gray-500 dark:text-gray-400">{revisions(@entry)}</span>
-        <span class="flex-1"></span>
-        <FlowHistoryPanel.diff_badge
-          :for={{mark, count} <- Enum.sort(@marks)}
-          mark={mark}
-          count={count}
-        />
-        <FlowHistoryPanel.diff_badge
-          :if={@entry.removed_steps != []}
-          mark={:removed}
-          count={length(@entry.removed_steps)}
-        />
-      </button>
-
-      <div :if={@open} id={"#{@id}-details"} class="mt-2 ml-6 space-y-2 text-sm">
-        <p :if={@entry.status == :added} class="text-gray-600 dark:text-gray-300">
-          New: {where(@entry)}, {@entry.step_count} step(s).
-        </p>
-        <p :if={@entry.status == :removed} class="text-gray-600 dark:text-gray-300">
-          No longer served: {where(@entry)}.
-        </p>
-        <p :if={@entry.same_content?} class="text-gray-600 dark:text-gray-300">
-          Another revision, the same content.
-        </p>
-
-        <ul :if={@entry.status == :changed} class="space-y-1">
-          <li :if={@entry.host_change} id={"#{@id}-host"}>
-            <.alternera_badge color="gray">host</.alternera_badge>
-            <span class="font-mono text-xs">
-              {elem(@entry.host_change, 0)} → {elem(@entry.host_change, 1)}
-            </span>
-          </li>
-          <li :if={@entry.private_change} id={"#{@id}-private"}>
-            <.alternera_badge color="gray">private</.alternera_badge>
-            <span class="text-xs">
-              {if elem(@entry.private_change, 1),
-                do: "Now private: only a Call runs it.",
-                else: "No longer private: requests match it."}
-            </span>
-          </li>
-          <li :if={@entry.conditions?} id={"#{@id}-conditions"}>
-            <.alternera_badge color="gray">match</.alternera_badge>
-            <span class="text-xs">The conditions changed.</span>
-          </li>
-          <li :for={setting <- @entry.settings} id={"#{@id}-setting-#{setting.field}"}>
-            <.alternera_badge color="gray">setting</.alternera_badge>
-            <span class="font-mono text-xs">{setting.field}</span>
-            <span
-              :if={setting.from && setting.to}
-              class="font-mono text-xs text-gray-600 dark:text-gray-300"
-            >
-              {setting.from} → {setting.to}
-            </span>
-            <span :if={!(setting.from && setting.to)} class="text-xs text-gray-600 dark:text-gray-300">
-              changed
-            </span>
-          </li>
-          <li
-            :for={step <- @entry.steps}
-            id={"#{@id}-step-#{dom_safe(step.path)}"}
-            class="flex flex-wrap items-baseline gap-2"
-          >
-            <FlowHistoryPanel.diff_badge mark={step.mark} />
-            <span class="font-mono text-xs">{step.id}</span>
-            <span class="text-xs text-gray-600 dark:text-gray-300">{step.name}</span>
-            <span :if={step.summary} class="truncate text-xs text-gray-500 dark:text-gray-400">
-              {step.summary}
-            </span>
-          </li>
-          <li
-            :for={step <- @entry.removed_steps}
-            id={"#{@id}-removed-#{dom_safe(step.id)}"}
-            class="flex flex-wrap items-baseline gap-2"
-          >
-            <FlowHistoryPanel.diff_badge mark={:removed} />
-            <span class="font-mono text-xs line-through">{step.id}</span>
-            <span class="text-xs text-gray-600 dark:text-gray-300">{step.name}</span>
-          </li>
-        </ul>
-
-        <div class="flex flex-wrap gap-2 pt-1">
-          <button
-            :if={@entry.status == :changed}
-            type="button"
-            id={"#{@id}-text"}
-            phx-click="text"
-            phx-value-id={@entry.id}
-            phx-target={@target}
-            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-          >
-            {if @text, do: "Hide text diff", else: "Show text diff"}
-          </button>
-          <button
-            type="button"
-            id={"#{@id}-canvas"}
-            phx-click="canvas"
-            phx-value-id={@entry.id}
-            phx-target={@target}
-            class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-          >
-            <.icon name="hero-rectangle-group" class="w-3.5 h-3.5 mr-1" /> Open on canvas
-          </button>
-        </div>
-
-        <div
-          :if={@text}
-          id={"#{@id}-text-diff"}
-          class="rounded-md border border-gray-200 dark:border-gray-700"
+        aria-label={"Take #{@entry.name} out of the release"}
+        class="alternera-check mt-1"
+      />
+      <div class="min-w-0 flex-1">
+        <button
+          type="button"
+          id={"#{@id}-toggle"}
+          phx-click="toggle"
+          phx-value-id={@entry.id}
+          phx-target={@target}
+          aria-expanded={to_string(@open)}
+          class="flex w-full flex-wrap items-center gap-2 text-left"
         >
-          <p :if={@text == []} class="p-2 text-xs text-gray-500 dark:text-gray-400">
-            The two revisions read the same.
+          <.disclosure_chevron open={@open} size={:sm} class="text-gray-400" />
+          <span class="font-medium text-gray-900 dark:text-gray-100">{@entry.name}</span>
+          <FlowHistoryPanel.diff_badge mark={status_mark(@entry.status)} />
+          <span class="text-xs text-gray-500 dark:text-gray-400">{revisions(@entry)}</span>
+          <span class="flex-1"></span>
+          <FlowHistoryPanel.diff_badge
+            :for={{mark, count} <- Enum.sort(@marks)}
+            mark={mark}
+            count={count}
+          />
+          <FlowHistoryPanel.diff_badge
+            :if={@entry.removed_steps != []}
+            mark={:removed}
+            count={length(@entry.removed_steps)}
+          />
+        </button>
+
+        <.form
+          :if={@edit}
+          for={%{}}
+          id={"#{@id}-pin"}
+          phx-change="pin_revision"
+          phx-target={@target}
+          class="mt-1 ml-6 flex flex-wrap items-center gap-2 text-xs"
+        >
+          <input type="hidden" name="pipeline_id" value={@entry.id} />
+          <label for={"#{@id}-revision"} class="text-gray-500 dark:text-gray-400">
+            Release {@edit.number} holds
+          </label>
+          <select
+            id={"#{@id}-revision"}
+            name="revision"
+            disabled={not @edit.can_write?}
+            class="alternera-input-xs w-56"
+          >
+            <option
+              :for={revision <- @edit.revisions}
+              value={revision}
+              selected={revision == @edit.revision}
+            >
+              {revision_option(revision, @edit)}
+            </option>
+            <option value="none">Not in this release</option>
+          </select>
+        </.form>
+
+        <div :if={@open} id={"#{@id}-details"} class="mt-2 ml-6 space-y-2 text-sm">
+          <p :if={@entry.status == :added} class="text-gray-600 dark:text-gray-300">
+            New: {where(@entry)}, {@entry.step_count} step(s).
           </p>
-          <VersionDiff.diff_lines :if={@text != []} lines={@text} />
+          <p :if={@entry.status == :removed} class="text-gray-600 dark:text-gray-300">
+            No longer served: {where(@entry)}.
+          </p>
+          <p :if={@entry.same_content?} class="text-gray-600 dark:text-gray-300">
+            Another revision, the same content.
+          </p>
+
+          <p :if={@split?} id={"#{@id}-changes-hint"} class="text-xs text-gray-600 dark:text-gray-300">
+            Tick the changes to take out of release {@edit.number}.
+          </p>
+          <ul :if={@entry.status == :changed} class="space-y-1">
+            <li :if={@entry.host_change} id={"#{@id}-host"}>
+              <.keep
+                :if={@split?}
+                id={@id}
+                pick="host"
+                taken_out={@taken_out}
+                entry={@entry}
+                target={@target}
+              />
+              <.alternera_badge color="gray">host</.alternera_badge>
+              <span class="font-mono text-xs">
+                {elem(@entry.host_change, 0)} → {elem(@entry.host_change, 1)}
+              </span>
+            </li>
+            <li :if={@entry.private_change} id={"#{@id}-private"}>
+              <.keep
+                :if={@split?}
+                id={@id}
+                pick="private"
+                taken_out={@taken_out}
+                entry={@entry}
+                target={@target}
+              />
+              <.alternera_badge color="gray">private</.alternera_badge>
+              <span class="text-xs">
+                {if elem(@entry.private_change, 1),
+                  do: "Now private: only a Call runs it.",
+                  else: "No longer private: requests match it."}
+              </span>
+            </li>
+            <li :if={@entry.conditions?} id={"#{@id}-conditions"}>
+              <.keep
+                :if={@split?}
+                id={@id}
+                pick="conditions"
+                taken_out={@taken_out}
+                entry={@entry}
+                target={@target}
+              />
+              <.alternera_badge color="gray">match</.alternera_badge>
+              <span class="text-xs">The conditions changed.</span>
+            </li>
+            <li :for={setting <- @entry.settings} id={"#{@id}-setting-#{setting.field}"}>
+              <.keep
+                :if={@split?}
+                id={@id}
+                pick={"setting:#{setting.field}"}
+                taken_out={@taken_out}
+                entry={@entry}
+                target={@target}
+              />
+              <.alternera_badge color="gray">setting</.alternera_badge>
+              <span class="font-mono text-xs">{setting.field}</span>
+              <span
+                :if={setting.from && setting.to}
+                class="font-mono text-xs text-gray-600 dark:text-gray-300"
+              >
+                {setting.from} → {setting.to}
+              </span>
+              <span
+                :if={!(setting.from && setting.to)}
+                class="text-xs text-gray-600 dark:text-gray-300"
+              >
+                changed
+              </span>
+            </li>
+            <li
+              :for={step <- @entry.steps}
+              id={"#{@id}-step-#{dom_safe(step.path)}"}
+              class="flex flex-wrap items-baseline gap-2"
+            >
+              <.keep
+                :if={@split? and step.step_id != nil and step.mark in [:added, :changed]}
+                id={@id}
+                pick={"step:#{step.step_id}"}
+                taken_out={@taken_out}
+                entry={@entry}
+                target={@target}
+              />
+              <FlowHistoryPanel.diff_badge mark={step.mark} />
+              <span class="font-mono text-xs">{step.id}</span>
+              <span class="text-xs text-gray-600 dark:text-gray-300">{step.name}</span>
+              <span :if={step.summary} class="truncate text-xs text-gray-500 dark:text-gray-400">
+                {step.summary}
+              </span>
+            </li>
+            <li
+              :for={step <- @entry.removed_steps}
+              id={"#{@id}-removed-#{dom_safe(step.id)}"}
+              class="flex flex-wrap items-baseline gap-2"
+            >
+              <.keep
+                :if={@split?}
+                id={@id}
+                pick={"removed:#{step.id}"}
+                taken_out={@taken_out}
+                entry={@entry}
+                target={@target}
+              />
+              <FlowHistoryPanel.diff_badge mark={:removed} />
+              <span class="font-mono text-xs line-through">{step.id}</span>
+              <span class="text-xs text-gray-600 dark:text-gray-300">{step.name}</span>
+            </li>
+          </ul>
+
+          <div class="flex flex-wrap gap-2 pt-1">
+            <button
+              :if={@split?}
+              type="button"
+              id={"#{@id}-remove-changes"}
+              phx-click="remove_changes"
+              phx-value-id={@entry.id}
+              phx-target={@target}
+              disabled={not @edit.can_write? or MapSet.size(@taken_out) == 0}
+              data-confirm={"Take #{MapSet.size(@taken_out)} change(s) out of release #{@edit.number}? The release will hold a new save of #{@entry.name} without them; what is saved keeps them."}
+              class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
+            >
+              Remove from release ({MapSet.size(@taken_out)})
+            </button>
+            <button
+              :if={@entry.status == :changed}
+              type="button"
+              id={"#{@id}-text"}
+              phx-click="text"
+              phx-value-id={@entry.id}
+              phx-target={@target}
+              class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+            >
+              {if @text, do: "Hide text diff", else: "Show text diff"}
+            </button>
+            <button
+              type="button"
+              id={"#{@id}-canvas"}
+              phx-click="canvas"
+              phx-value-id={@entry.id}
+              phx-target={@target}
+              class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+            >
+              <.icon name="hero-rectangle-group" class="w-3.5 h-3.5 mr-1" /> Open on canvas
+            </button>
+          </div>
+
+          <div
+            :if={@text}
+            id={"#{@id}-text-diff"}
+            class="rounded-md border border-gray-200 dark:border-gray-700"
+          >
+            <p :if={@text == []} class="p-2 text-xs text-gray-500 dark:text-gray-400">
+              The two revisions read the same.
+            </p>
+            <VersionDiff.diff_lines :if={@text != []} lines={@text} />
+          </div>
         </div>
       </div>
     </div>
     """
+  end
+
+  attr :id, :string, required: true
+  attr :pick, :string, required: true
+  attr :taken_out, :any, required: true
+  attr :entry, :map, required: true
+  attr :target, :any, required: true
+
+  # A change's tick: ticked is taken out of the release, as a card's is.
+  defp keep(assigns) do
+    ~H"""
+    <input
+      type="checkbox"
+      id={"#{@id}-change-#{dom_safe(@pick)}"}
+      checked={MapSet.member?(@taken_out, @pick)}
+      phx-click="take_out"
+      phx-value-id={@entry.id}
+      phx-value-pick={@pick}
+      phx-target={@target}
+      aria-label="Take this change out of the release"
+      class="alternera-check mr-1 align-middle"
+    />
+    """
+  end
+
+  # Single changes can be taken out of a changed pipeline the release holds.
+  defp split?(%{live: live}, %{status: :changed}) when live != nil, do: true
+
+  defp split?(_edit, _entry), do: false
+
+  defp edit(%{editable: nil}, _id), do: nil
+
+  defp edit(%{editable: editable} = state, id) do
+    case editable.pipelines[id] do
+      nil ->
+        nil
+
+      pipeline ->
+        Map.merge(pipeline, %{
+          number: editable.number,
+          can_write?: editable.can_write?,
+          taken_out: Map.get(state.taken_out, id, MapSet.new())
+        })
+    end
+  end
+
+  defp revision_option(revision, edit) do
+    notes =
+      [
+        revision == edit.head && "latest save",
+        revision == edit.revision && "held"
+      ]
+      |> Enum.filter(& &1)
+
+    if notes == [],
+      do: "revision #{revision}",
+      else: "revision #{revision} (#{Enum.join(notes, ", ")})"
+  end
+
+  defp all_picked?(%{editable: %{held: held}, picked: picked, result: result}) do
+    shown = for entry <- result.pipelines, MapSet.member?(held, entry.id), do: entry.id
+    shown != [] and Enum.all?(shown, &MapSet.member?(picked, &1))
   end
 
   defp dom_safe(text), do: String.replace(to_string(text), ~r/[^A-Za-z0-9_-]/, "-")
@@ -667,9 +971,207 @@ defmodule AlterneraProxyWeb.Workbench.ReleaseCompareItem do
     end
   end
 
+  def handle_event("pick", %{"id" => id}, socket) do
+    state = socket.assigns.state
+
+    if state.editable && MapSet.member?(state.editable.held, id) do
+      picked =
+        if MapSet.member?(state.picked, id),
+          do: MapSet.delete(state.picked, id),
+          else: MapSet.put(state.picked, id)
+
+      {:noreply, put_state(socket, %{state | picked: picked})}
+    else
+      Logger.warning("[#{@log}] Pick of #{id}, which no ready release here holds")
+      {:noreply, socket}
+    end
+  end
+
+  def handle_event("pick_all", _params, socket) do
+    state = socket.assigns.state
+
+    picked =
+      if all_picked?(state),
+        do: MapSet.new(),
+        else:
+          MapSet.new(
+            for entry <- state.result.pipelines,
+                MapSet.member?(state.editable.held, entry.id),
+                do: entry.id
+          )
+
+    {:noreply, put_state(socket, %{state | picked: picked})}
+  end
+
+  def handle_event("take_out", %{"id" => id, "pick" => pick}, socket) do
+    state = socket.assigns.state
+    set = Map.get(state.taken_out, id, MapSet.new())
+    # An opener and its Close go together (`ReleaseCompare` pairs them):
+    # a pipeline holding one without the other is refused on save.
+    together = [pick | Map.get((entry(state, id) || %{pairs: %{}}).pairs, pick, [])]
+
+    set =
+      if MapSet.member?(set, pick),
+        do: Enum.reduce(together, set, &MapSet.delete(&2, &1)),
+        else: Enum.reduce(together, set, &MapSet.put(&2, &1))
+
+    {:noreply, put_state(socket, %{state | taken_out: Map.put(state.taken_out, id, set)})}
+  end
+
+  def handle_event("remove_changes", %{"id" => id}, socket) do
+    %{state: state, tenant_id: tenant_id, current_user: user} = socket.assigns
+    picks = state.taken_out |> Map.get(id, MapSet.new()) |> MapSet.to_list()
+
+    with_edit(
+      socket,
+      picks != [],
+      fn ->
+        Releases.leave_out(tenant_id, state.editable.id, id, picks, user)
+      end,
+      "Took #{length(picks)} change(s) out of release #{state.editable && state.editable.number}"
+    )
+  end
+
+  def handle_event("pin_revision", %{"pipeline_id" => id, "revision" => "none"}, socket) do
+    %{state: state, tenant_id: tenant_id, current_user: user} = socket.assigns
+
+    if state.editable && MapSet.equal?(state.editable.held, MapSet.new([id])) do
+      {:noreply,
+       notify_error(socket, "A release must hold a pipeline: delete the release instead")}
+    else
+      with_edit(
+        socket,
+        true,
+        fn ->
+          Releases.change_selection(tenant_id, state.editable.id, user, remove: [id])
+        end,
+        "Took the pipeline out of release #{state.editable && state.editable.number}"
+      )
+    end
+  end
+
+  def handle_event("pin_revision", %{"pipeline_id" => id, "revision" => revision}, socket) do
+    %{state: state, tenant_id: tenant_id, current_user: user} = socket.assigns
+
+    case Integer.parse(revision) do
+      {revision, ""} ->
+        with_edit(
+          socket,
+          true,
+          fn ->
+            Releases.change_selection(tenant_id, state.editable.id, user,
+              revisions: %{id => revision}
+            )
+          end,
+          "Release #{state.editable && state.editable.number} holds revision #{revision}"
+        )
+
+      _invalid ->
+        Logger.warning("[#{@log}] Revision #{inspect(revision)} for #{id} is no number")
+        {:noreply, socket}
+    end
+  end
+
+  def handle_event("remove", _params, socket) do
+    %{state: state, tenant_id: tenant_id, current_user: user} = socket.assigns
+
+    cond do
+      is_nil(state.editable) or MapSet.size(state.picked) == 0 ->
+        {:noreply, socket}
+
+      not state.editable.can_write? ->
+        access = PipelineWriteAccess.check(user, tenant_id)
+        PipelineWriteAccess.log_refusal(@log, user, tenant_id, access)
+        {:noreply, notify_error(socket, "You don't have permission to change a release")}
+
+      MapSet.subset?(state.editable.held, state.picked) ->
+        {:noreply,
+         notify_error(socket, "A release must hold a pipeline: delete the release instead")}
+
+      true ->
+        remove(socket, state, tenant_id, user)
+    end
+  end
+
   def handle_event(event, params, socket) do
     Logger.warning("[#{@log}] Ignoring #{inspect(event)} (#{inspect(params)})")
     {:noreply, socket}
+  end
+
+  # Runs `change` on the release when there is something to do and the
+  # user may, then reads the comparison again.
+  defp with_edit(socket, wanted?, change, done) do
+    %{state: state, tenant_id: tenant_id, current_user: user} = socket.assigns
+
+    cond do
+      is_nil(state.editable) or not wanted? ->
+        {:noreply, socket}
+
+      not state.editable.can_write? ->
+        access = PipelineWriteAccess.check(user, tenant_id)
+        PipelineWriteAccess.log_refusal(@log, user, tenant_id, access)
+        {:noreply, notify_error(socket, "You don't have permission to change a release")}
+
+      true ->
+        with {:ok, _release} <- change.(),
+             {:ok, fresh} <- reload(socket, tenant_id, user) do
+          {:noreply, socket |> put_state(fresh) |> notify_success(done)}
+        else
+          {:error, reason} ->
+            Logger.error(
+              "[#{@log}] Changing release #{state.editable.id} failed: #{inspect(reason)}"
+            )
+
+            {:noreply, notify_error(socket, refusal(reason))}
+        end
+    end
+  end
+
+  # Why a change was refused, in the words of the check that refused it.
+  defp refusal(%{errors: [_ | _] = errors}) do
+    reasons =
+      errors
+      |> Enum.map(&(Map.get(&1, :message) || Exception.message(&1)))
+      |> Enum.reject(&(&1 in [nil, ""]))
+      |> Enum.uniq()
+
+    if reasons == [],
+      do: "The release could not be changed",
+      else: "The release could not be changed: " <> Enum.join(reasons, "; ")
+  end
+
+  defp refusal(:release_not_ready),
+    do: "The release could not be changed: it has been activated"
+
+  defp refusal(_reason), do: "The release could not be changed"
+
+  defp remove(socket, state, tenant_id, user) do
+    picked = MapSet.to_list(state.picked)
+
+    with {:ok, release} <-
+           Releases.change_selection(tenant_id, state.editable.id, user, remove: picked),
+         {:ok, fresh} <- reload(socket, tenant_id, user) do
+      {:noreply,
+       socket
+       |> put_state(fresh)
+       |> notify_success("Took #{length(picked)} pipeline(s) out of #{Releases.label(release)}")}
+    else
+      {:error, reason} ->
+        Logger.error("[#{@log}] Removing #{inspect(picked)} failed: #{inspect(reason)}")
+        {:noreply, notify_error(socket, "The release could not be changed")}
+    end
+  end
+
+  # The comparison read again after the release changed: the cards that
+  # are still there stay open.
+  defp reload(socket, tenant_id, user) do
+    "release-compare:" <> id = socket.assigns.key
+    open = socket.assigns.state.open
+
+    with {:ok, fresh} <- load(id, %{current_user: user, tenant_id: tenant_id}) do
+      ids = MapSet.new(fresh.result.pipelines, & &1.id)
+      {:ok, %{fresh | open: MapSet.intersection(open, ids)}}
+    end
   end
 
   defp entry(state, id), do: Enum.find(state.result.pipelines, &(&1.id == id))

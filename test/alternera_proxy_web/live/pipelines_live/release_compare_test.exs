@@ -116,6 +116,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleaseCompareTest do
              result.hosts
   end
 
+  test "an opener and its Close are paired, added or removed" do
+    throttle = %{"id" => "t", "plugin" => "throttle", "settings" => %{}}
+    close = %{"id" => "t-close", "plugin" => "close", "settings" => %{"of" => "t"}}
+    old_throttle = %{"id" => "o", "plugin" => "throttle", "settings" => %{}}
+    old_close = %{"id" => "o-close", "plugin" => "close", "settings" => %{"of" => "o"}}
+
+    old = pipeline("p", %{before: [old_throttle], after: [old_close]})
+    new = %{old | revision: 2, before: [throttle], after: [close]}
+
+    [entry] = ReleaseCompare.compare([old], [new]).pipelines
+
+    assert entry.pairs["step:t"] == ["step:t-close"]
+    assert entry.pairs["step:t-close"] == ["step:t"]
+    assert entry.pairs["removed:o"] == ["removed:o-close"]
+  end
+
   test "another revision with the same content says so" do
     old = pipeline("p", %{})
     [entry] = ReleaseCompare.compare([old], [%{old | revision: 4}]).pipelines

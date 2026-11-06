@@ -178,6 +178,35 @@ defmodule AlterneraProxy.Pipelines.Revisions do
     end
   end
 
+  @doc """
+  The revisions of a pipeline a whole version holds, the ones `pin/2`
+  accepts for a pipeline that has moved on, ascending; `{:error, error}`
+  logged.
+  """
+  @spec whole_revisions(String.t(), String.t()) :: {:ok, [pos_integer()]} | {:error, term()}
+  def whole_revisions(tenant_id, pipeline_id) do
+    case SQL.query(
+           Repo,
+           """
+           SELECT DISTINCT (v.changes ->> 'revision')::bigint AS revision
+           FROM pipelines_versions v
+           WHERE v.tenant_id = $1 AND v.version_source_id = $2
+             AND v.version_action_type <> 'destroy'
+             AND v.changes ? 'revision'
+             AND v.changes ?& $3::text[]
+           ORDER BY revision
+           """,
+           [Ecto.UUID.dump!(tenant_id), Ecto.UUID.dump!(pipeline_id), @whole]
+         ) do
+      {:ok, %{rows: rows}} ->
+        {:ok, List.flatten(rows)}
+
+      {:error, error} ->
+        Logger.error("Failed to list the revisions of pipeline #{pipeline_id}: #{inspect(error)}")
+        {:error, error}
+    end
+  end
+
   defp write_missing(tenant, set) do
     SQL.query(
       Repo,

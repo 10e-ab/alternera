@@ -50,7 +50,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleaseCompare do
           host_change: {String.t(), String.t()} | nil,
           private_change: {boolean(), boolean()} | nil,
           conditions?: boolean(),
-          same_content?: boolean()
+          same_content?: boolean(),
+          pairs: %{String.t() => [String.t()]}
         }
   @type t :: %{
           counts: %{added: integer(), changed: integer(), removed: integer(), same: integer()},
@@ -119,7 +120,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleaseCompare do
       host_change: nil,
       private_change: nil,
       conditions?: false,
-      same_content?: false
+      same_content?: false,
+      pairs: %{}
     }
 
     if status == :changed, do: Map.merge(base, changes(old, new)), else: base
@@ -139,6 +141,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleaseCompare do
           mark: diff.nodes[node.path],
           path: node.path,
           id: node.step_id || node.id,
+          step_id: node.step_id,
           name: Map.get(nodes[node.path], :name) || to_string(node.kind),
           summary: node.summary
         }
@@ -148,10 +151,34 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleaseCompare do
       Map.merge(match_changes(old, new), %{
         steps: steps,
         removed_steps: diff.removed,
-        settings: Enum.map(diff.meta, &setting(&1, old, new))
+        settings: Enum.map(diff.meta, &setting(&1, old, new)),
+        pairs: pairs(old, flow, steps, diff.removed)
       })
 
     Map.put(changes, :same_content?, same_content?(changes))
+  end
+
+  # A step that opens the rest of the exchange and its Close are left out
+  # together: a pipeline holding one without the other is refused on save.
+  # Pick name => the picks that go with it, for the steps both changed
+  # (`step:`) and both removed (`removed:`).
+  defp pairs(old, flow, steps, removed) do
+    listed = MapSet.new(for step <- steps, step.step_id, do: step.step_id)
+    gone = MapSet.new(removed, & &1.id)
+
+    (closes(FlowGraph.all_nodes(flow), listed, "step:") ++
+       closes(old |> FlowGraph.build() |> FlowGraph.all_nodes(), gone, "removed:"))
+    |> Enum.reduce(%{}, fn {a, b}, acc ->
+      acc |> Map.update(a, [b], &[b | &1]) |> Map.update(b, [a], &[a | &1])
+    end)
+  end
+
+  defp closes(nodes, ids, prefix) do
+    for node <- nodes,
+        Map.get(node, :plugin) == "close",
+        of = get_in(Map.get(node, :settings) || %{}, ["of"]),
+        MapSet.member?(ids, node.step_id) and MapSet.member?(ids, of),
+        do: {prefix <> node.step_id, prefix <> of}
   end
 
   # The host, the private switch and the conditions.
