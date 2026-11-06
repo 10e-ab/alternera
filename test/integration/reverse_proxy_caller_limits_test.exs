@@ -110,6 +110,27 @@ defmodule AlterneraProxy.Integration.ReverseProxyCallerLimitsTest do
     end)
   end
 
+  test "an answer the proxy writes itself carries the fields too", ctx do
+    plan = plan!(ctx, %{rate_requests: 2, rate_per_seconds: 60})
+    host = unique_hostname("limits-answer-only")
+    site = create_reverse_site!(ctx.tenant, hostname: host, answer_only: true)
+
+    update_reverse_site!(site, %{
+      sign_in: :optional,
+      anonymous_usage_plan_id: plan.id,
+      rate_limit_fields: true
+    })
+
+    :ok = Plans.load(Plans.table(), ctx.tenant.id)
+
+    # No pipeline answers: the proxy's own 404.
+    assert {:ok, %{status: 404, headers: headers}} =
+             h1_request(ctx.http_port, "GET", "/nothing", [{"Host", host}])
+
+    assert header_value(headers, "ratelimit-policy") == ~s("rate";q=2;w=60)
+    assert header_value(headers, "ratelimit") == ~s("rate";r=1;t=30)
+  end
+
   test "a used quota is refused as quota_exceeded; no fields unless the site asks", ctx do
     plan = plan!(ctx, %{quota_requests: 1, quota_period: :day})
     update_reverse_site!(ctx.site, %{sign_in: :required, default_usage_plan_id: plan.id})

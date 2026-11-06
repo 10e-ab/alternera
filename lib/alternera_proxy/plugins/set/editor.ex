@@ -456,7 +456,7 @@ defmodule AlterneraProxy.Plugins.Set.Editor do
         <fieldset
           id={"#{@prefix}-values"}
           disabled={@read_only}
-          class="min-w-0 border-0 p-0 m-0 space-y-2"
+          class="min-w-0 border-0 p-0 space-y-2"
         >
           <div class="flex items-center justify-between">
             <span class="text-xs font-medium text-gray-700 dark:text-gray-300">Values</span>

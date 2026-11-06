@@ -328,7 +328,7 @@ defmodule AlterneraProxy.Pipelines.GuardsTest do
       assert {:error, errors} =
                check(%{"type" => "throttle", "id" => "t", "steps" => [request_step()]})
 
-      assert inspect(errors) =~ "calls per per_ms, max_concurrent or both"
+      assert inspect(errors) =~ "calls with per_ms, max_concurrent or both"
 
       assert {:error, errors} =
                check(%{

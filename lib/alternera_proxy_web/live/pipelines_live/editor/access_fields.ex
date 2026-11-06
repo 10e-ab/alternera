@@ -357,7 +357,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.AccessFields do
         id={@dom_prefix <> "pipeline-access-proxy-users"}
         data-editing-node="meta"
         data-editing-field="access_proxy_users"
-        class="relative mt-3 min-w-0 border-0 p-0 m-0"
+        class="relative mt-3 min-w-0 border-0 p-0"
       >
         <legend class="block text-xs font-medium text-gray-700 dark:text-gray-300 mb-1">
           Proxy users

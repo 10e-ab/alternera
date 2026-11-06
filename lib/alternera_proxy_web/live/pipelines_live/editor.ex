@@ -1200,7 +1200,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
                 data-editor-fields
                 disabled={@read_only}
                 class={[
-                  "grid grid-cols-1 gap-6 min-w-0 border-0 p-0 m-0",
+                  "grid grid-cols-1 gap-6 min-w-0 border-0 p-0",
                   "lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] xl:grid-cols-1 2xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]"
                 ]}
               >

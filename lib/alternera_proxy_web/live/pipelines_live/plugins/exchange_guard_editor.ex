@@ -163,7 +163,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ExchangeGuardEditor do
         fields: GuardText.fields(kind),
         counted: GuardText.failures_counted(settings["on"]),
         on_refusal: ExchangePairs.on_refusal(settings),
-        problems: Guards.setting_errors(kind, settings) ++ on_refusal_errors(settings)
+        problems:
+          Enum.map(
+            Guards.setting_errors(kind, settings) ++ on_refusal_errors(settings),
+            &labelled(kind, &1)
+          )
       )
 
     ~H"""
@@ -304,6 +308,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ExchangeGuardEditor do
   end
 
   defp on_refusal_errors(_settings), do: []
+
+  # `Guards` names settings by their keys, as the API and the YAML write
+  # them; here they read as the fields above are labelled. `on` is left
+  # as it is: the word is too common to replace.
+  defp labelled(kind, message) do
+    GuardText.fields(kind)
+    |> Enum.reject(fn {field, _label, _input} -> field == "on" end)
+    |> Enum.reduce(message, fn {field, label, _input}, message ->
+      String.replace(message, ~r/\b#{field}\b/, label)
+    end)
+    |> String.replace(~r/\Aon_refusal\b/, "On refusal")
+    |> then(fn message ->
+      String.upcase(String.first(message)) <> String.slice(message, 1..-1//1)
+    end)
+  end
 
   # What On refusal does, for the step's kind.
   defp on_refusal_help(kind, "skip_to_after"),

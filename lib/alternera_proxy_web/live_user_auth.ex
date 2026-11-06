@@ -433,9 +433,30 @@ defmodule AlterneraProxyWeb.LiveUserAuth do
     |> assign(:installation_notifications, installation_notifications)
     |> assign(
       :persistent_notifications,
-      order_notifications(installation_notifications ++ tenant_notifications)
+      order_notifications(
+        installation_notifications ++
+          drop_echoed(tenant_notifications, installation_notifications)
+      )
     )
     |> assign(:notifications_revision, socket.assigns[:notifications_revision] || 0)
+  end
+
+  # Some conditions raise one row for the installation and one per tenant it
+  # reaches (the roots Mozilla removed: `TrustStore`), so a tenant admin hears
+  # of it too. A super admin would see both, saying the same thing. The
+  # tenant's row is left out while an installation row of the same reference
+  # carries the same metadata, i.e. names the same roots; one that differs
+  # (a tenant that trusts fewer of them) still shows.
+  defp drop_echoed(tenant_notifications, []), do: tenant_notifications
+
+  defp drop_echoed(tenant_notifications, installation_notifications) do
+    echoed =
+      for %{reference_id: ref, metadata: meta} <- installation_notifications,
+          is_binary(ref) and is_map(meta) and map_size(meta) > 0,
+          into: MapSet.new(),
+          do: {ref, meta}
+
+    Enum.reject(tenant_notifications, &MapSet.member?(echoed, {&1.reference_id, &1.metadata}))
   end
 
   # Always load on `:all`, and always load a list the socket has never held —

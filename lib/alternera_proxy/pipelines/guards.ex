@@ -113,7 +113,7 @@ defmodule AlterneraProxy.Pipelines.Guards do
     [
       if(calls? != per?, do: "calls and per_ms go together"),
       if(not calls? and not per? and is_nil(Map.get(node, "max_concurrent")),
-        do: "a throttle needs calls per per_ms, max_concurrent or both"
+        do: "a throttle needs calls with per_ms, max_concurrent or both"
       )
     ]
     |> Enum.reject(&is_nil/1)

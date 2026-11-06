@@ -4555,7 +4555,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # Respond's answer. A status that has no body by the protocol keeps its
   # empty framing.
   defp answer_bytes(
-         %{method: "HEAD"},
+         %{method: "HEAD"} = parsed,
          status,
          headers,
          served_body,
@@ -4566,8 +4566,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
        when status not in 100..199 and status not in [204, 304] do
     conn = if keep_alive?, do: "keep-alive", else: "close"
     length = Integer.to_string(body_bytes(served_body))
-    sent = [{"Connection", conn}, {"Content-Length", length}]
-    {head_only_bytes(status, headers, conn, length), sent}
+    sent = [{"Connection", conn}, {"Content-Length", length} | caller_fields(parsed)]
+    {answer_head(status, headers, sent), sent}
   end
 
   defp answer_bytes(parsed, status, headers, _served_body, wire_body, keep_alive?, [])
@@ -4591,17 +4591,31 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
            ["0\r\n", trailer_block(trailers), "\r\n"]},
         else: {{"Content-Length", Integer.to_string(Body.size(body))}, & &1, []}
 
-    sent = [{"Connection", if(keep_alive?, do: "keep-alive", else: "close")}, framing]
+    sent = [
+      {"Connection", if(keep_alive?, do: "keep-alive", else: "close")},
+      framing | caller_fields(parsed)
+    ]
+
     {{:stream, answer_head(status, headers, sent), {Body.stream(body), frame, last}}, sent}
   end
 
-  defp answer_head(status, headers, [{"Connection", conn}, {framing_name, framing_value}]) do
+  # The head of an answer the proxy writes itself (a mock, a pipeline's
+  # answer, a cache hit, the no-upstream 404). `sent` is what it writes
+  # beside the answer's own headers: the `Connection` decided for the
+  # client's socket, the framing, then a reverse site's RateLimit fields
+  # (`caller_fields/1`), which replace any of the same names the answer
+  # carries, as they replace an upstream's (`add_caller_limit_fields/3`).
+  defp answer_head(status, headers, [
+         {"Connection", conn},
+         {framing_name, framing_value} | fields
+       ]) do
+    own = ["content-length", "transfer-encoding", "connection"] ++ Enum.map(fields, &elem(&1, 0))
+
     header_block =
       headers
       |> mock_resp_headers_list()
-      |> Enum.reject(fn {k, _} ->
-        String.downcase(k) in ["content-length", "transfer-encoding", "connection"]
-      end)
+      |> Enum.reject(fn {k, _} -> String.downcase(k) in own end)
+      |> Kernel.++(fields)
       |> reject_forbidden_octets()
       |> Enum.map_join("", fn {k, v} -> "#{k}: #{v}\r\n" end)
 
@@ -4656,47 +4670,18 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   defp stop_body(%{answer: %{body: body}}), do: body
   defp stop_body(_stop), do: nil
 
-  defp head_only_bytes(status, headers, conn, length) do
-    header_block =
-      headers
-      |> mock_resp_headers_list()
-      |> Enum.reject(fn {k, _} ->
-        String.downcase(k) in ["content-length", "transfer-encoding", "connection"]
-      end)
-      |> reject_forbidden_octets()
-      |> Enum.map_join("", fn {k, v} -> "#{k}: #{v}\r\n" end)
-
-    "HTTP/1.1 #{status} #{http_status_reason(status)}\r\nConnection: #{conn}\r\n" <>
-      header_block <> "Content-Length: #{length}\r\n\r\n"
-  end
-
+  # Authoritative framing: `answer_head/3` writes Content-Length /
+  # Transfer-Encoding + Connection itself so the inbound client sees a
+  # well-formed response regardless of what the mock author put in
+  # `headers`, and strips any conflicting framing headers from the mock, in
+  # any case.
   defp build_mock_response_bytes(parsed, status, headers, body, keep_alive?) do
-    headers_list = mock_resp_headers_list(headers)
+    sent = mock_sent_headers(parsed, body, keep_alive?)
+    head = answer_head(status, headers, sent)
 
-    # Authoritative framing: synthesize Content-Length / Transfer-Encoding +
-    # Connection ourselves so the inbound client sees a well-formed response
-    # regardless of what the mock author put in `headers`. Strip any
-    # conflicting framing headers from the mock, in any case.
-    filtered =
-      Enum.reject(headers_list, fn {k, _} ->
-        String.downcase(k) in ["content-length", "transfer-encoding", "connection"]
-      end)
-
-    header_block =
-      Enum.map_join(reject_forbidden_octets(filtered), "", fn {k, v} -> "#{k}: #{v}\r\n" end)
-
-    [{"Connection", conn_header}, {framing_name, framing_value}] =
-      mock_sent_headers(parsed, body, keep_alive?)
-
-    status_line =
-      "HTTP/1.1 #{status} #{http_status_reason(status)}\r\n" <>
-        "Connection: #{conn_header}\r\n" <>
-        header_block <>
-        "#{framing_name}: #{framing_value}\r\n\r\n"
-
-    case framing_name do
-      "Transfer-Encoding" -> status_line <> chunk_frame_body(body) <> "0\r\n\r\n"
-      "Content-Length" -> status_line <> body
+    case sent do
+      [_conn, {"Transfer-Encoding", _} | _] -> head <> chunk_frame_body(body) <> "0\r\n\r\n"
+      [_conn, {"Content-Length", _} | _] -> head <> body
     end
   end
 
@@ -4715,8 +4700,15 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         do: {"Transfer-Encoding", "chunked"},
         else: {"Content-Length", Integer.to_string(byte_size(body))}
 
-    [{"Connection", if(keep_alive?, do: "keep-alive", else: "close")}, framing]
+    [
+      {"Connection", if(keep_alive?, do: "keep-alive", else: "close")},
+      framing | caller_fields(parsed)
+    ]
   end
+
+  # A reverse site's RateLimit fields for an admitted caller on a plan
+  # (`put_caller_limit_fields/3`), [] otherwise.
+  defp caller_fields(parsed), do: Map.get(parsed, :caller_limit_fields, [])
 
   # Frame a binary body as HTTP/1.1 chunked-encoding wire bytes (64 KiB
   # chunks), excluding the terminating `0\r\n\r\n` (callers append it).

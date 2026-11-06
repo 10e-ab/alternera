@@ -1200,8 +1200,12 @@ in `parsed` on the HTTP/1.1 pool path (`add_caller_limit_fields/3`, after
 the response steps), as the `:caller_limit_fields` option of the
 HTTP/1.1-to-HTTP/2 bridge, and in the stream's pending meta in the
 holder codec (`put_caller_limit_fields/3`, beside `Server-Timing`). An answer
-from a mock or a pipeline's Respond step on the HTTP/1.1 door carries
-none. Each refusal emits `[:alternera_proxy, :caller_limits,
+the HTTP/1.1 door writes itself (a mock, a pipeline's answer, a response
+cache's hit, the no-upstream `404`) carries them too: `answer_head/3`
+writes them after the answer's own headers, replacing any of the same
+names, and they are recorded with the headers the proxy sent. The holder
+codec adds them to a local answer's head in `send_local_answer/5` and to its
+own `404` in `refuse_no_upstream/4`. Each refusal emits `[:alternera_proxy, :caller_limits,
 :refused]`.
 
 `CallerLimits.Fields` writes what a check found in the shape of the IETF

@@ -433,7 +433,7 @@
               value={@site_form[key]}
             />
           <% else %>
-            <fieldset id="reverse-site-sign-in-methods" class="space-y-1 border-0 p-0 m-0 min-w-0">
+            <fieldset id="reverse-site-sign-in-methods" class="space-y-1 border-0 p-0 min-w-0">
               <legend class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                 How callers sign in
               </legend>
@@ -479,7 +479,7 @@
             <%= if method_checked?(@site_form, "jwt") do %>
               <fieldset
                 id="reverse-site-trusted-issuers"
-                class="space-y-1 border-0 p-0 m-0 min-w-0"
+                class="space-y-1 border-0 p-0 min-w-0"
               >
                 <legend class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
                   Trusted issuers

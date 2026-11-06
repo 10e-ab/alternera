@@ -405,7 +405,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPairedStepsTest do
       assert has_element?(
                view,
                "#pipeline-step-before-2-guard-problems",
-               "calls and per_ms go together"
+               "Calls and Period (ms) go together"
              )
 
       assert has_element?(view, "#pipeline-step-after-0-close", "Closes erp-turn")

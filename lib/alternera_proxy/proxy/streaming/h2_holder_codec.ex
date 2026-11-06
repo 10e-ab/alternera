@@ -6971,6 +6971,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
     {spy_result, wire_headers} =
       score_answer_spy(state, spy_info, h2_response_headers, plan.body, arrived_mono)
 
+    # A caller on a plan hears where it stands on a local answer too, as on
+    # an upstream's (`do_emit_response_headers/4`).
+    wire_headers = put_caller_limit_fields(state, sid, wire_headers)
+
     case H2HpackCodecPair.encode(state.hpack, wire_headers) do
       {:ok, header_block, hpack} ->
         state = send_answer_head(%{state | hpack: hpack}, sid, header_block, plan)
@@ -10582,26 +10586,34 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodec do
       termination: {:proxy_refused, :no_upstream}
     })
 
+    # A caller on a plan hears where it stands on this answer too; the
+    # fields ride in the pending meta the drop takes away.
+    fields = Map.get(pending_meta_for(state, sid), :caller_limit_fields) || []
+
     state =
       state
       |> drop_pending_meta(sid)
-      |> send_no_upstream_answer(sid, body)
+      |> send_no_upstream_answer(sid, body, fields)
 
     if end_stream?, do: state, else: send_inbound_rst(state, sid, @h2_no_error)
   end
 
-  defp send_no_upstream_answer(state, sid, <<>>) do
+  defp send_no_upstream_answer(state, sid, <<>>, fields) do
     {:ok, header_block, hpack} =
-      H2HpackCodecPair.encode(state.hpack, [
-        {":status", "404"},
-        {"content-type", "text/plain"},
-        {"content-length", Integer.to_string(byte_size(@no_upstream_body))}
-      ])
+      H2HpackCodecPair.encode(
+        state.hpack,
+        [
+          {":status", "404"},
+          {"content-type", "text/plain"},
+          {"content-length", Integer.to_string(byte_size(@no_upstream_body))}
+        ] ++ fields
+      )
 
     send_inbound(%{state | hpack: hpack}, headers_frames(state, sid, header_block, true))
   end
 
-  defp send_no_upstream_answer(state, sid, body), do: send_bridge_refused(state, sid, 404, body)
+  defp send_no_upstream_answer(state, sid, body, fields),
+    do: send_bridge_refused(state, sid, 404, body, fields)
 
   defp refusal_recording_body(403), do: "Forbidden"
   defp refusal_recording_body(502), do: "Bad Gateway"
