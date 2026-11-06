@@ -77,8 +77,22 @@ defmodule AlterneraProxy.Pipelines.FlowCheckTemplatesTest do
             into: MapSet.new(),
             do: name
 
-      %{facts: facts, namespaces: namespaces} = Template.vocabulary()
+      %{facts: facts, namespaces: namespaces, error_fields: error_fields} =
+        Template.vocabulary()
+
       assert found == MapSet.new(facts ++ namespaces)
+
+      # `~r/\$\{error\.(type|message|…)` and `~r/\$\{error\.outputs\.`.
+      error_pattern = Regex.compile!(~S"\\\$\\\{error\\\.\(?([a-z_|]+)")
+
+      found_fields =
+        for source <- sources,
+            [_, group] <- Regex.scan(error_pattern, source),
+            name <- String.split(group, "|"),
+            into: MapSet.new(),
+            do: name
+
+      assert found_fields == MapSet.new(error_fields)
     end
 
     test "an error field is checked too, its fixed names known" do

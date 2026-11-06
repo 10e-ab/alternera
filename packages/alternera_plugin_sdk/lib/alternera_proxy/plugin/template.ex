@@ -90,9 +90,16 @@ defmodule AlterneraProxy.Plugin.Template do
 
   def check(_value), do: :ok
 
-  @doc "The names a template takes whole and the prefixes it takes before a dot."
-  @spec vocabulary() :: %{facts: [String.t()], namespaces: [String.t()]}
-  def vocabulary, do: %{facts: @facts, namespaces: @namespaces}
+  @doc """
+  The names a template takes whole, the prefixes it takes before a dot,
+  and the fields of `${error.…}`.
+  """
+  @spec vocabulary() :: %{
+          facts: [String.t()],
+          namespaces: [String.t()],
+          error_fields: [String.t()]
+        }
+  def vocabulary, do: %{facts: @facts, namespaces: @namespaces, error_fields: @error_fields}
 
   defp unknown(inner) do
     {head, rest} =
