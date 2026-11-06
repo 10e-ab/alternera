@@ -39,17 +39,46 @@ pipelines instead of creating twins.
    source's settings too.
 4. Pick the [import mode](#choosing-an-import-mode): **Create only** for
    a first copy, **Update existing** to refresh an earlier copy.
-5. **Apply Import** and read **Results**: each failed test, pipeline or
+5. Choose what to import (see [below](#choosing-what-to-import)).
+6. **Apply Import** and read **Results**: each failed test, pipeline or
    settings group is listed there by name with its reason.
-6. On a target with [release control](pipelines.md#releases) on, the
+7. On a target with [release control](pipelines.md#releases) on, the
    imported pipelines are not live yet: put them in a release, try it
    with a preview token, then activate it. To carry a tested set rather
    than what happens to be saved,
    [move a release](#moving-a-release-to-another-environment) instead.
-7. Recreate what does not travel: variables, auth profiles,
+8. Recreate what does not travel: variables, auth profiles,
    certificates, proxy users and members. On a target that uses
    compiled matching, compile and activate a new version, since an
    imported pipeline or mock is not in the active one.
+
+## Choosing what to import
+
+The preview lets you leave parts of the file out before anything is
+written. A tick always means "leave this out" or "keep mine".
+
+- **Pipelines** are compared with what is saved on the target, under
+  the mode you picked: the counts, what each host runs, and a card per
+  pipeline the import creates or changes. Tick a card to leave that
+  pipeline out. Open a changed pipeline's card and tick single changes
+  (a step, a setting, its host or match) to keep them as they are
+  saved on the target; a step that opens a block and its **Close** tick
+  together. A disabled pipeline the import writes has a card too,
+  although it runs on no host; one the file turns off counts as
+  **Turned off**. Under **Create only** only new pipelines are listed:
+  the ones the target has are skipped whole. The preview notes a pipeline
+  that calls one you left out.
+- **Tests** the import creates or changes are listed with a tick each.
+  A ticked test stays listed, marked **left out**, so you can tick it
+  back in.
+- **Settings** are listed by group, with each setting whose value
+  differs from the target's, old and new. Tick a group to leave it out
+  whole, or one setting to keep the target's value. A group that would
+  change nothing is not written: **Results** count it as **Unchanged**.
+
+The preview checks what is left: if a pipeline would be refused on save
+after your ticks, the page says why. An import over the API takes the
+whole file.
 
 ## Moving a release to another environment
 
@@ -78,10 +107,19 @@ in one environment is what goes live in the next.
    settings (groups, proxy users, scopes), and only a new one takes the
    file's, so it never arrives open to anyone. A group or proxy user the
    target does not have lets no one in until you change its access.
-4. The release appears on the target as **Ready**, marked **imported**.
+4. Choose what to import, as for [any file](#choosing-what-to-import),
+   except that the pipelines are compared with what is live on the
+   target, as a release comparison does. A card left out stays out of
+   the release too, and a ticked change stays as it is live. The preview
+   also notes a pipeline whose saved version on the target is not what
+   is live, which the import writes over, and a pipeline that calls one
+   you left out. If what is left would be refused on save, nothing is
+   written and the page says why. An import over the API takes the
+   whole file.
+5. The release appears on the target as **Ready**, marked **imported**.
    Pick it under **Preview traffic gets**, make a **New token (30
    days)**, and try it on real traffic.
-5. Press **Activate** when you are ready. A pipeline of the target's own
+6. Press **Activate** when you are ready. A pipeline of the target's own
    that the file does not hold is left as it is.
 
 If a pipeline in the file fails to import, the results say so and no
@@ -234,13 +272,15 @@ single-file export past 10 MB has to travel in a ZIP.
 
 **Validate & Preview** parses the file and shows four tiles: **New**,
 **Changed** and **Unchanged** (**Skipped** under Create only) for tests
-and pipelines together, and **Settings**, 1 when the file carries a
-settings block. The **Changes** list shows the field-level diff of every
-update, the current value beside the one it would get; an update whose
-diff is empty counts as unchanged. For someone who may not see the
-tenant's recorded values the current value of a masked field shows as
-the mask token. Settings are never diffed: a settings block is applied
-whole.
+and pipelines together, and **Settings**, the number of settings whose
+value the import changes. Under them the pipelines are compared with what is
+saved, the **Tests** list shows the field-level diff of every test
+update, the current value beside the one it would get, and **Settings**
+shows each setting whose value differs from the tenant's; an update
+whose diff is empty counts as unchanged. For someone who may not see
+the tenant's recorded values the current value of a masked field shows
+as the mask token. Each of them has ticks to
+[leave parts out](#choosing-what-to-import).
 
 The preview answers for the **Import Mode** below it and is recomputed
 when you change it: under Create only every matching record is skipped,

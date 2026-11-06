@@ -5295,6 +5295,26 @@ pipelines landed at, with `imported_from` naming the source. A failed
 pipeline leaves the rest written and creates no release, since that release
 would hold something other than the file.
 
+The import page chooses what of the file to import before anything is
+written. `Importer.pick_sides/3` builds the file's pipelines as the
+records their import writes (the same changeset, `apply_attributes/2` with
+`force?: true`, not submitted), Calls remapped, under a key
+(`pick_key/2`: the id of the pipeline matched here, else the file's), and
+lays them over `Releases.served(tenant_id, :live)` for a release, or
+`Releases.served(tenant_id, :saved)` under the chosen mode for any other
+file, where Create only lays over none of the pipelines the tenant has.
+`apply_import/4` then takes `:leave_out` (keys) and `:picks` (key =>
+changes); `pick_pipelines/5` drops the pipelines left out, puts each picked
+change back (`ChangeRevert.revert/3`, merging into the file's document only
+the fields that differ, so the import's own call remap still applies) as
+the live revision has it for a release and as the saved record has it
+otherwise, and runs the save check on every pipeline left before writing
+any. A change put back to nil is marked on the document (`"__kept_nil"`),
+so that `pipeline_changeset/5` writes nil instead of reading it as
+unstated and filling a default. What is kept stays in the file's order. A picked change of a release pipeline that is not live is refused:
+there is nothing to put back. A release with every pipeline left out is
+refused; a plain file may import none of its pipelines.
+
 The exchange records the client's URL and, on a head a pipeline changed,
 the client's head (`original_request`), both from before the token was
 taken out. `DataRedactor.Scope.build/2` therefore adds the header and the

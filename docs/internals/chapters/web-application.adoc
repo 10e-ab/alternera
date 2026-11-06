@@ -1917,6 +1917,35 @@ card's ticked changes taken out (`Releases.leave_out/5`, an opener and its
 Close together); the tab then loads both sides again, keeping the cards
 still there open.
 
+The counts, lanes and cards are function components
+(`PipelinesLive.ReleaseCompareView`), also drawn by the import page for a
+file's pipelines (`ImportLive.PipelinePick`): there the sides come from
+`Importer.pick_sides/3`, what is live and the file for a release, what is
+saved and the file under the page's mode for any other file (Create only
+lays over only the pipelines it creates). The cards and counts compare
+every pipeline the import writes (`:base_all`, `:file_all`: a plain file's
+disabled ones too, one it turns off counted as Turned off), the lanes only
+what is served (`:base`, `:file`). A ticked card is a pipeline left
+out of the import and a ticked change one kept as it is here, both handed
+to `Importer.validate/3` and `Importer.apply_import/4` as `:leave_out` and
+`:picks`. The state is the LiveView's and is read again, ticks kept, when
+the mode or Keep this environment's access changes what the file would
+write. Only a release refuses Apply with every pipeline left out.
+
+The file's tests and settings take ticks of their own
+(`ImportLive.RecordPick`, two `MapSet`s in the LiveView): `:leave_out_tests`
+holds test keys (`Importer.pick_key/2`, made unique in the file's order
+with `#2`, `#3` when two entries match the same record, as pipeline keys
+are) and `:leave_out_settings` holds
+settings sections (`"masking"`) and fields (`"masking.mask_headers"`). The
+preview lists a left-out test still, marked `left_out: true` and not
+counted, and lists the whole settings block (`settings_changes`, the fields
+that differ from the tenant's, compared as JSON) whatever is ticked, so
+that a tick can be taken back. Every tick re-runs the preview's checks,
+with Keep this environment's access applied as Apply applies it. On Apply
+a settings group whose every field holds what the tenant has is not
+written and counts under `:unchanged` in the results.
+
 Replay is a tab (`Workbench.ReplayItem`), from every page and item, which draws
 `Components.ReplayModal` with `embedded`: the same body, no modal around it. Its
 key is `replay:<exchange id>`, with `?pipeline=<id>` from a pipeline's pages,

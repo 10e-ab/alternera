@@ -88,6 +88,70 @@ defmodule AlterneraProxyWeb.ImportReleaseTest do
     assert has_element?(view, "#import-release-ready")
   end
 
+  describe "choosing what to import" do
+    test "the file is compared with what is live; leaving all out stops Apply",
+         %{conn: conn} = ctx do
+      {:ok, _tenant} = Releases.turn_on(ctx.target, ctx.admin)
+
+      view = upload(conn, ctx)
+
+      assert has_element?(view, "#import-release-pick")
+      assert has_element?(view, "#import-release-count-added", "1")
+      refute has_element?(view, "button[phx-click='apply_import'][disabled]")
+
+      view |> element("#import-release-pick-all") |> render_click()
+      assert has_element?(view, "#import-release-left-out", "1 pipeline(s) left out")
+      assert has_element?(view, "button[phx-click='apply_import'][disabled]")
+
+      view |> element("#import-release-pick-all") |> render_click()
+      refute has_element?(view, "button[phx-click='apply_import'][disabled]")
+    end
+
+    test "a ticked change stays as it is live", %{conn: conn} = ctx do
+      {:ok, tenant} = Releases.turn_on(ctx.target, ctx.admin)
+
+      live =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            name: "Moved",
+            host_pattern: "moved.example.com",
+            priority: 20,
+            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          },
+          tenant: tenant.id,
+          authorize?: false
+        )
+        |> Ash.create!(tenant: tenant.id)
+
+      {:ok, first} = Releases.create(tenant.id, ctx.admin)
+      {:ok, _active} = Releases.activate(tenant, first.id, ctx.admin)
+
+      view = upload(conn, ctx)
+      card = "#import-release-pipeline-#{live.id}"
+
+      assert has_element?(view, "#import-release-count-changed", "1")
+      view |> element("#{card}-toggle") |> render_click()
+      assert has_element?(view, "#{card}-changes-hint")
+
+      view |> element("#{card}-change-setting-priority") |> render_click()
+      assert has_element?(view, "#import-release-left-out", "1 change(s) kept as live")
+
+      view |> element("button[phx-click='apply_import']") |> render_click()
+      assert has_element?(view, "#import-release-ready")
+
+      {:ok, saved} = Ash.get(Pipeline, live.id, tenant: tenant.id, authorize?: false)
+      assert saved.priority == 20
+
+      assert {:ok, [%{activated_at: nil, selection: selection} | _older]} =
+               Releases.list(tenant.id, ctx.admin)
+
+      assert selection == %{to_string(live.id) => saved.revision}
+    end
+  end
+
   test "without release control the page says what to do first", %{conn: conn} = ctx do
     view = upload(conn, ctx)
 

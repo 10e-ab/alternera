@@ -16,6 +16,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
   alias AlterneraProxy.ExportImport.{Archive, Exporter, Format}
   alias AlterneraProxy.HostPattern.Upgrade
   alias AlterneraProxy.MaskingAccess
+  alias AlterneraProxy.Pipelines.CallTargets
+  alias AlterneraProxy.Pipelines.ChangeRevert
   alias AlterneraProxy.Pipelines.Changes.ValidateSections
   alias AlterneraProxy.Pipelines.ContextDeclarations
   alias AlterneraProxy.Pipelines.ContextRefs
@@ -35,6 +37,14 @@ defmodule AlterneraProxy.ExportImport.Importer do
   alias AlterneraProxy.Testing.Validations.StatusCode
 
   @type import_mode :: :create_only | :update_existing | :overwrite_all
+
+  # Kept on a document pipeline while what of a file to import is chosen,
+  # never written: the fields a picked change puts back to nil
+  # (`revert_pick/8`), which `pipeline_changeset/5` writes as nil rather
+  # than as unstated; and an entry's place in the file (`pick_pipelines/5`).
+  @kept_nil_key "__kept_nil"
+  @place_key "__place"
+  @unplaced_key "__unplaced"
 
   # Largest YAML file that is parsed. The YAML parser holds some forty times a
   # document's size in memory, and a single-file export inlines bodies of any
@@ -91,13 +101,29 @@ defmodule AlterneraProxy.ExportImport.Importer do
          {:ok, version} <- validate_format_version(parsed),
          {:ok, parsed} <- migrate_format(parsed, version) do
       parsed = parsed |> to_flow(tenant_id) |> require_release_control(tenant_id)
+      mode = release_mode(parsed, Keyword.get(opts, :mode, :create_only))
+      opts = Keyword.put(opts, :mode, mode)
 
-      opts =
-        Keyword.update(opts, :mode, release_mode(parsed, :create_only), &release_mode(parsed, &1))
+      parsed =
+        parsed
+        |> preview_access(tenant_id, opts)
+        |> preview_picks(tenant_id, mode, opts)
+        |> then(&Map.put(&1, :all_settings, &1.settings))
+        |> drop_settings(opts)
 
       with {:ok, preview} <- build_preview(parsed, tenant_id, opts) do
         {:ok, Map.put(preview, :release, Map.get(parsed, :release))}
       end
+    end
+  end
+
+  # `keep_access: true` as Apply writes it, so that the preview checks and
+  # diffs the access a pipeline lands with. A failed read (logged by
+  # `keep_access/3`) is one of the preview's errors, as it fails Apply.
+  defp preview_access(parsed, tenant_id, opts) do
+    case keep_access(parsed, tenant_id, Keyword.get(opts, :keep_access, false)) do
+      {:ok, parsed} -> parsed
+      {:error, message} -> %{parsed | errors: parsed.errors ++ [message]}
     end
   end
 
@@ -164,6 +190,499 @@ defmodule AlterneraProxy.ExportImport.Importer do
     end
   end
 
+  # ---- Choosing what of a file to import -------------------------------------
+
+  @doc """
+  A file's pipelines next to what they would be written over, for choosing
+  what of it to import (`apply_import/4`'s `:leave_out` and `:picks`).
+
+  A release file is compared with what is live: activating the release it
+  lands puts it there. Any other file is compared with what is saved here,
+  under `:mode` (default `:create_only`), since its import writes the saved
+  pipelines; Create only skips the pipelines the tenant has, so those stay
+  as they are on both sides and are not the file's to pick.
+
+  `{:ok, sides}`: `:kind` (`:release` or `:pipelines`), `:mode` (always
+  `:overwrite_all` for a release), `:base`, the pipelines served now
+  (`Releases.served/2`, live or saved), and `:file`, those with the file's
+  laid over them (one the file disables left out), both in evaluation
+  order, as `PipelinesLive.ReleaseCompare.compare/2` takes them. A file
+  pipeline stands as the record its import writes (matched by id, then
+  name), with its Calls pointed where they land, under its key
+  (`pick_key/2`): the id of the pipeline it writes over, else the file's.
+  For a plain file `:base_all` and `:file_all` are the same with the
+  disabled pipelines in, for the cards; for a release they are `:base` and
+  `:file`. `:keys` lists the keys of the pipelines the import writes; `:names` holds
+  each key's name; `:calls` each key with the keys of the file pipelines it
+  calls; `:drafts` (a release only) each key with the revision saved here
+  when that save is not what is live, which the import writes over.
+  `{:error, errors}` for a file that does not read.
+
+  `keep_access: true` shows the access a pipeline keeps here.
+  """
+  @spec pick_sides(binary(), String.t(), keyword()) :: {:ok, map()} | {:error, [String.t()]}
+  def pick_sides(data, tenant_id, opts \\ []) do
+    actor = opts[:actor]
+
+    with {:ok, parsed} <- read_for_picks(data, tenant_id, Keyword.get(opts, :keep_access, false)),
+         kind = pick_kind(parsed),
+         mode = release_mode(parsed, Keyword.get(opts, :mode, :create_only)),
+         {:ok, rows} <- tenant_pipelines(tenant_id),
+         {:ok, base} <- base_pipelines(kind, tenant_id) do
+      keyed = keyed_pipelines(parsed.pipelines, rows)
+      written = Enum.reject(keyed, &skipped?(&1, mode))
+
+      targets = %{
+        ids:
+          keyed |> Map.new(fn {key, data, _existing} -> {data["id"], key} end) |> Map.delete(nil),
+        names:
+          Map.merge(
+            Map.new(rows, &{&1.name, to_string(&1.id)}),
+            Map.new(keyed, fn {key, data, _existing} -> {data["name"], key} end)
+          )
+      }
+
+      records =
+        for {key, data, existing} <- written do
+          {key, file_record(existing, remap_calls(data, targets), tenant_id, actor, key, mode)}
+        end
+
+      keys = Enum.map(written, &elem(&1, 0))
+
+      file = lay_over(base, records, &(&1.enabled != false))
+
+      # A plain file writes saved pipelines, the disabled ones too: those
+      # are compared as well, each with its card, while `:base` and `:file`
+      # hold only what is served, for what runs on each host.
+      {base_all, file_all} =
+        if kind == :release,
+          do: {base, file},
+          else: {Enum.sort_by(rows, &{&1.priority, &1.name}), lay_over(rows, records, & &1)}
+
+      {:ok,
+       %{
+         kind: kind,
+         mode: mode,
+         drafts: if(kind == :release, do: drafts(written), else: %{}),
+         base: base,
+         file: file,
+         base_all: base_all,
+         file_all: file_all,
+         keys: keys,
+         names: Map.new(keyed, fn {key, data, _existing} -> {key, data["name"]} end),
+         calls:
+           Map.new(records, fn {key, record} ->
+             {key,
+              record |> CallTargets.called_ids() |> Enum.filter(&(&1 in keys)) |> Enum.uniq()}
+           end)
+       }}
+    end
+  end
+
+  # `pipelines` with the file's `records` (key => record) laid over them,
+  # the records `keep?` refuses left out, in evaluation order.
+  defp lay_over(pipelines, records, keep?) do
+    over = Map.new(records)
+
+    pipelines
+    |> Enum.reject(&Map.has_key?(over, to_string(&1.id)))
+    |> Kernel.++(for {_key, record} <- records, keep?.(record), do: record)
+    |> Enum.sort_by(&{&1.priority, &1.name})
+  end
+
+  defp pick_kind(%{release: %{}}), do: :release
+  defp pick_kind(_parsed), do: :pipelines
+
+  # Create only leaves a pipeline the tenant has as it is.
+  defp skipped?({_key, _data, existing}, :create_only), do: existing != nil
+  defp skipped?(_keyed, _mode), do: false
+
+  defp drafts(keyed) do
+    for {key, _data, %{} = existing} <- keyed,
+        existing.revision != existing.released_revision,
+        into: %{},
+        do: {key, existing.revision}
+  end
+
+  @doc """
+  The key a file's pipeline or test goes by while what of the file to
+  import is chosen: the id of the record here it writes over, else the
+  file's id, else `"name:"` and its name.
+  """
+  @spec pick_key(map(), map() | nil) :: String.t()
+  def pick_key(_data, %{id: id}), do: to_string(id)
+  def pick_key(%{"id" => id}, nil) when is_binary(id) and id != "", do: id
+  def pick_key(data, nil), do: "name:#{data["name"]}"
+
+  defp read_for_picks(data, tenant_id, keep_access?) do
+    with {:ok, parsed} <- parse_input(data),
+         {:ok, version} <- validate_format_version(parsed),
+         {:ok, parsed} <- migrate_format(parsed, version) do
+      keep_access(to_flow(parsed, tenant_id), tenant_id, keep_access?)
+    else
+      {:error, errors} -> {:error, List.wrap(errors)}
+    end
+  end
+
+  defp tenant_pipelines(tenant_id) do
+    case Ash.read(Pipeline, authorize?: false, tenant: tenant_id) do
+      {:ok, rows} ->
+        {:ok, rows}
+
+      {:error, error} ->
+        Logger.error("Failed to read the pipelines of tenant #{tenant_id}: #{inspect(error)}")
+        {:error, ["The pipelines here could not be read."]}
+    end
+  end
+
+  # `served/2` logs its own failure.
+  defp base_pipelines(kind, tenant_id) do
+    case Releases.served(tenant_id, if(kind == :release, do: :live, else: :saved)) do
+      {:ok, pipelines, _unreadable} -> {:ok, pipelines}
+      :error -> {:error, ["The #{base_word(kind)} pipelines could not be read."]}
+    end
+  end
+
+  defp base_word(:release), do: "live"
+  defp base_word(:pipelines), do: "saved"
+
+  defp keyed_pipelines(pipelines, rows) do
+    by_id = Map.new(rows, &{&1.id, &1})
+    by_name = Map.new(rows, &{&1.name, &1})
+
+    named =
+      for %{"name" => name} = data <- pipelines, is_binary(name) do
+        {data, find_existing(data, by_id, by_name)}
+      end
+
+    named
+    |> Enum.map(fn {data, existing} -> pick_key(data, existing) end)
+    |> unique_keys()
+    |> Enum.zip_with(named, fn key, {data, existing} -> {key, data, existing} end)
+  end
+
+  # Two entries of a file can match the same record here (or share a name
+  # and have no id): the second and later take `#2`, `#3`, so that one tick
+  # never stands for two of them. The file's order decides, the same in the
+  # preview and in Apply.
+  defp unique_keys(keys) do
+    keys
+    |> Enum.map_reduce(%{}, fn key, seen ->
+      n = Map.get(seen, key, 0) + 1
+      {if(n == 1, do: key, else: "#{key}##{n}"), Map.put(seen, key, n)}
+    end)
+    |> elem(0)
+  end
+
+  # The record an import of `data` writes under `mode`, built and not
+  # written. One that the save check refuses is built as well: the preview
+  # says why.
+  defp file_record(existing, data, tenant_id, actor, key, mode) do
+    {:ok, record} =
+      existing
+      |> pipeline_changeset(data, tenant_id, actor, mode)
+      |> Ash.Changeset.apply_attributes(force?: true)
+
+    %{record | id: key, revision: nil}
+  end
+
+  # `:leave_out` (keys) and `:picks` (key => changes) of a file's
+  # pipelines: the file without the pipelines left out, each picked change
+  # of the others put back as it is here (`ChangeRevert`; live for a
+  # release, saved otherwise), then the save check on what is left, so
+  # that nothing is written when one would be refused. The preview answers
+  # for what is ticked: the pipelines left out are not previewed, the
+  # picked changes are put back, and a refusal of those is one of the
+  # preview's errors. Its own save check follows.
+  defp preview_picks(parsed, tenant_id, mode, opts) do
+    case pick_pipelines(parsed, tenant_id, opts[:actor], mode, Keyword.put(opts, :check?, false)) do
+      {:ok, picked} -> picked
+      {:error, errors} -> %{parsed | errors: parsed.errors ++ errors}
+    end
+  end
+
+  defp pick_pipelines(%{pipelines: [_ | _]} = parsed, tenant_id, actor, mode, opts) do
+    leave_out = MapSet.new(Keyword.get(opts, :leave_out, []))
+
+    picks =
+      opts |> Keyword.get(:picks, %{}) |> Map.reject(fn {_key, changes} -> changes == [] end)
+
+    kind = pick_kind(parsed)
+
+    if MapSet.size(leave_out) == 0 and picks == %{} do
+      {:ok, parsed}
+    else
+      # Each entry carries its place in the file, so that what is kept
+      # stays in the file's order; a pipeline without a name is not keyed
+      # and stays where it is, for the preview to say what is wrong with it.
+      placed = parsed.pipelines |> Enum.with_index() |> Enum.map(&place/1)
+      unnamed = Enum.reject(placed, &match?(%{"name" => name} when is_binary(name), &1))
+
+      with {:ok, rows} <- tenant_pipelines(tenant_id),
+           {:ok, base} <- revert_base(kind, tenant_id),
+           kept = Enum.reject(keyed_pipelines(placed, rows), &(elem(&1, 0) in leave_out)),
+           :ok <- some_kept(kind, kept),
+           {:ok, kept} <- revert_picks(kept, picks, {kind, base}, mode, tenant_id, actor),
+           :ok <-
+             if(Keyword.get(opts, :check?, true),
+               do: check_kept(kept, tenant_id, mode, actor),
+               else: :ok
+             ) do
+        pipelines =
+          (Enum.map(kept, &elem(&1, 1)) ++ unnamed)
+          |> Enum.sort_by(&Map.get(&1, @place_key))
+          |> Enum.map(&unplace/1)
+
+        {:ok, %{parsed | pipelines: pipelines}}
+      end
+    end
+  end
+
+  defp pick_pipelines(parsed, _tenant_id, _actor, _mode, _opts), do: {:ok, parsed}
+
+  defp place({%{} = data, index}), do: Map.put(data, @place_key, index)
+  defp place({other, index}), do: %{@place_key => index, @unplaced_key => other}
+
+  defp unplace(%{@unplaced_key => other}), do: other
+  defp unplace(data), do: Map.delete(data, @place_key)
+
+  # A release's picks go back to what is live. A plain file's go back to
+  # the record it writes over (`revert_picks/6`), so nothing is read.
+  defp revert_base(:release, tenant_id), do: base_pipelines(:release, tenant_id)
+  defp revert_base(:pipelines, _tenant_id), do: {:ok, []}
+
+  # A release holds what is imported: one of nothing is no release. A
+  # plain file may leave out every pipeline and import its tests.
+  defp some_kept(:release, []),
+    do: {:error, ["Nothing to import: every pipeline of the release is left out."]}
+
+  defp some_kept(_kind, _kept), do: :ok
+
+  defp revert_picks(kept, picks, {kind, base}, mode, tenant_id, actor) do
+    base = Map.new(base, &{to_string(&1.id), &1})
+
+    Enum.reduce_while(kept, {:ok, []}, fn {key, data, existing} = keyed, {:ok, acc} ->
+      # A release's picks go back to what is live; a plain file's to the
+      # saved record it writes over, served or disabled.
+      old = if kind == :release, do: base[key], else: existing
+
+      case revert_pick(
+             data,
+             picks_of(keyed, picks, mode),
+             existing,
+             old,
+             kind,
+             mode,
+             tenant_id,
+             actor
+           ) do
+        {:ok, data} -> {:cont, {:ok, [{key, data, existing} | acc]}}
+        {:error, message} -> {:halt, {:error, [message]}}
+      end
+    end)
+    |> case do
+      {:ok, kept} -> {:ok, Enum.reverse(kept)}
+      error -> error
+    end
+  end
+
+  # Create only does not write a pipeline the tenant has: nothing of it to
+  # keep.
+  defp picks_of({key, _data, _existing} = keyed, picks, mode),
+    do: if(skipped?(keyed, mode), do: [], else: Map.get(picks, key, []))
+
+  defp revert_pick(data, [], _existing, _old, _kind, _mode, _tenant_id, _actor), do: {:ok, data}
+
+  defp revert_pick(data, _picks, _existing, nil, kind, _mode, _tenant_id, _actor) do
+    message =
+      "#{data["name"]}: it is not #{base_word(kind)} here, so there is nothing of its own to keep"
+
+    Logger.error("Import: #{message}")
+    {:error, message}
+  end
+
+  # The file's record before its Calls are remapped: a step kept as it is
+  # here holds this tenant's ids, which the import's remap leaves alone.
+  defp revert_pick(data, picks, existing, old, _kind, mode, tenant_id, actor) do
+    new = file_record(existing, data, tenant_id, actor, to_string(old.id), mode)
+
+    case ChangeRevert.revert(old, new, picks) do
+      {:ok, attrs} ->
+        {:ok,
+         Enum.reduce(attrs, data, fn
+           {field, value}, acc when value == :erlang.map_get(field, new) ->
+             acc
+
+           # nil reads as "the file does not say": a default would fill it
+           # on an overwrite, and a merge would drop it. Kept as stated.
+           {field, nil}, acc ->
+             acc
+             |> Map.put(to_string(field), nil)
+             |> Map.update(@kept_nil_key, [field], &[field | &1])
+
+           {field, value}, acc ->
+             Map.put(acc, to_string(field), value)
+         end)}
+
+      {:error, reason} ->
+        Logger.error("Import: changes #{inspect(picks)} of #{data["name"]}: #{inspect(reason)}")
+        {:error, "#{data["name"]}: #{revert_refusal(reason)}"}
+    end
+  end
+
+  defp revert_refusal({:unknown_change, pick}), do: "#{pick} is no change of the file's"
+  defp revert_refusal({:no_place, id}), do: "step #{id} has no place to go back to"
+
+  defp check_kept(kept, tenant_id, mode, actor) do
+    case Enum.flat_map(kept, fn {_key, data, existing} = keyed ->
+           if skipped?(keyed, mode),
+             do: [],
+             else: save_check_errors(existing, data, tenant_id, mode, actor)
+         end) do
+      [] -> :ok
+      errors -> {:error, errors}
+    end
+  end
+
+  # `:leave_out_tests`: the keys (`pick_key/2`) of the file's tests not to
+  # import. `{:ok, parsed}` without them; `{:error, errors}` when the tests
+  # here, which the keys name, cannot be read.
+  defp drop_tests(parsed, tenant_id, opts) do
+    case Keyword.get(opts, :leave_out_tests, []) do
+      [] ->
+        {:ok, parsed}
+
+      keys ->
+        leave_out = MapSet.new(keys)
+
+        with {:ok, by_id, by_name} <- tenant_tests(tenant_id) do
+          kept =
+            parsed.tests
+            |> Enum.zip(test_keys(parsed.tests, by_id, by_name))
+            |> Enum.reject(fn {_data, key} -> key in leave_out end)
+            |> Enum.map(&elem(&1, 0))
+
+          {:ok, %{parsed | tests: kept}}
+        end
+    end
+  end
+
+  # Each test of the file with its key (`pick_key/2`), made unique as a
+  # pipeline's is; an entry that is no mapping has none.
+  defp test_keys(tests, by_id, by_name) do
+    keys =
+      for data <- tests, is_map(data), do: pick_key(data, find_existing(data, by_id, by_name))
+
+    {keyed, []} =
+      Enum.map_reduce(tests, unique_keys(keys), fn
+        data, [key | rest] when is_map(data) -> {key, rest}
+        _other, rest -> {nil, rest}
+      end)
+
+    keyed
+  end
+
+  defp tenant_tests(tenant_id) do
+    case Ash.read(TestResource, authorize?: false, tenant: tenant_id) do
+      {:ok, tests} ->
+        {:ok, Map.new(tests, &{&1.id, &1}), Map.new(tests, &{&1.name, &1})}
+
+      {:error, error} ->
+        Logger.error("Failed to read the tests of tenant #{tenant_id}: #{inspect(error)}")
+        {:error, ["The tests here could not be read."]}
+    end
+  end
+
+  # The settings sections an import applies, in the order it applies them
+  # (`do_import_settings/4`); a file's other keys are not read.
+  @settings_sections ~w(recording protocol ssl rate_limits pool masking redaction retention
+                        storage connection_quota monitor store testing tree_views reverse_proxy)
+
+  # `:leave_out_settings`: `"<section>"` leaves a section of the settings
+  # block out, `"<section>.<field>"` one field of it, which then stays as
+  # it is here (an update writes only the fields it is given).
+  defp drop_settings(%{settings: %{} = settings} = parsed, opts) do
+    case Keyword.get(opts, :leave_out_settings, []) do
+      [] ->
+        parsed
+
+      leave_out ->
+        settings = Enum.reduce(leave_out, settings, &drop_setting/2)
+        kept? = Enum.any?(@settings_sections, &section_kept?(Map.get(settings, &1)))
+        %{parsed | settings: if(kept?, do: settings)}
+    end
+  end
+
+  defp drop_settings(parsed, _opts), do: parsed
+
+  defp drop_setting(pick, settings) do
+    case String.split(pick, ".", parts: 2) do
+      [section] ->
+        Map.delete(settings, section)
+
+      [section, field] ->
+        case settings do
+          %{^section => %{} = fields} -> Map.put(settings, section, Map.delete(fields, field))
+          _other -> settings
+        end
+    end
+  end
+
+  defp section_kept?(nil), do: false
+  defp section_kept?(%{} = fields), do: map_size(fields) > 0
+  defp section_kept?(_malformed), do: true
+
+  # What a file's settings block would change here, per section, field by
+  # field: `[%{section:, fields: [%{field:, from:, to:}]}]` in the order
+  # they are applied, the fields that hold what the tenant has left out,
+  # as are the fields this installation does not write (retired, or
+  # licensed and not enabled). `nil` when the tenant cannot be read, and
+  # for no block.
+  defp settings_changes(nil, _tenant_id), do: nil
+
+  defp settings_changes(settings, tenant_id) do
+    case Ash.get(Tenant, tenant_id, authorize?: false) do
+      {:ok, tenant} ->
+        for section <- @settings_sections, %{} = fields <- [Map.get(settings, section)] do
+          %{section: section, fields: changed_settings(fields, tenant)}
+        end
+
+      {:error, error} ->
+        Logger.error(
+          "Import preview: cannot read tenant #{tenant_id}'s settings: #{inspect(error)}"
+        )
+
+        nil
+    end
+  end
+
+  defp changed_settings(fields, tenant) do
+    known = MapSet.new(Tenant.settings_fields(), &Atom.to_string/1)
+
+    atoms =
+      for {field, value} <- fields, field in known, into: %{} do
+        {String.to_existing_atom(field), value}
+      end
+
+    {written, _stripped} = Tenant.strip_unlicensed_settings(atoms)
+
+    written
+    |> Enum.sort()
+    |> Enum.flat_map(fn {field, value} ->
+      from = comparable(Map.get(tenant, field))
+      to = comparable(value)
+      if from == to, do: [], else: [%{field: Atom.to_string(field), from: from, to: to}]
+    end)
+  end
+
+  # One shape for a value as the tenant holds it and as the file states
+  # it: string keys and strings for atoms, as the file reads.
+  defp comparable(value) do
+    value |> Jason.encode!() |> Jason.decode!()
+  rescue
+    _not_json -> value
+  end
+
   @doc """
   Applies an import with the specified mode.
 
@@ -174,6 +693,17 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
   `keep_access: true` writes the file's access blocks only for a pipeline
   the tenant does not have yet: one it has keeps its own (`keep_access/3`).
+
+  What of the file to import (`pick_sides/3`): `:leave_out`, the keys
+  (`pick_key/2`) of its pipelines not to import, and `:picks`, a key with
+  the changes (`Pipelines.ChangeRevert`) of that pipeline to keep as they
+  are here, live for a release (which then holds what is imported) and
+  saved for any other file; under Create only a pipeline the tenant has is
+  skipped whatever its picks. A picked change that cannot be put back, or
+  a pipeline the save check would refuse after the picks, refuses the
+  import before anything is written. `:leave_out_tests` holds the keys of
+  the tests not to import, `:leave_out_settings` the settings sections
+  (`"masking"`) and fields (`"masking.mask_headers"`) to leave as they are.
   """
   def apply_import(data, tenant_id, mode, opts \\ []) do
     actor = opts[:actor]
@@ -183,13 +713,16 @@ defmodule AlterneraProxy.ExportImport.Importer do
          {:ok, parsed} <- migrate_format(parsed, version),
          parsed = parsed |> to_flow(tenant_id) |> require_release_control(tenant_id),
          :ok <- refuse_unrecognised(parsed),
-         {:ok, parsed} <- keep_access(parsed, tenant_id, Keyword.get(opts, :keep_access, false)) do
-      mode = release_mode(parsed, mode)
+         {:ok, parsed} <- keep_access(parsed, tenant_id, Keyword.get(opts, :keep_access, false)),
+         mode = release_mode(parsed, mode),
+         {:ok, parsed} <- pick_pipelines(parsed, tenant_id, actor, mode, opts),
+         {:ok, parsed} <- drop_tests(parsed, tenant_id, opts) do
+      parsed = drop_settings(parsed, opts)
 
       results = %{
         tests: %{created: 0, updated: 0, skipped: 0, failed: 0, errors: []},
         pipelines: %{created: 0, updated: 0, skipped: 0, failed: 0, errors: []},
-        settings: %{updated: 0, failed: 0, errors: []}
+        settings: %{updated: 0, unchanged: 0, failed: 0, errors: []}
       }
 
       include_tests = Keyword.get(opts, :include_tests, true)
@@ -888,7 +1421,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
     scope = MaskingAccess.scope(opts[:actor], tenant_id)
 
     {test_summary, test_changes, test_errors} =
-      preview_tests(parsed.tests, tenant_id, mode, scope)
+      preview_tests(parsed.tests, tenant_id, mode, scope, opts)
 
     refused = context_refusals(parsed.pipelines, tenant_id)
 
@@ -928,81 +1461,89 @@ defmodule AlterneraProxy.ExportImport.Importer do
         pipelines: pipeline_summary,
         settings: settings_summary
       },
-      changes: changes
+      changes: changes,
+      # The whole block, what is left out included: the page ticks it
+      # there and must be able to untick it.
+      settings_changes:
+        settings_changes(Map.get(parsed, :all_settings, parsed.settings), tenant_id)
     }
 
     {:ok, preview}
   end
 
-  defp preview_tests(tests, tenant_id, mode, scope) do
-    summary = %{create: 0, update: 0, skip: 0}
-    changes = []
-    errors = []
+  # A test the page leaves out (`:leave_out_tests`) is still listed, marked
+  # `left_out: true`, so that it can be ticked back in; it is not counted
+  # and none of its errors stand in the way.
+  defp preview_tests(tests, tenant_id, mode, scope, opts) do
+    leave_out = MapSet.new(Keyword.get(opts, :leave_out_tests, []))
 
-    existing_tests =
-      case Ash.read(TestResource, authorize?: false, tenant: tenant_id) do
-        {:ok, results} ->
-          results
-
-        {:error, error} ->
-          Logger.error("Failed to read existing tests for preview: #{inspect(error)}")
-          []
+    {existing_by_id, existing_by_name} =
+      case tenant_tests(tenant_id) do
+        {:ok, by_id, by_name} -> {by_id, by_name}
+        # Logged by `tenant_tests/1`.
+        {:error, _logged} -> {%{}, %{}}
       end
 
-    existing_by_id = Map.new(existing_tests, fn t -> {t.id, t} end)
-
-    existing_by_name =
-      Map.new(existing_tests, fn t -> {t.name, t} end)
+    keys = test_keys(tests, existing_by_id, existing_by_name)
 
     {summary, changes, errors} =
-      Enum.reduce(tests, {summary, changes, errors}, fn test_data, {sum, ch, errs} ->
-        name = test_data["name"]
+      tests
+      |> Enum.zip(keys)
+      |> Enum.reduce({%{create: 0, update: 0, skip: 0}, [], []}, fn {test_data, key},
+                                                                    {sum, ch, errs} ->
         existing = find_existing(test_data, existing_by_id, existing_by_name)
+        {count, change, own_errors} = preview_test(test_data, existing, mode, scope)
 
-        errs = unresolved_body_errors(test_data, errs)
-        errs = masked_create_errors(test_data, existing, errs)
-        errs = status_code_errors(test_data, existing, mode, errs)
-
-        cond do
-          name == nil ->
-            {sum, ch, ["Test missing required field: name" | errs]}
-
-          # Probes are unfinished and flagged off: the import skips them.
-          probe_refused?(test_data) ->
-            {%{sum | skip: sum.skip + 1}, ch, errs}
-
-          # `:create_only` leaves a record the tenant already has exactly as
-          # it is, so there is nothing to show a diff of.
-          existing != nil and mode == :create_only ->
-            {%{sum | skip: sum.skip + 1}, ch, errs}
-
-          existing != nil ->
-            # The diff shows what is stored, so it is taken against the test
-            # as this caller may read it. A file exported masked then
-            # compares equal where its mask tokens stand for stored values.
-            diff = compute_test_diff(test_data, TestMasking.mask(existing, scope), mode, scope)
-
-            if map_size(diff) == 0 do
-              # No actual changes — skip
-              {%{sum | skip: sum.skip + 1}, ch, errs}
-            else
-              change = %{
-                resource_type: "test",
-                name: name,
-                action: :update,
-                diff: diff
-              }
-
-              {%{sum | update: sum.update + 1}, [change | ch], errs}
-            end
-
-          true ->
-            change = %{resource_type: "test", name: name, action: :create, diff: %{}}
-            {%{sum | create: sum.create + 1}, [change | ch], errs}
+        if test_data["name"] != nil and key in leave_out do
+          change = change && Map.merge(change, %{key: key, left_out: true})
+          {sum, List.wrap(change) ++ ch, errs}
+        else
+          sum = if count, do: Map.update!(sum, count, &(&1 + 1)), else: sum
+          change = change && Map.merge(change, %{key: key, left_out: false})
+          {sum, List.wrap(change) ++ ch, own_errors ++ errs}
         end
       end)
 
     {summary, Enum.reverse(changes), Enum.reverse(errors)}
+  end
+
+  # One test of the file: what it counts as (`:create`, `:update`, `:skip`
+  # or nil), its change for the list (or nil) and its errors, last first.
+  defp preview_test(test_data, existing, mode, scope) do
+    name = test_data["name"]
+
+    errs =
+      []
+      |> then(&unresolved_body_errors(test_data, &1))
+      |> then(&masked_create_errors(test_data, existing, &1))
+      |> then(&status_code_errors(test_data, existing, mode, &1))
+
+    cond do
+      name == nil ->
+        {nil, nil, ["Test missing required field: name" | errs]}
+
+      # Probes are unfinished and flagged off: the import skips them.
+      probe_refused?(test_data) ->
+        {:skip, nil, errs}
+
+      # `:create_only` leaves a record the tenant already has exactly as
+      # it is, so there is nothing to show a diff of.
+      existing != nil and mode == :create_only ->
+        {:skip, nil, errs}
+
+      existing != nil ->
+        # The diff shows what is stored, so it is taken against the test
+        # as this caller may read it. A file exported masked then
+        # compares equal where its mask tokens stand for stored values.
+        diff = compute_test_diff(test_data, TestMasking.mask(existing, scope), mode, scope)
+
+        if map_size(diff) == 0,
+          do: {:skip, nil, errs},
+          else: {:update, %{resource_type: "test", name: name, action: :update, diff: diff}, errs}
+
+      true ->
+        {:create, %{resource_type: "test", name: name, action: :create, diff: %{}}, errs}
+    end
   end
 
   # A body that is still a reference map after resolution cannot be imported:
@@ -1878,23 +2419,32 @@ defmodule AlterneraProxy.ExportImport.Importer do
       {:update_reverse_proxy, settings["reverse_proxy"]}
     ]
 
-    {_tenant, updated, errors} =
-      Enum.reduce(groups, {tenant, 0, []}, fn
+    {_tenant, updated, unchanged, errors} =
+      Enum.reduce(groups, {tenant, 0, 0, []}, fn
         {_action, nil}, acc ->
           acc
 
-        {action, params}, {tenant, updated, errors} when not is_map(params) ->
-          {tenant, updated,
+        {action, params}, {tenant, updated, unchanged, errors} when not is_map(params) ->
+          {tenant, updated, unchanged,
            ["#{group_name(action)}: expected an object, got #{describe(params)}" | errors]}
 
-        {action, params}, {tenant, updated, errors} ->
-          case apply_settings_update(tenant, action, params, actor) do
-            {:ok, tenant} ->
-              {tenant, updated + 1, errors}
+        {action, params}, {tenant, updated, unchanged, errors} ->
+          # A group whose every setting holds what the tenant has changes
+          # nothing: it is not written, as the preview shows it
+          # (`settings_changes/2`), and is counted as unchanged.
+          if changed_settings(params, tenant) == [] do
+            {tenant, updated, unchanged + 1, errors}
+          else
+            case apply_settings_update(tenant, action, params, actor) do
+              {:ok, tenant} ->
+                {tenant, updated + 1, unchanged, errors}
 
-            {:error, error} ->
-              Logger.error("Failed to apply #{action} settings: #{inspect(error)}")
-              {tenant, updated, ["#{group_name(action)}: #{one_line(error)}" | errors]}
+              {:error, error} ->
+                Logger.error("Failed to apply #{action} settings: #{inspect(error)}")
+
+                {tenant, updated, unchanged,
+                 ["#{group_name(action)}: #{one_line(error)}" | errors]}
+            end
           end
       end)
 
@@ -1902,6 +2452,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
     results
     |> put_in([:settings, :updated], updated)
+    |> put_in([:settings, :unchanged], unchanged)
     |> put_in([:settings, :failed], length(errors))
     |> put_in([:settings, :errors], errors)
   end
@@ -2111,6 +2662,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
         :overwrite_all ->
           data |> pipeline_params() |> with_defaults(pipeline_defaults(data, tenant_id))
       end
+      |> Map.merge(Map.new(Map.get(data, @kept_nil_key, []), &{&1, nil}))
 
     opts = build_ash_opts(tenant_id, actor)
     Ash.Changeset.for_update(existing, :update, params, pipeline_import_opts(opts))

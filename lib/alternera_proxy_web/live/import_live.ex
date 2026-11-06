@@ -5,6 +5,8 @@ defmodule AlterneraProxyWeb.ImportLive do
 
   alias AlterneraProxy.ExportImport.Importer
   alias AlterneraProxyWeb.Components.VersionDiff
+  alias AlterneraProxyWeb.ImportLive.PipelinePick
+  alias AlterneraProxyWeb.ImportLive.RecordPick
   alias AlterneraProxyWeb.LiveUserAuth
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.TestWriteAccess
@@ -30,6 +32,9 @@ defmodule AlterneraProxyWeb.ImportLive do
       |> assign(:can_import_pipelines, true)
       |> assign(:include_settings, true)
       |> assign(:keep_access, false)
+      |> assign(:pipeline_pick, nil)
+      |> assign(:tests_left_out, MapSet.new())
+      |> assign(:settings_left_out, MapSet.new())
       |> assign(:results, nil)
       |> assign(:error, nil)
 
@@ -296,9 +301,9 @@ defmodule AlterneraProxyWeb.ImportLive do
             <% total_unchanged =
               Map.get(@preview.summary.tests, :skip, 0) +
                 Map.get(@preview.summary.pipelines, :skip, 0) %>
-            <%!-- A settings block is applied whole, never diffed, so it is its
-                  own tile rather than a line in Changed. --%>
-            <% total_settings = Map.get(@preview.summary[:settings] || %{}, :update, 0) %>
+            <%!-- The settings the import changes, those left out not
+                  counted; listed under the tiles. --%>
+            <% total_settings = settings_count(@preview, @settings_left_out) %>
             <div class="grid grid-cols-4 gap-4 mb-6">
               <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4 text-center">
                 <p class="text-2xl font-bold text-green-600 dark:text-green-400">
@@ -358,7 +363,9 @@ defmodule AlterneraProxyWeb.ImportLive do
               <div id="import-preview-nothing-to-do" class="text-center py-6 mb-6">
                 <span class="hero-check-circle w-10 h-10 mx-auto text-green-400 mb-2" />
                 <p class="text-sm text-gray-600 dark:text-gray-300">
-                  {nothing_to_do_text(@import_mode)}
+                  {if left_out_any?(assigns),
+                    do: "Nothing left to import: everything the file would change is left out.",
+                    else: nothing_to_do_text(@import_mode)}
                 </p>
               </div>
             <% end %>
@@ -372,7 +379,9 @@ defmodule AlterneraProxyWeb.ImportLive do
               Enum.any?(@preview.changes, &(&1.resource_type == "pipeline")) or
                 Map.get(@preview.summary.pipelines, :skip, 0) > 0 or
                 Map.get(@preview.summary.pipelines, :create, 0) > 0 %>
-            <% has_settings = total_settings > 0 %>
+            <% has_settings =
+              Map.get(@preview.summary[:settings] || %{}, :update, 0) > 0 or
+                (@preview[:settings_changes] || []) != [] %>
             <%= if Enum.any?([has_tests, has_pipelines, has_settings]) do %>
               <div class="flex items-center gap-4 mb-6 p-3 bg-gray-50 dark:bg-gray-700/50 rounded-lg">
                 <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Include:</span>
@@ -454,13 +463,28 @@ defmodule AlterneraProxyWeb.ImportLive do
               </div>
             <% end %>
 
-            <%!-- Changes list with diffs --%>
+            <PipelinePick.section
+              :if={@pipeline_pick && @include_pipelines}
+              state={@pipeline_pick}
+            />
+
+            <% test_changes = Enum.filter(@preview.changes, &(&1.resource_type == "test")) %>
+            <RecordPick.tests :if={@include_tests and test_changes != []} changes={test_changes} />
+
+            <RecordPick.settings
+              :if={@include_settings and is_list(@preview[:settings_changes])}
+              sections={@preview.settings_changes}
+              left_out={@settings_left_out}
+            />
+
+            <%!-- The pipelines' changes as a flat list, only where their
+                  comparison above could not be read; tests and settings
+                  have theirs above. --%>
             <% visible_changes =
               Enum.filter(@preview.changes, fn change ->
                 case change.resource_type do
-                  "test" -> @include_tests
-                  "pipeline" -> @include_pipelines
-                  "tenant_settings" -> @include_settings
+                  "test" -> false
+                  "pipeline" -> @include_pipelines and is_nil(@pipeline_pick)
                   _ -> true
                 end
               end) %>
@@ -561,8 +585,14 @@ defmodule AlterneraProxyWeb.ImportLive do
               <button
                 type="button"
                 phx-click="apply_import"
-                disabled={!@preview.valid}
-                title={if @preview.valid, do: nil, else: "Fix the errors above first"}
+                disabled={!@preview.valid or PipelinePick.nothing_kept?(@pipeline_pick)}
+                title={
+                  cond do
+                    not @preview.valid -> "Fix the errors above first"
+                    PipelinePick.nothing_kept?(@pipeline_pick) -> "Every pipeline is left out"
+                    true -> nil
+                  end
+                }
                 class="alternera-btn alternera-btn-primary"
               >
                 Apply Import
@@ -625,6 +655,9 @@ defmodule AlterneraProxyWeb.ImportLive do
                 <div class="text-xs text-gray-700 dark:text-gray-300 space-y-1">
                   <p id="import-results-settings">
                     Updated: {Map.get(@results[:settings] || %{}, :updated, 0)}
+                  </p>
+                  <p id="import-results-settings-unchanged">
+                    Unchanged: {Map.get(@results[:settings] || %{}, :unchanged, 0)}
                   </p>
                   <p>Failed: {Map.get(@results[:settings] || %{}, :failed, 0)}</p>
                 </div>
@@ -800,6 +833,9 @@ defmodule AlterneraProxyWeb.ImportLive do
       socket
       |> assign(:step, :upload)
       |> assign(:preview, nil)
+      |> assign(:pipeline_pick, nil)
+      |> assign(:tests_left_out, MapSet.new())
+      |> assign(:settings_left_out, MapSet.new())
       |> assign(:error, nil)
       |> allow_upload(:import_file,
         accept: :any,
@@ -811,8 +847,50 @@ defmodule AlterneraProxyWeb.ImportLive do
   end
 
   @impl true
-  def handle_event("toggle_keep_access", _params, socket),
-    do: {:noreply, assign(socket, :keep_access, not socket.assigns.keep_access)}
+  def handle_event("toggle_keep_access", _params, socket) do
+    socket = assign(socket, :keep_access, not socket.assigns.keep_access)
+    # The access a pipeline lands with changes the comparison and the
+    # preview's checks.
+    {:noreply, socket |> revalidate() |> load_pipeline_pick()}
+  end
+
+  # A test of the file left out of the import, or taken back in. The
+  # preview lists it still, marked, and counts and checks what is kept.
+  def handle_event("leave_out_test", %{"key" => key}, %{assigns: %{preview: %{}}} = socket)
+      when is_binary(key) do
+    {:noreply,
+     socket
+     |> assign(:tests_left_out, RecordPick.flip(socket.assigns.tests_left_out, key))
+     |> revalidate()}
+  end
+
+  # A section of the settings block (`"masking"`) or one field of it
+  # (`"masking.mask_headers"`) left as it is here, or taken back in.
+  def handle_event("leave_out_setting", %{"pick" => pick}, %{assigns: %{preview: %{}}} = socket)
+      when is_binary(pick) do
+    {:noreply,
+     socket
+     |> assign(:settings_left_out, RecordPick.flip(socket.assigns.settings_left_out, pick))
+     |> revalidate()}
+  end
+
+  def handle_event(event, params, %{assigns: %{pipeline_pick: %{} = pick}} = socket)
+      when event in ~w(toggle lane_all text pick pick_all take_out) do
+    case PipelinePick.handle(event, params, pick) do
+      {:ok, new_pick} ->
+        socket = assign(socket, :pipeline_pick, new_pick)
+
+        # What is ticked changes what is written: the preview's checks are
+        # run again on that.
+        if PipelinePick.apply_opts(new_pick) == PipelinePick.apply_opts(pick),
+          do: {:noreply, socket},
+          else: {:noreply, revalidate(socket)}
+
+      :error ->
+        Logger.warning("Import: ignoring #{inspect(event)} (#{inspect(params)})")
+        {:noreply, socket}
+    end
+  end
 
   def handle_event("apply_import", _params, %{assigns: %{preview: %{valid: false}}} = socket) do
     {:noreply, assign(socket, :error, "Fix the errors in the preview before applying")}
@@ -859,9 +937,10 @@ defmodule AlterneraProxyWeb.ImportLive do
     opts = [
       include_tests: socket.assigns.include_tests,
       include_pipelines: socket.assigns.include_pipelines,
-      include_settings: socket.assigns.include_settings,
-      keep_access: socket.assigns.keep_access
+      include_settings: socket.assigns.include_settings
     ]
+
+    opts = opts ++ pick_opts(socket.assigns)
 
     opts = Keyword.put(opts, :actor, socket.assigns.current_user)
 
@@ -883,9 +962,25 @@ defmodule AlterneraProxyWeb.ImportLive do
     (client_name |> Path.extname() |> String.downcase()) in @accepted_extensions
   end
 
+  # The preview again for what is ticked, the comparison left as it is.
+  defp revalidate(socket) do
+    %{import_data: data, import_tenant_id: tenant_id, current_user: actor} = socket.assigns
+    {:ok, mode} = Importer.mode_from_string(socket.assigns.import_mode)
+    opts = [actor: actor, mode: mode] ++ pick_opts(socket.assigns)
+
+    case Importer.validate(data, tenant_id, opts) do
+      {:ok, preview} ->
+        socket |> assign(:preview, preview) |> assign(:error, nil)
+
+      {:error, errors} ->
+        Logger.error("Import validation failed for tenant #{tenant_id}: #{inspect(errors)}")
+        assign(socket, :error, Enum.join(List.wrap(errors), ", "))
+    end
+  end
+
   defp validate_data(socket, data, tenant_id, actor) do
     {:ok, mode} = Importer.mode_from_string(socket.assigns.import_mode)
-    opts = [actor: actor, mode: mode]
+    opts = [actor: actor, mode: mode] ++ pick_opts(socket.assigns)
 
     case Importer.validate(data, tenant_id, opts) do
       {:ok, preview} ->
@@ -895,11 +990,71 @@ defmodule AlterneraProxyWeb.ImportLive do
          |> assign(:step, :preview)
          |> assign(:preview, preview)
          |> assign(:import_data, data)
-         |> assign(:error, nil)}
+         |> assign(:error, nil)
+         |> load_pipeline_pick()}
 
       {:error, errors} ->
         Logger.error("Import validation failed for tenant #{tenant_id}: #{inspect(errors)}")
         {:noreply, assign(socket, :error, Enum.join(List.wrap(errors), ", "))}
+    end
+  end
+
+  # The settings an import of what is ticked changes: each field that
+  # differs from the tenant's, unless it or its section is left out. When
+  # the tenant's settings could not be read (`settings_changes: nil`, logged
+  # by the importer) the block counts as one.
+  defp settings_count(%{settings_changes: sections}, left_out) when is_list(sections) do
+    Enum.sum(
+      for %{section: section, fields: fields} <- sections,
+          not MapSet.member?(left_out, section) do
+        Enum.count(fields, &(not MapSet.member?(left_out, "#{section}.#{&1.field}")))
+      end
+    )
+  end
+
+  defp settings_count(preview, _left_out),
+    do: Map.get(preview.summary[:settings] || %{}, :update, 0)
+
+  # Whether anything of the file is ticked to leave out.
+  defp left_out_any?(assigns) do
+    MapSet.size(assigns.tests_left_out) > 0 or MapSet.size(assigns.settings_left_out) > 0 or
+      (assigns.pipeline_pick != nil and MapSet.size(assigns.pipeline_pick.left_out) > 0)
+  end
+
+  # What is ticked, for `Importer.validate/3` and `Importer.apply_import/4`.
+  defp pick_opts(assigns) do
+    PipelinePick.apply_opts(assigns[:pipeline_pick]) ++
+      [
+        keep_access: assigns[:keep_access] == true,
+        leave_out_tests: MapSet.to_list(assigns[:tests_left_out] || MapSet.new()),
+        leave_out_settings: MapSet.to_list(assigns[:settings_left_out] || MapSet.new())
+      ]
+  end
+
+  # The file's pipelines compared with what they are written over (live for
+  # a release, saved under the mode otherwise), to choose what of them to
+  # import; what was ticked stays ticked when it is read again.
+  defp load_pipeline_pick(socket) do
+    %{import_tenant_id: tenant_id, current_user: user, import_data: data} = socket.assigns
+    {:ok, mode} = Importer.mode_from_string(socket.assigns.import_mode)
+
+    case PipelinePick.load(data, tenant_id, user,
+           keep_access: socket.assigns.keep_access,
+           mode: mode
+         ) do
+      {:ok, pick} ->
+        assign(
+          socket,
+          :pipeline_pick,
+          PipelinePick.carry_over(pick, socket.assigns.pipeline_pick)
+        )
+
+      {:error, message} ->
+        Logger.error(
+          "Import: the file's pipelines cannot be compared with this tenant's: #{message}"
+        )
+
+        socket |> assign(:pipeline_pick, nil) |> assign(:error, message)
     end
   end
 

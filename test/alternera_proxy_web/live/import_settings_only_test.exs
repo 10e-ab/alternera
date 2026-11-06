@@ -3,6 +3,11 @@ defmodule AlterneraProxyWeb.ImportSettingsOnlyTest do
   A settings-only file previewed as "Everything is up to date" with no
   Settings checkbox, was applied on Apply anyway, and the Results view had no
   card for it: the preview totals counted tests and pipelines only.
+
+  The Settings tile now counts the settings whose value changes, so a file
+  holding the tenant's own settings reads 0 and the settings list says so;
+  the toggle and the Results card stay, and Apply writes no group that
+  changes nothing (Results count them as unchanged).
   """
   use AlterneraProxyWeb.ConnCase, async: true
 
@@ -26,14 +31,18 @@ defmodule AlterneraProxyWeb.ImportSettingsOnlyTest do
     render_upload(upload, "settings.yaml")
     view |> form("#import-upload-form") |> render_submit()
 
-    html = render(view)
-    refute html =~ "Everything is up to date"
-    assert view |> element("#import-preview-settings") |> render() =~ ~r/>\s*1\s*</
+    assert view |> element("#import-preview-settings") |> render() =~ ~r/>\s*0\s*</
+    assert has_element?(view, "#import-settings-same")
     assert has_element?(view, "input[phx-click='toggle_include'][phx-value-group='settings']")
 
     view |> element("button[phx-click='apply_import']") |> render_click()
 
-    assert view |> element("#import-results-settings") |> render() =~ ~r/Updated: [1-9]/
+    # The tenant's own settings change nothing: no group is written.
+    assert view |> element("#import-results-settings") |> render() =~ "Updated: 0"
+
+    assert view |> element("#import-results-settings-unchanged") |> render() =~
+             ~r/Unchanged: [1-9]/
+
     assert render(view) =~ "Failed: 0"
   end
 end
