@@ -136,7 +136,7 @@ defmodule AlterneraProxy.SSL.TrustStoreTest do
       %{a: a, b: b, c: c} = ctx
 
       snapshot =
-        TrustStore.build([a.der, b.der, c.der], [row(b, :disabled), row(c, :removed)], [], [])
+        TrustStore.build([a.der, b.der, c.der], [row(b, :disabled), row(c, :disabled)], [], [])
 
       assert ders(snapshot.anchors) == [a.der]
 

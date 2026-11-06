@@ -87,16 +87,39 @@ defmodule AlterneraProxyWeb.TrustedRootsUiTest do
       assert der in TrustStore.anchor_ders(nil)
     end
 
-    test "remove hides a root under Removed, restore brings it back", %{conn: conn, a: a} do
+    test "a root turned off shows under Turned off and stays under All", %{
+      conn: conn,
+      a: a,
+      b: b
+    } do
       {:ok, view, _html} = live(conn, @admin)
 
-      view |> element("#{@tab}-remove-#{a.fingerprint_sha256}") |> render_click()
-      refute has_element?(view, "#{@tab}-root-#{a.fingerprint_sha256}")
+      view |> element("#{@tab}-toggle-#{a.fingerprint_sha256}") |> render_click()
 
-      view |> element("#{@tab}-filter-removed") |> render_click()
-      view |> element("#{@tab}-restore-#{a.fingerprint_sha256}") |> render_click()
-      view |> element("#{@tab}-filter-in_use") |> render_click()
-      assert has_element?(view, "#{@tab}-toggle-#{a.fingerprint_sha256}[aria-checked=true]")
+      view |> element("#{@tab}-filter-disabled") |> render_click()
+      assert has_element?(view, "#{@tab}-toggle-#{a.fingerprint_sha256}[aria-checked=false]")
+      refute has_element?(view, "#{@tab}-root-#{b.fingerprint_sha256}")
+
+      view |> element("#{@tab}-filter-all") |> render_click()
+      assert has_element?(view, "#{@tab}-root-#{a.fingerprint_sha256}")
+      assert has_element?(view, "#{@tab}-root-#{b.fingerprint_sha256}")
+      refute has_element?(view, "#{@tab}-filter-removed")
+    end
+
+    test "a row still holding the retired removed status shows as turned off", %{
+      conn: conn,
+      a: a
+    } do
+      {:ok, _} = TrustStore.set_root_status(a.fingerprint_sha256, :disabled)
+
+      AlterneraProxy.Repo.query!(
+        "UPDATE trusted_roots SET status = 'removed' WHERE fingerprint_sha256 = $1",
+        [a.fingerprint_sha256]
+      )
+
+      {:ok, view, _html} = live(conn, @admin)
+      view |> element("#{@tab}-filter-disabled") |> render_click()
+      assert has_element?(view, "#{@tab}-toggle-#{a.fingerprint_sha256}[aria-checked=false]")
     end
 
     test "search narrows the list", %{conn: conn, a: a, b: b} do

@@ -10,7 +10,7 @@ defmodule AlterneraProxy.SSL.TrustStore do
     * the roots of the host's store (`:public_key.cacerts_get/0`: the
       operating system's, or the file OTP was pointed at), each node its
       own;
-    * less every root an operator set `:disabled` or `:removed`
+    * less every root an operator set `:disabled`
       (`AlterneraProxy.SSL.TrustedRoot`);
     * less every certificate on the installation's blocklist
       (`AlterneraProxy.SSL.BlockedCertificate`);
@@ -367,7 +367,8 @@ defmodule AlterneraProxy.SSL.TrustStore do
   @doc """
   The roots of this node's host store, each described from its certificate
   (`RootCertificate`) and merged with what is known of it: `:status` and its
-  audit fields (`:enabled` when no decision was made), `:mozilla_removed`
+  audit fields (`:enabled` when no decision was made, `:disabled` for any
+  other status a row may still hold), `:mozilla_removed`
   with `:mozilla_removed_in` and `:mozilla_removal_ref`, `:blocked?`, and
   `:id`, the row's, or `nil`. By label. `:error` when the database cannot
   be read.
@@ -415,9 +416,9 @@ defmodule AlterneraProxy.SSL.TrustStore do
           }
 
         row ->
-          Map.take(row, [
+          row
+          |> Map.take([
             :id,
-            :status,
             :status_note,
             :status_changed_by,
             :status_changed_at,
@@ -428,6 +429,7 @@ defmodule AlterneraProxy.SSL.TrustStore do
             :mozilla_kept_by,
             :mozilla_kept_at
           ])
+          |> Map.put(:status, known_status(row.status))
       end
 
     root
@@ -436,18 +438,33 @@ defmodule AlterneraProxy.SSL.TrustStore do
     |> Map.put(:blocked?, MapSet.member?(blocked_fps, root.fingerprint_sha256))
   end
 
+  # The status a root is shown and counted with. A row written as
+  # `:removed` (a status that no longer exists: a node on older code during a
+  # rolling deploy, or a backup from before the migration) is not trusted,
+  # as `build/4` already treats it, so it reads as `:disabled`.
+  defp known_status(:enabled), do: :enabled
+  defp known_status(:disabled), do: :disabled
+
+  defp known_status(status) do
+    Logger.warning(
+      "[TrustStore] a trusted root has unknown status #{inspect(status)}; shown as disabled"
+    )
+
+    :disabled
+  end
+
   ## ── writes ──────────────────────────────────────────────────────────
 
   @doc """
-  Sets a root `:enabled`, `:disabled` or `:removed`, by its fingerprint: a
+  Sets a root `:enabled` or `:disabled`, by its fingerprint: a
   root of the host's store, or one Mozilla's removed list names. Options: `:note` (why),
   `:changed_by` (who, for the list). `{:error, :unknown_root}` for a root
   neither holds.
   """
-  @spec set_root_status(String.t(), :enabled | :disabled | :removed, keyword()) ::
+  @spec set_root_status(String.t(), :enabled | :disabled, keyword()) ::
           {:ok, TrustedRoot.t()} | {:error, term()}
   def set_root_status(fingerprint, status, opts \\ [])
-      when status in [:enabled, :disabled, :removed] do
+      when status in [:enabled, :disabled] do
     case write_root_status(fingerprint, status, opts) do
       {:ok, root} ->
         Logger.warning(

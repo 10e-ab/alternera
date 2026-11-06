@@ -104,6 +104,29 @@ defmodule AlterneraProxyWeb.JsonApi.TrustedRootsApiTest do
 
       refute ctx.a.der in TrustStore.anchor_ders(nil)
 
+      assert %{"count" => 3} =
+               admin.() |> get("/api/trusted-roots?status=in_use") |> json_response(200)
+
+      assert %{"roots" => [%{"fingerprint" => off}]} =
+               admin.() |> get("/api/trusted-roots?status=disabled") |> json_response(200)
+
+      assert off == ctx.a.fingerprint_sha256
+
+      assert %{"status" => "disabled"} =
+               admin.()
+               |> post(
+                 "/api/trusted-roots/status",
+                 body(%{fingerprint: ctx.b.fingerprint_sha256, status: "removed"})
+               )
+               |> json_response(201)
+
+      assert admin.()
+             |> post(
+               "/api/trusted-roots/status",
+               body(%{fingerprint: ctx.b.fingerprint_sha256, status: "hidden"})
+             )
+             |> json_response(400)
+
       assert %{"id" => id, "fingerprint" => fp} =
                admin.()
                |> post("/api/trusted-roots/blocked", body(%{certificate: ctx.c.cert_pem}))
