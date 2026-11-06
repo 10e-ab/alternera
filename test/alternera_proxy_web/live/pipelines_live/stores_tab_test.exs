@@ -573,6 +573,68 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTabTest do
 
       refute has_element?(view, "#pipelines-store-new-form")
     end
+
+    test "creates a store of the kind picked, not changed to it later", ctx do
+      AlterneraProxy.Licensing.put_test_override(:features, %{
+        synchronized_store: true,
+        persistent_store: true
+      })
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      view |> element("#pipelines-stores-new") |> render_click()
+
+      assert has_element?(view, "#pipelines-store-new-kind-local[aria-checked=true]")
+      refute has_element?(view, "#pipelines-store-new-persistent-fields")
+
+      view
+      |> form("#pipelines-store-new-form", new_store: %{name: "durable-from-start"})
+      |> render_change()
+
+      view |> element("#pipelines-store-new-kind-persistent") |> render_click()
+      view |> element("#pipelines-store-new-when-full-evict") |> render_click()
+
+      # The name typed before the click stays.
+      assert has_element?(view, "#pipelines-store-new_name[value='durable-from-start']")
+      assert has_element?(view, "#pipelines-store-new_read_cache_ms[value='1000']")
+
+      view
+      |> form("#pipelines-store-new-form", new_store: %{read_cache_ms: "500"})
+      |> render_submit()
+
+      assert {:ok, config} = config(ctx.tenant, "durable-from-start")
+      assert config.kind == :persistent
+      assert config.when_full == :evict
+      assert config.read_cache_ms == 500
+      assert has_element?(view, "#pipelines-store-config-kind-persistent[aria-checked=true]")
+    end
+
+    test "without the licences the other kinds are disabled and a click is refused", ctx do
+      AlterneraProxy.Licensing.put_test_override(:features, %{
+        synchronized_store: false,
+        persistent_store: false
+      })
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      view |> element("#pipelines-stores-new") |> render_click()
+
+      assert has_element?(view, "#pipelines-store-new-kind-synchronized[disabled]")
+      assert has_element?(view, "#pipelines-store-new-kind-persistent[disabled]")
+      assert has_element?(view, "#pipelines-store-new-unlicensed")
+      # Nothing to set back on a store that does not exist yet.
+      refute has_element?(view, "#pipelines-store-new-unlicensed", "set back to Local")
+
+      render_hook(with_target(view, @tab), "set_config_choice", %{
+        "form" => "new",
+        "field" => "kind",
+        "choice" => "synchronized"
+      })
+
+      assert has_element?(view, "#pipelines-store-new-form", "synchronized store licence")
+      assert has_element?(view, "#pipelines-store-new-kind-local[aria-checked=true]")
+
+      new_store(view, %{name: "plain"})
+      assert {:ok, %{kind: :local}} = config(ctx.tenant, "plain")
+    end
   end
 
   describe "a member who is not a tenant admin" do
