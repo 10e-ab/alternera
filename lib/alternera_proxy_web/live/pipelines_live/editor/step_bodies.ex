@@ -140,7 +140,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
           id={"#{@dom}-step-settings"}
           data-editing-node={Map.get(@node, :doc_id)}
           data-editing-field="settings"
-          class="group/settings relative min-w-0 border-0 p-0 m-0"
+          class="group/settings relative min-w-0 border-0 p-0"
         >
           <EditingPresence.in_field
             collab={@ctx.collab}

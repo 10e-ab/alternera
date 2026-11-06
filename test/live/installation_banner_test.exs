@@ -116,6 +116,59 @@ defmodule AlterneraProxyWeb.InstallationBannerTest do
       refute render(view) =~ "Port count not draining"
     end
 
+    # The roots Mozilla removed raise one row for the installation and one
+    # per tenant (`TrustStore`), naming the same roots: one banner, not two.
+    test "a super admin sees a tenant's echo of an installation row once", %{
+      conn: conn,
+      super_admin: super_admin,
+      tenant: tenant
+    } do
+      meta = %{"fingerprints" => ["aa", "bb"]}
+      create_installation_notification(%{title: "Roots still trusted", metadata: meta})
+
+      echo =
+        Notification
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          category: :security,
+          severity: :error,
+          title: "Roots still trusted",
+          message: "This tenant's upstream dials still trust them.",
+          reference_id: @ref,
+          metadata: meta
+        })
+        |> Ash.create!(actor: system(), tenant: tenant.id)
+
+      {:ok, view, _html} = live(log_in_user(conn, super_admin), @path)
+
+      refute has_element?(view, "[phx-value-id='#{echo.id}']")
+      refute render(view) =~ "This tenant's upstream dials still trust them."
+    end
+
+    test "a tenant row naming other roots than the installation's still shows", %{
+      conn: conn,
+      super_admin: super_admin,
+      tenant: tenant
+    } do
+      create_installation_notification(%{metadata: %{"fingerprints" => ["aa", "bb"]}})
+
+      other =
+        Notification
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: tenant.id,
+          category: :security,
+          severity: :error,
+          title: "Fewer roots still trusted",
+          message: "Only some.",
+          reference_id: @ref,
+          metadata: %{"fingerprints" => ["aa"]}
+        })
+        |> Ash.create!(actor: system(), tenant: tenant.id)
+
+      {:ok, view, _html} = live(log_in_user(conn, super_admin), @path)
+      assert has_element?(view, "[phx-value-id='#{other.id}']")
+    end
+
     test "a tenant member still sees their own tenant's notifications", %{
       conn: conn,
       member: member,

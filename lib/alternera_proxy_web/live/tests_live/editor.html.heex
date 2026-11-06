@@ -409,7 +409,7 @@
           :if={Tabs.fields?(assigns)}
           id={@dom_prefix <> "test-editor-fields"}
           disabled={@read_only}
-          class="min-w-0 border-0 p-0 m-0"
+          class="min-w-0 border-0 p-0"
         >
           <div class="flex flex-wrap xl:flex-nowrap gap-4 sm:gap-6">
             <%!-- LEFT COLUMN: Basic fields and conditions --%>
@@ -528,7 +528,7 @@
                   id={@dom_prefix <> "test-host-editing-field"}
                   data-editing-node="meta"
                   data-editing-field="host_pattern"
-                  class="relative min-w-0 border-0 p-0 m-0"
+                  class="relative min-w-0 border-0 p-0"
                 >
                   <.test_host_field
                     test={@test}
@@ -764,7 +764,7 @@
             <fieldset
               id={@dom_prefix <> "test-editor-ignore-rules"}
               disabled={@read_only}
-              class="min-w-0 border-0 p-0 m-0"
+              class="min-w-0 border-0 p-0"
             >
               <div class="p-4 space-y-4 bg-white dark:bg-gray-900">
                 <p class="text-xs text-gray-500 dark:text-gray-300">

@@ -150,7 +150,10 @@ defmodule AlterneraProxyWeb.Admin.TrustedRootsTab do
      |> assign(:filter, "mozilla_removed")
      |> assign(:search, "")
      |> assign(:selected, MapSet.new(socket.assigns.flagged, & &1.fingerprint_sha256))
-     |> refilter()}
+     |> refilter()
+     # The review bar sits below the update settings, out of view: without
+     # this the button seems to do nothing.
+     |> push_event("assistant:scroll_to", %{id: "#{socket.assigns.id}-review-bar"})}
   end
 
   defp handle("toggle_select", %{"fingerprint" => fp}, socket) do

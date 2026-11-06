@@ -631,11 +631,12 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
       host = RP.unique_hostname("h2-answer-only")
       {cert, _fixture} = RP.create_server_certificate!(ctx.tenant, hostname: host)
 
-      RP.create_reverse_site!(ctx.tenant,
-        hostnames: [host],
-        answer_only: true,
-        server_certificate_id: cert.id
-      )
+      site =
+        RP.create_reverse_site!(ctx.tenant,
+          hostnames: [host],
+          answer_only: true,
+          server_certificate_id: cert.id
+        )
 
       insert_pipeline(%{
         tenant_id: ctx.tenant.id,
@@ -687,7 +688,61 @@ defmodule AlterneraProxy.Integration.ReverseProxyH2Test do
       })
 
       Pipelines.Engine.clear_cache(ctx.tenant.id)
-      %{answer_host: host}
+      %{answer_host: host, answer_site: site}
+    end
+
+    test "a pipeline's answer and the 404 carry a planned caller's RateLimit fields", ctx do
+      put_client_auth_feature()
+
+      plan =
+        AlterneraProxy.Accounts.UsagePlan
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: ctx.tenant.id,
+            name: "h2 local plan",
+            rate_requests: 5,
+            rate_per_seconds: 60
+          },
+          tenant: ctx.tenant.id
+        )
+        |> Ash.create!(authorize?: false)
+
+      RP.update_reverse_site!(ctx.answer_site, %{
+        sign_in: :optional,
+        anonymous_usage_plan_id: plan.id,
+        rate_limit_fields: true
+      })
+
+      :ok = CallerLimits.Plans.load(CallerLimits.Plans.table(), ctx.tenant.id)
+      on_exit(fn -> :ets.match_delete(CallerLimits.Plans.table(), {{ctx.tenant.id, :_}, :_}) end)
+
+      on_exit(fn ->
+        :ets.match_delete(CallerLimits.Plans.table(), {{ctx.tenant.id, :_, :_}, :_})
+      end)
+
+      {sock, ps} = h2_connect(ctx.tls_port, ctx.answer_host)
+      pair = H2HpackCodecPair.new(4096, 4096)
+
+      request = fn pair, sid, path ->
+        send_request(sock, pair, sid, [
+          {":method", "GET"},
+          {":scheme", "https"},
+          {":authority", ctx.answer_host},
+          {":path", path}
+        ])
+      end
+
+      pair = request.(pair, 1, "/answered")
+      assert {"200", headers, ps, pair} = read_response_head(sock, ps, pair, 1)
+      assert header_value(headers, "ratelimit-policy") == ~s("rate";q=5;w=60)
+      assert header_value(headers, "ratelimit") =~ ~s("rate";r=4;)
+
+      pair = request.(pair, 3, "/missed")
+      assert {"404", headers, _ps, _pair} = read_response_head(sock, ps, pair, 3)
+      assert header_value(headers, "ratelimit-policy") == ~s("rate";q=5;w=60)
+      assert header_value(headers, "ratelimit") =~ ~s("rate";r=3;)
+      :ssl.close(sock)
     end
 
     test "a pipeline answers, and a miss gets 404 on a connection that carries on", ctx do

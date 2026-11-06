@@ -572,7 +572,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
             id={@dom_prefix <> "pipeline-host-editing-field"}
             data-editing-node="meta"
             data-editing-field="host_pattern"
-            class="relative min-w-0 border-0 p-0 m-0"
+            class="relative min-w-0 border-0 p-0"
           >
             <Panels.host_pattern_field
               form={@form}
@@ -593,7 +593,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.DetailsColumn do
             id={@dom_prefix <> "pipeline-private-editing-field"}
             data-editing-node="meta"
             data-editing-field="private"
-            class="relative min-w-0 border-0 p-0 m-0"
+            class="relative min-w-0 border-0 p-0"
           >
             <Panels.pipeline_private_switch form={@form} dom_prefix={@dom_prefix} />
             <EditingPresence.in_field

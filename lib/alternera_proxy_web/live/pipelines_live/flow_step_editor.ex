@@ -369,7 +369,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
             <fieldset
               data-locked={to_string(not @editing?)}
               disabled={not @editing?}
-              class="min-w-0 border-0 p-0 m-0"
+              class="min-w-0 border-0 p-0"
             >
               <.live_component
                 module={module}
