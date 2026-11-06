@@ -33,8 +33,7 @@ defmodule AlterneraProxy.Mcp.TrustStoreTools do
     action :list_trusted_roots, :map do
       description "The roots of the proxy host's store, whether Mozilla removed each, and the settings."
 
-      argument :status, :string,
-        description: "in_use (default: every root not removed), enabled, disabled or removed"
+      argument :status, :string, description: "enabled or disabled (default: every root)"
 
       argument :search, :string,
         description: "Part of a name, organization, subject or fingerprint"
@@ -43,13 +42,13 @@ defmodule AlterneraProxy.Mcp.TrustStoreTools do
     end
 
     action :set_trusted_root_status, :map do
-      description "Set a root of the host's store enabled, disabled or removed."
+      description "Set a root of the host's store enabled or disabled."
 
       argument :fingerprint, :string,
         allow_nil?: false,
         description: "The root's SHA-256 fingerprint (any case, colons allowed)"
 
-      argument :status, :string, allow_nil?: false, description: "enabled, disabled or removed"
+      argument :status, :string, allow_nil?: false, description: "enabled or disabled"
       argument :note, :string, constraints: [max_length: 500], description: "Why"
       run fn input, context -> TrustStoreApi.set_root_status(input.arguments, context) end
     end

@@ -31,7 +31,7 @@ defmodule AlterneraProxy.SSL.TrustStoreApi do
 
   @type result :: {:ok, map()} | {:error, term()}
 
-  @statuses ~w(enabled disabled removed)
+  @statuses ~w(enabled disabled)
   @intervals ~w(off daily weekly monthly)
   @policies ~w(flag disable)
   @tenant_policies ~w(inherit disable)
@@ -43,8 +43,8 @@ defmodule AlterneraProxy.SSL.TrustStoreApi do
   The roots of the host's store (of the node that answers), each with its
   status, whether it is blocked, and `removed_by_mozilla` (with
   `mozilla_removed_in` and `mozilla_removal_ref`); and the settings. `status`
-  (`enabled`, `disabled`, `removed`, or `in_use`, everything not removed)
-  and `search` narrow the roots.
+  (`enabled` or `disabled`; `in_use`, the value from before roots could be
+  removed, means every root) and `search` narrow the roots.
   """
   @spec list_roots(map(), map()) :: result()
   def list_roots(args, _context) do
@@ -69,13 +69,14 @@ defmodule AlterneraProxy.SSL.TrustStoreApi do
   end
 
   @doc """
-  Sets a root `enabled`, `disabled` (not trusted) or `removed` (hidden, not
-  trusted), by `fingerprint` (its SHA-256): a root of the host's store, or
-  one Mozilla's removed list names.
+  Sets a root `enabled` or `disabled` (not trusted), by `fingerprint` (its
+  SHA-256): a root of the host's store, or
+  one Mozilla's removed list names. `removed`, a status that no longer
+  exists, is taken as `disabled`, which trusts exactly as it did.
   """
   @spec set_root_status(map(), map()) :: result()
   def set_root_status(args, context) do
-    with {:ok, status} <- one_of(args[:status], @statuses, :status),
+    with {:ok, status} <- one_of(legacy_status(args[:status]), @statuses, :status),
          {:ok, fp} <- required_fingerprint(args[:fingerprint]),
          {:ok, root} <-
            wrap(
@@ -230,7 +231,7 @@ defmodule AlterneraProxy.SSL.TrustStoreApi do
       off_here = for d <- distrusts, d.kind == :root, into: MapSet.new(), do: d.fingerprint_sha256
 
       views =
-        for root <- roots, root.status != :removed do
+        for root <- roots do
           reason = tenant_off_reason(root, everywhere, here, off_here)
 
           %{
@@ -464,10 +465,15 @@ defmodule AlterneraProxy.SSL.TrustStoreApi do
     end
   end
 
-  defp status_filter(nil), do: {:ok, "in_use"}
-  defp status_filter(status), do: one_of(status, ["in_use" | @statuses], :status)
+  # Callers written before roots could no longer be removed: `in_use` (every
+  # root not removed) is every root now, and `removed` trusts as `disabled`.
+  defp status_filter(status) when status in [nil, "in_use"], do: {:ok, nil}
+  defp status_filter(status), do: one_of(status, @statuses, :status)
 
-  defp status_shown?(status, "in_use"), do: status != :removed
+  defp legacy_status("removed"), do: "disabled"
+  defp legacy_status(status), do: status
+
+  defp status_shown?(_status, nil), do: true
   defp status_shown?(status, wanted), do: Atom.to_string(status) == wanted
 
   defp matches?(_root, search) when search in [nil, ""], do: true
@@ -496,7 +502,7 @@ defmodule AlterneraProxy.SSL.TrustStoreApi do
   end
 
   defp counts(roots) do
-    Enum.reduce(roots, %{enabled: 0, disabled: 0, removed: 0}, fn root, acc ->
+    Enum.reduce(roots, %{enabled: 0, disabled: 0}, fn root, acc ->
       Map.update!(acc, root.status, &(&1 + 1))
     end)
   end

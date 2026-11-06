@@ -445,7 +445,7 @@ path reads without touching the database:
 * the **anchors**: the roots of the host's store
   (`TrustStore.host_anchors/0`: `:public_key.cacerts_get/0`, or the DER
   list in `:trust_store_host_roots`, which tests set), less every root an
-  `SSL.TrustedRoot` row sets `:disabled` or `:removed`; less the
+  `SSL.TrustedRoot` row sets `:disabled`; less the
   installation's `SSL.BlockedCertificate` rows; less, per tenant, its
   `SSL.TenantCertificateDistrust` rows. Each node reads its own host
   store, so nodes on hosts with different stores trust different roots;

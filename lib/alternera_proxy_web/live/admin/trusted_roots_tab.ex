@@ -23,7 +23,7 @@ defmodule AlterneraProxyWeb.Admin.TrustedRootsTab do
       adds is never shown: only a root that is no longer trusted matters.
     * **Roots**: this node's host store, searchable, filtered by status
       or to the roots Mozilla removed, each with a switch (enabled /
-      disabled), Remove / Restore, and a "Removed by Mozilla" badge. A
+      disabled) and a "Removed by Mozilla" badge. A
       root is keyed by its fingerprint: one no decision was made about
       and Mozilla did not remove has no row. Under **Removed by Mozilla**
       each row has a checkbox and the selection is turned off, or kept
@@ -46,13 +46,13 @@ defmodule AlterneraProxyWeb.Admin.TrustedRootsTab do
   alias AlterneraProxy.SSL.TrustStore
   alias AlterneraProxyWeb.Components.TrustedRoots
 
-  @filters ~w(in_use enabled disabled removed mozilla_removed)
+  @filters ~w(all enabled disabled mozilla_removed)
 
   @impl true
   def mount(socket) do
     {:ok,
      socket
-     |> assign(:filter, "in_use")
+     |> assign(:filter, "all")
      |> assign(:search, "")
      |> assign(:update, nil)
      |> assign(:checking?, false)
@@ -117,7 +117,7 @@ defmodule AlterneraProxyWeb.Admin.TrustedRootsTab do
   defp ok_or_empty(:error), do: {[], true}
 
   defp counts(roots) do
-    Enum.reduce(roots, %{enabled: 0, disabled: 0, removed: 0, blocked: 0}, fn root, acc ->
+    Enum.reduce(roots, %{enabled: 0, disabled: 0, blocked: 0}, fn root, acc ->
       acc
       |> Map.update!(root.status, &(&1 + 1))
       |> Map.update!(:blocked, &if(root.blocked?, do: &1 + 1, else: &1))
@@ -206,12 +206,6 @@ defmodule AlterneraProxyWeb.Admin.TrustedRootsTab do
       set_status(socket, root, if(root.status == :enabled, do: :disabled, else: :enabled))
     end)
   end
-
-  defp handle("remove_root", %{"fingerprint" => fp}, socket),
-    do: with_root(socket, fp, &set_status(&1, &2, :removed))
-
-  defp handle("restore_root", %{"fingerprint" => fp}, socket),
-    do: with_root(socket, fp, &set_status(&1, &2, :enabled))
 
   # A mark adds and takes no trust, so the check applies the list at once;
   # the removed-root policy then decides what a newly removed root becomes.
@@ -362,7 +356,6 @@ defmodule AlterneraProxyWeb.Admin.TrustedRootsTab do
 
   defp status_message(label, :enabled), do: "#{label} is trusted again."
   defp status_message(label, :disabled), do: "#{label} is no longer trusted by any tenant."
-  defp status_message(label, :removed), do: "#{label} is removed from the view and not trusted."
 
   defp review_message(_decision, []), do: "Nothing needed changing."
 
@@ -385,10 +378,9 @@ defmodule AlterneraProxyWeb.Admin.TrustedRootsTab do
     Enum.filter(roots, &(status_shown?(&1, filter) and matches?(&1, needle)))
   end
 
-  defp status_shown?(root, "in_use"), do: root.status != :removed
+  defp status_shown?(_root, "all"), do: true
   defp status_shown?(root, "enabled"), do: root.status == :enabled and not root.blocked?
   defp status_shown?(root, "disabled"), do: root.status == :disabled or root.blocked?
-  defp status_shown?(root, "removed"), do: root.status == :removed
   defp status_shown?(root, "mozilla_removed"), do: root.mozilla_removed
 
   defp matches?(_root, ""), do: true

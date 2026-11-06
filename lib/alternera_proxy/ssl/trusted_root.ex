@@ -16,9 +16,8 @@ defmodule AlterneraProxy.SSL.TrustedRoot do
   is no longer flagged. The mark goes with the removal: a list that no
   longer names the root clears both.
 
-  `status` is `:enabled` (trusted when the host's store holds it),
-  `:disabled` (not trusted) or `:removed` (not trusted, hidden from the
-  default view). It survives every update of Mozilla's list.
+  `status` is `:enabled` (trusted when the host's store holds it) or
+  `:disabled` (not trusted). It survives every update of Mozilla's list.
 
   Installation-wide: no tenant. Reads and writes go through
   `AlterneraProxy.SSL.TrustStore` as the system actor; the web layer
@@ -69,8 +68,7 @@ defmodule AlterneraProxy.SSL.TrustedRoot do
     action :api_list, :map do
       description "The roots of the host's store, with their status, whether Mozilla removed each, and the settings."
 
-      argument :status, :string,
-        description: "in_use (default: every root not removed), enabled, disabled or removed"
+      argument :status, :string, description: "enabled or disabled (default: every root)"
 
       argument :search, :string,
         description: "Part of a name, organization, subject or fingerprint"
@@ -292,7 +290,7 @@ defmodule AlterneraProxy.SSL.TrustedRoot do
       allow_nil? false
       default :enabled
       public? true
-      constraints one_of: [:enabled, :disabled, :removed]
+      constraints one_of: [:enabled, :disabled]
     end
 
     attribute :mozilla_removed, :boolean do

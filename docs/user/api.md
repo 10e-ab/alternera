@@ -257,7 +257,7 @@ installation with the Admin Panel (a key needs the `super_admin` role):
 | Route | What it does |
 |-------|--------------|
 | `GET /trusted-roots` | The roots of the host's store of the instance that answers (`status`, `search` narrow them), whether each is blocked, `removed_by_mozilla` (with `mozilla_removed_in` and `mozilla_removal_ref`), `removed_still_trusted`, and the settings |
-| `POST /trusted-roots/status` | Sets a root `enabled`, `disabled` or `removed`, by `fingerprint` |
+| `POST /trusted-roots/status` | Sets a root `enabled` or `disabled`, by `fingerprint` |
 | `PATCH /trusted-roots/options` | `dropped_policy` (`flag`, `disable`) and `check_interval` (`off`, `daily`, `weekly`, `monthly`; a schedule is licensed) |
 | `POST /trusted-roots/review` | Decides about roots Mozilla removed, by `fingerprints`: `decision` `disable` (no tenant trusts them) or `keep` (trusted, no longer flagged) |
 | `GET /trusted-roots/blocked` | The blocklist |

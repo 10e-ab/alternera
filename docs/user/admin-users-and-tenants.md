@@ -504,10 +504,10 @@ in flight finish on them, and the next request dials again.
 
 Each root in **Roots** has a switch. Switched off, no tenant trusts it,
 and a server whose chain ends at it fails verification with
-`unknown_ca`. **Remove** also hides it from the **All** view;
-**Restore**, under **Removed**, trusts it again. Search matches the
-root's name, organization or fingerprint; **Removed by Mozilla** shows
-the roots Mozilla removed. **Changed** shows who last turned a root off
+`unknown_ca`; switched back on, it is trusted again. **Turned off**
+lists the roots switched off. Search matches the root's name,
+organization or fingerprint; **Removed by Mozilla** shows the roots
+Mozilla removed. **Changed** shows who last turned a root off
 or on, and when. A root stays off through every update of Mozilla's
 list.
 

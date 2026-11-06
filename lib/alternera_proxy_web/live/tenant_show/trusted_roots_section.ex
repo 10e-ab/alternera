@@ -90,7 +90,7 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedRootsSection do
     )
     |> assign(:dropped_policy, policy)
     |> assign(:installation_dropped_policy, installation_policy)
-    |> assign(:roots, Enum.reject(roots, &(&1.status == :removed)))
+    |> assign(:roots, roots)
     |> assign(
       :root_off,
       Map.new(for(d <- distrusts, d.kind == :root, do: {d.fingerprint_sha256, d}))
