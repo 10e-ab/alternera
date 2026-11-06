@@ -53,6 +53,11 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   `"<pipeline id>?revision=<n>"` opens the pipeline as it was at that
   revision (`FlowState.read_revision/5`), read only: a tab of its own,
   keyed with the revision, beside the pipeline's current flow.
+
+  `"<pipeline id>?compare=<a>,<b>"`, the release comparison's Open on
+  canvas (`ReleaseCompareItem`), opens History comparing the two revisions
+  (`FlowHistory.toggle_compare/3`); a tab already open does so when next
+  drawn (`compare_asked`).
   """
 
   use AlterneraProxyWeb, :live_component
@@ -120,6 +125,26 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
   end
 
   defp edit?(id), do: id_query(id)["edit"] == "true"
+
+  # The two revisions `compare=<a>,<b>` names, or nil.
+  defp compare(id) do
+    with value when is_binary(value) <- id_query(id)["compare"],
+         [a, b] <- String.split(value, ","),
+         a when is_integer(a) <- parse_revision(a),
+         b when is_integer(b) and b != a <- parse_revision(b) do
+      [a, b]
+    else
+      _none -> nil
+    end
+  end
+
+  defp put_compare_asked(state, id) do
+    case compare(id) do
+      nil -> state
+      revisions -> Map.put(state, :compare_asked, revisions)
+    end
+  end
+
   defp executions?(id), do: id_query(id)["pipeline_tab"] == "executions"
 
   defp id_query(id) do
@@ -172,6 +197,8 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
           |> Map.put(:fresh?, true)
           |> Map.put(:executions_window, FlowExecutions.window_from_params(query, user))
           |> page_layout(query, user)
+
+        state = put_compare_asked(state, id)
 
         cond do
           edit?(id) -> {:ok, FlowEditing.open_to_edit(state, user)}
@@ -284,6 +311,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     {_uuid, exchange, _revision} = split_id(id)
 
     state = if exchange, do: FlowState.open_exchange(state, exchange), else: state
+    state = put_compare_asked(state, id)
 
     cond do
       executions?(id) -> Map.put(state, :tab_asked, "executions")
@@ -550,20 +578,50 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
         fresh
       end
 
-    fresh =
-      case Map.pop(fresh, :tab_asked) do
-        {nil, state} -> state
-        {tab, state} -> FlowTestEditing.show_tab(state, tab, assigns.current_user)
-      end
-
-    fresh =
-      case Map.pop(fresh, :edit_asked?) do
-        {true, state} -> FlowEditing.open_to_edit(state, assigns.current_user)
-        {_none, state} -> state
-      end
+    fresh = take_asks(fresh, assigns.current_user)
 
     socket = if fresh == tab.state, do: socket, else: put_state(socket, fresh)
     {:ok, run_background(socket)}
+  end
+
+  # What a request for an open tab asked of it (`reopen/2`), done now that
+  # it is drawn: a tab, edit mode, two revisions compared.
+  defp take_asks(state, user) do
+    state =
+      case Map.pop(state, :tab_asked) do
+        {nil, state} -> state
+        {tab, state} -> FlowTestEditing.show_tab(state, tab, user)
+      end
+
+    state =
+      case Map.pop(state, :edit_asked?) do
+        {true, state} -> FlowEditing.open_to_edit(state, user)
+        {_none, state} -> state
+      end
+
+    case Map.pop(state, :compare_asked) do
+      {[a, b], state} -> compare_revisions(state, a, b, user)
+      {_none, state} -> state
+    end
+  end
+
+  # History, the two revisions ticked; a revision already ticked stays so.
+  defp compare_revisions(state, a, b, user) do
+    state = FlowState.show_details_tab(state, "history", user)
+
+    case state do
+      %{history: %{compare: compare}} ->
+        Enum.reduce([a, b], state, fn revision, acc ->
+          if revision in compare, do: acc, else: FlowHistory.toggle_compare(acc, revision, user)
+        end)
+
+      _no_history ->
+        Logger.warning(
+          "[Workbench.PipelineFlowItem] History did not open to compare revisions #{a} and #{b}"
+        )
+
+        state
+    end
   end
 
   # The Tests mode's run, when one is due (`FlowTests.take_run/1`): Tests

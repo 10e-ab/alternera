@@ -4195,14 +4195,16 @@ write pipelines (tenant admins) make the changes on this tab; others see
 it read-only.
 
 **Not released** lists each pipeline whose saved revision differs from
-the released one (**New** if never released). Tick what the release
-should hold, name it if you like, and press **Create release**: it pins
+the released one (**New** if never released); the box in its header
+ticks or unticks them all. Tick what the release should hold, name it if you like, and press **Create release**: it pins
 those pipelines and their tests as saved now and waits under
 **Releases** as **Ready**; later saves are not in it. When a chosen
 pipeline calls one you did not choose, **Calls outside this release**
 names it and **Add to this release** takes it in at its saved revision;
 left out, the call runs whatever is live when the release is activated.
-On a ready release:
+With a ready release waiting, **Add to release** puts the ticked
+pipelines into the release chosen beside it instead, as saved now; one it
+holds already moves to its saved revision. On a ready release:
 
 - **Activate** puts its pipelines live together, over what is live; a
   pipeline it does not hold keeps its released revision, so two
@@ -4216,6 +4218,58 @@ On a ready release:
 The release that went live last is **Active**, the ones before it
 **Earlier**; they stay as the log. **Roll back** on an earlier one makes
 a new active release of the whole set that was live then.
+
+**Compare** shows what a release changes before you activate it. It
+opens in the Workbench: on a ready release it compares what is live with
+what activating it would serve, on an earlier one what rolling back to it
+does, on the active one what it changed from the release before it, and
+**Compare selected with** under **Not released** what releasing the
+ticked pipelines would do, the same set **Create release** pins, against
+the side chosen beside it (**Live** unless you pick **Saved** or a
+release). Both
+sides can be changed at the top (**Live**, **Saved** or any release); each pair opens a tab of its own, and **Swap
+sides** turns it round. The comparison reads from the top down:
+
+- the counts of pipelines **New**, **Changed**, **Leaving** and **The
+  same**;
+- **What runs, by host**: for each host pattern where something differs,
+  the pipelines it runs before and after, in evaluation order, each
+  marked **new**, **changed** or **leaves**, and **order changed** when a
+  priority moved them. Private pipelines, which only a Call runs, have a
+  row of their own. A request also runs what a wider pattern matches
+  (`*.example.com`, `*`), which has its own row;
+- **Pipelines**: a line per pipeline that differs, with its revisions and
+  how many steps were added, changed or removed. Open one for its steps
+  (marked as History marks them), its settings old and new, and its host,
+  conditions and private switch. **Show text diff** shows the pipeline's
+  two revisions as the export writes them, and **Open on canvas** opens
+  its flow on History with the two revisions compared (a new or leaving
+  pipeline at the revision the release holds).
+
+When the right-hand side is a ready release, you can change what it
+holds from the comparison, which is then read again:
+
+- **Remove from release** takes out the pipelines whose box is ticked;
+  the box above the first card ticks them all.
+- **Release N holds**, under each card, picks the revision the release
+  holds: the latest save or an earlier one since what is live, or **Not
+  in this release**.
+- Inside an open card each change has a tick too: tick the ones to take
+  out (a step added, changed or removed, a setting, the host, the private
+  switch, the conditions) and press the card's **Remove from release**.
+  The changes stay saved, just not released: since a release holds whole
+  revisions, this saves the pipeline twice, first as the release held it
+  without those changes, which the release then holds, then as it was
+  saved. Comparing the release with **Saved** afterwards shows just what
+  you took out, and both saves are in the pipeline's
+  [history](#history-in-the-flow). A Throttle, Circuit breaker or
+  Response cache and its Close are ticked together, since one without
+  the other is refused on save; any other refusal says why. Ticking a
+  container step puts back its own settings, not the steps inside it,
+  which have ticks of their own.
+
+A release must hold a pipeline, so the last one cannot be removed;
+delete the release instead. An activated release cannot be changed.
 
 Disabling or deleting a pipeline takes effect at once, without a
 release. Mocks and spies are not part of releases: they go live when

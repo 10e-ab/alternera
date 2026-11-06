@@ -156,6 +156,29 @@ defmodule AlterneraProxy.Pipelines.PipelineRelease do
       change {AlterneraProxy.Pipelines.Changes.ApplyRelease, activate?: true}
     end
 
+    update :change_selection do
+      description "Adds pipelines to a ready release at their current revision, or takes them out."
+      accept []
+      require_atomic? false
+
+      argument :add, {:array, :uuid} do
+        default []
+        description "Pipelines to hold at their current revision; one held already moves to it."
+      end
+
+      argument :revisions, :map do
+        default %{}
+        description "Pipelines to hold at exactly this revision: pipeline id => revision."
+      end
+
+      argument :remove, {:array, :uuid} do
+        default []
+        description "Pipelines to take out of the release."
+      end
+
+      change AlterneraProxy.Pipelines.Changes.EditSelection
+    end
+
     destroy :discard do
       description "Deletes a ready release; an activated one is the log and stays."
       require_atomic? false

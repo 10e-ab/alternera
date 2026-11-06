@@ -14,6 +14,7 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
   alias AlterneraProxy.Pipelines.Engine
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Releases
+  alias AlterneraProxy.Pipelines.Revisions
   alias AlterneraProxy.Pipelines.Storage
   alias AlterneraProxy.Repo
   alias AlterneraProxy.SettingsCache
@@ -293,6 +294,158 @@ defmodule AlterneraProxy.Pipelines.ReleasesTest do
       {:ok, _active} = Releases.activate(tenant, ready.id, ctx.user)
 
       assert SettingsCache.get_setting(tenant.id, :release_preview_release_id, nil) == nil
+    end
+  end
+
+  describe "served/2, what a side of a comparison serves" do
+    setup ctx do
+      %{tenant: turn_on!(ctx)}
+    end
+
+    defp served!(tenant_id, side) do
+      {:ok, pipelines, []} = Releases.served(tenant_id, side)
+      Map.new(pipelines, &{&1.id, &1.revision})
+    end
+
+    test "live, saved and a ready release as its activation would serve it", ctx do
+      other = create!(ctx.tenant, ctx.user, "Other")
+      saved = update!(ctx.pipeline, %{priority: 50}, ctx)
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, pipeline_ids: [saved.id])
+
+      assert served!(ctx.tenant.id, :live) == %{ctx.pipeline.id => 1}
+      assert served!(ctx.tenant.id, :saved) == %{saved.id => saved.revision, other.id => 1}
+      assert served!(ctx.tenant.id, ready) == %{saved.id => saved.revision}
+
+      assert served!(ctx.tenant.id, {:selected, [other.id]}) == %{
+               ctx.pipeline.id => 1,
+               other.id => 1
+             }
+    end
+
+    test "an activated release as it served then, whatever was saved since", ctx do
+      saved = update!(ctx.pipeline, %{priority: 50}, ctx)
+      {:ok, active} = release(ctx)
+      update!(saved, %{priority: 60}, ctx)
+      {:ok, _next} = release(ctx)
+
+      assert served!(ctx.tenant.id, active) == %{saved.id => saved.revision}
+      assert {:ok, [pipeline], []} = Releases.served(ctx.tenant.id, active)
+      assert pipeline.priority == 50
+    end
+  end
+
+  describe "change_selection/4, what a ready release holds" do
+    setup ctx do
+      %{tenant: turn_on!(ctx)}
+    end
+
+    test "adds pipelines at their saved revision, moves a held one, takes others out", ctx do
+      other = create!(ctx.tenant, ctx.user, "Other")
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, pipeline_ids: [ctx.pipeline.id])
+      saved = update!(ctx.pipeline, %{priority: 50}, ctx)
+
+      assert {:ok, grown} =
+               Releases.change_selection(ctx.tenant.id, ready.id, ctx.user,
+                 add: [other.id, saved.id]
+               )
+
+      assert grown.selection == %{saved.id => saved.revision, other.id => other.revision}
+      assert Map.keys(grown.pinned_tests || %{}) -- [saved.id, other.id] == []
+
+      assert {:ok, shrunk} =
+               Releases.change_selection(ctx.tenant.id, ready.id, ctx.user, remove: [saved.id])
+
+      assert shrunk.selection == %{other.id => other.revision}
+      assert shrunk.activated_at == nil
+    end
+
+    test "holds an exact earlier revision", ctx do
+      first = update!(ctx.pipeline, %{priority: 50}, ctx)
+      latest = update!(first, %{priority: 60}, ctx)
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, pipeline_ids: [latest.id])
+
+      assert {:ok, %{selection: selection}} =
+               Releases.change_selection(ctx.tenant.id, ready.id, ctx.user,
+                 revisions: %{first.id => first.revision}
+               )
+
+      assert selection == %{first.id => first.revision}
+
+      assert {:ok, revisions} =
+               Revisions.whole_revisions(ctx.tenant.id, first.id)
+
+      assert first.revision in revisions
+    end
+
+    test "leave_out takes changes out of the release and keeps them saved", ctx do
+      rewrite = fn id, v ->
+        %{
+          "id" => id,
+          "plugin" => "rewrite",
+          "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"X-#{id}" => v}}]}
+        }
+      end
+
+      live = update!(ctx.pipeline, %{before: [rewrite.("keep", "1")]}, ctx)
+      {:ok, _active} = release(ctx)
+
+      changed =
+        update!(
+          live,
+          %{priority: 5, before: [rewrite.("keep", "2"), rewrite.("extra", "1")]},
+          ctx
+        )
+
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, pipeline_ids: [changed.id])
+
+      assert {:ok, release} =
+               Releases.leave_out(
+                 ctx.tenant.id,
+                 ready.id,
+                 changed.id,
+                 ["step:extra", "setting:priority"],
+                 ctx.user
+               )
+
+      # Saved stays as it was, two saves on; the release holds the one
+      # between, without the changes.
+      {:ok, saved} = Ash.get(Pipeline, changed.id, tenant: ctx.tenant.id, actor: ctx.user)
+      assert saved.revision == changed.revision + 2
+      assert {saved.before, saved.priority} == {changed.before, 5}
+
+      held = changed.revision + 1
+      assert release.selection == %{saved.id => held}
+      {:ok, without, _at} = Revisions.fetch_whole(ctx.tenant.id, saved.id, held)
+      assert {without.before, without.priority} == {[rewrite.("keep", "2")], live.priority}
+
+      # Again, from what the release holds now; saved still untouched.
+      assert {:ok, again} =
+               Releases.leave_out(ctx.tenant.id, ready.id, saved.id, ["step:keep"], ctx.user)
+
+      {:ok, held_again, _at} =
+        Revisions.fetch_whole(ctx.tenant.id, saved.id, again.selection[saved.id])
+
+      assert held_again.before == [rewrite.("keep", "1")]
+      {:ok, still} = Ash.get(Pipeline, changed.id, tenant: ctx.tenant.id, actor: ctx.user)
+      assert still.before == changed.before
+    end
+
+    test "refuses an activated release and one left empty", ctx do
+      {:ok, ready} = Releases.create(ctx.tenant.id, ctx.user, pipeline_ids: [ctx.pipeline.id])
+
+      assert {:error, _empty} =
+               Releases.change_selection(ctx.tenant.id, ready.id, ctx.user,
+                 remove: [ctx.pipeline.id]
+               )
+
+      {:ok, active} = Releases.activate(ctx.tenant, ready.id, ctx.user)
+      other = create!(ctx.tenant, ctx.user, "Other")
+
+      assert {:error, _activated} =
+               Releases.change_selection(ctx.tenant.id, active.id, ctx.user, add: [other.id])
+
+      assert {:ok, %{selection: selection}} = Releases.get(ctx.tenant.id, active.id, ctx.user)
+      assert Map.keys(selection) == [ctx.pipeline.id]
     end
   end
 

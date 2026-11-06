@@ -5164,12 +5164,42 @@ per-tenant advisory lock, and rereads `activated_at` under it, so a second
 Activate of the same row fails. A ready release can be deleted (`:discard`);
 an activated one is the log, and `Changes.GuardDiscard` takes the same lock
 and rereads the row, so a Delete that read it ready cannot remove it once an
-Activate has committed. The `UPDATE` goes past the Pipeline actions on
+Activate has committed. `Releases.change_selection/4`
+(`:change_selection`, `Changes.EditSelection`) changes what a ready release
+holds under the same lock and reread: pipelines added at their current
+revision, pinned (`Revisions.pin/2`) with their tests frozen into
+`pinned_tests`, others taken out; it refuses an activated release and one it
+would leave empty; `revisions` pins an exact revision instead of the
+current one (`Revisions.whole_revisions/2` lists those a whole version
+holds). Nothing live moves, and a preview aimed at the release reads the
+new selection on its next request. `Releases.leave_out/5` takes single
+changes out and keeps them saved: a release holds whole revisions, so in
+one transaction it saves the revision the release holds with the picked
+changes undone as the live revision has them (`Pipelines.ChangeRevert`,
+steps found by id at any depth, a container's own fields reverted while its
+inner steps stay), pins that save, and saves the pipeline again as it was,
+so what is saved differs from the release by just those changes. It needs
+release control on, so neither save is live. The `UPDATE` goes past the Pipeline actions on
 purpose: a release is no save, so it takes no revision,
 writes no version and leaves `updated_at`, which an open editor reads as
 someone else's write. The caches are cleared after the commit
 (`ClearCacheAfterChange.announce/1`); cleared inside the transaction a
 concurrent request would refill them from the old rows.
+
+`Releases.served/2` is what one side of a comparison serves, for the
+Workbench's `ReleaseCompareItem`: `:live` and `:saved` are
+`live_pipelines/1` and `candidate_pipelines/1`; `{:selected, ids}` is
+what is live with those pipelines' saved revisions over it, what a release
+of just them would serve; a ready release is what is
+live with its `selection` over it, as a preview aimed at it gets; an
+activated one is its `items`, each read back with `Revisions.fetch_whole/3`,
+so a pipeline deleted since is still in it and one disabled at that
+revision is not. A revision no whole version holds is left out and named,
+rather than failing the comparison. `PipelinesLive.ReleaseCompare.compare/2`
+compares two such lists in memory: by pipeline id and revision, by host
+pattern in evaluation order (`{priority, name}`, as `live_pipelines/1`
+sorts), and within a changed pipeline with `FlowHistory.diff/3`, the marks
+History draws on the canvas.
 
 `Pipelines.ReleaseApi` is the same operations for the JSON:API
 (`/tenants/:tenant_id/pipeline-releases`, `PipelineRelease`'s generic actions)
@@ -5264,6 +5294,26 @@ takes the file's state, and creates a ready release from the revisions the
 pipelines landed at, with `imported_from` naming the source. A failed
 pipeline leaves the rest written and creates no release, since that release
 would hold something other than the file.
+
+The import page chooses what of the file to import before anything is
+written. `Importer.pick_sides/3` builds the file's pipelines as the
+records their import writes (the same changeset, `apply_attributes/2` with
+`force?: true`, not submitted), Calls remapped, under a key
+(`pick_key/2`: the id of the pipeline matched here, else the file's), and
+lays them over `Releases.served(tenant_id, :live)` for a release, or
+`Releases.served(tenant_id, :saved)` under the chosen mode for any other
+file, where Create only lays over none of the pipelines the tenant has.
+`apply_import/4` then takes `:leave_out` (keys) and `:picks` (key =>
+changes); `pick_pipelines/5` drops the pipelines left out, puts each picked
+change back (`ChangeRevert.revert/3`, merging into the file's document only
+the fields that differ, so the import's own call remap still applies) as
+the live revision has it for a release and as the saved record has it
+otherwise, and runs the save check on every pipeline left before writing
+any. A change put back to nil is marked on the document (`"__kept_nil"`),
+so that `pipeline_changeset/5` writes nil instead of reading it as
+unstated and filling a default. What is kept stays in the file's order. A picked change of a release pipeline that is not live is refused:
+there is nothing to put back. A release with every pipeline left out is
+refused; a plain file may import none of its pipelines.
 
 The exchange records the client's URL and, on a head a pipeline changed,
 the client's head (`original_request`), both from before the token was

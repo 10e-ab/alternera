@@ -5,7 +5,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
   (`Pipelines.Releases`), what is saved but not released, from which a
   release is made, who may preview, and the releases: a ready one is
   previewed, activated, exported or deleted, the others exported or rolled
-  back to.
+  back to. With the Workbench on, Compare opens a comparison as a tab
+  (`Workbench.ReleaseCompareItem`): a ready release or an earlier one against
+  what is live (what Activate or Roll back changes), the active one against
+  the release before it, and what is not released against what is live.
 
   The parent passes `tenant_id`, `current_user`, `timezone` and
   `write_access`. Writes are checked in every `handle_event`, and carry the
@@ -28,6 +31,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxyWeb.PipelineWriteAccess
   alias AlterneraProxyWeb.ProxyMonitor.Shared.FormatHelpers
+  alias AlterneraProxyWeb.Workbench
+  alias AlterneraProxyWeb.Workbench.ReleaseCompareItem
 
   @impl true
   def mount(socket) do
@@ -36,6 +41,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
      |> assign(:tenant_id, nil)
      |> assign(:new_token, nil)
      |> assign(:chosen, MapSet.new())
+     |> assign(:ready, [])
+     |> assign(:add_to, nil)
+     |> assign(:compare_with, "live")
      |> assign(:added, [])
      |> assign(:call_graph, %{})
      |> assign(:proxy_user_filter, "")}
@@ -112,7 +120,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
             <table class="alternera-table alternera-table-plain text-sm">
               <thead>
                 <tr>
-                  <th class="w-8"><span class="sr-only">Include</span></th>
+                  <th class="w-8">
+                    <input
+                      type="checkbox"
+                      id="pipelines-releases-all"
+                      name="all"
+                      value="true"
+                      class="alternera-check"
+                      checked={all_chosen?(@chosen, @unreleased ++ @added)}
+                      aria-label="Include all"
+                      title="Tick or untick them all"
+                    />
+                  </th>
                   <th>Pipeline</th>
                   <th>Released</th>
                   <th>Saved</th>
@@ -199,9 +218,61 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
                 Create release ({MapSet.size(@chosen)})
               </button>
             </div>
-            <p class="text-xs text-gray-500 dark:text-gray-300">
-              A release pins these pipelines as they are saved now. Nothing goes live until you activate it.
-            </p>
+            <div :if={@ready != []} class="flex items-center gap-2">
+              <select
+                name="add_to"
+                id="pipelines-releases-add-to"
+                aria-label="Ready release to add the ticked pipelines to"
+                class="alternera-input-sm w-72"
+              >
+                <option :for={release <- @ready} value={release.id} selected={release.id == @add_to}>
+                  {Releases.label(release)}
+                </option>
+              </select>
+              <button
+                type="button"
+                id="pipelines-releases-add"
+                phx-click="add_to_release"
+                phx-target={@myself}
+                disabled={!@can_write or MapSet.size(@chosen) == 0}
+                title="Pin the ticked pipelines, as saved now, in this ready release"
+                class="alternera-btn alternera-btn-secondary alternera-btn-sm"
+              >
+                Add to release ({MapSet.size(@chosen)})
+              </button>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <p class="text-xs text-gray-500 dark:text-gray-300">
+                A release pins these pipelines as they are saved now. Nothing goes live until you activate it.
+              </p>
+              <div :if={@workbench?} class="flex items-center gap-2">
+                <button
+                  type="button"
+                  id="pipelines-releases-compare-selected"
+                  phx-click="compare_selected"
+                  phx-target={@myself}
+                  disabled={MapSet.size(@chosen) == 0}
+                  title="What releasing the ticked pipelines would change, against the side chosen beside it"
+                  class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                >
+                  Compare selected ({MapSet.size(@chosen)}) with
+                </button>
+                <select
+                  name="compare_with"
+                  id="pipelines-releases-compare-with"
+                  aria-label="What to compare the ticked pipelines with"
+                  class="alternera-input-xs w-56"
+                >
+                  <option
+                    :for={{label, value} <- compare_with_options(@releases, @current_id)}
+                    value={value}
+                    selected={value == @compare_with}
+                  >
+                    {label}
+                  </option>
+                </select>
+              </div>
+            </div>
           </.form>
         </.alternera_section>
 
@@ -361,6 +432,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
               </td>
               <td>{map_size(release.selection)}</td>
               <td class="text-right space-x-1 whitespace-nowrap">
+                <% compare = compare_sides(release, @current_id, @previous_id) %>
+                <button
+                  :if={@workbench? and compare}
+                  type="button"
+                  id={"release-compare-#{release.id}"}
+                  phx-click="compare"
+                  phx-value-from={elem(compare, 0)}
+                  phx-value-to={elem(compare, 1)}
+                  phx-target={@myself}
+                  title={compare_title(release, @current_id)}
+                  class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                >
+                  Compare
+                </button>
                 <%= if status(release, @current_id) == :ready and @can_write and @tenant.release_control do %>
                   <button
                     type="button"
@@ -438,7 +523,43 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
   end
 
   def handle_event("choose", params, socket) do
-    {:noreply, assign(socket, :chosen, MapSet.new(params["pipeline_ids"] || []))}
+    %{unreleased: unreleased, added: added} = socket.assigns
+
+    chosen =
+      case {params["_target"], params["all"]} do
+        {["all"], "true"} -> MapSet.new(unreleased ++ added, & &1.id)
+        {["all"], _unticked} -> MapSet.new()
+        _row -> MapSet.new(params["pipeline_ids"] || [])
+      end
+
+    {:noreply,
+     socket
+     |> assign(:chosen, chosen)
+     |> assign(:add_to, params["add_to"] || socket.assigns.add_to)
+     |> assign(:compare_with, params["compare_with"] || socket.assigns.compare_with)}
+  end
+
+  def handle_event("add_to_release", _params, socket) do
+    with_write(socket, "add to a release", fn socket ->
+      %{tenant_id: tenant_id, current_user: user, chosen: chosen, add_to: id} = socket.assigns
+
+      if is_nil(id) or MapSet.size(chosen) == 0 do
+        socket
+      else
+        case Releases.change_selection(tenant_id, id, user, add: MapSet.to_list(chosen)) do
+          {:ok, release} ->
+            socket
+            |> put_flash(
+              :info,
+              "#{Releases.label(release)} now holds #{map_size(release.selection)}"
+            )
+            |> load()
+
+          {:error, _logged} ->
+            put_flash(socket, :error, "The pipelines could not be added to the release")
+        end
+      end
+    end)
   end
 
   def handle_event("add_calls", _params, socket) do
@@ -468,6 +589,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
           put_flash(socket, :error, "The release could not be created")
       end
     end)
+  end
+
+  def handle_event("compare_selected", _params, socket) do
+    if MapSet.size(socket.assigns.chosen) == 0 do
+      {:noreply, socket}
+    else
+      key =
+        ReleaseCompareItem.workbench_key(
+          socket.assigns.compare_with,
+          ReleaseCompareItem.pick_side(socket.assigns.chosen)
+        )
+
+      {:noreply, Workbench.open_or_queue(socket, key)}
+    end
+  end
+
+  def handle_event("compare", %{"from" => from, "to" => to}, socket) do
+    {:noreply, Workbench.open_or_queue(socket, ReleaseCompareItem.workbench_key(from, to))}
   end
 
   def handle_event("activate", %{"id" => id}, socket) do
@@ -611,6 +750,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
     |> assign_releases(list_or_empty(Releases.list(tenant_id, user)))
     |> assign(:proxy_users_licensed, Licensing.feature_enabled?(:compiled_proxy_users))
     |> assign(:proxy_users, proxy_users(tenant_id, user))
+    |> assign(:workbench?, Workbench.enabled?())
   end
 
   defp matches_filter?(user, filter) do
@@ -633,12 +773,64 @@ defmodule AlterneraProxyWeb.PipelinesLive.ReleasesTab do
       |> Enum.filter(& &1.activated_at)
       |> Enum.max_by(& &1.activated_at, DateTime, fn -> nil end)
 
-    socket |> assign(:releases, releases) |> assign(:current_id, current && current.id)
+    previous =
+      releases
+      |> Enum.filter(&(&1.activated_at && (current == nil or &1.id != current.id)))
+      |> Enum.max_by(& &1.activated_at, DateTime, fn -> nil end)
+
+    ready = Enum.filter(releases, &is_nil(&1.activated_at))
+
+    add_to =
+      if Enum.any?(ready, &(&1.id == socket.assigns.add_to)),
+        do: socket.assigns.add_to,
+        else: Enum.at(Enum.map(ready, & &1.id), 0)
+
+    socket
+    |> assign(:releases, releases)
+    |> assign(:ready, ready)
+    |> assign(:add_to, add_to)
+    |> assign(:current_id, current && current.id)
+    |> assign(:previous_id, previous && previous.id)
+  end
+
+  # The two sides Compare opens for a release's row: a ready or an earlier
+  # release against what is live, the active one against the one before it
+  # (none for the first).
+  defp compare_sides(release, current_id, previous_id) do
+    case status(release, current_id) do
+      :active -> if previous_id, do: {previous_id, release.id}
+      _ready_or_earlier -> {"live", release.id}
+    end
+  end
+
+  defp compare_title(release, current_id) do
+    case status(release, current_id) do
+      :ready -> "What activating it changes"
+      :active -> "What it changed"
+      :earlier -> "What rolling back to it changes"
+    end
   end
 
   defp status(%{activated_at: nil}, _current_id), do: :ready
   defp status(%{id: id}, id), do: :active
   defp status(_release, _current_id), do: :earlier
+
+  defp all_chosen?(chosen, pipelines),
+    do: pipelines != [] and Enum.all?(pipelines, &MapSet.member?(chosen, &1.id))
+
+  defp compare_with_options(releases, current_id) do
+    [{"Live", "live"}, {"Saved", "saved"}] ++
+      Enum.map(releases, fn release ->
+        suffix =
+          case status(release, current_id) do
+            :ready -> " (ready)"
+            :active -> " (active)"
+            :earlier -> ""
+          end
+
+        {Releases.label(release) <> suffix, release.id}
+      end)
+  end
 
   defp preview_options(releases, current_id) do
     ready = Enum.filter(releases, &(status(&1, current_id) == :ready))

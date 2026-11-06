@@ -38,6 +38,7 @@ defmodule AlterneraProxy.Pipelines.Releases do
   alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.DataRedactor.Scope
   alias AlterneraProxy.Pipelines.CallTargets
+  alias AlterneraProxy.Pipelines.ChangeRevert
   alias AlterneraProxy.Pipelines.Changes.ClearCacheAfterChange
   alias AlterneraProxy.Pipelines.CompilationSupervisor
   alias AlterneraProxy.Pipelines.CompiledModule
@@ -46,6 +47,7 @@ defmodule AlterneraProxy.Pipelines.Releases do
   alias AlterneraProxy.Pipelines.Revisions
   alias AlterneraProxy.Pipelines.Storage
   alias AlterneraProxy.Proxy.InternalAuth
+  alias AlterneraProxy.Repo
   alias AlterneraProxy.SettingsCache
   alias AlterneraProxy.SystemActor
 
@@ -367,6 +369,70 @@ defmodule AlterneraProxy.Pipelines.Releases do
     end
   end
 
+  @doc """
+  What one side of a comparison serves, for `ReleaseCompare`: `:live`,
+  what everyone gets now (`live_pipelines/1`); `:saved`, what is stored
+  (`candidate_pipelines/1`); `{:selected, ids}`, what a release of just
+  those pipelines at their saved revisions would serve once activated
+  (what is live with them over it, the set the Releases tab's Create
+  release pins); or a release: a ready one as its activation
+  would serve it now (what is live with its selection over it, as a
+  preview aimed at it gets), an activated one as it served when it went
+  live (its `items`, each read back at its revision, a pipeline deleted
+  since included; disabled at that revision left out).
+
+  `{:ok, pipelines, unreadable}`, in evaluation order, `unreadable` the ids
+  of an activated release's pipelines no whole version holds (logged); or
+  `:error` (logged).
+  """
+  @spec served(String.t(), :live | :saved | {:selected, [String.t()]} | PipelineRelease.t()) ::
+          {:ok, [Pipeline.t()], [String.t()]} | :error
+  def served(tenant_id, :live), do: with_none_unreadable(live_pipelines(tenant_id))
+  def served(tenant_id, :saved), do: with_none_unreadable(candidate_pipelines(tenant_id))
+
+  def served(tenant_id, {:selected, ids}) do
+    with {:ok, rows} <- candidate_pipelines(tenant_id) do
+      over =
+        for row <- rows,
+            to_string(row.id) in ids,
+            into: %{},
+            do: {to_string(row.id), row.revision}
+
+      with_none_unreadable(released_pipelines(tenant_id, over))
+    end
+  end
+
+  def served(tenant_id, %PipelineRelease{activated_at: nil, selection: selection}),
+    do: with_none_unreadable(released_pipelines(tenant_id, selection || %{}))
+
+  def served(tenant_id, %PipelineRelease{items: items, number: number}) do
+    {pipelines, unreadable} =
+      (items || %{})
+      |> Enum.sort()
+      |> Enum.reduce({[], []}, fn {id, revision}, {acc, unreadable} ->
+        case Revisions.fetch_whole(tenant_id, id, revision) do
+          {:ok, %{enabled: true} = pipeline, _saved_at} ->
+            {[pipeline | acc], unreadable}
+
+          {:ok, _disabled, _saved_at} ->
+            {acc, unreadable}
+
+          {:error, error} ->
+            Logger.warning(
+              "Release #{number} of tenant #{tenant_id}: revision #{revision} of pipeline " <>
+                "#{id} cannot be read (#{inspect(error)}), left out of the comparison"
+            )
+
+            {acc, [id | unreadable]}
+        end
+      end)
+
+    {:ok, Enum.sort_by(pipelines, &{&1.priority, &1.name}), Enum.reverse(unreadable)}
+  end
+
+  defp with_none_unreadable({:ok, pipelines}), do: {:ok, pipelines, []}
+  defp with_none_unreadable(:error), do: :error
+
   @doc "The candidates as a preview request's Call steps find them."
   @spec call_targets([map()], String.t()) :: map()
   def call_targets(pipelines, tenant_id), do: CallTargets.by_id_and_name(pipelines, tenant_id)
@@ -460,6 +526,118 @@ defmodule AlterneraProxy.Pipelines.Releases do
       follow_compiled(tenant.id)
       clear_preview_target(tenant, release_id, actor)
       {:ok, activated}
+    end
+  end
+
+  @doc """
+  Changes what a ready release holds: `:add`, pipeline ids pinned at their
+  current revision (one held already moves to it), `:revisions`, pipeline
+  id => the exact revision to hold, `:remove`, ids taken out. Refused on an
+  activated release or one left empty.
+  """
+  @spec change_selection(String.t(), String.t(), term(), keyword()) ::
+          {:ok, PipelineRelease.t()} | {:error, term()}
+  def change_selection(tenant_id, release_id, actor, opts) do
+    with {:ok, release} <- get(tenant_id, release_id, actor) do
+      release
+      |> Ash.Changeset.for_update(
+        :change_selection,
+        %{add: opts[:add] || [], remove: opts[:remove] || [], revisions: opts[:revisions] || %{}},
+        actor: actor,
+        tenant: tenant_id
+      )
+      |> Ash.update()
+      |> tap(fn
+        {:error, error} ->
+          Logger.error("Failed to change what release #{release_id} holds: #{inspect(error)}")
+
+        _changed ->
+          :ok
+      end)
+    end
+  end
+
+  @doc """
+  Takes some of a pipeline's changes out of a ready release and keeps them
+  saved. A release holds whole revisions, so this makes two saves of the
+  pipeline, as `actor`, in one transaction: the revision the release holds
+  with `picks` (`ChangeRevert`'s names) put back as what is live has them,
+  which the release then holds; then the pipeline as it was saved, so what
+  is saved is unchanged and differs from the release by just those changes.
+
+  With release control on, so neither save goes live. `{:ok, release}` or
+  `{:error, reason}`, logged.
+  """
+  @spec leave_out(String.t(), String.t(), String.t(), [String.t()], term()) ::
+          {:ok, PipelineRelease.t()} | {:error, term()}
+  def leave_out(tenant_id, release_id, pipeline_id, picks, actor) do
+    Repo.transaction(fn ->
+      with {:ok, release} <- get(tenant_id, release_id, actor),
+           :ok <- leave_out_allowed(tenant_id, release),
+           {:ok, pipeline} <- Ash.get(Pipeline, pipeline_id, actor: actor, tenant: tenant_id),
+           {:ok, held} <- held_revision(tenant_id, release, pipeline),
+           {:ok, live} <- live_revision(tenant_id, pipeline),
+           {:ok, attrs} <- ChangeRevert.revert(live, held, picks),
+           {:ok, without} <- save(pipeline, attrs, actor, tenant_id),
+           {:ok, _as_saved} <-
+             save(without, Map.take(pipeline, Map.keys(attrs)), actor, tenant_id),
+           {:ok, release} <-
+             change_selection(tenant_id, release_id, actor,
+               revisions: %{without.id => without.revision}
+             ) do
+        release
+      else
+        {:error, error} -> Repo.rollback(error)
+      end
+    end)
+    |> tap(fn
+      {:error, error} ->
+        Logger.error(
+          "Failed to take #{inspect(picks)} of pipeline #{pipeline_id} out of release " <>
+            "#{release_id}: #{inspect(error)}"
+        )
+
+      _ok ->
+        :ok
+    end)
+  end
+
+  defp save(pipeline, attrs, actor, tenant_id) do
+    pipeline
+    |> Ash.Changeset.for_update(:update, attrs, actor: actor, tenant: tenant_id)
+    |> Ash.update()
+  end
+
+  defp leave_out_allowed(tenant_id, %PipelineRelease{activated_at: nil}) do
+    if control?(tenant_id), do: :ok, else: {:error, :release_control_off}
+  end
+
+  defp leave_out_allowed(_tenant_id, _activated), do: {:error, :release_not_ready}
+
+  # The pipeline as the release holds it: the row when that is its latest
+  # save, else the revision read back.
+  defp held_revision(tenant_id, %{selection: selection}, pipeline) do
+    case Map.get(selection || %{}, to_string(pipeline.id)) do
+      nil ->
+        {:error, :not_held}
+
+      revision when revision == pipeline.revision ->
+        {:ok, pipeline}
+
+      revision ->
+        case Revisions.fetch_whole(tenant_id, pipeline.id, revision) do
+          {:ok, held, _saved_at} -> {:ok, held}
+          {:error, error} -> {:error, error}
+        end
+    end
+  end
+
+  defp live_revision(_tenant_id, %{released_revision: nil}), do: {:error, :never_released}
+
+  defp live_revision(tenant_id, pipeline) do
+    case Revisions.fetch_whole(tenant_id, pipeline.id, pipeline.released_revision) do
+      {:ok, live, _saved_at} -> {:ok, live}
+      {:error, error} -> {:error, error}
     end
   end
 
