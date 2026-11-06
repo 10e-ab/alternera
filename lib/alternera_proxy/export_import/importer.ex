@@ -228,25 +228,11 @@ defmodule AlterneraProxy.ExportImport.Importer do
          kind = pick_kind(parsed),
          mode = release_mode(parsed, Keyword.get(opts, :mode, :create_only)),
          {:ok, rows} <- tenant_pipelines(tenant_id),
-         {:ok, base} <- base_pipelines(kind, tenant_id) do
-      keyed = keyed_pipelines(parsed.pipelines, rows)
-      written = Enum.reject(keyed, &skipped?(&1, mode))
-
-      targets = %{
-        ids:
-          keyed |> Map.new(fn {key, data, _existing} -> {data["id"], key} end) |> Map.delete(nil),
-        names:
-          Map.merge(
-            Map.new(rows, &{&1.name, to_string(&1.id)}),
-            Map.new(keyed, fn {key, data, _existing} -> {data["name"], key} end)
-          )
-      }
-
-      records =
-        for {key, data, existing} <- written do
-          {key, file_record(existing, remap_calls(data, targets), tenant_id, actor, key, mode)}
-        end
-
+         {:ok, base} <- base_pipelines(kind, tenant_id),
+         keyed = keyed_pipelines(parsed.pipelines, rows),
+         written = Enum.reject(keyed, &skipped?(&1, mode)),
+         {:ok, records} <-
+           file_records(written, pick_targets(keyed, rows), tenant_id, actor, mode) do
       keys = Enum.map(written, &elem(&1, 0))
 
       file = lay_over(base, records, &(&1.enabled != false))
@@ -378,12 +364,44 @@ defmodule AlterneraProxy.ExportImport.Importer do
   # written. One that the save check refuses is built as well: the preview
   # says why.
   defp file_record(existing, data, tenant_id, actor, key, mode) do
-    {:ok, record} =
-      existing
-      |> pipeline_changeset(data, tenant_id, actor, mode)
-      |> Ash.Changeset.apply_attributes(force?: true)
+    existing
+    |> pipeline_changeset(data, tenant_id, actor, mode)
+    |> Ash.Changeset.apply_attributes(force?: true)
+    |> case do
+      {:ok, record} ->
+        {:ok, %{record | id: key, revision: nil}}
 
-    %{record | id: key, revision: nil}
+      {:error, error} ->
+        Logger.error("Import: cannot build #{data["name"]} from the file: #{inspect(error)}")
+        {:error, "#{data["name"]}: cannot be read from the file"}
+    end
+  end
+
+  # Where a Call of the file lands: a file id or a name, to the key of
+  # the pipeline it names.
+  defp pick_targets(keyed, rows) do
+    %{
+      ids:
+        keyed |> Map.new(fn {key, data, _existing} -> {data["id"], key} end) |> Map.delete(nil),
+      names:
+        Map.merge(
+          Map.new(rows, &{&1.name, to_string(&1.id)}),
+          Map.new(keyed, fn {key, data, _existing} -> {data["name"], key} end)
+        )
+    }
+  end
+
+  defp file_records(written, targets, tenant_id, actor, mode) do
+    Enum.reduce_while(written, {:ok, []}, fn {key, data, existing}, {:ok, acc} ->
+      case file_record(existing, remap_calls(data, targets), tenant_id, actor, key, mode) do
+        {:ok, record} -> {:cont, {:ok, [{key, record} | acc]}}
+        {:error, message} -> {:halt, {:error, [message]}}
+      end
+    end)
+    |> case do
+      {:ok, records} -> {:ok, Enum.reverse(records)}
+      error -> error
+    end
   end
 
   # `:leave_out` (keys) and `:picks` (key => changes) of a file's
@@ -504,8 +522,12 @@ defmodule AlterneraProxy.ExportImport.Importer do
   # The file's record before its Calls are remapped: a step kept as it is
   # here holds this tenant's ids, which the import's remap leaves alone.
   defp revert_pick(data, picks, existing, old, _kind, mode, tenant_id, actor) do
-    new = file_record(existing, data, tenant_id, actor, to_string(old.id), mode)
+    with {:ok, new} <- file_record(existing, data, tenant_id, actor, to_string(old.id), mode) do
+      revert_into(data, picks, old, new)
+    end
+  end
 
+  defp revert_into(data, picks, old, new) do
     case ChangeRevert.revert(old, new, picks) do
       {:ok, attrs} ->
         {:ok,
