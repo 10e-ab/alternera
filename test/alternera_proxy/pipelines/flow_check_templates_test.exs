@@ -9,6 +9,11 @@ defmodule AlterneraProxy.Pipelines.FlowCheckTemplatesTest do
   alias AlterneraProxy.Pipelines.FlowCheck
   alias AlterneraProxy.Plugin.Template
 
+  @sdk_lib Path.expand(
+             "../../../packages/alternera_plugin_sdk/lib/alternera_proxy/plugin",
+             __DIR__
+           )
+
   defp set(value),
     do: %{
       "id" => "set-1",
@@ -49,6 +54,30 @@ defmodule AlterneraProxy.Pipelines.FlowCheckTemplatesTest do
 
       assert {:error, message} = Template.check("${clientip}")
       assert message =~ "did you mean ${client_ip}?"
+    end
+
+    # The vocabulary is written out by hand; this reads the names the
+    # resolver's own patterns and literals use (`Plugin.Variables`, and
+    # `Plugin.StepOutputs` for `${steps.…}`) and holds the two together.
+    test "the vocabulary is what the resolver substitutes" do
+      sources =
+        for file <- ~w(variables.ex step_outputs.ex),
+            do: File.read!(Path.join(@sdk_lib, file))
+
+      # `~r/\$\{var\.`, `~r/\$\{(input|context)\.` and `"${client_ip}"`.
+      pattern = Regex.compile!(~S"~r/\\\$\\\{\(?([a-z_|]+)|\"\$\{([a-z_]+)\}\"")
+
+      found =
+        for source <- sources,
+            [_ | groups] <- Regex.scan(pattern, source),
+            group <- groups,
+            name <- String.split(group, "|"),
+            name != "",
+            into: MapSet.new(),
+            do: name
+
+      %{facts: facts, namespaces: namespaces} = Template.vocabulary()
+      assert found == MapSet.new(facts ++ namespaces)
     end
 
     test "one far from every reference lists what a template takes" do
