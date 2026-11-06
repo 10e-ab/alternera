@@ -78,4 +78,13 @@ defmodule AlterneraProxy.Assistant.Turn.ContextClearingTest do
     Application.put_env(:alternera_proxy, :assistant_clear_at_bytes, 1_000_000)
     assert {_messages, 0} = ContextClearing.clear(openai(6), 0)
   end
+
+  test "the size is 60% of a backend's context window, else the default" do
+    Application.delete_env(:alternera_proxy, :assistant_clear_at_bytes)
+
+    assert ContextClearing.at_bytes(65_536) == 157_286
+    assert ContextClearing.at_bytes(131_072) == 314_572
+    assert ContextClearing.at_bytes(1_000_000) == 2_400_000
+    assert ContextClearing.at_bytes(nil) == 160_000
+  end
 end

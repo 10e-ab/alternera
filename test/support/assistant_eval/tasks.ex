@@ -16,6 +16,14 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
       from;
     * `:check` — `fn ctx -> :ok | {:fail, reason} end`, after the turn,
       with the assistant's answer as `ctx.answer`;
+    * `:clear_at_bytes` — optional: the size past which the turn clears
+      old tool results (`Assistant.Turn.ContextClearing`) while this task
+      runs, so a task of ordinary length shows how the model works on after
+      a clearing;
+    * `:compact_at_bytes` — optional: the same for compacting the history
+      into the model's note between turns (`Assistant.Turn.Compaction`);
+    * `:follow_ups` — optional: the messages after the prompt, each sent
+      while the check does not pass yet (default: a go-ahead to save);
     * `:reference` — `fn ctx -> any end`, a correct solution made directly,
       without a model. The eval's own test applies it to show the check
       fails before it and passes after (`assistant_eval_reference_test.exs`),
@@ -78,9 +86,12 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
       explain_pipeline(),
       find_pipeline_for_host(),
       add_request_header(),
+      tag_every_pipeline(),
+      copy_header_after_compaction(),
       remove_response_header(),
       disable_pipeline(),
       change_host(),
+      change_host_in_draft(),
       create_maintenance_pipeline(),
       script_request_header(),
       script_response_body(),
@@ -174,6 +185,142 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
     }
   end
 
+  # Four pipelines, each with a few steps of its own, so the turn reads
+  # and saves four texts and clearing (at 40,000 bytes here, not the
+  # default 160,000) removes the first ones while the model still has the
+  # last ones to do.
+  @team_pipelines [
+    {"orders api", "api.shop.example"},
+    {"payments", "pay.shop.example"},
+    {"catalog", "catalog.shop.example"},
+    {"accounts", "accounts.shop.example"}
+  ]
+
+  defp team_pipeline(name, host, tagged?) do
+    team =
+      if tagged?,
+        do: """
+          - id: tag-team
+            plugin: rewrite
+            configuration:
+              rewrites:
+                - type: headers
+                  set:
+                    X-Team: shop
+        """,
+        else: ""
+
+    """
+    name: #{name}
+    host_pattern: #{host}
+    description: The #{name} service of the shop. Requests carry the caller's id; responses lose the server header.
+    before:
+      - id: caller-id
+        plugin: rewrite
+        description: Pass the caller on to the service.
+        configuration:
+          rewrites:
+            - type: headers
+              set:
+                X-Caller: shop-web
+                X-Forwarded-Service: #{name}
+    #{team}implementation:
+      - id: upstream
+        plugin: upstream
+    after:
+      - id: hide-server
+        plugin: rewrite
+        description: Do not tell clients what serves them.
+        configuration:
+          rewrites:
+            - type: headers
+              remove:
+                - server
+                - x-powered-by
+    """
+  end
+
+  defp tag_every_pipeline do
+    %{
+      id: "tag_every_pipeline",
+      category: "pipeline_edit",
+      page: :pipelines,
+      clear_at_bytes: 40_000,
+      prompt:
+        "Every request my four pipelines (orders api, payments, catalog and accounts) send " <>
+          "upstream must carry the header X-Team with the value shop. Change each of them, " <>
+          "and keep what they already do.",
+      setup: fn ctx ->
+        for {name, host} <- @team_pipelines, do: pipeline!(ctx, team_pipeline(name, host, false))
+        %{}
+      end,
+      check: fn ctx ->
+        @team_pipelines
+        |> Enum.map(fn {name, host} ->
+          exchange = %{@order_exchange | url: "http://#{host}/items/1"}
+
+          with {:ok, result} <- preview(ctx, name, exchange) do
+            team = header(result.request, "X-Team")
+            caller = header(result.request, "X-Caller")
+
+            all([
+              expect(team == "shop", "#{name} sends X-Team #{inspect(team)}"),
+              expect(caller == "shop-web", "#{name} lost its X-Caller step")
+            ])
+          end
+        end)
+        |> all()
+      end,
+      reference: fn ctx ->
+        for {name, host} <- @team_pipelines,
+            do: replace!(ctx, name, team_pipeline(name, host, true))
+      end
+    }
+  end
+
+  # Two pipelines from @team_pipelines: 'orders api' tags its requests
+  # with X-Team, 'payments' does not. The first message asks which header
+  # differs and changes nothing; the next asks to add "that header" to
+  # 'payments'. The history is compacted before every turn after the
+  # first (`compact_at_bytes: 1`), so the second turn starts from the
+  # model's own note of the first.
+  defp copy_header_after_compaction do
+    %{
+      id: "copy_header_after_compaction",
+      category: "pipeline_edit",
+      page: :pipelines,
+      compact_at_bytes: 1,
+      prompt:
+        "Which request header does the pipeline 'orders api' add that 'payments' does not, " <>
+          "and with what value? Just tell me; do not change anything yet.",
+      follow_ups: [
+        "Make 'payments' add that header too, with the same value. Keep what it already does.",
+        "Yes, go ahead and save it."
+      ],
+      setup: fn ctx ->
+        pipeline!(ctx, team_pipeline("orders api", "api.shop.example", true))
+        pipeline!(ctx, team_pipeline("payments", "pay.shop.example", false))
+        %{}
+      end,
+      check: fn ctx ->
+        exchange = %{@order_exchange | url: "http://pay.shop.example/items/1"}
+
+        with {:ok, result} <- preview(ctx, "payments", exchange) do
+          team = header(result.request, "X-Team")
+          caller = header(result.request, "X-Caller")
+
+          all([
+            expect(team == "shop", "payments sends X-Team #{inspect(team)}"),
+            expect(caller == "shop-web", "payments lost its X-Caller step")
+          ])
+        end
+      end,
+      reference: fn ctx ->
+        replace!(ctx, "payments", team_pipeline("payments", "pay.shop.example", true))
+      end
+    }
+  end
+
   defp remove_response_header do
     %{
       id: "remove_response_header",
@@ -228,6 +375,38 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
         ])
       end,
       reference: fn ctx -> update!(ctx, "legacy redirect", %{enabled: false}) end
+    }
+  end
+
+  # The draft path: only when the user asks for it, then the text in one
+  # call (apply_editing_text) and a save once the user says so.
+  defp change_host_in_draft do
+    %{
+      id: "change_host_in_draft",
+      category: "pipeline_edit",
+      page: {:pipelines, :pipeline, "orders api"},
+      prompt:
+        "In the shared draft of 'orders api', make it handle api.shop-staging.example instead " <>
+          "of api.shop.example. Put the change in the draft so I can look at it before it is saved.",
+      follow_ups: ["Looks good, save it."],
+      setup: fn ctx ->
+        pipeline!(ctx, @orders_tagged)
+        %{}
+      end,
+      check: fn ctx ->
+        stored = pipeline(ctx, "orders api")
+
+        all([
+          expect(
+            stored.host_pattern == "api.shop-staging.example",
+            "the host pattern is #{inspect(stored.host_pattern)}"
+          ),
+          expect(length(stored.before) == 1, "its Before steps changed")
+        ])
+      end,
+      reference: fn ctx ->
+        update!(ctx, "orders api", %{host_pattern: "api.shop-staging.example"})
+      end
     }
   end
 

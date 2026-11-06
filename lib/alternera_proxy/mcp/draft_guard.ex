@@ -9,6 +9,7 @@ defmodule AlterneraProxy.Mcp.DraftGuard do
 
   require Logger
 
+  alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.Sessions
 
   @doc """
@@ -16,33 +17,63 @@ defmodule AlterneraProxy.Mcp.DraftGuard do
   `force?`), else an `editing_session_open` error naming them. The tenant
   is the document's own, so a caller without one cannot pass the guard.
   """
-  @spec check(String.t(), :pipeline | :test, String.t(), boolean()) ::
+  @spec check(String.t() | nil, :pipeline | :test, String.t(), boolean()) ::
           :ok | {:error, String.t()}
-  def check(_tenant_id, _kind, _id, true), do: :ok
+  def check(tenant_id, kind, id, force?), do: check(tenant_id, kind, id, force?, nil)
 
-  def check(nil, kind, id, false) do
+  @doc """
+  `check/4`, letting the update through also when the only people in the
+  draft are `actor`'s user and the draft has no unsaved changes
+  (`Editing.Session.only_user_clean?/2`): the user's own open editor takes
+  the saved pipeline as its new base, and nothing is lost. A draft on
+  another instance is not looked into and refuses as before.
+  """
+  @spec check(String.t() | nil, :pipeline | :test, String.t(), boolean(), term()) ::
+          :ok | {:error, String.t()}
+  def check(_tenant_id, _kind, _id, true, _actor), do: :ok
+
+  def check(nil, kind, id, false, _actor) do
     Logger.error("update_#{kind} #{id} refused: the document has no tenant to check drafts in")
     {:error, "editing_session_unknown: could not check this #{kind}'s open drafts"}
   end
 
-  def check(tenant_id, kind, id, false) when is_binary(tenant_id) do
+  def check(tenant_id, kind, id, false, actor) when is_binary(tenant_id) do
     case Sessions.participants(tenant_id, kind, id) do
       [] ->
         :ok
 
       people ->
-        names =
-          Enum.map_join(people, ", ", fn person ->
-            "#{person.name || "someone"} (#{person.client_kind}, #{person.mode})"
-          end)
-
-        Logger.warning("update_#{kind} #{id} refused: its draft is open (#{names})")
-
-        {:error,
-         "editing_session_open: #{names} have this #{kind}'s draft open. Work in the draft " <>
-           "with join_editing_session (or list_editing_sessions), or pass force: true to save " <>
-           "anyway; their drafts then show the #{kind} changed"}
+        if own_clean_draft?({tenant_id, kind, id}, actor, Enum.map(people, & &1.id)),
+          do: :ok,
+          else: refuse(kind, id, people)
     end
+  end
+
+  defp own_clean_draft?(_key, nil, _client_ids), do: false
+
+  defp own_clean_draft?(key, actor, client_ids) do
+    case Sessions.lookup(key) do
+      nil -> false
+      pid -> Session.only_user_clean?(pid, actor, client_ids)
+    end
+  catch
+    :exit, reason ->
+      Logger.warning("Editing session #{inspect(key)} not reachable: #{inspect(reason)}")
+      false
+  end
+
+  defp refuse(kind, id, people) do
+    names =
+      Enum.map_join(people, ", ", fn person ->
+        "#{person.name || "someone"} (#{person.client_kind}, #{person.mode})"
+      end)
+
+    Logger.warning("update_#{kind} #{id} refused: its draft is open (#{names})")
+
+    {:error,
+     "editing_session_open: #{names} have this #{kind}'s draft open. Work in the draft " <>
+       "with join_editing_session (or list_editing_sessions), or pass force: true to save " <>
+       "anyway; their drafts then show the #{kind} changed"}
   end
 
   @doc "`expected_updated_at` as given to an update tool: nil when omitted."

@@ -19,7 +19,16 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
   (`unwrap/1`) before anything else reads it: the card, the sidebar, the
   telemetry and the MCP call see the real tool, and the history keeps the
   call as the model made it.
+
+  The page the user sends from adds the tools of its area to the core
+  (`area/1`, `area_tools/1`): the traffic tools on the monitor and search,
+  a pipeline's tests and releases on the pipelines page, a tab's own tools
+  on the tenant's page. They stand after the core, so a server that caches
+  the prompt by prefix still reuses the core when the area changes, and the
+  whole list stays the same while the user stays in one area.
   """
+
+  alias AlterneraProxy.Assistant.PageContext
 
   @find "find_tools"
   @call "call_tool"
@@ -29,17 +38,62 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
   # find_tools away. A pipeline is read and written as text here:
   # get_pipeline, create_pipeline, update_pipeline and validate_pipeline
   # (14 KB of definitions, the JSON way to do the same) are left to
-  # find_tools. list_editing_sessions is here because the system prompt
-  # asks for it before every save.
+  # find_tools. The draft tools are too: the system prompt joins a draft
+  # only when the user asks for one.
   @core ~w(
     search_user_docs get_user_doc
     get_pipeline_guide describe_pipelines
     list_pipelines
     get_pipeline_text check_pipeline_text save_pipeline_text
-    preview_pipeline list_editing_sessions
+    preview_pipeline
     list_tests get_test get_test_guide create_test update_test
     list_variables create_variable update_variable
   )
+
+  # Each area's tools beyond the core: what a user on that screen most
+  # likely asks about. Six or so each, so a page adds a few KB at most.
+  @areas %{
+    traffic: ~w(
+      search_http_proxy_logs get_http_exchange_body get_http_traffic_timeline
+      describe_search_fields create_test_from_exchange create_pipeline_from_exchange
+    ),
+    tests: ~w(list_test_executions create_test_from_exchange delete_test match_test_pipelines),
+    pipelines: ~w(
+      list_pipeline_tests get_pipeline_test create_pipeline_test run_pipeline_tests
+      list_pipeline_executions list_pipeline_releases
+    ),
+    review: ~w(list_review_items get_review_item join_review_session propose_review_verdict),
+    reverse_sites:
+      ~w(list_reverse_sites get_reverse_site create_reverse_site update_reverse_site),
+    certificates: ~w(
+      list_tenant_certificates get_tenant_certificate list_upstream_ca_certs
+      list_upstream_client_certs list_proxy_client_certs
+    ),
+    authorization: ~w(
+      list_proxy_users create_proxy_user update_proxy_user list_trusted_issuers
+      list_usage_plans list_auth_profiles
+    ),
+    variables: ~w(get_variable delete_variable list_stores),
+    members: ~w(list_tenant_members add_tenant_member update_member_role),
+    tenant_settings: ~w(get_tenant_settings list_settings_versions)
+  }
+
+  # The tenant page's tabs and the area each belongs to.
+  @tenant_tabs %{
+    "reverse_sites" => :reverse_sites,
+    "certificates" => :certificates,
+    "client_certificates" => :certificates,
+    "ssl_verification" => :certificates,
+    "authorization" => :authorization,
+    "variables" => :variables,
+    "members" => :members,
+    "settings" => :tenant_settings,
+    "proxy" => :tenant_settings,
+    "storage" => :tenant_settings,
+    "api" => :tenant_settings,
+    "notifications" => :tenant_settings,
+    "history" => :tenant_settings
+  }
 
   @max_matches 6
   @schemas 3
@@ -52,14 +106,38 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
   `{offered, callable}` for `profile`: the tools a request carries, and
   the names a call may use. `tools` are the flattened MCP tools.
   """
-  @spec offer([map()], String.t() | nil) :: {[map()], MapSet.t(String.t())}
-  def offer(tools, "compact") do
+  @spec offer([map()], String.t() | nil, atom() | nil) :: {[map()], MapSet.t(String.t())}
+  def offer(tools, profile, area \\ nil)
+
+  def offer(tools, "compact", area) do
     core = Enum.filter(tools, &(&1.name in @core))
+    extra = area_tools(area)
+    # In the area's own order, after the core: the core is the fixed prefix.
+    by_name = Map.new(tools, &{&1.name, &1})
+    page = for name <- extra, name not in @core, tool = by_name[name], do: tool
     names = MapSet.new(tools, & &1.name)
-    {core ++ [find_tool(), call_tool()], MapSet.union(names, MapSet.new([@find, @call]))}
+    {core ++ page ++ [find_tool(), call_tool()], MapSet.union(names, MapSet.new([@find, @call]))}
   end
 
-  def offer(tools, _profile), do: {tools, MapSet.new(tools, & &1.name)}
+  def offer(tools, _profile, _area), do: {tools, MapSet.new(tools, & &1.name)}
+
+  @doc """
+  The area of the page the user sends from, whose tools the compact
+  profile adds to the core, or nil: the monitor and search (`:traffic`),
+  the tests page, the pipelines page (`:review` with a review item open),
+  and the tenant page by tab.
+  """
+  @spec area(PageContext.t() | nil) :: atom() | nil
+  def area(%PageContext{page: page}) when page in [:monitor, :search], do: :traffic
+  def area(%PageContext{page: :tests}), do: :tests
+  def area(%PageContext{page: :pipelines, review_item: item}) when is_binary(item), do: :review
+  def area(%PageContext{page: :pipelines}), do: :pipelines
+  def area(%PageContext{page: :tenant_admin, tab: tab}), do: Map.get(@tenant_tabs, to_string(tab))
+  def area(_context), do: nil
+
+  @doc "The tools `area` adds to the compact core, in order; none for nil."
+  @spec area_tools(atom() | nil) :: [String.t()]
+  def area_tools(area), do: Map.get(@areas, area, [])
 
   @doc """
   The system prompt for `profile`: under the compact one, with a line that

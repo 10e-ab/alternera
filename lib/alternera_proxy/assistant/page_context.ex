@@ -295,23 +295,24 @@ defmodule AlterneraProxy.Assistant.PageContext do
         "returns the whole catalogue.",
       "Before you create a mock or a spy, read get_test_guide: the condition rows, a mock's " <>
         "answer and a spy's assertions, with examples.",
-      "Join a draft only to change one pipeline: the one the user's page names, or one whose draft " <>
-        "the user agreed to join after being asked. To create a pipeline, or to change one the user " <>
-        "is not on, read it with get_pipeline_text (not get_pipeline), change the text and save it whole with " <>
-        "save_pipeline_text after check_pipeline_text (or use create_pipeline or update_pipeline " <>
-        "with validate_pipeline), and preview_pipeline before the save (it takes the changed " <>
-        "text as text); the sidebar asks the user " <>
-        "to confirm each save. A refactor across " <>
-        "several pipelines uses these tools too, never a draft per pipeline.",
-      "Before update_pipeline or save_pipeline_text, check list_editing_sessions. If that " <>
-        "pipeline has a draft open, or the save answers editing_session_open, do not retry the save: tell the user who has " <>
-        "it open and ask whether to join the draft. If they agree, join it and work as in any other " <>
-        "draft. If the pipeline is part of a refactor across several, ask what to do with it instead " <>
-        "of offering to join. Pass force only if the user asks for it in a message.",
+      "To create a pipeline or change one, read it with get_pipeline_text (not get_pipeline), " <>
+        "change the text and save it whole with save_pipeline_text after check_pipeline_text (or " <>
+        "use create_pipeline or update_pipeline with validate_pipeline), and preview_pipeline " <>
+        "before the save (it takes the changed text as text); the sidebar asks the user to " <>
+        "confirm each save. Do this on a pipeline's own page too: the user's open editor takes " <>
+        "the saved pipeline. A refactor across several pipelines too, never a draft per pipeline.",
+      "Join a pipeline's shared draft only when the user asks for it in a message (to edit " <>
+        "together, or to review before saving), or agreed to join after being asked. An id that " <>
+        "starts with new: is a pipeline not saved yet, only a draft: join it to change it.",
+      "If a save answers editing_session_open (unsaved changes or other people in the draft), " <>
+        "do not retry the save: say who has it open and ask whether to join the " <>
+        "draft (keeping those changes) or save over it. If the pipeline is part of a refactor " <>
+        "across several, ask what to do with it instead of offering to join. Pass force only if " <>
+        "the user asks for it in a message.",
       "To change a pipeline in its draft, join it with join_editing_session " <>
-        "(document_id = the pipeline id; " <>
-        "an id that starts with new: is a pipeline the user is creating and has not saved yet, " <>
-        "join it with that id) and apply operations with apply_editing_ops. Then check that it works: " <>
+        "(document_id = the pipeline id) with text: true, change the text and apply it whole " <>
+        "with apply_editing_text in one call (apply_editing_ops only when the " <>
+        "text cannot say it). Then check that it works: " <>
         "preview the draft once with preview_editing_draft (or preview_editing_draft_outcomes when you " <>
         "may not read traffic) and read each step's outcome. If a step you changed did not apply or " <>
         "failed, fix it and preview again; when it works, stop previewing. " <>

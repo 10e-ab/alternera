@@ -94,4 +94,41 @@ defmodule AlterneraProxy.Mcp.PipelinesToolsOpenSessionTest do
     :ok = Session.leave(ctx.session, a)
     assert {:ok, %{name: "Renamed"}} = save(ctx)
   end
+
+  describe "a draft only the saving user is in" do
+    test "with no unsaved changes, the save goes through and the draft takes it" do
+      ctx = setup_session()
+      {_pid, _b, _snap} = join_as(ctx.session, ctx.bob, :b)
+
+      assert {:ok, %{name: "Renamed"}} = save(ctx)
+      assert stored_name(ctx) == "Renamed"
+      assert_receive {:b, {:editing, _, {:resync, %{document: %{"name" => "Renamed"}}}}}, 2_000
+    end
+
+    test "with unsaved changes, it is refused" do
+      ctx = setup_session()
+      {_pid, b, _snap} = join_as(ctx.session, ctx.bob, :b)
+      {:ok, 1} = Session.apply(ctx.session, b, set_tag("description", "unsaved"))
+
+      warnings(fn ->
+        assert {:error, error} = save(ctx)
+        assert Exception.message(error) =~ "editing_session_open"
+      end)
+
+      assert stored_name(ctx) == ctx.pipeline.name
+    end
+
+    test "with someone else in it too, it is refused" do
+      ctx = setup_session()
+      {_pid, _b, _snap} = join_as(ctx.session, ctx.bob, :b)
+      {_pid, _a, _snap} = join_as(ctx.session, ctx.ada, :a)
+
+      warnings(fn ->
+        assert {:error, error} = save(ctx)
+        assert Exception.message(error) =~ "Ada"
+      end)
+
+      assert stored_name(ctx) == ctx.pipeline.name
+    end
+  end
 end

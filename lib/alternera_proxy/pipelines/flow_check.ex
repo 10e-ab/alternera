@@ -47,7 +47,8 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   Implementation of own steps that cannot produce a response (not on a
   private pipeline, `private?: true`, which no request reaches), and a cache
   key that reads a variable no step before the container writes (Q1: when
-  it is not set, the container bypasses).
+  it is not set, the container bypasses), and a Set step with no values,
+  which changes nothing (the editor adds one empty).
 
   The sections (`Pipelines.Flow`):
 
@@ -224,7 +225,8 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
         {:ok, assigned,
          response_warnings ++
            cache_key_warnings(assigned) ++
-           exchange_guard_warnings(assigned) ++ step_warnings(assigned)}
+           exchange_guard_warnings(assigned) ++
+           step_warnings(assigned) ++ empty_set_warnings(assigned)}
 
       errors ->
         {:error, errors}
@@ -327,6 +329,20 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
         Node.type(node) == :step,
         warning <- StepAnalysis.warnings(node),
         do: "#{section} step #{Node.id(node) || path}: #{warning}"
+  end
+
+  # A Set step with no rows writes nothing. The editor adds one empty, so
+  # a half-built pipeline still saves; the warning says the step does
+  # nothing yet. Named "Step <id>:" so the Text layout puts it on that
+  # step's line (`ExportImport.PipelineText.diagnostics/2`).
+  defp empty_set_warnings(normalized) do
+    for key <- Flow.keys(),
+        {%{"plugin" => "set"} = node, _path} <-
+          Node.flatten(Map.get(normalized, Atom.to_string(key), []), key),
+        Map.get(node, "enabled", true) != false,
+        List.wrap(get_in(node, ["settings", "values"])) == [] do
+      "Step #{node["id"]}: a Set step with no values changes nothing"
+    end
   end
 
   # The steps in Before that open the rest of the exchange, in walk order

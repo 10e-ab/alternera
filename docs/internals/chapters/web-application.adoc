@@ -1308,7 +1308,15 @@ neither reads nor observes a draft (`observe_draft/2` answers `:none`,
 `Sessions.list/1` finds the drafts people are in from the
 live `editing_clients` rows (any instance) and the local sessions, and
 `Sessions.participants/3` is what makes `update_pipeline` (and
-`update_test`) refuse with `editing_session_open` unless `force: true`.
+`update_test`) refuse with `editing_session_open` unless `force: true`,
+or unless every participant is a client of the local session that the
+caller's own user joined and the draft has no unsaved changes
+(`Session.only_user_clean?/3`): that draft takes the saved document as
+its new base without asking. `apply_editing_text`
+(`Mcp.EditingTools`) reads a pipeline's text, lays it over the session's
+document (`Editing.Document.from_fields/2`, which the editor's Text
+layout uses too) and applies `Editing.Diff.diff/2` of the two as the
+agent's operations.
 
 *Tests.* A test (`Testing.Test`) is edited in the same kind of session,
 keyed `{tenant_id, :test, document_id}`. What differs is the kind's

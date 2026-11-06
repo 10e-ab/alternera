@@ -25,6 +25,8 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
   alias AlterneraProxy.Assistant.Conversation
   alias AlterneraProxy.Assistant.Conversations
   alias AlterneraProxy.Assistant.ConversationServer
+  alias AlterneraProxy.Assistant.PageContext
+  alias AlterneraProxy.Assistant.Turn.ToolProfile
   alias AlterneraProxy.FakeModelApi
   alias AlterneraProxy.Mcp.PipelineGuide
   alias AlterneraProxy.Mcp.PipelinesTools
@@ -34,13 +36,15 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
 
   # Bytes of JSON, as sent; about four bytes make a token of this text.
   @budgets %{
-    config_only: %{tools: 136_000, count: 166},
-    masked: %{tools: 171_000, count: 204},
+    config_only: %{tools: 137_500, count: 166},
+    masked: %{tools: 172_500, count: 204},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and
     # validate_pipeline, 14 KB) are left to find_tools.
     compact: %{tools: 22_000, count: 20},
+    # The core plus the tools of the page's area (`ToolProfile.area/1`).
+    compact_page: %{tools: 34_000},
     # It names the small pieces below, so a model reads those and not
     # the whole guide and catalogue.
     system_prompt: 5_600,
@@ -110,7 +114,7 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
   end
 
   # The first request of a conversation, as the provider receives it.
-  defp first_request(ctx, config \\ %{}) do
+  defp first_request(ctx, config \\ %{}, page \\ nil) do
     fake = FakeModelApi.start([{:text, "Hello."}])
 
     {:ok, conversation} =
@@ -133,7 +137,7 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
           )
     end)
 
-    :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+    :ok = ConversationServer.send_message(server, "hi", ctx.admin, page)
     assert_receive {:assistant, _, {:turn_finished, _turn, _row}}, 10_000
     [request] = FakeModelApi.requests(fake)
     request
@@ -183,6 +187,49 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
 
     assert size <= @budgets.compact.tools,
            over("The compact tool list", size, @budgets.compact.tools)
+  end
+
+  test "each page's area adds tools the proxy has, within budget", ctx do
+    set_level(ctx.tenant, :masked)
+
+    pages = [
+      [page: :monitor],
+      [page: :tests],
+      [page: :pipelines],
+      [page: :pipelines, review_item: "item-1"],
+      [page: :tenant_admin, tab: "reverse_sites"],
+      [page: :tenant_admin, tab: "certificates"],
+      [page: :tenant_admin, tab: "authorization"],
+      [page: :tenant_admin, tab: "variables"],
+      [page: :tenant_admin, tab: "members"],
+      [page: :tenant_admin, tab: "settings"]
+    ]
+
+    mcp_tools = for tool <- AshAi.Info.tools(AlterneraProxy.Mcp), do: to_string(tool.name)
+
+    for fields <- pages do
+      page = PageContext.new([tenant_id: ctx.tenant.id] ++ fields)
+      tools = first_request(ctx, %{tools: "compact"}, page)["tools"]
+      names = Enum.map(tools, & &1["function"]["name"])
+      size = byte_size(Jason.encode!(tools))
+
+      area_tools = ToolProfile.area_tools(ToolProfile.area(page))
+      assert area_tools != [], inspect(fields)
+
+      # A tool the key may not call is not offered; every one must exist.
+      for name <- area_tools do
+        assert name in mcp_tools, "#{inspect(fields)}: no tool #{name}"
+      end
+
+      assert Enum.any?(area_tools, &(&1 in names)), inspect(fields)
+
+      assert size <= @budgets.compact_page.tools,
+             over(
+               "The compact tool list on #{inspect(fields)}",
+               size,
+               @budgets.compact_page.tools
+             )
+    end
   end
 
   # The whole guide (topic "all", about 72 KB) and the whole catalogue

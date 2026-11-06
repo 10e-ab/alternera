@@ -138,6 +138,53 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
     refute has_element?(view, "#tenant-assistant-openai_api-tools-summary")
   end
 
+  test "a tenant admin sets the model server's context window, shown on the card", %{
+    conn: conn,
+    owner: owner,
+    tenant: tenant
+  } do
+    view = open(conn, owner, tenant) |> edit()
+    refute has_element?(view, "#tenant-assistant-anthropic_api-context-window")
+
+    view
+    |> element(@form)
+    |> render_submit(%{"tenant_assistant" => %{"openai_api_context_window" => "64k"}})
+
+    assert has_element?(view, @form, "must be a whole number of tokens")
+    assert TenantConfig.get(tenant.id).backends == %{}
+
+    view
+    |> form(@form, %{"tenant_assistant" => %{"openai_api_context_window" => "65536"}})
+    |> render_submit()
+
+    assert TenantConfig.get(tenant.id).backends["openai_api"]["context_window"] == 65_536
+
+    assert has_element?(
+             view,
+             "#tenant-assistant-openai_api-context-window-summary",
+             "Context window: 65536 tokens"
+           )
+
+    edit(view)
+    assert has_element?(view, "#tenant-assistant-openai_api-context-window[value='65536']")
+  end
+
+  test "a tenant admin switches the Anthropic backend's prompt caching off", %{
+    conn: conn,
+    owner: owner,
+    tenant: tenant
+  } do
+    view = open(conn, owner, tenant) |> edit()
+    assert has_element?(view, "#tenant-assistant-anthropic_api-prompt-caching[checked]")
+    refute has_element?(view, "#tenant-assistant-openai_api-prompt-caching")
+
+    view
+    |> form(@form, %{"tenant_assistant" => %{"anthropic_api_prompt_caching" => "false"}})
+    |> render_submit()
+
+    assert TenantConfig.get(tenant.id).backends["anthropic_api"]["prompt_caching"] == false
+  end
+
   test "an unknown tool list is refused and nothing is saved", %{
     conn: conn,
     owner: owner,

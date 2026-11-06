@@ -303,48 +303,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.TextMode do
   # not show kept, and the editing ids of the session's document carried
   # to what is at their place (see the moduledoc).
   defp document_for(assigns, fields) do
-    current = document(assigns)
-
     fields
     |> Map.put("source_exchange_id", assigns.linked_exchange_id)
-    |> Document.from_stored()
-    |> strip_eids()
-    |> Document.keep_parked(current)
-    |> carry_eids(current)
+    |> Document.from_fields(document(assigns))
   end
-
-  defp strip_eids(map) when is_map(map),
-    do: map |> Map.drop(["_eid", "_seq"]) |> Map.new(fn {k, v} -> {k, strip_eids(v)} end)
-
-  defp strip_eids(list) when is_list(list), do: Enum.map(list, &strip_eids/1)
-  defp strip_eids(value), do: value
-
-  defp carry_eids(new, old) when is_map(new) and is_map(old) do
-    new =
-      case old do
-        %{"_eid" => eid} -> Map.put(new, "_eid", eid)
-        _none -> new
-      end
-
-    Map.new(new, fn {key, value} -> {key, carry_eids(value, Map.get(old, key))} end)
-  end
-
-  # A node by its id, anything else by its place in the list.
-  defp carry_eids(new, old) when is_list(new) and is_list(old) do
-    by_id = for %{"id" => id} = item <- old, is_binary(id), into: %{}, do: {id, item}
-
-    new
-    |> Enum.with_index()
-    |> Enum.map(fn
-      {%{"id" => id} = item, _index} when is_binary(id) ->
-        carry_eids(item, Map.get(by_id, id))
-
-      {item, index} ->
-        carry_eids(item, Enum.at(old, index))
-    end)
-  end
-
-  defp carry_eids(new, _old), do: new
 
   # The save check of the document, as the update (or, for a pipeline not
   # stored yet, the create) would run it.

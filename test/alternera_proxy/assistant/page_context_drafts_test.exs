@@ -18,22 +18,31 @@ defmodule AlterneraProxy.Assistant.PageContextDraftsTest do
     end
   end
 
-  test "the prompt keeps drafts to the one pipeline the user has open" do
+  test "the prompt saves a pipeline's text, on its own page too" do
     prompt = PageContext.api_system_prompt()
 
-    assert prompt =~ "Join a draft only to change one pipeline: the one the user's page names"
     assert prompt =~ "save it whole with save_pipeline_text"
-    assert prompt =~ "or use create_pipeline or update_pipeline"
+    assert prompt =~ "use create_pipeline or update_pipeline"
+
+    assert prompt =~ "Do this on a pipeline's own page too"
     assert prompt =~ "never a draft per pipeline"
   end
 
-  test "the prompt asks before joining the draft of a pipeline the user is not on" do
+  test "the prompt joins a draft only when the user asks, and asks on a refused save" do
     prompt = PageContext.api_system_prompt()
 
-    assert prompt =~ "or one whose draft the user agreed to join after being asked"
-    assert prompt =~ "Before update_pipeline or save_pipeline_text, check list_editing_sessions"
+    assert prompt =~ "Join a pipeline's shared draft only when the user asks for it in a message"
+    assert prompt =~ "agreed to join after being asked"
     assert prompt =~ "do not retry the save"
+    assert prompt =~ "join the draft (keeping those changes) or save over it"
     assert prompt =~ "Pass force only if the user asks for it in a message"
+  end
+
+  test "a draft takes the pipeline's text in one call" do
+    prompt = PageContext.api_system_prompt()
+
+    assert prompt =~ "with text: true"
+    assert prompt =~ "apply it whole with apply_editing_text"
   end
 
   test "a new pipeline in the editor is named by its draft id" do
@@ -68,7 +77,7 @@ defmodule AlterneraProxy.Assistant.PageContextDraftsTest do
     prompt = PageContext.system_prompt(PageContext.new(page: :pipelines))
 
     assert prompt =~ "Do not save on your own"
-    assert prompt =~ "an id that starts with new:"
+    assert prompt =~ "starts with new:"
   end
 
   test "the prompt has the agent check a change with one preview and show it before saving" do

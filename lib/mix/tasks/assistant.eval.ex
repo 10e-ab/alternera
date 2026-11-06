@@ -184,6 +184,22 @@ defmodule Mix.Tasks.Assistant.Eval do
         bytes >= @large_result,
         do: Mix.shell().info("  #{row["task"]}: #{tool} returned #{div(bytes, 1024)} KB")
 
+    for row <- rows,
+        [results, before, after_bytes] <- row["clearings"] || [],
+        do:
+          Mix.shell().info(
+            "  #{row["task"]}: cleared #{results} old tool results, " <>
+              "#{div(before, 1024)} KB to #{div(after_bytes, 1024)} KB"
+          )
+
+    for row <- rows,
+        [messages, before, after_bytes] <- row["compactions"] || [],
+        do:
+          Mix.shell().info(
+            "  #{row["task"]}: compacted #{messages} messages into a note, " <>
+              "#{div(before, 1024)} KB to #{max(div(after_bytes, 1024), 1)} KB"
+          )
+
     by_category =
       rows
       |> Enum.group_by(& &1["category"])

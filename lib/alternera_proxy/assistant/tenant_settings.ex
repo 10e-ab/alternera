@@ -9,8 +9,9 @@ defmodule AlterneraProxy.Assistant.TenantSettings do
       or `:chosen` (tenant admins and the members whose membership has
       `assistant_allowed`). A super admin always may.
     * `backends` — the tenant's own API backends, keyed by backend id with
-      string keys: `"enabled"`, `"model"`, `"models"`, `"effort"`, `"tools"` and, for
-      `"openai_api"`, `"base_url"`. The coding agent CLI is never here: it
+      string keys: `"enabled"`, `"model"`, `"models"`, `"effort"`, `"tools"`, for
+      `"anthropic_api"` `"prompt_caching"` (false switches it off) and, for
+      `"openai_api"`, `"base_url"` and `"context_window"` (tokens). The coding agent CLI is never here: it
       runs on the proxy's machine and only the installation configures it.
     * `default_backend` — the backend a new conversation starts on when its
       user has not chosen one; nil leaves the installation's default.
@@ -168,7 +169,7 @@ defmodule AlterneraProxy.Assistant.TenantSettings do
       default %{}
       public? true
 
-      description "The tenant's own API backends keyed by backend id (anthropic_api, openai_api), each with string keys enabled, model, models, effort, tools (compact for the compact tool list, else every tool) and, for openai_api, base_url. Their keys are stored apart and never returned."
+      description "The tenant's own API backends keyed by backend id (anthropic_api, openai_api), each with string keys enabled, model, models, effort, tools (compact for the compact tool list, all for every tool, none for compact on a local or private-network address and every tool elsewhere) prompt_caching for anthropic_api (false leaves out the cache fields; on by default) and, for openai_api, base_url and context_window (the model's context in tokens, from 2048 to 10000000; it sets when old tool results are cleared and how large one result may be). Their keys are stored apart and never returned."
     end
 
     attribute :default_backend, :string do

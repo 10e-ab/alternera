@@ -331,8 +331,19 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
   def diagnostics(text, %{errors: errors, warnings: warnings}) do
     Enum.map(errors, &error_diagnostic(text, &1)) ++
       Enum.map(warnings, fn warning ->
-        %{line: key_line(text, "implementation") || 1, severity: "warning", message: warning}
+        %{line: warning_line(text, warning), severity: "warning", message: warning}
       end)
+  end
+
+  # A warning about one step ("Step <id>: …") on that step's line; any
+  # other on the Implementation key, which most of them are about.
+  defp warning_line(text, warning) do
+    with [_all, id] <- Regex.run(~r/^Step (\S+):/, warning),
+         line when is_integer(line) <- id_line(text, id) do
+      line
+    else
+      _other -> key_line(text, "implementation") || 1
+    end
   end
 
   # A script that does not compile is marked on the line of its source the

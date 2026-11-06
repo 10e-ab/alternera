@@ -508,7 +508,8 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
                          rule.tenant_id,
                          :pipeline,
                          rule.id,
-                         input.arguments[:force] == true
+                         input.arguments[:force] == true,
+                         actor
                        ) do
                   case Ash.update(rule, attrs, update_opts) do
                     {:ok, updated_pipeline} ->

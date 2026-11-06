@@ -730,7 +730,11 @@ warning, and set its conditions with `update_test`.
 
 - **A Tools setting.** Both API backends, on the System tab and on a
   tenant's own backends, have a **Tools** select: All tools or Compact.
-  `Backends.api_config/2` passes it to the turn as `tools`.
+  `Backends.api_config/2` passes it to the turn as `tools`. Since
+  2026-11-06 the select also has **Default**, which is Compact when the
+  address is local (loopback, private network, `.local` names) and All
+  tools otherwise: a hosted model reads the full list well, a local one
+  pays for every kilobyte on a cold cache.
 - **Each description once.** AshAi copies an array argument's
   description into its `items`. The API turn now drops the copy
   (`Turn.Api.dedupe_items/1`); external MCP clients still get both,
@@ -921,6 +925,208 @@ name. Two things the run showed:
   `TestHelpers.create_user/1` numbers its emails from 1 in every run, so
   a run could sign up an address an earlier run had: four tasks failed
   in setup. The eval now gives its users unique emails.
+
+## 10. Defaults, page tools and clearing (2026-11-06)
+
+- **Tools by address.** With no pick, the Tools setting is Compact when
+  the backend's address is local (loopback, private network, `.local`
+  names) and All tools otherwise.
+- **An empty Set step warns.** A save keeps a switched-on Set step with no
+  values but warns ("Step x: a Set step with no values changes nothing");
+  the Text layout puts the warning on the step's line. A refusal would
+  have blocked saving a half-built pipeline, since the editor adds a Set
+  step empty.
+- **Tools by page.** Under Compact, the page the user sends from adds
+  its area's tools after the core (`ToolProfile.area/1`): traffic on the
+  monitor and search, test executions on the tests page, a pipeline's
+  tests and releases on the pipelines page, the review tools with a
+  review item open, and a tab's tools on the tenant page. Measured at the
+  masked level: 21–32 KB for 24–26 tools, against about 21 KB for the
+  core alone. The core is the prefix, so moving between areas keeps a
+  prefix cache for the core.
+- **Clearing, tried.** `tag_every_pipeline` adds one header to four
+  pipelines in one turn and sets the clearing size to 40,000 bytes for
+  its run (`:clear_at_bytes`). Two runs, both passed:
+
+| Run | Wall | Model calls | Tool calls | Clearings |
+|---|---|---|---|---|
+| 1 | 52 s | 7 | 13 | 3 results, 35 KB to 8 KB |
+| 2 | 54 s | 8 | 13 | 2 results, 25 KB to 7 KB; then 1, 17 KB to 14 KB |
+
+  The cleared results were the guide topics and the pipeline list. The
+  model read the four texts after the first clearing, saved all four, and
+  called nothing again for what was cleared. Not tried: a clearing that
+  removes a pipeline text the model still has to save, since a text is
+  under the 1,000-byte floor and is never cleared.
+
+## 11. Context window per backend (2026-11-06)
+
+Items 1 and 2 of "Can we tell the agent when and what to clear":
+
+- **Context window.** The OpenAI-compatible backend, installation and
+  tenant, takes a **Context window** in tokens (2,048 to 10,000,000).
+  The Anthropic backend does not: its models' windows are known by id.
+  The turn reports it as the result's `context_window`, so the sidebar
+  shows a share for a local model too.
+- **Clearing follows it.** Old tool results are cleared at 60% of the
+  window (157,286 bytes for 65,536 tokens, close to the 160,000 default
+  it replaces).
+- **The result cap follows it.** A sixteenth of the window in bytes, from
+  16,000 to 100,000: 16,384 bytes at 65,536 tokens, 32,768 at 131,072.
+  The floor is above the research's 8–16 KB because the pipeline guide's
+  core is 14.8 KB and a cut guide would mislead the model.
+- **Not sent to the server.** Ollama's OpenAI-compatible endpoint has no
+  field for the context length, so the server still has to be started
+  with it (`OLLAMA_CONTEXT_LENGTH`); the setting tells the proxy what the
+  server was given. Not run in the eval yet.
+
+## 12. Compaction into a working note (2026-11-06)
+
+Item 4 of "Can we tell the agent when and what to clear":
+
+- **Between turns.** When the stored history and the new message pass
+  70% of the window, the model writes a note (goal, names and ids read
+  or changed, decisions, what is open) and the note replaces the
+  history. Doing it between turns means no call is ever cut off from its
+  result; within a turn, clearing still makes room.
+- **Same prefix.** The note is asked for with the turn's own system
+  prompt, tools and history, so a server that cached the history on the
+  last turn reads only the request for the note.
+- **Only with a known window.** The backend's **Context window**, or a
+  Claude model's known window. A fixed default would fire on every turn
+  with the full tool list (about 170 KB).
+- **A refused note keeps the history.** A tool call instead of a note,
+  an empty answer or a failed request leaves the history as it was.
+- **Tried once.** `copy_header_after_compaction` asks which header
+  'orders api' adds that 'payments' does not, then to add "that header"
+  to 'payments', with compaction before every later turn. It passed in
+  48 s (9 model calls, 7 tool calls): 7 messages, 5.7 KB, became a
+  1.1 KB note, and the model then read both pipelines again before
+  saving. The note's text was not kept (the eval's folder is removed),
+  so how much the model took from it is not known.
+
+## 13. Prompt caching on the Anthropic backend (2026-11-06)
+
+- **What is marked.** The system prompt goes as one text block with
+  `cache_control`; tools render before it, so the marker caches both. A
+  request with tools adds top-level `cache_control` (automatic caching),
+  which keeps one breakpoint on the last block of the growing history:
+  each step of a turn reads the steps before it. A one-shot request (the
+  Text layout's completion) gets only the system marker, since its tail
+  is never asked again. Five-minute lifetime: steps come seconds apart and
+  a read renews it.
+- **A switch.** **Prompt caching** on the Anthropic backend, installation
+  and tenant, on by default, for a gateway that refuses the fields.
+- **Clearing by the model's window.** Clearing used the 160,000-byte
+  default on a Claude model too, while the full tool list alone is about
+  171 KB: from the fifth tool result on, every step edited an earlier
+  result. That ends the prompt cache at the edit on every step, and on
+  Claude Opus 5.5 an edited history invalidates the later thinking blocks,
+  which the API refuses with a 400 for accounts it enforces. Clearing now
+  uses the model's known window as compaction does: some 2.4 MB on a
+  Claude model, so it is rare there. Server-side context editing (beta)
+  would clear without counting as an edit; not used.
+- **Not measured.** No request went to the Anthropic API; the cache
+  reads it reports (`cache_read_input_tokens`) are not checked yet.
+
+## 14. The 8-bit model (2026-11-06)
+
+`qwen3.6:35b-a3b-coding-mxfp8` against the 4-bit `nvfp4` used so far,
+compact tools, thinking off, power mode Automatic, the GPU limit raised to
+56 GB (`iogpu.wired_limit_mb=57344`).
+
+- **Memory.** 38 GB loaded, 47 GB once a task had filled the context
+  cache; 18% of the 64 GB stayed free with the main checkout's dev server
+  running. At the default limit (about 48 GB) it would not have fitted.
+  The 4-bit model peaks at 26 GB.
+- **Runs**, one each unless noted:
+
+| Task | 4-bit | 8-bit |
+|---|---|---|
+| `change_host` | pass, 9 s, 3 tool calls | pass, 7 s, 3 tool calls |
+| `find_failed_requests` | pass, 8 s, 2 tool calls | pass, 7 s, 2 tool calls |
+| `add_request_header` | pass, 17 s, 6 tool calls | run 1: pass, 132 s, 51 tool calls; run 2: pass, 27 s, 6 tool calls, but only after the follow-up |
+
+- **Verdict.** On these tasks the 8-bit model is no more accurate and is
+  slower on the longer one. In its first `add_request_header` run the
+  checked text passed, and it then went through an editing session
+  instead of saving the text (15 `apply_editing_ops` calls) before it
+  committed. The 4-bit model stays the choice; the 8-bit one is not worth
+  the memory it takes from everything else on the machine.
+
+## 15. Claude through the Anthropic backend (2026-11-06)
+
+The same 12 tasks, compact tools, effort at each model's default, one run
+each; the local 4-bit model's figures are its latest run of each task.
+
+| Model | Passed | Wall, 12 tasks | Input read from cache | Cost (upper estimate) | Edited through a draft |
+|---|---|---|---|---|---|
+| Claude Opus 5.5 | 12 | 382 s | 92% | ~$1.95 | 5 tasks |
+| Claude Sonnet 5.5 | 12 | 153 s | 85% | ~$0.61 | 0 |
+| Claude Haiku 5.5 | 11 | 233 s | 92% | ~$0.06 | 4 |
+| Qwen3.6-35B-A3B, 4-bit, local | 12 | 258 s | – | – | 0 |
+
+- **Caching works.** 85–92% of the input tokens were cache reads; Opus's
+  first answer came in 2–3 s.
+- **The draft path is the slow one.** On a task whose page names the
+  pipeline, the system prompt says to edit it in its draft: join,
+  `apply_editing_ops`, preview, ask, commit. Opus took that path on five
+  tasks (`change_host`: 13 tool calls and a second turn, where a text
+  save takes 3), with two to four `apply_editing_ops` attempts and three
+  user-guide reads to get the operations right, and a
+  `list_pipeline_releases` at the end. Sonnet saved the text every time
+  and was the fastest model; the local model did the same.
+- **Haiku's failure.** `script_fix`: it went from the draft to the text,
+  saved, and then applied one more draft operation; the request still went
+  upstream with the old value.
+
+## 16. Drafts only when asked, and a draft that takes text (2026-11-06)
+
+§15 found Opus and Haiku slow on the pipeline-edit tasks because they
+went through the shared draft: on the pipeline's own page the prompt
+sent them there, the edit took two to four `apply_editing_ops` calls,
+and the guard refused a direct save while the user's own editor was
+in the draft. Haiku failed `script_fix` by mixing the two paths.
+
+Three changes:
+
+- **A draft takes the pipeline's text.** `join_editing_session` with
+  `text: true` returns the draft as YAML text, and
+  `apply_editing_text` takes the whole text back: read and checked as
+  a save would check it, laid over the draft
+  (`Editing.Document.from_fields/2`, shared with the editor's Text
+  layout) and applied as the operations between the two
+  (`Editing.Diff`). One call for the whole change.
+- **A draft only when the user asks.** The prompt saves the text
+  directly on the pipeline's page too, and joins a draft only when the
+  user asks for one in a message, agreed when asked, or for a new
+  pipeline not saved yet. `list_editing_sessions` left the compact core,
+  as the prompt no longer asks for it before every save. The guard
+  (`Mcp.DraftGuard`) lets a save through a draft only the user's own
+  clients are in, with no unsaved changes; the open editor takes the
+  saved pipeline.
+- **The save card shows the change.** A direct save goes live at once
+  on an interpreted tenant, so the `save_pipeline_text` card now names
+  the pipeline and shows the changed lines (`Assistant.PipelineSaveCard`)
+  in place of the raw arguments.
+
+A short rerun, compact tools, one run each:
+
+| Task | Model | Before (§15) | Now |
+|---|---|---|---|
+| `change_host` | Opus 5.5 | 13 calls via the draft, 28 s | 5 calls, saved text, 13 s |
+| `remove_response_header` | Opus 5.5 | 21 calls via the draft, 67 s | 6 calls, 18 s |
+| `script_fix` | Opus 5.5 | 20 calls via the draft, 47 s | 5 calls, 16 s |
+| `script_fix` | Haiku 5.5 | fail, 18 calls, 46 s | pass, 5 calls, 9 s |
+| `remove_response_header` | Haiku 5.5 | 20 calls, 32 s | 7 calls, 11 s |
+| `change_host` | Haiku 5.5 | 5 calls, 8 s | 3 calls, 5 s |
+
+A new task, `change_host_in_draft`, asks for the change in the draft
+and says to save in a follow-up. Opus passed in 8 calls (23 s) and
+Haiku in 9 (15 s), both with `apply_editing_text`; Haiku applied the
+text twice, once with a stray `document_id` argument. Each also hit
+`preview_editing_draft_outcomes` without an exchange, as the task's
+pipeline has none linked. The local model was not rerun.
 
 ## Sources
 

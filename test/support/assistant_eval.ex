@@ -49,7 +49,14 @@ defmodule AlterneraProxy.AssistantEval do
   alias AlterneraProxy.TestHelpers
 
   @follow_up "Yes, go ahead and save it."
-  @events [[:turn, :start], [:model_request, :stop], [:tool_call, :stop], [:turn, :stop]]
+  @events [
+    [:turn, :start],
+    [:model_request, :stop],
+    [:tool_call, :stop],
+    [:context, :cleared],
+    [:context, :compacted],
+    [:turn, :stop]
+  ]
 
   @doc "The eval's settings, from the environment `mix assistant.eval` sets."
   def config do
@@ -152,7 +159,11 @@ defmodule AlterneraProxy.AssistantEval do
     handler = attach(conversation.id)
 
     page = page_context(task, ctx)
+    restore_clear = put_size(:assistant_clear_at_bytes, task[:clear_at_bytes])
+    restore_compact = put_size(:assistant_compact_at_bytes, task[:compact_at_bytes])
     {turns, check} = converse(task, ctx, config, conversation, server, page)
+    restore_clear.()
+    restore_compact.()
     :telemetry.detach(handler)
 
     result =
@@ -178,6 +189,22 @@ defmodule AlterneraProxy.AssistantEval do
 
     write(config.results, result)
     result
+  end
+
+  # The task's clearing or compaction size for the length of its run; the
+  # function puts back what was there.
+  defp put_size(_key, nil), do: fn -> :ok end
+
+  defp put_size(key, bytes) do
+    previous = Application.fetch_env(:alternera_proxy, key)
+    Application.put_env(:alternera_proxy, key, bytes)
+
+    fn ->
+      case previous do
+        {:ok, value} -> Application.put_env(:alternera_proxy, key, value)
+        :error -> Application.delete_env(:alternera_proxy, key)
+      end
+    end
   end
 
   defp open(ctx, config) do
@@ -310,6 +337,8 @@ defmodule AlterneraProxy.AssistantEval do
     of = fn kind -> for {^kind, m, md} <- events, do: {m, md} end
     calls = of.([:model_request, :stop])
     tools = of.([:tool_call, :stop])
+    clearings = of.([:context, :cleared])
+    compactions = of.([:context, :compacted])
     sum = fn list, key -> list |> Enum.map(&(elem(&1, 0)[key] || 0)) |> Enum.sum() end
     ms = &System.convert_time_unit(&1 || 0, :native, :millisecond)
 
@@ -338,6 +367,12 @@ defmodule AlterneraProxy.AssistantEval do
       unknown_tools: Enum.count(tools, &(not elem(&1, 1).offered?)),
       nameless_inputs: for({_m, %{input_keys: keys}} <- tools, do: keys),
       cut_results: Enum.count(tools, &elem(&1, 1).cut?),
+      # Each clearing as [results cleared, bytes before, bytes after].
+      clearings:
+        Enum.map(clearings, fn {m, _md} -> [m.results, m.bytes_before, m.bytes_after] end),
+      # Each compaction as [messages, bytes before, bytes after].
+      compactions:
+        Enum.map(compactions, fn {m, _md} -> [m.messages, m.bytes_before, m.bytes_after] end),
       tool_result_bytes: sum.(tools, :result_bytes)
     }
   end

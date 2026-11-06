@@ -5,6 +5,7 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfileTest do
   """
   use ExUnit.Case, async: true
 
+  alias AlterneraProxy.Assistant.PageContext
   alias AlterneraProxy.Assistant.Turn.ToolProfile
 
   @tools Enum.map(
@@ -27,6 +28,30 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfileTest do
     assert Enum.map(offered, & &1.name) == ["list_pipelines", "find_tools", "call_tool"]
     assert MapSet.member?(callable, "search_certificate_errors")
     assert MapSet.member?(callable, "call_tool")
+  end
+
+  test "the page's area adds its tools after the core, and only under the compact profile" do
+    {offered, _callable} = ToolProfile.offer(@tools, "compact", :pipelines)
+
+    assert Enum.map(offered, & &1.name) ==
+             ["list_pipelines", "run_pipeline_tests", "find_tools", "call_tool"]
+
+    assert {@tools, _full} = ToolProfile.offer(@tools, nil, :pipelines)
+  end
+
+  test "each page names its area" do
+    area = fn fields -> fields |> PageContext.new() |> ToolProfile.area() end
+
+    assert area.(page: :monitor) == :traffic
+    assert area.(page: :search) == :traffic
+    assert area.(page: :tests) == :tests
+    assert area.(page: :pipelines) == :pipelines
+    assert area.(page: :pipelines, review_item: "item-1") == :review
+    assert area.(page: :tenant_admin, tab: "reverse_sites") == :reverse_sites
+    assert area.(page: :tenant_admin, tab: "client_certificates") == :certificates
+    assert area.(page: :tenant_admin) == nil
+    assert area.(page: :docs) == nil
+    assert ToolProfile.area(nil) == nil
   end
 
   test "find_tools puts a match in the name first and gives the first ones' schemas" do

@@ -330,6 +330,19 @@ defmodule AlterneraProxy.Editing.Session do
     do: GenServer.call(session, {:client_of, actor}, timeout)
 
   @doc """
+  Whether the draft holds nothing a save over the document would lose
+  from anyone but `actor`'s user: no unsaved changes, no client of another
+  instance, and each of `client_ids` (the people a caller found in the
+  draft, `Editing.Sessions.participants/3`) a client of this session and
+  that user's own (a browser tab, or an assistant or key acting as them).
+  A save then reaches the draft as a new base it takes quietly, so
+  `Mcp.DraftGuard` lets it through.
+  """
+  @spec only_user_clean?(pid(), term(), [String.t()]) :: boolean()
+  def only_user_clean?(session, actor, client_ids),
+    do: GenServer.call(session, {:only_user_clean?, actor, client_ids}, @call_timeout)
+
+  @doc """
   Has `pid` (default the caller) told `{:editing_observed, key}` whenever
   the draft changes (an operation applied, a resync, a commit, a discard)
   or someone joins or leaves it, until it is gone or `unobserve/2`. An
@@ -587,6 +600,24 @@ defmodule AlterneraProxy.Editing.Session do
       end
 
     {:reply, id, state}
+  end
+
+  def handle_call({:only_user_clean?, actor, client_ids}, _from, state) do
+    user = actor_id(actor)
+
+    own? = fn id ->
+      case Map.fetch(state.clients, id) do
+        {:ok, client} -> actor_id(client.actor) == user
+        :error -> false
+      end
+    end
+
+    clean? =
+      user != nil and client_ids != [] and not state.dirty and state.remote == %{} and
+        Enum.all?(client_ids, own?) and
+        Enum.all?(Map.values(state.clients), &(actor_id(&1.actor) == user))
+
+    {:reply, clean?, state}
   end
 
   def handle_call({:held_by?, client_id, actor}, _from, state) do

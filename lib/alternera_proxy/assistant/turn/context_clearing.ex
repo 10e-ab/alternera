@@ -16,31 +16,47 @@ defmodule AlterneraProxy.Assistant.Turn.ContextClearing do
   and the cleared history is what the turn keeps and saves: the requests
   after it share their prefix again until the size is passed once more.
 
-  The size is `:assistant_clear_at_bytes` in the application env (the
-  system prompt, the tools and the messages as JSON; about four bytes make
-  a token), 160,000 by default: some 40,000 tokens, which leaves a model
-  with a 65,536-token window room to answer.
+  The size counts the system prompt, the tools and the messages as JSON;
+  about four bytes make a token. With the model's context window known
+  (the backend's setting, `Backends.context_window?/1`, else a Claude
+  model's by id) it is 60% of that window, leaving the rest for what the
+  next calls add and for the answer. On a Claude model that is some 2.4
+  MB, so clearing there is rare: each clearing edits earlier messages,
+  which ends the provider's prompt cache at that point and invalidates
+  the later thinking blocks (refused with a 400 where the API enforces
+  it). Without one it is
+  160,000 bytes: some 40,000 tokens, which leaves a model with a
+  65,536-token window room to answer. `:assistant_clear_at_bytes` in the
+  application env replaces both (tests and the eval).
   """
 
   @keep 4
   @min_bytes 1_000
   @default_at_bytes 160_000
 
-  @doc "The size, in bytes, past which a request's old tool results are cleared."
-  @spec at_bytes() :: pos_integer()
-  def at_bytes,
-    do: Application.get_env(:alternera_proxy, :assistant_clear_at_bytes, @default_at_bytes)
+  @doc """
+  The size, in bytes, past which a request's old tool results are cleared,
+  for a backend with `context_window` tokens (nil when none is set).
+  """
+  @spec at_bytes(pos_integer() | nil) :: pos_integer()
+  def at_bytes(context_window \\ nil) do
+    case Application.fetch_env(:alternera_proxy, :assistant_clear_at_bytes) do
+      {:ok, bytes} -> bytes
+      :error when is_integer(context_window) -> div(context_window * 4 * 6, 10)
+      :error -> @default_at_bytes
+    end
+  end
 
   @doc """
   `{messages, cleared}`: `messages` with its older large tool results
   replaced when `prefix_bytes` (system prompt and tools) and the messages
-  together pass `at_bytes/0`, and how many were replaced. Both the
+  together pass `at_bytes`, and how many were replaced. Both the
   OpenAI-compatible shape (a `"tool"` message) and the Anthropic one (a
   `"tool_result"` block in a user message) are read.
   """
-  @spec clear([map()], non_neg_integer()) :: {[map()], non_neg_integer()}
-  def clear(messages, prefix_bytes) do
-    if prefix_bytes + byte_size(Jason.encode!(messages)) <= at_bytes() do
+  @spec clear([map()], non_neg_integer(), pos_integer()) :: {[map()], non_neg_integer()}
+  def clear(messages, prefix_bytes, at_bytes \\ at_bytes()) do
+    if prefix_bytes + byte_size(Jason.encode!(messages)) <= at_bytes do
       {messages, 0}
     else
       names = tool_names(messages)

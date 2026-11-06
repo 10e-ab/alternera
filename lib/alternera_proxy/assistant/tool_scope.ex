@@ -196,6 +196,7 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :join_editing_session,
     :get_editing_changes,
     :apply_editing_ops,
+    :apply_editing_text,
     :focus_editing_session,
     :commit_editing_session,
     :leave_editing_session,

@@ -1242,6 +1242,61 @@ defmodule AlterneraProxy.Editing.Document do
     end
   end
 
+  @doc """
+  The document a pipeline's text reads as (`ExportImport.PipelineText.parse/2`'s
+  `fields`), laid over `current`, the document a session holds, so that
+  `Editing.Diff.diff(current, result)` changes only what the text changed.
+
+  Branches, catches and conditions carry editing ids the text does not
+  show; each one read back takes the id of the one at its place in
+  `current` (a node by its id, the rest by position), so an unchanged
+  branch is not sent as a new one. The steps `current` keeps parked stay
+  (`keep_parked/2`). `fields` holds what the stored pipeline does; the
+  linked exchange, which the text does not show, is the caller's to put
+  in (`"source_exchange_id"`).
+  """
+  @spec from_fields(map(), map()) :: map()
+  def from_fields(fields, current) do
+    fields
+    |> from_stored()
+    |> strip_eids()
+    |> keep_parked(current)
+    |> carry_eids(current)
+  end
+
+  defp strip_eids(map) when is_map(map),
+    do: map |> Map.drop(["_eid", "_seq"]) |> Map.new(fn {k, v} -> {k, strip_eids(v)} end)
+
+  defp strip_eids(list) when is_list(list), do: Enum.map(list, &strip_eids/1)
+  defp strip_eids(value), do: value
+
+  defp carry_eids(new, old) when is_map(new) and is_map(old) do
+    new =
+      case old do
+        %{"_eid" => eid} -> Map.put(new, "_eid", eid)
+        _none -> new
+      end
+
+    Map.new(new, fn {key, value} -> {key, carry_eids(value, Map.get(old, key))} end)
+  end
+
+  # A node by its id, anything else by its place in the list.
+  defp carry_eids(new, old) when is_list(new) and is_list(old) do
+    by_id = for %{"id" => id} = item <- old, is_binary(id), into: %{}, do: {id, item}
+
+    new
+    |> Enum.with_index()
+    |> Enum.map(fn
+      {%{"id" => id} = item, _index} when is_binary(id) ->
+        carry_eids(item, Map.get(by_id, id))
+
+      {item, index} ->
+        carry_eids(item, Enum.at(old, index))
+    end)
+  end
+
+  defp carry_eids(new, _old), do: new
+
   defp repark(%{"plugin" => "for_each"} = node, parked) do
     case Map.fetch(parked, Node.id(node)) do
       {:ok, steps} -> Map.put_new(node, "steps", steps)

@@ -194,15 +194,24 @@ with `scripts/assistant_spike.sh`:
   own: it asks in the conversation, and calls `commit_editing_session`
   only after the user says to save, so the card confirms a save the user
   asked for. The card stays the guard; the prompt is only manners. It
-  keeps drafts to the one pipeline the user's page names, or one whose
-  draft the user agreed to join after being asked; creating a pipeline,
-  changing another or changing several goes through the pipeline's text
-  (`get_pipeline_text`, `check_pipeline_text`, `save_pipeline_text`) or
-  `create_pipeline` and `update_pipeline`, each save with its card. Before
-  `update_pipeline` or `save_pipeline_text` the agent checks `list_editing_sessions`: if the pipeline has a draft open,
-  or the save is refused with `editing_session_open`, it does not retry
-  but says who has it open and asks whether to join, and passes `force`
-  only if the user asks for it in a message.
+  joins a draft only when the user asks for one in a message, or agreed
+  to join after being asked, or for a new pipeline not saved yet (an id
+  that starts with `new:`), which exists only as a draft. Otherwise,
+  the pipeline on the user's page included, a change goes through the
+  pipeline's text (`get_pipeline_text`, `check_pipeline_text`,
+  `save_pipeline_text`) or `create_pipeline` and `update_pipeline`, each
+  save with its card. `Mcp.DraftGuard` lets a save through a draft only
+  the user's own clients are in with no unsaved changes, and the open
+  editor takes the saved pipeline. When a save is refused with
+  `editing_session_open` the agent does not retry but says who has it
+  open and asks whether to join or save over it, and passes `force` only
+  if the user asks for it in a message. In a draft it asks for the text
+  (`join_editing_session` with `text: true`) and sends it back whole with
+  `apply_editing_text`, one call where operations take a model several.
+  A `save_pipeline_text` card (`Assistant.PipelineSaveCard`) names the
+  pipeline and shows the changed lines of its text against the stored
+  one, each hunk led by the unchanged line before it, at most 12; a new
+  pipeline shows its whole text.
 * `--mcp-config <file>`: the turn writes it beside the prompt file
   (`<turn>.mcp.json`) in a folder it makes 0700, sets the file to 0600
   before the key is written, and removes it when the turn ends (a failed
@@ -263,8 +272,10 @@ is cut, and the sidebar shows it in the body viewer's
 `body_text_display`, coloured, without its buttons), a `:result` row at the
 end (its `stats` carry `context_tokens`, the last model call's usage as
 `Assistant.ContextWindow.tokens/1` sums it, and `context_window`, the
-model's window when `ContextWindow.size/1` knows it: a CLI model name with
-`[1m]`, or a current Claude model id; the sidebar's heading shows the share,
+model's window: the backend's `context_window` setting when it has one
+(`Backends.context_window?/1`, the OpenAI-compatible backend; the turn's
+`:init` carries it), else what `ContextWindow.size/1` knows, a CLI model
+name with `[1m]` or a current Claude model id; the sidebar's heading shows the share,
 or the tokens alone), or an
 `:error` row when the agent exited without a result, did not reach our
 server, or ran past the 30-minute ceiling.
@@ -462,12 +473,27 @@ kind ran. A worker process runs the loop:
 . With the backend config's `tools: "compact"` (`Turn.ToolProfile`; the
   **Tools** field of an API backend's settings, which
   `Backends.api_config/2` passes on as `tools`, or `mix assistant.eval
-  --tools compact`) the request
+  --tools compact`; with no pick, `Backends` sets `"compact"` when the
+  base URL's host, or for a tenant the address it was pinned to, is
+  local: a loopback, private (RFC 1918, IPv6 unique-local), shared
+  (100.64.0.0/10) or link-local address, `localhost`,
+  `host.docker.internal`, or a name ending in `.local`, `.localhost`,
+  `.internal` or `.lan`; `"all"` asks for every tool) the request
   carries the core tools of `ToolProfile.core/0`, the ones that read and
   change pipelines (as YAML text: the JSON tools `get_pipeline`,
   `create_pipeline`, `update_pipeline` and `validate_pipeline`, 14 KB of
   definitions, are left to `find_tools`), mocks and variables and search
-  the user guide, and
+  the user guide; then the tools of the page's area
+  (`ToolProfile.area/1` on the page context, which
+  `ConversationServer` puts in the turn's spec as `:area`): the traffic
+  search and exchange tools on the monitor and search, test executions on
+  the tests page, a pipeline's tests, executions and releases on the
+  pipelines page (the review tools with a review item open), and on the
+  tenant page the tools of its tab (reverse sites, certificates,
+  authorization, variables and stores, members, settings). They stand
+  after the core, so a server that caches by prefix keeps the core when
+  the user moves to another area, and the list is the same while they
+  stay in one; a tool the key may not call is left out. Then
   two of the turn's own: `find_tools`, run in the turn, which ranks every
   tool the key may use by its words in the name (three points) and the
   description (one) and returns the best six, the first three with their
@@ -510,9 +536,12 @@ kind ran. A worker process runs the loop:
   after 100 answers, or it stops for length or declines. Calls in an
   answer cut off at the length limit are answered "not run" and never run,
   since their arguments may be incomplete; a call without a tool name is
-  answered with an error. A tool result longer than 100,000 bytes is cut
-  there, with a note saying how long it was, before it goes into the
-  history. A stop reason the adapter does not know ends the turn as
+  answered with an error. A tool result longer than
+  `Turn.Api.max_result_bytes/1` is cut there, with a note saying how long
+  it was, before it goes into the history: 100,000 bytes, or with a
+  `context_window` set on the backend a sixteenth of it in bytes (four
+  bytes a token), from 16,000 (the pipeline guide's core still fits) up
+  to 100,000. `:assistant_max_result_bytes` replaces both (tests). A stop reason the adapter does not know ends the turn as
   unfinished (logged), not as a success. A stream that ends before its
   finish (`{:stream, :cut_off}`: no `message_stop`, no `finish_reason`)
   is asked once more, with a note to the model that its answer broke off
@@ -525,13 +554,33 @@ The history is the provider's own message format, kept per agent session
 in `<assistant_dir>/history/<conversation_id>/<session_id>.json`, rewritten
 after every step and appended to, with one exception: before a request
 whose system prompt, tools and messages together pass
-`:assistant_clear_at_bytes` (160,000 bytes of JSON by default, some
-40,000 tokens), `Turn.ContextClearing` replaces every tool result of
+`ContextClearing.at_bytes/1` (160,000 bytes of JSON by default, some
+40,000 tokens; 60% of the model's window in bytes when it is known, the
+backend's `context_window` or else `ContextWindow.size/1`, so on a Claude
+model some 2.4 MB and clearing is rare there, since each clearing ends the
+provider's prompt cache and invalidates later thinking blocks;
+`:assistant_clear_at_bytes` replaces both), `Turn.ContextClearing` replaces every tool result of
 1,000 bytes or more except the last four with a note naming the tool and
 its size and saying to call it again, and that cleared history is what is
 kept. It happens in one go, so a server's prompt cache is lost once, at
 the first cleared message, and the requests after share their prefix
-again; the sidebar's rows keep the results as they were. An Anthropic assistant message
+again; the sidebar's rows keep the results as they were. Between turns `Turn.Compaction` handles what clearing leaves: when the
+model's window is known (the backend's `context_window`, else
+`ContextWindow.size/1`) and the stored history with the new message
+passes 70% of it, the turn first asks the model for a working note,
+at step 0, with its own system prompt, tools and history, so a server
+that cached the history reads only the request. The note replaces the
+history as one user message, the server appends a `:system` row (the
+sidebar keeps every row), and `[:context, :compacted]` reports it. An
+answer that calls a tool or has no text, or a failed call, keeps the
+history. With no window known nothing is compacted: the full tool list
+alone is about 170,000 bytes, so no fixed size fits every backend;
+`:assistant_compact_at_bytes` sets one for tests and the eval.
+An eval task can
+set its own size (`:clear_at_bytes`, `:compact_at_bytes`; `tag_every_pipeline` uses 40,000,
+so four pipelines read and saved in one turn get cleared on the way), and
+its row lists each clearing as results cleared, bytes before and after.
+An Anthropic assistant message
 goes back with every block as it streamed in, thinking blocks and their
 signatures included, since a changed earlier turn invalidates them. A call
 a stopped turn never answered is answered "stopped" when the history is
@@ -547,6 +596,12 @@ so their input is parsed by the adapter. On the models that take it
 (Claude Fable 5.1, Claude Opus 5.5, Claude Opus 5, Claude Sonnet 5.5) the
 request opts into server-side fallback (`fallbacks: "default"`, beta
 `server-side-fallback-2026-07-01`); a `refusal` that remains ends the turn.
+The system prompt goes as one text block with `cache_control` (the tools
+render before it, so it caches both), and a request with tools adds
+top-level `cache_control`, automatic caching that keeps a breakpoint on
+the last block of the growing history; both use the five-minute lifetime.
+The backend's `prompt_caching` setting, `false`, leaves both out
+(`Backends.prompt_caching?/1`; on unless switched off).
 `Agent.OpenaiApi` posts to `<base_url>/chat/completions` with a bearer key,
 the tools as `function` tools, one `tool` message per result (an error
 prefixed `Error:`), and gives a call the server sent without an id one of

@@ -35,7 +35,12 @@ provider API, **Reasoning** for the chat completions one), the
 default backend. **Tools** set to **Compact** offers the model the tools
 most tasks need and lets it find the rest on demand, which makes the
 prompt about a fifth of the size: worth it for a model on the proxy's
-own machine, which reads the whole prompt anew each turn. A key is
+own machine, which reads the whole prompt anew each turn. Left at
+**Default**, it is Compact when the address is on the proxy's machine or
+a private network and **All tools** otherwise. Compact also adds a few
+tools for the page you send from: the traffic tools on the monitor, a
+pipeline's tests and releases on the pipelines page, a settings tab's own
+tools on the tenant page. A key is
 stored encrypted and never shown again. To keep keys out of the
 database, set them in the proxy's environment instead; a key from the
 environment replaces the stored one, and the card says so.
@@ -72,15 +77,29 @@ levels, or about 6,000 with **Tools** set to **Compact**. The proxy does
 not set the window; the model server does, and
 some start with a small one and silently drop what does not fit, so the
 model never sees most of its tools. Give it at least 65,536 tokens, with
-the context length setting its documentation names. The first message
+the context length setting its documentation names, and enter the same
+number as the backend's **Context window**: the assistant then sizes
+what it sends to it, and **Context** shows how full it is. The first message
 of a conversation is the slow one: the model reads all of that before it
 answers, which can take a minute on a local machine; later messages reuse
 what it read.
 
 A long task adds tool results to that with every step. When what the
-assistant sends passes about 40,000 tokens, the oldest large results are
-replaced by a short note naming the tool, and the model calls the tool
-again if it still needs the result.
+assistant sends passes about 40,000 tokens, or 60% of the model's
+context window when it is known (the **Context window** setting, or a
+provider API model's own), the oldest large results are replaced by a
+short note naming the tool, and the model calls the tool again if it
+still needs the result. One tool result is cut at 100 KB, or at a
+sixteenth of the context window (never below 16 KB), with a note asking
+the model for less.
+
+A long conversation grows with every message even so. When the model's
+context window is known (set as the backend's **Context window**, or
+known for the provider API's models) and what the next message would
+send passes 70% of it, the agent first writes a short working note of
+the conversation (the goal, what it read and changed, what is still
+open) and carries on from that note. The messages stay on screen, under
+a line saying the agent now works from a summary.
 
 ## Who sees it
 
@@ -380,12 +399,28 @@ conversation is the record that the agent prepared it.
 
 ## Changing pipelines
 
-The agent changes the pipeline you have open the way a second editor
-does: it joins the pipeline's shared draft and makes its changes there,
-at your role. It joins a draft only for that one pipeline. To create a
-pipeline, to change one you are not on, or to refactor several, it saves
-through the pipeline tools instead, and the sidebar asks you to allow
-each save.
+The agent creates and changes pipelines through the pipeline tools: it
+reads the pipeline as text, changes it, checks and previews it, and
+saves it, at your role. The sidebar asks you to allow each save, and the
+card shows which pipeline and the lines the save changes: each removed
+line in red, each new one in green, with the unchanged line before them.
+On a tenant that runs pipelines interpreted, a saved pipeline serves
+traffic at once, so the card is where you review the change.
+
+This holds for the pipeline you have open too. When the editor you have
+open on it has no unsaved changes and nobody else is in it, the save
+goes through and the editor moves on to the saved pipeline. When the
+draft has unsaved changes, or other people are in it, the agent does
+not save over it: it says who has it open and asks whether to join the
+draft, keeping those changes, or to save over it.
+
+The agent works in the pipeline's shared draft only when you ask for it
+in a message ("in my draft", "edit it together", "let me look before it
+is saved"), or after you agreed to join when it asked. It then joins the
+draft the way a second editor does and makes the whole change in one
+step, from the pipeline's text. A new pipeline you have open in the
+editor and have not saved yet exists only as a draft, so the agent
+works there.
 
 In a draft, it checks the change with one preview of the draft, and
 fixes and previews again only when a step it changed did not apply or
@@ -393,9 +428,8 @@ failed. It does not save on its own: when the change works it shows you
 the changed step (a script in full), says what the preview showed and
 asks whether to save, and saves only once you say so (the sidebar then
 asks you to allow the save as well). You can also save the draft
-yourself in the editor. A new pipeline you have open in the editor works
-the same way before it is first saved: the agent joins its draft, and
-when the draft is saved the editor moves on to the stored pipeline.
+yourself in the editor. When the draft of a new pipeline is saved, the
+editor moves on to the stored pipeline.
 
 People who have the pipeline open in the editor see its changes arrive,
 under the name "Assistant for" followed by yours, in every layout:

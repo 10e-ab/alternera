@@ -20,6 +20,7 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
 
   require Logger
 
+  alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.ExportImport.PipelineText
   alias AlterneraProxy.Mcp.ErrorLog
   alias AlterneraProxy.Mcp.PipelinesTools
@@ -83,13 +84,37 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
 
   def preview_arguments(arguments, _context), do: {:ok, arguments}
 
-  defp read_and_check(arguments, context) do
+  @doc """
+  A draft's `document` (`Editing.Document`) as text, its Call targets by
+  name.
+  """
+  @spec render_document(map(), map()) :: String.t()
+  def render_document(document, context) do
+    ids_to_names = context |> pipelines() |> Map.new(&{to_string(&1.id), &1.name})
+
+    document
+    |> Document.to_stored()
+    |> PipelineText.render(ids_to_names)
+  end
+
+  @doc """
+  `text` read and checked as a save over `pipeline_id` (nil: a new
+  pipeline) would check it, for `apply_editing_text`: `{:ok, fields,
+  warnings}`, or the reason, each problem on its line, saying nothing was
+  changed.
+  """
+  @spec read_for_draft(String.t(), String.t() | nil, map()) ::
+          {:ok, map(), [String.t()]} | {:error, String.t()}
+  def read_for_draft(text, pipeline_id, context),
+    do: read_and_check(%{text: text, pipeline_id: pipeline_id}, context, "changed")
+
+  defp read_and_check(arguments, context, done \\ "saved") do
     text = arguments[:text] || ""
     names = context |> pipelines() |> Map.new(&{&1.name, to_string(&1.id)})
 
     with {:ok, stored} <- stored_or_new(arguments[:pipeline_id], context),
-         {:ok, fields} <- read(text, names, "saved"),
-         {:ok, warnings} <- save_check(text, fields, stored, context),
+         {:ok, fields} <- read(text, names, done),
+         {:ok, warnings} <- save_check(text, fields, stored, context, done),
          do: {:ok, fields, warnings}
   end
 
@@ -104,7 +129,7 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
     end
   end
 
-  defp save_check(text, fields, stored, context) do
+  defp save_check(text, fields, stored, context, done) do
     result =
       fields
       |> Map.reject(fn {_key, value} -> is_nil(value) end)
@@ -121,7 +146,9 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
       {:ok, warnings}
     else
       errors = Enum.filter(diagnostics, &(&1.severity == "error"))
-      {:error, "The pipeline does not pass the save check; nothing was saved.\n" <> lines(errors)}
+
+      {:error,
+       "The pipeline does not pass the save check; nothing was #{done}.\n" <> lines(errors)}
     end
   end
 

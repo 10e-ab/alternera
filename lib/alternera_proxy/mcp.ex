@@ -653,6 +653,20 @@ defmodule AlterneraProxy.Mcp do
       """
     end
 
+    tool :apply_editing_text, AlterneraProxy.Mcp.EditingTools, :apply_editing_text do
+      description """
+      Change a joined pipeline draft to what its YAML text says, in one
+      call: join with text: true to get the draft's text, change it, and
+      pass the whole text back. It is read and checked as a save would
+      check it; when it does not read or fails the check, nothing changes
+      and each problem comes back with its line. Otherwise what differs is
+      applied as your operations, which the people in the draft see.
+      Returns changes (how many operations landed), rev, failed (an
+      operation refused, with why) and warnings. Nothing is saved until
+      commit_editing_session.
+      """
+    end
+
     tool :commit_editing_session, AlterneraProxy.Mcp.EditingTools, :commit_editing_session do
       description """
       Save the draft as the pipeline (or test), as any editor does (the

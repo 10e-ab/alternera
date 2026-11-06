@@ -29,8 +29,9 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
      server that writes nested schema keys in no fixed order (Ollama)
      gets the same prompt prefix at every step and can reuse its cache.
   2. It loads the conversation's history for this agent session
-     (`Paths.history_path/2`), appends the user's message and asks the
-     model (`Agent.Api.answer/3`). The server sends where the user is at
+     (`Paths.history_path/2`), compacts it into a working note when it has
+     grown past its size (`Turn.Compaction`), appends the user's message
+     and asks the model (`Agent.Api.answer/3`). The server sends where the user is at
      the start of that message, not in `:system_prompt`
      (`PageContext.api_message/3`), so the system prompt and the tools,
      which open every request, stay the same from turn to turn.
@@ -43,7 +44,7 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
      `@max_steps` (100) answers, or it stops for length or declines.
 
   The history file is rewritten after every step and only ever appended
-  to; a write that fails ends the turn with `{:history_not_written,
+  to, but for clearing and compaction; a write that fails ends the turn with `{:history_not_written,
   reason}`, logged. A call the turn was stopped before answering is answered "stopped"
   when the history is next loaded, so the provider never sees a call
   without its result. A resumed session whose file is gone is
@@ -75,6 +76,11 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
     * `[:alternera_proxy, :assistant, :context, :cleared]` — `:results`,
       `:bytes_before` and `:bytes_after` (the messages, JSON): old tool
       results cleared to make room (`Turn.ContextClearing`).
+    * `[:alternera_proxy, :assistant, :context, :compacted]` — `:messages`,
+      `:bytes_before` and `:bytes_after`: a history past its size replaced
+      by the model's working note before the turn's first step
+      (`Turn.Compaction`). The request for the note is a `:model_request`
+      at step 0.
     * `[:alternera_proxy, :assistant, :turn, :stop]` — `:duration` and
       `:steps`; metadata `:result` (the subtype, or the error).
   """
@@ -87,6 +93,7 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
   alias AlterneraProxy.Assistant.McpClient
   alias AlterneraProxy.Assistant.Permissions
   alias AlterneraProxy.Assistant.ToolScope
+  alias AlterneraProxy.Assistant.Turn.Compaction
   alias AlterneraProxy.Assistant.Turn.ContextClearing
   alias AlterneraProxy.Assistant.Turn.ToolProfile
 
@@ -95,9 +102,13 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
   @max_steps 100
   # A tool result goes into the history and every later request; past this
   # it is cut, with a note saying so, so one large body cannot fill the
-  # model's context. `config :alternera_proxy, :assistant_max_result_bytes`
-  # replaces it (tests).
+  # model's context. With a context window set on the backend the cap is a
+  # sixteenth of it (four bytes a token), from 16,000 bytes, so the
+  # pipeline guide's core and a page of traffic still fit, up to this.
+  # `config :alternera_proxy, :assistant_max_result_bytes` replaces it
+  # (tests).
   @max_result_bytes 100_000
+  @min_result_bytes 16_000
   @prefix "mcp__alternera_proxy__"
 
   @doc """
@@ -261,13 +272,11 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
   defp run_turn(turn, spec) do
     with {:ok, client} <- connect(spec),
          {:ok, tools} <- McpClient.list_tools(client),
-         {:ok, history} <- load(spec),
-         messages = history ++ [spec.adapter.user_message(spec.message)],
-         :ok <- save(spec, messages, []) do
+         {:ok, history} <- load(spec) do
       {tools, wrapped} =
         tools |> Enum.reject(&(&1.name == "assistant_permission")) |> flatten_tools()
 
-      {offered, callable} = ToolProfile.offer(tools, spec.config[:tools])
+      {offered, callable} = ToolProfile.offer(tools, spec.config[:tools], spec[:area])
 
       spec =
         spec
@@ -285,7 +294,16 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
           byte_size(Jason.encode!(tools)) + byte_size(spec.system_prompt || "")
         )
 
-      send(turn, {:worker, {:init, %{session_id: spec.session_id, model: spec.config[:model]}}})
+      send(
+        turn,
+        {:worker,
+         {:init,
+          %{
+            session_id: spec.session_id,
+            model: spec.config[:model],
+            context_window: spec.config[:context_window]
+          }}}
+      )
 
       # What every request opens with, before any message: the prefix a
       # model reads in full on a cold cache.
@@ -300,7 +318,82 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
         event_metadata(spec, 1)
       )
 
-      loop(turn, spec, client, tools, messages, 1)
+      history = compact(turn, spec, tools, history)
+      messages = history ++ [spec.adapter.user_message(spec.message)]
+
+      with :ok <- save(spec, messages, []) do
+        loop(turn, spec, client, tools, messages, 1)
+      end
+    end
+  end
+
+  # The model's context window in tokens: the backend's setting, else what
+  # the model id is known to have (a Claude model's); nil when unknown.
+  defp window(spec),
+    do: spec.config[:context_window] || ContextWindow.size(spec.config[:model])
+
+  # A history past its size (`Turn.Compaction`) gives way to a working
+  # note the model writes of it, asked for at step 0 with the turn's own
+  # system prompt and tools so a server's cache of the history still
+  # serves. An answer that is not a note, or a failed call, keeps the
+  # history: clearing still makes room within the turn.
+  defp compact(turn, spec, tools, history) do
+    at_bytes = Compaction.at_bytes(window(spec))
+    next = history ++ [spec.adapter.user_message(spec.message)]
+
+    if Compaction.due?(history, next, spec.prefix_bytes, at_bytes) do
+      do_compact(turn, spec, tools, history)
+    else
+      history
+    end
+  end
+
+  defp do_compact(turn, spec, tools, history) do
+    messages = history ++ [spec.adapter.user_message(Compaction.request())]
+    request = %{system: spec.system_prompt, messages: messages, tools: tools}
+    started = System.monotonic_time()
+    first_text = :atomics.new(1, signed: true)
+
+    on_text = fn _text ->
+      :atomics.compare_exchange(first_text, 1, 0, System.monotonic_time())
+    end
+
+    with {:ok, answer} <- answer(spec, request, on_text, 0),
+         _ = model_request_event(spec, 0, started, first_text, answer, messages),
+         note when is_binary(note) <- Compaction.note(answer) do
+      compacted = [spec.adapter.user_message(note)]
+      before_bytes = byte_size(Jason.encode!(history))
+      after_bytes = byte_size(Jason.encode!(compacted))
+
+      Logger.info(
+        "[Assistant] conversation #{spec.conversation_id}: compacted #{length(history)} " <>
+          "messages (#{before_bytes} bytes) into a note (#{after_bytes} bytes)"
+      )
+
+      :telemetry.execute(
+        [:alternera_proxy, :assistant, :context, :compacted],
+        %{messages: length(history), bytes_before: before_bytes, bytes_after: after_bytes},
+        event_metadata(spec, 0)
+      )
+
+      send(turn, {:worker, {:compacted, %{messages: length(history)}}})
+      compacted
+    else
+      {:error, reason} ->
+        Logger.warning(
+          "[Assistant] conversation #{spec.conversation_id}: the note to compact the history " <>
+            "failed (#{describe(reason)}); keeping the history"
+        )
+
+        history
+
+      nil ->
+        Logger.warning(
+          "[Assistant] conversation #{spec.conversation_id}: the model answered the request " <>
+            "for a note with no text or a tool call; keeping the history"
+        )
+
+        history
     end
   end
 
@@ -323,7 +416,9 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
   # Old large tool results give way to a note once the request passes its
   # size (`Turn.ContextClearing`); the cleared history is the one kept.
   defp make_room(spec, messages, step) do
-    case ContextClearing.clear(messages, spec.prefix_bytes) do
+    at_bytes = ContextClearing.at_bytes(window(spec))
+
+    case ContextClearing.clear(messages, spec.prefix_bytes, at_bytes) do
       {messages, 0} ->
         {:ok, messages}
 
@@ -579,7 +674,11 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
         tool_result(use, "There is no tool named #{use.name}." <> hint, true)
 
       ToolProfile.find?(use.name) ->
-        tool_result(use, cap_result(ToolProfile.find(spec.all_tools, use.input["query"])), false)
+        tool_result(
+          use,
+          cap_result(spec, ToolProfile.find(spec.all_tools, use.input["query"])),
+          false
+        )
 
       pre_approved?(use.name) ->
         call(spec, client, use)
@@ -630,11 +729,11 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
         do: ToolProfile.schema_hint(spec.all_tools, use.name),
         else: nil
 
-    tool_result(use, cap_result(if(hint, do: text <> "\n" <> hint, else: text)), error?)
+    tool_result(use, cap_result(spec, if(hint, do: text <> "\n" <> hint, else: text)), error?)
   end
 
-  defp cap_result(text) do
-    max = Application.get_env(:alternera_proxy, :assistant_max_result_bytes, @max_result_bytes)
+  defp cap_result(spec, text) do
+    max = max_result_bytes(spec.config[:context_window])
 
     if byte_size(text) <= max do
       text
@@ -644,6 +743,27 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
       kept <>
         "\n[Result cut at #{max} of #{byte_size(text)} bytes. Ask for less, " <>
         "such as a narrower search or one body at a time.]"
+    end
+  end
+
+  @doc false
+  # The largest tool result a turn keeps whole, for a backend with
+  # `context_window` tokens (nil when none is set).
+  @spec max_result_bytes(pos_integer() | nil) :: pos_integer()
+  def max_result_bytes(context_window) do
+    case Application.fetch_env(:alternera_proxy, :assistant_max_result_bytes) do
+      {:ok, bytes} ->
+        bytes
+
+      :error when is_integer(context_window) ->
+        context_window
+        |> Kernel.*(4)
+        |> div(16)
+        |> max(@min_result_bytes)
+        |> min(@max_result_bytes)
+
+      :error ->
+        @max_result_bytes
     end
   end
 

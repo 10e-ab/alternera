@@ -14,6 +14,15 @@ defmodule AlterneraProxy.Assistant.Agent.AnthropicApi do
     large tool input streams as it is written. The API then no longer
     checks the input, so it is parsed here; one that does not parse is
     answered with an error result and never run.
+  * **Prompt caching:** the system prompt is one text block with a
+    `cache_control` marker (the tools render before it, so it caches
+    both), and a tool loop's request adds top-level `cache_control`, which
+    keeps a breakpoint on the last block of the growing history. Both use
+    the five-minute lifetime: the steps of a turn come seconds apart, and
+    a read renews it. Usage reports the reads and writes
+    (`cache_read_input_tokens`, `cache_creation_input_tokens`). The
+    backend's **Prompt caching** switch (`:prompt_caching` false) leaves
+    both out, for a gateway that refuses the field.
   * **Refusals:** on the models that support it the request opts into
     server-side fallback (`fallbacks: "default"`, beta
     `server-side-fallback-2026-07-01`), which reruns a declined request on
@@ -89,17 +98,24 @@ defmodule AlterneraProxy.Assistant.Agent.AnthropicApi do
   def answer(config, request, on_text) do
     model = present(config[:model]) || @default_model
     fallback? = model in @fallback_models
+    cache? = Map.get(config, :prompt_caching, true) != false
 
     body =
       %{
         "model" => model,
         "max_tokens" => @max_tokens,
         "stream" => true,
-        "system" => request.system,
         "messages" => request.messages
       }
+      |> put_if(system_field(request.system, cache?), "system", & &1)
       # A one-shot request (the Text layout's completion) has no tools.
       |> put_if(request.tools != [] && Enum.map(request.tools, &tool/1), "tools", & &1)
+      # The tool loop's growing history: automatic caching keeps one
+      # breakpoint on its last block, so each step reads the steps before.
+      # Not on a one-shot request, whose tail is never asked again.
+      |> put_if(cache? and request.tools != [], "cache_control", fn _ ->
+        %{"type" => "ephemeral"}
+      end)
       |> put_if(present(config[:effort]), "output_config", &%{"effort" => &1})
       |> put_if(fallback?, "fallbacks", fn _ -> "default" end)
 
@@ -127,6 +143,16 @@ defmodule AlterneraProxy.Assistant.Agent.AnthropicApi do
       {:ok, finish(acc)}
     end
   end
+
+  # The system prompt as one text block marked for caching: tools render
+  # before it, so the marker caches both, and that prefix stays readable
+  # whatever happens to the messages after it.
+  # Switched off (`:prompt_caching` false), it goes as plain text.
+  defp system_field(system, true) when is_binary(system) and system != "",
+    do: [%{"type" => "text", "text" => system, "cache_control" => %{"type" => "ephemeral"}}]
+
+  defp system_field(system, false) when is_binary(system) and system != "", do: system
+  defp system_field(_system, _cache?), do: nil
 
   defp tool(tool) do
     %{

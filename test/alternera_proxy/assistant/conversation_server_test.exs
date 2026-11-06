@@ -25,6 +25,8 @@ defmodule AlterneraProxy.Assistant.ConversationServerTest do
   alias AlterneraProxy.Editing.Sessions
   alias AlterneraProxy.FakeAgent
   alias AlterneraProxy.Licensing
+  alias AlterneraProxy.Mcp.PipelineTextTools
+  alias AlterneraProxy.SystemActor
 
   setup do
     {:ok, listener} =
@@ -633,6 +635,46 @@ defmodule AlterneraProxy.Assistant.ConversationServerTest do
 
     assert {:ok, :allowed} = Task.await(ask.(Ecto.UUID.generate()))
     refute_received {:assistant, _, {:permission_requested, _}}
+  end
+
+  test "a pipeline's text save names the pipeline and shows the lines it changes", ctx do
+    open(ctx, "simple_text")
+
+    orders =
+      AlterneraProxy.PipelineFactory.insert_pipeline(%{
+        tenant_id: ctx.tenant.id,
+        name: "Orders",
+        host_pattern: "api.example.com"
+      })
+
+    {:ok, %{text: text}} =
+      PipelineTextTools.get(%{pipeline_id: orders.id}, %{
+        actor: SystemActor.new(),
+        tenant: ctx.tenant.id
+      })
+
+    changed = String.replace(text, "api.example.com", "shop.example.com")
+
+    ask =
+      Task.async(fn ->
+        Permissions.ask(ctx.conversation.id, %{
+          tool_name: "mcp__alternera_proxy__save_pipeline_text",
+          input: %{"input" => %{"pipeline_id" => orders.id, "text" => changed}},
+          tool_use_id: nil,
+          user_id: ctx.admin.id
+        })
+      end)
+
+    assert_receive {:assistant, _, {:permission_requested, card}}, 5_000
+    assert card.title == "Save pipeline Orders"
+    assert card.target == nil
+    assert %{edits: [%{"old_string" => old, "new_string" => new}]} = card.change
+    assert old =~ "api.example.com"
+    refute old =~ "shop.example.com"
+    assert new =~ "shop.example.com"
+
+    :ok = Permissions.answer(ctx.conversation.id, card.req_id, :deny, ctx.admin)
+    assert {:ok, :denied} = Task.await(ask)
   end
 
   test "leaving plan mode shows the plan on its card", ctx do

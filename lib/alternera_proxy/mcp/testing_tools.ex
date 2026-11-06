@@ -449,7 +449,8 @@ defmodule AlterneraProxy.Mcp.TestingTools do
                          test.tenant_id,
                          :test,
                          test.id,
-                         input.arguments[:force] == true
+                         input.arguments[:force] == true,
+                         actor
                        ) do
                   case Ash.update(test, attrs, update_opts) do
                     {:ok, updated_test} ->

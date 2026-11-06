@@ -3044,7 +3044,9 @@ node's under that node (a branch's or catch's under its container),
 anything else above the form. A save can also succeed with
 **warnings**, for what is allowed but likely a mistake: a parameter no
 step reads, a Call that omits a required parameter, an endpoint that
-does not fill a required inner parameter of a wrapper around it. **Save**
+does not fill a required inner parameter of a wrapper around it, a
+[Set](plugin-set.md) step with no values yet, which changes nothing.
+**Save**
 lists them in a "Saved with … warnings" box above the Save buttons until
 the next save; **Save and close** shows them on the page it returns to;
 the MCP tools return them with the pipeline. A successful save clears

@@ -333,6 +333,7 @@ defmodule AlterneraProxyWeb.Router do
         :join_editing_session,
         :get_editing_changes,
         :apply_editing_ops,
+        :apply_editing_text,
         :commit_editing_session,
         :leave_editing_session,
         :focus_editing_session,

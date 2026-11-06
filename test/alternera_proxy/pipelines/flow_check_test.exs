@@ -192,6 +192,44 @@ defmodule AlterneraProxy.Pipelines.FlowCheckTest do
     end
   end
 
+  describe "a Set step with no values" do
+    test "is accepted with a warning naming it" do
+      empty = step("s", "set", %{"values" => []})
+
+      assert {:ok, _sections, warnings} =
+               FlowCheck.check_with_warnings(
+                 %{"before" => [empty], "implementation" => [continue()]},
+                 %{},
+                 []
+               )
+
+      assert warnings == ["Step s: a Set step with no values changes nothing"]
+
+      assert {:ok, _sections, [_warning]} =
+               FlowCheck.check_with_warnings(
+                 %{"before" => [%{empty | "settings" => %{}}], "implementation" => [continue()]},
+                 %{},
+                 []
+               )
+    end
+
+    test "a switched-off one, or one with values, gets no warning" do
+      off = step("s", "set", %{"values" => []}) |> Map.put("enabled", false)
+
+      set =
+        step("t", "set", %{
+          "values" => [%{"to" => %{"in" => "request_headers", "name" => "x-a"}, "value" => "1"}]
+        })
+
+      assert {:ok, _sections, []} =
+               FlowCheck.check_with_warnings(
+                 %{"before" => [off, set], "implementation" => [continue()]},
+                 %{},
+                 []
+               )
+    end
+  end
+
   describe "the keys" do
     test "on_receive, on_send and continue are refused on a write" do
       assert [message] = messages(check(%{"on_receive" => [step("a")]}))

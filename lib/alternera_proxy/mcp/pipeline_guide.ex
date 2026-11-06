@@ -478,9 +478,11 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
 
     1. list_editing_sessions shows the drafts people are in.
     2. join_editing_session (pipeline_id, or none for a new pipeline;
-       watch: true to only read) returns a token and the draft: document,
-       rev, errors, changes (what the draft changes against the saved
-       pipeline, and who changed it), activity, clients.
+       watch: true to only read; text: true for YAML text in place of
+       the document) returns a token and the draft: document, rev, errors,
+       changes (against the saved pipeline, with who), activity, clients.
+       Change the text and pass it whole to apply_editing_text; the
+       operations below are for what the text cannot say.
     3. Before a change that takes you a while, focus_editing_session
        (token, node, field, note: "translating the output") tells the
        people where you are and what you are doing; they see it until your

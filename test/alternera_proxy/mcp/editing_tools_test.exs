@@ -263,6 +263,89 @@ defmodule AlterneraProxy.Mcp.EditingToolsTest do
     end
   end
 
+  describe "apply_editing_text" do
+    test "join with text: true gives the draft as text in place of its document" do
+      ctx = setup_session()
+      result = join!(ctx, nil, %{text: true})
+
+      refute Map.has_key?(result, "document")
+      assert result["text"] =~ "name: #{ctx.pipeline.name}"
+      assert result["text"] =~ "x-tag"
+    end
+
+    test "the changed text lands as the agent's operations, which the human receives" do
+      ctx = setup_session()
+      {_pid, _a, _snap} = join_as(ctx.session, ctx.ada, :a)
+      %{"token" => token, "text" => text} = join!(ctx, nil, %{text: true})
+      flush()
+
+      changed =
+        text
+        |> String.replace("x-tag", "x-team")
+        |> String.replace("host_pattern: api.example.com", "host_pattern: shop.example.com")
+
+      assert {:ok, %{"changes" => changes, "rev" => rev, "failed" => [], "warnings" => _}} =
+               call(
+                 :apply_editing_text,
+                 %{token: token, text: changed},
+                 agent(ctx.bob),
+                 ctx.tenant
+               )
+
+      assert changes >= 2
+      assert rev == changes
+      assert_receive {:a, {:editing, _, {:ops, _, [%{by: "dev-agent"} | _]}}}
+
+      document = Session.snapshot(ctx.session).document
+      assert document["host_pattern"] == "shop.example.com"
+      [tag] = document["before"]
+      assert tag["id"] == "tag"
+      assert [%{"set" => %{"x-team" => "1"}}] = tag["settings"]["rewrites"]
+
+      # Not saved: the stored pipeline is as it was.
+      assert Ash.get!(Pipeline, ctx.pipeline.id, authorize?: false, tenant: ctx.tenant.id).host_pattern ==
+               "api.example.com"
+    end
+
+    test "the text as it is changes nothing" do
+      ctx = setup_session()
+      %{"token" => token, "text" => text} = join!(ctx, nil, %{text: true})
+
+      assert {:ok, %{"changes" => 0, "rev" => 0, "failed" => []}} =
+               call(:apply_editing_text, %{token: token, text: text}, agent(ctx.bob), ctx.tenant)
+    end
+
+    test "text that does not read, or fails the save check, changes nothing" do
+      ctx = setup_session()
+      %{"token" => token, "text" => text} = join!(ctx, nil, %{text: true})
+
+      warnings(fn ->
+        assert {:error, message} =
+                 call(
+                   :apply_editing_text,
+                   %{token: token, text: "name: [unclosed"},
+                   agent(ctx.bob),
+                   ctx.tenant
+                 )
+
+        assert message =~ "nothing was changed"
+
+        assert {:error, message} =
+                 call(
+                   :apply_editing_text,
+                   %{token: token, text: String.replace(text, "plugin: rewrite", "plugin: nope")},
+                   agent(ctx.bob),
+                   ctx.tenant
+                 )
+
+        assert message =~ "nothing was changed"
+        assert message =~ "line "
+      end)
+
+      assert Session.snapshot(ctx.session).rev == 0
+    end
+  end
+
   describe "commit_editing_session" do
     test "saves the draft, the version is the key's user's" do
       ctx = setup_session()

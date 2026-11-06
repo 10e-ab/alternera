@@ -310,6 +310,12 @@ see its changes as they happen, under the name of its API key:
 3. `apply_editing_ops` applies a list of changes, each on its own:
    applied, gone (removed in the meantime) or refused with a reason. It
    also returns what the others did since the revision you name.
+   For a pipeline, `join_editing_session` with `text: true` returns the
+   draft as YAML text instead (the text of the editor's Text layout),
+   and `apply_editing_text` takes the whole text back: it is checked as
+   a save would check it, and nothing changes when it fails; otherwise
+   what differs lands as the assistant's changes, which the people in
+   the draft see as usual. One call does the whole change.
 4. `get_editing_changes` returns what changed since a revision; call it
    before each decision. A call every five minutes keeps the assistant in
    the draft; after that it leaves.
@@ -331,7 +337,9 @@ but an assistant joins as well: the limit counts people.
 While people are in a draft, `update_pipeline` (or `update_test`) is
 refused with an error starting `editing_session_open` that names them:
 join the draft instead, or pass `force: true` to write over it (the
-people in the editor are told it was saved elsewhere).
+people in the editor are told it was saved elsewhere). A draft the API
+key's own user is alone in, with no unsaved changes, does not refuse:
+their editor takes the saved version.
 
 ### Working through the test review with the people in it
 
