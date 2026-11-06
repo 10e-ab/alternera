@@ -83,6 +83,7 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
   alias AlterneraProxy.Assistant.McpClient
   alias AlterneraProxy.Assistant.Permissions
   alias AlterneraProxy.Assistant.ToolScope
+  alias AlterneraProxy.Assistant.Turn.ToolProfile
 
   @batch_ms 150
   @ceiling_ms 30 * 60_000
@@ -261,7 +262,15 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
       {tools, wrapped} =
         tools |> Enum.reject(&(&1.name == "assistant_permission")) |> flatten_tools()
 
-      spec = Map.put(spec, :wrapped_tools, wrapped)
+      {offered, callable} = ToolProfile.offer(tools, spec.config[:tools])
+
+      spec =
+        spec
+        |> Map.put(:wrapped_tools, wrapped)
+        |> Map.put(:callable, callable)
+        |> Map.put(:all_tools, tools)
+
+      tools = offered
       send(turn, {:worker, {:init, %{session_id: spec.session_id, model: spec.config[:model]}}})
 
       # What every request opens with, before any message: the prefix a
@@ -309,7 +318,12 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
         # The history keeps the call as the model made it; everything past
         # this point gets the tool's own `input` shape back.
         messages = messages ++ answer.messages
-        answer = %{answer | tool_uses: Enum.map(answer.tool_uses, &wrap_input(&1, spec))}
+
+        answer = %{
+          answer
+          | tool_uses:
+              Enum.map(answer.tool_uses, &(&1 |> ToolProfile.unwrap() |> wrap_input(spec)))
+        }
 
         with :ok <- save(spec, messages, Enum.map(answer.tool_uses, & &1.id)) do
           uses =
@@ -427,8 +441,7 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
   defp cached_tokens(_usage), do: nil
 
   defp after_answer(turn, spec, client, tools, messages, %{stop: :tool_use} = answer, step) do
-    names = MapSet.new(tools, & &1.name)
-    results = Enum.map(answer.tool_uses, &timed_tool(spec, client, names, &1, step))
+    results = Enum.map(answer.tool_uses, &timed_tool(spec, client, spec.callable, &1, step))
     send(turn, {:worker, {:tool_results, results}})
     messages = messages ++ spec.adapter.tool_results_messages(results)
 
@@ -500,10 +513,14 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
           "[Assistant] the model called #{inspect(use.name)}, which it was not offered"
         )
 
-        tool_result(use, "There is no tool named #{use.name}.", true)
+        hint = if use[:via_call], do: " find_tools lists the tools there are.", else: ""
+        tool_result(use, "There is no tool named #{use.name}." <> hint, true)
+
+      ToolProfile.find?(use.name) ->
+        tool_result(use, cap_result(ToolProfile.find(spec.all_tools, use.input["query"])), false)
 
       pre_approved?(use.name) ->
-        call(client, use)
+        call(spec, client, use)
 
       true ->
         request = %{
@@ -515,7 +532,7 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
 
         case Permissions.ask(spec.conversation_id, request) do
           {:ok, :allowed} ->
-            call(client, use)
+            call(spec, client, use)
 
           {:ok, :denied} ->
             tool_result(use, "Denied in the assistant sidebar", true)
@@ -541,9 +558,17 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
     end
   end
 
-  defp call(client, use) do
+  # A call made through call_tool that failed gets the tool's schema, so
+  # the model, which never had the definition, can call it right.
+  defp call(spec, client, use) do
     {text, error?} = McpClient.call_tool(client, use.name, use.input)
-    tool_result(use, cap_result(text), error?)
+
+    hint =
+      if error? and use[:via_call],
+        do: ToolProfile.schema_hint(spec.all_tools, use.name),
+        else: nil
+
+    tool_result(use, cap_result(if(hint, do: text <> "\n" <> hint, else: text)), error?)
   end
 
   defp cap_result(text) do

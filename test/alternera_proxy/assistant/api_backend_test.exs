@@ -25,6 +25,7 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
   alias AlterneraProxy.Assistant.Permissions
   alias AlterneraProxy.Assistant.TenantConfig
   alias AlterneraProxy.Assistant.Turn.Api
+  alias AlterneraProxy.Assistant.Turn.ToolProfile
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.Sessions
   alias AlterneraProxy.FakeModelApi
@@ -79,7 +80,7 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
     end)
   end
 
-  defp open(ctx, backend, script) do
+  defp open(ctx, backend, script, config \\ %{}) do
     fake = FakeModelApi.start(script)
 
     {:ok, conversation} =
@@ -90,7 +91,7 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
     {:ok, server} =
       Conversations.open(conversation.id,
         turn_opts: [batch_ms: 20],
-        api_config: %{base_url: fake.url}
+        api_config: Map.put(config, :base_url, fake.url)
       )
 
     on_exit(fn ->
@@ -103,6 +104,79 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
     end)
 
     {conversation, server, fake}
+  end
+
+  describe "the compact tool profile" do
+    test "offers the core and two tools of its own; call_tool runs the tool it names", ctx do
+      {conversation, server, fake} =
+        open(
+          ctx,
+          "openai_api",
+          [
+            {:tool, "find_tools", %{"query" => "pipeline plugins"}},
+            {:tool, "call_tool", %{"name" => "list_pipeline_plugins", "arguments" => %{}}},
+            {:text, "Done."}
+          ],
+          %{tools: "compact"}
+        )
+
+      :ok = ConversationServer.send_message(server, "which plugins are there?", ctx.admin)
+      assert %{outcome: :success} = await_turn()
+
+      [first, second, third] = FakeModelApi.requests(fake)
+      offered = Enum.map(first["tools"], & &1["function"]["name"])
+      assert "find_tools" in offered and "call_tool" in offered
+      refute "list_pipeline_plugins" in offered
+      assert (offered -- ["find_tools", "call_tool"]) -- ToolProfile.core() == []
+
+      # The list stays the same from request to request: the prompt cache
+      # keeps serving it.
+      assert second["tools"] == first["tools"] and third["tools"] == first["tools"]
+
+      found = List.last(second["messages"])["content"]
+      assert found =~ "- list_pipeline_plugins:"
+      assert found =~ "input:"
+
+      # The card, the sidebar and the MCP call see the tool call_tool named.
+      assert [tool] =
+               Enum.filter(
+                 rows(conversation),
+                 &(&1.kind == :tool_call and &1.tool_name =~ "plugins")
+               )
+
+      assert tool.tool_name == "mcp__alternera_proxy__list_pipeline_plugins"
+      assert tool.is_error == false
+      assert List.last(third["messages"])["content"] =~ "rewrite"
+    end
+
+    test "a call_tool call that fails gets the tool's schema; an unknown name, a pointer", ctx do
+      {_conversation, server, fake} =
+        open(
+          ctx,
+          "openai_api",
+          [
+            {:tool, "call_tool", %{"name" => "get_pipeline", "arguments" => %{}}},
+            {:tool, "call_tool", %{"name" => "no_such_tool", "arguments" => %{}}},
+            {:text, "Done."}
+          ],
+          %{tools: "compact"}
+        )
+
+      :ok = ConversationServer.send_message(server, "show a pipeline", ctx.admin)
+      assert %{outcome: :success} = await_turn()
+
+      [_first, second, third] = FakeModelApi.requests(fake)
+      assert List.last(second["messages"])["content"] =~ "Its input schema:"
+      assert List.last(third["messages"])["content"] =~ "find_tools lists the tools"
+    end
+
+    test "is not offered without the setting", ctx do
+      {_conversation, server, fake} = open(ctx, "openai_api", [{:text, "Hi."}])
+      :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+      assert %{outcome: :success} = await_turn()
+      [first] = FakeModelApi.requests(fake)
+      refute "find_tools" in Enum.map(first["tools"], & &1["function"]["name"])
+    end
   end
 
   defp await_turn(timeout \\ 10_000) do

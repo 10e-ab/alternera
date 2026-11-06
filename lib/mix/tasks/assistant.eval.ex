@@ -16,6 +16,8 @@ defmodule Mix.Tasks.Assistant.Eval do
   Options:
 
     * `--model` — the model id (required to run).
+    * `--tools compact` — offer `Turn.ToolProfile`'s compact profile
+      instead of every tool.
     * `--effort` — the reasoning level sent with every call (the
       backend's `reasoning_effort` or `effort`); `none` turns a local
       model's thinking off. Unset, the model's default applies.
@@ -32,8 +34,11 @@ defmodule Mix.Tasks.Assistant.Eval do
     * `--report FILE` — summarise a results file instead of running.
 
   Each task runs in a test of its own (`test/assistant_eval/`, tag
-  `:assistant_eval`) on a sandboxed tenant, so it runs `mix test` in the
-  test environment; `MIX_TEST_PARTITION` is passed through. Results are
+  `:assistant_eval`) on a tenant of its own, so it runs `mix test` in the
+  test environment, always on the database partition `_assistant_eval`,
+  whatever `MIX_TEST_PARTITION` says. The tasks run without the test
+  sandbox's rollback, so what they write stays there; on a partition the
+  suite runs on, it would collide with the suite's fixtures. Results are
   appended, one JSON line per task, to `tmp/assistant_eval/<run>.jsonl`,
   with the machine's power mode and load average, since a Mac in Low Power
   Mode or busy with other work makes a local model slower without
@@ -47,6 +52,7 @@ defmodule Mix.Tasks.Assistant.Eval do
   @switches [
     model: :string,
     effort: :string,
+    tools: :string,
     backend: :string,
     base_url: :string,
     tasks: :string,
@@ -79,8 +85,10 @@ defmodule Mix.Tasks.Assistant.Eval do
 
     env = [
       {"MIX_ENV", "test"},
+      {"MIX_TEST_PARTITION", "_assistant_eval"},
       {"ASSISTANT_EVAL_MODEL", opts[:model]},
       {"ASSISTANT_EVAL_EFFORT", opts[:effort] || ""},
+      {"ASSISTANT_EVAL_TOOLS", opts[:tools] || ""},
       {"ASSISTANT_EVAL_BACKEND", opts[:backend] || "openai_api"},
       {"ASSISTANT_EVAL_BASE_URL", opts[:base_url] || ""},
       {"ASSISTANT_EVAL_TASKS", opts[:tasks] || ""},
@@ -125,13 +133,14 @@ defmodule Mix.Tasks.Assistant.Eval do
     #{path}
     #{passed} of #{length(rows)} passed (#{percent(passed, length(rows))})
     Model #{first(rows, "model")} on #{first(rows, "backend")}, effort \
-    #{first(rows, "effort") || "default"}; \
+    #{first(rows, "effort") || "default"}, #{first(rows, "tools") || "full"} tools; \
     #{first(rows, "tool_count")} tools offered, #{kb(first(rows, "tools_bytes"))} of tool \
     definitions and #{kb(first(rows, "system_bytes"))} of system prompt per request.
     Machine: power mode #{machine(rows, "power_mode")}, load average #{machine(rows, "load_average")}.
     """)
 
-    header = ~w(task result turns calls tools errors in_tokens max_in out_tokens model_s wall_s)
+    header =
+      ~w(task result turns calls tools errors in_tokens max_in out_tokens model_s tool_s wall_s)
 
     lines =
       Enum.map(rows, fn row ->
@@ -146,6 +155,7 @@ defmodule Mix.Tasks.Assistant.Eval do
           row["max_input_tokens"],
           row["output_tokens"],
           div(row["model_ms"] || 0, 1000),
+          div(Enum.sum(for [_tool, ms] <- row["tool_ms"] || [], do: ms), 1000),
           div(row["wall_ms"] || 0, 1000)
         ]
         |> Enum.map(&to_string/1)
@@ -155,6 +165,13 @@ defmodule Mix.Tasks.Assistant.Eval do
 
     for row <- rows, not row["passed"] do
       Mix.shell().info("  #{row["task"]}: #{row["reason"]}")
+
+      if waiting = row["unfinished_tool"],
+        do: Mix.shell().info("    waiting on #{waiting["tool"]}: #{waiting["input"]}")
+
+      for [tool, ms] <- row["tool_ms"] || [],
+          ms >= 10_000,
+          do: Mix.shell().info("    #{tool} took #{div(ms, 1000)} s")
     end
 
     by_category =

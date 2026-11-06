@@ -454,6 +454,19 @@ kind ran. A worker process runs the loop:
   which writes a nested schema's keys in no fixed order, gets the same
   prompt prefix at every step and reuses its cache instead of reading
   the whole prompt again.
+. With the backend config's `tools: "compact"` (`Turn.ToolProfile`;
+  today only `mix assistant.eval --tools compact` sets it) the request
+  carries the core tools of `ToolProfile.core/0`, the ones that read and
+  change pipelines, mocks and variables and search the user guide, and
+  two of the turn's own: `find_tools`, run in the turn, which ranks every
+  tool the key may use by its words in the name (three points) and the
+  description (one) and returns the best six, the first three with their
+  input schemas; and `call_tool`, which `ToolProfile.unwrap/1` turns into
+  a call of the tool it names before the card, the sidebar, the telemetry
+  and the MCP call see it. A call through `call_tool` that fails is
+  answered with the tool's input schema after the error. The list stays
+  the same at every step, so the prefix cache keeps serving it: about
+  39 KB at the masked level against 209 KB for every tool.
 . The history is loaded, the user's message appended, and the model asked
   (`Agent.Api.answer/3`), streaming. The system prompt is
   `PageContext.api_system_prompt/1`, the guidance the CLI gets, which

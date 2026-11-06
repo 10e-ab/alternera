@@ -36,12 +36,15 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
   @budgets %{
     config_only: %{tools: 168_000, count: 166},
     masked: %{tools: 209_000, count: 204},
+    # The compact profile (`Turn.ToolProfile`), at the masked level.
+    compact: %{tools: 40_000, count: 20},
     # It names the small pieces below, so a model reads those and not
     # the whole guide and catalogue.
     system_prompt: 5_600,
     largest_tool: 12_300,
-    # get_pipeline_guide without a topic: the core and an index.
-    guide_core: 14_000,
+    # get_pipeline_guide without a topic: the core, which step for which
+    # change, and an index.
+    guide_core: 14_800,
     # Any one topic of it: a section, or a plugin's notes (script's
     # carries the Lua brief).
     guide_topic: 12_500,
@@ -104,7 +107,7 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
   end
 
   # The first request of a conversation, as the provider receives it.
-  defp first_request(ctx) do
+  defp first_request(ctx, config \\ %{}) do
     fake = FakeModelApi.start([{:text, "Hello."}])
 
     {:ok, conversation} =
@@ -115,7 +118,7 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
     {:ok, server} =
       Conversations.open(conversation.id,
         turn_opts: [batch_ms: 20],
-        api_config: %{base_url: fake.url}
+        api_config: Map.put(config, :base_url, fake.url)
       )
 
     on_exit(fn ->
@@ -166,6 +169,17 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
       assert byte_size(system) <= @budgets.system_prompt,
              over("The system prompt", byte_size(system), @budgets.system_prompt)
     end
+  end
+
+  test "the compact profile's tool list stays within budget", ctx do
+    set_level(ctx.tenant, :masked)
+    tools = first_request(ctx, %{tools: "compact"})["tools"]
+    size = byte_size(Jason.encode!(tools))
+
+    assert length(tools) <= @budgets.compact.count
+
+    assert size <= @budgets.compact.tools,
+           over("The compact tool list", size, @budgets.compact.tools)
   end
 
   # The whole guide (topic "all", about 72 KB) and the whole catalogue

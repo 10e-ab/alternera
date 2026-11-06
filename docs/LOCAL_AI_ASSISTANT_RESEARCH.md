@@ -656,12 +656,75 @@ What this shows, from one run each (too few to call a trend):
 - **`script_response_body` was lost to a tool, not the model.** Its six
   model calls took 123 s; after the second `validate_pipeline` the server
   received no request for three minutes, until the turn's timeout. Which
-  tool call waited, and why, is open: the eval should record each tool
-  call's duration so the next run shows it.
+  tool call waited, and why, is open. It happened in one more run of the
+  task and not in the two after; no tool was found that holds a
+  transaction while it waits on another process. The eval now records
+  each tool call's time (`tool_ms`, the summary's `tool_s`) and, when a
+  turn runs out of time, the call still waiting (`unfinished_tool`). It
+  also runs on real database connections instead of the test sandbox's
+  single shared one, as a server does.
 - **`create_mock` failed on the answer**, a mock that does not match, in
   a task that passed in both earlier runs: model variance. One run per task
   cannot separate that from a change; three runs per task are needed
   before a pass rate means anything.
+
+## 7. Step 3: the compact tool profile
+
+- **What it is.** `Assistant.Turn.ToolProfile`. With the backend config's
+  `tools: "compact"`, a request carries 17 core tools (the ones that read
+  and change pipelines, mocks and variables, and search the user guide)
+  and two of its own: `find_tools(query)` and `call_tool(name,
+  arguments)`.
+- **Size.** 39 KB (about 9,800 tokens) at the masked level, against
+  209 KB (about 52,000) for every tool. `create_pipeline` alone is 12 KB
+  of it: its schema is the next thing to cut.
+- **The prefix stays fixed.** Tools found with `find_tools` arrive as
+  tool results, so the list at the front of the request never changes
+  and the prompt cache keeps working.
+- **Cards and the sidebar see the real tool.** A `call_tool` call is
+  turned into a call of the tool it names before anything reads it. A
+  failed call through it gets the tool's input schema back.
+- **Not yet in the settings.** Only `mix assistant.eval --tools compact`
+  turns it on. A setting for the API backends, and a core chosen by the
+  page the user is on, are open decisions.
+- **The eval's own database.** `mix assistant.eval` now always runs on the
+  partition `_assistant_eval` with the sandbox in :auto mode. Its rows
+  stay there, and on a partition the suite uses they would collide with
+  the suite's fixtures.
+
+### Measured with the compact profile (2026-11-05)
+
+The same four tasks, thinking off, on a quieter machine (load average
+about 3). One run each:
+
+| Task | All tools (after step 2) | Compact, first run | Compact, after the fixes below |
+|---|---|---|---|
+| `add_request_header` | pass, 40 s, max 46k | fail: Script that sets `req.headers` | pass, 52 s, max 31k |
+| `script_fix` | pass, 26 s, max 41k | pass, 17 s, max 14k | pass, 16 s, max 14k |
+| `script_response_body` | fail: tool stall | pass, 25 s, max 14k | pass, 62 s, max 33k |
+| `create_mock` | fail: no conditions | fail: no conditions | pass, 13 s, max 11k |
+
+The largest request fell from 41–58k tokens to 11–33k. The first
+compact run's two failures were the model's answers, and each pointed at
+something a model could not know:
+
+- **Which plugin.** For a fixed header the model wrote a Script step
+  that assigns to `req.headers` and returns nil, which changes nothing.
+  The guide's core now opens with "Which step for which change" (set for
+  a value, rewrite, transform, respond and fail, script last), with a set
+  example that a test runs. The system prompt no longer names Script.
+- **A mock's conditions.** `create_test`'s `conditions` said only
+  "(method, url patterns, headers, etc.)", and a mock without conditions
+  matches only a request that names it in the test-id header. The
+  argument now gives the row shape with an example (a test checks it
+  matches `GET /health` and nothing else), and the result of creating a
+  mock or spy without conditions carries a `warning` saying so. A
+  condition row without a known `type` is refused by `create_test` and
+  `update_test`, naming the row; the model, after the warning, wrote
+  `{"path": "/health"}` and the save took it without a word.
+
+With both fixed, all four passed: the model created the mock, read the
+warning, and set its conditions with `update_test`.
 
 ## Sources
 

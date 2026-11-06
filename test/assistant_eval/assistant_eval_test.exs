@@ -11,10 +11,19 @@ defmodule AlterneraProxy.AssistantEval.Test do
   # async: false — serves the endpoint on a real port and sets the
   # application env, as `ApiBackendTest` does; and a local model answers
   # one request at a time.
-  use AlterneraProxy.DataCase, async: false
+  #
+  # Not a `DataCase`: its shared sandbox puts every process (the MCP
+  # endpoint's requests, the conversation, the turn) on one database
+  # connection, where a server has a pool. The sandbox's :auto mode gives
+  # each process a connection of its own, as in production, and keeps what
+  # the tasks write: `mix assistant.eval` runs on a database of its own
+  # (`MIX_TEST_PARTITION=_assistant_eval`), and every task makes a tenant
+  # of its own.
+  use ExUnit.Case, async: false
 
   alias AlterneraProxy.AssistantEval
   alias AlterneraProxy.AssistantEval.Tasks
+  alias Ecto.Adapters.SQL.Sandbox
 
   @moduletag :assistant_eval
   @moduletag timeout: :infinity
@@ -24,6 +33,11 @@ defmodule AlterneraProxy.AssistantEval.Test do
       value when value in [nil, ""] -> nil
       value -> String.split(value, ",", trim: true)
     end
+
+  setup_all do
+    Sandbox.mode(AlterneraProxy.Repo, :auto)
+    :ok
+  end
 
   setup do
     config = AssistantEval.config()

@@ -217,6 +217,16 @@ range, so `run_saved_search` needs one (`hours`, or `date_from` and
 `date_to`) and returns the same rows, masked the same way, as the traffic
 type's own search tool.
 
+### Creating a mock or spy
+
+`create_test` and `update_test` take the conditions a request must meet
+as numbered rows, each with a `type`: for example `{"0": {"type":
+"method", "operator": "equals", "value": "GET"}, "1": {"type": "path",
+"operator": "equals", "pattern": "/health"}}`. A row without a known
+type is refused, naming the row. A mock or spy saved without conditions
+matches only a request that names it in its test-id header, whatever its
+host, and the result of `create_test` carries a `warning` saying so.
+
 ### Building a pipeline from a program
 
 The tools give an assistant what the [pipeline editor](pipelines.md)

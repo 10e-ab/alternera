@@ -8,6 +8,7 @@ defmodule AlterneraProxy.Mcp.TestingTools do
   alias AlterneraProxy.Compression
   alias AlterneraProxy.DataMasker
   alias AlterneraProxy.MaskingAccess
+  alias AlterneraProxy.Matching.Conditions
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Testing.Scenario
   alias AlterneraProxy.Testing.ScenarioExecution
@@ -176,7 +177,16 @@ defmodule AlterneraProxy.Mcp.TestingTools do
       end
 
       argument :conditions, :map do
-        description "Matching conditions (method, url patterns, headers, etc.)"
+        description "What a request must have to match, every row of it; without any, the " <>
+                      "test matches only a request that names it in its test-id header, " <>
+                      "however host_pattern is set. An object of " <>
+                      "numbered rows, such as " <>
+                      ~s({"0": {"type": "method", "operator": "equals", "value": "GET"}, ) <>
+                      ~s("1": {"type": "path", "operator": "equals", "pattern": "/health"}}. ) <>
+                      "method takes a value; path, url and host a pattern with the operator " <>
+                      "equals, starts_with, contains, regex or wildcard (url also " <>
+                      "equals_without_query); header and query a field and a value."
+
         default %{}
       end
 
@@ -236,6 +246,9 @@ defmodule AlterneraProxy.Mcp.TestingTools do
             throw({:error, "Tenant context required for creating tests"})
           end
 
+          with {:error, message} <- check_conditions(input.arguments[:conditions]),
+               do: throw({:error, message})
+
           # Convert type string to atom
           type_atom =
             case input.arguments[:type] do
@@ -276,7 +289,7 @@ defmodule AlterneraProxy.Mcp.TestingTools do
           case Ash.create(Test, attrs, create_opts) do
             {:ok, test} ->
               scope = MaskingAccess.scope(actor, tenant_id)
-              {:ok, test |> TestMasking.mask(scope) |> format_test()}
+              {:ok, test |> TestMasking.mask(scope) |> format_test() |> warn_unconditioned(test)}
 
             {:error, error} ->
               ErrorLog.log("create test", error)
@@ -330,7 +343,9 @@ defmodule AlterneraProxy.Mcp.TestingTools do
       end
 
       argument :conditions, :map do
-        description "Updated matching conditions"
+        description "Replaces the conditions, in create_test's shape: " <>
+                      ~s({"0": {"type": "method", "operator": "equals", "value": "GET"}, ) <>
+                      ~s("1": {"type": "path", "operator": "equals", "pattern": "/health"}})
       end
 
       argument :assertions, :map do
@@ -397,7 +412,8 @@ defmodule AlterneraProxy.Mcp.TestingTools do
               [actor: AlterneraProxy.SystemActor.new()]
             end
 
-          with {:ok, expected} <-
+          with :ok <- check_conditions(input.arguments[:conditions]),
+               {:ok, expected} <-
                  DraftGuard.parse_expected_updated_at(
                    input.arguments[:expected_updated_at],
                    "update_test"
@@ -1473,4 +1489,46 @@ defmodule AlterneraProxy.Mcp.TestingTools do
   defp format_atom(nil), do: nil
   defp format_atom(atom) when is_atom(atom), do: to_string(atom)
   defp format_atom(other), do: other
+
+  # A mock or spy without conditions answers only a request that names it
+  # in its test-id header, which a caller rarely means: say so in the
+  # result, where an assistant reads it right after the call.
+  defp warn_unconditioned(result, %{type: type, conditions: conditions})
+       when type in [:mock, :spy] and conditions in [nil, %{}, []] do
+    Map.put(
+      result,
+      :warning,
+      "This #{type} has no conditions, so it matches only a request that names it in its " <>
+        "test-id header, whatever its host_pattern. To match requests by method and path, " <>
+        "set conditions with update_test."
+    )
+  end
+
+  defp warn_unconditioned(result, _test), do: result
+
+  # A condition row with no type, or one no matcher reads, never matches
+  # and is saved without a word; refused here instead, naming the row, so
+  # an assistant that guessed the shape can correct it. The legacy types
+  # the matcher still reads are accepted.
+  @condition_types Conditions.types() ++
+                     ~w(headers scheme header_exists header_equals query_param_exists
+                        user_agent content_type)
+
+  defp check_conditions(conditions) when is_map(conditions) do
+    conditions
+    |> Enum.sort()
+    |> Enum.find_value(:ok, fn
+      {_key, %{"type" => type}} when type in @condition_types ->
+        nil
+
+      {key, row} ->
+        {:error,
+         "Condition #{inspect(key)} #{inspect(row)} has no known \"type\". Each row is " <>
+           ~s({"type": "path", "operator": "equals", "pattern": "/health"} or ) <>
+           ~s({"type": "method", "operator": "equals", "value": "GET"}; types: ) <>
+           Enum.join(Conditions.types(), ", ") <> "."}
+    end)
+  end
+
+  defp check_conditions(_conditions), do: :ok
 end

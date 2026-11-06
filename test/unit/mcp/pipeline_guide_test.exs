@@ -52,6 +52,18 @@ defmodule AlterneraProxy.Mcp.PipelineGuideTest do
     assert sent(:get_pipeline_guide) =~ "pipeline format"
   end
 
+  test "the core's set example sets the header it names" do
+    {:ok, core} = PipelineGuide.guide(nil)
+    [json] = Regex.run(~r/(\{"plugin": "set".*?\}\]\}\})/s, core, capture: :all_but_first)
+    step = json |> String.replace(~r/\s*\n\s*/, " ") |> Jason.decode!() |> Map.put("id", "s")
+
+    pipeline =
+      Map.merge(%{id: "p", name: "core", tenant_id: nil}, Runner.prepare(%{on_receive: [step]}))
+
+    %{message: request} = Runner.run_request(pipeline, %{headers: %{}, url: "http://h/"})
+    assert request.headers["X-Env"] == "staging"
+  end
+
   test "a plugin's id is a topic of its own; script adds the Lua brief" do
     for plugin <- PluginRegistry.shipped() do
       id = plugin.__plugin__().id

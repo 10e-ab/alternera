@@ -284,7 +284,7 @@ defmodule AlterneraProxy.Assistant.PageContext do
         "from it rather than from memory, and link the section you used.",
       "Before you write or change a pipeline, read get_pipeline_guide without a topic (the core and " <>
         "an index), then only the topics the change needs, such as a plugin's id for its step's " <>
-        "settings (script for Lua). Call describe_pipelines only with plugin set: without it, it " <>
+        "settings. Call describe_pipelines only with plugin set: without it, it " <>
         "returns the whole catalogue.",
       "Join a draft only to change one pipeline: the one the user's page names, or one whose draft " <>
         "the user agreed to join after being asked. To create a pipeline, or to change one the user " <>

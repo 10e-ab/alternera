@@ -633,6 +633,19 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
       sections <>
       """
 
+      #### Which step for which change
+      Take the first that fits; a script is for what none of the others can do.
+      - set a header, query parameter, variable, body field or status to a
+        value, or copy one place to another: set, as in
+        {"plugin": "set", "settings": {"values": [{"to": {"in": "request_headers",
+        "name": "X-Env"}, "value": "staging"}]}}
+      - rename or remove a header, change the path, host or protocol: rewrite
+      - change a JSON or XML body with fixed actions: transform
+      - answer without the upstream: respond; fail with an error: fail
+      - anything else (a value computed from several places, a body
+        rebuilt): script
+      Read the chosen plugin's topic before you write its step.
+
       #### More topics
       This is the core of the format. Call get_pipeline_guide with topic set
       to one of these for its part; ask only for what the change needs:

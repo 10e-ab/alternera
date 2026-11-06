@@ -7,7 +7,7 @@ defmodule AlterneraProxy.AssistantEval do
 
   A task (`AlterneraProxy.AssistantEval.Tasks`) runs in a test of its own
   (`test/assistant_eval/assistant_eval_test.exs`, tag `:assistant_eval`,
-  excluded by default), so each starts from an empty, sandboxed tenant:
+  excluded by default), on an empty tenant of its own:
 
     1. `:setup` builds what the task starts from: pipelines written as the
        Text layout's YAML (`pipeline!/2`), mocks, variables.
@@ -58,6 +58,7 @@ defmodule AlterneraProxy.AssistantEval do
       base_url: env("ASSISTANT_EVAL_BASE_URL", "http://127.0.0.1:11434/v1"),
       model: env("ASSISTANT_EVAL_MODEL", nil),
       effort: env("ASSISTANT_EVAL_EFFORT", nil),
+      tools: env("ASSISTANT_EVAL_TOOLS", nil),
       results: env("ASSISTANT_EVAL_RESULTS", "tmp/assistant_eval/results.jsonl"),
       run_id: env("ASSISTANT_EVAL_RUN_ID", "manual"),
       turn_timeout_ms: String.to_integer(env("ASSISTANT_EVAL_TURN_TIMEOUT_MS", "900000"))
@@ -152,8 +153,12 @@ defmodule AlterneraProxy.AssistantEval do
         backend: config.backend,
         model: config.model,
         effort: config.effort,
+        tools: config.tools || "full",
         passed: check == :ok,
         reason: if(check == :ok, do: nil, else: elem(check, 1)),
+        # A call that never came back sends no telemetry; its row says
+        # which tool waited when the turn ran out of time.
+        unfinished_tool: unfinished_tool(conversation),
         turns: turns,
         wall_ms: System.monotonic_time(:millisecond) - started,
         machine: machine,
@@ -172,7 +177,7 @@ defmodule AlterneraProxy.AssistantEval do
     Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, ConversationServer.topic(conversation.id))
 
     api_config =
-      %{model: config.model, effort: config.effort}
+      %{model: config.model, effort: config.effort, tools: config.tools}
       |> then(
         &if(config.backend == "openai_api", do: Map.put(&1, :base_url, config.base_url), else: &1)
       )
@@ -252,6 +257,17 @@ defmodule AlterneraProxy.AssistantEval do
     |> Enum.map_join("\n", & &1.text)
   end
 
+  defp unfinished_tool(conversation) do
+    {:ok, rows} = Message.for_conversation(conversation.id, authorize?: false)
+
+    rows
+    |> Enum.filter(
+      &(&1.kind == :tool_call and is_nil(&1.result_size) and is_nil(&1.result_preview))
+    )
+    |> Enum.map(&%{tool: &1.tool_name, input: &1.input_summary})
+    |> List.last()
+  end
+
   # ── telemetry ───────────────────────────────────────────────────────────
 
   defp attach(conversation_id) do
@@ -306,6 +322,7 @@ defmodule AlterneraProxy.AssistantEval do
       model_ms: calls |> Enum.map(&ms.(elem(&1, 0).duration)) |> Enum.sum(),
       first_call_ms: calls |> List.first() |> then(&(&1 && ms.(elem(&1, 0).duration))),
       tool_calls: Enum.map(tools, &elem(&1, 1).tool),
+      tool_ms: Enum.map(tools, &[elem(&1, 1).tool, ms.(elem(&1, 0).duration)]),
       tool_errors: Enum.count(tools, &elem(&1, 1).is_error),
       unknown_tools: Enum.count(tools, &(not elem(&1, 1).offered?)),
       cut_results: Enum.count(tools, &elem(&1, 1).cut?),

@@ -1,0 +1,61 @@
+defmodule AlterneraProxy.Assistant.Turn.ToolProfileTest do
+  @moduledoc """
+  `Turn.ToolProfile`: what each profile offers, how `find_tools` ranks,
+  and how a `call_tool` use becomes a use of the tool it names.
+  """
+  use ExUnit.Case, async: true
+
+  alias AlterneraProxy.Assistant.Turn.ToolProfile
+
+  @tools Enum.map(
+           [
+             {"list_pipelines", "Lists the pipelines. Each with its sections."},
+             {"search_certificate_errors", "Searches TLS certificate errors the proxy recorded."},
+             {"run_pipeline_tests", "Runs a pipeline's tests and reports each one."}
+           ],
+           fn {name, description} ->
+             %{name: name, description: description, input_schema: %{"type" => "object"}}
+           end
+         )
+
+  test "the full profile offers every tool; the compact one the core and two of its own" do
+    assert {@tools, full} = ToolProfile.offer(@tools, nil)
+    assert MapSet.member?(full, "run_pipeline_tests")
+    refute MapSet.member?(full, "find_tools")
+
+    {offered, callable} = ToolProfile.offer(@tools, "compact")
+    assert Enum.map(offered, & &1.name) == ["list_pipelines", "find_tools", "call_tool"]
+    assert MapSet.member?(callable, "search_certificate_errors")
+    assert MapSet.member?(callable, "call_tool")
+  end
+
+  test "find_tools puts a match in the name first and gives the first ones' schemas" do
+    found = ToolProfile.find(@tools, "certificate errors")
+    assert found =~ ~r/\A- search_certificate_errors: Searches TLS certificate errors/
+    assert found =~ "input: {"
+    refute found =~ "list_pipelines"
+
+    assert ToolProfile.find(@tools, "pipeline tests") =~ ~r/\A- run_pipeline_tests/
+    assert ToolProfile.find(@tools, "zebra") =~ "No tool matches"
+    assert ToolProfile.find(@tools, nil) =~ "- list_pipelines: Lists the pipelines."
+  end
+
+  test "a call_tool use becomes the tool it names; anything else stays as it is" do
+    use = %{
+      id: "1",
+      name: "call_tool",
+      input: %{"name" => "list_pipelines", "arguments" => %{"a" => 1}}
+    }
+
+    assert %{name: "list_pipelines", input: %{"a" => 1}, via_call: true} = ToolProfile.unwrap(use)
+
+    assert %{name: "list_pipelines", input: %{}} =
+             ToolProfile.unwrap(%{use | input: %{"name" => "list_pipelines"}})
+
+    assert %{name: "", input: nil} =
+             ToolProfile.unwrap(%{use | input: %{"name" => 3, "arguments" => "x"}})
+
+    plain = %{id: "2", name: "list_pipelines", input: %{}}
+    assert ToolProfile.unwrap(plain) == plain
+  end
+end
