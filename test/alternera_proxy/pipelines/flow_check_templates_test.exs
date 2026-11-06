@@ -66,7 +66,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheckTemplatesTest do
             do: File.read!(Path.join(@sdk_lib, file))
 
       # `~r/\$\{var\.`, `~r/\$\{(input|context)\.` and `"${client_ip}"`.
-      pattern = Regex.compile!(~S"~r/\\\$\\\{\(?([a-z_|]+)|\"\$\{([a-z_]+)\}\"")
+      pattern = Regex.compile!(~S<~r/\\\$\\\{\(?([a-z_|]+)|"\$\{([a-z_]+)\}">)
 
       found =
         for source <- sources,
