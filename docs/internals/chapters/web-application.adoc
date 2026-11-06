@@ -355,12 +355,16 @@ the draft's nodes into the renamed ones (`StepRename.ops_between/2`).
 A step's new settings rename what it writes the same way
 (`RenamePlan.write_renames/4`): a variable written by a To row or target
 `{"in": "vars"}`, or the store of a Store step that puts or updates,
-paired with the step's old settings by its path in the step, the old
-name written by no other step, the new one used nowhere yet. The canvas
-does it in `FlowState`'s step save, after a renamed output key's
-operations (`StepRename.write_follow/4`, which folds the step's own
-renamed script into its `set_settings`); the Parallel editor in its
-`step_settings_changed` update (`EditorTree.rename/5`). `StoreRefs` reads
+paired with the step's old settings by its path in the step (or, when
+the editor stored the step in another shape, such as a Script step's one
+To row moved from `targets` to `target`, the one place left over on each
+side), the old name written by no other step, the new one used nowhere
+yet. The canvas does it in `FlowState`'s step save, after a renamed
+output key's operations (`StepRename.write_follow/4`, which folds the
+step's own renamed script into its `set_settings`); the Parallel editor
+in its `step_settings_changed` update (`EditorTree.rename/5`), judging
+the lists by `EditorTree.to_stored/2`, since a node's `:stored` still
+writes the old name until the save. `StoreRefs` reads
 both a stored step and an editor tree node (atom keys) for that.
 A variable stays there: a pipeline's variables are its own
 (`FlowCheck.var_ref_errors/1` refuses a read of one the pipeline does
