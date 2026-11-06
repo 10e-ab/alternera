@@ -138,7 +138,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSetTest do
     type_into(view, "#{@card}-value-0-default", "anonymous")
 
     type_into(view, "#{@card}-value-1-loc-target-address", "X-Env")
-    type_into(view, "#{@card}-value-1-text", "${request.method}")
+    type_into(view, "#{@card}-value-1-text", "${method}")
 
     pick(view, 2, "target", "vars", "limits")
     type_into(view, "#{@card}-value-2-mode", "json")
@@ -156,7 +156,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorSetTest do
                },
                %{
                  "to" => %{"in" => "request_headers", "name" => "X-Env"},
-                 "value" => "${request.method}"
+                 "value" => "${method}"
                },
                %{"to" => %{"in" => "vars", "name" => "limits"}, "value" => %{"per_minute" => 60}}
              ]

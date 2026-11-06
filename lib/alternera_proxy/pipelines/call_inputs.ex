@@ -135,6 +135,18 @@ defmodule AlterneraProxy.Pipelines.CallInputs do
   defp trimmed(other), do: other
 
   @doc """
+  The value templates of a Call's or For each's stored `inputs`, labelled
+  as a refusal of the row is (`input N`), for the plugin's
+  `exchange_templates/1`.
+  """
+  @spec exchange_templates(term()) :: [{String.t(), String.t()}]
+  def exchange_templates(inputs) do
+    for {%{"value" => value}, index} <- Enum.with_index(List.wrap(inputs), 1),
+        is_binary(value),
+        do: {"input #{index}", value}
+  end
+
+  @doc """
   The inputs resolved against the caller's `view`: `{:ok, %{name =>
   value}}`, a missing `from` left out, and an empty value left out of a
   row marked `omit_empty`, or `{:error, message}` when a location cannot

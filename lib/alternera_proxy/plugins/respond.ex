@@ -277,6 +277,21 @@ defmodule AlterneraProxy.Plugins.Respond do
 
   def templates(_settings), do: []
 
+  # Not the body: a page or script it serves may hold JavaScript's own `${…}`.
+  @impl true
+  def exchange_templates(settings) when is_map(settings) do
+    headers =
+      for %{"name" => name, "value" => value} <- List.wrap(Map.get(settings, "headers")),
+          is_binary(value),
+          do: {"header #{name}", value}
+
+    [{"status", Map.get(settings, "status")}, {"content type", Map.get(settings, "content_type")}]
+    |> Enum.filter(fn {_label, text} -> is_binary(text) end)
+    |> Kernel.++(headers)
+  end
+
+  def exchange_templates(_settings), do: []
+
   @impl true
   def editor, do: {:builtin, :respond}
 

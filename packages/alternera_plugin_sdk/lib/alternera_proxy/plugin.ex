@@ -377,6 +377,15 @@ defmodule AlterneraProxy.Plugin do
   variables by a name it only knows when it runs (a script's
   `tenant.var/1`) says so with the optional `tenant_vars?/1`.
 
+  The optional `exchange_templates/1` lists, for the stored settings, the
+  texts the step resolves with `Plugin.Template.resolve/3`, each with a
+  label naming where it is (`"Set value 2"`, `"header X-Env"`). The save
+  refuses one holding a `${…}` no template knows (`Plugin.Template.check/1`)
+  in a step it writes, with that label in front of the message; a stored
+  step keeps loading and running as it is. A text the step passes on as
+  it is besides (a body, which may carry JavaScript's own `${…}`) is left
+  out.
+
   ## The errors a step raises
 
   The optional `raises/1` lists, for the stored settings, the error
@@ -644,6 +653,7 @@ defmodule AlterneraProxy.Plugin do
   @callback replay_recorded(opts(), exchange :: map()) ::
               {:ok, [{map(), term()}], map(), map()} | {:error, String.t()}
   @callback templates(settings()) :: [{String.t(), :plain | :secret}]
+  @callback exchange_templates(settings()) :: [{label :: String.t(), text :: String.t()}]
   @callback tenant_vars?(opts()) :: boolean()
   @callback outputs() :: [output()]
   @callback raises(settings()) :: raises()
@@ -669,6 +679,7 @@ defmodule AlterneraProxy.Plugin do
                       stream_finish: 1,
                       replay_recorded: 2,
                       templates: 1,
+                      exchange_templates: 1,
                       tenant_vars?: 1,
                       raises: 1,
                       output_keys: 1,

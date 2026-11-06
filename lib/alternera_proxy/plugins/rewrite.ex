@@ -193,6 +193,19 @@ defmodule AlterneraProxy.Plugins.Rewrite do
 
   def templates(_settings), do: []
 
+  @impl true
+  # Header values only: a query value takes tenant variables, no `${…}`.
+  def exchange_templates(settings) when is_map(settings) do
+    for %{"type" => "headers"} = rewrite <- List.wrap(Map.get(settings, "rewrites")),
+        key <- ~w(add set modify),
+        %{} = values <- [Map.get(rewrite, key)],
+        {name, value} <- values,
+        is_binary(value),
+        do: {"header #{name}", value}
+  end
+
+  def exchange_templates(_settings), do: []
+
   # A response header goes to the client: a secret there would be handed
   # to whoever made the request.
   defp kind(%{"direction" => "response"}), do: :plain

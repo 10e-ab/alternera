@@ -161,6 +161,16 @@ defmodule AlterneraProxy.Plugins.Fail do
   def templates(_settings), do: []
 
   @impl true
+  def exchange_templates(settings) when is_map(settings) do
+    for {key, label} <- [{"message", "message"}, {"error_target", "error target"}],
+        template = Map.get(settings, key),
+        is_binary(template),
+        do: {label, template}
+  end
+
+  def exchange_templates(_settings), do: []
+
+  @impl true
   def editor, do: {:builtin, :fail}
 
   @impl true

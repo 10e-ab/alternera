@@ -74,6 +74,12 @@ defmodule AlterneraProxy.Plugins.ForEach do
   def default_max_items, do: @default_max_items
 
   @impl true
+  def exchange_templates(settings) when is_map(settings),
+    do: CallInputs.exchange_templates(Map.get(settings, "inputs"))
+
+  def exchange_templates(_settings), do: []
+
+  @impl true
   def outputs do
     [
       %{

@@ -111,7 +111,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRateLimitTest do
     type_into(view, "#{@card}-requests", "10")
     type_into(view, "#{@card}-per-seconds", "60")
     type_into(view, "#{@card}-burst", "20")
-    type_into(view, "#{@card}-key", "${header.x-api-key}")
+    type_into(view, "#{@card}-key", "${caller.key}")
 
     save(view, pipeline)
 
@@ -122,7 +122,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorRateLimitTest do
                  "requests" => 10,
                  "per_seconds" => 60,
                  "burst" => 20,
-                 "key" => "${header.x-api-key}"
+                 "key" => "${caller.key}"
                }
              }
            ] = request_steps(pipeline, tenant)

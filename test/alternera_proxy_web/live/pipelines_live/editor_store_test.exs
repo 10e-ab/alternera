@@ -295,7 +295,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStoreTest do
     set.("inputs", ~s({"path": 1}))
     assert has_element?(view, "##{card}-inputs-error", "must be text")
 
-    set.("inputs", ~s({"path": "/rates/${header.cur}"}))
+    set.("inputs", ~s({"path": "/rates/${client_ip}"}))
     refute has_element?(view, "##{card}-inputs-error")
 
     save(view, ctx.pipeline)
@@ -306,11 +306,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorStoreTest do
     assert settings == %{
              "operation" => "invalidate",
              "cache" => "cache-1",
-             "inputs" => %{"path" => "/rates/${header.cur}"}
+             "inputs" => %{"path" => "/rates/${client_ip}"}
            }
 
     {:ok, view, _html} = live(ctx.conn, "/pipelines/#{ctx.pipeline.id}/edit")
     assert has_element?(view, "##{card}-cache option[selected][value='cache-1']")
-    assert has_element?(view, "##{card}-inputs", "/rates/${header.cur}")
+    assert has_element?(view, "##{card}-inputs", "/rates/${client_ip}")
   end
 end

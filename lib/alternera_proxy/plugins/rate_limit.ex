@@ -136,6 +136,16 @@ defmodule AlterneraProxy.Plugins.RateLimit do
   def templates(_settings), do: []
 
   @impl true
+  def exchange_templates(settings) when is_map(settings) do
+    case Map.get(settings, "key") do
+      key when is_binary(key) -> [{"key", key}]
+      _ -> []
+    end
+  end
+
+  def exchange_templates(_settings), do: []
+
+  @impl true
   def editor, do: {:builtin, :rate_limit}
 
   @impl true

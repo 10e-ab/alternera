@@ -279,13 +279,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorParametersTest do
     assert has_element?(view, "##{@card}-input-name-omit[checked]")
 
     name = "#{@card}-input-name"
-    view |> element("##{name}") |> render_change(%{"_target" => [name], name => "${query.n}"})
+    view |> element("##{name}") |> render_change(%{"_target" => [name], name => "${method}"})
     save(view, main)
 
     assert [%{"settings" => settings}] = request_steps(main, tenant)
 
     assert settings["inputs"] == [
-             %{"name" => "name", "value" => "${query.n}", "omit_empty" => true}
+             %{"name" => "name", "value" => "${method}", "omit_empty" => true}
            ]
   end
 
