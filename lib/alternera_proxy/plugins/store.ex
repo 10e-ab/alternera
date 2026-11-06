@@ -728,6 +728,27 @@ defmodule AlterneraProxy.Plugins.Store do
   def templates(_settings), do: []
 
   @impl true
+  def exchange_templates(settings) when is_map(settings) do
+    inputs =
+      case Map.get(settings, "inputs") do
+        %{} = inputs ->
+          for {name, value} <- inputs, is_binary(value), do: {"input #{name}", value}
+
+        _none ->
+          []
+      end
+
+    for(
+      field <- ["key", "value", "default", "prefix"],
+      value = Map.get(settings, field),
+      is_binary(value),
+      do: {field, value}
+    ) ++ inputs
+  end
+
+  def exchange_templates(_settings), do: []
+
+  @impl true
   def settings_schema do
     [
       %{

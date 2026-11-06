@@ -146,6 +146,10 @@ defmodule AlterneraProxy.Plugins.Return do
   def templates(_settings), do: []
 
   @impl true
+  def exchange_templates(%{"value" => value}) when is_binary(value), do: [{"value", value}]
+  def exchange_templates(_settings), do: []
+
+  @impl true
   def editor, do: {:builtin, :return}
 
   @impl true

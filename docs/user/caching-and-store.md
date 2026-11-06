@@ -336,18 +336,19 @@ write one; the container's record says the write was skipped.
 
 ### Examples
 
-A rate looked up once a minute, answered from the cache:
+A rate looked up once a minute, answered from the cache, in a pipeline
+whose path is `/rates/{currency}`:
 
 ```yaml
 - type: cache
   id: rate
-  key: ${query}
+  key: ${path.currency}
   ttl: 60
   steps:
     - id: fetch
       plugin: request
       configuration:
-        url: https://rates.example.com/latest?${query}
+        url: https://rates.example.com/latest?base=${path.currency}
         proxy_user_id: "<proxy user id>"
         targets:
           - output: body

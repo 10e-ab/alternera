@@ -56,6 +56,12 @@ defmodule AlterneraProxy.Plugins.Call do
   @keys ~w(pipeline_id pipeline_name inputs targets target direction)
 
   @impl true
+  def exchange_templates(settings) when is_map(settings),
+    do: CallInputs.exchange_templates(Map.get(settings, "inputs"))
+
+  def exchange_templates(_settings), do: []
+
+  @impl true
   def outputs do
     [
       %{

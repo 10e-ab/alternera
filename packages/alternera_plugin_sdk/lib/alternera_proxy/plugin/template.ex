@@ -21,9 +21,32 @@ defmodule AlterneraProxy.Plugin.Template do
   `allow_secret?: false` refuses a secret reference (a template whose
   result goes to the client or into an error). A reference that does not
   resolve raises `Plugin.UnresolvedVariableError`.
+
+  A `${…}` the resolver does not know is left as written, so a typo
+  (`${vars.x}` for `${var.x}`) would reach the wire as text. `check/1`
+  finds those, with the reference it most likely meant, for the save to
+  refuse in the texts a plugin's `exchange_templates/1` lists.
   """
 
   alias AlterneraProxy.Plugin.Variables
+
+  # What `Variables.resolve/2` substitutes: whole names, and the prefixes
+  # of names with a part after a dot.
+  @facts ~w(method path client_ip request_id timestamp allowed_methods)
+  @namespaces ~w(var error steps input context path client_cert caller)
+  @reference ~r/\$\{([^}]*)\}/
+  # Likely slips, by what they meant: the request facts written as fields
+  # of `request`, and the plurals and long forms of the namespaces.
+  @slips %{
+    "vars" => "var",
+    "variable" => "var",
+    "variables" => "var",
+    "step" => "steps",
+    "inputs" => "input",
+    "errors" => "error",
+    "err" => "error",
+    "ctx" => "context"
+  }
 
   @doc "The template resolved against `view`; a template without `${` or `{{` comes back as it is."
   @spec resolve(String.t(), map(), keyword()) :: String.t()
@@ -40,4 +63,74 @@ defmodule AlterneraProxy.Plugin.Template do
 
     Variables.resolve(template, data)
   end
+
+  @doc """
+  `:ok`, or `{:error, message}` naming the first `${…}` in `text` that no
+  template resolves (nor a `{{…}}` tenant variable, which is checked where
+  it resolves), with the reference it most likely meant when there is one.
+  """
+  @spec check(String.t()) :: :ok | {:error, String.t()}
+  def check(text) when is_binary(text) do
+    case :binary.match(text, "${") do
+      :nomatch ->
+        :ok
+
+      _found ->
+        @reference
+        |> Regex.scan(text, capture: :all_but_first)
+        |> Enum.find_value(:ok, fn [inner] -> unknown(inner) end)
+    end
+  end
+
+  def check(_value), do: :ok
+
+  @doc "The names a template takes whole and the prefixes it takes before a dot."
+  @spec vocabulary() :: %{facts: [String.t()], namespaces: [String.t()]}
+  def vocabulary, do: %{facts: @facts, namespaces: @namespaces}
+
+  defp unknown(inner) do
+    {head, rest} =
+      case String.split(inner, ".", parts: 2) do
+        [head, rest] -> {head, rest}
+        [head] -> {head, nil}
+      end
+
+    if known?(head, rest), do: nil, else: {:error, message(inner, meant(head, rest))}
+  end
+
+  defp known?(head, nil), do: head in @facts
+  defp known?(head, _rest), do: head in @namespaces
+
+  defp meant("request", rest) when rest in @facts, do: "${#{rest}}"
+  defp meant(head, nil) when is_map_key(@slips, head), do: nil
+
+  defp meant(head, rest) when is_map_key(@slips, head) and is_binary(rest),
+    do: "${#{@slips[head]}.#{rest}}"
+
+  defp meant(head, nil) do
+    case closest(head, @facts) do
+      nil -> nil
+      fact -> "${#{fact}}"
+    end
+  end
+
+  defp meant(head, rest) do
+    case closest(head, @namespaces) do
+      nil -> nil
+      namespace -> "${#{namespace}.#{rest}}"
+    end
+  end
+
+  defp closest(word, names) do
+    name = Enum.max_by(names, &String.jaro_distance(word, &1))
+    if String.jaro_distance(word, name) >= 0.85, do: name
+  end
+
+  defp message(inner, nil) do
+    "${#{inner}} is not a reference a template knows: " <>
+      "it takes #{Enum.map_join(@namespaces, ", ", &"${#{&1}.…}")} " <>
+      "and #{Enum.map_join(@facts, ", ", &"${#{&1}}")}"
+  end
+
+  defp message(inner, meant), do: "${#{inner}} is not a reference: did you mean #{meant}?"
 end

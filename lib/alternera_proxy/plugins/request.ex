@@ -1800,6 +1800,21 @@ defmodule AlterneraProxy.Plugins.Request do
 
   def templates(_settings), do: []
 
+  @impl true
+  def exchange_templates(settings) when is_map(settings) do
+    headers =
+      for %{"name" => name, "value" => value} <- List.wrap(Map.get(settings, "headers")),
+          is_binary(value),
+          do: {"header #{name}", value}
+
+    case Map.get(settings, "url") do
+      url when is_binary(url) -> [{"URL", url} | headers]
+      _none -> headers
+    end
+  end
+
+  def exchange_templates(_settings), do: []
+
   # The call's own failures (`error_status/1`), its refusals before sending
   # and, with the settings that make them possible, a status outside
   # success_statuses, an unreadable source and an auth profile that fails.

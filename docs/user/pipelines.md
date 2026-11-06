@@ -1739,7 +1739,11 @@ What each one does exactly:
   nothing when unset), `${steps.…}`, `${input.…}`, `${context.…}`,
   `${error.…}` in a catch or On error, and the tenant's
   [variables](#tenant-variables-and-secrets) as `{{NAME}}` and
-  `{{secret.NAME}}`. A header name must be a valid one (letters, digits
+  `{{secret.NAME}}`. A `${…}` that is none of these is refused when the
+  step is saved, naming the one it most likely meant
+  (`${vars.x}`: "did you mean `${var.x}`?"); this holds for the templates
+  of every step but a body, which may carry JavaScript's own `${…}`, and
+  a step saved before keeps running with the text as it is. A header name must be a valid one (letters, digits
   and ``!#$%&'*+-.^_`|~``, no spaces and no colon), or the pipeline is
   refused with "is not a valid header name". A change to a request's
   `Content-Length` or `Transfer-Encoding`, in any casing, is ignored: the

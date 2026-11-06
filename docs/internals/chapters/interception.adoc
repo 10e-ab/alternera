@@ -1389,6 +1389,12 @@ defaulting to `%{}`, `on_error` kept only when it is not the plugin's
 default, `timeout_ms`
 kept), carry no `direction`, name an installed plugin, and pass that
 plugin's `init/1` with its side's direction (`Runner.side_direction/2`);
+a step the write changes must also hold no `${…}` that
+`Plugin.Template.check/1` does not know in the texts its plugin's
+optional `exchange_templates/1` lists ("before step set-1: Set value 2:
+${vars.x} is not a reference: did you mean ${var.x}?"), a check made
+here and not in `init/1`, because the runner loads a stored step through
+`init/1` and one saved before keeps running with the text as written;
 it must stand on a side its plugin's `sides/0` names (a Configuration
 step in Before or among the Implementation's own steps). A pivot is the
 Implementation's only node or the only step of a try that is, never in

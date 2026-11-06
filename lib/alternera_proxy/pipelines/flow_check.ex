@@ -11,6 +11,9 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
       no `direction` (the side is its phase); its `on_error` is
       `"continue"` or `"fail"`; its `timeout_ms` is 1..600 000; its id,
       description and `enabled` as `Pipelines.Step` says;
+    * a step the write changes holds no `${…}` that `Plugin.Template.check/1`
+      does not know in the texts its plugin's `exchange_templates/1` lists
+      (a stored one keeps loading through `init/1` and running as it is);
     * a plugin stands only where its `sides/0` allow (Configuration on the
       request side only: its overrides are read before the upstream is
       dialled);
@@ -90,6 +93,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.VarRefs
   alias AlterneraProxy.Plugin.StepOutputs
+  alias AlterneraProxy.Plugin.Template
 
   # The steps that open the rest of the exchange in Before, each with its Close in After.
   @openers ~w(throttle circuit_breaker response_cache)
@@ -1998,7 +2002,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
     case plugin.init(settings) do
       {:ok, _opts} ->
-        :ok
+        if stored?(step, ctx), do: :ok, else: exchange_templates(plugin, settings)
 
       {:error, messages} ->
         message = Enum.join(messages, "; ")
@@ -2013,6 +2017,25 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
         else
           {:error, message}
         end
+    end
+  end
+
+  # A `${…}` no template knows is left in the text when the step runs; a
+  # step being written is refused for it (`Plugin.Template.check/1`). Only
+  # here, not in `init/1`: the runner loads a stored step through `init/1`,
+  # and one saved before this check keeps running as it did.
+  defp exchange_templates(plugin, settings) do
+    if function_exported?(plugin, :exchange_templates, 1) do
+      settings
+      |> plugin.exchange_templates()
+      |> Enum.find_value(:ok, fn {label, text} ->
+        case Template.check(text) do
+          :ok -> nil
+          {:error, message} -> {:error, "#{label}: #{message}"}
+        end
+      end)
+    else
+      :ok
     end
   end
 

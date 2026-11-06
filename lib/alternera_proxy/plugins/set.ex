@@ -418,6 +418,17 @@ defmodule AlterneraProxy.Plugins.Set do
   def templates(_settings), do: []
 
   @impl true
+  def exchange_templates(settings) when is_map(settings) do
+    for {%{} = row, index} <- Enum.with_index(List.wrap(Map.get(settings, "values")), 1),
+        key <- ["value", "default"],
+        value = Map.get(row, key),
+        is_binary(value),
+        do: {"Set value #{index}", value}
+  end
+
+  def exchange_templates(_settings), do: []
+
+  @impl true
   def editor, do: Editor
 
   @impl AlterneraProxy.Plugin.Provisional.Editing
