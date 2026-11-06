@@ -433,6 +433,74 @@ defmodule AlterneraProxyWeb.PipelinesLive.RenameWizardTest do
     end
   end
 
+  describe "a variable renamed in a To row in the Parallel editor" do
+    test "the pipeline's reads follow and the save asks about nothing", ctx do
+      %{conn: conn, tenant: tenant} = ctx
+
+      pipeline =
+        create!(tenant, "Regions", %{
+          before: [
+            %{
+              "id" => "region",
+              "plugin" => "script",
+              "settings" => %{
+                "language" => "lua",
+                "source" => ~s|return req.headers["x-region"]|,
+                "targets" => [
+                  %{"output" => "body", "to" => %{"in" => "vars", "name" => "region"}}
+                ]
+              }
+            },
+            %{
+              "id" => "use",
+              "plugin" => "script",
+              "settings" => %{"language" => "lua", "source" => "return vars.region"}
+            }
+          ],
+          implementation: [
+            %{
+              "id" => "answer",
+              "plugin" => "respond",
+              "settings" => %{"status" => 200, "body" => "Region ${var.region}"}
+            }
+          ]
+        })
+
+      on_exit(fn ->
+        if pid = Sessions.lookup(Sessions.key(tenant.id, :pipeline, pipeline.id)),
+          do: DynamicSupervisor.terminate_child(AlterneraProxy.Editing.SessionSupervisor, pid)
+      end)
+
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+
+      [_, key] =
+        Regex.run(
+          ~r/data-node-key="([^"]+)"/,
+          view |> element("#pipeline-step-before-0") |> render()
+        )
+
+      # As the Script editor reports it: its one To row as `target`.
+      settings = %{
+        "language" => "lua",
+        "source" => ~s|return req.headers["x-region"]|,
+        "target" => %{"in" => "vars", "name" => "zone"}
+      }
+
+      Phoenix.LiveView.send_update(view.pid, AlterneraProxyWeb.PipelinesLive.Editor,
+        id: pipeline.id,
+        step_settings_changed: {key, settings}
+      )
+
+      _ = render(view)
+      view |> form("#pipeline-editor-form") |> render_submit()
+
+      refute has_element?(view, "#pipeline-rename-wizard")
+      saved = stored(tenant, pipeline)
+      assert [_, %{"settings" => %{"source" => "return vars.zone"}}] = saved.before
+      assert [%{"settings" => %{"body" => "Region ${var.zone}"}}] = saved.implementation
+    end
+  end
+
   describe "event/2" do
     setup ctx do
       item = %{

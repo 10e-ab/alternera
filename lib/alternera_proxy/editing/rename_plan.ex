@@ -198,16 +198,32 @@ defmodule AlterneraProxy.Editing.RenamePlan do
         do: {kind, old, new}
   end
 
-  # The written places of `kind` in the step, by their path in it, paired.
+  # The written places of `kind` in the step, paired by their path in it.
+  # An editor may store a step's places in another shape when it saves (a
+  # Script step's one To row kept in `targets` becomes `target`), so the
+  # one place left over on each side, its path changed, is paired too.
   defp step_write_renames(before, later, kind) do
+    before_names = step_writes(before, kind)
     after_names = step_writes(later, kind)
 
-    for {path, old} <- step_writes(before, kind),
-        new = Map.get(after_names, path),
+    in_place =
+      for {path, old} <- before_names,
+          Map.has_key?(after_names, path),
+          do: {old, Map.fetch!(after_names, path)}
+
+    reshaped =
+      case {left_over(before_names, after_names), left_over(after_names, before_names)} do
+        {[old], [new]} -> [{old, new}]
+        _none_or_many -> []
+      end
+
+    for {old, new} <- in_place ++ reshaped,
         old != "" and is_binary(new) and new != "" and new != old,
         uniq: true,
         do: {old, new}
   end
+
+  defp left_over(names, others), do: names |> Map.drop(Map.keys(others)) |> Map.values()
 
   defp step_writes(step, :var) do
     for %Ref{role: :write, form: :location, name: name, path: path} <- VarRefs.sites(step),

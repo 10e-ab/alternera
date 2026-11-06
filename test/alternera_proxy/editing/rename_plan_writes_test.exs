@@ -69,6 +69,25 @@ defmodule AlterneraProxy.Editing.RenamePlanWritesTest do
              ) == [{:var, "region", "zone"}]
     end
 
+    test "a To row the editor stores in another shape is still a rename" do
+      before = set_var("region", "region")
+
+      later = %{
+        before
+        | "settings" =>
+            before["settings"]
+            |> Map.delete("targets")
+            |> Map.put("target", %{"in" => "vars", "name" => "zone"})
+      }
+
+      assert RenamePlan.write_renames(
+               before,
+               later,
+               lists([before, respond("${var.region}")]),
+               lists([later, respond("${var.region}")])
+             ) == [{:var, "region", "zone"}]
+    end
+
     test "a store a Store step puts under a new name is a rename; a get is not" do
       assert RenamePlan.write_renames(
                put("orders"),

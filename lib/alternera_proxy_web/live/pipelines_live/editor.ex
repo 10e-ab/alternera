@@ -1435,8 +1435,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor do
 
     new_step = Map.put(old_step, "settings", settings)
 
+    # Judged on the lists as they would be stored: a node keeps what is
+    # stored until the save (`:stored`), and read as it is, the step would
+    # still write the old name.
     old_step
-    |> RenamePlan.write_renames(new_step, before, sections)
+    |> RenamePlan.write_renames(
+      new_step,
+      EditorTree.to_stored(before),
+      EditorTree.to_stored(sections)
+    )
     |> Enum.reduce(sections, fn {kind, old, new}, acc ->
       EditorTree.rename(acc, kind, old, new)
     end)
