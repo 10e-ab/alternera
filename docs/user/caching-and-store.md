@@ -118,8 +118,10 @@ store's value is never shown). A tenant admin can also delete a key,
 clear the store, and set its lifetime, limits, description,
 **Secret** flag and **Kind** ([synchronized](#synchronized-stores) or
 [persistent](#persistent-stores) stores). **New store** creates a store by name with any of those
-settings (a blank one keeps the tenant's default); it opens empty, and a
-name that already exists is refused rather than overwritten. The
+settings (a blank one keeps the tenant's default), its Kind included, so
+a store meant to be synchronized or persistent starts as one instead of
+being changed later, which starts it empty; it opens empty, and a name
+that already exists is refused rather than overwritten. The
 settings are kept in the database and shared by every instance; the
 entries are not, except a persistent store's.
 

@@ -33,7 +33,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
   back to Local, which the resource's policy allows.
 
   New store (tenant admins only) creates a StoreConfig row by name, with
-  the same settings fields, before anything writes to the store; a name
+  the same settings fields and the same Kind control (`kind_fields/1`,
+  whose buttons post `form` so `set_config_choice` sets the right form),
+  before anything writes to the store, so a store is made with its kind
+  rather than changed to it, which clears it; a name
   that already has a row is refused rather than overwritten, and the new
   store opens with no entries.
 
@@ -87,6 +90,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
     {"when_full", :evict} => :persistent_store
   }
   @read_cache_ms_max 60_000
+  # What New store starts with: a local store, and the defaults of the
+  # choices that only show for another kind.
+  @new_store_defaults %{
+    "secret" => "false",
+    "kind" => "local",
+    "on_unavailable" => "fail",
+    "when_full" => "refuse",
+    "read_cache_ms" => "1000"
+  }
   # Form ids prefix their inputs' DOM ids, which would otherwise be the
   # bare `lookup_key` / `config_max_entries` on a page full of forms.
   @lookup_form_id "pipelines-store-lookup"
@@ -154,7 +166,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
 
   defp lookup_form(key), do: to_form(%{"key" => key}, as: :lookup, id: @lookup_form_id)
   defp config_form(params), do: to_form(params, as: :config, id: @config_form_id)
-  defp new_form(params), do: to_form(params, as: :new_store, id: @new_form_id)
+  # Fields the current kind hides are not posted; their defaults stay so
+  # that picking that kind later, after a change or a refused submit, shows
+  # them filled in.
+  defp new_form(params),
+    do: to_form(Map.merge(@new_store_defaults, params), as: :new_store, id: @new_form_id)
 
   defp close_new_store(socket) do
     socket
@@ -266,7 +282,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
   def handle_event("new_store", _params, socket) do
     with_write(socket, "create a store", fn socket ->
       socket
-      |> assign(:new_form, new_form(%{"secret" => "false"}))
+      |> assign(:new_form, new_form(@new_store_defaults))
       |> assign(:new_error, nil)
     end)
   end
@@ -298,18 +314,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
   # the licence; its button is disabled without it, and this refuses it too.
   # The choice travels as `choice`, not `value`: a clicked button sends its
   # own (empty) `value` property under that name, over `phx-value-value`.
-  def handle_event("set_config_choice", %{"field" => field, "choice" => value}, socket) do
-    with %Phoenix.HTML.Form{params: params} <- socket.assigns.config_form,
+  def handle_event("set_config_choice", %{"field" => field, "choice" => value} = params, socket) do
+    {form_key, error_key, build} =
+      case params["form"] do
+        "new" -> {:new_form, :new_error, &new_form/1}
+        _config -> {:config_form, :config_error, &config_form/1}
+      end
+
+    with %Phoenix.HTML.Form{params: form_params} <- socket.assigns[form_key],
          {:ok, choice} <- parse_choice(field, value),
          :ok <- choice_allowed(field, choice, licences(socket.assigns)) do
-      {:noreply, assign(socket, :config_form, config_form(Map.put(params, field, value)))}
+      {:noreply,
+       socket
+       |> assign(form_key, build.(Map.put(form_params, field, value)))
+       |> assign(error_key, nil)}
     else
       nil ->
         {:noreply, socket}
 
       {:error, message} ->
         Logger.warning("StoresTab refused #{field}=#{inspect(value)}: #{message}")
-        {:noreply, assign(socket, :config_error, message)}
+        {:noreply, assign(socket, error_key, message)}
     end
   end
 
@@ -458,8 +483,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
     end
   end
 
-  # `kind` and `on_unavailable`, when the form posts them (New store does
-  # not, and keeps the defaults); a value outside the choices is refused.
+  # `kind`, `on_unavailable` and `when_full`, when the form posts them; a
+  # value outside the choices is refused.
   defp put_choices(attrs, params) do
     Enum.reduce_while(Map.keys(@choices), {:ok, attrs}, fn field, {:ok, acc} ->
       case Map.fetch(params, field) do
@@ -798,6 +823,213 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
   defp ttl_left(seconds), do: "#{format_integer(seconds)} s"
 
   defp selected_store(stores, name), do: Enum.find(stores, &(&1.name == name))
+
+  # The Kind control with what follows from it (When the owner is
+  # unreachable, When full, Read cache) and the licence notice, shared by the
+  # settings form (`which` "config") and New store ("new"). The segmented
+  # buttons post `form` with the choice, so `set_config_choice` knows which
+  # form's hidden field to set.
+  attr :form, Phoenix.HTML.Form, required: true
+  attr :prefix, :string, required: true
+  attr :which, :string, required: true
+  attr :licences, :map, required: true
+  attr :synchronized_licensed, :boolean, required: true
+  attr :persistent_licensed, :boolean, required: true
+  attr :myself, :any, required: true
+
+  defp kind_fields(assigns) do
+    ~H"""
+    <%!-- The segmented buttons set these hidden fields. --%>
+    <input
+      type="hidden"
+      id={@form[:kind].id}
+      name={@form[:kind].name}
+      value={@form[:kind].value}
+    />
+    <input
+      type="hidden"
+      id={@form[:on_unavailable].id}
+      name={@form[:on_unavailable].name}
+      value={@form[:on_unavailable].value}
+    />
+    <input
+      type="hidden"
+      id={@form[:when_full].id}
+      name={@form[:when_full].name}
+      value={@form[:when_full].value}
+    />
+    <div id={"#{@prefix}-kind-field"}>
+      <div
+        id={"#{@prefix}-kind-label"}
+        class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+      >
+        Kind
+      </div>
+      <div
+        id={"#{@prefix}-kind"}
+        role="radiogroup"
+        aria-labelledby={"#{@prefix}-kind-label"}
+        class="alternera-segmented"
+      >
+        <button
+          :for={
+            {value, text} <- [
+              {"local", "Local"},
+              {"synchronized", "Synchronized"},
+              {"persistent", "Persistent"}
+            ]
+          }
+          type="button"
+          id={"#{@prefix}-kind-#{value}"}
+          role="radio"
+          aria-checked={to_string(@form[:kind].value == value)}
+          disabled={choice_disabled?("kind", value, @licences)}
+          phx-click="set_config_choice"
+          phx-value-form={@which}
+          phx-value-field="kind"
+          phx-value-choice={value}
+          phx-target={@myself}
+          class="alternera-segment px-3"
+        >
+          {text}
+        </button>
+      </div>
+      <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+        <%= case @form[:kind].value do %>
+          <% "synchronized" -> %>
+            One value per key across the cluster: each key has one owner instance, and every instance reads and writes it there.
+          <% "persistent" -> %>
+            Entries are kept in the database, shared by every instance and kept through restarts. Each read and write is a database query, so it suits state that must survive a restart more than a hot per-request counter.
+          <% _local -> %>
+            Each proxy instance keeps its own entries.
+        <% end %>
+      </p>
+    </div>
+    <div
+      :if={@form[:kind].value == "synchronized"}
+      id={"#{@prefix}-on-unavailable-field"}
+    >
+      <div
+        id={"#{@prefix}-on-unavailable-label"}
+        class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+      >
+        When the owner is unreachable
+      </div>
+      <div
+        id={"#{@prefix}-on-unavailable"}
+        role="radiogroup"
+        aria-labelledby={"#{@prefix}-on-unavailable-label"}
+        class="alternera-segmented"
+      >
+        <button
+          :for={{value, text} <- [{"fail", "Fail"}, {"local", "Keep locally"}]}
+          type="button"
+          id={"#{@prefix}-on-unavailable-#{value}"}
+          role="radio"
+          aria-checked={to_string(@form[:on_unavailable].value == value)}
+          disabled={choice_disabled?("on_unavailable", value, @licences)}
+          phx-click="set_config_choice"
+          phx-value-form={@which}
+          phx-value-field="on_unavailable"
+          phx-value-choice={value}
+          phx-target={@myself}
+          class="alternera-segment px-3"
+        >
+          {text}
+        </button>
+      </div>
+      <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+        <%= if @form[:on_unavailable].value == "local" do %>
+          This instance keeps the key itself until the owner is back, so counts and seen-lists are per instance meanwhile.
+        <% else %>
+          The step fails with store_unavailable.
+        <% end %>
+      </p>
+    </div>
+    <div
+      :if={@form[:kind].value == "persistent"}
+      id={"#{@prefix}-persistent-fields"}
+      class="grid grid-cols-1 md:grid-cols-2 gap-x-4"
+    >
+      <div id={"#{@prefix}-when-full-field"}>
+        <div
+          id={"#{@prefix}-when-full-label"}
+          class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+        >
+          When full
+        </div>
+        <div
+          id={"#{@prefix}-when-full"}
+          role="radiogroup"
+          aria-labelledby={"#{@prefix}-when-full-label"}
+          class="alternera-segmented"
+        >
+          <button
+            :for={{value, text} <- [{"refuse", "Refuse"}, {"evict", "Evict"}]}
+            type="button"
+            id={"#{@prefix}-when-full-#{value}"}
+            role="radio"
+            aria-checked={to_string(@form[:when_full].value == value)}
+            disabled={choice_disabled?("when_full", value, @licences)}
+            phx-click="set_config_choice"
+            phx-value-form={@which}
+            phx-value-field="when_full"
+            phx-value-choice={value}
+            phx-target={@myself}
+            class="alternera-segment px-3"
+          >
+            {text}
+          </button>
+        </div>
+        <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+          <%= if @form[:when_full].value == "evict" do %>
+            A new key removes the entries that expire soonest, then the oldest, to make room.
+          <% else %>
+            A new key fails with store_full; keys already there can still be written.
+          <% end %>
+        </p>
+      </div>
+      <div class="mb-2">
+        <label
+          for={@form[:read_cache_ms].id}
+          class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+        >Read cache (ms)</label>
+        <input
+          type="number"
+          id={@form[:read_cache_ms].id}
+          name={@form[:read_cache_ms].name}
+          value={@form[:read_cache_ms].value}
+          min="0"
+          max="60000"
+          class="alternera-input w-full"
+        />
+        <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+          How long an instance may answer a read from its own copy; 0 always asks the database.
+        </p>
+      </div>
+    </div>
+    <.callout
+      :if={not @synchronized_licensed or not @persistent_licensed}
+      id={"#{@prefix}-unlicensed"}
+      kind={:info}
+      size={:sm}
+    >
+      <span
+        :if={not @synchronized_licensed}
+        id={"#{@prefix}-synchronized-unlicensed"}
+      >
+        A synchronized store needs the synchronized store licence.
+      </span>
+      <span
+        :if={not @persistent_licensed}
+        id={"#{@prefix}-persistent-unlicensed"}
+      >
+        A persistent store needs the persistent store licence.
+      </span>
+      <span :if={@which == "config"}>A store of either kind can still be set back to Local.</span>
+    </.callout>
+    """
+  end
 
   # Whether a segmented option is offered: the default always, the others
   # only under their licence.
