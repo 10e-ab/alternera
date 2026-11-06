@@ -52,6 +52,25 @@ defmodule AlterneraProxy.Pipelines.ChangeRevertTest do
     assert inner_reverted["description"] == "new"
   end
 
+  test "a container whose lanes changed in number keeps its lanes as they are" do
+    catch_ = fn steps -> %{"then" => "continue", "errors" => ["*"], "steps" => steps} end
+
+    old = pipeline(%{before: [try_step("t", [step("in", 1)], %{"catches" => [catch_.([])]})]})
+
+    new_catches = [catch_.([step("c1", 1)]), catch_.([step("c2", 1)])]
+
+    new =
+      pipeline(%{
+        before: [
+          try_step("t", [step("in", 1)], %{"catches" => new_catches, "description" => "new"})
+        ]
+      })
+
+    assert {:ok, %{before: [container]}} = ChangeRevert.revert(old, new, ["step:t"])
+    refute Map.has_key?(container, "description")
+    assert container["catches"] == new_catches
+  end
+
   test "a removed step goes back after the step before it, nested too" do
     old =
       pipeline(%{
