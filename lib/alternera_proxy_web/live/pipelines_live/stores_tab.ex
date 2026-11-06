@@ -166,7 +166,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
 
   defp lookup_form(key), do: to_form(%{"key" => key}, as: :lookup, id: @lookup_form_id)
   defp config_form(params), do: to_form(params, as: :config, id: @config_form_id)
-  defp new_form(params), do: to_form(params, as: :new_store, id: @new_form_id)
+  # Fields the current kind hides are not posted; their defaults stay so
+  # that picking that kind later, after a change or a refused submit, shows
+  # them filled in.
+  defp new_form(params),
+    do: to_form(Map.merge(@new_store_defaults, params), as: :new_store, id: @new_form_id)
 
   defp close_new_store(socket) do
     socket
@@ -289,9 +293,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
 
   def handle_event("validate_new_store", %{"new_store" => params}, socket) do
     if socket.assigns.new_form do
-      # Fields the current kind hides are not posted; keep their defaults
-      # so picking that kind later shows them filled in.
-      {:noreply, assign(socket, :new_form, new_form(Map.merge(@new_store_defaults, params)))}
+      {:noreply, assign(socket, :new_form, new_form(params))}
     else
       {:noreply, socket}
     end

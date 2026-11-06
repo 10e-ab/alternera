@@ -608,6 +608,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTabTest do
       assert has_element?(view, "#pipelines-store-config-kind-persistent[aria-checked=true]")
     end
 
+    test "after a refused submit, picking Persistent still shows its defaults", ctx do
+      AlterneraProxy.Licensing.put_test_override(:features, %{persistent_store: true})
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      new_store(view, %{name: "bad name!"})
+      assert has_element?(view, "#pipelines-store-new-form", "Name must be")
+
+      view |> element("#pipelines-store-new-kind-persistent") |> render_click()
+
+      assert has_element?(view, "#pipelines-store-new_read_cache_ms[value='1000']")
+      assert has_element?(view, "#pipelines-store-new-when-full-refuse[aria-checked=true]")
+    end
+
     test "without the licences the other kinds are disabled and a click is refused", ctx do
       AlterneraProxy.Licensing.put_test_override(:features, %{
         synchronized_store: false,
