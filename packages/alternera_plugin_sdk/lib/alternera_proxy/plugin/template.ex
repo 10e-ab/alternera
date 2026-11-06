@@ -69,9 +69,11 @@ defmodule AlterneraProxy.Plugin.Template do
 
   @doc """
   `:ok`, or `{:error, message}` naming the first `${…}` in `text` that no
-  template resolves (by its name or namespace; of `${error.…}` the field
-  too, the other namespaces taking names only the pipeline knows) (nor a `{{…}}` tenant variable, which is checked where
-  it resolves), with the reference it most likely meant when there is one.
+  template resolves, with the reference it most likely meant when there is
+  one. A reference is judged by its name or namespace; of `${error.…}` by
+  its field too, since the other namespaces take names only the pipeline
+  knows. A `{{…}}` tenant variable is not looked at: it is checked where it
+  resolves.
   """
   @spec check(String.t()) :: :ok | {:error, String.t()}
   def check(text) when is_binary(text) do
