@@ -31,6 +31,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     ClientCertificatesTab,
     MembersTab,
     NotificationsTab,
+    ProxyUserForm,
     ProxyUsersTab,
     ReverseSitesTab,
     ServerCertificatesTab,
@@ -168,6 +169,10 @@ defmodule AlterneraProxyWeb.TenantShowLive do
           AlterneraProxy.PubSub,
           DataCleanupWorker.manual_cleanup_topic(tenant.id)
         )
+
+        # A proxy user edited in the Workbench (`Workbench.ProxyUserItem`),
+        # a LiveView of its own, refreshes the Proxy Users tab.
+        Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, ProxyUserForm.topic(tenant.id))
 
         socket
         |> VisibilityHook.attach(restart_timer: {:update_memory, @memory_check_interval})
@@ -813,6 +818,14 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     end
 
     handle_component_notification(socket, msg)
+  end
+
+  # A proxy user changed in the Workbench: its row, and the certificates it
+  # may have bound or released, are read again.
+  def handle_info({:proxy_users_changed, _tenant_id}, socket) do
+    send_update(ProxyUsersTab, id: "proxy-users-tab", reload_proxy_users: true)
+    send_update(AccessCertificatesTab, id: "access-certificates-tab", reload_certificates: true)
+    {:noreply, socket}
   end
 
   def handle_info({:api_tab_notify, msg}, socket) do

@@ -123,8 +123,9 @@
       class="mb-4"
     >
       Licensing no longer covers per-user version pins. A pin that is already set keeps
-      applying to that user's traffic until it is cleared: choose "Tenant Default" in the
-      user's row to clear it. New pins cannot be set.
+      applying to that user's traffic until it is cleared: choose "Tenant Default" {if @workbench?,
+        do: "under Overrides in the user's editor",
+        else: "in the user's row"} to clear it. New pins cannot be set.
     </.callout>
 
     <%!-- Existing proxy users --%>
@@ -153,7 +154,7 @@
           <%!-- Version selectors (only show when compiled versions exist). Each is
                a form, not a bare select: LiveView's client refuses a phx-change
                from an input outside a form, and reads phx-value-* off the form. --%>
-          <%= if has_any_versions?(@compiled_versions_licensed?, @available_versions, @pipeline_available_versions) do %>
+          <%= if not @workbench? and has_any_versions?(@compiled_versions_licensed?, @available_versions, @pipeline_available_versions) do %>
             <div class="flex flex-wrap items-center gap-3 gap-y-1.5 mt-1.5 ml-1">
               <%= if Map.get(@available_versions, "mock", []) != [] do %>
                 <form
@@ -271,7 +272,9 @@
           <%!-- Licensing lapsed: a stored pin still applies on the data plane, so a
                row that HOLDS one keeps a reduced selector that can only clear it. --%>
           <div
-            :if={lapsed_version_pins(user, @compiled_versions_licensed?) != []}
+            :if={
+              not @workbench? and lapsed_version_pins(user, @compiled_versions_licensed?) != []
+            }
             id={"proxy-user-lapsed-pins-#{user.id}"}
             class="flex flex-wrap items-center gap-3 gap-y-1.5 mt-1.5 ml-1"
           >
@@ -474,7 +477,7 @@
           >
             <.icon name="hero-pencil-square" class="w-4 h-4" />
           </button>
-          <%= if :ip in user.auth_methods do %>
+          <%= if not @workbench? and :ip in user.auth_methods do %>
             <button
               phx-click="manage_ip_addresses"
               phx-target={@myself}
@@ -485,7 +488,7 @@
               <.icon name="hero-globe-alt" class="w-4 h-4" />
             </button>
           <% end %>
-          <%= if api_keys_offered?(@client_auth_licensed?, user) do %>
+          <%= if not @workbench? and api_keys_offered?(@client_auth_licensed?, user) do %>
             <button
               id={"manage-api-keys-#{user.id}"}
               phx-click="manage_api_keys"
@@ -497,7 +500,7 @@
               <.icon name="hero-identification" class="w-4 h-4" />
             </button>
           <% end %>
-          <%= if :password in user.auth_methods do %>
+          <%= if not @workbench? and :password in user.auth_methods do %>
             <button
               id={"regenerate-proxy-user-#{user.id}"}
               phx-click="regenerate_proxy_password"
@@ -511,6 +514,7 @@
             </button>
           <% end %>
           <button
+            id={"toggle-proxy-user-#{user.id}"}
             phx-click="toggle_proxy_user"
             phx-target={@myself}
             phx-value-id={user.id}
@@ -523,6 +527,7 @@
             />
           </button>
           <button
+            id={"delete-proxy-user-#{user.id}"}
             phx-click="delete_proxy_user"
             phx-target={@myself}
             phx-value-id={user.id}

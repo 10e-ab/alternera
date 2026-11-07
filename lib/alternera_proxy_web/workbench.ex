@@ -32,7 +32,9 @@ defmodule AlterneraProxyWeb.Workbench do
   `"replay:copy:<exchange id>?pipeline=<id>"` and `"replay:new?pipeline=<id>"`
   (`Workbench.ReplayItem`),
   and a comparison of two sets of pipelines, `"release-compare:<from>..<to>"`,
-  each side `live`, `saved` or a release's id (`Workbench.ReleaseCompareItem`).
+  each side `live`, `saved` or a release's id (`Workbench.ReleaseCompareItem`),
+  and a proxy user's editor, `"proxy-user:<tenant id>:<user id>"` or
+  `"proxy-user:<tenant id>:new"` (`Workbench.ProxyUserItem`).
   Two ways in:
 
     * **a link** marked `data-workbench-open="trace:<id>"`: the `Workbench`
@@ -45,7 +47,8 @@ defmodule AlterneraProxyWeb.Workbench do
       socket's transport pid, so the page finds its own Workbench by its own
       `transport_pid/1`.
 
-  The tab's tenant is the page's tenant at the time it opened.
+  The tab's tenant is the page's tenant at the time it opened, except for an
+  item whose key names its tenant (`open/3` with `tenant: :key`).
   """
 
   import Phoenix.LiveView, only: [push_event: 3]
@@ -58,6 +61,7 @@ defmodule AlterneraProxyWeb.Workbench do
   alias AlterneraProxyWeb.Workbench.PipelineFlowItem
   alias AlterneraProxyWeb.Workbench.PipelineHistoryItem
   alias AlterneraProxyWeb.Workbench.PipelineTestEditorItem
+  alias AlterneraProxyWeb.Workbench.ProxyUserItem
   alias AlterneraProxyWeb.Workbench.ReleaseCompareItem
   alias AlterneraProxyWeb.Workbench.ReplayItem
   alias AlterneraProxyWeb.Workbench.TestEditorItem
@@ -152,10 +156,18 @@ defmodule AlterneraProxyWeb.Workbench do
   assigns). `{:error, :not_running}` when the page has no Workbench (yet:
   on a page load, the page can mount before the Workbench does). A key the
   Workbench cannot open is its to log.
+
+  With `tenant: :key` the Workbench keeps its tenant: for an item whose key
+  names its own tenant (`Workbench.ProxyUserItem`), opened from a page that
+  shows a tenant other than the Workbench's (the tenant admin pages).
   """
-  @spec open(Phoenix.LiveView.Socket.t(), String.t()) :: :ok | {:error, :not_running}
-  def open(socket, key) do
-    tenant_id = socket.assigns[:tenant_id] || socket.assigns[:current_tenant_id]
+  @spec open(Phoenix.LiveView.Socket.t(), String.t(), keyword()) :: :ok | {:error, :not_running}
+  def open(socket, key, opts \\ []) do
+    tenant_id =
+      case Keyword.get(opts, :tenant, :page) do
+        :page -> socket.assigns[:tenant_id] || socket.assigns[:current_tenant_id]
+        :key -> nil
+      end
 
     case lookup(Phoenix.LiveView.transport_pid(socket)) do
       {:ok, pid} ->
@@ -172,9 +184,10 @@ defmodule AlterneraProxyWeb.Workbench do
   link makes it: an event the `Workbench` hook holds until the Workbench has
   mounted and then pushes to it.
   """
-  @spec open_or_queue(Phoenix.LiveView.Socket.t(), String.t()) :: Phoenix.LiveView.Socket.t()
-  def open_or_queue(socket, key) do
-    case open(socket, key) do
+  @spec open_or_queue(Phoenix.LiveView.Socket.t(), String.t(), keyword()) ::
+          Phoenix.LiveView.Socket.t()
+  def open_or_queue(socket, key, opts \\ []) do
+    case open(socket, key, opts) do
       :ok -> socket
       {:error, :not_running} -> push_event(socket, "workbench:open", %{item: key})
     end
@@ -208,7 +221,8 @@ defmodule AlterneraProxyWeb.Workbench do
           PipelineEditorItem,
           PipelineTestEditorItem,
           ReplayItem,
-          ReleaseCompareItem
+          ReleaseCompareItem,
+          ProxyUserItem
         ],
         &{&1.type(), &1}
       )
