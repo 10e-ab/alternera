@@ -1,6 +1,6 @@
 defmodule AlterneraProxy.ExportImport.Exporter do
   @moduledoc """
-  Serializes Tests, Rules, and Tenant Settings to YAML format.
+  Serializes Tests, Pipelines, Recipes and Tenant Settings to YAML format.
   """
 
   require Logger
@@ -14,6 +14,7 @@ defmodule AlterneraProxy.ExportImport.Exporter do
   alias AlterneraProxy.OrderedMap
   alias AlterneraProxy.Pipelines
   alias AlterneraProxy.Pipelines.CallTargets
+  alias AlterneraProxy.Pipelines.Recipe
   alias AlterneraProxy.Testing.PipelineTests
 
   @inline_threshold 64 * 1024
@@ -521,6 +522,49 @@ defmodule AlterneraProxy.ExportImport.Exporter do
         "access_token_lifetime_s" => tenant.access_token_lifetime_s
       }
     }
+  end
+
+  @doc """
+  Export a tenant's pipeline recipe (`Pipelines.Recipe`, format version 8)
+  to a YAML-ready map: its title, slug, description, category, labels,
+  pipeline and tests texts, and whether it is stale with the reason. Not
+  its id, its source pipeline nor its check time: an import matches it by
+  slug and checks it again where it lands.
+
+  A recipe holds no recorded value, so the reader's masking scope does not
+  change it: the resource refuses a tests text with a masked value
+  (`Recipe.masked_value_error/1`). That is checked again here, on both
+  texts; a recipe that holds one anyway is logged and left out
+  (`:skip`) rather than exported.
+  """
+  @spec export_recipe(map()) :: {:ok, map()} | :skip
+  def export_recipe(%{} = recipe) do
+    case Recipe.masked_value_error(recipe.tests_text) ||
+           Recipe.masked_value_error(recipe.pipeline_text) do
+      nil ->
+        {:ok,
+         %{
+           "format_version" => Format.current_version(),
+           "resource_type" => "recipe",
+           "title" => recipe.title,
+           "slug" => recipe.slug,
+           "description" => recipe.description,
+           "category" => atom_to_string(recipe.category),
+           "labels" => Map.new(recipe.labels || %{}, fn {k, v} -> {to_string(k), v} end),
+           "pipeline_text" => recipe.pipeline_text,
+           "tests_text" => recipe.tests_text,
+           "stale" => recipe.stale == true,
+           "stale_reason" => recipe.stale_reason
+         }}
+
+      message ->
+        Logger.error(
+          "Export: recipe #{inspect(recipe.slug)} of tenant #{recipe.tenant_id} left out: " <>
+            message
+        )
+
+        :skip
+    end
   end
 
   # The order a pipeline document's keys are written in (`OrderedMap`),

@@ -99,7 +99,7 @@ The full list, with every argument, is generated from the code on
 | Tests                     | `list_tests`, `get_test_guide`, `create_test`, `create_test_from_exchange`       | Writes need `test_admin` or above            |
 | Pipeline tests            | `list_pipeline_tests`, `create_pipeline_test`, `run_pipeline_tests`, `set_pipeline_test_schedule` | Reads any role; writes and runs `test_admin` or above |
 | Pipeline releases         | `list_pipeline_releases`, `create_pipeline_release`, `activate_pipeline_release`, `export_pipeline_release`, `discard_pipeline_release`, `new_release_preview_token`, `revoke_release_preview_token` | Reads any role; writes `tenant_admin`   |
-| Pipelines                 | `list_pipelines`, `get_pipeline_guide`, `describe_pipelines`, `list_pipeline_plugins`, `get_pipeline_text`, `check_pipeline_text`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `save_pipeline_text`, `run_pipeline_step`, `compile_pipelines` | Reads any role; writes and `run_pipeline_step` `tenant_admin` |
+| Pipelines                 | `list_pipelines`, `get_pipeline_guide`, `describe_pipelines`, `list_pipeline_plugins`, `get_pipeline_text`, `check_pipeline_text`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `save_pipeline_text`, `run_pipeline_step`, `compile_pipelines`, `list_recipes`, `save_recipe`, `delete_recipe` | Reads any role; writes and `run_pipeline_step` `tenant_admin` |
 | Stores                    | `list_stores`, `list_store_keys`, `get_store_entry`, `clear_store`, `update_store_config` | Reads any role; writes `tenant_admin`        |
 | Tenant settings           | `get_tenant_settings`, one `update_tenant_<group>` tool per settings group       | Reads any role; writes `tenant_admin`        |
 | Certificates              | `list_tenant_certificates`, `create_upstream_client_cert`, `generate_proxy_client_cert` | Reads any role; writes `tenant_admin`   |
@@ -267,7 +267,12 @@ passes a save:
    words of the change ("remove the Server header") and no topic, and the
    result names the three that fit best; `topic` `recipe:<slug>` returns
    one to copy, and topic `recipes` the first few in full with an index
-   of the rest. `describe_pipelines` returns
+   of the rest. A tenant's own [recipes](assistant.md#recipes) are found
+   the same way, named `tenant/<slug>`, and come first where one fits as
+   well as a shipped one. `list_recipes` lists them with the shipped
+   ones; `save_recipe` saves one from `pipeline_text` and `tests_text`,
+   or with `pipeline_id` from a stored pipeline and its tests, and keeps
+   it only when every test passes; `delete_recipe` deletes one. `describe_pipelines` returns
    the same facts as data: with `plugin` one plugin's entry (its settings,
    the sections it may sit in, whether a timeout stops it), with
    `vocabulary` the places a step may read and write in each section, the

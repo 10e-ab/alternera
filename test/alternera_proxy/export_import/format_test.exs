@@ -4,9 +4,9 @@ defmodule AlterneraProxy.ExportImport.FormatTest do
   alias AlterneraProxy.ExportImport.Format
 
   describe "current_version/0" do
-    # Version 7 carries a pipeline's tests (spec 067).
-    test "returns 7" do
-      assert Format.current_version() == 7
+    # Version 8 carries the tenant's pipeline recipes.
+    test "returns 8" do
+      assert Format.current_version() == 8
     end
   end
 
@@ -22,7 +22,8 @@ defmodule AlterneraProxy.ExportImport.FormatTest do
       assert Format.supported?(5)
       assert Format.supported?(6)
       assert Format.supported?(7)
-      refute Format.supported?(8)
+      assert Format.supported?(8)
+      refute Format.supported?(9)
     end
 
     test "returns false for version 0" do
@@ -48,6 +49,7 @@ defmodule AlterneraProxy.ExportImport.FormatTest do
     test "returns error for unsupported higher version" do
       assert {:error, message} = Format.migrate(%{}, 99)
       assert message =~ "Unsupported format version 99"
+      assert message =~ "This system supports up to version 8"
       assert message =~ "Please upgrade"
     end
 
@@ -178,6 +180,28 @@ defmodule AlterneraProxy.ExportImport.FormatTest do
     test "a version 3 document is left as it is" do
       data = %{pipelines: [%{"name" => "p", "on_receive" => [%{"plugin" => "rewrite"}]}]}
       assert {:ok, ^data} = Format.migrate(data, 3)
+    end
+  end
+
+  describe "migrate/2 from version 7" do
+    test "the importer's document gets an empty recipes list, whatever it held" do
+      data = %{format_version: 7, pipelines: [], tests: [], recipes: [%{"title" => "stray"}]}
+      assert {:ok, %{recipes: [], pipelines: [], tests: []}} = Format.migrate(data, 7)
+    end
+
+    test "older versions arrive at 8 the same way" do
+      data = %{format_version: 6, settings: nil, pipelines: [], tests: [], recipes: [%{}]}
+      assert {:ok, %{recipes: []}} = Format.migrate(data, 6)
+    end
+
+    test "a version 8 document keeps its recipes" do
+      data = %{format_version: 8, pipelines: [], tests: [], recipes: [%{"title" => "kept"}]}
+      assert {:ok, ^data} = Format.migrate(data, 8)
+    end
+
+    test "a map without recipes is left as it is" do
+      data = %{"name" => "p", "before" => []}
+      assert {:ok, ^data} = Format.migrate(data, 7)
     end
   end
 end

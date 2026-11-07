@@ -8,6 +8,7 @@ defmodule AlterneraProxyWeb.ExportControllerTest do
 
   alias AlterneraProxy.ExportImport.Archive
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Recipe
   alias AlterneraProxy.Testing.Test, as: TestResource
 
   setup %{conn: conn} do
@@ -41,6 +42,24 @@ defmodule AlterneraProxyWeb.ExportControllerTest do
       )
       |> Ash.create(tenant: tenant.id)
 
+    # A recipe past its check: the export does not run it.
+    {:ok, _recipe} =
+      Recipe
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: tenant.id,
+          title: "Exported recipe",
+          description: "Travels with Export All only.",
+          pipeline_text: "name: exported recipe\n",
+          tests_text: "- name: a test\n"
+        },
+        tenant: tenant.id,
+        authorize?: false,
+        private_arguments: %{checked: true}
+      )
+      |> Ash.create()
+
     %{conn: conn, tenant: tenant}
   end
 
@@ -50,13 +69,19 @@ defmodule AlterneraProxyWeb.ExportControllerTest do
     contents
   end
 
-  test "the full export carries tests, pipelines and settings", %{conn: conn, tenant: tenant} do
+  test "the full export carries tests, pipelines, recipes and settings", %{
+    conn: conn,
+    tenant: tenant
+  } do
     contents = conn |> get("/api/tenants/#{tenant.id}/export") |> extract()
 
     assert length(contents.tests) == 1
     assert length(contents.pipelines) == 1
     assert contents.settings["resource_type"] == "tenant_settings"
-    assert contents.meta["resource_counts"] == %{"tests" => 1, "pipelines" => 1, "settings" => 1}
+    assert [%{"resource_type" => "recipe", "slug" => "exported_recipe"}] = contents.recipes
+
+    assert contents.meta["resource_counts"] ==
+             %{"tests" => 1, "pipelines" => 1, "recipes" => 1, "settings" => 1}
   end
 
   test "the tests export carries no settings", %{conn: conn, tenant: tenant} do
@@ -65,7 +90,10 @@ defmodule AlterneraProxyWeb.ExportControllerTest do
     assert length(contents.tests) == 1
     assert contents.pipelines == []
     assert contents.settings == nil
-    assert contents.meta["resource_counts"] == %{"tests" => 1, "pipelines" => 0, "settings" => 0}
+    assert contents.recipes == []
+
+    assert contents.meta["resource_counts"] ==
+             %{"tests" => 1, "pipelines" => 0, "recipes" => 0, "settings" => 0}
   end
 
   test "the pipelines export carries no settings", %{conn: conn, tenant: tenant} do
@@ -74,6 +102,9 @@ defmodule AlterneraProxyWeb.ExportControllerTest do
     assert contents.tests == []
     assert length(contents.pipelines) == 1
     assert contents.settings == nil
-    assert contents.meta["resource_counts"] == %{"tests" => 0, "pipelines" => 1, "settings" => 0}
+    assert contents.recipes == []
+
+    assert contents.meta["resource_counts"] ==
+             %{"tests" => 0, "pipelines" => 1, "recipes" => 0, "settings" => 0}
   end
 end

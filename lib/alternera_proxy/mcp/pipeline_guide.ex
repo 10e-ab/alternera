@@ -16,6 +16,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   The tool `describe_pipelines` returns the same facts as data.
   """
 
+  alias AlterneraProxy.Assistant.ContextBudget
   alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxy.Pipelines.FlowCheck
@@ -66,6 +67,46 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     String.trim_trailing(@recipes) <>
       "\n\n#### More recipes\nRead one with get_pipeline_guide topic recipe:<slug>.\n" <>
       index <> "\n"
+  end
+
+  @doc """
+  `recipes/0` with the tenant's own recipes (`RecipeIndex.tenant_entries/1`)
+  after it, one index line each, as many as the topic's budget
+  (`Assistant.ContextBudget`, `recipes_topic`) holds; a last line says how
+  many more there are and how to find them. A tenant may keep 200, and the
+  topic is read whole, so it keeps its size whatever the tenant writes.
+  """
+  @spec recipes(String.t() | nil) :: String.t()
+  def recipes(tenant_id) do
+    case RecipeIndex.tenant_entries(tenant_id) do
+      [] -> recipes()
+      entries -> tenant_index(recipes() <> "\n#### This tenant's recipes\n", entries)
+    end
+  end
+
+  # Room for the line naming those left out.
+  @recipes_tail_room 160
+
+  defp tenant_index(head, entries) do
+    room = ContextBudget.get(:recipes_topic) - @recipes_tail_room
+
+    {text, shown} =
+      Enum.reduce_while(entries, {head, 0}, fn entry, {text, shown} ->
+        next = text <> RecipeIndex.line(entry) <> "\n"
+
+        if byte_size(Jason.encode!(next)) <= room,
+          do: {:cont, {next, shown + 1}},
+          else: {:halt, {text, shown}}
+      end)
+
+    case length(entries) - shown do
+      0 ->
+        text
+
+      left ->
+        text <>
+          "…and #{left} more of this tenant's: find one with get_pipeline_guide and a query.\n"
+    end
   end
 
   # When a body is too large for a Full body script, and the Stream recipe:
@@ -623,18 +664,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   @spec guide(String.t() | nil) :: {:ok, String.t()} | {:error, String.t()}
   def guide(topic) when topic in [nil, ""], do: {:ok, core()}
   def guide("all"), do: {:ok, format()}
-
-  def guide("recipe:" <> slug) do
-    case RecipeIndex.fetch(slug |> String.trim() |> String.downcase()) do
-      nil ->
-        {:error,
-         "There is no recipe #{inspect(slug)}. Recipes: " <>
-           Enum.map_join(RecipeIndex.entries(), ", ", & &1.slug) <> "."}
-
-      entry ->
-        {:ok, RecipeIndex.text(entry)}
-    end
-  end
+  def guide("recipe:" <> _slug = topic), do: guide(topic, nil, nil)
 
   def guide(topic) when is_binary(topic) do
     slug = topic |> String.trim() |> String.downcase()
@@ -672,10 +702,36 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   as its index line, to read with topic `recipe:<slug>`.
   """
   @spec guide(String.t() | nil, String.t() | nil) :: {:ok, String.t()} | {:error, String.t()}
-  def guide(topic, query) when query in [nil, ""], do: guide(topic)
+  def guide(topic, query), do: guide(topic, query, nil)
 
-  def guide(topic, query) when topic in [nil, "", "recipes"] do
-    case RecipeIndex.search(query) do
+  @doc """
+  `guide/2` in a tenant: the recipes topic, topic `recipe:<slug>` and a
+  query take the tenant's own recipes too (`RecipeIndex`, slugs
+  `tenant/<slug>`). What `get_pipeline_guide` answers.
+  """
+  @spec guide(String.t() | nil, String.t() | nil, String.t() | nil) ::
+          {:ok, String.t()} | {:error, String.t()}
+  def guide("recipe:" <> slug, _query, tenant_id) do
+    case RecipeIndex.fetch(slug |> String.trim() |> String.downcase(), tenant_id) do
+      nil ->
+        {:error,
+         "There is no recipe #{inspect(slug)}. Recipes: " <>
+           Enum.map_join(RecipeIndex.entries(), ", ", & &1.slug) <>
+           tenant_named(tenant_id) <> "."}
+
+      entry ->
+        {:ok, RecipeIndex.text(entry)}
+    end
+  end
+
+  def guide(topic, query, tenant_id) when query in [nil, ""] do
+    if topic |> to_string() |> String.trim() |> String.downcase() == "recipes",
+      do: {:ok, recipes(tenant_id)},
+      else: guide(topic)
+  end
+
+  def guide(topic, query, tenant_id) when topic in [nil, "", "recipes"] do
+    case RecipeIndex.search(query, tenant_id: tenant_id) do
       [] ->
         {:ok,
          "No recipe fits #{inspect(query)}. Read topic recipes for the list, or the " <>
@@ -688,7 +744,15 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     end
   end
 
-  def guide(topic, _query), do: guide(topic)
+  def guide(topic, _query, _tenant_id), do: guide(topic)
+
+  # The tenant's slugs are not listed in an error: a tenant may keep 200.
+  defp tenant_named(tenant_id) do
+    case RecipeIndex.tenant_entries(tenant_id) do
+      [] -> ""
+      entries -> ", and #{length(entries)} of this tenant's (find them with a query)"
+    end
+  end
 
   @doc """
   The guide's topics after its opening, in order: `{slug, title, text}`,

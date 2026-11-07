@@ -100,7 +100,7 @@ The Observatory and conformance runners read their own set when a run starts:
 | `RETENTION_{MIN,MAX,DEFAULT}_{DAYS,WEEKS,MONTHS}` and the per-table `*_RETENTION_DEFAULT_WEEKS` variables.
 
 | Features and licensing
-| `ALTERNERA_PROXY_PRO` (`true` for the licensable edition; licenses nothing by itself, see <<tenancy-and-auth>>), `OBSERVATORY_ENABLED`, `OBSERVATORY_RUNNER_ROOT`, `PROBES_ENABLED`, `SCENARIOS_ENABLED`, `TEST_STALENESS_CRON`, `ALTERNERA_PROXY_SOCKET_MONITOR_NOTIFICATIONS`, `ALTERNERA_PROXY_SOCKET_{WARNING,CRITICAL}_THRESHOLD`, `ALTERNERA_PROXY_SOCKET_SUSTAINED_SAMPLES`.
+| `ALTERNERA_PROXY_PRO` (`true` for the licensable edition; licenses nothing by itself, see <<tenancy-and-auth>>), `OBSERVATORY_ENABLED`, `OBSERVATORY_RUNNER_ROOT`, `PROBES_ENABLED`, `SCENARIOS_ENABLED`, `TEST_STALENESS_CRON`, `RECIPE_STALENESS_CRON`, `ALTERNERA_PROXY_SOCKET_MONITOR_NOTIFICATIONS`, `ALTERNERA_PROXY_SOCKET_{WARNING,CRITICAL}_THRESHOLD`, `ALTERNERA_PROXY_SOCKET_SUSTAINED_SAMPLES`.
 
 | Cluster and logging
 | `INSTANCE_ID`, `DNS_CLUSTER_QUERY`, `RELEASE_NAME`, `LOG_DIR`, `LOG_ROTATION_ENABLED`, `LOG_{DEBUG,INFO,ERROR}_MAX_{BYTES,FILES}`.
@@ -161,7 +161,10 @@ the same through `SSL.Notifiers.Effects` (`:ssl_notifier_effects`), and
 `SettingsCache` through `SettingsCache.Hooks` (`:settings_cache_hooks`,
 implemented by `Application.SettingsCacheHooks`). `Pipelines` reaches
 `Testing` and `ExportImport` the same way, through `Pipelines.Hooks`
-(`:pipelines_hooks`, implemented by `Application.PipelinesHooks`). The
+(`:pipelines_hooks`, implemented by `Application.PipelinesHooks`), and
+`ExportImport` reaches `Mcp` through `ExportImport.Hooks`
+(`:export_import_hooks`, implemented by `Application.ExportImportHooks`)
+for a recipe's import, whose check is `Mcp.RecipeCheck`'s. The
 router names `LiveUserAuth` in `sign_in_route`'s `on_mount` through
 `AlterneraProxyWeb.runtime_aliases/1`, so it is a runtime dependency there
 as it is in Phoenix's own `live_session`. The Pipelines domain's code
@@ -306,7 +309,10 @@ read it and it needs nothing else; `Editing` calls down to it. Two workers do
 strand queued jobs. `Editing.ClientToken` is below `Assistant` and `Mcp`, which
 both read an agent's token. `Conformance.runner_root/0` is below
 `Observatory`, which delegates to it, and `Observatory.download_refusal/0` above
-`Download`, because the rule reads `Observatory.TestRun`.
+`Download`, because the rule reads `Observatory.TestRun`. An import's recipes are
+checked by `Mcp.RecipeCheck`, and `Mcp`'s export and import tools call down
+to `ExportImport`, so the importer reaches the check through
+`ExportImport.Hooks`.
 
 The boundary graph may not have a cycle, and no boundary has `dirty_xrefs`: a
 reference against the direction of the layers fails the build. Where the code

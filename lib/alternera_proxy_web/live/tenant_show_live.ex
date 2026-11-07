@@ -107,14 +107,16 @@ defmodule AlterneraProxyWeb.TenantShowLive do
   }
 
   @default_tab "overview"
-  @assistant_params ["assistant_fill", "group"]
+  # `recipe_from` (a pipeline's id, from the pipelines list's Save as
+  # recipe) opens the Recipes sub-tab's editor filled from that pipeline.
+  @assistant_params ["assistant_fill", "group", "recipe_from"]
 
   # The Assistant tab's sub-tabs, picked by `?assistant_tab=`. The tab itself
   # exists while the installation is licensed for the assistant
   # (`Availability.licensed?/0`); it is not one of `@licensed_tabs`, whose
   # features gate stored rows, but `tab_modes/0` reports it beside them.
   # The ids are the `<:tab>`s of `tenant_show/assistant_tab.html.heex`.
-  @assistant_tabs ~w(settings conventions context)
+  @assistant_tabs ~w(settings conventions context recipes)
   @default_assistant_tab "settings"
 
   @doc """
@@ -288,6 +290,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     socket
     |> assign(:page_title, "Tenant: #{tenant.name}")
     |> assign(:assistant_fill, nil)
+    |> assign(:recipe_from, nil)
     |> assign(:settings_scroll, nil)
     # Unsaved changes on the open settings page (`{:dirty, n}` from
     # SettingsTab), the entry picked while there were some, and its label,
@@ -661,6 +664,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
       |> scroll_to_group(assistant_params["group"])
       |> follow_resolved_page(active_tab, params)
       |> forget_dirty_off_settings()
+      |> take_recipe_from(assistant_params["recipe_from"])
 
     socket =
       if fallback? or assistant_params != %{},
@@ -733,6 +737,30 @@ defmodule AlterneraProxyWeb.TenantShowLive do
           "This change from the assistant is no longer available. Ask the assistant to prepare it again."
         )
     end
+  end
+
+  # `?recipe_from=<pipeline id>`: the Recipes sub-tab opens its editor
+  # filled from the pipeline, once per link (`ref`); the sub-tab reads the
+  # pipeline, as the current user, and refuses what it may not.
+  defp take_recipe_from(socket, nil), do: socket
+
+  defp take_recipe_from(%{assigns: %{tab_modes: %{assistant: :hidden}}} = socket, pipeline_id) do
+    Logger.warning(
+      "Save as recipe from pipeline #{String.slice(inspect(pipeline_id), 0, 100)} ignored: " <>
+        "the assistant is not licensed"
+    )
+
+    socket
+  end
+
+  defp take_recipe_from(socket, pipeline_id) do
+    socket
+    |> assign(:active_tab, "assistant")
+    |> assign(:assistant_tab, "recipes")
+    |> assign(:recipe_from, %{
+      pipeline_id: pipeline_id,
+      ref: System.unique_integer([:positive])
+    })
   end
 
   # `?group=<section>`: bring a settings card into view.
@@ -945,6 +973,16 @@ defmodule AlterneraProxyWeb.TenantShowLive do
 
   def handle_info({:context_section_notify, msg}, socket) do
     handle_component_notification(socket, msg)
+  end
+
+  def handle_info({:recipes_section_notify, msg}, socket) do
+    handle_component_notification(socket, msg)
+  end
+
+  # The Recipes sub-tab's history offers no Restore (a restore would skip
+  # the check every save of a recipe's texts runs); a forged event lands here.
+  def handle_info({:version_restore_refused, _resource_id}, socket) do
+    {:noreply, put_flash(socket, :error, "A recipe's version is not restored; edit and save it")}
   end
 
   def handle_info({:version_restored, _resource_id}, socket) do

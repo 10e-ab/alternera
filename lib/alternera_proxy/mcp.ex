@@ -253,6 +253,26 @@ defmodule AlterneraProxy.Mcp do
       """
     end
 
+    tool :list_recipes, AlterneraProxy.Mcp.PipelinesTools, :list_recipes do
+      description """
+      Lists the tenant's own pipeline recipes (id, slug, title, category,
+      and whether one is stale: its test no longer passes) and the shipped
+      ones. Read one with get_pipeline_guide topic recipe:<slug>.
+      """
+    end
+
+    tool :save_recipe, AlterneraProxy.Mcp.PipelinesTools, :save_recipe do
+      description """
+      Saves a tenant recipe (a pipeline and its passing tests) when the
+      user asks: pipeline_text and tests_text, or pipeline_id for a stored
+      one.
+      """
+    end
+
+    tool :delete_recipe, AlterneraProxy.Mcp.PipelinesTools, :delete_recipe do
+      description "Deletes one of the tenant's recipes by its id (list_recipes)."
+    end
+
     tool :get_pipeline_text, AlterneraProxy.Mcp.PipelinesTools, :get_pipeline_text do
       description """
       A pipeline as YAML text, the form the editor's Text layout shows:

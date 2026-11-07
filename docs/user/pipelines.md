@@ -2532,7 +2532,9 @@ name looks like a credential — it contains `auth`, `token`, `secret`,
 `passw`, `api-key`/`api_key` or `cookie` — is shown as `•••` here. The
 expanded row also has the **Actions** menu: **Enable**/**Disable**,
 **Match tester**, **Send a request…**, **Edit** (its
-[flow](#the-flow-view)) and **Delete**.
+[flow](#the-flow-view)), **Save as recipe** on a pipeline with
+[pipeline tests](pipeline-tests.md) (it opens the recipe editor filled
+in from it; see [Recipes](assistant.md#recipes)) and **Delete**.
 
 ### Enabling, disabling and deleting pipelines
 

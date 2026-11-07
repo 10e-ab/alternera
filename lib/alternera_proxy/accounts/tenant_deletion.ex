@@ -84,7 +84,7 @@ defmodule AlterneraProxy.Accounts.TenantDeletion do
 
   # Tables with tenant_id but no cascading FK that are NOT blockers: purged
   # inside the destroy transaction before the tenant row goes.
-  @purge_tables ~w(reverse_site_hostnames scenario_executions cleanup_stats pipelines_versions tests_versions pipeline_conventions_versions assistant_tenant_settings_versions pipeline_metric_snapshots)
+  @purge_tables ~w(reverse_site_hostnames scenario_executions cleanup_stats pipelines_versions tests_versions pipeline_conventions_versions pipeline_recipes_versions assistant_tenant_settings_versions pipeline_metric_snapshots)
 
   @recording_buffers [
     AlterneraProxy.Proxy.ExchangeBuffer,

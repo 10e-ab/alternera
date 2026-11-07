@@ -275,6 +275,49 @@ role and the tenant's data-access level decide that, whatever the notes
 say. The assistant may read the notes and may not change them. Each
 change is kept with who made it.
 
+## Recipes
+
+A recipe is a whole pipeline with the tests that prove it, written as an
+example for the assistant to copy: "how we add the tracing header", "how
+our maintenance page answers". The assistant ships with recipes for the
+common changes; a tenant adds its own on the Assistant tab's
+[**Recipes**](app:/tenants/{tenant}?tenants_tab=assistant&assistant_tab=recipes)
+sub-tab, with **New**, or from a pipeline with tests with **Save as
+recipe** in its row's **Actions** menu on the
+[**Pipelines**](app:/pipelines) page, which opens the editor filled in
+from it.
+
+Each recipe has a title, a one-sentence description, a category
+(headers, body, routing, answering, auth, caching, testing or other),
+labels to find it by (`name=value` pairs, separated by commas), the
+pipeline as text and its tests, in the editors of the pipeline editor's
+Text layout. **Check** runs the tests on the pipeline as a save would and
+shows the result; a recipe is kept only when every test passes, and never
+with a masked value in its tests. The table shows each recipe's status in
+words (**passes**, or **stale** with the reason) and the size the
+assistant reads when it opens it. A tenant
+keeps at most 200; a pipeline's text holds at most 4,096 bytes and its
+tests 2,048.
+
+The assistant finds a tenant's recipes as it finds the shipped ones:
+when it asks for the recipes that fit a change, and on your message when
+a recipe's title or description fits it. Where a tenant's recipe and a
+shipped one fit equally well, the tenant's comes first, so the
+assistant does things the house way. **Try a search** shows which
+recipes a few words would find.
+
+The proxy runs every recipe's tests again each night. A recipe whose
+tests no longer pass, because the plugins or the tenant's settings
+changed, is marked **stale** with the reason and leaves the assistant's
+index until it passes again; edit it, or delete it.
+
+The assistant may save a recipe when you ask it to, and the sidebar
+asks you to confirm first; it does not delete them. Recipes travel with
+the tenant's export (see [Export and import](import-export.md)). Each
+change is kept with who made it, and **History** shows them; a recipe has
+no Restore, since an old text has to pass its tests again: copy it into
+the editor and save.
+
 ## A conversation
 
 Open the sidebar with the **Assistant** button in the navigation bar, or

@@ -59,7 +59,13 @@ defmodule AlterneraProxyWeb.AlterneraButton do
   attr :disabled, :boolean, default: false, doc: "Whether button is disabled"
   attr :form, :string, default: nil, doc: "Form ID for submit buttons (optional)"
   attr :class, :string, default: "", doc: "Additional CSS classes"
-  attr :rest, :global, doc: "Additional HTML attributes (phx-click, etc.)"
+
+  attr :rest, :global,
+    include: ~w(name value),
+    doc:
+      "Additional HTML attributes (phx-click, etc.); `name` and `value` say which submit " <>
+        "button sent a form"
+
   slot :inner_block, required: true, doc: "Button text/content"
 
   def alternera_button(assigns) do

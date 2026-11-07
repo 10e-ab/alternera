@@ -582,7 +582,8 @@ kind ran. A worker process runs the loop:
   (`PageContext.api_message/3`), and the history keeps the message as
   sent, so a resumed session still knows where each message came from.
   The same line names at most two recipes that fit the message
-  (`Pipelines.RecipeIndex.hint/1`: a score of 12 or more on the titles,
+  (`Pipelines.RecipeIndex.hint/2`, the tenant's own recipes first on a
+  tie (<<pipeline-recipes>>): a score of 12 or more on the titles,
   descriptions, categories and labels alone, so a word of the message in
   a title or two in the rest; never on a recipe's YAML, whose hosts and
   names, `api.shop.example` and `orders`, are what users' pipelines are

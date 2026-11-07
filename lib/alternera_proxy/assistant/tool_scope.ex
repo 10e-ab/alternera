@@ -87,6 +87,11 @@ defmodule AlterneraProxy.Assistant.ToolScope do
   ]
 
   @never_for_assistant [
+    # The tenant's recipes reach the assistant through get_pipeline_guide
+    # (the recipes topic and its query), and deleting one is a person's
+    # call, in the tenant's Recipes tab: two tools fewer in every list.
+    :list_recipes,
+    :delete_recipe,
     # Returns the preview token, a secret that opens unreleased pipelines.
     :new_release_preview_token,
     # The whole file of a release, recorded values with it.
@@ -186,6 +191,7 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :get_pipeline_text,
     :check_pipeline_text,
     :save_pipeline_text,
+    :save_recipe,
     :match_test_pipelines,
     :forget_pipeline_step_output,
     :compile_pipelines,
@@ -431,6 +437,9 @@ defmodule AlterneraProxy.Assistant.ToolScope do
     :update_pipeline,
     :save_pipeline_text,
     :commit_editing_session,
+    # A tenant recipe is what the assistant copies in every conversation
+    # of the tenant after it: the user sees it before it is kept.
+    :save_recipe,
     # Real outbound calls from the proxy's position on the network, whose
     # answer goes back to the agent: the agent can set their target without
     # a card, so these ask before anything is sent.

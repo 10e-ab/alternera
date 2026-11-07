@@ -1,0 +1,380 @@
+<div id={@id} class="space-y-4">
+  <div class="flex flex-wrap items-start justify-between gap-3">
+    <div>
+      <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+        Recipes <.help_link topic={:assistant_recipes} />
+      </h2>
+      <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
+        The tenant's own pipeline recipes: a pipeline and the tests that prove it, which a model finds beside the shipped recipes when it searches the guide. A recipe is kept only while its tests pass; one that fails the nightly check is stale and leaves the search.
+      </p>
+    </div>
+    <.alternera_button
+      :if={@can_edit? and is_nil(@editor)}
+      id="recipe-new"
+      phx-click="new"
+      phx-target={@myself}
+      size="sm"
+    >
+      <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New recipe
+    </.alternera_button>
+  </div>
+
+  <.callout :if={@load_error} id="recipes-load-error" kind={:error}>{@load_error}</.callout>
+
+  <%!-- The editor: a new recipe, one being edited, or one filled from a
+        pipeline (Save as recipe). The two texts are the Text layouts'
+        editors, whose textareas are this form's fields. --%>
+  <div :if={@editor} id="recipe-editor">
+    <.alternera_section
+      title={if @editor.recipe, do: "Edit recipe", else: "New recipe"}
+      description="Check runs the tests on the pipeline without saving; Save runs them again and keeps the recipe only when they pass."
+    >
+      <:action>
+        <.alternera_button
+          id="recipe-editor-close"
+          variant="secondary"
+          size="sm"
+          phx-click="close_editor"
+          phx-target={@myself}
+        >
+          Cancel
+        </.alternera_button>
+      </:action>
+      <.form
+        for={@form}
+        id="recipe-form"
+        phx-change="validate"
+        phx-submit="submit"
+        phx-target={@myself}
+        class="space-y-4"
+      >
+        <.callout :if={@editor.error} id="recipe-form-error" kind={:error}>
+          {@editor.error}
+        </.callout>
+        <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <.input
+            field={@form[:title]}
+            type="text"
+            label="Title"
+            maxlength="80"
+            placeholder="Add the standard tracing header"
+          />
+          <.input field={@form[:category]} type="select" label="Category" options={@categories} />
+        </div>
+        <.input
+          field={@form[:description]}
+          type="text"
+          label="Description"
+          maxlength="200"
+          placeholder="When to use it, in one line."
+        />
+        <div>
+          <.input
+            field={@form[:labels]}
+            type="text"
+            label="Labels"
+            placeholder="plugin=set, side=before"
+          />
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+            Words the search scores, as name=value pairs separated by commas.
+          </p>
+        </div>
+
+        <div>
+          <span class="block text-sm font-semibold leading-6 text-gray-800 dark:text-gray-200">
+            Pipeline
+          </span>
+          <.yaml_text_editor
+            id={pipeline_editor_id(@editor)}
+            name={@form[:pipeline_text].name}
+            events="recipe_pipeline"
+            language="pipeline_yaml"
+            text={@editor.params["pipeline_text"]}
+            label="The recipe's pipeline"
+            read_only={false}
+            target={@myself}
+          >
+            <:note>The pipeline as get_pipeline_text writes it.</:note>
+          </.yaml_text_editor>
+          <.byte_count
+            id="recipe-pipeline-bytes"
+            bytes={@pipeline_bytes}
+            max={@max_pipeline_bytes}
+          />
+          <.text_error id="recipe-pipeline-error" message={field_error(@form, :pipeline_text)} />
+        </div>
+
+        <div>
+          <span class="block text-sm font-semibold leading-6 text-gray-800 dark:text-gray-200">
+            Tests
+          </span>
+          <.yaml_text_editor
+            id={tests_editor_id(@editor)}
+            name={@form[:tests_text].name}
+            events="recipe_tests"
+            language="test_yaml"
+            text={@editor.params["tests_text"]}
+            label="The tests that prove the recipe"
+            read_only={false}
+            target={@myself}
+          >
+            <:note>
+              The tests as check_pipeline_text takes them: a list, each with a name, a request and expectations.
+            </:note>
+          </.yaml_text_editor>
+          <.byte_count id="recipe-tests-bytes" bytes={@tests_bytes} max={@max_tests_bytes} />
+          <.text_error id="recipe-tests-error" message={field_error(@form, :tests_text)} />
+        </div>
+
+        <%= case @editor.check do %>
+          <% :passed -> %>
+            <.callout id="recipe-check-result" kind={:success} data-outcome="passed">
+              <:title>The check passed</:title>
+              Every test passes on the pipeline.
+            </.callout>
+          <% {:failed, message} -> %>
+            <.callout id="recipe-check-result" kind={:error} data-outcome="failed">
+              <:title>The check failed</:title>
+              <p class="whitespace-pre-wrap">{message}</p>
+            </.callout>
+          <% nil -> %>
+        <% end %>
+
+        <div class="flex flex-wrap gap-2">
+          <%!-- Check first: Enter in a field submits as the first button. --%>
+          <.alternera_button
+            id="recipe-check"
+            type="submit"
+            name="intent"
+            value="check"
+            variant="secondary"
+          >
+            Check
+          </.alternera_button>
+          <.alternera_button id="recipe-save" type="submit" name="intent" value="save">
+            Save
+          </.alternera_button>
+        </div>
+      </.form>
+    </.alternera_section>
+  </div>
+
+  <div id="recipes-list">
+    <.alternera_section
+      title="This tenant's recipes"
+      description={"#{length(@recipes)} of at most #{@max_per_tenant}. Size is what a model reads when it opens one; tokens are an estimate at four bytes each."}
+    >
+      <%= if @recipes == [] do %>
+        <p id="recipes-empty" class="text-sm text-gray-500 dark:text-gray-300">
+          No recipes yet. Save one here, or from a pipeline with tests: its menu on the Pipelines page has Save as recipe.
+        </p>
+      <% else %>
+        <div class="overflow-x-auto">
+          <table id="recipes-table" class="alternera-table alternera-table-plain text-sm">
+            <thead>
+              <tr>
+                <th>Recipe</th>
+                <th>Category</th>
+                <th>Labels</th>
+                <th>Status</th>
+                <th class="text-right">Size</th>
+                <th><span class="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr :for={recipe <- @recipes} id={"recipe-#{recipe.id}"}>
+                <td class="max-w-md">
+                  <div class="font-medium text-gray-900 dark:text-white">{recipe.title}</div>
+                  <div class="text-xs text-gray-500 dark:text-gray-300">{recipe.description}</div>
+                  <div class="text-xs font-mono text-gray-500 dark:text-gray-300 break-all">
+                    tenant/{recipe.slug}
+                  </div>
+                </td>
+                <td class="whitespace-nowrap">{label(recipe.category)}</td>
+                <td>
+                  <div class="flex flex-wrap gap-1">
+                    <.alternera_badge
+                      :for={
+                        {name, value} <-
+                          Enum.sort_by(recipe.labels || %{}, &to_string(elem(&1, 0)))
+                      }
+                      color="gray"
+                    >
+                      {name}={value}
+                    </.alternera_badge>
+                  </div>
+                </td>
+                <td id={"recipe-status-#{recipe.id}"}>
+                  <%= if recipe.stale do %>
+                    <.alternera_badge color="orange">stale</.alternera_badge>
+                    <div class="mt-1 text-xs text-gray-600 dark:text-gray-300 whitespace-pre-wrap">
+                      stale: {recipe.stale_reason || "its tests failed at the last check"}
+                    </div>
+                  <% else %>
+                    <.alternera_badge color="sky">passes</.alternera_badge>
+                  <% end %>
+                </td>
+                <td
+                  id={"recipe-size-#{recipe.id}"}
+                  class="text-right whitespace-nowrap tabular-nums"
+                >
+                  <div>{delimit(@sizes[recipe.id])} bytes</div>
+                  <div class="text-xs text-gray-500 dark:text-gray-300">
+                    ~{delimit(tokens(@sizes[recipe.id]))} tokens
+                  </div>
+                </td>
+                <td class="text-right whitespace-nowrap">
+                  <.actions_menu
+                    :if={@can_edit? or @history?}
+                    id={"recipe-actions-#{recipe.id}"}
+                    palette_scope={recipe.title}
+                  >
+                    <:group :if={@can_edit? or @history?}>
+                      <button
+                        :if={@can_edit?}
+                        id={"recipe-edit-#{recipe.id}"}
+                        type="button"
+                        phx-click="edit"
+                        phx-value-id={recipe.id}
+                        phx-target={@myself}
+                        class="alternera-menu-item"
+                      >
+                        <.icon name="hero-pencil" class="w-4 h-4 mr-2" />
+                        <span>Edit</span>
+                      </button>
+                      <button
+                        :if={@history?}
+                        id={"recipe-history-#{recipe.id}"}
+                        type="button"
+                        phx-click="history"
+                        phx-value-id={recipe.id}
+                        phx-target={@myself}
+                        class="alternera-menu-item"
+                      >
+                        <.icon name="hero-clock" class="w-4 h-4 mr-2" />
+                        <span>History</span>
+                      </button>
+                    </:group>
+                    <:group :if={@can_edit?}>
+                      <button
+                        id={"recipe-delete-#{recipe.id}"}
+                        type="button"
+                        phx-click="delete"
+                        phx-value-id={recipe.id}
+                        phx-target={@myself}
+                        data-confirm={"Delete the recipe #{recipe.title}? A model no longer finds it."}
+                        class="alternera-menu-item alternera-menu-item-danger"
+                      >
+                        <.icon name="hero-trash" class="w-4 h-4 mr-2" />
+                        <span>Delete</span>
+                      </button>
+                    </:group>
+                  </.actions_menu>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      <% end %>
+    </.alternera_section>
+  </div>
+
+  <%!-- One recipe's kept versions, without Restore: a restore would write
+        the texts past the check every save of them runs. --%>
+  <div :if={@history? and @history_recipe} id="recipe-history">
+    <.alternera_section title={"History: #{@history_recipe.title}"}>
+      <:action>
+        <.alternera_button
+          id="recipe-history-close"
+          variant="secondary"
+          size="sm"
+          phx-click="close_history"
+          phx-target={@myself}
+        >
+          Close
+        </.alternera_button>
+      </:action>
+      <.live_component
+        module={VersionHistory}
+        id={"recipe-version-history-#{@history_recipe.id}"}
+        version_module={Recipe.Version}
+        resource_id={@history_recipe.id}
+        tenant_id={@tenant_id}
+        resource_label={@history_recipe.title}
+        current_user={@current_user}
+        can_restore={false}
+      />
+    </.alternera_section>
+  </div>
+
+  <div id="recipe-search">
+    <.alternera_section
+      title="Try a search"
+      description="The three recipes a model finds for these words in this tenant, best first: this tenant's own (stale ones left out) and the shipped ones."
+    >
+      <.form
+        for={@search_form}
+        id="recipe-search-form"
+        phx-submit="search"
+        phx-target={@myself}
+        class="flex flex-wrap items-end gap-2"
+      >
+        <.input
+          field={@search_form[:words]}
+          type="text"
+          label="Words"
+          placeholder="add a tracing header"
+          class="w-72"
+        />
+        <.alternera_button id="recipe-search-submit" type="submit" variant="secondary">
+          Search
+        </.alternera_button>
+      </.form>
+
+      <%= cond do %>
+        <% is_nil(@search_results) -> %>
+        <% @search_results == [] -> %>
+          <p id="recipe-search-empty" class="mt-3 text-sm text-gray-500 dark:text-gray-300">
+            No recipe matches those words.
+          </p>
+        <% true -> %>
+          <div class="mt-3 overflow-x-auto">
+            <table
+              id="recipe-search-results"
+              class="alternera-table alternera-table-plain text-sm"
+            >
+              <thead>
+                <tr>
+                  <th>Recipe</th>
+                  <th>Topic</th>
+                  <th>From</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr
+                  :for={{entry, index} <- Enum.with_index(@search_results, 1)}
+                  id={"recipe-search-result-#{index}"}
+                  data-slug={entry.slug}
+                >
+                  <td>
+                    <div class="font-medium text-gray-900 dark:text-white">{entry.title}</div>
+                    <div class="text-xs text-gray-500 dark:text-gray-300">
+                      {entry.description}
+                    </div>
+                  </td>
+                  <td class="font-mono text-xs break-all">recipe:{entry.slug}</td>
+                  <td class="whitespace-nowrap">
+                    <%= if entry.topic == "tenant" do %>
+                      <.alternera_badge color="blue">this tenant</.alternera_badge>
+                    <% else %>
+                      <.alternera_badge color="gray">shipped</.alternera_badge>
+                    <% end %>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+      <% end %>
+    </.alternera_section>
+  </div>
+</div>

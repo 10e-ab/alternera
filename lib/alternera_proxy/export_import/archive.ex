@@ -35,6 +35,11 @@ defmodule AlterneraProxy.ExportImport.Archive do
   the destination's tenant settings. `meta.yaml`'s `resource_counts` say what
   the archive actually carries, `settings` included (1 or 0).
 
+  `recipes:` (default none) are the tenant's pipeline recipes
+  (`Pipelines.Recipe`, format version 8), written to `recipes/<slug>.yaml`
+  (`Exporter.export_recipe/1`); only Export All passes them. A recipe the
+  exporter leaves out (it holds a masked value) is not counted.
+
   `scope` (a `t:AlterneraProxy.DataMasker.scope/0`, default `:unmasked`) is for
   an actor who may not see this tenant's recorded data unmasked
   (`AlterneraProxy.MaskingAccess`): every test is exported through
@@ -52,6 +57,17 @@ defmodule AlterneraProxy.ExportImport.Archive do
     include_settings = Keyword.get(opts, :include_settings, true)
     scope = Keyword.get(opts, :scope, :unmasked)
 
+    recipes =
+      opts
+      |> Keyword.get(:recipes, [])
+      |> Enum.flat_map(fn recipe ->
+        case Exporter.export_recipe(recipe) do
+          {:ok, map} -> [map]
+          # Logged by the exporter.
+          :skip -> []
+        end
+      end)
+
     meta =
       %{
         "format_version" => Format.current_version(),
@@ -60,6 +76,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
         "resource_counts" => %{
           "tests" => length(tests),
           "pipelines" => length(pipelines),
+          "recipes" => length(recipes),
           "settings" => if(include_settings, do: 1, else: 0)
         }
       }
@@ -90,6 +107,13 @@ defmodule AlterneraProxy.ExportImport.Archive do
         pipeline_map = Exporter.export_pipeline(pipeline, names, users, scope: scope)
         filename = unique_filename("pipelines/#{sanitize_filename(pipeline.name)}.yaml", used)
         {[{filename, Exporter.to_yaml(pipeline_map)} | acc_files], MapSet.put(used, filename)}
+      end)
+
+    # Recipes
+    {files, used} =
+      Enum.reduce(recipes, {files, used}, fn recipe, {acc_files, used} ->
+        filename = unique_filename("recipes/#{sanitize_filename(recipe["slug"])}.yaml", used)
+        {[{filename, Exporter.to_yaml(recipe)} | acc_files], MapSet.put(used, filename)}
       end)
 
     # Tests (organized by type)
@@ -125,6 +149,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
     settings: map | nil,
     pipelines: [map],
     tests: [map],
+    recipes: [map],
     routing_rules?: boolean   # present when the archive has a pre-pipelines `rules/` entry
     bodies: %{hash => binary}
   }
@@ -221,8 +246,8 @@ defmodule AlterneraProxy.ExportImport.Archive do
   defp yaml_entry?("settings.yaml"), do: true
 
   defp yaml_entry?(filename) do
-    (String.starts_with?(filename, "pipelines/") or String.starts_with?(filename, "tests/")) and
-      String.ends_with?(filename, ".yaml")
+    (String.starts_with?(filename, "pipelines/") or String.starts_with?(filename, "tests/") or
+       String.starts_with?(filename, "recipes/")) and String.ends_with?(filename, ".yaml")
   end
 
   defp read_entries(zip_binary, entries) do
@@ -308,7 +333,7 @@ defmodule AlterneraProxy.ExportImport.Archive do
   end
 
   defp parse_entries(entries) do
-    result = %{meta: nil, settings: nil, pipelines: [], tests: [], bodies: %{}}
+    result = %{meta: nil, settings: nil, pipelines: [], tests: [], recipes: [], bodies: %{}}
 
     result =
       Enum.reduce(entries, result, fn {filename_charlist, content}, acc ->
@@ -343,6 +368,9 @@ defmodule AlterneraProxy.ExportImport.Archive do
 
       String.starts_with?(filename, "tests/") and String.ends_with?(filename, ".yaml") ->
         parse_yaml_into_list(content, acc, :tests)
+
+      String.starts_with?(filename, "recipes/") and String.ends_with?(filename, ".yaml") ->
+        parse_yaml_into_list(content, acc, :recipes)
 
       true ->
         acc

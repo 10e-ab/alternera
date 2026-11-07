@@ -22,6 +22,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
   alias AlterneraProxy.Mcp.ErrorLog
   alias AlterneraProxy.Mcp.PipelineGuide
   alias AlterneraProxy.Mcp.PipelineTextTools
+  alias AlterneraProxy.Mcp.RecipeTools
   alias AlterneraProxy.Partition.UUIDv7
   alias AlterneraProxy.Pipelines.ApiActions
   alias AlterneraProxy.Pipelines.Callers
@@ -943,8 +944,8 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
         description "A few words of the change, to list the recipes that fit it (without a topic)"
       end
 
-      run fn input, _context ->
-        PipelineGuide.guide(input.arguments[:topic], input.arguments[:query])
+      run fn input, context ->
+        PipelineGuide.guide(input.arguments[:topic], input.arguments[:query], context.tenant)
       end
     end
 
@@ -1017,6 +1018,47 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       argument :force, :boolean
 
       run fn input, context -> PipelineTextTools.save(input.arguments, context) end
+    end
+
+    action :list_recipes, :map do
+      description """
+      The tenant's own pipeline recipes (stale ones marked) and the shipped
+      ones (`Mcp.RecipeTools.list/1`).
+      """
+
+      run fn _input, context -> RecipeTools.list(context) end
+    end
+
+    action :save_recipe, :map do
+      description """
+      Saves a tenant recipe, a whole pipeline and its tests, kept only when
+      the tests pass on it (`Mcp.RecipeTools.save/2`).
+      """
+
+      argument :recipe_id, :uuid
+      argument :pipeline_id, :uuid
+      argument :title, :string
+      argument :description, :string
+
+      # One of `Pipelines.Recipe.categories/0`, which the save checks: an
+      # enum here is read in every request's tool list.
+      argument :category, :string
+
+      argument :labels, :map
+      argument :pipeline_text, :string
+      argument :tests_text, :string
+
+      run fn input, context -> RecipeTools.save(input.arguments, context) end
+    end
+
+    action :delete_recipe, :map do
+      description "Deletes a tenant recipe (`Mcp.RecipeTools.delete/2`)."
+
+      argument :recipe_id, :uuid do
+        allow_nil? false
+      end
+
+      run fn input, context -> RecipeTools.delete(input.arguments, context) end
     end
 
     action :describe_pipelines, :map do
@@ -1728,6 +1770,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
              :get_pipeline_guide,
              :get_pipeline_text,
              :check_pipeline_text,
+             :list_recipes,
              :list_pipeline_releases,
              :export_pipeline_release
            ]) do
@@ -1746,6 +1789,8 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
              :create_pipeline_from_exchange,
              :update_pipeline,
              :save_pipeline_text,
+             :save_recipe,
+             :delete_recipe,
              :delete_pipeline,
              :compile_pipelines,
              :activate_compiled_pipelines,

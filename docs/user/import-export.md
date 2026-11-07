@@ -2,11 +2,12 @@
 title: Import and export
 section: Programmatic access
 order: 60
-summary: Move tests, pipelines and tenant settings between tenants and installations as YAML.
+summary: Move tests, pipelines, recipes and tenant settings between tenants and installations as YAML.
 verified: "0.1.0"
 ---
 
-Tests, pipelines and tenant settings leave a tenant as YAML and load
+Tests, pipelines, [recipes](assistant.md#recipes) and tenant settings
+leave a tenant as YAML and load
 into another tenant or installation: with the export buttons on the
 tenant, [Tests](app:/tests) and [Pipelines](app:/pipelines) pages and
 the [**Import**](app:/import) page, or over the API with an API key.
@@ -19,12 +20,14 @@ What travels:
 |------------------|-------------------------------------------------------------------------------------------------------|-----------------------------------------------|
 | Tests            | Id, name, type, description, priority, host pattern, enabled, labels, conditions, assertions, ignored diff patterns, similarity and URL-pattern configuration, request and response with bodies | Executions, staleness candidates, version history |
 | Pipelines        | Id, name, description, host pattern, priority, enabled, labels, conditions, deadline, body limit and over-limit action, failure log level, parameters and context, the steps of `before`, `implementation`, `after` and `on_error` (each step's plugin and `configuration`), [pipeline tests](pipeline-tests.md) | Compiled versions, executions                 |
+| Recipes          | Title, slug, description, category, labels, pipeline text, tests text, and whether it was stale with the reason; **Export all** only | Id, the pipeline it was saved from, version history |
 | Tenant settings  | The groups recording, protocol, ssl, rate limits, pool, masking, redaction, retention, storage, monitor, store, connection quota, testing, tree views and reverse proxy | The tenant's name and disabled flag           |
 
 Nothing else is exported: no certificates or keys, no variables or auth
 profiles, no proxy users or members, and no recorded traffic. Ids
 survive the trip, so a later import updates the same tests and
-pipelines instead of creating twins.
+pipelines instead of creating twins. A recipe travels without its id:
+it is matched by its slug.
 
 ## Walkthrough: copy tests and pipelines to another tenant
 
@@ -71,6 +74,9 @@ written. A tick always means "leave this out" or "keep mine".
 - **Tests** the import creates or changes are listed with a tick each.
   A ticked test stays listed, marked **left out**, so you can tick it
   back in.
+- **Recipes** the import creates or replaces are listed, a replaced
+  one with what it changes. There is no tick per recipe: untick
+  **Recipes** under **Include:** to leave them all out.
 - **Settings** are listed by group, with each setting whose value
   differs from the target's, old and new. Tick a group to leave it out
   whole, or one setting to keep the target's value. A group that would
@@ -139,7 +145,7 @@ values gets [a masked export](#a-masked-export)):
 |-----------------------------------------|---------------------------------|----------------------------------------------|
 | [Test Management](app:/tests) header    | **Export** (`/export/tests`)    | `tests-export.zip`: every test, no settings  |
 | [Pipelines page](app:/pipelines) header | **Export** (`/export/pipelines`) | `pipelines-export.zip`: every pipeline, no settings |
-| [Tenant page](app:/tenants/{tenant}), **Actions** menu | **Export all** (`/export/all?tenant_id=<id>`) | `export-<tenant>.zip`: tests, pipelines and settings |
+| [Tenant page](app:/tenants/{tenant}), **Actions** menu | **Export all** (`/export/all?tenant_id=<id>`) | `export-<tenant>.zip`: tests, pipelines, recipes and settings |
 | Tenant page, **Actions** menu           | **Export settings** (`/export/settings?tenant_id=<id>`) | `settings.yaml`                    |
 | `/export/tests/<id>`, `/export/pipelines/<id>` | no button                | One resource as `test-<name>.yaml` or `pipeline-<name>.yaml` |
 
@@ -163,15 +169,18 @@ The ZIP is laid out for reading and for version control:
 meta.yaml              format version, export time, source tenant, counts
 settings.yaml          Export all only
 pipelines/<name>.yaml
+recipes/<slug>.yaml    Export all only
 tests/<type>s/<name>.yaml
 bodies/<sha256>.bin
 ```
 
 File names are lower-cased with punctuation replaced; when two
 resources land on the same name the second gets a numbered suffix
-(`foo_bar-2.yaml`). Only the **Export all** ZIP has `settings.yaml`, so
-importing a tests-only or pipelines-only ZIP cannot touch the target's
-settings.
+(`foo_bar-2.yaml`). Only the **Export all** ZIP has `settings.yaml` and
+`recipes/`, so importing a tests-only or pipelines-only ZIP cannot touch
+the target's settings or recipes. Every recipe goes, stale ones too. A
+recipe holds no recorded value (one whose test holds a masked value is
+refused when it is saved), so a masked export carries the same recipes.
 
 Bodies keep their bytes. A text body up to 64 KiB is inlined in the
 test's YAML; a larger text body, and every binary body, is written to
@@ -255,6 +264,8 @@ this tenant". The writes need the roles the resources demand:
 - Tests need Test Admin or Administrator. For a Log Viewer the **Tests**
   checkbox is unticked and disabled, marked "(needs the test admin
   role)".
+- Recipes need the Administrator role, as pipelines do: for anyone else
+  the **Recipes** checkbox is unticked and disabled.
 
 Over the API an import by a key without the test role counts each test
 as failed; MCP's `import_apply` needs the Administrator role.
@@ -274,8 +285,8 @@ single-file export past 10 MB has to travel in a ZIP.
 ### The preview
 
 **Validate & Preview** parses the file and shows four tiles: **New**,
-**Changed** and **Unchanged** (**Skipped** under Create only) for tests
-and pipelines together, and **Settings**, the number of settings whose
+**Changed** and **Unchanged** (**Skipped** under Create only) for tests,
+pipelines and recipes together, and **Settings**, the number of settings whose
 value the import changes. Under them the pipelines are compared with what is
 saved, the **Tests** list shows the field-level diff of every test
 update, the current value beside the one it would get, and **Settings**
@@ -299,8 +310,8 @@ where the import would write it, a pipeline whose save would be refused
 (a step that reads a variable no step of that pipeline writes, say), a
 single-file export whose `resource_type` is not `test`, `pipeline`,
 `pipeline_release` or `tenant_settings`, or a document that is not a
-mapping. The **Include:** checkboxes for **Tests**, **Pipelines** and
-**Settings** leave a group out. Nothing is written until you apply.
+mapping. The **Include:** checkboxes for **Tests**, **Pipelines**,
+**Settings** and **Recipes** leave a group out. Nothing is written until you apply.
 
 The preview also warns about what the target cannot satisfy:
 
@@ -331,6 +342,8 @@ The preview also warns about what the target cannot satisfy:
   lets in proxy user "<user>", who is not found here`).
 - A pipeline from an older format that the import converted is named
   with the row it took ([format versions](#format-versions)).
+- New recipes that would take the target past the 200 recipes a tenant
+  may have are named: the ones past it fail to import.
 
 - A pipeline whose name, description, labels or new step ids break one
   of the target tenant's refusing [conventions](assistant.md#conventions)
@@ -363,6 +376,13 @@ replaces: the record becomes the file, so an unstated field goes back to
 its default or is cleared, bodies included, and the file behind a
 cleared body is reclaimed.
 
+A recipe is matched by its **slug** alone. Create only skips one the
+target has; both update modes replace it whole with the file's, since a
+recipe is one piece. Either way the recipe's test runs again on the
+target, as a save runs it, and one whose test fails there is not
+refused: it lands **stale**, with what failed, and stays out of the
+assistant's search until its test passes again.
+
 Settings have no mode. A section in the file is applied through the
 same actions the tenant page uses; a missing section leaves those
 fields alone, so an export written before a settings group existed
@@ -377,8 +397,11 @@ only in the server log, not under **Results**.
 ### The results
 
 **Results** shows **Created**, **Updated**, **Unchanged**, **Skipped**
-and **Failed** for tests and for pipelines, and **Updated**,
-**Unchanged** and **Failed** settings groups. A test or pipeline the
+and **Failed** for tests and for pipelines, **Created**, **Replaced**,
+**Unchanged**, **Skipped** and **Failed** for recipes, and **Updated**,
+**Unchanged** and **Failed** settings groups. A recipe that landed stale
+is listed under **Recipes** with the reason; one past the tenant's 200 is
+listed as failed. A test or pipeline the
 import writes without changing anything counts as **Unchanged**, as the
 preview said it would. Under each card every failure is listed by name with its reason:
 a test or pipeline as `<name>: <reason>`, a refused settings group as,
@@ -405,16 +428,20 @@ Validate answers the preview's summary and changes plus `valid`, `mode`
 and `errors`: `200` when the file is valid, `422` with the preview when
 it is not. An unparseable file or an unsupported version answers `422`
 with `errors` alone, and so does apply for a file the preview would
-refuse. Apply answers the counts of **Results**: `tests`, `pipelines`
-and `settings`, each with its `errors` list. The **Include:** checkboxes
-are `include_tests`, `include_pipelines` and `include_settings`, `true`
-or `false` and `true` when omitted; any other value answers `400`.
+refuse. Apply answers the counts of **Results**: `tests`, `pipelines`,
+`settings` and `recipes`, each with its `errors` list; `recipes` also
+has `landed_stale`, one `<title>: <reason>` line per recipe that landed
+stale, and counts a replace as `updated`. The preview's summary counts
+recipes as `create`, `replace` and `skip`. The **Include:** checkboxes
+are `include_tests`, `include_pipelines`, `include_settings` and
+`include_recipes`, `true` or `false` and `true` when omitted; any other
+value answers `400`. MCP's `import_apply` takes the same four.
 
 ## Format versions
 
-A file carries `format_version: 7`. A file without the field is read as
+A file carries `format_version: 8`. A file without the field is read as
 version 1, and a newer one is refused with "Unsupported format version
-N. This system supports up to version 7. Please upgrade." An older file
+N. This system supports up to version 8. Please upgrade." An older file
 is brought up to date as it is read, one version at a time:
 
 - From version 1, a [Script](plugin-script.md) step written when scripts
@@ -443,6 +470,9 @@ is brought up to date as it is read, one version at a time:
 - Version 7 adds a pipeline's [pipeline tests](pipeline-tests.md)
   under `tests`; importing a pipeline exported before leaves its tests as
   they are.
+- Version 8 adds the tenant's [recipes](assistant.md#recipes) to the
+  **Export all** ZIP, under `recipes/`. A file of an older version
+  imports no recipe.
 
 A test exported before tests had a [**Host**](tests.md#the-test-editor)
 carries no `host_pattern` and imports as any host. A pipeline or test

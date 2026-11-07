@@ -8,6 +8,7 @@ defmodule AlterneraProxy.Mcp.VersionTools do
   alias AlterneraProxy.ExportImport.{Archive, Exporter, Importer, VersionCompare}
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Recipes
   alias AlterneraProxy.Testing.Test
   alias AlterneraProxy.Testing.TestMasking
   require Ash.Query
@@ -210,7 +211,7 @@ defmodule AlterneraProxy.Mcp.VersionTools do
     end
 
     action :export_all, :map do
-      description "Export all tests, pipelines, and settings as a ZIP archive. Returns base64-encoded content."
+      description "Export all tests, pipelines, recipes and settings as a ZIP archive. Returns base64-encoded content."
 
       run fn _input, context ->
         tenant_id = context.tenant
@@ -220,11 +221,17 @@ defmodule AlterneraProxy.Mcp.VersionTools do
              {:ok, tests} <- Ash.read(Test, authorize?: false, tenant: tenant_id),
              {:ok, rules} <- Ash.read(Pipeline, authorize?: false, tenant: tenant_id) do
           scope = MaskingAccess.scope(Map.get(context, :actor), tenant_id)
+          recipes = Recipes.list(tenant_id)
 
-          case Archive.create_archive(tests, rules, tenant, scope: scope) do
+          case Archive.create_archive(tests, rules, tenant, scope: scope, recipes: recipes) do
             {:ok, zip_binary} ->
               {:ok,
-               %{data: Base.encode64(zip_binary), tests: length(tests), pipelines: length(rules)}}
+               %{
+                 data: Base.encode64(zip_binary),
+                 tests: length(tests),
+                 pipelines: length(rules),
+                 recipes: length(recipes)
+               }}
 
             {:error, reason} ->
               {:error, "Export failed: #{reason}"}
@@ -301,6 +308,11 @@ defmodule AlterneraProxy.Mcp.VersionTools do
         description "Apply the tenant settings the file contains (default true)"
       end
 
+      argument :include_recipes, :boolean do
+        default true
+        description "Apply the pipeline recipes the file contains (default true)"
+      end
+
       run fn input, context ->
         tenant_id = context.tenant
 
@@ -313,7 +325,8 @@ defmodule AlterneraProxy.Mcp.VersionTools do
               actor: actor,
               include_tests: input.arguments.include_tests,
               include_pipelines: input.arguments.include_pipelines,
-              include_settings: input.arguments.include_settings
+              include_settings: input.arguments.include_settings,
+              include_recipes: input.arguments.include_recipes
             )
 
           :error ->

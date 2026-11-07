@@ -31,6 +31,7 @@ defmodule AlterneraProxyWeb.ImportLive do
       |> assign(:include_pipelines, true)
       |> assign(:can_import_pipelines, true)
       |> assign(:include_settings, true)
+      |> assign(:include_recipes, true)
       |> assign(:keep_access, false)
       |> assign(:pipeline_pick, nil)
       |> assign(:tests_left_out, MapSet.new())
@@ -93,9 +94,10 @@ defmodule AlterneraProxyWeb.ImportLive do
 
   # Importing a pipeline is a pipeline write, which needs the tenant admin role. For
   # anyone else the pipelines in a file are left out: the Include row shows them
-  # unticked and disabled, and Apply never hands them to the importer. The
-  # file's tests are gated the same way (`assign_test_import_access/4`); its
-  # settings are governed by their own policies.
+  # unticked and disabled, and Apply never hands them to the importer. A
+  # recipe's write needs the same role, so its tick follows the pipelines'.
+  # The file's tests are gated the same way (`assign_test_import_access/4`);
+  # its settings are governed by their own policies.
   defp assign_pipeline_import_access(socket, user, tenant_id, memberships) do
     can_import_pipelines =
       PipelineWriteAccess.granted?(PipelineWriteAccess.check(user, tenant_id, memberships))
@@ -103,6 +105,7 @@ defmodule AlterneraProxyWeb.ImportLive do
     socket
     |> assign(:can_import_pipelines, can_import_pipelines)
     |> assign(:include_pipelines, can_import_pipelines and socket.assigns.include_pipelines)
+    |> assign(:include_recipes, can_import_pipelines and socket.assigns.include_recipes)
   end
 
   defp refuse_pipeline_import(socket, event, access) do
@@ -112,6 +115,7 @@ defmodule AlterneraProxyWeb.ImportLive do
     socket
     |> assign(:can_import_pipelines, false)
     |> assign(:include_pipelines, false)
+    |> assign(:include_recipes, false)
     |> assign(:error, PipelineWriteAccess.refusal_message(access, "import pipelines"))
   end
 
@@ -292,15 +296,19 @@ defmodule AlterneraProxyWeb.ImportLive do
             </h2>
 
             <%!-- Summary --%>
+            <% recipe_summary = Map.get(@preview.summary, :recipes, %{}) %>
             <% total_create =
               Map.get(@preview.summary.tests, :create, 0) +
-                Map.get(@preview.summary.pipelines, :create, 0) %>
+                Map.get(@preview.summary.pipelines, :create, 0) +
+                Map.get(recipe_summary, :create, 0) %>
             <% total_update =
               Map.get(@preview.summary.tests, :update, 0) +
-                Map.get(@preview.summary.pipelines, :update, 0) %>
+                Map.get(@preview.summary.pipelines, :update, 0) +
+                Map.get(recipe_summary, :replace, 0) %>
             <% total_unchanged =
               Map.get(@preview.summary.tests, :skip, 0) +
-                Map.get(@preview.summary.pipelines, :skip, 0) %>
+                Map.get(@preview.summary.pipelines, :skip, 0) +
+                Map.get(recipe_summary, :skip, 0) %>
             <%!-- The settings the import changes, those left out not
                   counted; listed under the tiles. --%>
             <% total_settings = settings_count(@preview, @settings_left_out) %>
@@ -388,7 +396,8 @@ defmodule AlterneraProxyWeb.ImportLive do
             <% has_settings =
               Map.get(@preview.summary[:settings] || %{}, :update, 0) > 0 or
                 (@preview[:settings_changes] || []) != [] %>
-            <%= if Enum.any?([has_tests, has_pipelines, has_settings]) do %>
+            <% has_recipes = recipe_summary |> Map.values() |> Enum.sum() > 0 %>
+            <%= if Enum.any?([has_tests, has_pipelines, has_settings, has_recipes]) do %>
               <div class="flex items-center gap-4 mb-6 p-3 bg-gray-50 dark:bg-gray-700/50 rounded-lg">
                 <span class="text-xs font-medium text-gray-600 dark:text-gray-300">Include:</span>
                 <label
@@ -466,6 +475,42 @@ defmodule AlterneraProxyWeb.ImportLive do
                   />
                   <span class="text-sm text-gray-700 dark:text-gray-300">Settings</span>
                 </label>
+                <%!-- A recipe's write needs the tenant admin role, as a
+                     pipeline's does. --%>
+                <label
+                  :if={has_recipes}
+                  class={[
+                    "inline-flex items-center gap-1.5",
+                    if(@can_import_pipelines,
+                      do: "cursor-pointer",
+                      else: "cursor-not-allowed opacity-60"
+                    )
+                  ]}
+                  title={
+                    if(@can_import_pipelines,
+                      do: nil,
+                      else: "Importing recipes needs the tenant admin role"
+                    )
+                  }
+                >
+                  <input
+                    id="import-include-recipes"
+                    type="checkbox"
+                    checked={@include_recipes}
+                    disabled={not @can_import_pipelines}
+                    phx-click="toggle_include"
+                    phx-value-group="recipes"
+                    class="alternera-check"
+                  />
+                  <span class="text-sm text-gray-700 dark:text-gray-300">Recipes</span>
+                  <span
+                    :if={not @can_import_pipelines}
+                    id="import-recipes-read-only-note"
+                    class="text-xs text-gray-600 dark:text-gray-300"
+                  >
+                    (needs the tenant admin role)
+                  </span>
+                </label>
               </div>
             <% end %>
 
@@ -483,6 +528,12 @@ defmodule AlterneraProxyWeb.ImportLive do
               left_out={@settings_left_out}
             />
 
+            <% recipe_changes = Enum.filter(@preview.changes, &(&1.resource_type == "recipe")) %>
+            <RecordPick.recipes
+              :if={@include_recipes and recipe_changes != []}
+              changes={recipe_changes}
+            />
+
             <%!-- The pipelines' changes as a flat list, only where their
                   comparison above could not be read; tests and settings
                   have theirs above. --%>
@@ -490,6 +541,7 @@ defmodule AlterneraProxyWeb.ImportLive do
               Enum.filter(@preview.changes, fn change ->
                 case change.resource_type do
                   "test" -> false
+                  "recipe" -> false
                   "pipeline" -> @include_pipelines and is_nil(@pipeline_pick)
                   _ -> true
                 end
@@ -690,6 +742,40 @@ defmodule AlterneraProxyWeb.ImportLive do
                   <li :for={error <- @results.settings.errors}>{error}</li>
                 </ul>
               </div>
+              <% recipe_results = @results[:recipes] || %{} %>
+              <div
+                id="import-results-recipes"
+                class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-emerald-500 rounded-lg p-4"
+              >
+                <h3 class="text-sm font-semibold text-emerald-700 dark:text-emerald-400 mb-2">
+                  Recipes
+                </h3>
+                <div class="text-xs text-gray-700 dark:text-gray-300 space-y-1">
+                  <p>Created: {Map.get(recipe_results, :created, 0)}</p>
+                  <p>Replaced: {Map.get(recipe_results, :updated, 0)}</p>
+                  <p>Unchanged: {Map.get(recipe_results, :unchanged, 0)}</p>
+                  <p>Skipped: {Map.get(recipe_results, :skipped, 0)}</p>
+                  <p>Failed: {Map.get(recipe_results, :failed, 0)}</p>
+                </div>
+                <ul
+                  :if={Map.get(recipe_results, :errors, []) != []}
+                  id="import-results-recipes-errors"
+                  class="mt-2 list-disc pl-5 text-xs text-red-700 dark:text-red-300 space-y-1"
+                >
+                  <li :for={error <- Map.get(recipe_results, :errors, [])}>{error}</li>
+                </ul>
+                <%!-- A recipe whose test fails here lands stale: kept, out
+                     of the search until its test passes again. --%>
+                <ul
+                  :if={Map.get(recipe_results, :landed_stale, []) != []}
+                  id="import-results-recipes-stale"
+                  class="mt-2 list-disc pl-5 text-xs text-amber-700 dark:text-amber-300 space-y-1"
+                >
+                  <li :for={stale <- Map.get(recipe_results, :landed_stale, [])}>
+                    Stale: {stale}
+                  </li>
+                </ul>
+              </div>
             </div>
 
             <.callout :if={@results[:release_error]} kind={:error} class="mt-6">
@@ -844,6 +930,18 @@ defmodule AlterneraProxyWeb.ImportLive do
     end
   end
 
+  def handle_event("toggle_include", %{"group" => "recipes"}, socket) do
+    %{current_user: user, import_tenant_id: tenant_id} = socket.assigns
+
+    case PipelineWriteAccess.check(user, tenant_id) do
+      :granted ->
+        {:noreply, assign(socket, :include_recipes, !socket.assigns.include_recipes)}
+
+      access ->
+        {:noreply, refuse_pipeline_import(socket, "toggle_include", access)}
+    end
+  end
+
   def handle_event("toggle_include", %{"group" => "settings"}, socket) do
     {:noreply, assign(socket, :include_settings, !socket.assigns.include_settings)}
   end
@@ -921,9 +1019,11 @@ defmodule AlterneraProxyWeb.ImportLive do
     %{current_user: user, import_tenant_id: tenant_id} = socket.assigns
 
     # Read again: the roles can have changed since the page resolved them. A
-    # refusal unticks Pipelines or Tests, so applying once more imports the rest.
+    # refusal unticks Pipelines (and Recipes, the same role) or Tests, so
+    # applying once more imports the rest.
     pipeline_access =
-      if socket.assigns.include_pipelines, do: PipelineWriteAccess.check(user, tenant_id)
+      if socket.assigns.include_pipelines or socket.assigns.include_recipes,
+        do: PipelineWriteAccess.check(user, tenant_id)
 
     test_access = if socket.assigns.include_tests, do: TestWriteAccess.check(user, tenant_id)
 
@@ -958,7 +1058,8 @@ defmodule AlterneraProxyWeb.ImportLive do
     opts = [
       include_tests: socket.assigns.include_tests,
       include_pipelines: socket.assigns.include_pipelines,
-      include_settings: socket.assigns.include_settings
+      include_settings: socket.assigns.include_settings,
+      include_recipes: socket.assigns.include_recipes
     ]
 
     opts = opts ++ pick_opts(socket.assigns)

@@ -958,7 +958,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
       user_name: user.name || to_string(user.email),
       data_access: Settings.get_assistant_data_access(tenant_id),
       working_dir: nil,
-      recipes: recipe_hint(text),
+      recipes: recipe_hint(text, tenant_id),
       notes: TenantConfig.get(tenant_id).notes
     ]
 
@@ -999,7 +999,8 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
 
   # On every message, not the first alone: a later message often asks for
   # the change the first only led up to.
-  defp recipe_hint(text), do: text |> RecipeIndex.hint() |> Enum.map(&{&1.slug, &1.title})
+  defp recipe_hint(text, tenant_id),
+    do: text |> RecipeIndex.hint(tenant_id) |> Enum.map(&{&1.slug, &1.title})
 
   defp put_model(config, nil), do: config
   defp put_model(config, model), do: Map.put(config, :model, model)
@@ -1019,7 +1020,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
       user_name: user.name || to_string(user.email),
       data_access: Settings.get_assistant_data_access(tenant_id),
       working_dir: working_dir,
-      recipes: recipe_hint(text),
+      recipes: recipe_hint(text, tenant_id),
       notes: TenantConfig.get(tenant_id).notes
     ]
 

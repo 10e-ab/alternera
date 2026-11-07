@@ -15,6 +15,11 @@ defmodule AlterneraProxyWeb.Components.YamlTextEditor do
   Text that does not read goes nowhere: it is in this browser alone, not in
   the draft, so while it is (`unreadable`) the `UnsavedGuard` hook asks
   before the page is left.
+  With `name`, the textarea is a form field: the hook keeps its value as
+  the editor's text (hidden once the editor has loaded, it is still
+  posted), so a form around it submits the text as it is at that moment,
+  without waiting for the next `"<events>_change"` (a tenant's recipe
+  form, `TenantShow.RecipesSection`).
   Its ids are `id` and, under it, `-source` (the textarea), `-editor` (the
   editor's parent), `-suggest` and `-suggest-status` (Suggest, when `ai`).
   """
@@ -30,6 +35,13 @@ defmodule AlterneraProxyWeb.Components.YamlTextEditor do
   attr :ai, :boolean, default: false, doc: "whether Suggest is offered"
   attr :unreadable, :boolean, default: false, doc: "the last change's text did not read"
   attr :target, :any, required: true, doc: "the component the hook's events go to"
+
+  attr :name, :string,
+    default: nil,
+    doc:
+      "the textarea's form name, for an editor that is a form's field: the hook keeps the " <>
+        "textarea's value as the editor's text, so the form posts it on submit"
+
   slot :note, doc: "the line above the editor, beside Suggest"
 
   def yaml_text_editor(assigns) do
@@ -78,6 +90,7 @@ defmodule AlterneraProxyWeb.Components.YamlTextEditor do
     >
       <textarea
         id={@id <> "-source"}
+        name={@name}
         aria-label={@label}
         spellcheck="false"
         readonly={@read_only}

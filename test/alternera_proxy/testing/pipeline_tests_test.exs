@@ -251,7 +251,8 @@ defmodule AlterneraProxy.Testing.PipelineTestsTest do
     {:ok, saved} = save(exchange(tenant, pipeline), pipeline, admin, tenant)
 
     exported = Exporter.export_pipeline(pipeline)
-    assert exported["format_version"] == 7
+    # Tests arrived in format 7; a later version still carries them.
+    assert exported["format_version"] >= 7
     assert [%{"name" => name, "stubs" => [%{"kind" => "upstream"}]}] = exported["tests"]
     assert name == saved.name
 

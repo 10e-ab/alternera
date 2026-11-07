@@ -349,6 +349,25 @@ if config_env() != :test do
         end
     end
 
+  # Tenant recipes are re-checked nightly: a plugin changes only with a
+  # deploy, and a stale recipe leaves the search until it passes again.
+  # RECIPE_STALENESS_CRON overrides the schedule; invalid expressions fail boot.
+  recipe_staleness_cron =
+    case System.get_env("RECIPE_STALENESS_CRON") do
+      nil ->
+        "23 3 * * *"
+
+      cron ->
+        case Crontab.CronExpression.Parser.parse(cron) do
+          {:ok, _expression} ->
+            cron
+
+          {:error, reason} ->
+            raise ArgumentError,
+                  "invalid RECIPE_STALENESS_CRON #{inspect(cron)}: #{inspect(reason)}"
+        end
+    end
+
   config :alternera_proxy, Oban,
     plugins: [
       {Oban.Plugins.Cron,
@@ -360,6 +379,7 @@ if config_env() != :test do
          # Run partition cleanup every 3 hours (drops expired partitions based on http_exchanges_retention)
          {"0 */3 * * *", AlterneraProxy.Workers.PartitionCleanupWorker},
          {test_staleness_cron, AlterneraProxy.Workers.TestStalenessChecker},
+         {recipe_staleness_cron, AlterneraProxy.Workers.RecipeStalenessChecker},
          # Check for scheduled probe tests every minute
          {"* * * * *", AlterneraProxy.Workers.ProbeScheduler},
          # Check for scheduled scenarios every minute

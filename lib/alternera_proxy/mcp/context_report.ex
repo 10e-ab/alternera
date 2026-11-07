@@ -124,7 +124,7 @@ defmodule AlterneraProxy.Mcp.ContextReport do
         do: part("notes", "Notes", byte_size(notes), nil, String.trim_leading(notes))
 
     guide = guide_parts(tenant_id)
-    recipes = recipe_parts()
+    recipes = recipe_parts(tenant_id)
     every_bytes = Enum.sum(Enum.map(every_request, & &1.bytes)) + byte_size(notes)
 
     %{
@@ -263,12 +263,16 @@ defmodule AlterneraProxy.Mcp.ContextReport do
     [core | Enum.map(topics, &guide_part(&1, "Topic #{&1}", :guide_topic))] ++ conventions
   end
 
-  defp recipe_parts do
-    recipes = guide_part("recipes", "Topic recipes", :recipes_topic)
+  # The shipped recipes, then the tenant's own (slug `tenant/<slug>`).
+  defp recipe_parts(tenant_id) do
+    recipes = guide_part("recipes", "Topic recipes", :recipes_topic, tenant_id)
 
     entries =
-      for entry <- RecipeIndex.entries() do
-        guide_part("recipe:#{entry.slug}", entry.title, :guide_topic)
+      for entry <- RecipeIndex.entries(tenant_id) do
+        label =
+          if entry.topic == "tenant", do: "#{entry.title} (this tenant's)", else: entry.title
+
+        guide_part("recipe:#{entry.slug}", label, :guide_topic, tenant_id)
       end
 
     [recipes | entries]
@@ -276,8 +280,8 @@ defmodule AlterneraProxy.Mcp.ContextReport do
 
   # The answer as `get_pipeline_guide` returns it, measured as JSON as the
   # tool result carries it (`context_budget_test` measures the same).
-  defp guide_part(topic, label, budget) do
-    {:ok, text} = PipelineGuide.guide(topic)
+  defp guide_part(topic, label, budget, tenant_id \\ nil) do
+    {:ok, text} = PipelineGuide.guide(topic, nil, tenant_id)
     part("guide:#{topic || "core"}", label, byte_size(Jason.encode!(text)), budget, text)
   end
 
