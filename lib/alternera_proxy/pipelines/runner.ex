@@ -2771,15 +2771,17 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   @doc """
   The answer an exchange that fails closed on `error` sends
-  (`Pipelines.ErrorAnswer`): at the `pipeline_error_detail` of the
-  request's tenant, naming the request's id (the exchange's record id),
+  (`Pipelines.ErrorAnswer`): at the level a Configuration step set for
+  the exchange before the step failed (`error.error_detail`, stamped by
+  `with_error_detail/2`; for a cause chain, the outermost error's), else
+  the `pipeline_error_detail` of the request's tenant, naming the request's id (the exchange's record id),
   in `content_type` (`fail_closed_type/3`). Every error stop carries it
   as `fail_closed_answer`.
   """
   @spec fail_closed_answer(Error.t(), map() | nil, String.t()) :: LocalAnswer.answer()
   def fail_closed_answer(%Error{} = error, request, content_type) do
     request = request || %{}
-    level = Settings.get_pipeline_error_detail(Map.get(request, :tenant_id))
+    level = error.error_detail || Settings.get_pipeline_error_detail(Map.get(request, :tenant_id))
     ErrorAnswer.build(error, level, Map.get(request, :id) || "", content_type)
   end
 
@@ -4674,6 +4676,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # ran and its reductions, nil for a step that never started (the deadline
   # was spent).
   defp fail_step(step, frame, %Error{} = error, spent \\ nil) do
+    error = with_error_detail(error, frame)
     log_failure(step, frame, error)
 
     # The time a failed step waited on its calls stays outbound time
@@ -4692,6 +4695,21 @@ defmodule AlterneraProxy.Pipelines.Runner do
       do: {:cont, frame},
       else: {:error, error, frame}
   end
+
+  # The error answer's detail level the exchange's Configuration steps set
+  # so far (`error_detail`, earliest first, `merge_directives/1`), stamped
+  # on a failing step's error so every door's answer to it reads it
+  # (`fail_closed_answer/3`). A failure that already carries one keeps it:
+  # a called pipeline's step failing is stamped where it failed, then
+  # fails the Call step, and the exchange's directives are the same.
+  defp with_error_detail(%Error{error_detail: nil} = error, frame) do
+    case get_in(frame, [:ex, :directives, :error_detail]) do
+      nil -> error
+      level -> %{error | error_detail: level}
+    end
+  end
+
+  defp with_error_detail(%Error{} = error, _frame), do: error
 
   defp step_error(step, frame, type, message, status \\ nil) do
     Error.new(type, message,
@@ -5253,7 +5271,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # (`skipped_to/1`, `side_nodes/2`). With no Close to land below (a save
   # check refuses that), the refusal fails as with `fail`.
   defp skipped_to_after(step, frame, type, message, refusal) do
-    error = plugin_error(step, frame, type, message, refusal)
+    error = step |> plugin_error(frame, type, message, refusal) |> with_error_detail(frame)
 
     case close_path(frame.pipeline, step.id) do
       nil ->

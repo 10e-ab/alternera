@@ -5,10 +5,11 @@ defmodule AlterneraProxy.Plugins.Configuration do
   spool threshold, how a large body is recorded, whether the exchange and
   its pipeline executions are recorded, whether its response body is
   recorded decompressed, whether its Request steps' calls carry a
-  `traceparent`, and what is redacted before it is stored. It also replaces
+  `traceparent`, what is redacted before it is stored, and how much a
+  failed exchange's error answer tells (`error_detail`). It also replaces
   a reverse site's `send_server_timing`.
 
-  Settings hold up to fourteen keys,
+  Settings hold up to fifteen keys,
 
       %{"retry_policy" => "safe", "timeout_ms" => 30000, "protocol_preference" => "http1",
         "spool_threshold_bytes" => 262144, "large_body_recording" => "file",
@@ -16,7 +17,7 @@ defmodule AlterneraProxy.Plugins.Configuration do
         "response_decompression" => true, "send_server_timing" => false,
         "pipeline_calls_send_traceparent" => true, "redact_headers" => ["x-api-key"],
         "redact_query_params" => ["sig"], "redact_request_body" => ["secret=\\w+"],
-        "redact_response_body" => []}
+        "redact_response_body" => [], "error_detail" => "pipeline"}
 
   read by `Configuration.Overrides`, which keeps the value ranges and the
   2025-10 legacy vocabulary. A value it cannot read is refused on a write
@@ -35,7 +36,7 @@ defmodule AlterneraProxy.Plugins.Configuration do
     id: "configuration",
     name: "Configuration",
     description:
-      "Replaces the tenant's retry policy, read timeout, upstream protocol, spool threshold, large-body recording, recording, response decompression or pipeline call traceparent, adds to its redaction, or replaces a reverse site's Server-Timing, for the requests the pipeline matches.",
+      "Replaces the tenant's retry policy, read timeout, upstream protocol, spool threshold, large-body recording, recording, response decompression, pipeline call traceparent or error answer detail, adds to its redaction, or replaces a reverse site's Server-Timing, for the requests the pipeline matches.",
     feature: :configuration_plugin
 
   alias AlterneraProxy.Plugins.Configuration.Overrides
@@ -168,6 +169,10 @@ defmodule AlterneraProxy.Plugins.Configuration do
       list_field(
         "redact_response_body",
         "Regular expressions added to the tenant's `redact_body_patterns` for the exchange's response body only. Each must compile. Applied even when the tenant's redaction is off."
+      ),
+      enum_field(
+        "error_detail",
+        "Replaces the tenant's `pipeline_error_detail` for the answer the exchange sends when a pipeline step that runs after this one fails and nothing handles it: `none` names nothing internal, `pipeline` adds the pipeline and step, `full` also the call a Request step made and the upstream's own message. It may be lower or higher than the tenant's. An On error or a catch that reads `error.answer` sees the answer at this level."
       )
     ]
   end

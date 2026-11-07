@@ -7,6 +7,7 @@ defmodule AlterneraProxy.Plugins.Configuration.OverridesTest do
   """
   use ExUnit.Case, async: true
 
+  alias AlterneraProxy.Pipelines.ErrorAnswer
   alias AlterneraProxy.Plugins.Configuration.Overrides
   alias AlterneraProxy.Proxy.Streaming.RetryPolicy
 
@@ -125,7 +126,7 @@ defmodule AlterneraProxy.Plugins.Configuration.OverridesTest do
                   large_body_recording record_exchange record_execution
                   response_decompression send_server_timing
                   pipeline_calls_send_traceparent redact_headers redact_query_params
-                  redact_request_body redact_response_body)
+                  redact_request_body redact_response_body error_detail)
     end
 
     test "an invalid value is described like the others" do
@@ -173,6 +174,36 @@ defmodule AlterneraProxy.Plugins.Configuration.OverridesTest do
 
       assert {%{}, [{"large_body_recording", "spill_to_file"}]} =
                Overrides.parse(%{"large_body_recording" => "spill_to_file"})
+    end
+  end
+
+  describe "error_detail" do
+    test "reads the error answer's three levels, in any case, and atoms" do
+      for {raw, level} <- [{"none", :none}, {"Pipeline", :pipeline}, {" full ", :full}] do
+        assert {%{error_detail: ^level}, []} = Overrides.parse(%{"error_detail" => raw})
+      end
+
+      assert {%{error_detail: :full}, []} = Overrides.parse(%{error_detail: :full})
+    end
+
+    test "its values are the error answer's levels" do
+      assert Overrides.values("error_detail") ==
+               Enum.map(ErrorAnswer.levels(), &Atom.to_string/1)
+    end
+
+    test "the no-override spellings keep the tenant's, anything else is invalid" do
+      for spelling <- ["", "auto", "default", "tenant_default", nil] do
+        assert {%{}, []} = Overrides.parse(%{"error_detail" => spelling}), inspect(spelling)
+      end
+
+      assert {%{}, [{"error_detail", "verbose"}]} =
+               Overrides.parse(%{"error_detail" => "verbose"})
+
+      assert {%{}, [{"error_detail", 2}]} = Overrides.parse(%{"error_detail" => 2})
+    end
+
+    test "stored/2 gives the spelling back" do
+      assert Overrides.stored(:error_detail, :pipeline) == "pipeline"
     end
   end
 

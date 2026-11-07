@@ -1297,7 +1297,7 @@ does not name `sdk:`.
   `describe/1` reads `Response: each of resultSet1 → 30 fields` and
   `Response: Lua, 12 lines`.
 * *Configuration* (`configuration`, feature `configuration_plugin`) holds
-  up to fourteen keys parsed by `Plugins.Configuration.Overrides`. Five
+  up to fifteen keys parsed by `Plugins.Configuration.Overrides`. Five
   replace a forwarding or storage setting:
   `retry_policy` (`disabled`, `safe`, `idempotent`, `all_methods`),
   `timeout_ms` (1000 to 600000), `protocol_preference` (`http1` or
@@ -1330,7 +1330,14 @@ does not name `sdk:`.
   `http1_only`, `http2_only`, `http2_preferred`, and `prefer_http2`) is
   mapped onto today's values; an unknown key or a value the parser cannot
   read makes `init/1` refuse the settings rather than guess, and `load/1`
-  skip that key and keep the rest. Its request
+  skip that key and keep the rest. `error_detail` (`none`, `pipeline`,
+  `full`, parsed to atoms) stands in for the tenant's
+  `pipeline_error_detail`, lower or higher: `Runner`'s `fail_step/4`
+  stamps the exchange's `error_detail` directive so far on the failing
+  step's `Runner.Error` (`error.error_detail`, `with_error_detail/2`; an
+  error already stamped keeps its level, so a called pipeline's failure
+  keeps the level it failed under), and so does a refusal skipped to
+  After. A failure no step raised carries none. Its request
   phase never changes the message: it returns the parsed values as
   directives and as `summary.overrides`.
 * *Authorize* (`authorize`, feature `auth_profiles`) stands on the
@@ -4862,7 +4869,9 @@ it, and a missed one must not go out as some other answer.
 
 The answer is built once, where the stop is made, by
 `Runner.fail_closed_answer/3`: `Pipelines.ErrorAnswer.build/4` on the
-error, the tenant's `pipeline_error_detail` (`Settings.get_pipeline_error_detail/1`,
+error, the error's own `error_detail` (a Configuration step's, stamped
+when the step failed; the outermost error's for a cause chain), else the
+tenant's `pipeline_error_detail` (`Settings.get_pipeline_error_detail/1`,
 one `:ets.lookup_element` on the settings cache, read only on this path),
 the request's `id` (the exchange's record id, the one the monitor shows)
 and the stop's `fail_closed_type`. The places are `with_fail_closed_type/4`

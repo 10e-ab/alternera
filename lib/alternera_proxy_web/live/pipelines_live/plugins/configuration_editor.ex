@@ -8,7 +8,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
   response body is recorded decompressed, whether a reverse site adds its
   Server-Timing, whether pipeline calls carry a traceparent, and the header
   names, query parameter names and request and response body patterns
-  redacted in what is recorded. Each is optional ("Use Tenant Default", "Use
+  redacted in what is recorded, and how much the error answer of a failed
+  exchange tells. Each is optional ("Use Tenant Default", "Use
   Site Default" or an empty list leaves the key out). Values and ranges are
   `Plugins.Configuration.Overrides`'.
 
@@ -50,7 +51,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
     {"redact_headers", "redact-headers"},
     {"redact_query_params", "redact-query-params"},
     {"redact_request_body", "redact-request-body"},
-    {"redact_response_body", "redact-response-body"}
+    {"redact_response_body", "redact-response-body"},
+    {"error_detail", "error-detail"}
   ]
 
   # The fields typed as whole numbers. A value that is not one is kept as
@@ -157,7 +159,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
           class="mt-2 space-y-3 group-data-[collapsed]/code:hidden"
         >
           <p class="text-xs text-gray-500 dark:text-gray-300">
-            Replace the tenant's retry policy, read timeout, upstream protocol preference, spool threshold, large-body recording, recording and pipeline call traceparent settings, add to its redaction, and replace a reverse site's Server-Timing, for requests matching this pipeline.
+            Replace the tenant's retry policy, read timeout, upstream protocol preference, spool threshold, large-body recording, recording, pipeline call traceparent and error answer detail settings, add to its redaction, and replace a reverse site's Server-Timing, for requests matching this pipeline.
           </p>
           <p
             :if={@invalid != []}
@@ -403,6 +405,40 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor do
             >
               Regular expressions; every match in the response body is stored as [REDACTED], added to the tenant's body patterns. Applied even when the tenant's redaction is off.
             </.list_field>
+
+            <div>
+              <label
+                for={"#{@prefix}-error-detail"}
+                class="block text-xs font-medium text-gray-700 dark:text-gray-300"
+              >
+                Error answer detail
+              </label>
+              <select
+                id={"#{@prefix}-error-detail"}
+                name={"#{@prefix}-error-detail"}
+                phx-change="change"
+                phx-target={@myself}
+                aria-describedby={"#{@prefix}-error-detail-help"}
+                class="alternera-input-sm w-full"
+              >
+                <option value="">Use Tenant Default</option>
+                <option value="none" selected={@overrides[:error_detail] == :none}>
+                  None - the error's code, a fixed message and the request id
+                </option>
+                <option value="pipeline" selected={@overrides[:error_detail] == :pipeline}>
+                  Pipeline - also the pipeline, the step and the error's own message
+                </option>
+                <option value="full" selected={@overrides[:error_detail] == :full}>
+                  Full - also the call a Request step made and the upstream's own message
+                </option>
+              </select>
+              <p
+                id={"#{@prefix}-error-detail-help"}
+                class="text-xs text-gray-500 dark:text-gray-300 mt-1"
+              >
+                How much the error answer tells when a step that runs after this one fails and nothing handles it, in place of the tenant's Pipeline error detail. May be lower or higher than the tenant's.
+              </p>
+            </div>
           </div>
         </div>
       </div>
