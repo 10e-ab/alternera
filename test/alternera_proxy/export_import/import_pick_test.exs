@@ -88,12 +88,19 @@ defmodule AlterneraProxy.ExportImport.ImportPickTest do
     end
 
     test "a picked change stays as it is saved", ctx do
-      for mode <- [:update_existing, :overwrite_all] do
-        assert {:ok, %{pipelines: %{updated: 1}}} =
+      # The first import writes the change left in (X-keep); the second
+      # finds it there and changes nothing.
+      for {mode, counts} <- [
+            update_existing: %{updated: 1, unchanged: 0},
+            overwrite_all: %{updated: 0, unchanged: 1}
+          ] do
+        assert {:ok, %{pipelines: written}} =
                  Importer.apply_import(ctx.yaml, ctx.tenant.id, mode,
                    actor: ctx.user,
                    picks: %{ctx.key => ["step:extra", "setting:priority"]}
                  )
+
+        assert Map.take(written, [:updated, :unchanged]) == counts
 
         moved = reload(ctx)
         assert step_ids(moved) == ["keep"]

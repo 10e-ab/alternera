@@ -66,6 +66,9 @@ defmodule AlterneraProxyWeb.ImportReleaseTest do
 
     assert has_element?(view, "#import-release-notice", "Moved set")
     refute has_element?(view, "#import-mode-form")
+    # The comparison counts against what is live; the tiles, against what
+    # is saved, are not shown.
+    refute has_element?(view, "#import-preview-tiles")
 
     view |> element("button[phx-click='apply_import']") |> render_click()
 

@@ -82,7 +82,7 @@ defmodule AlterneraProxy.ExportImport.UnknownPluginImportTest do
     capture_log(fn -> Importer.apply_import(document, t.id, :create_only) end)
 
     capture_log(fn ->
-      assert {:ok, %{pipelines: %{updated: 1}}} =
+      assert {:ok, %{pipelines: %{unchanged: 1, updated: 0}}} =
                Importer.apply_import(document, t.id, :overwrite_all)
     end)
 

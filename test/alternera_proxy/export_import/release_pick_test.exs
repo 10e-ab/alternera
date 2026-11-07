@@ -96,6 +96,25 @@ defmodule AlterneraProxy.ExportImport.ReleasePickTest do
     assert Map.has_key?(file, ctx.other_key)
   end
 
+  test "a save that is not live is noted only when the file differs from it", ctx do
+    moved_key = to_string(ctx.live.id)
+
+    # Saved in prod since it went live, and not what the file holds.
+    ctx.live
+    |> Ash.Changeset.for_update(:update, %{priority: 7}, actor: ctx.user, tenant: ctx.prod.id)
+    |> Ash.update!(tenant: ctx.prod.id)
+
+    assert {:ok, %{drafts: drafts}} = Importer.pick_sides(ctx.yaml, ctx.prod.id, actor: ctx.user)
+    assert Map.keys(drafts) == [moved_key]
+
+    # The file imported: what is saved is now the file, still not live.
+    assert {:ok, %{release: _number}} =
+             Importer.apply_import(ctx.yaml, ctx.prod.id, :create_only, actor: ctx.user)
+
+    assert {:ok, %{drafts: drafts}} = Importer.pick_sides(ctx.yaml, ctx.prod.id, actor: ctx.user)
+    assert drafts == %{}
+  end
+
   test "a pipeline left out is not written, a picked change stays as it is live", ctx do
     moved_key = to_string(ctx.live.id)
 

@@ -304,7 +304,13 @@ defmodule AlterneraProxyWeb.ImportLive do
             <%!-- The settings the import changes, those left out not
                   counted; listed under the tiles. --%>
             <% total_settings = settings_count(@preview, @settings_left_out) %>
-            <div class="grid grid-cols-4 gap-4 mb-6">
+            <%!-- A release file has its own counts, against what is live,
+                  in the comparison below: these compare with what is saved. --%>
+            <div
+              :if={!@preview[:release]}
+              id="import-preview-tiles"
+              class="grid grid-cols-4 gap-4 mb-6"
+            >
               <div class="bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-700 rounded-lg p-4 text-center">
                 <p class="text-2xl font-bold text-green-600 dark:text-green-400">
                   {total_create}
@@ -619,6 +625,9 @@ defmodule AlterneraProxyWeb.ImportLive do
                 <div class="text-xs text-gray-700 dark:text-gray-300 space-y-1">
                   <p>Created: {Map.get(@results.tests, :created, 0)}</p>
                   <p>Updated: {Map.get(@results.tests, :updated, 0)}</p>
+                  <p id="import-results-tests-unchanged">
+                    Unchanged: {Map.get(@results.tests, :unchanged, 0)}
+                  </p>
                   <p>Skipped: {Map.get(@results.tests, :skipped, 0)}</p>
                   <p>Failed: {Map.get(@results.tests, :failed, 0)}</p>
                 </div>
@@ -637,6 +646,9 @@ defmodule AlterneraProxyWeb.ImportLive do
                 <div class="text-xs text-gray-700 dark:text-gray-300 space-y-1">
                   <p>Created: {Map.get(@results.pipelines, :created, 0)}</p>
                   <p>Updated: {Map.get(@results.pipelines, :updated, 0)}</p>
+                  <p id="import-results-pipelines-unchanged">
+                    Unchanged: {Map.get(@results.pipelines, :unchanged, 0)}
+                  </p>
                   <p>Skipped: {Map.get(@results.pipelines, :skipped, 0)}</p>
                   <p>Failed: {Map.get(@results.pipelines, :failed, 0)}</p>
                 </div>
