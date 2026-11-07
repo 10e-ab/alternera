@@ -36,6 +36,9 @@ defmodule AlterneraProxy.Testing.TestsStorage do
   # How long a failed read answers for: the stale status (or `:not_found`)
   # it had, re-armed for this long, or the failure itself when it had none.
   @failed_read_ttl_ms 5_000
+  # How long a read may take when a stale status or a failed read stands
+  # behind it: past it the read is given up and that answers.
+  @fallback_read_ms 2_000
 
   @doc """
   Initialize ETS cache for compilation status.
@@ -146,8 +149,9 @@ defmodule AlterneraProxy.Testing.TestsStorage do
     case check_status_cache(tenant_id) do
       {:ok, _} = result -> result
       {:error, :not_found} = result -> result
-      :miss -> fetch_and_cache_status(tenant_id, nil)
-      {:stale, stale} -> fetch_and_cache_status(tenant_id, stale)
+      :miss -> fetch_and_cache_status(tenant_id, nil, false)
+      {:stale, stale} -> fetch_and_cache_status(tenant_id, stale, true)
+      :failed_before -> fetch_and_cache_status(tenant_id, nil, true)
       # A query failure, from a cache entry written before only successes and
       # :not_found were cached. Without this clause it raised CaseClauseError,
       # which `H2HolderCodec.match_before_dispatch/3` rescues as a miss — so a
@@ -163,7 +167,8 @@ defmodule AlterneraProxy.Testing.TestsStorage do
   defp cacheable_status?(_), do: false
 
   # A fresh row answers; an expired one stays in the table as the stale
-  # answer a failed read falls back to (`fetch_and_cache_status/2`).
+  # answer a failed read falls back to (`fetch_and_cache_status/3`), and an
+  # expired failure says the last read failed, so the next one is bounded.
   defp check_status_cache(tenant_id) do
     if :ets.whereis(@compilation_status_cache) == :undefined do
       :miss
@@ -173,7 +178,7 @@ defmodule AlterneraProxy.Testing.TestsStorage do
           cond do
             System.monotonic_time(:millisecond) < expiry -> result
             cacheable_status?(result) -> {:stale, result}
-            true -> :miss
+            true -> :failed_before
           end
 
         [] ->
@@ -182,12 +187,19 @@ defmodule AlterneraProxy.Testing.TestsStorage do
     end
   end
 
-  defp fetch_and_cache_status(tenant_id, stale) do
+  # `bounded?` when a stale status or a read that failed a moment ago stands
+  # behind this one: with the database away a read waits out the pool's
+  # queue (seconds), so it gets `@fallback_read_ms` and is then given up.
+  defp fetch_and_cache_status(tenant_id, stale, bounded?) do
+    read = fn ->
+      TestCompilationStatus.by_tenant(tenant_id,
+        actor: AlterneraProxy.SystemActor.new(),
+        tenant: tenant_id
+      )
+    end
+
     result =
-      case TestCompilationStatus.by_tenant(tenant_id,
-             actor: AlterneraProxy.SystemActor.new(),
-             tenant: tenant_id
-           ) do
+      case if(bounded?, do: read_within(read), else: read.()) do
         {:ok, [status]} ->
           {:ok, status}
 
@@ -211,6 +223,16 @@ defmodule AlterneraProxy.Testing.TestsStorage do
     # one the failure itself answers for that while (until 2026-11-02 it was
     # never cached, and every request paid the read).
     cache_status(tenant_id, result, stale)
+  end
+
+  defp read_within(read) do
+    task = Task.async(read)
+
+    case Task.yield(task, @fallback_read_ms) || Task.shutdown(task, :brutal_kill) do
+      {:ok, outcome} -> outcome
+      {:exit, reason} -> {:error, {:exit, reason}}
+      nil -> {:error, {:timeout, @fallback_read_ms}}
+    end
   end
 
   defp cache_status(tenant_id, result, stale) do
