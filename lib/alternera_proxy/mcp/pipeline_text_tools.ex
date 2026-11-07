@@ -93,7 +93,7 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
              "be true once the pipeline does what the user asked, in its expectations. Then " <>
              "check_pipeline_text with the text and these tests until tests_passed. A value " <>
              "masked for you shows as masked:…; in an expectation it stands for that value. " <>
-             recipes_hint(exchange_words(exchange))
+             recipes_hint(exchange_words(exchange), context.tenant)
        }
        |> with_script_starters(drawn.draft, context.tenant)
        |> with_rules(context.tenant, if(pipeline.id, do: :stored, else: :new))}
@@ -266,7 +266,8 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
         "The pipeline has no tests. tests_template is one to fill in: name it for what it " <>
           "proves, make its request one the pipeline takes and its expectations what the user " <>
           "asked for, then pass it as tests (beside text) to check_pipeline_text and " <>
-          "save_pipeline_text. " <> recipes_hint(step_words(pipeline))
+          "save_pipeline_text. " <>
+          recipes_hint(step_words(pipeline), Map.get(pipeline, :tenant_id))
     }
   end
 
@@ -276,11 +277,11 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
       note:
         "To change a test, write it under its name in tests (fields left out stay as " <>
           "stored) and pass tests to check_pipeline_text and save_pipeline_text. " <>
-          recipes_hint(step_words(pipeline))
+          recipes_hint(step_words(pipeline), Map.get(pipeline, :tenant_id))
     }
 
-  defp recipes_hint(words) do
-    case RecipeIndex.match(words) do
+  defp recipes_hint(words, tenant_id) do
+    case RecipeIndex.match(words, tenant_id) do
       [] ->
         @recipes_hint
 

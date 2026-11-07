@@ -768,6 +768,10 @@ config :alternera_proxy, :settings_cache_hooks, AlterneraProxy.Application.Setti
 config :alternera_proxy, :pipelines_hooks, AlterneraProxy.Application.PipelinesHooks
 config :alternera_proxy, :testing_hooks, AlterneraProxy.Application.TestingHooks
 
+# What `ExportImport` asks of `Mcp`, which sits above it (`AlterneraProxy.ExportImport.Hooks`):
+# a recipe's import runs its check.
+config :alternera_proxy, :export_import_hooks, AlterneraProxy.Application.ExportImportHooks
+
 # The Throttle and Circuit breaker gates the containers reach (`AlterneraProxy.Pipelines.Guards`),
 # one per kind, from the shipped alternera_plugin_throttle and
 # alternera_plugin_circuit_breaker packages; checked at boot.

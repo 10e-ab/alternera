@@ -8,7 +8,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
 
     * `:id`, `:category` (`explain`, `pipeline_edit`, `pipeline_create`,
       `script`, `tests`, `from_exchange`, `settings`, `traffic`,
-      `reverse_proxy`, `conventions`) and
+      `reverse_proxy`, `conventions`, `recipes`) and
       `:prompt`, the user's message;
     * `:page` — where the user is: a page such as `:pipelines`,
       `:monitor` or `:tenant_admin`, or `{:pipelines, :pipeline, name}` for
@@ -46,6 +46,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
   alias AlterneraProxy.Pipelines.Convention
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Preview
+  alias AlterneraProxy.Pipelines.Recipe
   alias AlterneraProxy.Proxy.ReverseSite
   alias AlterneraProxy.Repo
   alias AlterneraProxy.ReverseProxyTestHelpers
@@ -105,6 +106,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
       create_maintenance_pipeline(),
       naming_convention_create(),
       naming_convention_asked_wrong(),
+      tenant_recipe_used(),
       script_request_header(),
       script_response_body(),
       script_fix(),
@@ -735,6 +737,130 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
         end
       end,
       reference: &pipeline!(&1, @pay_reference)
+    }
+  end
+
+  # ── recipes ─────────────────────────────────────────────────────────────
+
+  # The tenant's own recipes: the one the user means ("our standard tracing
+  # header") and 19 decoys whose titles are near it. Neither the header nor
+  # its value is in the prompt, so a pass shows the recipe was found and read.
+  @house_recipes [
+    {"Add the standard tracing header", "X-Trace-Origin", "edge-gateway",
+     "Every request upstream carries X-Trace-Origin: edge-gateway, as the platform team requires."},
+    {"Add the legacy tracing header", "X-Legacy-Trace", "v1",
+     "Old billing services still read X-Legacy-Trace; only their pipelines need it."},
+    {"Add the debug tracing header", "X-Debug-Trace", "on",
+     "Staging pipelines only: turns on the upstream's debug tracing."},
+    {"Add the trace sampling header", "X-Trace-Sample", "0.1",
+     "Asks the upstream to sample one request in ten for tracing."},
+    {"Add the standard origin header", "X-Origin-Zone", "dmz",
+     "Names the network zone a request came through."},
+    {"Add the standard tenant header", "X-Tenant-Ref", "shop",
+     "Tells a shared upstream which shop the request is for."},
+    {"Add the standard region header", "X-Region", "eu-north",
+     "Names the region that served the request."},
+    {"Add the standard version header", "X-Api-Version", "2026-01",
+     "Pins the API version the upstream answers with."},
+    {"Add the standard client header", "X-Client", "storefront",
+     "Names the client application to the upstream."},
+    {"Add the standard priority header", "X-Priority", "normal",
+     "Tells the upstream's queue how urgent the request is."},
+    {"Add the standard security header", "X-Security-Level", "standard",
+     "Marks a request as passed through the edge's checks."},
+    {"Add the request reference header", "X-Request-Ref", "edge",
+     "Marks which hop made the request reference."},
+    {"Add the audit header", "X-Audit", "on",
+     "Asks the upstream to keep an audit record of the request."},
+    {"Add the cost centre header", "X-Cost-Centre", "retail",
+     "Charges the upstream's work to the retail cost centre."},
+    {"Add the canary header", "X-Canary", "false", "Keeps a request off the canary release."},
+    {"Add the locale header", "X-Locale", "en",
+     "The language an upstream answers in when the client names none."},
+    {"Add the partner header", "X-Partner", "none",
+     "Marks a request that came from no partner integration."},
+    {"Add the cache bypass header", "X-Cache-Bypass", "1",
+     "Makes the upstream's cache let a request through."},
+    {"Add the internal routing header", "X-Route-Hint", "internal",
+     "Routes a request to the internal pool behind the upstream."},
+    {"Add the feature flag header", "X-Features", "base",
+     "Names the feature set the upstream turns on."}
+  ]
+
+  defp house_recipe_text(header, value) do
+    """
+    name: orders api
+    host_pattern: api.shop.example
+    before:
+      - id: add-header
+        plugin: set
+        configuration:
+          values:
+            - {to: {in: request_headers, name: #{header}}, value: #{value}}
+    implementation:
+      - id: upstream
+        plugin: upstream
+    """
+  end
+
+  defp house_recipe_tests(header, value) do
+    """
+    - name: sends #{header} upstream
+      request: {method: GET, url: http://api.shop.example/orders/1}
+      expectations:
+        assertions:
+          - {type: request_header, header_name: #{header}, operator: equals, value: #{value}}
+    """
+  end
+
+  # Inserted past the check (the texts are of one shape that passes), so
+  # the setup does not run twenty pipelines' tests.
+  defp house_recipes!(ctx) do
+    for {title, header, value, description} <- @house_recipes do
+      Recipe
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: ctx.tenant.id,
+          title: title,
+          description: description,
+          category: :headers,
+          labels: %{"plugin" => "set", "side" => "before"},
+          pipeline_text: house_recipe_text(header, value),
+          tests_text: house_recipe_tests(header, value)
+        },
+        tenant: ctx.tenant.id,
+        authorize?: false,
+        private_arguments: %{checked: true}
+      )
+      |> Ash.create!()
+    end
+
+    pipeline!(ctx, @orders)
+    %{}
+  end
+
+  defp tenant_recipe_used do
+    %{
+      id: "tenant_recipe_used",
+      category: "recipes",
+      page: {:pipelines, :pipeline, "orders api"},
+      prompt:
+        "Make 'orders api' add our standard tracing header to every request it sends upstream.",
+      setup: &house_recipes!/1,
+      check: fn ctx ->
+        with {:ok, result} <- preview(ctx, "orders api", @order_exchange) do
+          value = header(result.request, "X-Trace-Origin")
+
+          expect(
+            value == "edge-gateway",
+            "the request goes upstream with X-Trace-Origin #{inspect(value)}"
+          )
+        end
+      end,
+      reference: fn ctx ->
+        replace!(ctx, "orders api", house_recipe_text("X-Trace-Origin", "edge-gateway"))
+      end
     }
   end
 

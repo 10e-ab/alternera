@@ -6,6 +6,7 @@ defmodule AlterneraProxyWeb.ExportController do
   alias AlterneraProxy.ExportImport.{Archive, Exporter}
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Recipes
   alias AlterneraProxy.Testing.Test, as: TestResource
   alias AlterneraProxy.Testing.TestMasking
 
@@ -107,18 +108,21 @@ defmodule AlterneraProxyWeb.ExportController do
 
   @doc """
   Export everything as ZIP, the tests masked for an actor who may not see
-  this tenant's recorded data unmasked. Pipelines and tenant settings hold no
-  recorded values, so they export the same regardless of `scope`.
+  this tenant's recorded data unmasked. Pipelines, recipes and tenant
+  settings hold no recorded values, so they export the same regardless of
+  `scope`. The recipes are every one the tenant has, stale ones included
+  (`Pipelines.Recipes.list/1`, which every member may read).
   """
   def export_all(conn, %{"tenant_id" => tenant_id}) do
     actor = get_actor(conn)
 
     with {:ok, tests} <- Ash.read(TestResource, actor: actor, tenant: tenant_id),
          {:ok, pipelines} <- Ash.read(Pipeline, actor: actor, tenant: tenant_id),
-         {:ok, tenant} <- Ash.get(AlterneraProxy.Accounts.Tenant, tenant_id, actor: actor) do
+         {:ok, tenant} <- Ash.get(AlterneraProxy.Accounts.Tenant, tenant_id, actor: actor),
+         {:ok, recipes} <- Recipes.list(tenant_id) do
       scope = MaskingAccess.scope(actor, tenant_id)
 
-      case Archive.create_archive(tests, pipelines, tenant, scope: scope) do
+      case Archive.create_archive(tests, pipelines, tenant, scope: scope, recipes: recipes) do
         {:ok, zip} -> send_zip(conn, zip, "export-#{sanitize(tenant.name)}.zip")
         {:error, reason} -> conn |> put_status(500) |> json(%{error: reason})
       end

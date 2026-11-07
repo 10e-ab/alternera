@@ -624,8 +624,8 @@ session must stick to one node.
   `ScenarioExecution` row the run creates (one per environment), minted
   by the controller and handed to `ScenarioExecutor`, so a caller can poll
   them.
-* `ExportController` and `ImportController` move tests, pipelines and tenant
-  settings as YAML, or as a ZIP archive for bulk operations, through
+* `ExportController` and `ImportController` move tests, pipelines, recipes
+  and tenant settings as YAML, or as a ZIP archive for bulk operations, through
   `ExportImport.Exporter` and `Importer`; `ExportImport.Format` versions
   the file format and migrates older exports forward. A pipeline document
   is written through `OrderedMap`, which ranks its keys in
@@ -646,11 +646,33 @@ session must stick to one node.
   none of the file's access blocks: a pipeline the tenant has, by id or
   name, keeps its `access_groups`, `access_proxy_users` and
   `access_scopes`, and a new one gets empty ones. Version 7 adds a pipeline's tests under `tests`
-  (`Testing.PipelineTests.export_tests/2`, read back by `PipelineTests.import_tests`). A `routing_rule`
+  (`Testing.PipelineTests.export_tests/2`, read back by `PipelineTests.import_tests`). Version 8
+  adds the tenant's recipes (`Pipelines.Recipe`), which only Export All
+  passes to `Archive.create_archive/4` (`recipes:`, every one from
+  `Recipes.list/1`, stale ones included): one `recipes/<slug>.yaml` each
+  (`Exporter.export_recipe/1`: the fields without the id, the source
+  pipeline or `checked_at`), counted in `meta.yaml`'s `resource_counts`.
+  A recipe holding a mask token, which the resource refuses on save, is
+  logged and left out rather than written. `Format.migrate/2` from 7
+  empties the document's `:recipes`. The importer matches a recipe by
+  slug (the title's slug when the file has none): `create_only` skips
+  one the tenant has, the other modes replace it whole when a field
+  differs and count it `unchanged` otherwise, and the preview's summary
+  counts `create`, `replace` and `skip`, with a warning when the new ones
+  pass `Recipe.max_per_tenant/0`. Apply writes them last, after the
+  pipelines and settings the check runs among, through
+  `ExportImport.Hooks` (`:export_import_hooks`,
+  `Application.ExportImportHooks`) to `Mcp.RecipeCheck.import_create/3`
+  and `import_replace/3`, since `Mcp` depends on `ExportImport`; a
+  recipe whose check fails lands `stale` and is listed under the group's
+  `landed_stale`, and one the action refuses (the cap, a policy) is a
+  failure under `errors`. `include_recipes` (API, MCP `import_apply`, the
+  page's Recipes tick, which follows the pipelines' tenant admin role)
+  leaves them out. A `routing_rule`
   document or a `rules/` archive entry, written before pipelines, is
   refused rather than migrated. The exporter covers
-  tests, pipelines and settings only; certificate material is deliberately
-  excluded. Input that starts with a ZIP signature is an archive and is
+  tests, pipelines, recipes and settings only; certificate material is
+  deliberately excluded. Input that starts with a ZIP signature is an archive and is
   never tried as YAML. `ExportImport.Archive` reads its directory with
   `:zip.table/1` and refuses more than 10,000 entries or more than 100 MB
   of declared size before inflating anything, then inflates each entry
@@ -661,7 +683,7 @@ session must stick to one node.
   some forty times a document's size in memory, so what reaches it is
   bounded too: `Importer` refuses a YAML file over 10 MB without parsing
   it, and `Archive` refuses an archive with a YAML entry (`meta.yaml`,
-  `settings.yaml`, anything under `pipelines/` or `tests/`) declared over
+  `settings.yaml`, anything under `pipelines/`, `tests/` or `recipes/`) declared over
   1 MB. The exporter keeps those entries small, since a text body over
   64 KB and every binary body go to `bodies/`. Both mount
   `Plugs.AuthorizeTenant`, which answers through

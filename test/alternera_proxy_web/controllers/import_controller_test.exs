@@ -8,6 +8,8 @@ defmodule AlterneraProxyWeb.ImportControllerTest do
 
   alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.ExportImport.Archive
+  alias AlterneraProxy.Pipelines.Recipe
+  alias AlterneraProxy.Pipelines.Recipes
   alias AlterneraProxy.Testing.Test, as: TestResource
 
   setup %{conn: conn} do
@@ -48,7 +50,34 @@ defmodule AlterneraProxyWeb.ImportControllerTest do
     {:ok, full_zip} = Archive.create_archive([test], [], source)
     {:ok, tests_only_zip} = Archive.create_archive([test], [], source, include_settings: false)
 
-    %{conn: conn, target: target, full_zip: full_zip, tests_only_zip: tests_only_zip}
+    # A recipe, written past its check: it lands stale on the target (its
+    # test never ran), which is enough to see it travel.
+    recipe =
+      Recipe
+      |> Ash.Changeset.for_create(
+        :create,
+        %{
+          tenant_id: source.id,
+          title: "Archived recipe",
+          description: "Travels with Export All.",
+          pipeline_text: "name: archived recipe\n",
+          tests_text: "- name: a test\n"
+        },
+        tenant: source.id,
+        authorize?: false,
+        private_arguments: %{checked: true}
+      )
+      |> Ash.create!()
+
+    {:ok, recipes_zip} = Archive.create_archive([], [], source, recipes: [recipe])
+
+    %{
+      conn: conn,
+      target: target,
+      full_zip: full_zip,
+      tests_only_zip: tests_only_zip,
+      recipes_zip: recipes_zip
+    }
   end
 
   defp apply_archive(conn, target, zip, extra \\ %{}) do
@@ -121,5 +150,39 @@ defmodule AlterneraProxyWeb.ImportControllerTest do
     assert %{"error" => error} = json_response(conn, 400)
     assert error =~ "include_settings"
     assert recording_mode(target) == :record_all
+  end
+
+  test "an archive's recipes land, and include_recipes=false leaves them out", %{
+    conn: conn,
+    target: target,
+    recipes_zip: zip
+  } do
+    left_out = apply_archive(conn, target, zip, %{"include_recipes" => "false"})
+
+    assert %{"data" => %{"results" => %{"recipes" => %{"created" => 0}}}} =
+             json_response(left_out, 200)
+
+    assert Recipes.list(target.id) == {:ok, []}
+
+    conn = apply_archive(conn, target, zip)
+
+    assert %{"data" => %{"results" => %{"recipes" => recipes}}} = json_response(conn, 200)
+    assert recipes["created"] == 1
+    assert recipes["failed"] == 0
+    assert [stale] = recipes["landed_stale"]
+    assert stale =~ "Archived recipe"
+    assert {:ok, [%{slug: "archived_recipe", stale: true}]} = Recipes.list(target.id)
+  end
+
+  test "include_recipes that is not a boolean is a 400", %{
+    conn: conn,
+    target: target,
+    recipes_zip: zip
+  } do
+    conn = apply_archive(conn, target, zip, %{"include_recipes" => "maybe"})
+
+    assert %{"error" => error} = json_response(conn, 400)
+    assert error =~ "include_recipes"
+    assert Recipes.list(target.id) == {:ok, []}
   end
 end

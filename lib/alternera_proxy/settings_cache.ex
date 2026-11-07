@@ -336,6 +336,42 @@ defmodule AlterneraProxy.SettingsCache do
   end
 
   @doc """
+  A tenant's recipes that are not stale, as `Pipelines.Recipes` cached
+  them: `{:ok, recipes}`, or `:miss` when they are not cached on this
+  node. An entry of its own, `{:recipes, tenant_id}`, kept like the
+  conventions' (`get_conventions/1`).
+  """
+  @spec get_recipes(String.t()) :: {:ok, list()} | :miss
+  def get_recipes(tenant_id) do
+    case :ets.lookup(table_name(), {:recipes, normalize_tenant_id(tenant_id)}) do
+      [{_, recipes}] -> {:ok, recipes}
+      [] -> :miss
+    end
+  rescue
+    ArgumentError -> :miss
+  end
+
+  @doc "Caches a tenant's recipes (`get_recipes/1`)."
+  @spec put_recipes(String.t(), list()) :: :ok
+  def put_recipes(tenant_id, recipes) when is_list(recipes) do
+    :ets.insert(table_name(), {{:recipes, normalize_tenant_id(tenant_id)}, recipes})
+    :ok
+  rescue
+    ArgumentError ->
+      Logger.warning("Settings cache table missing; recipes of #{tenant_id} not cached")
+      :ok
+  end
+
+  @doc "Drops a tenant's cached recipes, so the next read loads them again."
+  @spec drop_recipes(String.t()) :: :ok
+  def drop_recipes(tenant_id) do
+    :ets.delete(table_name(), {:recipes, normalize_tenant_id(tenant_id)})
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  @doc """
   Refresh the cache from database. Called when settings are updated.
   """
   def refresh do
@@ -617,6 +653,7 @@ defmodule AlterneraProxy.SettingsCache do
     :ets.delete(table, {:settings, normalized_id})
     :ets.delete(table, {:body_matching_enabled, normalized_id})
     :ets.delete(table, {:conventions, normalized_id})
+    :ets.delete(table, {:recipes, normalized_id})
     :ets.match_delete(table, {{:setting, normalized_id, :_}, :_})
   end
 
@@ -659,9 +696,10 @@ defmodule AlterneraProxy.SettingsCache do
 
     Enum.each(stale_keys, &delete_settings(table, &1))
 
-    # Each tenant's conventions are read again at their next check, so a
-    # change another node wrote is seen here within one refresh.
+    # Each tenant's conventions and recipes are read again at their next
+    # use, so a change another node wrote is seen here within one refresh.
     :ets.match_delete(table, {{:conventions, :_}, :_})
+    :ets.match_delete(table, {{:recipes, :_}, :_})
   end
 
   # Private Functions

@@ -29,7 +29,7 @@ Queues, from `config/config.exs`:
 Three plugins run: `Oban.Met` for the dashboard's metrics, a pruner that
 keeps sixty days of completed jobs, and `Oban.Plugins.Cron`. The crontab
 behind the cadences below lives in `config/runtime.exs`, not
-`config.exs`, because one entry reads `TEST_STALENESS_CRON` at boot. Each instance also starts a private
+`config.exs`, because two entries read `TEST_STALENESS_CRON` and `RECIPE_STALENESS_CRON` at boot. Each instance also starts a private
 `local_only` queue at boot, concurrency five, for the Observatory runs
 pinned to it (<<boot-and-supervision>>).
 
@@ -129,6 +129,18 @@ pinned to it (<<boot-and-supervision>>).
   Staleness" button enqueues nothing — it calls the worker's `perform/1`
   inline from a `Task` in the LiveView node — and runs on every tier,
   though turning off the free `:test_staleness` feature stops both.
+
+| `Workers.RecipeStalenessChecker`
+| daily tick (`23 3 * * *`), then per tenant
+| The tick enqueues one job per tenant that has rows in
+  `pipeline_recipes`; each job runs `Mcp.RecipeCheck.recheck_tenant/1`,
+  which re-runs every recipe's check (its pipeline and tests as
+  `check_pipeline_text` takes them, as the system actor) and writes
+  `stale`, `stale_reason` and `checked_at` through the recipe's
+  `:record_check` action, which keeps no version. A stale recipe leaves
+  `Pipelines.Recipes.for_tenant/1`. `RECIPE_STALENESS_CRON` overrides the
+  schedule. The worker is a boundary of its own, because the check lives
+  in `Mcp`, which depends on `Workers`.
 
 | `Workers.CandidateSweepWorker`
 | on demand

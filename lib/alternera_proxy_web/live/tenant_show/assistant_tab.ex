@@ -11,6 +11,11 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantTab do
     * **Context**: what the assistant gives a model to read in this tenant,
       part by part with its size, and the tenant's notes for the assistant
       (`AlterneraProxyWeb.TenantShow.ContextSection`).
+    * **Recipes**: the tenant's own pipeline recipes, their editor, a
+      search as a model runs it and their history
+      (`AlterneraProxyWeb.TenantShow.RecipesSection`). `recipe_from`, from
+      the page's `recipe_from` parameter, opens its editor filled from a
+      pipeline.
 
   `AlterneraProxyWeb.TenantShowLive` shows the tab while the installation
   is licensed for the assistant (`Assistant.Availability.licensed?/0`) and
@@ -21,7 +26,12 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantTab do
 
   use AlterneraProxyWeb, :live_component
 
-  alias AlterneraProxyWeb.TenantShow.{AssistantSection, ContextSection, ConventionsSection}
+  alias AlterneraProxyWeb.TenantShow.{
+    AssistantSection,
+    ContextSection,
+    ConventionsSection,
+    RecipesSection
+  }
 
   @impl true
   def update(assigns, socket) do
@@ -31,6 +41,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantTab do
      |> assign(:tenant, assigns.tenant)
      |> assign(:current_user, assigns.current_user)
      |> assign(:is_tenant_admin, Map.get(assigns, :is_tenant_admin, false))
-     |> assign(:active, Map.get(assigns, :active, "settings"))}
+     |> assign(:active, Map.get(assigns, :active, "settings"))
+     |> assign(:recipe_from, Map.get(assigns, :recipe_from))}
   end
 end

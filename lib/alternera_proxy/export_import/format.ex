@@ -47,11 +47,18 @@ defmodule AlterneraProxy.ExportImport.Format do
       `tests`: each test's input, stubs, expectations, ignore rules and
       store seed (`Testing.PipelineTests.export_tests/2`). An older
       document has none, and imports without touching a pipeline's tests.
+    * 8 — an archive carries the tenant's pipeline recipes
+      (`Pipelines.Recipe`) under `recipes/`: each one's title, slug,
+      description, category, labels, pipeline and tests texts, and
+      whether it was stale with the reason (`Exporter.export_recipe/1`).
+      A version 7 document has none: the importer's document gets an
+      empty `:recipes` list (`no_recipes/1`), whatever entries an older
+      archive happened to hold.
   """
 
   alias AlterneraProxy.Pipelines.Sections
 
-  @current_version 7
+  @current_version 8
 
   # A name `body` or `content_type` not preceded by a dot nor part of a
   # longer name: what the old globals were read as.
@@ -88,6 +95,8 @@ defmodule AlterneraProxy.ExportImport.Format do
   # A version 6 document has no tests: nothing to convert.
   def migrate(data, 6), do: migrate(data, 7)
 
+  def migrate(data, 7), do: data |> no_recipes() |> migrate(8)
+
   def migrate(_data, version) when not is_integer(version) or version < 1 do
     {:error, "Invalid format version: #{inspect(version)}"}
   end
@@ -96,6 +105,12 @@ defmodule AlterneraProxy.ExportImport.Format do
     {:error,
      "Unsupported format version #{version}. This system supports up to version #{@current_version}. Please upgrade."}
   end
+
+  # Version 7 → 8, on the importer's parsed document (the one map here
+  # with `:recipes`): a version 7 document has no recipes. Any other map
+  # comes back as it is.
+  defp no_recipes(%{recipes: _} = data), do: %{data | recipes: []}
+  defp no_recipes(data), do: data
 
   @twinned_lists ["ignored_hosts", "recorded_hosts", "save_large_payload_to_file_domains"]
 

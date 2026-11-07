@@ -20,9 +20,18 @@ defmodule AlterneraProxy.Pipelines.RecipeIndex do
   note (`match/1`). It lives beside the pipelines rather than with the
   MCP tools because the assistant's conversation reads it too, and the
   MCP tools depend on the assistant.
+
+  A tenant's own recipes (`Pipelines.Recipe`, the ones that are not
+  stale, through the per-node cache of `Pipelines.Recipes.for_tenant/1`)
+  join the shipped ones wherever a function takes `tenant_id`: their
+  slugs are `tenant/<slug>`, they come after the shipped ones in a list,
+  and a search or a hint ranks them first on a tie, so a tenant's own
+  way of doing a thing wins over the shipped one that scores the same.
   """
 
+  alias AlterneraProxy.Pipelines.Recipe
   alias AlterneraProxy.Pipelines.RecipeIndex.Source
+  alias AlterneraProxy.Pipelines.Recipes
   alias AlterneraProxy.TextSearch
 
   @docs Path.expand("../mcp/docs", __DIR__)
@@ -62,9 +71,52 @@ defmodule AlterneraProxy.Pipelines.RecipeIndex do
   @spec entries() :: [entry()]
   def entries, do: @entries
 
-  @doc "The recipe `slug`, or nil."
-  @spec fetch(String.t()) :: entry() | nil
-  def fetch(slug), do: Enum.find(@entries, &(&1.slug == slug))
+  @doc "Every shipped recipe, then the tenant's own that are not stale, by title."
+  @spec entries(String.t() | nil) :: [entry()]
+  def entries(tenant_id), do: @entries ++ tenant_entries(tenant_id)
+
+  @doc "The tenant's own recipes that are not stale, by title, as entries."
+  @spec tenant_entries(String.t() | nil) :: [entry()]
+  def tenant_entries(nil), do: []
+  def tenant_entries(tenant_id), do: tenant_id |> Recipes.for_tenant() |> Enum.map(&entry/1)
+
+  @doc """
+  A tenant's recipe as an index entry: slug `tenant/<slug>`, and a text
+  laid out as a shipped recipe's section, its pipeline then its tests.
+  """
+  @spec entry(Recipe.t()) :: entry()
+  def entry(%Recipe{} = recipe) do
+    %{
+      slug: "tenant/" <> recipe.slug,
+      title: recipe.title,
+      description: recipe.description,
+      category: to_string(recipe.category),
+      labels: Map.new(recipe.labels || %{}, fn {key, value} -> {to_string(key), value} end),
+      topic: "tenant",
+      index?: true,
+      text:
+        "##### #{recipe.title}\n\n#{recipe.description}\n\n" <>
+          "```yaml\n#{String.trim_trailing(recipe.pipeline_text)}\n```\n\n" <>
+          "```yaml\n#{String.trim_trailing(recipe.tests_text)}\n```"
+    }
+  end
+
+  @doc """
+  The recipe `slug`, shipped or (`tenant/<slug>`) the tenant's own, or
+  nil. A bare slug no shipped recipe has is looked up among the tenant's.
+  """
+  @spec fetch(String.t(), String.t() | nil) :: entry() | nil
+  def fetch(slug, tenant_id \\ nil)
+
+  def fetch("tenant/" <> _rest = slug, tenant_id),
+    do: Enum.find(tenant_entries(tenant_id), &(&1.slug == slug))
+
+  # A shipped slug first; then the tenant's of that slug, which a model
+  # asks for without its `tenant/` (each local eval run did so first).
+  def fetch(slug, tenant_id) do
+    Enum.find(@entries, &(&1.slug == slug)) ||
+      if tenant_id, do: fetch("tenant/" <> slug, tenant_id)
+  end
 
   @doc """
   The recipe `slug` as `get_pipeline_guide` serves it (topic
@@ -84,7 +136,8 @@ defmodule AlterneraProxy.Pipelines.RecipeIndex do
   @doc """
   The recipes that fit `query` best, best first, at most `limit` (default
   3), each scoring at least `min_score` (default 1). Ties keep file order.
-  `text?: false` leaves the section's text out of the score.
+  `text?: false` leaves the section's text out of the score. With
+  `tenant_id`, the tenant's own recipes are searched too, first on a tie.
   """
   @spec search(String.t(), keyword()) :: [entry()]
   def search(query, opts \\ []) do
@@ -97,7 +150,8 @@ defmodule AlterneraProxy.Pipelines.RecipeIndex do
         []
 
       tokens ->
-        @entries
+        opts[:tenant_id]
+        |> candidates()
         |> Enum.with_index()
         |> Enum.map(fn {entry, position} -> {score(entry, tokens, text?), position, entry} end)
         |> Enum.filter(fn {score, _position, _entry} -> score >= min_score end)
@@ -106,6 +160,9 @@ defmodule AlterneraProxy.Pipelines.RecipeIndex do
         |> Enum.map(&elem(&1, 2))
     end
   end
+
+  # The tenant's own first, so a tie in the score goes to them.
+  defp candidates(tenant_id), do: tenant_entries(tenant_id) ++ @entries
 
   # A plural finds its singular too: "answers" is no prefix of "Answer".
   defp tokens(query) do
@@ -141,19 +198,21 @@ defmodule AlterneraProxy.Pipelines.RecipeIndex do
   name beside it (`PageContext.api_message/3`): a word of it in a title,
   or two in descriptions, categories or labels.
   """
-  @spec hint(String.t()) :: [entry()]
-  def hint(text), do: search(text, limit: 2, min_score: @hint_min, text?: false)
+  @spec hint(String.t(), String.t() | nil) :: [entry()]
+  def hint(text, tenant_id \\ nil),
+    do: search(text, limit: 2, min_score: @hint_min, text?: false, tenant_id: tenant_id)
 
   @doc """
   At most two recipes whose category and labels fit `words` (a pipeline's
   plugins, sides and parts, as `get_pipeline_text` gathers them), best
   first: those with the most of them, two at least.
   """
-  @spec match([String.t()]) :: [entry()]
-  def match(words) do
+  @spec match([String.t()], String.t() | nil) :: [entry()]
+  def match(words, tenant_id \\ nil) do
     words = words |> Enum.flat_map(&TextSearch.words/1) |> Enum.uniq()
 
-    @entries
+    tenant_id
+    |> candidates()
     |> Enum.with_index()
     |> Enum.map(fn {entry, position} ->
       tags = entry |> tags() |> TextSearch.words()

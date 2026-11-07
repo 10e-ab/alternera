@@ -49,6 +49,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
 
   on_mount {AlterneraProxyWeb.LiveUserAuth, :live_user_required}
 
+  alias AlterneraProxy.Assistant.Availability
   alias AlterneraProxy.Editing.Sessions
   alias AlterneraProxy.Matching
   alias AlterneraProxy.Pipelines
@@ -4860,6 +4861,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
     socket
     |> assign(:pipeline_write_access, access)
     |> assign(:can_write_pipelines, can_write?)
+    # A row's Save as recipe: a recipe is written by the role that writes a
+    # pipeline (`Pipelines.Recipe`'s policies), on the tenant page's
+    # Assistant tab, which exists while the assistant is licensed.
+    |> assign(:can_save_recipes, can_write? and Availability.licensed?())
     |> assign(:pipelines_tree_ctx, %{
       can_write?: can_write?,
       can_write_tests?:

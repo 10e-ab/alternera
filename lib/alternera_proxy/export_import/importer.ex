@@ -13,7 +13,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   alias AlterneraProxy.Accounts.ProxyUser
   alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.ErrorMessage
-  alias AlterneraProxy.ExportImport.{Archive, Exporter, Format}
+  alias AlterneraProxy.ExportImport.{Archive, Exporter, Format, Hooks}
   alias AlterneraProxy.HostPattern.Upgrade
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.CallTargets
@@ -25,6 +25,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.Recipe
+  alias AlterneraProxy.Pipelines.RecipeIndex
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.SiteUpstream
   alias AlterneraProxy.Pipelines.Step
@@ -713,7 +715,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
   Applies an import with the specified mode.
 
   Returns `{:ok, results}` or `{:error, reason}`. `results` counts what
-  happened per group (`:tests`, `:pipelines`, `:settings`), and each group's
+  happened per group (`:tests`, `:pipelines`, `:settings`, `:recipes`), and each group's
   `:errors` lists one `"<name>: <reason>"` line per failed entry, in the
   order the file has them.
 
@@ -730,6 +732,14 @@ defmodule AlterneraProxy.ExportImport.Importer do
   import before anything is written. `:leave_out_tests` holds the keys of
   the tests not to import, `:leave_out_settings` the settings sections
   (`"masking"`) and fields (`"masking.mask_headers"`) to leave as they are.
+
+  `:include_tests`, `:include_pipelines`, `:include_settings` and
+  `:include_recipes` (each `true` by default) leave a whole group out.
+  A recipe (format version 8) is matched by its slug: created when the
+  tenant has none, skipped under Create only when it has one, and
+  replaced otherwise (`import_recipes/5`). Its check runs again here and a
+  recipe that fails it lands `stale` with the reason, listed under the
+  group's `:landed_stale`; it is never refused for that.
   """
   def apply_import(data, tenant_id, mode, opts \\ []) do
     actor = opts[:actor]
@@ -756,12 +766,22 @@ defmodule AlterneraProxy.ExportImport.Importer do
           errors: [],
           landed_disabled: []
         },
-        settings: %{updated: 0, unchanged: 0, failed: 0, errors: []}
+        settings: %{updated: 0, unchanged: 0, failed: 0, errors: []},
+        recipes: %{
+          created: 0,
+          updated: 0,
+          unchanged: 0,
+          skipped: 0,
+          failed: 0,
+          errors: [],
+          landed_stale: []
+        }
       }
 
       include_tests = Keyword.get(opts, :include_tests, true)
       include_pipelines = Keyword.get(opts, :include_pipelines, true)
       include_settings = Keyword.get(opts, :include_settings, true)
+      include_recipes = Keyword.get(opts, :include_recipes, true)
 
       results =
         if include_tests, do: import_tests(parsed, tenant_id, mode, actor, results), else: results
@@ -776,6 +796,13 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
       results =
         if include_settings, do: import_settings(parsed, tenant_id, actor, results), else: results
+
+      # Last: a recipe's check runs among the pipelines and under the
+      # settings the import has just written.
+      results =
+        if include_recipes,
+          do: import_recipes(parsed, tenant_id, mode, actor, results),
+          else: results
 
       Logger.info("Import completed for tenant #{tenant_id}: #{inspect(results)}")
 
@@ -1221,6 +1248,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
     {tests, test_errors} = documents(tests, "test")
     {pipelines, pipeline_errors} = documents(pipelines, "pipeline")
+    {recipes, recipe_errors} = archive |> Map.get(:recipes, []) |> documents("recipe")
 
     old_rule_errors =
       if Map.get(archive, :routing_rules?, false), do: [@routing_rules_refusal], else: []
@@ -1236,7 +1264,9 @@ defmodule AlterneraProxy.ExportImport.Importer do
       settings: settings,
       pipelines: pipelines,
       tests: resolved_tests,
-      errors: old_rule_errors ++ test_errors ++ pipeline_errors ++ settings_errors
+      recipes: recipes,
+      errors:
+        old_rule_errors ++ test_errors ++ pipeline_errors ++ recipe_errors ++ settings_errors
     }
   end
 
@@ -1353,6 +1383,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       settings: nil,
       pipelines: [],
       tests: [decode_inline_bodies(data)],
+      recipes: [],
       errors: []
     }
   end
@@ -1363,6 +1394,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       settings: nil,
       pipelines: [data],
       tests: [],
+      recipes: [],
       errors: []
     }
   end
@@ -1373,6 +1405,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       settings: nil,
       pipelines: List.wrap(data["pipelines"]),
       tests: [],
+      recipes: [],
       release: Map.take(data, ["name", "note", "number", "exported_at"]),
       errors: []
     }
@@ -1389,6 +1422,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       settings: nil,
       pipelines: [],
       tests: [],
+      recipes: [],
       errors: [@routing_rules_refusal]
     }
   end
@@ -1399,6 +1433,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       settings: data,
       pipelines: [],
       tests: [],
+      recipes: [],
       errors: []
     }
   end
@@ -1412,6 +1447,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       settings: nil,
       pipelines: [],
       tests: [],
+      recipes: [],
       errors: [unrecognised_error(data["resource_type"])]
     }
   end
@@ -1422,6 +1458,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       settings: nil,
       pipelines: [],
       tests: [],
+      recipes: [],
       errors: [unrecognised_error(nil)]
     }
   end
@@ -1471,12 +1508,15 @@ defmodule AlterneraProxy.ExportImport.Importer do
     settings_summary =
       if parsed.settings, do: %{update: 1}, else: %{update: 0}
 
+    {recipe_summary, recipe_changes, recipe_errors, recipe_warnings} =
+      preview_recipes(Map.get(parsed, :recipes, []), tenant_id, mode)
+
     errors =
       errors ++
         parsed.errors ++
-        test_errors ++ pipeline_errors ++ context_read_errors(refused)
+        test_errors ++ pipeline_errors ++ recipe_errors ++ context_read_errors(refused)
 
-    changes = test_changes ++ pipeline_changes
+    changes = test_changes ++ pipeline_changes ++ recipe_changes
 
     warnings =
       warnings ++
@@ -1489,7 +1529,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
         unresolved_call_warnings(parsed.pipelines, tenant_id) ++
         unresolved_proxy_user_warnings(parsed.pipelines, tenant_id) ++
         unresolved_access_user_warnings(parsed.pipelines, tenant_id) ++
-        landing_warnings(pipeline_changes)
+        landing_warnings(pipeline_changes) ++
+        recipe_warnings
 
     preview = %{
       format_version: parsed.format_version,
@@ -1500,6 +1541,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
       summary: %{
         tests: test_summary,
         pipelines: pipeline_summary,
+        recipes: recipe_summary,
         settings: settings_summary
       },
       changes: changes,
@@ -2169,6 +2211,195 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
   defp normalize_value(val) when is_atom(val), do: to_string(val)
   defp normalize_value(val), do: val
+
+  # ---- Recipes (format 8) ----------------------------------------------------
+
+  # The fields of a recipe the file states and an import writes; `stale`
+  # and `stale_reason` are the source's, and the check decides them here.
+  @recipe_fields ~w(title slug description category labels pipeline_text tests_text)
+
+  # The tenant's recipes by slug, stale ones included.
+  defp tenant_recipes(tenant_id) do
+    case Ash.read(Recipe, authorize?: false, tenant: tenant_id) do
+      {:ok, recipes} ->
+        {:ok, Map.new(recipes, &{&1.slug, &1})}
+
+      {:error, error} ->
+        Logger.error("Failed to read the recipes of tenant #{tenant_id}: #{inspect(error)}")
+        {:error, "The recipes here could not be read."}
+    end
+  end
+
+  # A recipe of the file as the action takes it: the stated fields, the
+  # slug made from the title when the file has none.
+  defp recipe_attrs(data) do
+    attrs =
+      for key <- @recipe_fields, Map.has_key?(data, key), into: %{} do
+        {String.to_existing_atom(key), data[key]}
+      end
+
+    # A hand-edited file may write no labels as `labels:` or `labels: []`;
+    # the recipe stores them as `%{}`, so they compare and save as that.
+    attrs =
+      case attrs do
+        %{labels: empty} when empty in [nil, []] -> %{attrs | labels: %{}}
+        _ -> attrs
+      end
+
+    case attrs do
+      %{slug: slug} when is_binary(slug) and slug != "" -> attrs
+      %{title: title} when is_binary(title) -> Map.put(attrs, :slug, RecipeIndex.slug(title))
+      _ -> attrs
+    end
+  end
+
+  defp recipe_name(data), do: data["title"] || data["slug"]
+
+  # What a replace would change, field by field (`%{from:, to:}`); empty
+  # when the recipe here holds what the file does.
+  defp recipe_diff(attrs, existing) do
+    Enum.reduce(attrs, %{}, fn {key, value}, acc ->
+      put_change(acc, Atom.to_string(key), value, Map.get(existing, key))
+    end)
+  end
+
+  # The file's recipes against the tenant's, matched by slug: created when
+  # it has none, skipped under Create only or when it holds the same,
+  # replaced otherwise. `{summary, changes, errors, warnings}`.
+  defp preview_recipes([], _tenant_id, _mode), do: {%{create: 0, replace: 0, skip: 0}, [], [], []}
+
+  defp preview_recipes(recipes, tenant_id, mode) do
+    empty = %{create: 0, replace: 0, skip: 0}
+
+    case tenant_recipes(tenant_id) do
+      {:ok, by_slug} ->
+        {summary, changes, errors} =
+          Enum.reduce(recipes, {empty, [], []}, fn data, {sum, ch, errs} ->
+            case preview_recipe(data, by_slug, mode) do
+              {:error, message} -> {sum, ch, [message | errs]}
+              {count, nil} -> {Map.update!(sum, count, &(&1 + 1)), ch, errs}
+              {count, change} -> {Map.update!(sum, count, &(&1 + 1)), [change | ch], errs}
+            end
+          end)
+
+        {summary, Enum.reverse(changes), Enum.reverse(errors),
+         recipe_cap_warnings(summary, map_size(by_slug)) ++ duplicate_slug_warnings(recipes)}
+
+      {:error, message} ->
+        {empty, [], [message], []}
+    end
+  end
+
+  defp preview_recipe(data, by_slug, mode) do
+    attrs = recipe_attrs(data)
+    existing = Map.get(by_slug, attrs[:slug])
+
+    cond do
+      not is_binary(data["title"]) ->
+        {:error, "Recipe #{inspect(data["slug"])}: missing required field: title"}
+
+      is_nil(existing) ->
+        {:create, recipe_change(data, :create, %{})}
+
+      mode == :create_only ->
+        {:skip, nil}
+
+      true ->
+        case recipe_diff(attrs, existing) do
+          diff when map_size(diff) == 0 -> {:skip, nil}
+          diff -> {:replace, recipe_change(data, :replace, diff)}
+        end
+    end
+  end
+
+  defp recipe_change(data, action, diff),
+    do: %{resource_type: "recipe", name: recipe_name(data), action: action, diff: diff}
+
+  defp recipe_cap_warnings(%{create: creates}, existing) do
+    max = Recipe.max_per_tenant()
+    over = existing + creates - max
+
+    if over > 0 do
+      [
+        "#{over} of the file's new recipes would pass the #{max} a tenant may have: " <>
+          "the last #{over} will fail to import"
+      ]
+    else
+      []
+    end
+  end
+
+  # Only a hand-edited file holds two recipes of one slug (an export
+  # writes one per slug); the first imports and the rest fail on it.
+  defp duplicate_slug_warnings(recipes) do
+    recipes
+    |> Enum.map(&recipe_attrs(&1)[:slug])
+    |> Enum.frequencies()
+    |> Enum.filter(fn {slug, count} -> is_binary(slug) and count > 1 end)
+    |> Enum.map(fn {slug, count} ->
+      "The file holds #{count} recipes with the slug #{slug}: the first is imported and " <>
+        "the others fail, since a tenant's recipe slugs are unique"
+    end)
+  end
+
+  # The recipes are written through `ExportImport.Hooks` (`Mcp.RecipeCheck`),
+  # which checks each one first and lands a failing one `stale`.
+  defp import_recipes(parsed, tenant_id, mode, actor, results) do
+    case Map.get(parsed, :recipes, []) do
+      [] ->
+        results
+
+      recipes ->
+        case tenant_recipes(tenant_id) do
+          {:ok, by_slug} ->
+            Enum.reduce(recipes, results, fn data, acc ->
+              attrs = recipe_attrs(data)
+              existing = Map.get(by_slug, attrs[:slug])
+              import_recipe(existing, mode, {data, attrs}, tenant_id, actor, acc)
+            end)
+
+          # Logged by `tenant_recipes/1`.
+          {:error, message} ->
+            Enum.reduce(recipes, results, &count_failure(&2, :recipes, recipe_name(&1), message))
+        end
+    end
+  end
+
+  defp import_recipe(nil, _mode, {data, attrs}, tenant_id, actor, acc) do
+    attrs
+    |> Hooks.import_recipe_create(tenant_id, actor)
+    |> count_recipe_write(:created, data, acc)
+  end
+
+  defp import_recipe(_existing, :create_only, _file, _tenant_id, _actor, acc),
+    do: update_in(acc, [:recipes, :skipped], &(&1 + 1))
+
+  defp import_recipe(existing, _mode, {data, attrs}, _tenant_id, actor, acc) do
+    if recipe_diff(attrs, existing) == %{} do
+      update_in(acc, [:recipes, :unchanged], &(&1 + 1))
+    else
+      existing
+      |> Hooks.import_recipe_replace(attrs, actor)
+      |> count_recipe_write(:updated, data, acc)
+    end
+  end
+
+  defp count_recipe_write({:ok, recipe}, count, _data, acc) do
+    acc = update_in(acc, [:recipes, count], &(&1 + 1))
+
+    if recipe.stale do
+      line = "#{recipe.title}: #{recipe.stale_reason}"
+      update_in(acc, [:recipes, :landed_stale], &(&1 ++ [line]))
+    else
+      acc
+    end
+  end
+
+  defp count_recipe_write({:error, error}, _count, data, acc) do
+    name = recipe_name(data)
+    Logger.warning("Failed to import recipe #{inspect(name)}: #{inspect(error)}")
+    count_failure(acc, :recipes, name, one_line(error))
+  end
 
   # Import execution
 

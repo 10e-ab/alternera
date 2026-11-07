@@ -583,6 +583,14 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       "tenant_show/context_section.html.heex"
     ),
     tab.(
+      :tenant_assistant_recipes,
+      @tenant_assistant_bar,
+      "recipes",
+      "/tenants/:id?tenants_tab=assistant&assistant_tab=recipes",
+      :assistant_recipes,
+      "tenant_show/recipes_section.html.heex"
+    ),
+    tab.(
       :tenant_notifications,
       @tenant_bar,
       "notifications",

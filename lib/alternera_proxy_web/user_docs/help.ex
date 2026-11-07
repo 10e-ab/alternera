@@ -84,11 +84,12 @@ defmodule AlterneraProxyWeb.UserDocs.Help do
     # The tenant page's sidebar entries that are not one settings group.
     caller_sign_in: {"reverse-proxy", "asking-callers-to-sign-in"},
     usage_plans: {"reverse-proxy", "limiting-how-often-each-caller-calls"},
-    # The Assistant tab (`TenantShow.AssistantTab`) and its Conventions and
-    # Context sub-tabs.
+    # The Assistant tab (`TenantShow.AssistantTab`) and its Conventions,
+    # Context and Recipes sub-tabs.
     tenant_assistant: {"assistant", "tenant-settings"},
     conventions: {"assistant", "conventions"},
     assistant_context: {"assistant", "context-and-notes"},
+    assistant_recipes: {"assistant", "recipes"},
     tenant_api: {"api", "api-keys"},
     tenant_members: {"members-and-proxy-users", "members-and-roles"},
     proxy_users: {"members-and-proxy-users", "proxy-users"},

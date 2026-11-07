@@ -25,6 +25,10 @@ pattern-matched dispatch instead of a loop over the tenant's definitions.
   their compiled and cached form and the check every write of a
   pipeline, a test or a variable runs against them.
 
+| `Pipelines.Recipe`, `Pipelines.Recipes`, `Mcp.RecipeCheck`
+| A tenant's own recipes (table `pipeline_recipes`), their cached list
+  and the check that saves one only with a passing test.
+
 | `Plugin`, `Pipelines.PluginRegistry`, `Plugins.Rewrite`, `Plugins.Transform`, `Plugins.Transform.Settings`, `Plugins.Configuration`, `Plugins.Authorize`, `Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`, `Plugins.ForEach`
 | The plugin behaviour, the registry of installed plugins, the built-in
   plugins and the settings Rewrite and Transform share. Validate JSON
@@ -1410,6 +1414,58 @@ turns that off; the test environment does, so a fixture tenant does not
 refuse every pipeline a test saves over MCP. The migration
 `SeedPipelineNeedsTestConvention` gave every tenant that existed before
 the same rule.
+
+[[pipeline-recipes]]
+*Recipes.* A tenant's own recipes are rows of `Pipelines.Recipe` (table
+`pipeline_recipes`, at most 200 a tenant, each change kept as a
+`Recipe.Version` with its actor): a title of at most 80 characters, a
+slug made from it by `RecipeIndex.slug/1` and unique in the tenant, a
+description of at most 200 characters, a category, labels, a pipeline
+text of at most 4,096 bytes and a tests text of at most 2,048. A recipe
+is kept only with a test that passes on it, and that check
+(`PipelineTextTools.check/2`, the texts as a new pipeline among the
+tenant's stored ones) is in `Mcp`, which `Pipelines` may not call; so
+`Mcp.RecipeCheck` runs it, then the create or update with the private
+argument `checked`, and the resource refuses a create, or an update of
+either text, without it. A failing check refuses the save, except an
+import's, which lands `stale` with the reason. A text named as a stored
+pipeline is checked under another name, since the check refuses a new
+pipeline that copies a stored one's name. A tests text holding a masked
+value (`MaskToken`) is refused by the resource itself.
+Export All carries the recipes (format version 8) and an import runs
+`import_create/3` or `import_replace/3` through `ExportImport.Hooks`
+(<<programmatic-surfaces>>).
+`Pipelines.Recipes.for_tenant/1` keeps the tenant's recipes that are not
+stale, by title, in `SettingsCache` under `{:recipes, tenant_id}`,
+dropped by a write and by the cache's full refresh as the conventions'
+entry is. Like theirs, the fill reads and then puts: a write that drops
+the entry between the two leaves the rows from before it cached until
+the next full refresh (`Settings.Defaults.settings_refresh_ms/0`). Only
+the model's index reads this list; a save, the check and an export read
+the table. The 200 is counted before the insert, without a lock, so
+creates at the same moment can pass it by a few.
+`Workers.RecipeStalenessChecker` re-runs every check nightly
+(<<background-jobs>>).
+
+`RecipeIndex` takes the tenant: `entries/1`, `fetch/2`, `search/2`
+(`tenant_id:`), `hint/2` and `match/2` read `Recipes.for_tenant/1` on
+each call and put the tenant's entries before the shipped ones, slugged
+`tenant/<slug>` with topic `tenant`, so on an equal score the sort,
+which keeps that order, gives the tenant's first. `fetch/2` serves a
+bare slug that no shipped recipe has from the tenant's, since a model
+asks for `recipe:<slug>` without the `tenant/`. `get_pipeline_guide`
+passes the call's tenant to all of them; the `recipes` topic
+(`PipelineGuide.recipes/1`) appends a "This tenant's recipes" index,
+one line each, while the topic's JSON stays 160 bytes under the
+`recipes_topic` budget, and ends with how many more there are and that
+a `query` finds them. Three MCP tools work on the rows through
+`Mcp.RecipeTools`: `list_recipes` (the tenant's, stale ones marked,
+then the shipped), `save_recipe` (texts, or `pipeline_id` for a stored
+pipeline's text and stored tests, through `RecipeCheck`) and
+`delete_recipe`; reads for any role, writes for `tenant_admin`. Of the
+three the assistant is offered only `save_recipe`, and its call waits
+for the user's card (`ToolScope.needs_card/0`): it finds recipes
+through `get_pipeline_guide`, and a delete is left to a person.
 
 [[pipeline-runner]]
 ==== The runner

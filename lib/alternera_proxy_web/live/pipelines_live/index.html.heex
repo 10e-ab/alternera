@@ -737,6 +737,27 @@
                         />
                         <span>{if @can_write_pipelines, do: "Edit", else: "Pipeline"}</span>
                       </.link>
+                      <%!-- A recipe from the pipeline and its stored tests: the
+                           tenant page's Recipes sub-tab opens its editor filled,
+                           to check and save there. --%>
+                      <.link
+                        :if={
+                          @can_save_recipes and
+                            Map.has_key?(@pipeline_test_status, to_string(pipeline.id))
+                        }
+                        id={"pipeline-menu-save-recipe-#{pipeline.id}"}
+                        navigate={
+                          ~p"/tenants/#{@tenant_id}?#{[tenants_tab: "assistant", assistant_tab: "recipes", recipe_from: pipeline.id]}"
+                        }
+                        data-no-expand
+                        class="alternera-menu-item"
+                      >
+                        <.icon
+                          name="hero-book-open"
+                          class="w-4 h-4 mr-2 text-indigo-600 dark:text-indigo-400"
+                        />
+                        <span>Save as recipe…</span>
+                      </.link>
                       <button
                         :if={@can_write_pipelines}
                         id={"pipeline-menu-delete-#{pipeline.id}"}

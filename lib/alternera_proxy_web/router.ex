@@ -298,6 +298,9 @@ defmodule AlterneraProxyWeb.Router do
         :get_pipeline_text,
         :check_pipeline_text,
         :save_pipeline_text,
+        :list_recipes,
+        :save_recipe,
+        :delete_recipe,
         # Pipeline releases tools
         :list_pipeline_releases,
         :create_pipeline_release,

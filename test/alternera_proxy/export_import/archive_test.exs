@@ -6,6 +6,8 @@ defmodule AlterneraProxy.ExportImport.ArchiveTest do
   alias AlterneraProxy.ExportImport.Archive
   alias AlterneraProxy.ExportImport.Format
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Recipe
+  alias AlterneraProxy.Pipelines.RecipeIndex
   alias AlterneraProxy.Testing.Test, as: TestResource
 
   setup do
@@ -101,14 +103,79 @@ defmodule AlterneraProxy.ExportImport.ArchiveTest do
       assert length(contents.tests) == 1
     end
 
+    test "writes the recipes it is given to recipes/ and counts them", %{tenant: tenant} do
+      recipes =
+        for title <- ["Add a trace header", "Drop the cookie"] do
+          %Recipe{
+            tenant_id: tenant.id,
+            title: title,
+            slug: RecipeIndex.slug(title),
+            description: "One line.",
+            category: :headers,
+            labels: %{"plugin" => "set"},
+            pipeline_text: "name: #{title}\nbefore: []\n",
+            tests_text: "- name: it works\n  request: {method: GET}\n",
+            stale: title == "Drop the cookie",
+            stale_reason: if(title == "Drop the cookie", do: "a test fails")
+          }
+        end
+
+      {:ok, zip_binary} = Archive.create_archive([], [], tenant, recipes: recipes)
+      {:ok, contents} = Archive.extract_archive(zip_binary)
+
+      assert contents.meta["resource_counts"]["recipes"] == 2
+
+      {:ok, entries} = :zip.unzip(zip_binary, [:memory])
+      names = Enum.map(entries, fn {name, _} -> to_string(name) end)
+      assert "recipes/add_a_trace_header.yaml" in names
+      assert "recipes/drop_the_cookie.yaml" in names
+
+      by_slug = Map.new(contents.recipes, &{&1["slug"], &1})
+      trace = by_slug["add_a_trace_header"]
+      assert trace["resource_type"] == "recipe"
+      assert trace["format_version"] == Format.current_version()
+      assert trace["category"] == "headers"
+      assert trace["labels"] == %{"plugin" => "set"}
+      # The texts come back byte for byte.
+      assert trace["pipeline_text"] == "name: Add a trace header\nbefore: []\n"
+      assert trace["tests_text"] == "- name: it works\n  request: {method: GET}\n"
+      refute trace["stale"]
+      refute Map.has_key?(trace, "id")
+      refute Map.has_key?(trace, "source_pipeline_id")
+
+      assert by_slug["drop_the_cookie"]["stale"] == true
+      assert by_slug["drop_the_cookie"]["stale_reason"] == "a test fails"
+    end
+
+    test "a recipe holding a masked value is left out and not counted", %{tenant: tenant} do
+      masked = %Recipe{
+        tenant_id: tenant.id,
+        title: "Leaky",
+        slug: "leaky",
+        description: "Holds a token.",
+        category: :other,
+        labels: %{},
+        pipeline_text: "name: leaky\n",
+        tests_text: "- name: leaks\n  value: masked:0123abcd\n"
+      }
+
+      {:ok, zip_binary} = Archive.create_archive([], [], tenant, recipes: [masked])
+      {:ok, contents} = Archive.extract_archive(zip_binary)
+
+      assert contents.recipes == []
+      assert contents.meta["resource_counts"]["recipes"] == 0
+    end
+
     test "handles empty tests and pipelines", %{tenant: tenant} do
       assert {:ok, zip_binary} = Archive.create_archive([], [], tenant)
       {:ok, contents} = Archive.extract_archive(zip_binary)
 
       assert contents.tests == []
       assert contents.pipelines == []
+      assert contents.recipes == []
       assert contents.meta["resource_counts"]["tests"] == 0
       assert contents.meta["resource_counts"]["pipelines"] == 0
+      assert contents.meta["resource_counts"]["recipes"] == 0
     end
   end
 

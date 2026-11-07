@@ -91,6 +91,43 @@ defmodule AlterneraProxyWeb.ImportLive.RecordPick do
     """
   end
 
+  # ---- Recipes ---------------------------------------------------------------
+
+  attr :changes, :list, required: true, doc: "the preview's recipe changes"
+
+  @doc """
+  The file's new recipes and the ones it replaces (matched by slug), each
+  with what a replace changes. They are checked again as they land: one
+  whose test fails here is kept stale rather than refused.
+  """
+  def recipes(assigns) do
+    ~H"""
+    <div id="import-recipes-pick" class="space-y-3 mb-6">
+      <div class="flex flex-wrap items-center gap-2">
+        <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300">Recipes</h3>
+        <span class="text-xs text-gray-500 dark:text-gray-400">
+          Each one's test runs again here; a recipe whose test fails lands stale.
+        </span>
+      </div>
+      <div
+        :for={change <- @changes}
+        id={"import-recipe-#{dom_id(change.name || "")}"}
+        class="border border-gray-200 dark:border-gray-700 rounded-lg p-3"
+      >
+        <div class="flex flex-wrap items-center gap-2">
+          <.alternera_badge color={if change.action == :create, do: "green", else: "blue"}>
+            {if change.action == :create, do: "new", else: "replaced"}
+          </.alternera_badge>
+          <span class="text-sm font-medium text-gray-900 dark:text-white">{change.name}</span>
+        </div>
+        <div :if={change.diff != %{}} class="mt-2">
+          <VersionDiff.version_changes changes={change.diff} />
+        </div>
+      </div>
+    </div>
+    """
+  end
+
   # ---- Settings --------------------------------------------------------------
 
   attr :sections, :list, required: true, doc: "the preview's `settings_changes`"

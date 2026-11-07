@@ -1769,6 +1769,47 @@ table shows is that it costs nothing a run can see. Every run passed
 its task's own check; whether a run took the note's advice where a task
 gave it room was not scored.
 
+## 28. A tenant's own recipes (2026-11-07)
+
+`docs/ASSISTANT_CONTEXT_PLAN.md` step 4: a tenant keeps its own recipes
+(`Pipelines.Recipe`, a pipeline and the tests that prove it, kept only
+while they pass), served as `recipe:tenant/<slug>`, searched and hinted
+with the shipped ones and first on a tie.
+
+**The task.** `tenant_recipe_used` seeds a tenant with 20 recipes: the
+one the user means ("Add the standard tracing header", which sends
+`X-Trace-Origin: edge-gateway`) and 19 decoys with nearby titles (the
+legacy, debug and sampling tracing headers, a "standard" origin, tenant,
+region and version header, and so on). The prompt asks for "our
+standard tracing header" on 'orders api'; neither the header nor its
+value is in it, so a pass shows the recipe was found and read. Three
+runs each, compact tools, the local model with thinking off:
+
+| | Passed | Model s/run | Calls/run | Recipes read/run | Input tokens/run |
+|---|---|---|---|---|---|
+| Local, first | 3/3 | 18.3 | 7.3 | 3 | 57,300 |
+| Local, bare slug served | 3/3 | 11.7 | 5.0 | 1.3 | 34,200 |
+| Haiku | 3/3 | 6.3 | 4.3 | 1 | 42,100 |
+
+**The hint finds it; the slug is what goes wrong.** The message's hint
+named the tenant's recipe first in every run ("Recipes that may fit:
+tenant/add_the_standard_tracing_header (Add the standard tracing
+header), set_a_request_header …"). Haiku read it as named. The local
+model, in each of its first three runs, asked for
+`recipe:add_the_standard_tracing_header`, without the `tenant/`, got
+"there is no recipe", read the shipped header recipe and searched before
+it found the right one. `RecipeIndex.fetch/2` now serves a bare slug no
+shipped recipe has from the tenant's, and the next three runs read the
+right recipe at once: a third fewer calls and 40% fewer input tokens. A
+shipped slug still wins, so a tenant cannot shadow one by its title.
+
+**What a tenant's recipes cost.** Nothing on a request that does not
+read them: they are not in the system prompt or the tool list. The
+`recipes` topic indexes them one line each within its 6,000-byte budget
+(a test with 200 holds it there) and says how many more a query finds.
+The assistant gains one tool, `save_recipe`, behind a card; the
+Configuration-only count budget went from 167 to 168 for it.
+
 ## Sources
 
 **Tool and agent design**

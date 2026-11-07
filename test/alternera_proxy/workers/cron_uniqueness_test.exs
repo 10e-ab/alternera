@@ -22,6 +22,7 @@ defmodule AlterneraProxy.Workers.CronUniquenessTest do
   @hourly 3_600
   @cron_workers [
     {AlterneraProxy.Workers.TestStalenessChecker, @hourly},
+    {AlterneraProxy.Workers.RecipeStalenessChecker, 24 * @hourly},
     {AlterneraProxy.Workers.DataCleanupWorker, @hourly},
     {AlterneraProxy.Workers.PartitionMaintenanceWorker, 3 * @hourly},
     {AlterneraProxy.Workers.PartitionCleanupWorker, 3 * @hourly},
