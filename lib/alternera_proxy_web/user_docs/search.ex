@@ -11,14 +11,16 @@ defmodule AlterneraProxyWeb.UserDocs.Search do
   weights are chosen so a title hit always outranks a heading hit, and a
   heading hit always outranks body hits alone. A query token matches a
   word it is a prefix of, so "mock" finds "mocks". Entries scoring 0 are
-  dropped; ties keep index order (page order, then heading order).
+  dropped; ties keep index order (page order, then heading order). The
+  scoring is `AlterneraProxy.TextSearch`'s, shared with the pipeline
+  recipes' index.
   """
 
+  alias AlterneraProxy.TextSearch
   alias AlterneraProxyWeb.UserDocs
 
   @default_limit 12
   @snippet_chars 120
-  @max_text_hits 5
 
   @type result :: %{
           slug: String.t(),
@@ -59,38 +61,17 @@ defmodule AlterneraProxyWeb.UserDocs.Search do
 
   @doc "Lowercased query words of at least two characters."
   @spec tokenize(String.t()) :: [String.t()]
-  def tokenize(query) do
-    query
-    |> String.downcase()
-    |> String.split(~r/[^\p{L}\p{N}_]+/u, trim: true)
-    |> Enum.filter(&(String.length(&1) >= 2))
-    |> Enum.uniq()
-  end
+  defdelegate tokenize(query), to: TextSearch
 
   @title_weight 12
   @heading_weight 6
 
   defp score(entry, tokens) do
-    title_words = words(entry.title)
-    heading_words = words(entry.heading || "")
-    text_words = words(entry.text)
-
-    Enum.reduce(tokens, 0, fn token, acc ->
-      acc +
-        if(prefix_of_any?(token, title_words), do: @title_weight, else: 0) +
-        if(prefix_of_any?(token, heading_words), do: @heading_weight, else: 0) +
-        min(Enum.count(text_words, &String.starts_with?(&1, token)), @max_text_hits)
-    end)
+    TextSearch.score(
+      [{entry.title, @title_weight}, {entry.heading, @heading_weight}, {entry.text, :count}],
+      tokens
+    )
   end
-
-  # Unlike tokenize/1, keeps repeats: body occurrences are counted.
-  defp words(text) do
-    text
-    |> String.downcase()
-    |> String.split(~r/[^\p{L}\p{N}_]+/u, trim: true)
-  end
-
-  defp prefix_of_any?(token, words), do: Enum.any?(words, &String.starts_with?(&1, token))
 
   defp result(entry, matchers, score) do
     %{

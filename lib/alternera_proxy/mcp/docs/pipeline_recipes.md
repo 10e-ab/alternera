@@ -3,6 +3,9 @@ Whole pipelines for the common changes, each with a test that passes.
 Copy the one that fits, change the names, host and values, and pass the
 pipeline as text and the test as tests to check_pipeline_text, then to
 save_pipeline_text. Read a plugin's topic only for what these do not show.
+The first four are here in full; the index after them names the rest,
+each read with topic recipe:<slug>, and get_pipeline_guide with query
+finds the ones that fit a change.
 
 A test: request is what the client sends, answers what the upstream
 returns (default 200 {}), expectations what must then be true. From a
@@ -13,7 +16,10 @@ request_body, status_code, response_header, response_body (what the
 client got). Operators: equals, contains, exists, not_exists;
 response_body also not_contains.
 
-##### Set a request header before it goes upstream
+##### Set a request header
+Add or overwrite a header on the request before it goes upstream.
+category: headers
+labels: plugin=set, side=before, part=request_headers
 
 ```yaml
 name: orders team header
@@ -37,7 +43,10 @@ implementation:
       - {type: request_header, header_name: X-Team, operator: equals, value: shop}
 ```
 
-##### Remove a header from the response
+##### Remove a response header
+Take a header out of the upstream's answer before the client gets it.
+category: headers
+labels: plugin=rewrite, side=after, part=response_headers
 
 ```yaml
 name: orders hide server
@@ -65,7 +74,10 @@ after:
       - {type: response_header, header_name: Server, operator: not_exists}
 ```
 
-##### Remove a field from a JSON response body
+##### Remove a field from a JSON response
+Leave a field out of a JSON body the upstream answers with.
+category: body
+labels: plugin=transform, side=after, part=response_body, body=json
 
 The field is a dot path from the top of the body: `order.internal_id`
 is the field inside `order`. Read the real body (the exchange, or the
@@ -101,6 +113,10 @@ after:
 ```
 
 ##### Answer without the upstream
+Answer the client from the pipeline itself, with no upstream call: a
+maintenance page, a fixed reply.
+category: answering
+labels: plugin=respond, side=implementation, status=503
 
 ```yaml
 name: maintenance
@@ -120,4 +136,181 @@ implementation:
     assertions:
       - {type: status_code, operator: equals, value: 503}
       - {type: response_body, operator: contains, value: down for maintenance}
+```
+
+<!-- index -->
+
+##### Send requests to another host
+Forward the requests a pipeline takes to another upstream host, and
+optionally under a path prefix there.
+category: routing
+labels: plugin=rewrite, side=before, part=host path
+
+```yaml
+name: orders to staging
+host_pattern: api.shop.example
+before:
+  - id: to-staging
+    plugin: rewrite
+    configuration:
+      rewrites:
+        - {type: rewrite_host, target_host: staging.shop.example}
+        - {type: path, action: prefix, value: /v2}
+implementation:
+  - id: upstream
+    plugin: upstream
+```
+
+```yaml
+- name: forwards to staging under /v2
+  request: {method: GET, url: http://api.shop.example/orders/1}
+  expectations:
+    assertions:
+      - {type: request_url, operator: contains, value: staging.shop.example/v2/orders/1}
+```
+
+##### Copy a request value into a header
+Send a query parameter (or another value of the request) upstream as a
+header.
+category: headers
+labels: plugin=set, side=before, part=request_headers, from=query
+
+A row with nothing to read and no default fails the step with
+missing_value; the default keeps a request without the parameter going.
+
+```yaml
+name: orders customer header
+host_pattern: api.shop.example
+before:
+  - id: customer-header
+    plugin: set
+    configuration:
+      values:
+        - to: {in: request_headers, name: X-Customer}
+          from: {in: query, name: customer}
+          default: anonymous
+implementation:
+  - id: upstream
+    plugin: upstream
+```
+
+```yaml
+- name: sends the customer parameter as X-Customer
+  request: {method: GET, url: 'http://api.shop.example/orders?customer=c42'}
+  expectations:
+    assertions:
+      - {type: request_header, header_name: X-Customer, operator: equals, value: c42}
+```
+
+##### Block a path or a method
+Refuse requests to a path, or with a method: answer them with an error
+instead of forwarding them.
+category: auth
+labels: plugin=fail, side=before, condition=path method, status=403
+
+The pipeline's conditions pick the requests; a Fail step in before
+stops them there with its type, message and status.
+
+```yaml
+name: orders no admin
+host_pattern: api.shop.example
+conditions:
+  - {type: path, operator: starts_with, pattern: /admin}
+before:
+  - id: refuse-admin
+    plugin: fail
+    configuration:
+      type: forbidden
+      message: the admin API is not reachable here
+      status: 403
+implementation:
+  - id: upstream
+    plugin: upstream
+```
+
+```yaml
+- name: refuses /admin with 403
+  request: {method: DELETE, url: http://api.shop.example/admin/users/1}
+  expectations:
+    assertions:
+      - {type: status_code, operator: equals, value: 403}
+```
+
+##### Rename a field in a JSON response
+Give a field of a JSON body the upstream answers with another name.
+category: body
+labels: plugin=transform, side=after, part=response_body, body=json
+
+The field and its new name are dot paths; within one object the key
+keeps its place. A body step needs the tenant's
+body_transformations_enabled.
+
+```yaml
+name: orders rename total
+host_pattern: api.shop.example
+implementation:
+  - id: upstream
+    plugin: upstream
+after:
+  - id: rename-total
+    plugin: transform
+    configuration:
+      actions:
+        - {action: json_rename, field: order.total, to: order.amount}
+```
+
+```yaml
+- name: the client gets amount, not total
+  request: {method: GET, url: http://api.shop.example/orders/1}
+  answers:
+    - {kind: upstream, status_code: 200, response_headers: [{name: Content-Type, value: application/json}], response_body: '{"order":{"id":1,"total":5}}'}
+  expectations:
+    assertions:
+      - {type: response_body, operator: contains, value: '"amount":5'}
+      - {type: response_body, operator: not_contains, value: total}
+```
+
+##### A private helper and its Call step
+Share steps between pipelines: a private pipeline holds them and a Call
+step runs them.
+category: other
+labels: plugin=call, private=true, side=before
+
+A private pipeline matches no request; only a Call step (by
+pipeline_name) or Lua pipeline.call runs it. Label it with its callers'
+host and path [private]; it needs no test of its own, the callers'
+tests prove it. Save the helper first, then the caller with its test.
+
+```yaml
+name: shop client header
+host_pattern: '*'
+private: true
+labels: {host: api.shop.example, path: '[private]'}
+before:
+  - id: client-header
+    plugin: set
+    configuration:
+      values:
+        - {to: {in: request_headers, name: X-Client}, value: shop-web}
+```
+
+```yaml
+name: orders with client header
+host_pattern: api.shop.example
+before:
+  - id: shared-headers
+    plugin: call
+    configuration:
+      pipeline_name: shop client header
+implementation:
+  - id: upstream
+    plugin: upstream
+```
+
+```yaml
+- name: the helper's header goes upstream
+  request: {method: GET, url: http://api.shop.example/orders/1}
+  expectations:
+    assertions:
+      - {type: request_header, header_name: X-Client, operator: equals, value: shop-web}
 ```

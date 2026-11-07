@@ -32,6 +32,7 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
   alias AlterneraProxy.Mcp.PipelinesTools
   alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.RecipeIndex
   alias AlterneraProxy.SystemSettings
 
   # Bytes of JSON, as sent; about four bytes make a token of this text.
@@ -47,7 +48,7 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
     compact_page: %{tools: 34_000},
     # It names the small pieces below, so a model reads those and not
     # the whole guide and catalogue.
-    system_prompt: 5_600,
+    system_prompt: 5_300,
     largest_tool: 8_800,
     # get_pipeline_guide without a topic: the core, which step for which
     # change, and an index.
@@ -55,6 +56,10 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
     # Any one topic of it: a section, or a plugin's notes (script's
     # carries the Lua brief).
     guide_topic: 12_500,
+    # The recipes topic: the first recipes in full and one index line for
+    # each of the rest (`Pipelines.RecipeIndex`), so it keeps its size as
+    # recipes are added; a recipe:<slug> topic is any one topic.
+    recipes_topic: 6_000,
     # describe_pipelines with one plugin set.
     plugin_entry: 9_500
   }
@@ -114,7 +119,7 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
   end
 
   # The first request of a conversation, as the provider receives it.
-  defp first_request(ctx, config \\ %{}, page \\ nil) do
+  defp first_request(ctx, config \\ %{}, page \\ nil, text \\ "hi") do
     fake = FakeModelApi.start([{:text, "Hello."}])
 
     {:ok, conversation} =
@@ -137,7 +142,7 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
           )
     end)
 
-    :ok = ConversationServer.send_message(server, "hi", ctx.admin, page)
+    :ok = ConversationServer.send_message(server, text, ctx.admin, page)
     assert_receive {:assistant, _, {:turn_finished, _turn, _row}}, 10_000
     [request] = FakeModelApi.requests(fake)
     request
@@ -176,6 +181,19 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
       assert byte_size(system) <= @budgets.system_prompt,
              over("The system prompt", byte_size(system), @budgets.system_prompt)
     end
+  end
+
+  test "a message about a recipe carries its hint; the system prompt does not change", ctx do
+    set_level(ctx.tenant, :masked)
+    plain = first_request(ctx)
+    hinted = first_request(ctx, %{}, nil, "remove the Server header from the responses")
+
+    system = fn request -> hd(request["messages"])["content"] end
+    user = fn request -> List.last(request["messages"])["content"] end
+
+    assert system.(hinted) == system.(plain)
+    refute user.(plain) =~ "Recipes that may fit"
+    assert user.(hinted) =~ "Recipes that may fit: remove_a_response_header"
   end
 
   test "the compact profile's tool list stays within budget", ctx do
@@ -255,6 +273,11 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
     topics =
       for({slug, _title, _text} <- PipelineGuide.topics(), slug != "plugins", do: slug) ++
         ["plugins" | Enum.map(PluginRegistry.shipped(), & &1.__plugin__().id)]
+
+    size = answer.(:get_pipeline_guide, %{topic: "recipes"})
+    assert size <= @budgets.recipes_topic, over("The recipes topic", size, @budgets.recipes_topic)
+
+    topics = topics ++ Enum.map(RecipeIndex.entries(), &"recipe:#{&1.slug}")
 
     for topic <- topics do
       size = answer.(:get_pipeline_guide, %{topic: topic})

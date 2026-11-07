@@ -23,6 +23,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   alias AlterneraProxy.Pipelines.Matcher
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Private
+  alias AlterneraProxy.Pipelines.RecipeIndex
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.Step
@@ -39,21 +40,40 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
 
   # Whole pipelines with a test each, for a model to copy rather than
   # assemble from the topics; `test/unit/mcp/pipeline_recipes_test.exs`
-  # checks each and runs its test.
+  # checks each and runs its test. The topic holds the sections before the
+  # file's `<!-- index -->` line in full and one line for each after it, so
+  # it keeps its size as recipes are added (`RecipeIndex`).
   @recipes_path Path.join(__DIR__, "docs/pipeline_recipes.md")
   @external_resource @recipes_path
-  @recipes File.read!(@recipes_path)
+  @recipes (fn ->
+              [head | _tail] =
+                @recipes_path |> File.read!() |> String.split("<!-- index -->", parts: 2)
 
-  @doc "The recipes topic: whole pipelines for common changes, each with a passing test."
+              RecipeIndex.strip(head)
+            end).()
+
+  @doc """
+  The recipes topic: whole pipelines for common changes, each with a
+  passing test, then an index of the others (`recipe:<slug>` serves one).
+  """
   @spec recipes() :: String.t()
-  def recipes, do: @recipes
+  def recipes do
+    index =
+      RecipeIndex.entries()
+      |> Enum.filter(& &1.index?)
+      |> Enum.map_join("\n", &RecipeIndex.line/1)
+
+    String.trim_trailing(@recipes) <>
+      "\n\n#### More recipes\nRead one with get_pipeline_guide topic recipe:<slug>.\n" <>
+      index <> "\n"
+  end
 
   # When a body is too large for a Full body script, and the Stream recipe:
   # its own topic, named only for a large body (`get_pipeline_text`'s note),
   # so that the recipes most tasks read stay small.
   @large_bodies_path Path.join(__DIR__, "docs/pipeline_large_bodies.md")
   @external_resource @large_bodies_path
-  @large_bodies File.read!(@large_bodies_path)
+  @large_bodies @large_bodies_path |> File.read!() |> RecipeIndex.strip()
 
   @doc "The large-bodies topic: when to stream a body, with a recipe and its passing test."
   @spec large_bodies() :: String.t()
@@ -589,7 +609,9 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
       but named nowhere a model reads (the index, the tool's description,
       the list of topics in an error): a model told of it read the whole
       of it for a one-step change, five times the core;
-    * `"recipes"` — whole pipelines with a passing test (`recipes/0`);
+    * `"recipes"` — whole pipelines with a passing test, and an index of
+      the others (`recipes/0`);
+    * `"recipe:<slug>"` — one recipe (`RecipeIndex.text/1`);
     * `"large-bodies"` — when a script streams a body, with a recipe
       (`large_bodies/0`);
     * a topic's slug (`topics/0`) — that part;
@@ -601,6 +623,18 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   @spec guide(String.t() | nil) :: {:ok, String.t()} | {:error, String.t()}
   def guide(topic) when topic in [nil, ""], do: {:ok, core()}
   def guide("all"), do: {:ok, format()}
+
+  def guide("recipe:" <> slug) do
+    case RecipeIndex.fetch(slug |> String.trim() |> String.downcase()) do
+      nil ->
+        {:error,
+         "There is no recipe #{inspect(slug)}. Recipes: " <>
+           Enum.map_join(RecipeIndex.entries(), ", ", & &1.slug) <> "."}
+
+      entry ->
+        {:ok, RecipeIndex.text(entry)}
+    end
+  end
 
   def guide(topic) when is_binary(topic) do
     slug = topic |> String.trim() |> String.downcase()
@@ -631,6 +665,30 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
            "describe_pipelines with plugin set to its id."}
     end
   end
+
+  @doc """
+  `guide/1` for `topic`, or with a `query` (words saying the change) and
+  no topic or topic `recipes`: the three recipes that fit it best, each
+  as its index line, to read with topic `recipe:<slug>`.
+  """
+  @spec guide(String.t() | nil, String.t() | nil) :: {:ok, String.t()} | {:error, String.t()}
+  def guide(topic, query) when query in [nil, ""], do: guide(topic)
+
+  def guide(topic, query) when topic in [nil, "", "recipes"] do
+    case RecipeIndex.search(query) do
+      [] ->
+        {:ok,
+         "No recipe fits #{inspect(query)}. Read topic recipes for the list, or the " <>
+           "topic of the plugin the change needs."}
+
+      found ->
+        {:ok,
+         "Recipes that may fit, best first; read one with topic recipe:<slug>:\n" <>
+           Enum.map_join(found, "\n", &RecipeIndex.line/1) <> "\n"}
+    end
+  end
+
+  def guide(topic, _query), do: guide(topic)
 
   @doc """
   The guide's topics after its opening, in order: `{slug, title, text}`,
@@ -670,9 +728,9 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
       """
 
       #### Which step for which change
-      First read topic recipes: whole pipelines with a passing test for setting a
-      request header, removing a response header or a JSON body field, and
-      answering without the upstream. Copy the one that fits.
+      First find a recipe: get_pipeline_guide with query (a few words of the
+      change) names the recipes that fit, whole pipelines with a passing test;
+      read one with topic recipe:<slug> and copy it.
       Otherwise take the first that fits; a script is for what none of the others can do.
       - set a header, query parameter, variable, body field or status to a
         value, or copy one place to another: set, as in
@@ -688,7 +746,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
       #### More topics
       This is the core of the format. Call get_pipeline_guide with topic set
       to one of these for its part; ask only for what the change needs:
-      - recipes: whole pipelines with their tests, to copy (#{div(byte_size(@recipes), 1024) + 1} KB)
+      - recipes: whole pipelines with their tests, to copy, and an index of more (#{div(byte_size(recipes()), 1024) + 1} KB)
       - large-bodies: when a script streams a body, with a recipe
       #{index}
       - a plugin id, for that plugin's settings and notes: #{Enum.join(plugin_ids(), ", ")}

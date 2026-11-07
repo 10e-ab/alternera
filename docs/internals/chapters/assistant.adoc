@@ -525,7 +525,7 @@ kind ran. A worker process runs the loop:
   definitions, are left to `find_tools`), mocks and variables (the user
   guide's `search_user_docs` and `get_user_doc` are left to `find_tools`
   too: a model building a pipeline read pages of some 11 KB where the
-  pipeline guide's `recipes` topic says the same in a few hundred bytes);
+  pipeline guide's recipes say the same in a few hundred bytes);
   then the tools of the page's area
   (`ToolProfile.area/1` on the page context, which
   `ConversationServer` puts in the turn's spec as `:area`): the traffic
@@ -565,6 +565,18 @@ kind ran. A worker process runs the loop:
   instead, as one bracketed line before the text they typed
   (`PageContext.api_message/3`), and the history keeps the message as
   sent, so a resumed session still knows where each message came from.
+  The same line names at most two recipes that fit the message
+  (`Pipelines.RecipeIndex.hint/1`: a score of 12 or more on the titles,
+  descriptions, categories and labels alone, so a word of the message in
+  a title or two in the rest; never on a recipe's YAML, whose hosts and
+  names, `api.shop.example` and `orders`, are what users' pipelines are
+  called too and named the host recipe for a message that renamed a host
+  pattern): "Recipes that may fit: <slug> (<title>), …; read
+  one with get_pipeline_guide topic recipe:<slug>." `ConversationServer`
+  computes it on every message, on both backends, not the first alone: a
+  later message often asks for the change the first led up to. Models
+  that knew the recipes only from the guide's core rarely read one before
+  writing (research §25).
   The system prompt and the tools, which come first in every request, are
   then byte-identical from turn to turn whichever page the user sends
   from, and Ollama, or a provider that caches the prompt prefix, reads

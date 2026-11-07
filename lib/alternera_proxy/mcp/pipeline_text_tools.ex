@@ -46,10 +46,11 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
 
   # Every read of a pipeline names the recipes: a model editing a stored
   # pipeline read its text and went on without the guide, and wrote a Lua
-  # script for a header change a Rewrite step makes.
-  @recipes_hint "For a common change (set or remove a header, remove a JSON field, " <>
-                  "answer without the upstream), get_pipeline_guide topic recipes has whole " <>
-                  "pipelines with passing tests to copy."
+  # script for a header change a Rewrite step makes. Those that fit the
+  # pipeline's steps, or the exchange's answer, by name (`recipes_hint/1`);
+  # this line when none does.
+  @recipes_hint "For a common change, get_pipeline_guide with query (a few words of the " <>
+                  "change) names whole pipelines with passing tests to copy."
 
   alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.ExportImport.PipelineText
@@ -60,6 +61,7 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineFromExchange
   alias AlterneraProxy.Pipelines.Private
+  alias AlterneraProxy.Pipelines.RecipeIndex
   alias AlterneraProxy.Pipelines.StepEditing
   alias AlterneraProxy.Pipelines.Validation
   alias AlterneraProxy.Proxy.HttpExchange
@@ -91,7 +93,7 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
              "be true once the pipeline does what the user asked, in its expectations. Then " <>
              "check_pipeline_text with the text and these tests until tests_passed. A value " <>
              "masked for you shows as masked:…; in an expectation it stands for that value. " <>
-             @recipes_hint
+             recipes_hint(exchange_words(exchange))
        }
        |> with_script_starters(drawn.draft, context.tenant)
        |> with_rules(context.tenant, if(pipeline.id, do: :stored, else: :new))}
@@ -264,18 +266,118 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
         "The pipeline has no tests. tests_template is one to fill in: name it for what it " <>
           "proves, make its request one the pipeline takes and its expectations what the user " <>
           "asked for, then pass it as tests (beside text) to check_pipeline_text and " <>
-          "save_pipeline_text. " <> @recipes_hint
+          "save_pipeline_text. " <> recipes_hint(step_words(pipeline))
     }
   end
 
-  defp with_tests(tests, _pipeline),
+  defp with_tests(tests, pipeline),
     do: %{
       tests: tests,
       note:
         "To change a test, write it under its name in tests (fields left out stay as " <>
           "stored) and pass tests to check_pipeline_text and save_pipeline_text. " <>
-          @recipes_hint
+          recipes_hint(step_words(pipeline))
     }
+
+  defp recipes_hint(words) do
+    case RecipeIndex.match(words) do
+      [] ->
+        @recipes_hint
+
+      found ->
+        "Recipes like this: " <>
+          Enum.map_join(found, ", ", &"recipe:#{&1.slug} (#{&1.title})") <>
+          "; read one with get_pipeline_guide topic recipe:<slug>, or name the change in " <>
+          "get_pipeline_guide's query for others."
+    end
+  end
+
+  # What a pipeline's steps do, in the words of the recipes' labels: each
+  # step's plugin, its side, and what it writes (a rewrite's headers on the
+  # request or the response, its host or path; a transform's body; a set's
+  # places).
+  @sides [
+    before: "before",
+    implementation: "implementation",
+    after: "after",
+    on_error: "on_error"
+  ]
+
+  defp step_words(pipeline) do
+    for {field, side} <- @sides,
+        step <- steps(Map.get(pipeline, field) || []),
+        word <- [step["plugin"], side | parts(step, side)],
+        is_binary(word),
+        uniq: true,
+        do: word
+  end
+
+  defp steps(nodes) when is_list(nodes) do
+    Enum.flat_map(nodes, fn
+      %{"plugin" => _plugin} = step ->
+        [step]
+
+      %{} = node ->
+        branches = Enum.flat_map(node["branches"] || [], &branch_steps/1)
+        steps((node["steps"] || []) ++ (node["catch"] || []) ++ branches)
+
+      _other ->
+        []
+    end)
+  end
+
+  defp steps(_nodes), do: []
+
+  defp branch_steps(%{} = branch), do: branch["steps"] || []
+  defp branch_steps(_other), do: []
+
+  defp parts(%{"plugin" => "rewrite", "settings" => %{"rewrites" => rewrites}}, side)
+       when is_list(rewrites) do
+    Enum.map(rewrites, fn
+      %{"type" => "headers"} ->
+        if side == "after", do: "response_headers", else: "request_headers"
+
+      %{"type" => "rewrite_host"} ->
+        "host"
+
+      %{"type" => type} ->
+        type
+
+      _other ->
+        nil
+    end)
+  end
+
+  defp parts(%{"plugin" => "transform"}, side),
+    do: [if(side == "after", do: "response_body", else: "request_body")]
+
+  defp parts(%{"plugin" => "set", "settings" => %{"values" => values}}, _side)
+       when is_list(values),
+       do: for(%{"to" => %{"in" => place}} <- values, do: place)
+
+  defp parts(_step, _side), do: []
+
+  # A new pipeline from an exchange: what its answer was. A JSON body
+  # names the body recipes; an error status the one that answers alone.
+  defp exchange_words(exchange) do
+    json =
+      if String.contains?(response_content_type(exchange), "json"),
+        do: ["response_body", "json"],
+        else: []
+
+    error = if (exchange.status_code || 0) >= 500, do: ["respond", "answering"], else: []
+    json ++ error
+  end
+
+  defp response_content_type(%{response_content_type: type}) when is_binary(type), do: type
+
+  defp response_content_type(%{response_headers: %{} = headers}) do
+    Enum.find_value(headers, "", fn {name, value} ->
+      if String.downcase(to_string(name)) == "content-type", do: to_string(value)
+    end)
+  end
+
+  defp response_content_type(_exchange), do: ""
 
   defp pipeline_id(arguments) do
     case arguments[:pipeline_id] do

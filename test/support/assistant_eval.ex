@@ -415,6 +415,10 @@ defmodule AlterneraProxy.AssistantEval do
       tool_ms: Enum.map(tools, &[elem(&1, 1).tool, ms.(elem(&1, 0).duration)]),
       tool_bytes: Enum.map(tools, &[elem(&1, 1).tool, elem(&1, 0).result_bytes]),
       tool_errors: Enum.count(tools, &elem(&1, 1).is_error),
+      # get_pipeline_guide's topics in order ("query" for a search), and
+      # how many named one recipe (topic recipe:<slug>).
+      guide_topics: guide_topics(tools),
+      recipe_reads: Enum.count(guide_topics(tools), &String.starts_with?(&1, "recipe:")),
       unknown_tools: Enum.count(tools, &(not elem(&1, 1).offered?)),
       nameless_inputs: for({_m, %{input_keys: keys}} <- tools, do: keys),
       cut_results: Enum.count(tools, &elem(&1, 1).cut?),
@@ -428,6 +432,8 @@ defmodule AlterneraProxy.AssistantEval do
     }
     |> Map.merge(work(Enum.map(tools, fn {_m, md} -> {md.tool, md[:arguments] || []} end)))
   end
+
+  defp guide_topics(tools), do: for({_m, %{guide_topic: topic}} <- tools, topic, do: topic)
 
   # The saves that change a pipeline, and the calls that tell the agent
   # what a change does before it is saved.

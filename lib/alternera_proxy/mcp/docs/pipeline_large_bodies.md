@@ -16,6 +16,10 @@ the stream starter for the body's own keys in script_starters; start from
 it.
 
 ##### Change every element of a large list
+Change each element of a JSON list too large to hold whole, one
+element at a time.
+category: body
+labels: plugin=script, side=after, part=response_body, body=json, mode=stream
 
 ```yaml
 name: orders in EUR

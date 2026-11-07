@@ -165,16 +165,33 @@ defmodule AlterneraProxy.Assistant.PageContext do
 
   @doc """
   The user message of a turn, on every backend: `text` after a bracketed line
-  saying where the user is (`opts` as for `system_prompt/2`), or `text`
+  saying where the user is (`opts` as for `system_prompt/2`) and, with
+  `opts[:recipes]` (`[{slug, title}]`), the recipes that may fit, or `text`
   alone when there is nothing to say. The history keeps the message as
   sent, so a resumed session still knows where each one came from.
   """
   @spec api_message(t() | nil, String.t(), keyword()) :: String.t()
   def api_message(context, text, opts \\ []) do
-    case where(context, opts) do
+    line =
+      [where(context, opts), recipes_line(opts[:recipes])]
+      |> Enum.reject(&(&1 == ""))
+      |> Enum.join(" ")
+
+    case line do
       "" -> text
-      where -> "[" <> where <> "]\n\n" <> text
+      line -> "[" <> line <> "]\n\n" <> text
     end
+  end
+
+  # The recipes that fit the message (`Pipelines.RecipeIndex.hint/1`), as
+  # `{slug, title}`: a model that knew of the recipes only from the guide's
+  # core rarely read one before writing (research §25).
+  defp recipes_line(recipes) when recipes in [nil, []], do: ""
+
+  defp recipes_line(recipes) do
+    "Recipes that may fit: " <>
+      Enum.map_join(recipes, ", ", fn {slug, title} -> "#{slug} (#{title})" end) <>
+      "; read one with get_pipeline_guide topic recipe:<slug>."
   end
 
   defp where(nil, _opts), do: ""
@@ -367,7 +384,7 @@ defmodule AlterneraProxy.Assistant.PageContext do
         "(the changed step, a script in full), say what the preview showed and that the draft waits " <>
         "for review in the editor, and ask whether to save it. Call commit_editing_session only after " <>
         "the user says to save in a message; the sidebar then asks them to confirm once more.",
-      Private.model_guidance(),
+      Private.prompt_line(),
       data_access,
       links(opts[:data_access]),
       "To change one of the tenant's settings so the user sees it in the settings form, call " <>

@@ -26,6 +26,11 @@ defmodule AlterneraProxy.PluginDispatchSitesTest do
     "lib/alternera_proxy/export_import/format.ex" => 1,
     "lib/alternera_proxy/export_import/importer.ex" => 4,
     "lib/alternera_proxy/export_import/pipeline_text.ex" => 2,
+    # The words a recipe hint reads from a stored pipeline's Rewrite,
+    # Transform and Set steps (the part of the exchange each changes); a
+    # step of any other plugin gives none. A `writes/1` callback naming the
+    # places a step changes would replace them.
+    "lib/alternera_proxy/mcp/pipeline_text_tools.ex" => 3,
     "lib/alternera_proxy/pipelines/callers.ex" => 2,
     # The third: a Close stands at After's top level, paired with the step
     # it closes, whose plugin says it opens the exchange

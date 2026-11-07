@@ -637,7 +637,8 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
         offered?: MapSet.member?(names, use.name),
         is_error: result.is_error,
         cut?: String.contains?(result.content, "\n[Result cut at "),
-        arguments: argument_names(use)
+        arguments: argument_names(use),
+        guide_topic: guide_topic(use)
       })
       |> nameless_keys(use)
     )
@@ -652,6 +653,25 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
 
   defp argument_names(%{input: %{} = input}), do: input |> Map.keys() |> Enum.sort()
   defp argument_names(_use), do: []
+
+  # get_pipeline_guide's topic, a name from the guide and never the user's
+  # data, or "query" for a recipe search: the assistant eval counts the
+  # recipes a model read (research §26).
+  defp guide_topic(%{name: "get_pipeline_guide", input: %{} = input}) do
+    args =
+      case input do
+        %{"input" => %{} = args} when map_size(input) == 1 -> args
+        args -> args
+      end
+
+    case args do
+      %{"topic" => topic} when is_binary(topic) and topic != "" -> String.slice(topic, 0, 80)
+      %{"query" => query} when is_binary(query) and query != "" -> "query"
+      _args -> nil
+    end
+  end
+
+  defp guide_topic(_use), do: nil
 
   # A call that stays nameless carries the keys of its input (not the
   # values), so that the assistant eval can record what shape a local

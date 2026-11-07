@@ -247,14 +247,37 @@ opening and The sections with an index of the other `####` topics and
 their sizes (`PipelineGuide.topics/0` splits `format/0` at those
 headings); a topic's slug returns that section, `plugins` an index of
 the plugins, `recipes` whole pipelines each with a test that passes
-(`PipelineGuide.recipes/0`, from `mcp/docs/pipeline_recipes.md`: setting
-a request header, removing a response header and a JSON body field,
-answering without the upstream; `PipelineRecipesTest` runs each through
-`check_pipeline_text`, and the core's "Which step for which change"
-names it first), a shipped plugin's id that plugin's notes (for `script`
+(`PipelineGuide.recipes/0`, from `mcp/docs/pipeline_recipes.md`: the
+sections before the file's `<!-- index -->` line in full, setting a
+request header, removing a response header and a JSON body field,
+answering without the upstream, then one index line for each recipe
+after it, so the topic keeps its size as recipes are added),
+`recipe:<slug>` one recipe alone, its section and a line saying how to
+use it (`Pipelines.RecipeIndex.text/1`), a shipped plugin's id that plugin's notes (for `script`
 followed by `Plugins.Script.brief/0`, a short guide to writing its Lua
 whose step and examples `ScriptBriefTest` runs), and `all` the whole
-`format/0`. The API backends' system prompt sends a model to the core
+`format/0`. With `query` (a few words of the change) and no topic, or
+topic `recipes`, it returns the three recipes that fit best, each as its
+index line (`PipelineGuide.guide/2`); the core's "Which step for which
+change" sends a model there first.
+
+`Pipelines.RecipeIndex` is the recipes as an index, one entry per
+`#####` section of `pipeline_recipes.md` and `pipeline_large_bodies.md`,
+built at compile time (`RecipeIndex.Source`): a slug from the heading as
+the guide's topics take theirs, the title, the first paragraph as the
+description, and a `category:` and a `labels: key=value, …` line in that
+paragraph, stripped from every text served. Its search scores with
+`AlterneraProxy.TextSearch`, which the user guide's search
+(`UserDocs.Search`) uses too: title 12, description 6, category and
+label words 6, the section's text 1 per word up to five, each query
+word matching a word it is a prefix of, common function words and
+"pipeline" dropped, and a plural folded to its singular ("answers" finds
+"Answer").
+It sits in `Pipelines`, not `Mcp`, because the assistant's conversation
+names recipes from it and `Mcp` depends on `Assistant`.
+`PipelineRecipesTest` runs every recipe through `check_pipeline_text`
+(a recipe with three blocks saves its helper first) and pins their
+count. The API backends' system prompt sends a model to the core
 and the topics it needs, and `ContextBudgetTest` holds each to a size.
 `describe_pipelines` returns the same facts as data: with `plugin` the
 one entry of `Catalogue.describe/0`'s plugins, with `vocabulary` its
@@ -311,7 +334,13 @@ tests that is linked to a recorded exchange (`source_exchange_id`, the
 editor's Connected Exchange) is read instead as with `exchange_id` and
 its own `pipeline_id`, so its test carries that exchange's request and
 answers; an exchange that cannot be read leaves the template, logged.
-Each `note` of `get_pipeline_text` names the guide's `recipes` topic.
+Each `note` of `get_pipeline_text` names recipes: those whose category
+and labels share two words or more with the pipeline's steps (each
+step's plugin, side and what it writes: a rewrite's request or response
+headers, host or path, a transform's body, a set's places), or, for a
+new pipeline from an exchange, with its answer (a JSON body, a status of
+500 or more), at most two by `recipe:<slug>` (`RecipeIndex.match/1`);
+with none, a line that names `get_pipeline_guide`'s `query`.
 `save_pipeline_text` without `pipeline_id` refuses a text named as a
 stored pipeline and gives that pipeline's id: a change that lost its id
 would otherwise save a second pipeline the first one shadows.

@@ -8,13 +8,16 @@ defmodule AlterneraProxy.Assistant.PageContextDraftsTest do
   use ExUnit.Case, async: true
 
   alias AlterneraProxy.Assistant.PageContext
+  alias AlterneraProxy.Pipelines.RecipeIndex
   alias AlterneraProxyWeb.PipelinesLive.Index
 
   test "the prompt says a helper pipeline must be private, on every backend" do
     for prompt <- [PageContext.system_prompt(nil), PageContext.api_system_prompt()] do
       assert prompt =~ "must be private"
       assert prompt =~ ".invalid host"
-      assert prompt =~ "label path with the value [private]"
+      # The labels and the rest are in the recipe it names.
+      assert prompt =~ "topic recipe:a_private_helper_and_its_call_step"
+      assert RecipeIndex.fetch("a_private_helper_and_its_call_step")
     end
   end
 
