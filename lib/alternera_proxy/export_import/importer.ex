@@ -2238,6 +2238,14 @@ defmodule AlterneraProxy.ExportImport.Importer do
         {String.to_existing_atom(key), data[key]}
       end
 
+    # A hand-edited file may write no labels as `labels:` or `labels: []`;
+    # the recipe stores them as `%{}`, so they compare and save as that.
+    attrs =
+      case attrs do
+        %{labels: empty} when empty in [nil, []] -> %{attrs | labels: %{}}
+        _ -> attrs
+      end
+
     case attrs do
       %{slug: slug} when is_binary(slug) and slug != "" -> attrs
       %{title: title} when is_binary(title) -> Map.put(attrs, :slug, RecipeIndex.slug(title))

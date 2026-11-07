@@ -206,6 +206,29 @@ defmodule AlterneraProxy.ExportImport.RecipeImportTest do
     assert %{created: 1, failed: 1} = import!(zip, ctx, :create_only)
   end
 
+  test "a file's empty labels written as [] compare as the stored none", ctx do
+    {:ok, _} = RecipeCheck.create(%{@attrs | labels: %{}}, ctx.source.id, ctx.source_admin)
+    zip = export!(ctx.source)
+    assert %{created: 1} = import!(zip, ctx, :create_only)
+
+    {:ok, entries} = :zip.unzip(zip, [:memory])
+
+    entries =
+      Enum.map(entries, fn {name, body} ->
+        if List.starts_with?(name, ~c"recipes/"),
+          do: {name, String.replace(body, ~r/^labels:.*$/m, "labels: []")},
+          else: {name, body}
+      end)
+
+    {:ok, {_name, edited}} = :zip.create(~c"export.zip", entries, [:memory])
+
+    {:ok, preview} =
+      Importer.validate(edited, ctx.target.id, actor: ctx.target_admin, mode: :update_existing)
+
+    assert preview.summary.recipes.replace == 0
+    assert %{unchanged: 1, updated: 0} = import!(edited, ctx, :overwrite_all)
+  end
+
   test "a version 7 archive imports no recipe, whatever it holds", ctx do
     {:ok, _} = RecipeCheck.create(@attrs, ctx.source.id, ctx.source_admin)
     {:ok, entries} = :zip.unzip(export!(ctx.source), [:memory])
