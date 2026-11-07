@@ -429,7 +429,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
           ~p"/pipelines/#{ctx.pipeline}/flow?exchange=#{ctx.script_exchange.id}"
         )
 
+      # The preview against the exchange is filled by tasks; Generate
+      # from a recorded body reads it. `render_async/2` waits only for the
+      # tasks running when it is called.
+      render_async(view)
+      render_async(view)
       render_hook(view, "select_node", %{"path" => "before/0"})
+      render_async(view)
 
       # The request has no body: the step input gives nothing.
       view |> element("[id$='-generate']") |> render_click()
