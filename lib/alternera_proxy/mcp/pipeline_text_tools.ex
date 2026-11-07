@@ -318,7 +318,7 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
         [step]
 
       %{} = node ->
-        branches = Enum.flat_map(node["branches"] || [], &(&1["steps"] || []))
+        branches = Enum.flat_map(node["branches"] || [], &branch_steps/1)
         steps((node["steps"] || []) ++ (node["catch"] || []) ++ branches)
 
       _other ->
@@ -344,6 +344,9 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
         nil
     end)
   end
+
+  defp branch_steps(%{} = branch), do: branch["steps"] || []
+  defp branch_steps(_other), do: []
 
   defp parts(%{"plugin" => "transform"}, side),
     do: [if(side == "after", do: "response_body", else: "request_body")]

@@ -43,8 +43,9 @@ defmodule AlterneraProxy.Pipelines.RecipeIndex.Source do
   end
 
   defp entry(section, topic, index?) do
-    [heading, body] = String.split(section, "\n", parts: 2)
+    [heading | rest] = String.split(section, "\n", parts: 2)
     title = heading |> String.trim_leading("##### ") |> String.trim()
+    body = Enum.at(rest, 0) || raise ArgumentError, "recipe #{inspect(title)} has no text"
     [paragraph | _] = String.split(String.trim_leading(body), ~r/\n\s*\n/, parts: 2)
 
     {keys, prose} =
@@ -57,7 +58,7 @@ defmodule AlterneraProxy.Pipelines.RecipeIndex.Source do
       title: title,
       description: prose |> Enum.join(" ") |> String.trim(),
       category: key(keys, "category"),
-      labels: labels(key(keys, "labels")),
+      labels: labels(key(keys, "labels"), title),
       topic: topic,
       index?: index?,
       text: section |> strip() |> String.trim_trailing()
@@ -73,14 +74,22 @@ defmodule AlterneraProxy.Pipelines.RecipeIndex.Source do
     end)
   end
 
-  defp labels(nil), do: %{}
+  defp labels(nil, _title), do: %{}
 
-  defp labels(text) do
+  # A recipe file is read at compile time; a label that is not key=value
+  # stops the build with the recipe's title rather than a bare MatchError.
+  defp labels(text, title) do
     text
     |> String.split(",", trim: true)
     |> Map.new(fn pair ->
-      [key, value] = pair |> String.trim() |> String.split("=", parts: 2)
-      {key, value}
+      case pair |> String.trim() |> String.split("=", parts: 2) do
+        [key, value] ->
+          {key, value}
+
+        _other ->
+          raise ArgumentError,
+                "recipe #{inspect(title)}: a label is key=value, got #{inspect(String.trim(pair))}"
+      end
     end)
   end
 
