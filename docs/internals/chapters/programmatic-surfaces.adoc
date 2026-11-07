@@ -297,7 +297,15 @@ tests returns `tests` nil and `tests_template`
 host, method and path condition, with an upstream answer and two
 expectations to change, so that a model copies the shape rather than
 reading a guide for it. Its name, `what this test proves`, is refused on
-its line until the test is named for what it proves.
+its line until the test is named for what it proves. A pipeline with no
+tests that is linked to a recorded exchange (`source_exchange_id`, the
+editor's Connected Exchange) is read instead as with `exchange_id` and
+its own `pipeline_id`, so its test carries that exchange's request and
+answers; an exchange that cannot be read leaves the template, logged.
+Each `note` of `get_pipeline_text` names the guide's `recipes` topic.
+`save_pipeline_text` without `pipeline_id` refuses a text named as a
+stored pipeline and gives that pipeline's id: a change that lost its id
+would otherwise save a second pipeline the first one shadows.
 `check_pipeline_text`
 runs the pipeline's enabled stored tests on the checked text, and with a
 `tests` argument the tests it writes too: each is read on its own lines

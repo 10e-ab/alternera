@@ -84,7 +84,10 @@ defmodule AlterneraProxy.Mcp.EditingTools do
     end
 
     action :join_editing_session, :map do
-      description "Join a pipeline's or a test's shared draft."
+      description "Join a pipeline's or a test's shared draft. Only when the user asks to " <>
+                    "work in the open editor: a pipeline's draft holds no pipeline tests, so to " <>
+                    "change a pipeline and its tests use get_pipeline_text, check_pipeline_text " <>
+                    "and save_pipeline_text with tests."
 
       argument :kind, :string, description: ~s|Document kind; "pipeline" (default) or "test"|
 
@@ -161,7 +164,9 @@ defmodule AlterneraProxy.Mcp.EditingTools do
     end
 
     action :apply_editing_text, :map do
-      description "Change a joined pipeline draft to what its YAML text says."
+      description "Change a joined pipeline draft to what its YAML text says. The draft " <>
+                    "holds the pipeline, not its tests: a test changes through " <>
+                    "save_pipeline_text with tests."
 
       argument :token, :string, allow_nil?: false, description: "From join_editing_session"
 

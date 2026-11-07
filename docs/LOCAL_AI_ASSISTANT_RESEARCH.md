@@ -1460,6 +1460,63 @@ and answers from `PipelineTestFromExchange.parts/3`, split out of the
 `PipelineTestDraft.from_exchange_parts/1`, which repeated `from_test/1`;
 it is now `from_test/1` of the unsaved test.
 
+## 20. The whole eval after §18–19 (2026-11-07)
+
+All 27 tasks once each, compact tools, after commits 405bcd02d and
+9457a4a7d: the first run of every task against the narrower core, the
+refusals and the condition checks.
+
+| | local, thinking off | Haiku |
+|---|---|---|
+| passed | **23/27** | **26/27** |
+| explain | 3/3 | 2/3 |
+| pipeline_edit | 6/9 | 9/9 |
+| tests | 5/6 | 6/6 |
+| everything else | 9/9 | 9/9 |
+| largest request | 25 K tokens | 25 K tokens |
+
+Haiku shows nothing the changes broke: its one failure,
+`find_pipeline_for_host`, names a second pipeline in its answer. The
+local model's four are edits of an existing pipeline or its test:
+
+- `remove_response_header`, `response_header_side`: it wrote a Lua
+  `script` step to change a header, where the `rewrite` recipe does it,
+  and in the second asked before saving and then broke the step. The
+  recipes reach a model only through `get_pipeline_guide`; on an
+  existing pipeline it read `get_pipeline_text` and went straight on.
+- `nested_body_field`: its test passed, against an answer it made up
+  with `internal_id` at the top level. The pipeline is linked to an
+  exchange that has it inside `order`, but `tests_template` is drawn
+  from the pipeline's conditions, not from its linked exchange.
+- `edit_pipeline_test`: it joined an editing session of its own accord,
+  and `apply_editing_text` takes no tests, so the pipeline changed and
+  its test did not.
+
+**Timing.** The whole run took 515 s locally and 260 s on Haiku. Per
+call the two are close (about 2–4 s against 1.5–2.5 s); the gap is in
+the calls. Where the local model goes straight (lookups, mocks,
+`change_host`) it is about as fast as Haiku; where it wanders it makes
+four or five times the calls (`add_request_header`: 23 calls and 62 s
+against 5 calls and 7 s).
+
+**Fixes.** Every `note` of `get_pipeline_text` names the recipes; a
+pipeline without tests that is linked to an exchange gets its test drawn
+from that exchange, as `exchange_id` draws it; `join_editing_session`
+and `apply_editing_text` say a draft holds no tests and a test changes
+through `save_pipeline_text`. A first rerun of the four tasks, three runs
+each, passed 11 of 12, and showed one more: `nested_body_field` checked
+with `pipeline_id` and saved without it, which made a second pipeline
+that `orders api` shadowed, and the model saved again up to sixteen
+times. A save without `pipeline_id` of a text named as a stored pipeline
+is now refused with that pipeline's id.
+
+| task, three runs | before (§20 run) | after |
+|---|---|---|
+| `remove_response_header` | fail | 3/3, 13–20 s |
+| `response_header_side` | fail | 3/3, 19–45 s |
+| `edit_pipeline_test` | fail | 3/3, 11–12 s |
+| `nested_body_field` | fail | 3/3, 13–19 s, 5 calls, no errors |
+
 ## Sources
 
 **Tool and agent design**

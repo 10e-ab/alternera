@@ -38,6 +38,13 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
 
   require Logger
 
+  # Every read of a pipeline names the recipes: a model editing a stored
+  # pipeline read its text and went on without the guide, and wrote a Lua
+  # script for a header change a Rewrite step makes.
+  @recipes_hint "For a common change (set or remove a header, remove a JSON field, " <>
+                  "answer without the upstream), get_pipeline_guide topic recipes has whole " <>
+                  "pipelines with passing tests to copy."
+
   alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.ExportImport.PipelineText
   alias AlterneraProxy.Mcp.ErrorLog
@@ -73,7 +80,8 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
              "request the client sent and the answers recorded below, so write only what must " <>
              "be true once the pipeline does what the user asked, in its expectations. Then " <>
              "check_pipeline_text with the text and these tests until tests_passed. A value " <>
-             "masked for you shows as masked:…; in an expectation it stands for that value."
+             "masked for you shows as masked:…; in an expectation it stands for that value. " <>
+             @recipes_hint
        }}
     end
   end
@@ -81,20 +89,53 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   def get(arguments, context) do
     with {:ok, id} <- pipeline_id(arguments),
          {:ok, pipeline} <- stored(id, context) do
-      ids_to_names = context |> pipelines() |> Map.new(&{to_string(&1.id), &1.name})
+      tests = stored_tests_text(pipeline.id, context)
 
-      text =
-        pipeline
-        |> Map.from_struct()
-        |> PipelineText.render(ids_to_names)
-
-      {:ok,
-       pipeline.id
-       |> stored_tests_text(context)
-       |> with_tests(pipeline)
-       |> Map.merge(%{pipeline_id: pipeline.id, updated_at: pipeline.updated_at, text: text})}
+      case linked_exchange_test(tests, pipeline, context) do
+        {:ok, drawn} -> {:ok, drawn}
+        nil -> {:ok, stored_text(pipeline, tests, context)}
+      end
     end
   end
+
+  defp stored_text(pipeline, tests, context) do
+    ids_to_names = context |> pipelines() |> Map.new(&{to_string(&1.id), &1.name})
+
+    text =
+      pipeline
+      |> Map.from_struct()
+      |> PipelineText.render(ids_to_names)
+
+    tests
+    |> with_tests(pipeline)
+    |> Map.merge(%{pipeline_id: pipeline.id, updated_at: pipeline.updated_at, text: text})
+  end
+
+  # A pipeline without tests that is linked to a recorded exchange (the
+  # editor's Connected Exchange) is read as with exchange_id: its test is
+  # drawn from that exchange, so the agent writes expectations against what
+  # the upstream really answered instead of filling a template with an
+  # answer it makes up. A model that did put internal_id at the top of a
+  # made-up body, where the linked exchange had it inside `order`, and its
+  # test passed on a pipeline that did not do what was asked. An exchange
+  # that cannot be read leaves the template.
+  defp linked_exchange_test(tests, %{source_exchange_id: exchange_id} = pipeline, context)
+       when tests in [nil, ""] and is_binary(exchange_id) do
+    case get(%{exchange_id: exchange_id, pipeline_id: pipeline.id}, context) do
+      {:ok, drawn} ->
+        {:ok, drawn}
+
+      {:error, reason} ->
+        Logger.warning(
+          "get_pipeline_text: pipeline #{pipeline.id}'s linked exchange #{exchange_id} gave no " <>
+            "test, the template stands in: #{inspect(reason)}"
+        )
+
+        nil
+    end
+  end
+
+  defp linked_exchange_test(_tests, _pipeline, _context), do: nil
 
   # A pipeline with no tests gets one to fill in, shaped from it, so that a
   # model copies the shape instead of reading a guide for it.
@@ -106,11 +147,18 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
         "The pipeline has no tests. tests_template is one to fill in: name it for what it " <>
           "proves, make its request one the pipeline takes and its expectations what the user " <>
           "asked for, then pass it as tests (beside text) to check_pipeline_text and " <>
-          "save_pipeline_text."
+          "save_pipeline_text. " <> @recipes_hint
     }
   end
 
-  defp with_tests(tests, _pipeline), do: %{tests: tests}
+  defp with_tests(tests, _pipeline),
+    do: %{
+      tests: tests,
+      note:
+        "To change a test, write it under its name in tests (fields left out stay as " <>
+          "stored) and pass tests to check_pipeline_text and save_pipeline_text. " <>
+          @recipes_hint
+    }
 
   defp pipeline_id(arguments) do
     case arguments[:pipeline_id] do
@@ -207,6 +255,7 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   @spec save(map(), map()) :: {:ok, map()} | {:error, String.t()}
   def save(%{tests: tests} = arguments, context) when is_binary(tests) do
     with {:ok, fields, _warnings} <- read_and_check(arguments, context),
+         :ok <- not_a_copy(fields, arguments, context),
          {:ok, tested} <- tested(fields, arguments, context, "saved"),
          :ok <- all_passed(tested),
          {:ok, saved} <- write(fields, arguments, context) do
@@ -217,7 +266,27 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
 
   def save(arguments, context) do
     with {:ok, fields, _warnings} <- read_and_check(arguments, context),
+         :ok <- not_a_copy(fields, arguments, context),
          do: write(fields, arguments, context)
+  end
+
+  # A save without pipeline_id of a text named as a stored pipeline is,
+  # almost always, a change to that pipeline that lost its id: a model
+  # checked with pipeline_id and saved without it, so the save made a
+  # second pipeline whose test the first one shadowed ("orders api ran
+  # first"), and it tried again eleven times. A copy is still made by
+  # giving it another name.
+  defp not_a_copy(fields, arguments, context) do
+    name = Map.get(fields, :name) || Map.get(fields, "name")
+
+    with true <- arguments[:pipeline_id] in [nil, ""] and is_binary(name),
+         %{id: id} <- Enum.find(pipelines(context), &(&1.name == name)) do
+      {:error,
+       "Nothing was saved: a pipeline named #{inspect(name)} exists (#{id}). To change it, " <>
+         "save again with pipeline_id #{id}. To make a second pipeline, give it another name."}
+    else
+      _new -> :ok
+    end
   end
 
   # The pipeline's tests run on `fields`: the stored ones, and those

@@ -125,6 +125,7 @@ defmodule AlterneraProxy.Mcp.PipelineTextToolsTest do
 
     assert template =~ "request: {method: GET, url: http://api.shop.example/orders/1}"
     assert note =~ "pass it as tests"
+    assert note =~ "topic recipes"
 
     assert message(
              run(ctx, :check_pipeline_text, %{pipeline_id: id, text: text, tests: template})
@@ -138,6 +139,50 @@ defmodule AlterneraProxy.Mcp.PipelineTextToolsTest do
 
     assert {:ok, %{tests_passed: true}} =
              run(ctx, :check_pipeline_text, %{pipeline_id: id, text: text, tests: named})
+  end
+
+  test "a pipeline linked to an exchange gets its test drawn from that exchange", ctx do
+    {:ok, %{pipeline_id: id}} = run(ctx, :save_pipeline_text, %{text: @orders})
+
+    exchange =
+      HttpExchange
+      |> Ash.Changeset.for_create(:create, %{
+        tenant_id: ctx.tenant.id,
+        method: "GET",
+        url: "http://api.shop.example/orders/1",
+        status_code: 200,
+        request_headers: %{},
+        response_headers: %{"content-type" => "application/json"},
+        response_storage_type: :inline_text,
+        response_text_body: ~s({"order":{"id":1,"internal_id":"x9"}}),
+        client_ip: "127.0.0.1",
+        requested_at: DateTime.utc_now()
+      })
+      |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
+
+    ctx
+    |> stored(id)
+    |> Ash.Changeset.for_update(:connect_exchange, %{source_exchange_id: exchange.id},
+      tenant: ctx.tenant.id,
+      authorize?: false
+    )
+    |> Ash.update!()
+
+    assert {:ok, %{pipeline_id: ^id, tests: tests, exchange: _shown, note: note}} =
+             run(ctx, :get_pipeline_text, %{pipeline_id: id})
+
+    assert tests =~ "exchange: #{exchange.id}"
+    assert note =~ "topic recipes"
+  end
+
+  test "a save without pipeline_id of a stored pipeline's name names its id", ctx do
+    {:ok, %{pipeline_id: id}} = run(ctx, :save_pipeline_text, %{text: @orders})
+
+    result = run(ctx, :save_pipeline_text, %{text: @orders})
+    assert message(result) =~ "save again with pipeline_id #{id}"
+
+    copy = String.replace(@orders, "name: orders api", "name: orders api copy")
+    assert {:ok, %{saved: true}} = run(ctx, :save_pipeline_text, %{text: copy})
   end
 
   test "get_pipeline_text without an id names exchange_id", ctx do
