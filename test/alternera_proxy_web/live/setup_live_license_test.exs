@@ -133,6 +133,24 @@ defmodule AlterneraProxyWeb.SetupLiveLicenseTest do
     refute has_element?(view, "#setup-license-check")
   end
 
+  # A key change re-renders the form while the key has focus; LiveView
+  # resets every other input to what the server rendered, so the fields the
+  # user typed into are left alone.
+  test "a key change leaves the typed email and passwords alone", %{conn: conn, priv: priv} do
+    {:ok, view, _html} = live(conn, "/setup")
+
+    view
+    |> form("#setup-form", setup_form: %{license_key: LicenseFixtures.token(priv)})
+    |> render_change()
+
+    for field <- ["email", "password", "password_confirmation"] do
+      assert has_element?(
+               view,
+               ~s(#setup-form-#{field}-field[phx-update="ignore"] #setup_form_#{field})
+             )
+    end
+  end
+
   test "a subset key keeps the admin username", %{conn: conn, priv: priv} do
     {:ok, view, _html} = live(conn, "/setup")
 

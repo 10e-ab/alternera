@@ -503,6 +503,7 @@
               phx-click="regenerate_proxy_password"
               phx-target={@myself}
               phx-value-id={user.id}
+              data-confirm={"Generate a new password for #{user.display_name}? It replaces the current one."}
               title="Regenerate password"
               class="text-blue-600 hover:text-blue-800 dark:text-blue-400"
             >

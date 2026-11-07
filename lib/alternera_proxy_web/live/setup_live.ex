@@ -285,7 +285,17 @@ defmodule AlterneraProxyWeb.SetupLive do
                 </p>
               </div>
 
-              <div :if={not @free_mode?} class="mb-4">
+              <%!-- phx-update="ignore" on the email and password fields: a
+                   key change re-renders the form while the key has focus,
+                   and LiveView resets every other input to the value the
+                   server rendered, which would empty the passwords (never
+                   sent back) and put the placeholder email back. --%>
+              <div
+                :if={not @free_mode?}
+                id="setup-form-email-field"
+                phx-update="ignore"
+                class="mb-4"
+              >
                 <label
                   for="setup_form_email"
                   class="block text-sm font-medium text-gray-700 dark:text-slate-300 mb-2"
@@ -313,6 +323,8 @@ defmodule AlterneraProxyWeb.SetupLive do
                     {"password_confirmation", "Confirm password"}
                   ]
                 }
+                id={"setup-form-#{field}-field"}
+                phx-update="ignore"
                 class="mb-4"
               >
                 <label

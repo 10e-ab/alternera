@@ -388,8 +388,9 @@ be removed, and keep signing in. Over the MCP tools:
 
 ### Regenerating a lost password
 
-**Regenerate password** in the row mints a new password, shown once in
-the same credentials box, and retires the old one. It is the only
+**Regenerate password** (the key icon) in the row asks first, then
+mints a new password, shown once in the same credentials box, and
+retires the old one. It is the only
 remedy for a lost password, since the stored hash cannot be read back.
 
 ### Editing, deactivating and deleting a proxy user
