@@ -194,11 +194,13 @@ defmodule AlterneraProxyWeb.DefaultEditorLayoutTest do
 
     defp save(view, layout) do
       view
-      |> element("form[phx-submit='save_user_settings']")
-      |> render_submit(%{
-        "timezone" => "UTC",
-        "pause_on_focus_lost" => "true",
-        "default_editor_layout" => layout
+      |> element("#settings-preferences-form")
+      |> render_change(%{
+        "form" => %{
+          "timezone" => "UTC",
+          "pause_on_focus_lost" => "true",
+          "default_editor_layout" => layout
+        }
       })
     end
 

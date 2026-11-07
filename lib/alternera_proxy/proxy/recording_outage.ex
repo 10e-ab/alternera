@@ -242,11 +242,12 @@ defmodule AlterneraProxy.Proxy.RecordingOutage do
         "Traffic went unrecorded while the database was away",
         "The recording database was unreachable for #{seconds} s and this tenant's " <>
           "database outage policy passes or refuses traffic rather than holding it: " <>
-          "#{describe(kinds)} were not recorded. The policy is on the Proxy Settings card.",
+          "#{describe(kinds)} were not recorded. " <>
+          "The policy is under Resilience on the tenant's Settings page.",
         tenant_id: tenant,
         category: :system,
         link: "/tenants/#{tenant}?tenants_tab=settings",
-        link_text: "Proxy Settings"
+        link_text: "Settings"
       )
     end)
   end

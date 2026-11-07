@@ -392,7 +392,8 @@ so spawns that race can pass the bound by the number of callers racing.
 
 A pool reads its settings when it is spawned, and a holder when it is
 connected, so a saved change has to reach pools that already exist.
-Saving the tenant's Connection Pool Tuning card calls
+Saving the tenant's Connection pools card (on the tenant page's
+Performance page) calls
 `PoolManager.recreate_pools/3`, which bumps the tenant's pool generation
 in the manager's public ETS table. The generation is the last element of
 both registry keys, so the next acquisition for any upstream misses the
@@ -412,10 +413,10 @@ recreation runs per tenant at a time. A retirement for a trust change
 (`retire_pools/2`, see the TLS chapter) is the exception: it is never
 refused. While a drain runs it bumps the generation again and moves the
 running drain up to it, so the next pass also collects the pools of the
-generation just retired, under the drain's first deadline. The card's "Force Apply Pools"
+generation just retired, under the drain's first deadline. The card's "Apply now"
 button is the ungraceful sibling: `stop_tenant/1` on both registries,
-every generation, at once. A protocol settings save (allowed protocols or
-bridging) still uses that path, since a pool dialled under the old policy
+every generation, at once. A save of the Settings page's proxy section that changes the
+allowed protocols or the bridging policy still uses that path, since a pool dialled under the old policy
 must not serve another request.
 
 ==== The TLS connect gate

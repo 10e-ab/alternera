@@ -447,8 +447,8 @@ unchanged.
 proxy hold a response: the body goes to the client piece by piece as it
 arrives, and the cache keeps a copy beside it. A copy larger than the
 spill threshold (the container's `limits.spill_threshold_bytes`, else
-the tenant's **Spill to file above** on the
-[**Configuration**](app:/tenants/{tenant}?tenants_tab=settings) tab,
+the tenant's **Spill to file above** on the **Store and cache** card of
+[**Performance**](app:/tenants/{tenant}?tenants_tab=performance),
 256 KiB) is kept in a file under the tenant's storage directory instead
 of in memory; files, like entries, last only until the proxy restarts.
 The copy is kept only when the body ended cleanly within the body limit:

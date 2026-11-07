@@ -498,9 +498,10 @@ response without the header is left alone.
 ### Walkthrough: record a suite into mocks
 
 1. Switch **Test-control headers** on for the proxy user the suite
-   authenticates as, and check that the **Auto-Mock Headers** switches
-   are on under the tenant's [Testing](tenant-settings.md#testing)
-   settings (they are by default).
+   authenticates as, and check that the **Auto-mock headers** switches
+   are on on the tenant's
+   [**Auto-mock and staleness**](app:/tenants/{tenant}?tenants_tab=automock)
+   page ([Testing](tenant-settings.md#testing); they are by default).
 2. Have the suite send `ALTERNERA-PROXY-TEST-ID: <a stable id per call>`
    and `ALTERNERA-PROXY-TEST-CREATE: mock` on every request it makes
    through the proxy, and run it once against the real upstreams.
@@ -635,8 +636,9 @@ compares against; only a mock's can be edited.
 **Request Body**, **Request Body JSON** and **Request Body XML** read
 the request body, and work differently from the other conditions:
 
-- They need **Allow body matching** turned on in the tenant's
-  [**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings)
+- They need **Allow body matching** turned on in the **Protocols and
+  bodies** card of the tenant's
+  [**Settings**](app:/tenants/{tenant}?tenants_tab=settings) page
   ([Request body matching and inspection](tenant-settings.md#request-body-matching-and-inspection)).
   It is off by default, and while it is off a body condition never
   matches, so the test never matches. The editor says so under the

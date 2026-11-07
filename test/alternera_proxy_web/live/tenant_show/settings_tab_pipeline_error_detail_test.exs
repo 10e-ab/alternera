@@ -1,8 +1,8 @@
 defmodule AlterneraProxyWeb.TenantShow.SettingsTabPipelineErrorDetailTest do
   @moduledoc """
-  The pipeline error detail (`pipeline_error_detail`) on the Proxy
-  Settings card: the read-only badge, the select with the tenant's value,
-  and a save that stores the chosen level.
+  The pipeline error detail (`pipeline_error_detail`) on the Settings
+  page: the select with the tenant's value and a save that stores the
+  chosen level.
   """
 
   use AlterneraProxyWeb.ConnCase, async: true
@@ -18,23 +18,11 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabPipelineErrorDetailTest do
   end
 
   defp open_proxy_form(conn, tenant) do
-    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-
-    view
-    |> element("button[phx-click='edit_section'][phx-value-section='proxy']")
-    |> render_click()
-
+    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=settings")
     view
   end
 
   defp stored(tenant), do: Ash.get!(Tenant, tenant.id, authorize?: false)
-
-  test "the read-only card shows the level", %{conn: conn, tenant: tenant} do
-    Tenant.update!(tenant, %{pipeline_error_detail: :pipeline}, authorize?: false)
-    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-
-    assert has_element?(view, "#tenant-settings-pipeline-error-detail-value", "Pipeline")
-  end
 
   test "the select shows the tenant's level", %{conn: conn, tenant: tenant} do
     Tenant.update!(tenant, %{pipeline_error_detail: :full}, authorize?: false)
@@ -42,7 +30,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabPipelineErrorDetailTest do
 
     assert has_element?(
              view,
-             "#edit-proxy-form select#tenant-settings-pipeline-error-detail" <>
+             "#tenant-settings-form select#tenant-settings-pipeline-error-detail" <>
                "[name='form[pipeline_error_detail]'] option[value='full'][selected]"
            )
   end
@@ -51,10 +39,16 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabPipelineErrorDetailTest do
     view = open_proxy_form(conn, tenant)
 
     view
-    |> form("#edit-proxy-form", %{"form" => %{"pipeline_error_detail" => "pipeline"}})
+    |> form("#tenant-settings-form", %{"form" => %{"pipeline_error_detail" => "pipeline"}})
     |> render_submit()
 
-    refute has_element?(view, "#edit-proxy-form")
+    refute has_element?(view, "#edit-proxy-form-error")
+
+    assert has_element?(
+             view,
+             "select#tenant-settings-pipeline-error-detail option[value='pipeline'][selected]"
+           )
+
     assert stored(tenant).pipeline_error_detail == :pipeline
   end
 end

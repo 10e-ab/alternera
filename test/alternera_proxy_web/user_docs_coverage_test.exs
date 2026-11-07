@@ -12,6 +12,7 @@ defmodule AlterneraProxyWeb.UserDocsCoverageTest do
   import AlterneraProxy.TestHelpers
 
   alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxyWeb.TenantShow.SettingsTab
   alias AlterneraProxyWeb.UserDocs.{Coverage, Help}
 
   @web_root Path.expand("../../lib/alternera_proxy_web", __DIR__)
@@ -151,23 +152,36 @@ defmodule AlterneraProxyWeb.UserDocsCoverageTest do
       assert has_element?(view, "a[data-help-topic=monitor]")
     end
 
-    test "the tenant configuration tab carries one help link per settings group it edits",
+    test "the tenant settings pages carry one help link per settings group they edit",
          %{conn: conn, tenant: tenant} do
-      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=settings")
-      render_async(view, 5_000)
+      shown =
+        for page <- SettingsTab.pages(),
+            topic <- help_topics_on(conn, "/tenants/#{tenant.id}?tenants_tab=#{page}"),
+            into: MapSet.new(),
+            do: topic
 
-      on_tab =
+      on_pages =
         Enum.filter(
           registry(:settings_group),
           &String.ends_with?(&1.template, "settings_tab.html.heex")
         )
 
-      assert length(on_tab) >= 9
+      assert length(on_pages) >= 9
 
-      for surface <- on_tab do
-        assert has_element?(view, "a[data-help-topic=#{surface.topic}]"),
+      for surface <- on_pages do
+        assert to_string(surface.topic) in shown,
                "no help link for settings group #{surface.group} (#{surface.topic})"
       end
     end
+  end
+
+  defp help_topics_on(conn, path) do
+    {:ok, view, _html} = live(conn, path)
+
+    view
+    |> render_async(5_000)
+    |> LazyHTML.from_fragment()
+    |> LazyHTML.query("a[data-help-topic]")
+    |> LazyHTML.attribute("data-help-topic")
   end
 end

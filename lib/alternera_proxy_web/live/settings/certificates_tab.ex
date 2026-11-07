@@ -1,6 +1,6 @@
 defmodule AlterneraProxyWeb.Settings.CertificatesTab do
   @moduledoc """
-  SSL Certificates tab for Settings.
+  The Settings page's "Certificates to install" tab (id `certificates`).
   Displays the current tenant's active CA and its per-tenant certificates for
   download, along with collapsible guides for certificate installation and proxy
   configuration. There is no installation-wide app/system CA anymore (H5) — the

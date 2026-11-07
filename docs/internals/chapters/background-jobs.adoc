@@ -65,7 +65,7 @@ pinned to it (<<boot-and-supervision>>).
   recovered notifications older than 30 days and prunes old compiled
   module versions, but skips itself unless the tenant's
   `cleanup_interval_hours` has elapsed since its last successful run, so
-  the hourly tick only sets the resolution. The storage tab's button and
+  the hourly tick only sets the resolution. The Storage page's button and
   the `trigger_data_cleanup` MCP tool enqueue the same job with
   `manual_trigger` (`DataCleanupWorker.manual_job/1`, unique only among
   incomplete jobs, so a finished cleanup never blocks the next click),

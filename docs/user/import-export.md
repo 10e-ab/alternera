@@ -28,13 +28,13 @@ pipelines instead of creating twins.
 
 ## Walkthrough: copy tests and pipelines to another tenant
 
-1. In the source tenant press **Export All** on the tenant page's
-   [Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab, or
+1. In the source tenant pick **Export all** in the **Actions** menu of
+   the [tenant page](app:/tenants/{tenant}), or
    **Export** on the [Tests](app:/tests) or
    [Pipelines](app:/pipelines) page for one kind only. You get a ZIP.
 2. Switch to the target tenant — on another installation, sign in there
    — and open [**Import**](app:/import).
-3. Drop the ZIP and validate it. For an **Export All** ZIP, untick
+3. Drop the ZIP and validate it. For an **Export all** ZIP, untick
    **Settings** under **Include:** unless the target should take the
    source's settings too.
 4. Pick the [import mode](#choosing-an-import-mode): **Create only** for
@@ -139,8 +139,8 @@ values gets [a masked export](#a-masked-export)):
 |-----------------------------------------|---------------------------------|----------------------------------------------|
 | [Test Management](app:/tests) header    | **Export** (`/export/tests`)    | `tests-export.zip`: every test, no settings  |
 | [Pipelines page](app:/pipelines) header | **Export** (`/export/pipelines`) | `pipelines-export.zip`: every pipeline, no settings |
-| [Tenant page](app:/tenants/{tenant}), [Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab | **Export All** (`/export/all?tenant_id=<id>`) | `export-<tenant>.zip`: tests, pipelines and settings |
-| Tenant page, Configuration tab          | **Export Settings** (`/export/settings?tenant_id=<id>`) | `settings.yaml`                    |
+| [Tenant page](app:/tenants/{tenant}), **Actions** menu | **Export all** (`/export/all?tenant_id=<id>`) | `export-<tenant>.zip`: tests, pipelines and settings |
+| Tenant page, **Actions** menu           | **Export settings** (`/export/settings?tenant_id=<id>`) | `settings.yaml`                    |
 | `/export/tests/<id>`, `/export/pipelines/<id>` | no button                | One resource as `test-<name>.yaml` or `pipeline-<name>.yaml` |
 
 Every URL takes `?tenant_id=` to export another tenant you belong to
@@ -161,7 +161,7 @@ The ZIP is laid out for reading and for version control:
 
 ```
 meta.yaml              format version, export time, source tenant, counts
-settings.yaml          Export All only
+settings.yaml          Export all only
 pipelines/<name>.yaml
 tests/<type>s/<name>.yaml
 bodies/<sha256>.bin
@@ -169,7 +169,7 @@ bodies/<sha256>.bin
 
 File names are lower-cased with punctuation replaced; when two
 resources land on the same name the second gets a numbered suffix
-(`foo_bar-2.yaml`). Only the **Export All** ZIP has `settings.yaml`, so
+(`foo_bar-2.yaml`). Only the **Export all** ZIP has `settings.yaml`, so
 importing a tests-only or pipelines-only ZIP cannot touch the target's
 settings.
 
@@ -194,8 +194,8 @@ of its `access_proxy_users` ids to its proxy user's name);
 [the import](#importing) uses them when the target lacks the id.
 
 Settings are grouped by the field groups the tenant page shows, one
-section each, so a file reads alongside the
-[Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab. **ssl**
+section each, so a file reads alongside the tenant page's
+[settings groups](tenant-settings.md#settings-groups). **ssl**
 is split out of protocol and **redaction** out of masking, and both are
 rejoined on import.
 
@@ -239,8 +239,8 @@ them.
 [**Import**](app:/import) on the [Test Management](app:/tests) and
 [Pipelines](app:/pipelines) headers opens `/import`, a three-step page:
 **1. Upload**, **2. Preview**, **3. Results**. It imports into your
-current tenant; the [tenant page's](app:/tenants/{tenant}) **Import**
-button links to it with `?tenant_id=` for another tenant.
+current tenant; **Import** in the **Actions** menu of the
+[tenant page](app:/tenants/{tenant}) links to it with `?tenant_id=` for another tenant.
 
 The page opens for whoever may open that tenant's page — an enabled
 member of any role, or a super admin with the `super_admin_bypass` gate;

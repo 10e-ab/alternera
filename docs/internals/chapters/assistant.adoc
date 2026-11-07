@@ -471,7 +471,7 @@ read (`:mount_memberships`, `Access.remember/3`), so a page reads no
 membership row for the assistant; the tenant page's Assistant card takes
 the page's own tenant-admin answer the same way.
 
-The tenant page's Assistant tab (`tenants_tab=assistant`) holds that card
+The tenant page's Assistant entry (`tenants_tab=assistant`) holds that card
 on its Settings sub-tab (`TenantShow.AssistantSection`) and the tenant's
 conventions on its Conventions sub-tab (`assistant_tab=conventions`): a
 member reads them, a tenant admin adds, edits, orders, switches off and
@@ -541,8 +541,9 @@ kind ran. A worker process runs the loop:
   model offered both took the one without the test), test executions on
   the tests page, a pipeline's tests, executions and releases on the
   pipelines page (the review tools with a review item open), and on the
-  tenant page the tools of its tab (reverse sites, certificates,
-  authorization, variables and stores, members, settings). They stand
+  tenant page the tools of the page it shows (reverse sites, certificates,
+  authorization with Caller sign-in and Usage plans, variables and stores,
+  members, and settings on every settings page). They stand
   after the core, so a server that caches by prefix keeps the core when
   the user moves to another area, and the list is the same while they
   stay in one; a tool the key may not call is left out. Then
@@ -1003,14 +1004,15 @@ shared with `user_docs_app_links_test.exs`, which checks the guide's own
 `app:` links; the tab ids are read at compile time from each page's
 `<:tab id="…">` literals. Two parameters exist for these links:
 `?step=<step id>` on the pipeline editor (the step's stored id; node keys
-are made fresh on every load) and `?group=<section>` on the tenant's
-Configuration tab, which scrolls to that card (`SettingsTab.card_id/1`).
+are made fresh on every load) and `?group=<section>` on the tenant page,
+which opens the settings page that holds the section
+(`SettingsTab.page_of/1`) and scrolls to its card (`SettingsTab.card_id/1`).
 Both act on the connected render only and are then patched out of the
 URL, so a reload does not jump again.
 
 *Proposals.* `propose_form_values(form, fields)` prepares a change to one
 of the tenant's settings forms, named `tenant_settings.<section>` after
-the Configuration tab's sections. `UiForms.prepare/4` checks it against
+the sections of the tenant page's settings pages. `UiForms.prepare/4` checks it against
 the tenant as it is: each field must be an input of that form and
 fillable, and its value must cast to the attribute's Ash type within its
 constraints; the rest is refused with a reason in the answer. Which fields
@@ -1036,16 +1038,19 @@ which hands the proposal out once, to the conversation's user, for the
 conversation's tenant, and sets the row's outcome to `:opened` (the
 `Message` `:mark_opened` action, broadcast as `{:message_updated, …}`), so
 the card shows "Opened in the form" instead of its link; anything else (taken, dropped, a stopped server,
-another user) is a notice on the page and nothing more. The settings tab
-then opens the section as its Edit button would, builds the form's
-values with the section's own `build_section_form_data/3` from the
-tenant with the proposal's values put in, and shows a notice listing the
-changes with **Discard the assistant's changes**, which puts back what the
-form held before. The fields it set carry `assistant-filled`, set with
-LiveView's `execJS` so the class survives the server's patches
-(`assistant:mark_filled` in `app.js`), until the user types in them,
-saves, cancels or opens another section. Nothing is written until the
-form's own Save.
+another user) is a notice on the page and nothing more. The link names
+`tenants_tab=settings`, but the page opens the settings page that holds
+the proposal's section (`SettingsTab.page_of/1`). `SettingsTab` builds
+the section's values with its own `build_section_form_data/3` from the
+tenant with the proposal's values put in, merges the proposal's fields
+into the page's form, where they count as unsaved changes, scrolls to
+the card and shows a notice listing the changes with **Discard the
+assistant's changes**, which puts back what the form held before. The
+fields it set carry `assistant-filled`, set with LiveView's `execJS` so
+the class survives the server's patches (`assistant:mark_filled` in
+`app.js`), until the user types in them, a save goes through without an
+error, or the user discards. Nothing is written until the page's own
+Save.
 
 === The sidebar
 

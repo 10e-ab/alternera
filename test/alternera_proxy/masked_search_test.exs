@@ -405,7 +405,7 @@ defmodule AlterneraProxy.MaskedSearchTest do
       opts = [tenant_id: t.id, category: :security]
       assert %{severity: :warning, message: message} = SystemNotifications.fetch_active(ref, opts)
       assert message =~ legacy
-      assert message =~ "Data Masking Settings"
+      assert message =~ "Open Privacy"
 
       # The validation only lets a good list through, so a save resolves it.
       # (A list the row already holds is not a change and saves nothing.)

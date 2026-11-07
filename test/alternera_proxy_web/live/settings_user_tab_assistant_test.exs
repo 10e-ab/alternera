@@ -74,9 +74,9 @@ defmodule AlterneraProxyWeb.SettingsUserTabAssistantTest do
 
       view
       |> form(@form, %{"assistant" => %{"backend" => "openai_api"}})
-      |> render_submit()
+      |> render_change()
 
-      assert_push_event(view, "notification", %{type: "success"})
+      assert has_element?(view, "#settings-assistant-saved", "Saved")
       assert reload(user).assistant_backend == "openai_api"
 
       assert has_element?(
@@ -86,7 +86,7 @@ defmodule AlterneraProxyWeb.SettingsUserTabAssistantTest do
 
       view
       |> form(@form, %{"assistant" => %{"backend" => ""}})
-      |> render_submit()
+      |> render_change()
 
       assert reload(user).assistant_backend == nil
     end
@@ -100,14 +100,14 @@ defmodule AlterneraProxyWeb.SettingsUserTabAssistantTest do
 
       view
       |> form(@form, %{"assistant" => %{"pipeline_suggestions" => "false"}})
-      |> render_submit()
+      |> render_change()
 
       refute reload(user).pipeline_suggestions
       refute has_element?(view, "#settings-assistant-pipeline-suggestions[checked]")
 
       view
       |> form(@form, %{"assistant" => %{"pipeline_suggestions" => "true"}})
-      |> render_submit()
+      |> render_change()
 
       assert reload(user).pipeline_suggestions
     end
@@ -137,7 +137,7 @@ defmodule AlterneraProxyWeb.SettingsUserTabAssistantTest do
 
       view
       |> form(@form, %{"assistant" => %{"backend" => "claude_code"}})
-      |> render_submit()
+      |> render_change()
 
       assert reload(user).assistant_backend == "claude_code"
     end

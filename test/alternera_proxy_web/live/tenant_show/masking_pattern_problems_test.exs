@@ -2,7 +2,7 @@ defmodule AlterneraProxyWeb.TenantShow.MaskingPatternProblemsTest do
   @moduledoc """
   A body pattern saved before `MaskedSearch.check_pattern_syntax/1` existed
   is still applied on screen but may not keep what it masks out of search.
-  Nothing forced such a list to be re-saved; the Data Masking card now names
+  Nothing forced such a list to be re-saved; the Data masking section of the Privacy page now names
   the patterns until it is.
   """
 
@@ -26,20 +26,20 @@ defmodule AlterneraProxyWeb.TenantShow.MaskingPatternProblemsTest do
     :ok
   end
 
-  test "the card names a pattern the validation would refuse", %{conn: conn, tenant: tenant} do
+  test "the section names a pattern the validation would refuse", %{conn: conn, tenant: tenant} do
     save_legacy_patterns!(tenant, ["\\bsecret\\d*", ~s("password":\\s*"[^"]*")])
 
-    {:ok, _view, html} = live(conn, ~p"/tenants/#{tenant.id}")
+    {:ok, _view, html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=privacy")
 
     assert html =~ ~s(id="mask-pattern-problems")
     assert html =~ "\\bsecret\\d*"
-    assert html =~ "Edit the list and save it"
+    assert html =~ "Change them and save."
   end
 
   test "and says nothing for a list the validation accepts", %{conn: conn, tenant: tenant} do
     save_legacy_patterns!(tenant, [~s("password":\\s*"[^"]*")])
 
-    {:ok, _view, html} = live(conn, ~p"/tenants/#{tenant.id}")
+    {:ok, _view, html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=privacy")
 
     refute html =~ ~s(id="mask-pattern-problems")
   end

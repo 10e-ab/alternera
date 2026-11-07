@@ -18,7 +18,7 @@ generated [route list](reference-json-api.md).
 ### Creating an API key
 
 Create a key on
-[**Settings → API & Integration**](app:/settings?settings_tab=api) with
+[**Settings → Your API keys**](app:/settings?settings_tab=api) with
 **Generate API Key**:
 
 | Field                     | Meaning                                                                                              |
@@ -77,7 +77,7 @@ shown once, and a new Client ID; the old record is deleted.
 
 **Revoke** disables a key and keeps its record, listed as **Disabled**;
 **Delete** removes it. On the
-[**My API Keys**](app:/settings?settings_tab=api) list, **Edit** changes
+[**Your API keys**](app:/settings?settings_tab=api) list, **Edit** changes
 the **Key Name**, the **Role** (again limited by your membership) and,
 for a tenant-less key, the **Default Tenant**. The tenant cannot change:
 create a new key for another tenant.
@@ -85,7 +85,7 @@ create a new key for another tenant.
 ### Managing a tenant's keys
 
 The tenant page's
-[**API & Integration**](app:/tenants/{tenant}?tenants_tab=api) tab
+[**API keys**](app:/tenants/{tenant}?tenants_tab=api) page
 (tenant admins, with the `multi_user` feature) lists every key bound to
 the tenant, newest first, ten per page: **Name** (with the creation date
 and the creator's email), **Client ID**, **Tenant** (with
@@ -275,7 +275,7 @@ root off or back on for the tenant; `PATCH …/options` sets
 roots Mozilla removed);
 `POST …/blocked` and `DELETE …/blocked/:id` keep its blocklist. Members
 read and tenant admins write, as on the
-[SSL Verification tab](certificates.md#trusted-roots-for-a-tenant).
+[**Verification** page](certificates.md#trusted-roots-for-a-tenant).
 
 ### Pagination and filters
 

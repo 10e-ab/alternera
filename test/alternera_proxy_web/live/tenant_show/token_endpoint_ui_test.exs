@@ -3,7 +3,7 @@ defmodule AlterneraProxyWeb.TenantShow.TokenEndpointUiTest do
   The screens of the tenant's token endpoint: the Token scopes field of the
   proxy-user modals (`ProxyUser.token_scopes`), the "Token from this
   tenant's token endpoint" sign-in method of the site form, and the Token
-  endpoint section of the Reverse Sites tab (its URL and
+  endpoint section of the Caller sign-in page (its URL and
   `Tenant.access_token_lifetime_s`). All under the `client_auth` licence.
   """
 
@@ -132,7 +132,7 @@ defmodule AlterneraProxyWeb.TenantShow.TokenEndpointUiTest do
   describe "the Token endpoint section" do
     test "shows the URL and saves the lifetime", %{conn: conn, tenant: tenant} do
       licence(true)
-      view = open(conn, tenant, "reverse_sites")
+      view = open(conn, tenant, "caller_sign_in")
 
       assert has_element?(view, "#token-endpoint-url-code", "/oauth/#{tenant.id}/token")
       assert has_element?(view, "#token-lifetime[value='600']")
@@ -147,7 +147,7 @@ defmodule AlterneraProxyWeb.TenantShow.TokenEndpointUiTest do
 
     test "refuses a lifetime out of range", %{conn: conn, tenant: tenant} do
       licence(true)
-      view = open(conn, tenant, "reverse_sites")
+      view = open(conn, tenant, "caller_sign_in")
 
       view
       |> form("#token-lifetime-form", %{"access_token_lifetime_s" => "30"})
@@ -159,7 +159,7 @@ defmodule AlterneraProxyWeb.TenantShow.TokenEndpointUiTest do
 
     test "unlicensed, shows the notice and a disabled field", %{conn: conn, tenant: tenant} do
       licence(false)
-      view = open(conn, tenant, "reverse_sites")
+      view = open(conn, tenant, "caller_sign_in")
 
       assert has_element?(view, "#token-endpoint-unlicensed")
       assert has_element?(view, "#token-lifetime[disabled]")

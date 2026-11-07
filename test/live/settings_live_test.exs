@@ -76,14 +76,15 @@ defmodule AlterneraProxyWeb.SettingsLiveTest do
 
       {:ok, view, _html} = live(conn, "/settings")
 
-      # Update timezone
-      result =
-        view
-        |> form("form[phx-submit='save_user_settings']", %{"timezone" => "US/Eastern"})
-        |> render_submit()
+      # A change saves at once and says so in the card's header.
+      refute has_element?(view, "#settings-preferences-saved")
 
-      # Check if update succeeded
-      assert result =~ "User preferences updated successfully" or result =~ "US/Eastern"
+      view
+      |> form("#settings-preferences-form", %{"form" => %{"timezone" => "US/Eastern"}})
+      |> render_change()
+
+      assert has_element?(view, "#settings-preferences-saved", "Saved")
+      refute has_element?(view, "#settings-preferences-form button[type='submit']")
 
       html = render(view)
       assert html =~ "US/Eastern"
@@ -94,6 +95,38 @@ defmodule AlterneraProxyWeb.SettingsLiveTest do
         |> Ash.get!(user.id, authorize?: false)
 
       assert updated_user.timezone == "US/Eastern"
+    end
+  end
+
+  describe "preferences save on change" do
+    test "a ticked box saves at once, and the window-focus note sits behind More", %{
+      conn: conn,
+      user: user
+    } do
+      {:ok, view, _html} = live(log_in_user(conn, user), "/settings")
+
+      assert has_element?(view, "[data-setting='pause_on_focus_lost'] button", "More")
+
+      view
+      |> form("#settings-preferences-form", %{"form" => %{"auto_pause_on_expand" => "true"}})
+      |> render_change()
+
+      assert Ash.get!(AlterneraProxy.Accounts.User, user.id, authorize?: false).auto_pause_on_expand
+
+      assert has_element?(view, "#settings-auto-pause-on-expand[checked]")
+    end
+
+    test "the renamed tabs keep their old ids", %{conn: conn, user: user} do
+      {:ok, view, _html} = live(log_in_user(conn, user), "/settings?settings_tab=api")
+      assert has_element?(view, "button[data-tab-item][phx-value-tab='api']", "Your API keys")
+
+      {:ok, view, _html} = live(log_in_user(conn, user), "/settings?settings_tab=certificates")
+
+      assert has_element?(
+               view,
+               "button[data-tab-item][phx-value-tab='certificates']",
+               "Certificates to install"
+             )
     end
   end
 
@@ -120,7 +153,7 @@ defmodule AlterneraProxyWeb.SettingsLiveTest do
       |> render_click()
 
       html = render(view)
-      assert html =~ "API Keys"
+      assert html =~ "API keys"
     end
   end
 
@@ -204,7 +237,7 @@ defmodule AlterneraProxyWeb.SettingsLiveTest do
 
       html = render(view)
 
-      assert html =~ "SSL Certificates"
+      assert html =~ "Certificates to install"
       assert html =~ "there is no shared application CA"
       refute html =~ "Application CA Certificate"
     end
@@ -305,11 +338,11 @@ defmodule AlterneraProxyWeb.SettingsLiveTest do
 
       # Switch to certificates tab (use data-tab-item to target main tab, not mobile dropdown)
       view
-      |> element("button[data-tab-item]", "SSL Certificates")
+      |> element("button[data-tab-item]", "Certificates to install")
       |> render_click()
 
       html = render(view)
-      assert html =~ "SSL Certificates"
+      assert html =~ "Certificates to install"
       assert html =~ "enable HTTPS interception"
     end
   end

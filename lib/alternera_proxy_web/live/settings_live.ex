@@ -1,14 +1,19 @@
 defmodule AlterneraProxyWeb.SettingsLive do
   @moduledoc """
-  Settings page for managing user preferences and tenant configuration.
-  Split into user-level settings (password, timezone, auto-pause) and
-  tenant-level settings (masking, redaction, ignored hosts).
+  The user's own Settings page: what belongs to the user rather than to a
+  tenant. Tenant-wide settings are on the tenant's page
+  (`AlterneraProxyWeb.TenantShowLive`).
+
+  The tab ids (`settings_tab=user|security|api|certificates`) are kept
+  as they were when the last two tabs were renamed, so links and
+  notifications that carry them still open the same tab.
 
   Tab components handle their own state and events:
-  - UserTab: Personal preferences (timezone, auto-pause, theme)
-  - SecurityTab: Password change, SSL certificate download
-  - ApiTab: API key management
-  - CertificatesTab: SSL certificate viewing/download
+  - UserTab: personal preferences (timezone, auto-pause, theme), saved on change
+  - SecurityTab: password and email address
+  - UserApiTab ("Your API keys"): the user's own API keys
+  - CertificatesTab ("Certificates to install"): the tenant CA and the
+    certificates to install on the user's clients
   """
   use AlterneraProxyWeb, :live_view
   use AlterneraProxyWeb.PaletteAction
@@ -30,8 +35,8 @@ defmodule AlterneraProxyWeb.SettingsLive do
     [
       %{id: "user", label: "Personal Settings"},
       %{id: "security", label: "Security"},
-      %{id: "api", label: "API & Integration"},
-      %{id: "certificates", label: "SSL Certificates"}
+      %{id: "api", label: "Your API keys"},
+      %{id: "certificates", label: "Certificates to install"}
     ]
   end
 

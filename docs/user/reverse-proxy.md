@@ -32,8 +32,8 @@ The gates open in this order:
    `reverse_proxy` feature licensed, restarts: the listeners open only
    at boot.
 2. On the tenant's
-   [**Reverse Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites)
-   tab press **Enable Reverse Proxy**.
+   [**Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites)
+   page (under **Reverse proxy**) press **Enable Reverse Proxy**.
 3. For HTTPS, add a [server certificate](#server-certificates) first —
    **Upload Certificate**, or **Generate from tenant CA** for internal
    clients — so the site can name it.
@@ -49,18 +49,20 @@ The gates open in this order:
 
 ## Sites
 
-The [**Reverse Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites)
-tab exists while the feature is licensed. Without it the tab is gone and a direct link lands on
-**Configuration**; sites and server certificates already stored are
-kept but not served. It starts with the tenant's **Reverse Proxy** switch: an
+The tenant page's **Reverse proxy** group, with
+[**Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites),
+[**Caller sign-in**](app:/tenants/{tenant}?tenants_tab=caller_sign_in)
+and [**Usage plans**](app:/tenants/{tenant}?tenants_tab=usage_plans),
+exists while the feature is licensed. Without it the group is gone and a
+direct link lands on **Overview**; sites, server certificates, issuers
+and plans already stored are kept but not served. **Sites** starts with the tenant's **Reverse Proxy** switch: an
 **Enabled** or **Disabled** pill, **Using n of m sites** against the
 tenant's `max_reverse_sites` (default 10), and **Enable Reverse Proxy**
 / **Disable Reverse Proxy**. Enabling turns on `reverse_proxy_enabled`,
 the third gate. The cap is checked only when a site is created, so
 lowering it under the current count keeps every existing site serving
 and the line reads, say, **Using 12 of 5 sites**. The switch and the
-cap follow the tenant record the page holds, so a save on the
-[Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab shows
+cap follow the tenant record the page holds, so a save elsewhere on the tenant page shows
 here at once; a change made over the API or by another user shows after
 a reload. Below it, **Reverse Sites** lists the sites with **Name**,
 **Hostnames**, **Upstream** (`scheme://host:port`, or **No upstream
@@ -376,7 +378,9 @@ nodes within 30 seconds.
 
 #### Trusted issuers
 
-**Trusted issuers**, below the server certificates, are the identity providers
+**Trusted issuers**, first on the
+[**Caller sign-in**](app:/tenants/{tenant}?tenants_tab=caller_sign_in)
+page, are the identity providers
 whose tokens your sites may accept. A site accepts the tokens of the
 issuers its form ticks. **How tokens are checked** picks one of two
 ways:
@@ -468,7 +472,7 @@ Over the MCP tools: `list_trusted_issuers`, `create_trusted_issuer`,
 A client that should not send its API key with every request can trade
 it for a short-lived access token at the tenant's token endpoint, an
 OAuth 2.0 client credentials endpoint. **Token endpoint**, below the
-trusted issuers, shows its URL, `/oauth/<tenant id>/token` on the
+trusted issuers on **Caller sign-in**, shows its URL, `/oauth/<tenant id>/token` on the
 proxy's web address, which clients must be able to reach. The client
 posts a form:
 
@@ -530,6 +534,8 @@ A [usage plan](usage-plans.md) gives the callers of a site a rate and a
 quota of their own: give the site's signed-in or anonymous callers a plan
 in the site's form, under the sign-in settings, and a caller over its plan
 is answered `429 Too Many Requests` before any pipeline sees the request.
+The plans themselves are kept on the
+[**Usage plans**](app:/tenants/{tenant}?tenants_tab=usage_plans) page.
 
 ### Editing, disabling and deleting a site
 
@@ -661,7 +667,7 @@ A site on the TLS listener needs a certificate to present, chosen by
 the site's **Server Certificate** field — there is no matching of SNI
 against certificate names. The
 [**Server Certificates**](app:/tenants/{tenant}?tenants_tab=reverse_sites)
-section below the sites lists them with **Name / Source** (**Uploaded**
+section below the sites, on the same page, lists them with **Name / Source** (**Uploaded**
 or **Tenant CA**), **Subjects** (the CN and SANs, as a hint for
 choosing), **Expires** with a badge (**Valid**, **Expires in N days**
 under 30 days, **Expired**) and the first 16 characters of the
@@ -740,7 +746,7 @@ cannot be deleted ("certificate is still referenced by a reverse site"):
 to rotate, upload the new one, point the site at it, then delete the
 old. The name can be changed through the JSON:API only. Passing the
 expiry does not stop serving; the badge and an expiry notification,
-which links to this tab, are the warning. MCP:
+which links to this page, are the warning. MCP:
 `list_server_certificates`, `get_server_certificate`,
 `upload_server_certificate`, `generate_server_certificate` (returns the
 certificate's metadata, never key material), `delete_server_certificate`,

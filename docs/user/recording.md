@@ -53,7 +53,7 @@ collapses it, and the collapsed state is kept in the URL.
 
 A card shows "-" before the first read lands, when the read failed or
 when there is nothing to compute; a share too small to print reads
-"<0.1%". On a busy tenant the cards cover the newest **Max Scan Rows**
+"<0.1%". On a busy tenant the cards cover the newest **Max scan rows**
 exchanges of the range rather than all of it (see
 [Monitor and search](tenant-settings.md#monitor-and-search)), and the
 line under **Requests** says so.
@@ -121,7 +121,7 @@ abnormal:
 - **HTTP rate limit exceeded** or **WebSocket rate limit exceeded**
   ("Recording paused, traffic still proxied", with the current count
   against the threshold per window). Recording rate limits are set on the
-  gated [Rate Limiting](tenant-settings.md#rate-limits) card
+  gated [Rate limits](tenant-settings.md#rate-limits) page
   (`rate_limiting`); a tenant that never had the feature never sees these.
 - "Live list is behind - pause to let it catch up" when the page has more
   than 1000 updates it has not processed.
@@ -261,9 +261,9 @@ takes longer than five seconds is abandoned with "Query timed out. Try a
 shorter time range or fewer filters."
 
 When any filter is active the query is capped to the tenant's most recent
-rows (**Max Scan Rows** in the tenant's
-[**Monitor**](app:/tenants/{tenant}?tenants_tab=settings) settings, set
-by a tenant admin, one million by default). If the cap cut the window
+rows (**Max scan rows** on the **Monitor and search** card of the
+tenant's [**Display**](app:/tenants/{tenant}?tenants_tab=display) page,
+set by a tenant admin, one million by default). If the cap cut the window
 short, a notice under the panel says from when and links to
 [search](search.md) for the full history.
 
@@ -289,15 +289,16 @@ hex preview of its first kilobyte and a download link.
 
 ### Storing and downloading large bodies
 
-For domains listed under **Large Payload File Storage** in the tenant's
-[Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab (tenant
-admins) a body beyond the inline threshold is spilled to a file instead,
+For domains listed on the **Large payload file storage** card of the
+tenant's [**Storage**](app:/tenants/{tenant}?tenants_tab=storage) page
+(tenant admins) a body beyond the inline threshold is spilled to a file instead,
 and the expanded row offers **Download full content**. The row's
 **Actions** menu adds a host or domain to that list (see
 [the Actions menu](#the-actions-menu)).
 
-A body larger than the tenant's **Max Body Size** (100 MiB by default)
-keeps only its first **Max Body Size** bytes, in a file or within the
+A body larger than the tenant's **Max body size** (100 MiB by default,
+on the **Body size limits** card of the same page) keeps only its first
+**Max body size** bytes, in a file or within the
 inline 64 KiB as above; the record is marked **truncated** with the true
 total size, and the client still receives the whole body. A request that
 creates or updates a mock (the `ALTERNERA-PROXY-TEST-*` headers, see
@@ -441,10 +442,10 @@ button or **Raw**. **Before pipelines** is the body as the client or the
 upstream sent it, or for an exchange a mock answered, the mock's own
 body. The body after the pipelines is stored by the same rule as the
 recorded body (see [Bodies](#bodies)): beyond the inline threshold it is
-kept whole only for a domain under **Large Payload File Storage**, and
+kept whole only for a domain under **Large payload file storage**, and
 otherwise the switch shows its first 64 KiB under the usual truncation
 warning, with its full size. For any host only its first 64 KiB is kept
-when it is larger than **Max Body Size**, or larger than 32 MiB on a
+when it is larger than **Max body size**, or larger than 32 MiB on a
 tenant that redacts bodies (see [Redaction](#redaction)); the warning
 says which. A body after the pipelines that could not be stored says
 why.
@@ -471,9 +472,9 @@ pipeline editor on a pipeline that matches requests like this one
 The menu then names the host it acts on, with **Passthrough** items
 (see below) and **Store large payloads `api.example.com`** and **Store
 large payloads `*.example.com`**, which add the host, or the domain and
-every host below it, to **Large Payload File Storage**. On the monitor it
-ends with **Extract cert from host**, which opens the tenant's SSL
-Verification tab with the host and port filled in
+every host below it, to **Large payload file storage**. On the monitor it
+ends with **Extract cert from host**, which opens the tenant's
+**Verification** page with the host and port filled in
 ([adding a CA from a host](certificates.md#adding-a-ca-by-upload-or-from-a-host)).
 
 ### Passing a host or domain through
@@ -483,13 +484,13 @@ For an exchange to `api.example.com` the **Actions** menu offers
 ("and example.com itself" under it), each after a confirmation:
 
 - In **Record All** mode the first adds the exact host to the tenant's
-  **Passthrough Hosts**, which matches that host only. The second takes
+  **Passthrough hosts**, which matches that host only. The second takes
   the registrable domain (`example.com` for `api.example.com`) and adds
   two entries, `example.com` and `*.example.com`: the domain and every
   host below it. An IP address has no domain, so only the first is
   shown.
 - In **Record Selected** mode the same items remove entries from the
-  **Recorded Hosts** instead: the first every entry that matches the host
+  **Recorded hosts** instead: the first every entry that matches the host
   (a `*.` entry above it included), the second the domain, its `*.` entry
   and every entry for a host below it.
 
@@ -692,7 +693,7 @@ forward proxy, the client's request is never given one.
 Recorded data is kept per tenant for a set number of periods, four weeks
 by default, and then dropped together with the body files it referenced.
 Tenant admins set it on the tenant's
-[**Storage**](app:/tenants/{tenant}?tenants_tab=storage) tab; see
+[**Storage**](app:/tenants/{tenant}?tenants_tab=storage) page; see
 [retention policies](storage-and-retention.md#retention-policies) for the
 bounds and the per-table settings, and
 [the cleanup worker](storage-and-retention.md#the-cleanup-worker) for when
@@ -701,8 +702,8 @@ data goes.
 ## Masking
 
 Header values, query parameters and body fragments that match the
-tenant's masking lists (**Data Masking Settings** in the
-[Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab, for
+tenant's masking lists (the **Data masking** card on the tenant's
+[**Privacy**](app:/tenants/{tenant}?tenants_tab=privacy) page, for
 tenant admins: masked headers, masked query parameters and body
 patterns) are replaced by the mask token when displayed, in red
 monospace so a masked value is recognisable. Masking changes only what
@@ -766,9 +767,9 @@ receives the response as stored.
 
 Redaction removes data before the exchange is stored. A redacted value is
 gone from the record and cannot be recovered; the upstream still receives
-the original request. Enable it under **Data Redaction Settings** in the
-tenant's [Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab
-(tenant admins), with its own header, query-parameter and body-pattern
+the original request. Enable it with **Redact before storing** on the **Data redaction** card
+of the tenant's [**Privacy**](app:/tenants/{tenant}?tenants_tab=privacy)
+page (tenant admins), with its own header, query-parameter and body-pattern
 lists, separate from masking. A redacted query parameter is redacted in
 every URL the exchange keeps: the one the client asked for, the one a
 pipeline sent the request to, and the request as it was before the

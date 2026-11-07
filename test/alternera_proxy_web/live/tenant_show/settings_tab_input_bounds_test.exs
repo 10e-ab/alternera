@@ -16,16 +16,12 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabInputBoundsTest do
   end
 
   test "rate-limit inputs start at 1", %{conn: conn, tenant: tenant} do
-    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-
-    view
-    |> element("button[phx-click='edit_section'][phx-value-section='rate_limits']")
-    |> render_click()
+    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=rate_limits")
 
     for window <- ~w(second minute hour day week month), kind <- ~w(http websocket) do
       assert has_element?(
                view,
-               "#edit-rate-limits-form input[name='form[rate_limit_#{kind}_per_#{window}]'][min='1']"
+               "#tenant-settings-form input[name='form[rate_limit_#{kind}_per_#{window}]'][min='1']"
              )
     end
   end
@@ -34,15 +30,11 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabInputBoundsTest do
     conn: conn,
     tenant: tenant
   } do
-    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-
-    view
-    |> element("button[phx-click='edit_section'][phx-value-section='pool_tuning']")
-    |> render_click()
+    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=performance")
 
     assert has_element?(
              view,
-             "#edit-pool-tuning-form input[name='form[http1_idle_timeout_ms]'][min='1000'][max='300000']"
+             "#tenant-settings-form input[name='form[http1_idle_timeout_ms]'][min='1000'][max='300000']"
            )
   end
 end

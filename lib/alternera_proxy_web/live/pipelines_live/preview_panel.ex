@@ -2081,7 +2081,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
       <.link
         :if={@tenant_id}
         id={@link_id}
-        navigate={"/tenants/#{@tenant_id}?tenants_tab=settings"}
+        navigate={"/tenants/#{@tenant_id}?tenants_tab=storage"}
         class="font-medium underline"
       >
         Large Payload File Storage

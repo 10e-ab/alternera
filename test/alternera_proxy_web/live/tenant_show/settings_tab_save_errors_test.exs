@@ -2,7 +2,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabSaveErrorsTest do
   @moduledoc """
   A refused settings save used to render the literal "Unknown error": the
   formatter matched an `Ash.Changeset`, but `Tenant.update/3` returns an
-  `Ash.Error.Invalid`. The card now shows the real reason.
+  `Ash.Error.Invalid`. The section now shows the real reason.
   """
 
   use AlterneraProxyWeb.ConnCase, async: true
@@ -19,26 +19,18 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabSaveErrorsTest do
     conn: conn,
     tenant: tenant
   } do
-    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=settings")
 
-    view
-    |> element("button[phx-click='edit_section'][phx-value-section='proxy']")
-    |> render_click()
-
-    # No inbound protocols at all — the resource refuses an empty list. Sent
-    # straight to the component so the DOM's ticked boxes are not merged in.
+    # No inbound protocols at all (only the chip group's empty marker) — the
+    # resource refuses an empty list. Sent straight to the component so the
+    # DOM's ticked chips are not merged in.
     html =
       view
       |> with_target("#settings-tab")
-      |> render_submit("save_section", %{
-        "form" => %{
-          "allowed_outbound_protocols" => ["http1", "https1"],
-          "recording_mode" => "record_all",
-          "retry_policy" => "safe"
-        }
-      })
+      |> render_submit("save", %{"form" => %{"allowed_inbound_protocols" => [""]}})
 
     assert html =~ "must not be empty"
+    assert has_element?(view, "#edit-proxy-form-error", "must not be empty")
     refute html =~ "Unknown error"
   end
 end

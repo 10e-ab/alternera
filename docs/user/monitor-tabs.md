@@ -34,7 +34,7 @@ Some differences from the HTTP tab:
   another one (a connection's traffic buttons, **View Messages**) start
   over on page 1. The Metrics tab's **Pools by Host** table keeps its
   page in the URL too.
-- The tenant's **Max Scan Rows** cap applies to the WebSocket and SSL
+- The tenant's **Max scan rows** cap applies to the WebSocket and SSL
   Errors tabs whenever a filter is active, not to Connections or
   Passthrough.
 - Auto-pause on expanding a row applies to the WebSocket Messages tab,
@@ -142,10 +142,10 @@ nested** and copy controls as an HTTP body. Payloads are stored the way
 HTTP bodies are ([bodies](recording.md#bodies)): inline up to the
 installation's inline threshold (64 KiB unless
 `ALTERNERA_PROXY_BODY_INLINE_THRESHOLD_BYTES` says otherwise); beyond it
-in a file for a host under **Large Payload File Storage**, and otherwise
+in a file for a host under **Large payload file storage**, and otherwise
 truncated to the first 64 KiB with the rest counted, so a large message
 shows a prefix and its total size. A message over the tenant's
-**WebSocket Max Body Size** keeps only its first 64 KiB, whatever the
+**Max WebSocket message size** keeps only its first 64 KiB, whatever the
 host. With more than 20 rows expanded, the next live insert collapses
 them.
 
@@ -292,7 +292,8 @@ domain's other hosts, so when one is among them **Record Host** first
 asks, naming the entries it will remove and saying that the other hosts
 under that entry will be recorded too; cancel leaves the list as it is.
 To keep the rest of the domain passed through, list those hosts in
-[**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings) before
+**Passthrough hosts** on the **Recording** card of the tenant's
+[**Settings**](app:/tenants/{tenant}?tenants_tab=settings) page before
 removing the `*.domain` entry.
 Either way it changes the tenant's settings and so needs the tenant
 admin role.
@@ -350,15 +351,15 @@ copy button and its **Certificate Chain**, when one was received.
 Errors older than the live window are found on the
 [Search](app:/search?search_type=ssl_errors) page's **SSL Errors** type,
 described in [searching recorded traffic](search.md#ssl-errors). When
-the **Max Scan Rows** cap shortens this tab's list, the notice above it
+the **Max scan rows** cap shortens this tab's list, the notice above it
 links there.
 
 ### Fixing an upstream error from the row
 
 An expanded **Upstream** row carries an **Actions** menu with the three
 usual remedies, so the tenant's
-[SSL Verification](app:/tenants/{tenant}?tenants_tab=ssl_verification)
-tab (tenant admins) is rarely needed:
+[**Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification)
+page (tenant admins) is rarely needed:
 
 - **Skip Verification for Host** adds the host to the tenant's skip list
   (see [SSL verification](certificates.md#ssl-verification)). It is not

@@ -1,12 +1,17 @@
 defmodule AlterneraProxyWeb.TenantShowLive do
   @moduledoc """
   LiveView for displaying and editing a single tenant's details and settings.
-  Uses a tabbed interface similar to the settings page.
+
+  A grouped side navigation (`Components.SideNav`) picks one page at a time by
+  `?tenants_tab=`. The settings pages are one edit-in-place form each
+  (`TenantShow.SettingsTab`); while one holds unsaved changes, picking
+  another entry asks first.
   """
 
   use AlterneraProxyWeb, :live_view
 
-  import AlterneraProxyWeb.AlterneraInfoCard
+  import AlterneraProxyWeb.Components.SideNav, only: [side_nav: 1]
+  import AlterneraProxyWeb.Components.StatLine, only: [stat_line: 1]
   require Logger
   alias AlterneraProxy.Accounts.{ProxyUser, Tenant, TenantRole, UserTenantMembership}
   alias AlterneraProxy.Assistant.Availability
@@ -65,16 +70,43 @@ defmodule AlterneraProxyWeb.TenantShowLive do
   # Memory check interval (5 seconds)
   @memory_check_interval 30_000
 
-  # Tabs that exist only while their licensed feature is on. Unlicensed they
-  # are hidden, whatever rows the tenant still holds: those rows stay stored
-  # and come back with the licence. `{key, tab id, feature}`.
+  # Entries that exist only while their licensed feature is on. Unlicensed
+  # they are hidden, whatever rows the tenant still holds: those rows stay
+  # stored and come back with the licence. `{key, tab ids, feature}`.
   @licensed_tabs [
-    {:reverse_sites, "reverse_sites", :reverse_proxy},
-    {:variables, "variables", :variables},
-    {:authorization, "authorization", :auth_profiles}
+    {:reverse_sites, ~w(reverse_sites caller_sign_in usage_plans), :reverse_proxy},
+    {:variables, ~w(variables), :variables},
+    {:authorization, ~w(authorization), :auth_profiles}
   ]
 
-  @default_tab "settings"
+  # The navigation's labels, for the question asked before leaving a settings
+  # page with unsaved changes. The navigation itself is in the template.
+  @tab_labels %{
+    "overview" => "Overview",
+    "members" => "Members",
+    "api" => "API keys",
+    "history" => "History",
+    "settings" => "Settings",
+    "privacy" => "Privacy",
+    "rate_limits" => "Rate limits",
+    "proxy" => "Proxy users",
+    "reverse_sites" => "Sites",
+    "caller_sign_in" => "Caller sign-in",
+    "usage_plans" => "Usage plans",
+    "certificates" => "Domain certificates",
+    "client_certificates" => "Upstream client certificates",
+    "ssl_verification" => "Verification",
+    "automock" => "Auto-mock and staleness",
+    "variables" => "Variables",
+    "authorization" => "Authorization",
+    "storage" => "Storage",
+    "performance" => "Performance",
+    "notifications" => "Notifications",
+    "assistant" => "Assistant",
+    "display" => "Display"
+  }
+
+  @default_tab "overview"
   @assistant_params ["assistant_fill", "group"]
 
   # The Assistant tab's sub-tabs, picked by `?assistant_tab=`. The tab itself
@@ -257,6 +289,12 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     |> assign(:page_title, "Tenant: #{tenant.name}")
     |> assign(:assistant_fill, nil)
     |> assign(:settings_scroll, nil)
+    # Unsaved changes on the open settings page (`{:dirty, n}` from
+    # SettingsTab), the entry picked while there were some, and its label,
+    # which the page's bar asks about.
+    |> assign(:settings_dirty, 0)
+    |> assign(:pending_tab, nil)
+    |> assign(:leave_to, nil)
     |> assign(:current_scope, current_user)
     |> assign(:current_user, current_user)
     |> assign(:current_uri, current_uri)
@@ -292,6 +330,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
       :tab_modes,
       Map.new(@licensed_tabs, fn {key, _, _} -> {key, :hidden} end)
       |> Map.put(:assistant, :hidden)
+      |> Map.put(:rate_limits, :hidden)
     )
     |> assign(:assistant_tab, @default_assistant_tab)
     |> assign(:editing_section, nil)
@@ -591,7 +630,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     active_tab = params["tenants_tab"] || socket.assigns.active_tab || @default_tab
     {show_extract_form, extract_form_data} = extract_cert_form_state(params, socket)
 
-    tab_modes = tab_modes()
+    tab_modes = tab_modes(socket.assigns[:tenant])
     {active_tab, params, fallback?} = resolve_active_tab(tab_modes, active_tab, params)
 
     # Rebuild rather than taking the raw browser URI, exactly as mount does:
@@ -607,6 +646,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     socket =
       socket
       |> assign(:active_tab, active_tab)
+      |> clear_pending_tab()
       |> assign(:assistant_tab, assistant_tab(params))
       |> assign(:tab_modes, tab_modes)
       |> assign(:current_uri, current_uri)
@@ -619,13 +659,48 @@ defmodule AlterneraProxyWeb.TenantShowLive do
       |> LicenseCard.refresh_license_status()
       |> take_assistant_fill(assistant_params["assistant_fill"])
       |> scroll_to_group(assistant_params["group"])
+      |> follow_resolved_page(active_tab, params)
+      |> forget_dirty_off_settings()
 
     socket =
       if fallback? or assistant_params != %{},
-        do: push_patch(socket, to: current_uri, replace: true),
+        do: push_patch(socket, to: socket.assigns.current_uri, replace: true),
         else: socket
 
     {:noreply, socket}
+  end
+
+  # The settings form reports its unsaved count while it is mounted, and
+  # reports nothing when it unmounts. A page without it (reached by Back, a
+  # patch link or a redirect, not the side navigation, which asks first) has
+  # nothing unsaved, or the navigation's leave question would hold every
+  # click while no bar shows it.
+  defp forget_dirty_off_settings(socket) do
+    if socket.assigns.active_tab in SettingsTab.pages(),
+      do: socket,
+      else: assign(socket, :settings_dirty, 0)
+  end
+
+  # A proposal or `?group=` can open another page than the URL names
+  # (`?tenants_tab=settings&group=monitor` belongs on Display). The URL the
+  # patch below replaces this one with must name that page, or the next
+  # `handle_params` would go back to the one the link named.
+  defp follow_resolved_page(socket, active_tab, params) do
+    case socket.assigns do
+      %{active_tab: ^active_tab} ->
+        socket
+
+      %{active_tab: page, tenant: %{id: tenant_id}} ->
+        current_uri = build_tenant_uri(tenant_id, Map.put(params, "tenants_tab", page))
+
+        socket
+        |> assign(:current_uri, current_uri)
+        |> assign(:query_string, get_query_string(current_uri))
+        |> maybe_load_storage_stats(page)
+
+      _ ->
+        socket
+    end
   end
 
   # A proposal's link (spec 058, R4): the conversation's server hands the
@@ -642,7 +717,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
          {:ok, proposal} <-
            ConversationServer.take_proposal(conversation_id, proposal_id, user.id, tenant_id) do
       socket
-      |> assign(:active_tab, "settings")
+      |> assign(:active_tab, SettingsTab.page_of(to_string(proposal.section)) || "settings")
       |> assign(:assistant_fill, Map.put(proposal, :ref, System.unique_integer([:positive])))
     else
       error ->
@@ -666,7 +741,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
   defp scroll_to_group(socket, group) do
     if group in SettingsTab.sections() do
       socket
-      |> assign(:active_tab, "settings")
+      |> assign(:active_tab, SettingsTab.page_of(group))
       |> assign(:settings_scroll, {group, System.unique_integer([:positive])})
     else
       Logger.warning("Tenant page ignored an unknown settings group #{inspect(group)}")
@@ -674,9 +749,11 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     end
   end
 
-  # A hidden tab's id in the URL (a bookmark, a stale link, a licence that
-  # lapsed under an open page) lands on the default tab instead of an empty
-  # page.
+  # A hidden entry's id in the URL (a bookmark, a stale link, a licence that
+  # lapsed under an open page) lands on the default entry instead of an empty
+  # page. The ids of the old tab bar are the ids of the entries that took
+  # their place (Configuration's `settings` is the Settings page), so an old
+  # link opens where its content now is.
   defp resolve_active_tab(tab_modes, active_tab, params) do
     if tab_hidden?(tab_modes, active_tab) do
       {@default_tab,
@@ -686,21 +763,26 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     end
   end
 
-  # `:licensed` or `:hidden` per licensed tab, and for the Assistant tab.
-  # Recomputed on every navigation: the licence can change under an open page.
-  defp tab_modes do
+  # `:licensed` or `:hidden` per licensed entry, for the Assistant entry and
+  # for Rate limits, which also shows while a lapsed tenant still stores
+  # limits. Recomputed on every navigation: the licence can change under an
+  # open page.
+  defp tab_modes(tenant) do
+    rate_limits? = match?(%Tenant{}, tenant) and SettingsTab.rate_limits_shown?(tenant)
+
     @licensed_tabs
-    |> Map.new(fn {key, _tab, feature} ->
+    |> Map.new(fn {key, _tabs, feature} ->
       mode = if AlterneraProxy.Licensing.feature_enabled?(feature), do: :licensed, else: :hidden
       {key, mode}
     end)
     |> Map.put(:assistant, if(Availability.licensed?(), do: :licensed, else: :hidden))
+    |> Map.put(:rate_limits, if(rate_limits?, do: :licensed, else: :hidden))
   end
 
   defp tab_hidden?(tab_modes, active_tab) do
-    Enum.any?([{:assistant, "assistant", :assistant} | @licensed_tabs], fn {key, tab, _feature} ->
-      tab == active_tab and Map.get(tab_modes, key) == :hidden
-    end)
+    [{:assistant, ["assistant"]}, {:rate_limits, ["rate_limits"]}]
+    |> Enum.concat(Enum.map(@licensed_tabs, fn {key, tabs, _feature} -> {key, tabs} end))
+    |> Enum.any?(fn {key, tabs} -> active_tab in tabs and Map.get(tab_modes, key) == :hidden end)
   end
 
   # The Assistant tab's sub-tab; an unknown one (a stale link) is Settings.
@@ -841,6 +923,18 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     handle_component_notification(socket, msg)
   end
 
+  # The open settings page's count of unsaved changes: picking another entry
+  # asks first while it is above zero.
+  def handle_info({:settings_tab_notify, {:dirty, count}}, socket) do
+    socket = assign(socket, :settings_dirty, count)
+    {:noreply, if(count == 0, do: clear_pending_tab(socket), else: socket)}
+  end
+
+  # A tenant saved here can change which entries exist (a rate-limit reset).
+  def handle_info({:settings_tab_notify, {:tenant_updated, tenant}}, socket) do
+    {:noreply, socket |> assign(:tenant, tenant) |> assign(:tab_modes, tab_modes(tenant))}
+  end
+
   def handle_info({:settings_tab_notify, msg}, socket) do
     handle_component_notification(socket, msg)
   end
@@ -896,7 +990,10 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     # The site form of the sibling section lists the trusted issuers.
     case msg do
       {:success, _} ->
-        send_update(ReverseSitesTab, id: "reverse-sites-tab", reload_trusted_issuers: true)
+        # The site form lists the trusted issuers; it reads them again when
+        # it next mounts, so only an open Sites page is told.
+        if socket.assigns.active_tab == "reverse_sites",
+          do: send_update(ReverseSitesTab, id: "reverse-sites-tab", reload_trusted_issuers: true)
 
       _ ->
         :ok
@@ -910,8 +1007,18 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     # proxy user modals read them each time they open.
     case msg do
       {:success, _} ->
-        send_update(ReverseSitesTab, id: "reverse-sites-tab", reload_usage_plans: true)
-        send_update(TrustedIssuersTab, id: "trusted-issuers-tab", reload_usage_plans: true)
+        # Only the open page's sections are there to tell; the others read
+        # the plans when they next mount.
+        case socket.assigns.active_tab do
+          "reverse_sites" ->
+            send_update(ReverseSitesTab, id: "reverse-sites-tab", reload_usage_plans: true)
+
+          "caller_sign_in" ->
+            send_update(TrustedIssuersTab, id: "trusted-issuers-tab", reload_usage_plans: true)
+
+          _ ->
+            :ok
+        end
 
       _ ->
         :ok
@@ -1071,30 +1178,35 @@ defmodule AlterneraProxyWeb.TenantShowLive do
   end
 
   @impl true
+  # Leaving a settings page with unsaved changes asks first, in the page's
+  # own bar (`leave_to`); its two buttons answer below.
+  def handle_event("switch_tab", %{"tab" => tab}, socket)
+      when tab != socket.assigns.active_tab and socket.assigns.settings_dirty > 0 do
+    {:noreply,
+     socket
+     |> assign(:pending_tab, tab)
+     |> assign(:leave_to, Map.get(@tab_labels, tab, "another page"))}
+  end
+
   def handle_event("switch_tab", %{"tab" => tab}, socket) do
-    # Parse current URI to get existing query params
-    uri = URI.parse(socket.assigns.current_uri)
+    patch_to_tab(socket, tab)
+  end
 
-    existing_params =
-      case uri.query do
-        nil -> %{}
-        query -> URI.decode_query(query)
-      end
+  def handle_event("keep_editing", _params, socket) do
+    {:noreply, clear_pending_tab(socket)}
+  end
 
-    # Update tab parameter. A viewer modal belongs to the tab it opened on
-    # (spec 066), so leaving the tab closes it.
-    updated_params =
-      existing_params
-      |> Map.put("tenants_tab", tab)
-      |> Map.drop(@viewer_params)
-      # The Assistant tab's sub-tab means nothing on another tab.
-      |> then(&if(tab == "assistant", do: &1, else: Map.delete(&1, "assistant_tab")))
+  def handle_event("discard_and_leave", _params, socket) do
+    case socket.assigns.pending_tab do
+      nil ->
+        {:noreply, socket}
 
-    # Build new URI with tenant_id
-    tenant_id = socket.assigns.tenant.id
-    new_uri = build_tenant_uri(tenant_id, updated_params)
-
-    {:noreply, push_patch(socket, to: new_uri)}
+      tab ->
+        socket
+        |> assign(:settings_dirty, 0)
+        |> clear_pending_tab()
+        |> patch_to_tab(tab)
+    end
   end
 
   # The Assistant tab's sub-tab bar: the sub-tab is in the URL, so a link
@@ -1168,7 +1280,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     if socket.assigns.can_manage_license do
       # A key installed or removed here changes which tabs exist.
       with {:noreply, socket} <- LicenseCard.handle_event(event, params, socket) do
-        {:noreply, assign(socket, :tab_modes, tab_modes())}
+        {:noreply, assign(socket, :tab_modes, tab_modes(socket.assigns.tenant))}
       end
     else
       {:noreply,
@@ -1177,6 +1289,53 @@ defmodule AlterneraProxyWeb.TenantShowLive do
   end
 
   # Private helper functions
+
+  defp patch_to_tab(socket, tab) do
+    # Parse current URI to get existing query params
+    uri = URI.parse(socket.assigns.current_uri)
+
+    existing_params =
+      case uri.query do
+        nil -> %{}
+        query -> URI.decode_query(query)
+      end
+
+    # Update tab parameter. A viewer modal belongs to the tab it opened on
+    # (spec 066), so leaving the tab closes it.
+    updated_params =
+      existing_params
+      |> Map.put("tenants_tab", tab)
+      |> Map.drop(@viewer_params)
+      # The Assistant tab's sub-tab means nothing on another tab.
+      |> then(&if(tab == "assistant", do: &1, else: Map.delete(&1, "assistant_tab")))
+
+    # Build new URI with tenant_id
+    tenant_id = socket.assigns.tenant.id
+    new_uri = build_tenant_uri(tenant_id, updated_params)
+
+    # The assistant's fill and scroll belong to the page they opened.
+    {:noreply,
+     socket
+     |> assign(:assistant_fill, nil)
+     |> assign(:settings_scroll, nil)
+     |> push_patch(to: new_uri)}
+  end
+
+  defp clear_pending_tab(socket) do
+    socket
+    |> assign(:pending_tab, nil)
+    |> assign(:leave_to, nil)
+  end
+
+  # "1 member", "5 members", "49,542 requests".
+  defp count_label(1, singular, _plural), do: "1 " <> singular
+  defp count_label(count, _singular, plural), do: format_integer(count) <> " " <> plural
+
+  # Whether this page's tenant is the one the session works in, which is
+  # the one the monitor and Tests show.
+  defp current_tenant?(assigns) do
+    match?(%{id: id} when id == assigns.tenant.id, assigns[:current_tenant])
+  end
 
   defp toggle_tenant_status(socket, tenant) do
     case Ash.update(tenant, %{disabled: !tenant.disabled},

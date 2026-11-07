@@ -1,8 +1,8 @@
 defmodule AlterneraProxyWeb.TenantShow.SettingsTabDatabaseOutagePolicyTest do
   @moduledoc """
-  The "Database outage" radio group on the Proxy Settings card
+  The "Database outage" radio group on the Settings page's Resilience card
   (`database_outage_policy`, recording group): hold by default, each of the
-  three values saved through the form, and shown on the read-only card.
+  three values saved through the form, and the stored value checked.
   """
 
   use AlterneraProxyWeb.ConnCase, async: true
@@ -11,7 +11,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabDatabaseOutagePolicyTest do
 
   alias AlterneraProxy.Accounts.Tenant
 
-  @radio "#edit-proxy-form input[name='form[database_outage_policy]']"
+  @radio "#tenant-settings-form input[name='form[database_outage_policy]']"
 
   setup %{conn: conn} do
     tenant = create_tenant()
@@ -20,12 +20,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabDatabaseOutagePolicyTest do
   end
 
   defp open_proxy_form(conn, tenant) do
-    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-
-    view
-    |> element("button[phx-click='edit_section'][phx-value-section='proxy']")
-    |> render_click()
-
+    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=settings")
     view
   end
 
@@ -62,7 +57,9 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabDatabaseOutagePolicyTest do
       view = open_proxy_form(conn, tenant)
 
       view
-      |> form("#edit-proxy-form", %{"form" => %{"database_outage_policy" => to_string(value)}})
+      |> form("#tenant-settings-form", %{
+        "form" => %{"database_outage_policy" => to_string(value)}
+      })
       |> render_submit()
 
       assert stored(tenant).database_outage_policy == value
@@ -77,27 +74,21 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabDatabaseOutagePolicyTest do
     refute has_element?(view, @radio <> "[value='hold'][checked]")
   end
 
-  test "the read-only card names the policy", %{conn: conn, tenant: tenant} do
-    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+  test "each policy is named beside its radio", %{conn: conn, tenant: tenant} do
+    view = open_proxy_form(conn, tenant)
 
-    assert has_element?(view, "#tenant-settings-database-outage-policy-summary", "Hold traffic")
-
-    set!(tenant, :pass)
-    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+    assert has_element?(view, "#tenant-settings-database-outage-policy", "Hold traffic")
 
     assert has_element?(
              view,
-             "#tenant-settings-database-outage-policy-summary",
+             "#tenant-settings-database-outage-policy",
              "Pass traffic unrecorded"
            )
 
-    set!(tenant, :refuse)
-    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+    assert has_element?(view, "#tenant-settings-database-outage-policy", "Refuse traffic")
 
-    assert has_element?(
-             view,
-             "#tenant-settings-database-outage-policy-summary",
-             "Refuse traffic"
-           )
+    set!(tenant, :pass)
+    view = open_proxy_form(conn, tenant)
+    assert has_element?(view, @radio <> "[value='pass'][checked]")
   end
 end

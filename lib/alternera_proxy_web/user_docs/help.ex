@@ -71,8 +71,8 @@ defmodule AlterneraProxyWeb.UserDocs.Help do
     # personal settings tabs
     settings_user: {"your-account", "personal-settings"},
     settings_security: {"your-account", "security"},
-    settings_api: {"your-account", "api-keys-and-integrations"},
-    settings_certificates: {"your-account", "ssl-certificates"},
+    settings_api: {"your-account", "your-api-keys"},
+    settings_certificates: {"your-account", "certificates-to-install"},
     # admin tabs
     admin_users: {"admin-users-and-tenants", "users"},
     admin_tenants: {"admin-users-and-tenants", "tenants"},
@@ -81,6 +81,9 @@ defmodule AlterneraProxyWeb.UserDocs.Help do
     admin_system: {"admin-users-and-tenants", "system"},
     # tenant tabs
     tenant_settings: {"tenant-settings", "settings-groups"},
+    # The tenant page's sidebar entries that are not one settings group.
+    caller_sign_in: {"reverse-proxy", "asking-callers-to-sign-in"},
+    usage_plans: {"reverse-proxy", "limiting-how-often-each-caller-calls"},
     # The Assistant tab (`TenantShow.AssistantTab`) and its Conventions and
     # Context sub-tabs.
     tenant_assistant: {"assistant", "tenant-settings"},

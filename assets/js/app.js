@@ -1653,7 +1653,10 @@ const OverflowTabs = {
     if (isMobile) {
       this.tabs.forEach(tab => tab.classList.add('hidden'));
 
+      // `alternera-tab-active` is the tab bar's own mark; the colour classes
+      // are what a hand-built bar may still carry.
       const activeTab = this.tabs.find(tab =>
+        tab.classList.contains('alternera-tab-active') ||
         tab.classList.contains('border-blue-500') ||
         tab.classList.contains('text-blue-600')
       );

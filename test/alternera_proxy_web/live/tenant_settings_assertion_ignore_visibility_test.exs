@@ -1,10 +1,9 @@
 defmodule AlterneraProxyWeb.TenantSettingsAssertionIgnoreVisibilityTest do
   @moduledoc """
   The tenant's global assertion ignore paths change what every test in the
-  tenant compares, so they must be readable without entering edit mode — every
-  other ignore list in Testing Settings already is. Without a view-mode row the
-  only way to see them was to click Edit, which is exactly the state where a
-  stray Save can rewrite them.
+  tenant compares, so they must be readable where the other ignore lists
+  are: on the Auto-mock and staleness page, in their own section after the
+  staleness ignore lists, showing what is stored.
   """
 
   use AlterneraProxyWeb.ConnCase, async: true
@@ -41,39 +40,38 @@ defmodule AlterneraProxyWeb.TenantSettingsAssertionIgnoreVisibilityTest do
     updated
   end
 
-  defp settings_html(ctx) do
-    {:ok, _view, html} = live(ctx.conn, "/tenants/#{ctx.tenant.id}?tenants_tab=settings")
-    html
+  defp automock_page(ctx) do
+    {:ok, view, html} = live(ctx.conn, "/tenants/#{ctx.tenant.id}?tenants_tab=automock")
+    {view, html}
   end
 
-  test "configured paths are listed in view mode", ctx do
+  test "configured paths are shown in their box", ctx do
     set_paths(ctx.tenant, ["$.created_date", "$.items[*].id"])
 
-    html = settings_html(ctx)
+    {view, _html} = automock_page(ctx)
 
-    assert html =~ "Ignored Assertion Body Fields"
-    assert html =~ "$.created_date"
-    assert html =~ "$.items[*].id"
+    box = "#settings-card-assertion-ignore textarea#tenant-assertion-ignored-fields"
+    assert has_element?(view, box, "$.created_date")
+    assert has_element?(view, box, "$.items[*].id")
   end
 
   test "the row is shown even with nothing configured", ctx do
-    html = settings_html(ctx)
+    {view, _html} = automock_page(ctx)
 
-    assert html =~ "Ignored Assertion Body Fields"
+    assert has_element?(view, "#settings-card-assertion-ignore", "Ignored assertion body fields")
+    assert has_element?(view, "textarea#tenant-assertion-ignored-fields")
   end
 
-  test "the row sits in the Testing & Auto-Mock section, next to the other ignore lists", ctx do
+  test "the row sits after the staleness ignore lists, before the test headers", ctx do
     # Asserting only that the label appears SOMEWHERE let a first draft of this
-    # row land in the Basic Information section at the top of the page, where nobody
-    # looking for an assertion setting would ever find it.
-    html = settings_html(ctx)
+    # row land in the Basic Information section at the top of the page, where
+    # nobody looking for an assertion setting would ever find it.
+    {_view, html} = automock_page(ctx)
 
-    testing_heading = index_of(html, "Testing &amp; Auto-Mock")
-    text_lines_row = index_of(html, "Ignored Text Lines")
-    assertion_row = index_of(html, "Ignored Assertion Body Fields")
-    headers_reference = index_of(html, "Supported Proxy Headers")
+    text_lines_row = index_of(html, ~s(id="tenant-settings-ignored-diff-text-lines"))
+    assertion_row = index_of(html, ~s(id="settings-card-assertion-ignore"))
+    headers_reference = index_of(html, ~s(id="settings-card-test-headers"))
 
-    assert testing_heading < assertion_row
     assert text_lines_row < assertion_row
     assert assertion_row < headers_reference
   end
@@ -81,7 +79,7 @@ defmodule AlterneraProxyWeb.TenantSettingsAssertionIgnoreVisibilityTest do
   defp index_of(html, needle) do
     case :binary.match(html, needle) do
       {at, _} -> at
-      :nomatch -> flunk("#{needle} is not on the settings page")
+      :nomatch -> flunk("#{needle} is not on the Auto-mock and staleness page")
     end
   end
 end

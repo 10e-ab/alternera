@@ -10,9 +10,9 @@ licensed: client_auth
 A **usage plan** says how often one caller may call a site: a **rate**, a
 number of requests per period of up to an hour with a **burst** that may
 arrive at once (the rate's number by default), a **quota**, a number of
-requests per calendar day or month in UTC, or both. Plans are listed under
-**Usage plans** on the
-[**Reverse Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites) tab.
+requests per calendar day or month in UTC, or both. Plans are listed on the tenant page's
+[**Usage plans**](app:/tenants/{tenant}?tenants_tab=usage_plans) page, under
+**Reverse proxy**.
 
 ## Giving callers a plan
 

@@ -17,10 +17,10 @@ tenant admins and for super admins with the `super_admin_bypass` gate
 ([the tenant page](tenant-settings.md#the-tenant-page)). The
 [**Variables**](app:/tenants/{tenant}?tenants_tab=variables) and
 [**Authorization**](app:/tenants/{tenant}?tenants_tab=authorization)
-tabs appear only when the `variables` and `auth_profiles` features are
+pages appear only when the `variables` and `auth_profiles` features are
 licensed. With `auth_profiles` off no token is attached. Stored
 variables keep being substituted, since the runtime reads them as the
-system. After a licence lapse the tabs are gone, but the rows are kept
+system. After a licence lapse the pages are gone, but the rows are kept
 and come back with the licence.
 
 ## Variables
@@ -54,7 +54,7 @@ resolve a secret through `{{NAME}}`.
 
 ### Creating and deleting environments
 
-The tab opens with
+The **Variables** page opens with
 [**Environments**](app:/tenants/{tenant}?tenants_tab=variables): named
 sets such as Development or Staging, each with a **Name** (unique per
 tenant, up to 100 characters), an optional **Description** and a
@@ -62,7 +62,7 @@ tenant, up to 100 characters), an optional **Description** and a
 **Edit** open the same dialog; **Delete** warns "All variables in this
 environment will be deleted." and means it. Environments are listed by
 name, ten per page. The API's `is_active` flag on an environment has no
-effect and no control in the tab. Tenant admins and test admins create,
+effect and no control on the page. Tenant admins and test admins create,
 edit and delete environments; creating and editing need the feature
 licensed, deleting does not.
 
@@ -114,7 +114,7 @@ value replaces the ciphertext without decrypting it, this works even
 after the installation's encryption key changed. A secret that can no
 longer be decrypted is left out of substitution entirely, hiding any
 global value of the same key, so the reference stays unresolved; the
-server log names the affected keys, and the tab still shows `••••••••`.
+server log names the affected keys, and the page still shows `••••••••`.
 
 A secret a pipeline step sends is recorded as its reference, never its
 value, in the exchange, the pipeline's executions and everything else
@@ -128,7 +128,7 @@ request.
 
 The MCP tools are `list_variables`, `get_variable`, `create_variable`,
 `update_variable` and `delete_variable`. There are none for
-environments, so an environment id comes from the tab's URL or the
+environments, so an environment id comes from the page's URL or the
 JSON:API. A field left out of `update_variable` is unchanged;
 `create_variable` makes a global variable unless an `environment_id` is
 given.
@@ -162,15 +162,15 @@ Both fail the step with `auth_failed` when no profile applies or no
 token can be had. Other proxied traffic is not touched, and neither are
 staleness checks, which send nothing.
 
-### The Authorization tab
+### The Authorization page
 
 [**Authorization Profiles**](app:/tenants/{tenant}?tenants_tab=authorization)
 lists each profile with its **Name**, **Host Pattern**, **Grant Type**,
 an **Enabled** or **Disabled** badge and **Token Status**, sorted by
 host pattern, ten per page. The status is *no token*, *valid* (a token
 with no expiry), *valid until …* in UTC, *expired*, or *last fetch
-failed:* with the reason. It is read when the tab opens and after one of
-the tab's own actions, so a token that expires while you look keeps
+failed:* with the reason. It is read when the page opens and after one of
+the page's own actions, so a token that expires while you look keeps
 reading *valid until*.
 
 ### Creating, disabling and deleting a profile
@@ -241,7 +241,7 @@ error already in hand and says so.
 A forced fetch spends the profile's credentials at its token endpoint,
 so it needs the `tenant_admin` or `test_admin` role, or a super admin
 with the `super_admin_bypass` gate. A user who loses that role while the
-tab is open keeps the list and its **Token Status**; the fetch is
+page is open keeps the list and its **Token Status**; the fetch is
 refused with "You don't have permission to fetch tokens" and the button
 goes.
 
@@ -267,7 +267,7 @@ Tokens are kept in memory per profile and environment:
   instance, and a restart clears them all. An instance that missed the
   change, cut off from the others, catches up within five minutes.
 
-The tab's status column, **Fetch token now**, a replay and a pipeline's
+The page's status column, **Fetch token now**, a replay and a pipeline's
 Request or Authorize step have no environment: `{{VARS}}` in a profile
 resolve from global variables only.
 
@@ -297,8 +297,8 @@ Authorize is recorded with its credentials replaced by `[REDACTED]`, and
 an Authorize step adds the header to the exchange's redacted headers. A
 new tenant's [masking](recording.md#masking) lists include
 `authorization`, `client_secret` and `(?i)client_secret=[^&\s]+`, which
-hide such values on screen; keep them on the
-[**Configuration**](app:/tenants/{tenant}?tenants_tab=settings) tab if
+hide such values on screen; keep them on the **Data masking** card of the
+[**Privacy**](app:/tenants/{tenant}?tenants_tab=privacy) page if
 you record that traffic.
 
 The MCP tools are `list_auth_profiles`, `get_auth_profile` (with the

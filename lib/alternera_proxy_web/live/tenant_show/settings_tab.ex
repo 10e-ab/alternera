@@ -1,29 +1,51 @@
 defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
   @moduledoc """
-  LiveComponent for managing tenant settings in the tenant page.
-  Handles basic info, data masking, redaction, proxy settings, file storage, and rate limits.
+  The tenant page's edit-in-place settings pages: Overview (basic
+  information), Settings, Privacy, Rate limits, Auto-mock and staleness,
+  Performance, Storage and Display. The tenant page passes `page`, one of
+  `pages/0`; each page shows the sections `sections_of/1` lists, always
+  editable, in one form.
+
+  ## One form per page
+
+  The form holds every field of the page's sections (`form_data`), next to
+  the same fields built from the stored tenant (`saved_form`). A field whose
+  value differs from the stored one is in `changed`, drawn with a blue left
+  edge (`Components.SettingRow`), and the bar at the foot of the page counts them
+  with Discard and Save. Every change event merges the posted fields over
+  the form, so a field the page does not draw (the bridge list while the
+  policy is not Explicit, a disabled box) keeps its stored value. Values
+  are compared as they would be saved: line endings and trailing blanks of
+  a text box do not count, nor the order of a chip group.
+
+  Save writes each changed section through its own update, in the page's
+  order (`Tenant.update/3` with the section's params, its cache refresh and
+  its pool side effects, exactly as each card's own Save did). A section
+  that fails keeps its edits and shows its error; the others are saved and
+  stop counting as changed. The tenant page is told how many fields are
+  unsaved (`{:dirty, count}`), so leaving the page asks first; while any
+  are, `UnsavedGuard` asks before a reload or a navigation away.
+
   The assistant's own card is not here: it is the Settings sub-tab of the
   tenant page's Assistant tab (`AlterneraProxyWeb.TenantShow.AssistantTab`).
-  The assistant's fills below are another thing: they fill this tab's
-  settings groups.
 
   ## The assistant's fills (spec 058, R4)
 
   The tenant page passes `assistant_fill`, a proposal the user opened from
   the assistant's sidebar (`AlterneraProxy.Assistant.UiForms`), and
-  `scroll_to`, a `?group=` card to bring into view. Each carries a `ref`
-  and acts once. A fill opens the section's form as the Edit button would,
-  builds the form's values with the section's own builder from the tenant
-  with the proposal's values put in, marks the fields it set
+  `scroll_to`, a `?group=` card to bring into view; it opens the page that
+  holds the section first. Each carries a `ref` and acts once. A fill puts
+  the proposal's values into the page's form, marks the fields it set
   (`assistant:mark_filled`, answered in `app.js`), and shows a notice with
   each change and a **Discard** button that puts back what the form held
-  before. The form's own Save is the confirmation; nothing is written by
-  the fill. Save, Cancel or editing another section ends it.
+  before. The page's own Save is the confirmation; nothing is written by
+  the fill. Save or Discard ends it.
   """
 
   use AlterneraProxyWeb, :live_component
 
-  import AlterneraProxyWeb.AlterneraActionLink
+  import AlterneraProxyWeb.Components.SettingRow
+  import AlterneraProxyWeb.Components.SaveBar, only: [save_bar: 1]
   require Logger
 
   alias AlterneraProxy.Accounts.EffectiveRole
@@ -41,9 +63,38 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
   # Valid section names for settings - prevents atom table exhaustion from user input
   @valid_sections ~w(basic masking redaction proxy file_storage rate_limits pool_tuning storage_tuning monitor store testing)a
 
-  # Every card with an Edit button, by the section it opens.
+  # Every section, as `?group=` names it.
   @sections ~w(basic masking redaction proxy file_storage rate_limits pool_tuning
                storage_tuning monitor store tree_views testing)
+
+  # The settings pages and the sections each one edits, in the order they
+  # stack and save. The page ids are the tenant page's `?tenants_tab=`.
+  @pages [
+    {"overview", ~w(basic)},
+    {"settings", ~w(proxy)},
+    {"privacy", ~w(masking redaction)},
+    {"rate_limits", ~w(rate_limits)},
+    {"automock", ~w(testing)},
+    {"performance", ~w(pool_tuning store)},
+    {"storage", ~w(file_storage storage_tuning)},
+    {"display", ~w(monitor tree_views)}
+  ]
+
+  # What a save error or the bar calls a section.
+  @section_labels %{
+    "basic" => "Basic information",
+    "masking" => "Data masking",
+    "redaction" => "Data redaction",
+    "proxy" => "Proxy settings",
+    "file_storage" => "Large payload file storage",
+    "rate_limits" => "Rate limits",
+    "pool_tuning" => "Connection pools",
+    "storage_tuning" => "Body size limits",
+    "monitor" => "Monitor and search",
+    "store" => "Store and cache",
+    "tree_views" => "Tree views",
+    "testing" => "Auto-mock and staleness"
+  }
 
   @rate_limit_fields [
     :rate_limit_enabled,
@@ -131,44 +182,192 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
 
     socket =
       socket
-      |> assign(:editing_section, nil)
+      |> assign(:page, nil)
+      |> assign(:sections, [])
+      |> assign(:form_tenant, nil)
       |> assign(:form_data, %{})
-      |> assign(:error, nil)
+      |> assign(:saved_form, %{})
+      |> assign(:changed, MapSet.new())
+      |> assign(:errors, %{})
+      |> assign(:reported_dirty, 0)
       |> assign(:defaults, all_defaults)
       |> assign(:assistant_filled, nil)
       |> assign(:assistant_refs, MapSet.new())
       |> assign(:body_off_confirm, nil)
+      |> assign(:leave_to, nil)
 
     {:ok, socket}
   end
 
-  @doc "The sections with an Edit button, as `?group=` names them."
+  @doc "The sections, as `?group=` names them."
   @spec sections() :: [String.t()]
   def sections, do: @sections
+
+  @doc "The settings pages, as `?tenants_tab=` names them."
+  @spec pages() :: [String.t()]
+  def pages, do: Enum.map(@pages, &elem(&1, 0))
+
+  @doc "The sections a page edits, in the order it shows and saves them."
+  @spec sections_of(String.t()) :: [String.t()]
+  def sections_of(page) do
+    case List.keyfind(@pages, page, 0) do
+      {^page, sections} -> sections
+      nil -> []
+    end
+  end
+
+  @doc "The page that holds `section`."
+  @spec page_of(String.t()) :: String.t() | nil
+  def page_of(section) do
+    Enum.find_value(@pages, fn {page, sections} -> if section in sections, do: page end)
+  end
+
+  @doc "What a section is called in a save error."
+  @spec section_label(String.t()) :: String.t()
+  def section_label(section), do: Map.fetch!(@section_labels, section)
 
   @doc "The DOM id of a section's card."
   @spec card_id(String.t()) :: String.t()
   def card_id("rate_limits"), do: "rate-limits-card"
   def card_id(section), do: "settings-card-" <> String.replace(section, "_", "-")
 
-  @doc "The DOM id of a section's edit form."
-  @spec form_id(String.t()) :: String.t()
-  def form_id(section), do: "edit-" <> String.replace(section, "_", "-") <> "-form"
+  @doc "The DOM id of the page's form (one page shows at a time)."
+  @spec form_id() :: String.t()
+  def form_id, do: "tenant-settings-form"
+
+  @doc """
+  Whether the Rate limits page exists for `tenant`: while licensing covers
+  rate limiting, or while the tenant still stores limits that apply after
+  it stopped (read-only then, with a reset).
+  """
+  @spec rate_limits_shown?(Tenant.t()) :: boolean()
+  def rate_limits_shown?(tenant) do
+    AlterneraProxy.Licensing.feature_enabled?(:rate_limiting) or
+      lapsed_gate?(tenant, :rate_limiting)
+  end
 
   @impl true
   def update(%{id: id, tenant: tenant, current_user: current_user} = assigns, socket) do
+    page = assigns[:page] || socket.assigns.page || "settings"
+
     socket =
       socket
       |> assign(:id, id)
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
+      |> assign(:leave_to, assigns[:leave_to])
       |> assign(:lapsed_gates, lapsed_gates(tenant))
       |> assign(:masking_access, masking_access?())
       |> assign_mask_pattern_problems(tenant)
+      |> sync_form(page, tenant)
       |> once(assigns[:scroll_to], &scroll_to_card/2)
       |> once(assigns[:assistant_fill], &apply_assistant_fill/2)
+      |> report_dirty()
 
     {:ok, socket}
+  end
+
+  # A new page starts from the stored values. The same page under a tenant
+  # that changed (a save here, a reset, an edit elsewhere) takes the stored
+  # values over and keeps the fields the user has changed.
+  defp sync_form(socket, page, tenant) do
+    %{page: current_page, form_tenant: form_tenant} = socket.assigns
+
+    cond do
+      page != current_page ->
+        saved = build_page_form_data(page, tenant, socket.assigns.defaults)
+
+        socket
+        |> end_assistant_fill()
+        |> assign(:page, page)
+        |> assign(:sections, sections_of(page))
+        |> assign(:form_tenant, tenant)
+        |> assign(:saved_form, saved)
+        |> assign(:form_data, saved)
+        |> assign(:errors, %{})
+        |> assign(:body_off_confirm, nil)
+        |> assign_changed()
+
+      tenant != form_tenant ->
+        saved = build_page_form_data(page, tenant, socket.assigns.defaults)
+        edits = Map.take(socket.assigns.form_data, MapSet.to_list(socket.assigns.changed))
+
+        socket
+        |> assign(:form_tenant, tenant)
+        |> assign(:saved_form, saved)
+        |> assign(:form_data, Map.merge(saved, edits))
+        |> assign_changed()
+
+      true ->
+        socket
+    end
+  end
+
+  defp build_page_form_data(page, tenant, defaults) do
+    page
+    |> sections_of()
+    |> Enum.reduce(%{}, &Map.merge(&2, build_section_form_data(&1, tenant, defaults)))
+  end
+
+  defp section_fields(section, socket) do
+    section
+    |> build_section_form_data(socket.assigns.tenant, socket.assigns.defaults)
+    |> Map.keys()
+  end
+
+  defp assign_changed(socket) do
+    %{form_data: form, saved_form: saved} = socket.assigns
+
+    changed =
+      for {key, value} <- form,
+          Map.has_key?(saved, key),
+          canonical(value) != canonical(saved[key]),
+          into: MapSet.new(),
+          do: key
+
+    assign(socket, :changed, changed)
+  end
+
+  # A value as a save would read it: a text box's line endings and
+  # trailing blanks, and a chip group's order and empty marker, are not
+  # changes.
+  defp canonical(nil), do: ""
+
+  defp canonical(value) when is_binary(value),
+    do: value |> String.replace("\r\n", "\n") |> String.trim_trailing()
+
+  defp canonical(values) when is_list(values),
+    do: values |> Enum.reject(&(&1 == "")) |> Enum.sort()
+
+  defp canonical(value), do: to_string(value)
+
+  # A posted form as the page keeps it: LiveView's `_unused_` markers out and
+  # each chip group's empty marker dropped.
+  defp normalize(params) do
+    params
+    |> Enum.reject(fn {name, _value} -> String.starts_with?(name, "_unused_") end)
+    |> Map.new(fn
+      {name, values} when is_list(values) -> {name, Enum.reject(values, &(&1 == ""))}
+      pair -> pair
+    end)
+  end
+
+  # The tenant page asks before leaving while this is above zero.
+  defp report_dirty(socket) do
+    count = MapSet.size(socket.assigns.changed)
+
+    if count != socket.assigns.reported_dirty do
+      notify_parent({:dirty, count})
+      assign(socket, :reported_dirty, count)
+    else
+      socket
+    end
+  end
+
+  defp changed_sections(socket) do
+    Enum.filter(socket.assigns.sections, fn section ->
+      Enum.any?(section_fields(section, socket), &MapSet.member?(socket.assigns.changed, &1))
+    end)
   end
 
   # The tenant page re-renders this component for every tenant update with
@@ -197,42 +396,49 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
     tenant = socket.assigns.tenant
     defaults = socket.assigns.defaults
 
-    if pro_only_section?(section) and not section_feature_enabled?(section) do
-      Logger.warning(
-        "[SettingsTab] assistant fill of #{section} refused for tenant #{tenant.id}: not licensed"
-      )
+    cond do
+      pro_only_section?(section) and not section_feature_enabled?(section) ->
+        Logger.warning(
+          "[SettingsTab] assistant fill of #{section} refused for tenant #{tenant.id}: not licensed"
+        )
 
-      notify_parent({:error, "The assistant's change is to a section licensing does not cover"})
-      socket
-    else
-      before = build_section_form_data(section, tenant, defaults)
-      filled = build_section_form_data(section, struct(tenant, fill.values), defaults)
-      fields = fill.values |> Map.keys() |> Enum.map(&Atom.to_string/1)
+        notify_parent({:error, "The assistant's change is to a section licensing does not cover"})
+        socket
 
-      socket
-      |> assign(:editing_section, section)
-      |> assign(:form_data, Map.merge(before, Map.take(filled, fields)))
-      |> assign(:error, nil)
-      |> assign(:assistant_filled, %{
-        section: section,
-        label: fill.label,
-        fields: fields,
-        before: Map.take(before, fields),
-        changes: fill.changes
-      })
-      |> push_event("assistant:mark_filled", %{form: form_id(section), names: fields})
-      |> push_event("assistant:scroll_to", %{id: form_id(section)})
+      section not in socket.assigns.sections ->
+        Logger.warning(
+          "[SettingsTab] assistant fill of #{section} for tenant #{tenant.id} arrived on " <>
+            "the #{socket.assigns.page} page, which does not hold it"
+        )
+
+        socket
+
+      true ->
+        filled = build_section_form_data(section, struct(tenant, fill.values), defaults)
+        fields = fill.values |> Map.keys() |> Enum.map(&Atom.to_string/1)
+        before = Map.take(socket.assigns.form_data, fields)
+
+        socket
+        |> update(:form_data, &Map.merge(&1, Map.take(filled, fields)))
+        |> assign_changed()
+        |> assign(:assistant_filled, %{
+          section: section,
+          label: fill.label,
+          fields: fields,
+          before: before,
+          changes: fill.changes
+        })
+        |> push_event("assistant:mark_filled", %{form: form_id(), names: fields})
+        |> push_event("assistant:scroll_to", %{id: card_id(section)})
     end
   end
 
   defp end_assistant_fill(%{assigns: %{assistant_filled: nil}} = socket), do: socket
 
   defp end_assistant_fill(socket) do
-    form = form_id(socket.assigns.assistant_filled.section)
-
     socket
     |> assign(:assistant_filled, nil)
-    |> push_event("assistant:clear_filled", %{form: form})
+    |> push_event("assistant:clear_filled", %{form: form_id()})
   end
 
   # Body patterns saved before the syntax check existed may not keep masked
@@ -252,35 +458,30 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
   end
 
   @impl true
-  def handle_event("edit_section", %{"section" => section}, socket) do
-    if pro_only_section?(section) and not section_feature_enabled?(section) do
-      {:noreply, socket}
-    else
-      form_data = build_section_form_data(section, socket.assigns.tenant, socket.assigns.defaults)
-
-      socket =
-        socket
-        |> end_assistant_fill()
-        |> assign(:editing_section, section)
-        |> assign(:form_data, form_data)
-        |> assign(:error, nil)
-        |> assign(:body_off_confirm, nil)
-        |> assign(:masking_access, masking_access?())
-
-      {:noreply, socket}
-    end
+  # The posted keys go into the form as they come, with no allowlist: the
+  # form only holds what the user typed. What reaches the tenant is built
+  # from known fields alone (`build_section_update_params/2`), so a key the
+  # page does not show is never saved.
+  def handle_event("update_form", %{"form" => form_params}, socket) do
+    {:noreply,
+     socket
+     |> update(:form_data, &Map.merge(&1, normalize(form_params)))
+     |> assign_changed()
+     |> report_dirty()}
   end
 
-  def handle_event("cancel_edit", _params, socket) do
-    socket =
-      socket
-      |> end_assistant_fill()
-      |> assign(:editing_section, nil)
-      |> assign(:form_data, %{})
-      |> assign(:error, nil)
-      |> assign(:body_off_confirm, nil)
+  def handle_event("update_form", _params, socket), do: {:noreply, socket}
 
-    {:noreply, socket}
+  # Puts the stored values back in every field of the page.
+  def handle_event("discard", _params, socket) do
+    {:noreply,
+     socket
+     |> end_assistant_fill()
+     |> assign(:form_data, socket.assigns.saved_form)
+     |> assign(:errors, %{})
+     |> assign(:body_off_confirm, nil)
+     |> assign_changed()
+     |> report_dirty()}
   end
 
   # Puts back what the form held before the assistant's fill, for the fields
@@ -294,45 +495,47 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
         {:noreply,
          socket
          |> update(:form_data, &Map.merge(&1, before))
-         |> end_assistant_fill()}
+         |> end_assistant_fill()
+         |> assign_changed()
+         |> report_dirty()}
     end
   end
 
-  def handle_event("update_form", %{"form" => form_params}, socket) do
-    socket = assign(socket, :form_data, form_params)
-    {:noreply, socket}
-  end
+  def handle_event("save", params, socket) do
+    socket =
+      case params do
+        %{"form" => form_params} ->
+          socket
+          |> update(:form_data, &Map.merge(&1, normalize(form_params)))
+          |> assign_changed()
 
-  def handle_event("save_section", %{"form" => form_params}, socket) do
-    tenant = socket.assigns.tenant
-    current_user = socket.assigns.current_user
-    section = socket.assigns.editing_section
+        _ ->
+          socket
+      end
+
+    %{tenant: tenant, current_user: current_user} = socket.assigns
+    sections = changed_sections(socket)
 
     cond do
-      pro_only_section?(section) and not section_feature_enabled?(section) ->
-        {:noreply, assign(socket, :error, "This feature requires a PRO license")}
+      sections == [] ->
+        {:noreply, report_dirty(socket)}
 
-      turns_body_transformations_off?(section, tenant, form_params) ->
-        confirm_body_transformations_off(socket, tenant, current_user, section, form_params)
+      turns_body_transformations_off?(sections, tenant, socket.assigns.form_data) ->
+        confirm_body_transformations_off(socket, tenant, current_user, sections)
 
       true ->
-        save_section(socket, tenant, current_user, section, form_params)
+        {:noreply, save_sections(socket, sections)}
     end
   end
 
-  # The confirmation's Turn off: the save the dialog held back, as submitted.
+  # The confirmation's Turn off: the save the dialog held back.
   def handle_event("confirm_body_transformations_off", _params, socket) do
     case socket.assigns.body_off_confirm do
-      %{section: section, params: form_params} ->
-        socket = assign(socket, :body_off_confirm, nil)
-
-        save_section(
-          socket,
-          socket.assigns.tenant,
-          socket.assigns.current_user,
-          section,
-          form_params
-        )
+      %{sections: sections} ->
+        {:noreply,
+         socket
+         |> assign(:body_off_confirm, nil)
+         |> save_sections(sections)}
 
       nil ->
         {:noreply, socket}
@@ -349,8 +552,8 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
   # gated, so this goes through the same action and actor as a section save and
   # the policy passes. It is only offered (and only honoured) while the feature
   # is unlicensed AND a stored value still differs from its default: those
-  # values keep applying on the data plane, and the edit form that could change
-  # them is refused. The feature name is looked up in an allowlist, never
+  # values keep applying on the data plane, and the fields that could change
+  # them are not drawn. The feature name is looked up in an allowlist, never
   # turned into an atom.
   def handle_event("reset_gated_fields", %{"feature" => feature_param}, socket) do
     tenant = socket.assigns.tenant
@@ -430,38 +633,37 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
     {:noreply, socket}
   end
 
+  # Fills the section's fields with the installation's defaults; nothing is
+  # saved until the page's Save.
   defp load_section_defaults(section, socket) do
     case validate_section(section) do
       {:ok, section_atom} ->
         defaults = Defaults.section(section_atom)
-        form_data = build_default_form_data(section, defaults, socket.assigns.tenant)
+        values = build_default_form_data(section, defaults, socket.assigns.tenant)
 
-        socket =
-          socket
-          |> assign(:form_data, form_data)
-          |> assign(:error, nil)
-
-        {:noreply, socket}
+        {:noreply,
+         socket
+         |> update(:form_data, &Map.merge(&1, values))
+         |> assign_changed()
+         |> report_dirty()}
 
       :error ->
         Logger.warning("Invalid section requested for load_defaults: #{inspect(section)}")
-        {:noreply, assign(socket, :error, "Invalid section")}
+        {:noreply, socket}
     end
   end
 
-  # A Proxy Settings save that turns body transformations off while the
-  # tenant has them on: no body step runs after it, so the save asks first.
-  defp turns_body_transformations_off?("proxy", tenant, form_params) do
-    tenant.body_transformations_enabled == true and
-      form_params["body_transformations_enabled"] != "true"
+  # A save that turns body transformations off while the tenant has them
+  # on: no body step runs after it, so the save asks first.
+  defp turns_body_transformations_off?(sections, tenant, form_data) do
+    "proxy" in sections and tenant.body_transformations_enabled == true and
+      form_data["body_transformations_enabled"] != "true"
   end
-
-  defp turns_body_transformations_off?(_section, _tenant, _form_params), do: false
 
   # Holds the save and opens the confirmation when an enabled pipeline has a
   # body step that holds a body; saves at once when none has. A failed read
   # still asks, saying the pipelines could not be listed.
-  defp confirm_body_transformations_off(socket, tenant, current_user, section, form_params) do
+  defp confirm_body_transformations_off(socket, tenant, current_user, sections) do
     case Pipeline.list_enabled_pipelines_by_tenant(tenant.id,
            actor: current_user,
            tenant: tenant.id
@@ -470,12 +672,11 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
         affected = BodySteps.would_affect(tenant.id, pipelines)
 
         if map_size(affected) == 0 do
-          save_section(socket, tenant, current_user, section, form_params)
+          {:noreply, save_sections(socket, sections)}
         else
           {:noreply,
            assign(socket, :body_off_confirm, %{
-             section: section,
-             params: form_params,
+             sections: sections,
              refuse: affected_pipelines(pipelines, affected, :refuse),
              bypass: affected_pipelines(pipelines, affected, :bypass),
              list_failed?: false
@@ -490,8 +691,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
 
         {:noreply,
          assign(socket, :body_off_confirm, %{
-           section: section,
-           params: form_params,
+           sections: sections,
            refuse: [],
            bypass: [],
            list_failed?: true
@@ -507,20 +707,84 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
         do: {id, pipeline.name}
   end
 
-  defp save_section(socket, tenant, current_user, section, form_params) do
-    update_params = build_section_update_params(section, form_params)
+  # Writes each section on its own, in the page's order, each from the
+  # tenant the previous one left. A failure keeps that section's edits and
+  # its error; the others are saved.
+  defp save_sections(socket, sections) do
+    %{form_data: form_data, current_user: current_user} = socket.assigns
 
-    case Tenant.update(tenant, update_params, actor: current_user) do
-      {:ok, updated_tenant} ->
-        handle_successful_section_update(socket, updated_tenant, section, update_params, tenant)
+    {tenant, saved, errors} =
+      Enum.reduce(sections, {socket.assigns.tenant, [], %{}}, fn section,
+                                                                 {tenant, saved, errors} ->
+        case save_section(tenant, current_user, section, form_data) do
+          {:ok, updated} -> {updated, [section | saved], errors}
+          {:error, message} -> {tenant, saved, Map.put(errors, section, message)}
+        end
+      end)
 
-      {:error, changeset} ->
-        Logger.error(
-          "Failed to update tenant #{tenant.id} section #{section}: #{inspect(changeset)}"
-        )
+    saved = Enum.reverse(saved)
 
-        {:noreply, assign(socket, :error, format_changeset_errors(changeset))}
+    if saved != [], do: notify_parent({:tenant_updated, tenant})
+    notify_parent(save_message(saved, errors))
+
+    # The saved sections' fields take the stored values (a cap clamped, a
+    # blank line dropped); the failed ones keep what the user typed.
+    stored = build_page_form_data(socket.assigns.page, tenant, socket.assigns.defaults)
+    saved_fields = Enum.flat_map(saved, &Map.keys(build_section_form_data(&1, tenant, %{})))
+
+    socket
+    |> assign(:tenant, tenant)
+    |> assign(:form_tenant, tenant)
+    |> assign(:saved_form, stored)
+    |> assign(:form_data, Map.merge(form_data, Map.take(stored, saved_fields)))
+    |> assign(:errors, errors)
+    |> assign(:lapsed_gates, lapsed_gates(tenant))
+    |> then(&if(errors == %{}, do: end_assistant_fill(&1), else: &1))
+    |> assign_changed()
+    |> report_dirty()
+  end
+
+  defp save_section(tenant, current_user, section, form_data) do
+    if pro_only_section?(section) and not section_feature_enabled?(section) do
+      Logger.warning(
+        "[SettingsTab] save of #{section} refused for tenant #{tenant.id}: not licensed"
+      )
+
+      {:error, "This feature requires a PRO license"}
+    else
+      update_params = build_section_update_params(section, form_data)
+
+      case Tenant.update(tenant, update_params, actor: current_user) do
+        {:ok, updated_tenant} ->
+          Settings.update_tenant_settings(updated_tenant.id, updated_tenant)
+          maybe_clear_connection_pools(section, update_params, tenant)
+          {:ok, updated_tenant}
+
+        {:error, error} ->
+          Logger.error(
+            "Failed to update tenant #{tenant.id} section #{section}: #{inspect(error)}"
+          )
+
+          {:error, format_changeset_errors(error)}
+      end
     end
+  end
+
+  defp save_message(_saved, errors) when errors == %{}, do: {:success, "Settings saved"}
+
+  defp save_message([], errors) do
+    {:error, "Settings not saved: " <> failed_labels(errors) <> ". See the section for why."}
+  end
+
+  defp save_message(saved, errors) do
+    {:warning,
+     "Saved " <>
+       Enum.map_join(saved, ", ", &section_label/1) <>
+       "; not saved: " <> failed_labels(errors) <> ". See the section for why."}
+  end
+
+  defp failed_labels(errors) do
+    errors |> Map.keys() |> Enum.sort() |> Enum.map_join(", ", &section_label/1)
   end
 
   defp reset_gated_fields(socket, tenant, feature, section) do
@@ -528,8 +792,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
 
     case Tenant.update(tenant, update_params, actor: socket.assigns.current_user) do
       {:ok, updated_tenant} ->
-        # Same refreshes as a section save, minus closing whatever other
-        # section the operator happens to be editing.
+        # Same refreshes as a section save; the page's other edits stay.
         Settings.update_tenant_settings(updated_tenant.id, updated_tenant)
         maybe_clear_connection_pools(section, update_params, tenant)
 
@@ -541,7 +804,9 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
         {:noreply,
          socket
          |> assign(:tenant, updated_tenant)
-         |> assign(:lapsed_gates, lapsed_gates(updated_tenant))}
+         |> assign(:lapsed_gates, lapsed_gates(updated_tenant))
+         |> sync_form(socket.assigns.page, updated_tenant)
+         |> report_dirty()}
 
       {:error, error} ->
         Logger.error(
@@ -586,7 +851,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
   end
 
   # The windows whose counters are persisted, for the read-only lapsed card
-  # (the edit form has no control for them, but they are part of the gate).
+  # (the page has no control for them, but they are part of the gate).
   defp persisted_rate_limit_windows(tenant) do
     for window <- ~w(second minute hour day week month),
         Map.get(tenant, String.to_existing_atom("rate_limit_persist_#{window}")) == true,
@@ -1052,13 +1317,20 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
   ]
 
   # All staleness tuning is gated behind the :advanced_staleness licensed
-  # feature, so the fields are not rendered (and the params absent) on
-  # unlicensed installs. Only fields the form actually submitted go into the
-  # update — casting an absent field (even as its current value) would trip
-  # the ChangingAnyAttribute license gate for a downgraded tenant and block
-  # the unrelated testing settings in the same save. Absent or blank fields
-  # simply keep their stored value (the attributes are NOT NULL).
+  # feature, so the fields are not drawn on unlicensed installs. The page's
+  # form still holds their stored values (it merges what is posted over
+  # them), so they go into the update only while the feature is licensed —
+  # casting one (even as its current value) would trip the
+  # ChangingAnyAttribute license gate for a downgraded tenant and block the
+  # unrelated testing settings in the same save. Blank fields simply keep
+  # their stored value (the attributes are NOT NULL).
   defp staleness_update_params(params) do
+    if AlterneraProxy.Licensing.feature_enabled?(:advanced_staleness),
+      do: staleness_fields_from(params),
+      else: %{}
+  end
+
+  defp staleness_fields_from(params) do
     Enum.reduce(@staleness_tuning_fields, %{}, fn {field, type}, acc ->
       case parse_staleness_field(type, params[Atom.to_string(field)]) do
         nil -> acc
@@ -1147,29 +1419,6 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
 
   defp put_if_not_empty(map, _key, value) when value in [[], %{}], do: map
   defp put_if_not_empty(map, key, value), do: Map.put(map, key, value)
-
-  defp handle_successful_section_update(
-         socket,
-         updated_tenant,
-         section,
-         update_params,
-         original_tenant
-       ) do
-    Settings.update_tenant_settings(updated_tenant.id, updated_tenant)
-    maybe_clear_connection_pools(section, update_params, original_tenant)
-
-    socket =
-      socket
-      |> end_assistant_fill()
-      |> assign(:editing_section, nil)
-      |> assign(:form_data, %{})
-      |> assign(:error, nil)
-
-    notify_parent({:tenant_updated, updated_tenant})
-    notify_parent({:success, "Settings updated successfully"})
-
-    {:noreply, socket}
-  end
 
   defp maybe_clear_connection_pools("proxy", update_params, tenant) do
     outbound_changed = protocol_field_changed?(update_params, :allowed_outbound_protocols, tenant)
@@ -1377,12 +1626,55 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
   defp store_unit_label(:bytes), do: "bytes"
   defp store_unit_label(:ms), do: "milliseconds"
 
-  # A Store and cache value as the card shows it: the number with its unit,
-  # bytes also in a human size.
-  defp format_store_value(value, :bytes) when is_integer(value) and value >= 1024,
-    do: "#{format_integer(value)} bytes (#{format_bytes(value)})"
+  # A Store and cache default as the field's "default …" note shows it.
+  defp format_store_default(value, :bytes) when is_integer(value) and value >= 1024,
+    do: size_label(value)
 
-  defp format_store_value(value, unit), do: "#{format_integer(value)} #{store_unit_label(unit)}"
+  defp format_store_default(value, unit), do: "#{format_integer(value)} #{store_unit_label(unit)}"
+
+  # A byte count as a setting's default note shows it: an exact KiB, MiB or
+  # GiB when it is one, else the plain number of bytes.
+  @doc false
+  def size_label(bytes) when is_integer(bytes) do
+    cond do
+      bytes >= 1_073_741_824 and rem(bytes, 1_073_741_824) == 0 ->
+        "#{div(bytes, 1_073_741_824)} GiB"
+
+      bytes >= 1_048_576 and rem(bytes, 1_048_576) == 0 ->
+        "#{div(bytes, 1_048_576)} MiB"
+
+      bytes >= 1024 and rem(bytes, 1024) == 0 ->
+        "#{div(bytes, 1024)} KiB"
+
+      true ->
+        "#{format_integer(bytes)} bytes"
+    end
+  end
+
+  defp bridging_label(:same_only), do: "Same version only"
+  defp bridging_label(:upgrade_only), do: "Upgrades only"
+  defp bridging_label(:explicit), do: "Explicit list"
+  defp bridging_label(_any), do: "Allow all bridging"
+
+  defp rate_kind_label("http"), do: "HTTP"
+  defp rate_kind_label("websocket"), do: "WebSocket"
+
+  @rate_windows ~w(second minute hour day week month)
+
+  # A lapsed tenant's stored limits of one kind, read-only.
+  defp rate_limits_summary(tenant, kind) do
+    @rate_windows
+    |> Enum.flat_map(fn window ->
+      case Map.get(tenant, String.to_existing_atom("rate_limit_#{kind}_per_#{window}")) do
+        nil -> []
+        limit -> ["#{format_integer(limit)} per #{window}"]
+      end
+    end)
+    |> case do
+      [] -> "No limits set"
+      parts -> Enum.join(parts, ", ")
+    end
+  end
 
   defp store_input_id(field), do: "tenant-settings-" <> String.replace(to_string(field), "_", "-")
 

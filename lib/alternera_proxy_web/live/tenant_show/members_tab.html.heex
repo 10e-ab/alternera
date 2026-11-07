@@ -1,223 +1,225 @@
-<div data-palette-section="Tenant Members">
-  <div class="flex items-center justify-between mb-4">
-    <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
-      Tenant Members <.help_link topic={:tenant_members} />
-    </h2>
-    <.alternera_button
-      type="button"
-      variant="primary"
-      phx-click="show_add_member_modal"
-      phx-target={@myself}
-    >
-      <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add Member
-    </.alternera_button>
-  </div>
-
-  <.alternera_simple_table
-    id="members-table"
-    rows={@members}
-    empty_message="No members in this tenant."
-    timezone={@timezone}
-    resizable={false}
-  >
-    <:col :let={membership} label="User" class="flex-1 min-w-0">
-      <div>
-        <div class={[
-          "font-medium text-gray-900 dark:text-gray-100",
-          membership.disabled && "line-through text-gray-500 dark:text-gray-300"
-        ]}>
-          {membership.user.email}
-        </div>
-        <div class="flex items-center gap-2">
-          <%= if membership.user.is_super_admin do %>
-            <span class="text-xs text-purple-600 dark:text-purple-400">
-              Super Admin
-            </span>
-          <% end %>
-          <%= if membership.disabled do %>
-            <span class="text-xs text-red-600 dark:text-red-400 font-medium">
-              Disabled
-            </span>
-          <% end %>
-          <%= if @email_enabled and !membership.user.confirmed_at do %>
-            <span class="text-xs text-orange-600 dark:text-orange-400 font-medium">
-              <.icon name="hero-exclamation-triangle" class="w-3 h-3 inline" /> Unverified
-            </span>
-          <% end %>
-        </div>
-      </div>
-    </:col>
-    <:col :let={membership} label="Role" class="w-28 sm:w-44">
-      <%= if @editing_member_id == membership.id do %>
-        <form
-          id={"edit-member-form-#{membership.id}"}
-          phx-submit="update_member_role"
-          phx-change="edit_member_form_change"
+<div id="members-tab">
+  <.alternera_section title="Tenant Members">
+    <:action>
+      <div class="flex items-center gap-2">
+        <.help_link topic={:tenant_members} />
+        <.alternera_button
+          type="button"
+          variant="primary"
+          phx-click="show_add_member_modal"
           phx-target={@myself}
-          class="flex flex-wrap items-center gap-2"
         >
-          <input type="hidden" name="member-id" value={membership.id} />
-          <select
-            name="role"
-            aria-label="Role"
-            class="alternera-input text-sm"
-          >
-            <option value="tenant_admin" selected={@editing_member_role == "tenant_admin"}>
-              Administrator
-            </option>
-            <option value="test_admin" selected={@editing_member_role == "test_admin"}>
-              Test Admin
-            </option>
-            <option value="log_viewer" selected={@editing_member_role == "log_viewer"}>
-              Log Viewer
-            </option>
-          </select>
-          <button
-            type="submit"
-            class="alternera-btn alternera-btn-primary alternera-btn-xs"
-          >
-            Save
-          </button>
-          <button
-            type="button"
-            phx-click="cancel_edit_role"
-            phx-target={@myself}
-            class="px-2 py-1 text-xs bg-gray-500 text-white rounded hover:bg-gray-600"
-          >
-            Cancel
-          </button>
-          <div :if={@masking_access} class="basis-full whitespace-normal">
-            <.view_unmasked_field
-              id={"edit-member-view-unmasked-#{membership.id}"}
-              name="view_unmasked"
-              subject={:member}
-              compact
-              checked={@editing_member_view_unmasked}
-              implied={UnmaskedAccess.implied_by_role?(@editing_member_role)}
-              errors={@edit_member_errors}
-            />
+          <.icon name="hero-plus" class="w-4 h-4 mr-1" /> Add Member
+        </.alternera_button>
+      </div>
+    </:action>
+
+    <.alternera_simple_table
+      id="members-table"
+      rows={@members}
+      empty_message="No members in this tenant."
+      timezone={@timezone}
+      resizable={false}
+    >
+      <:col :let={membership} label="User" class="flex-1 min-w-0">
+        <div>
+          <div class={[
+            "font-medium text-gray-900 dark:text-gray-100",
+            membership.disabled && "line-through text-gray-500 dark:text-gray-300"
+          ]}>
+            {membership.user.email}
           </div>
-        </form>
-      <% else %>
-        <span class="alternera-pill alternera-pill-blue">
-          {format_role(membership.role)}
-        </span>
-        <.view_unmasked_mark
-          :if={@masking_access}
-          id={"member-view-unmasked-#{membership.id}"}
-          role={membership.role}
-          view_unmasked={membership.view_unmasked}
-        />
-      <% end %>
-    </:col>
-    <:col :let={membership} :if={@assistant_chosen?} label="Assistant" class="w-24">
-      <%= cond do %>
-        <% membership.role == :tenant_admin or membership.user.is_super_admin -> %>
-          <input
-            type="checkbox"
-            id={"member-assistant-allowed-#{membership.id}"}
-            checked
-            disabled
-            aria-label="May use the assistant"
-            title={
-              if membership.role == :tenant_admin,
-                do: "Tenant admins may always use the assistant",
-                else: "Super admins may always use the assistant"
-            }
-            class="alternera-check opacity-60"
-          />
-        <% true -> %>
-          <input
-            type="checkbox"
-            id={"member-assistant-allowed-#{membership.id}"}
-            checked={membership.assistant_allowed == true}
-            phx-click="toggle_assistant_allowed"
-            phx-value-member-id={membership.id}
+          <div class="flex items-center gap-2">
+            <%= if membership.user.is_super_admin do %>
+              <span class="text-xs text-purple-600 dark:text-purple-400">
+                Super Admin
+              </span>
+            <% end %>
+            <%= if membership.disabled do %>
+              <span class="text-xs text-red-600 dark:text-red-400 font-medium">
+                Disabled
+              </span>
+            <% end %>
+            <%= if @email_enabled and !membership.user.confirmed_at do %>
+              <span class="text-xs text-orange-600 dark:text-orange-400 font-medium">
+                <.icon name="hero-exclamation-triangle" class="w-3 h-3 inline" /> Unverified
+              </span>
+            <% end %>
+          </div>
+        </div>
+      </:col>
+      <:col :let={membership} label="Role" class="w-28 sm:w-44">
+        <%= if @editing_member_id == membership.id do %>
+          <form
+            id={"edit-member-form-#{membership.id}"}
+            phx-submit="update_member_role"
+            phx-change="edit_member_form_change"
             phx-target={@myself}
-            aria-label="May use the assistant"
-            title={
-              if membership.assistant_allowed == true,
-                do: "May use the assistant. Untick to stop.",
-                else: "May not use the assistant. Tick to allow."
-            }
-            class="alternera-check"
-          />
-      <% end %>
-    </:col>
-    <:col label="Joined" class="w-44 hidden md:block" type="datetime" field={:joined_at}></:col>
-    <:col :let={membership} label="Actions" class="w-30">
-      <%= if membership.user_id != @current_user.id do %>
-        <div class="flex items-center space-x-1">
-          <%= if @email_enabled and !membership.user.confirmed_at do %>
+            class="flex flex-wrap items-center gap-2"
+          >
+            <input type="hidden" name="member-id" value={membership.id} />
+            <select
+              name="role"
+              aria-label="Role"
+              class="alternera-input text-sm"
+            >
+              <option value="tenant_admin" selected={@editing_member_role == "tenant_admin"}>
+                Administrator
+              </option>
+              <option value="test_admin" selected={@editing_member_role == "test_admin"}>
+                Test Admin
+              </option>
+              <option value="log_viewer" selected={@editing_member_role == "log_viewer"}>
+                Log Viewer
+              </option>
+            </select>
+            <button
+              type="submit"
+              class="alternera-btn alternera-btn-primary alternera-btn-xs"
+            >
+              Save
+            </button>
             <button
               type="button"
-              phx-click="resend_invitation"
+              phx-click="cancel_edit_role"
               phx-target={@myself}
-              phx-value-user-id={membership.user_id}
-              class="text-orange-600 hover:text-orange-900 dark:text-orange-400 dark:hover:text-orange-300"
-              title="Resend invitation email"
+              class="px-2 py-1 text-xs bg-gray-500 text-white rounded hover:bg-gray-600"
             >
-              <.icon name="hero-envelope" class="w-4 h-4" />
+              Cancel
             </button>
-          <% end %>
-          <button
-            type="button"
-            phx-click="edit_member_role"
-            phx-target={@myself}
-            phx-value-member-id={membership.id}
-            class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"
-            title="Edit role"
-          >
-            <.icon name="hero-pencil-square" class="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            phx-click="toggle_member_status"
-            phx-target={@myself}
-            phx-value-member-id={membership.id}
-            class={[
-              if(membership.disabled,
-                do:
-                  "text-green-600 hover:text-green-900 dark:text-green-400 dark:hover:text-green-300",
-                else:
-                  "text-yellow-600 hover:text-yellow-900 dark:text-yellow-400 dark:hover:text-yellow-300"
-              )
-            ]}
-            title={if membership.disabled, do: "Enable member", else: "Disable member"}
-          >
-            <.icon
-              name={if membership.disabled, do: "hero-check-circle", else: "hero-no-symbol"}
-              class="w-4 h-4"
+            <div :if={@masking_access} class="basis-full whitespace-normal">
+              <.view_unmasked_field
+                id={"edit-member-view-unmasked-#{membership.id}"}
+                name="view_unmasked"
+                subject={:member}
+                compact
+                checked={@editing_member_view_unmasked}
+                implied={UnmaskedAccess.implied_by_role?(@editing_member_role)}
+                errors={@edit_member_errors}
+              />
+            </div>
+          </form>
+        <% else %>
+          <span class="alternera-pill alternera-pill-blue">
+            {format_role(membership.role)}
+          </span>
+          <.view_unmasked_mark
+            :if={@masking_access}
+            id={"member-view-unmasked-#{membership.id}"}
+            role={membership.role}
+            view_unmasked={membership.view_unmasked}
+          />
+        <% end %>
+      </:col>
+      <:col :let={membership} :if={@assistant_chosen?} label="Assistant" class="w-24">
+        <%= cond do %>
+          <% membership.role == :tenant_admin or membership.user.is_super_admin -> %>
+            <input
+              type="checkbox"
+              id={"member-assistant-allowed-#{membership.id}"}
+              checked
+              disabled
+              aria-label="May use the assistant"
+              title={
+                if membership.role == :tenant_admin,
+                  do: "Tenant admins may always use the assistant",
+                  else: "Super admins may always use the assistant"
+              }
+              class="alternera-check opacity-60"
             />
-          </button>
-          <button
-            type="button"
-            phx-click="delete_member"
-            phx-target={@myself}
-            phx-value-member-id={membership.id}
-            data-confirm="Are you sure you want to remove this member?"
-            class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
-            title="Remove member"
-          >
-            <.icon name="hero-trash" class="w-4 h-4" />
-          </button>
-        </div>
-      <% else %>
-        <span class="text-xs text-gray-600 dark:text-gray-300 italic">
-          Current user
-        </span>
-      <% end %>
-    </:col>
-  </.alternera_simple_table>
+          <% true -> %>
+            <input
+              type="checkbox"
+              id={"member-assistant-allowed-#{membership.id}"}
+              checked={membership.assistant_allowed == true}
+              phx-click="toggle_assistant_allowed"
+              phx-value-member-id={membership.id}
+              phx-target={@myself}
+              aria-label="May use the assistant"
+              title={
+                if membership.assistant_allowed == true,
+                  do: "May use the assistant. Untick to stop.",
+                  else: "May not use the assistant. Tick to allow."
+              }
+              class="alternera-check"
+            />
+        <% end %>
+      </:col>
+      <:col label="Joined" class="w-44 hidden md:block" type="datetime" field={:joined_at}></:col>
+      <:col :let={membership} label="Actions" class="w-30">
+        <%= if membership.user_id != @current_user.id do %>
+          <div class="flex items-center space-x-1">
+            <%= if @email_enabled and !membership.user.confirmed_at do %>
+              <button
+                type="button"
+                phx-click="resend_invitation"
+                phx-target={@myself}
+                phx-value-user-id={membership.user_id}
+                class="text-orange-600 hover:text-orange-900 dark:text-orange-400 dark:hover:text-orange-300"
+                title="Resend invitation email"
+              >
+                <.icon name="hero-envelope" class="w-4 h-4" />
+              </button>
+            <% end %>
+            <button
+              type="button"
+              phx-click="edit_member_role"
+              phx-target={@myself}
+              phx-value-member-id={membership.id}
+              class="text-indigo-600 hover:text-indigo-900 dark:text-indigo-400 dark:hover:text-indigo-300"
+              title="Edit role"
+            >
+              <.icon name="hero-pencil-square" class="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              phx-click="toggle_member_status"
+              phx-target={@myself}
+              phx-value-member-id={membership.id}
+              class={[
+                if(membership.disabled,
+                  do:
+                    "text-green-600 hover:text-green-900 dark:text-green-400 dark:hover:text-green-300",
+                  else:
+                    "text-yellow-600 hover:text-yellow-900 dark:text-yellow-400 dark:hover:text-yellow-300"
+                )
+              ]}
+              title={if membership.disabled, do: "Enable member", else: "Disable member"}
+            >
+              <.icon
+                name={if membership.disabled, do: "hero-check-circle", else: "hero-no-symbol"}
+                class="w-4 h-4"
+              />
+            </button>
+            <button
+              type="button"
+              phx-click="delete_member"
+              phx-target={@myself}
+              phx-value-member-id={membership.id}
+              data-confirm="Are you sure you want to remove this member?"
+              class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+              title="Remove member"
+            >
+              <.icon name="hero-trash" class="w-4 h-4" />
+            </button>
+          </div>
+        <% else %>
+          <span class="text-xs text-gray-600 dark:text-gray-300 italic">
+            Current user
+          </span>
+        <% end %>
+      </:col>
+    </.alternera_simple_table>
 
-  <.alternera_pagination
-    current_page={@members_page}
-    total_pages={@members_total_pages}
-    total_count={@members_total_count}
-    per_page={Pagination.per_page()}
-    page_event="members_page"
-    target={@myself}
-  />
+    <.alternera_pagination
+      current_page={@members_page}
+      total_pages={@members_total_pages}
+      total_count={@members_total_count}
+      per_page={Pagination.per_page()}
+      page_event="members_page"
+      target={@myself}
+    />
+  </.alternera_section>
 
   <%!-- Add Member Modal --%>
   <.alternera_modal

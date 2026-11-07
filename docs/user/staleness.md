@@ -61,15 +61,15 @@ not licensed and does nothing; checks still run whenever you press
 **Check Staleness**, with the default tuning — values stored while the
 tenant was licensed are not read.
 
-The five settings are in the
-[**Staleness Detection**](app:/tenants/{tenant}?tenants_tab=settings)
-group of the tenant's Testing settings (tenant admins; see
-[Testing](tenant-settings.md#testing)) and are hidden without the gate:
-**Sample Size** (1–100), **Similarity Threshold** (0–1, in steps of
-0.05), **Lookback Window (hours)** (1–720), **Check Interval (hours)**
-(1–168) and **Max Pending Candidates** (1–100). The read-only summary
-lists them with a "Staleness" prefix. Setting one back to its default is
-allowed without the gate.
+The five settings are on the **Staleness detection** card of the
+tenant's
+[**Auto-mock and staleness**](app:/tenants/{tenant}?tenants_tab=automock)
+page (tenant admins; see [Testing](tenant-settings.md#testing)) and are
+hidden without the gate: **Sample size** (1–100), **Similarity
+threshold** (0–1, in steps of 0.05), **Lookback window (hours)**
+(1–720), **Check interval (hours)** (1–168) and **Most pending
+candidates** (1–100). Setting one back to its default is allowed
+without the gate.
 
 ## Findings
 
@@ -328,8 +328,9 @@ lands in the mock's **Diff Ignore Rules** — the same panel the
 [editor](tests.md#diff-ignore-rules) shows, with body, header and
 status-code sections — or, for the tenant-wide actions, on the tenant,
 where the
-[**Ignored Diff Headers**](app:/tenants/{tenant}?tenants_tab=settings)
-setting shows the header names every mock in the tenant disregards. The
+**Ignored header names** on the **Staleness diff ignore rules** card of
+[**Auto-mock and staleness**](app:/tenants/{tenant}?tenants_tab=automock)
+shows the header names every mock in the tenant disregards. The
 system never writes a rule on its own.
 
 A rule written during review would leave earlier candidates behind, so a

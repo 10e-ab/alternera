@@ -305,7 +305,7 @@ defmodule AlterneraProxyWeb.DocsLiveTest do
       {:ok, view, _html} = live(conn, "/docs/recording")
       render_async(view, 5_000)
       refute has_element?(view, "#docs-content a[href='#{@gated_href}']")
-      assert view |> element("#docs-content") |> render() =~ "Rate Limiting"
+      assert view |> element("#docs-content") |> render() =~ "Rate limits"
     end
 
     test "search leaves out the gated sections and pages", %{conn: conn} do

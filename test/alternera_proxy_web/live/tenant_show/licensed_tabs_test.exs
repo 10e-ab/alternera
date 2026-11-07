@@ -1,9 +1,10 @@
 defmodule AlterneraProxyWeb.TenantShow.LicensedTabsTest do
   @moduledoc """
-  The Reverse Sites, Variables and Authorization tabs exist only while their
-  licensed feature is on. Unlicensed they are hidden whatever rows the tenant
-  still holds, their URL id lands on the default tab, and the rows are left
-  untouched for when the licence comes back.
+  The reverse proxy entries (Sites, Caller sign-in, Usage plans), Variables
+  and Authorization exist only while their licensed feature is on.
+  Unlicensed they are hidden whatever rows the tenant still holds, their URL
+  id lands on the default entry, and the rows are left untouched for when
+  the licence comes back.
   """
 
   use AlterneraProxyWeb.ConnCase, async: true
@@ -78,12 +79,13 @@ defmodule AlterneraProxyWeb.TenantShow.LicensedTabsTest do
   defp count(resource, tenant),
     do: resource |> Ash.read!(tenant: tenant.id, authorize?: false) |> length()
 
-  defp assert_hidden(conn, tenant, tab, label) do
+  defp assert_hidden(conn, tenant, tab) do
     assert {:error, {:live_redirect, %{to: to}}} = live(conn, tab_path(tenant, tab))
-    assert to =~ "tenants_tab=settings"
+    assert to =~ "tenants_tab=overview"
 
     {:ok, view, _html} = live(conn, to)
-    refute has_element?(view, "button[data-tab-item]", label)
+    refute has_element?(view, "#tenant-nav-#{tab}")
+    refute has_element?(view, "#tenant-nav-select option[value=#{tab}]")
     assert has_element?(view, "#settings-tab")
   end
 
@@ -92,7 +94,9 @@ defmodule AlterneraProxyWeb.TenantShow.LicensedTabsTest do
       create_site(tenant)
       put_feature(:reverse_proxy, false)
 
-      assert_hidden(conn, tenant, "reverse_sites", "Reverse Sites")
+      for tab <- ~w(reverse_sites caller_sign_in usage_plans),
+          do: assert_hidden(conn, tenant, tab)
+
       assert count(ReverseSite, tenant) == 1
     end
 
@@ -101,7 +105,7 @@ defmodule AlterneraProxyWeb.TenantShow.LicensedTabsTest do
       create_variable(tenant)
       put_feature(:variables, false)
 
-      assert_hidden(conn, tenant, "variables", "Variables")
+      assert_hidden(conn, tenant, "variables")
       assert count(Environment, tenant) == 1
       assert count(Variable, tenant) == 1
     end
@@ -110,7 +114,7 @@ defmodule AlterneraProxyWeb.TenantShow.LicensedTabsTest do
       create_profile(tenant)
       put_feature(:auth_profiles, false)
 
-      assert_hidden(conn, tenant, "authorization", "Authorization")
+      assert_hidden(conn, tenant, "authorization")
       assert count(AuthProfile, tenant) == 1
     end
   end
@@ -129,6 +133,15 @@ defmodule AlterneraProxyWeb.TenantShow.LicensedTabsTest do
       assert has_element?(view, "#delete-site-#{site.id}")
       assert has_element?(view, "#new-server-certificate")
       assert has_element?(view, "#generate-server-certificate")
+
+      {:ok, view, _html} = live(conn, tab_path(tenant, "caller_sign_in"))
+      assert has_element?(view, "#trusted-issuers-tab")
+      assert has_element?(view, "#token-endpoint-section")
+      refute has_element?(view, "#reverse-sites-tab")
+
+      {:ok, view, _html} = live(conn, tab_path(tenant, "usage_plans"))
+      assert has_element?(view, "#usage-plans-tab")
+      refute has_element?(view, "#trusted-issuers-tab")
     end
 
     test "Variables shows values and every control", %{conn: conn, tenant: tenant} do

@@ -65,7 +65,7 @@ defmodule AlterneraProxyWeb.TenantShow.ConventionsSectionTest do
   } do
     view = open(conn, tenant, "tenants_tab=assistant")
 
-    assert has_element?(view, "#tenant-tabs button[phx-value-tab=assistant]")
+    assert has_element?(view, "#tenant-nav button[phx-value-tab=assistant]")
     assert has_element?(view, "#tenant-assistant-tabs")
     assert has_element?(view, "a[data-help-topic=tenant_assistant]")
     assert has_element?(view, "#tenant-assistant-section")
@@ -95,12 +95,12 @@ defmodule AlterneraProxyWeb.TenantShow.ConventionsSectionTest do
     features(%{multi_user: true, multi_tenant: true, assistant: false})
     path = "/tenants/#{tenant.id}?tenants_tab=assistant&assistant_tab=conventions"
     assert {:error, {:live_redirect, %{to: to}}} = live(conn, path)
-    assert to =~ "tenants_tab=settings"
+    assert to =~ "tenants_tab=overview"
     refute to =~ "assistant_tab"
 
     {:ok, view, _html} = live(conn, to)
 
-    refute has_element?(view, "#tenant-tabs button[phx-value-tab=assistant]")
+    refute has_element?(view, "#tenant-nav button[phx-value-tab=assistant]")
     refute has_element?(view, "#tenant-assistant-tabs")
     assert has_element?(view, "#settings-tab")
   end

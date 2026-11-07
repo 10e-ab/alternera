@@ -64,7 +64,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewCutBodyTest do
 
     assert has_element?(
              view,
-             "#pipeline-preview-body-response-cut-settings-link[href='/tenants/#{ctx.tenant.id}?tenants_tab=settings']"
+             "#pipeline-preview-body-response-cut-settings-link[href='/tenants/#{ctx.tenant.id}?tenants_tab=storage']"
            )
 
     refute has_element?(view, "#pipeline-preview-body-request-cut")

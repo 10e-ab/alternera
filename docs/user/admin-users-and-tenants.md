@@ -49,7 +49,7 @@ Address**, **Name (Optional)**, **Password** (at least 8 characters) and
 once. When [email is enabled](#email) it also gets a **Confirm your
 email address** message and shows **Pending** until the link is used.
 The account belongs to no tenant yet: add it on a tenant's
-[**Tenant Members**](app:/tenants/{tenant}?tenants_tab=members) tab (see
+[**Members**](app:/tenants/{tenant}?tenants_tab=members) page (see
 [Members and proxy users](members-and-proxy-users.md)), or it signs in
 to an empty application.
 
@@ -185,7 +185,7 @@ A new tenant gets its own interception CA and the default settings. It
 has no members and no proxy users, so nothing can reach it yet. To put
 it to use, open its page and:
 
-1. Add the people who will work in it on its **Tenant Members** tab
+1. Add the people who will work in it on its **Members** page
    ([members and roles](members-and-proxy-users.md#members-and-roles),
    gated by `multi_tenant`). The creator is not added automatically and
    reaches the tenant through the super-admin bypass.
@@ -202,8 +202,8 @@ it to use, open its page and:
 
 ### Disabling a tenant
 
-**Disable Tenant** on [the tenant's page](app:/tenants/{tenant}),
-offered to super admins with the `super_admin_bypass` gate, asks for
+**Disable tenant** in the **Actions** menu of
+[the tenant's page](app:/tenants/{tenant}), offered to super admins with the `super_admin_bypass` gate, asks for
 confirmation and then refuses the tenant's proxy traffic from the next
 request on (the authentication caches are refreshed at once, not when
 they expire). Open connections are closed too: keep-alive connections,
@@ -218,13 +218,13 @@ refused. Its data, API keys and proxy users are untouched and keep their
 own enabled state. Signed-in sessions are not ended, but members' open
 pages reload. A member whose current tenant it was is moved to another
 tenant they hold an enabled membership in, and that move is saved:
-**Enable Tenant** does not move them back, as the confirmation says. A
+**Enable tenant** does not move them back, as the confirmation says. A
 member with no other enabled tenant is not moved; they work in no tenant
 until it is enabled again.
 
 ### Deleting a tenant
 
-**Delete Tenant** is deliberately hard, with the same rules in the UI,
+**Delete tenant**, in the same **Actions** menu, is deliberately hard, with the same rules in the UI,
 the MCP `delete_tenant` tool and the JSON:API. The tenant must be
 disabled, have no other members, and hold none of the content and
 credentials people authored; the error names each kind still present,
@@ -279,10 +279,10 @@ with a membership in a tenant:
 - **Create the account, then add it.** A super admin creates the user
   with **New User** ([creating a user](#creating-a-user), `multi_user`)
   and sets the password; a tenant admin then adds the address with
-  **Add Member** on the tenant's **Tenant Members** tab
+  **Add Member** on the tenant's **Members** page
   (`multi_tenant`). Use this when you hand the password over yourself.
-- **Invite by email** (only while [email is enabled](#system)). A super admin opens the tenant's **Tenant
-  Members** tab, enters the unknown address under **Add Member** and
+- **Invite by email** (only while [email is enabled](#system)). A super admin opens the tenant's
+  **Members** page, enters the unknown address under **Add Member** and
   picks the role. The person gets **You've been invited to Alternera
   Proxy**, follows **Set Up Your Account** within three days and
   chooses a password
@@ -299,7 +299,7 @@ To take access away, pick the narrowest tool that does it:
 
 | Goal | Action |
 |------|--------|
-| Out of one tenant, account kept | **Remove member**, or **Disable member** to keep the row, on the tenant's **Tenant Members** tab; or **Disable** on the membership card of [the user's page](#a-users-page) |
+| Out of one tenant, account kept | **Remove member**, or **Disable member** to keep the row, on the tenant's **Members** page; or **Disable** on the membership card of [the user's page](#a-users-page) |
 | Out of the installation, history kept | [**Disable User**](#disabling-a-user): every session ends and every API key the user owns stops working at once |
 | Gone for good | [**Delete User**](#deleting-a-user) |
 
@@ -307,7 +307,7 @@ A proxy user is not tied to a person: deactivate or re-key the ones the
 person held credentials for
 ([regenerating a lost password](members-and-proxy-users.md#regenerating-a-lost-password)),
 and revoke keys they created for shared use on the tenant's
-[**API & Integration**](app:/tenants/{tenant}?tenants_tab=api) tab
+[**API keys**](app:/tenants/{tenant}?tenants_tab=api) page
 ([managing a tenant's keys](api.md#managing-a-tenants-keys)).
 
 ## A user's page [pro]
@@ -374,10 +374,10 @@ change your own password under
 asks for the current one.
 
 Roles are not changed here. A member's role is set on the tenant's
-[**Tenant Members**](app:/tenants/{tenant}?tenants_tab=members) tab — see
+[**Members**](app:/tenants/{tenant}?tenants_tab=members) page — see
 [Members and roles](members-and-proxy-users.md#members-and-roles). API
 keys are likewise per tenant, under the tenant's
-[**API & Integration**](app:/tenants/{tenant}?tenants_tab=api) tab and
+[**API keys**](app:/tenants/{tenant}?tenants_tab=api) page and
 [the user's own settings](app:/settings?settings_tab=api); see
 [The API](api.md#api-keys).
 
@@ -385,7 +385,7 @@ keys are likewise per tenant, under the tenant's
 
 Whether an installation can hold a licence key is decided when it
 starts. Started with `ALTERNERA_PROXY_PRO=true` it is licensable: the
-Admin Panel has a **License** tab, the tenant's Configuration tab
+Admin Panel has a **License** tab, the tenant page's **Overview**
 carries a licence card, and this guide describes the gated features.
 Started without it, it is the Free edition: there is nowhere to enter a
 key, a key already in the database is ignored, and this guide leaves
@@ -401,12 +401,12 @@ turns on.
    ([the first sign-in](#the-first-sign-in-and-the-console-reset)).
 2. Paste the key on the [**License**](app:/admin?admin_tab=license) tab,
    or, where the Admin Panel is not reachable yet, on the licence card
-   of the tenant's
-   [Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab;
+   of the tenant page's
+   [**Overview**](app:/tenants/{tenant}?tenants_tab=overview);
    **Verify**, then **Save license**.
 3. Features switch on at once on this instance and within a minute on
    the others. Reload the page: the navbar gains **Admin** and the
-   tenant switcher, and the tenant page gains its gated tabs.
+   tenant switcher, and the tenant page gains its gated entries.
 4. Restart once if the key is to turn on the reverse proxy or metrics
    collection, which start at boot.
 5. With `multi_user` now on, sign-in is by email. An installation set up
@@ -434,7 +434,7 @@ match the AlterneraProxy signing key", or its "payload is malformed: …".
 stored license key? Licensed features switch off at once on every
 instance." and returns the installation to free mode. Only a super admin
 sees those controls, here and on the copy of the card on a tenant's
-[Configuration](app:/tenants/{tenant}?tenants_tab=settings) tab;
+[**Overview**](app:/tenants/{tenant}?tenants_tab=overview);
 everyone else sees the card read-only.
 
 A saved key is stored in the database and applies at once on the
@@ -479,8 +479,8 @@ upstream over HTTPS, for every tenant whose
 trusted roots**, and a blocklist that holds in every mode that verifies.
 Without `super_admin_bypass` the Admin Panel is out of reach, so a super
 admin finds the same cards at the top of a tenant's
-[**SSL Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification)
-tab instead.
+[**Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification)
+page instead.
 
 The roots are those of the store on the host the proxy runs on: the
 operating system's, or the file the proxy was pointed at. Each instance
@@ -545,7 +545,7 @@ removes a root in this store** decides what happens:
 
 Each tenant also gets its own notice, for the removed roots it still
 trusts, and can turn them off for itself on its
-[SSL Verification](certificates.md#trusted-roots-for-a-tenant) tab.
+[**Verification**](certificates.md#trusted-roots-for-a-tenant) page.
 
 ### Reviewing removed roots
 
@@ -599,10 +599,11 @@ belong to the installation rather than to a tenant: **Email** and
 
 Without `super_admin_bypass`, the top bar's **Admin** opens the current
 tenant's page instead of the Admin Panel. With `multi_user`, that page
-shows super admins a **System settings** button that opens the System
-tab, the only tab of the Admin Panel they then see. Without
-`multi_user` there is no such button: the installation's **Assistant**
-card is on the tenant's Configuration tab instead, as its one Assistant
+shows super admins **System settings** in its **Actions** menu, which
+opens the System tab, the only tab of the Admin Panel they then see. Without
+`multi_user` there is no such item: the installation's **Assistant**
+card is on the tenant's
+[**Assistant**](app:/tenants/{tenant}?tenants_tab=assistant) page instead, as its one Assistant
 card, with the tenant's **What it may read of recorded traffic** in it.
 
 ### Email [pro]
@@ -751,7 +752,7 @@ With email off the application stops promising mail it cannot send:
   ([setting a user's password](#setting-a-users-password)); a super
   admin's own password can always be reset from
   [the server console](#the-first-sign-in-and-the-console-reset).
-- No invitations. **Add Member** on a tenant's **Tenant Members** tab
+- No invitations. **Add Member** on a tenant's **Members** page
   adds existing accounts only; for an address with no account it
   answers that a super admin has to create the account, with a password,
   under Admin → Users first.

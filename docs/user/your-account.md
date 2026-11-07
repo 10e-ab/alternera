@@ -2,7 +2,7 @@
 title: Your account
 section: Basics
 order: 8
-summary: Personal preferences, your password, your API keys and the tenant CA download, all on the Settings page.
+summary: Personal preferences, your password, your API keys and the certificates to install, all on the Settings page.
 verified: "0.1.0"
 ---
 
@@ -11,8 +11,8 @@ than to a tenant: display preferences, your password and email address,
 the API keys you own and the CA to install on your machines, on four
 tabs: [**Personal Settings**](app:/settings?settings_tab=user),
 [**Security**](app:/settings?settings_tab=security),
-[**API & Integration**](app:/settings?settings_tab=api) and
-[**SSL Certificates**](app:/settings?settings_tab=certificates). Your
+[**Your API keys**](app:/settings?settings_tab=api) and
+[**Certificates to install**](app:/settings?settings_tab=certificates). Your
 name is not editable here: an installation administrator changes it on
 [the user's page](admin-users-and-tenants.md#a-users-page). Tenant-wide
 settings are on the tenant's own page; see
@@ -23,21 +23,25 @@ settings are on the tenant's own page; see
 ### Timezone and monitor pausing
 
 The [**Personal Preferences**](app:/settings?settings_tab=user) card has
-four settings, saved together with **Save Preferences**:
+four settings. Each is saved the moment you change it, and **Saved**
+shows in the card's header; there is no Save button. A failed save says
+so in a message and leaves the stored value as it was. Each setting has
+one line of help under it, and **More** opens the rest where there is
+more to say.
 
 | Setting | Effect |
 |---|---|
-| **Display Timezone** | Timestamps in tables — monitor rows, search results, connections, executions, your API keys' expiry — are shown in this timezone, and column headers name its abbreviation. The list is a fixed set of about eighty zones. Dates on the SSL Certificates tab and a key's creation date stay in UTC. |
+| **Display timezone** | Timestamps in tables — monitor rows, search results, connections, executions, your API keys' expiry — are shown in this timezone, and column headers name its abbreviation. The list is a fixed set of about eighty zones. Dates on the Certificates to install tab and a key's creation date stay in UTC. |
 | **Default editor layout** | The layout pipelines and tests open in: **Horizontal**, **Vertical**, **Parallel** or **Text**. Not set by default: pipelines open on the canvas, in the orientation last used in this browser, and tests in Parallel. It applies when the address names no layout, so the layout you pick while working still goes with you; saving a new default clears that pick. Where an item does not offer the layout, as for a new pipeline or an earlier revision, it opens on the canvas. |
-| **Auto-pause live updates when expanding rows** | Off by default. On the monitor, expanding a row pauses the live stream and collapsing the last expanded row resumes it, so the row you are reading does not scroll away. |
-| **Pause live updates when window loses focus** | On by default. A hidden browser tab always pauses the monitor; this also pauses it when the window loses focus while it stays visible, as on a second monitor, and resumes when focus returns. |
+| **Pause live updates when expanding rows** | Off by default. On the monitor, expanding a row pauses the live stream and collapsing the last expanded row resumes it, so the row you are reading does not scroll away. |
+| **Pause live updates when the window loses focus** | On by default. A hidden browser tab always pauses the monitor; this also pauses it when the window loses focus while it stays visible, as on a second monitor, and resumes when focus returns. On a multi-monitor setup, where the browser stays visible while another window has the focus, it may not catch every change of focus. |
 
 Both pause preferences are described from the monitor's side under
 [live updates and pausing](recording.md#live-updates-and-pausing).
 
 ### Light and dark theme
 
-**Theme Preference** below the form has three buttons: light, dark and
+**Theme** below the settings has three buttons: light, dark and
 system (follows the OS setting). The choice is stored in the browser,
 not in your account, and this card is the only place to change it.
 
@@ -50,8 +54,9 @@ your new conversations run on, among those offered to you; a
 conversation keeps the backend it started on. **Suggest in the Text
 layouts of pipelines and tests** lets you turn off, for yourself, the
 suggestions at the cursor that send the text around it to your API
-backend; the tenant can turn them off for everyone. **Save** stores
-both. The folders the assistant's coding agent may work in are the
+backend; the tenant can turn them off for everyone. Like the
+preferences, each change is saved at once and **Saved** shows in the
+card's header. The folders the assistant's coding agent may work in are the
 installation's, set on the Admin Panel's System tab; see
 [files and commands](assistant.md#files-and-commands).
 
@@ -64,7 +69,7 @@ installation's, set on the Admin Panel's System tab; see
 **Confirm New Password**. A wrong current password answers "Current
 password is incorrect". The change applies to the web application login
 only: proxy users have their own passwords, managed by a tenant admin on
-the tenant's [Proxy Users](app:/tenants/{tenant}?tenants_tab=proxy) tab,
+the tenant's [**Proxy users**](app:/tenants/{tenant}?tenants_tab=proxy) page,
 and API keys are separate credentials. Saving signs you out of every
 session, this one included, and lands you on the sign-in page with
 "Password changed — sign in with your new password".
@@ -119,9 +124,9 @@ licensed installation can instead use **Edit** under **User Details** on
 [their own page in the Admin Panel](admin-users-and-tenants.md#a-users-page),
 which writes the new address at once, unconfirmed.
 
-## API keys and integrations
+## Your API keys
 
-[**My API Keys**](app:/settings?settings_tab=api) lists every key you
+[**Your API keys**](app:/settings?settings_tab=api) lists every key you
 own, across your tenants, with its **Tenant**, **Role**, **Expires** and
 **Status**. **Generate API Key** creates one for a tenant and a role no
 higher than your own there; the key is shown once. Each row can be
@@ -133,9 +138,9 @@ the rules and a recipe for a CI job are under
 [API keys](api.md#api-keys); connecting an AI assistant is on
 [using MCP](mcp.md).
 
-## SSL certificates
+## Certificates to install
 
-The [**SSL Certificates**](app:/settings?settings_tab=certificates) tab
+The [**Certificates to install**](app:/settings?settings_tab=certificates) tab
 gives you the current tenant's certificate authority, which your clients
 must trust for intercepted HTTPS; how to install it is under
 [trusting the tenant CA](connecting-clients.md#trusting-the-tenant-ca).
@@ -144,8 +149,8 @@ The tab shows the tenant's active CA with its **Valid Until** date, the
 first 32 characters of its fingerprint, and a **Download CA** button that
 serves it as `<name>-CA.pem`. If the tenant has no active CA, a card says
 **No active CA — HTTPS interception disabled** and links to the tenant's
-[**Certificates**](app:/tenants/{tenant}?tenants_tab=certificates) tab,
-where an administrator creates and activates one; see
+[**Domain**](app:/tenants/{tenant}?tenants_tab=certificates) certificates
+page, where an administrator creates and activates one; see
 [tenant CA](certificates.md#tenant-ca).
 
 Below the download are two collapsed guides. **How to Install the

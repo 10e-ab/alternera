@@ -3,7 +3,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabDuplicateNameTest do
   A duplicate tenant name used to surface as "An unexpected error occurred":
   the unique index was named `tenants_name_index`, so AshPostgres could not
   map the violation to the `:unique_name` identity. With the index renamed
-  the card names the field and the reason.
+  the Overview page names the field and the reason.
   """
 
   use AlterneraProxyWeb.ConnCase, async: true
@@ -24,18 +24,15 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabDuplicateNameTest do
     tenant: tenant,
     other: other
   } do
-    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-
-    view
-    |> element("button[phx-click='edit_section'][phx-value-section='basic']")
-    |> render_click()
+    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=overview")
 
     html =
       view
-      |> form("#edit-basic-form", %{"form" => %{"name" => other.name}})
+      |> form("#tenant-settings-form", %{"form" => %{"name" => other.name}})
       |> render_submit()
 
     assert html =~ "has already been taken"
+    assert has_element?(view, "#settings-error-basic", "has already been taken")
     refute html =~ "unexpected error"
     assert Ash.get!(Tenant, tenant.id, authorize?: false).name == tenant.name
   end

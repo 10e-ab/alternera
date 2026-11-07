@@ -19,10 +19,13 @@ daily or monthly interval and another cadence are
 
 ## The storage tab
 
-The [**Storage**](app:/tenants/{tenant}?tenants_tab=storage) tab of the
-tenant page shows the figures and holds the retention policy. The tenant
-page only admits the tenant's admins, so everything on the tab is
-editable by whoever can see it. Two banners can sit above the cards:
+The [**Storage**](app:/tenants/{tenant}?tenants_tab=storage) page of the
+tenant page, under **Operations**, shows the figures and holds the
+retention policy. Below them it edits two settings cards in place,
+**Large payload file storage** and **Body size limits**
+([storage settings](tenant-settings.md#storage)), saved with the bar at
+the bottom of the page. The tenant page only admits the tenant's admins,
+so everything on the page is editable by whoever can see it. Two banners can sit above the cards:
 **Loading storage statistics...** while the catalogue query runs, and an
 amber **Rows in default partitions** when rows have landed in a
 tenant's catch-all partition — those rows are safe but retention never
@@ -51,7 +54,7 @@ stays stale.
 **Total Files**, **Storage Used** in megabytes and **Total Bytes**.
 Bodies above the inline threshold (64 KB unless the installation sets
 `ALTERNERA_PROXY_BODY_INLINE_THRESHOLD_BYTES`) from a domain listed under
-[Large Payload File Storage](tenant-settings.md#recording) are written to
+[Large payload file storage](tenant-settings.md#recording) are written to
 files; everything else is stored inline in the database or truncated,
 so many tenants show zero here. **Delete Body Files…** opens **Delete
 Stored Body Files?**, and **Delete All Body Files** deletes every HTTP and
@@ -70,8 +73,8 @@ Rows (est.)**, **Database Size** and **Tables with Data**, and a
 **Total** row closes the table. The table lists every
 [partitioned table](#partitions) with **Rows (est.)**, **Disk Size** and **Retention**. The
 counts come from PostgreSQL's statistics, not `COUNT(*)`, which is why
-they carry a `~`; after a drop or truncate from this tab the tenant's
-tables are analysed so the estimate catches up. The **Requests** card at
+they carry a `~`; after a drop or truncate from this page the tenant's
+tables are analysed so the estimate catches up. The requests count at
 the top of the tenant page shows the same figure for HTTP exchanges. Retention shows the
 period that applies, or `—` for a table kept forever; without
 `advanced_retention` that is the one retention value, in weeks, for
@@ -146,7 +149,7 @@ fields and apply the rest. The rule is described under
 After a licence lapse the stored per-table values remain but stop
 applying: the cleanup worker reads the HTTP exchanges value for every
 table, runs on the default cadence and treats the interval as weekly,
-and the tab goes back to the single field and shows those effective
+and the page goes back to the single field and shows those effective
 values.
 
 ### The cleanup worker
@@ -182,7 +185,7 @@ period. A partition's name carries both — for example
 whose id starts with `1a2b3c4d` (other tables use their own prefix,
 such as `ws_messages` or `pipeline_exec`); a daily partition ends in
 `_d20260907` and a monthly one in `_m202609`. The
-[storage tab](app:/tenants/{tenant}?tenants_tab=storage) shows the
+[Storage page](app:/tenants/{tenant}?tenants_tab=storage) shows the
 period alone: `2026-W36`, `2026-09-07`, `2026-09` or `default`.
 
 The range key is the row id, a time-ordered UUID, so a row's partition

@@ -106,7 +106,7 @@ curl -x http://localhost:8888 --cacert tenant-ca.pem https://www.example.com/
 ```
 
 Download `tenant-ca.pem` from
-[**Settings → SSL Certificates**](app:/settings?settings_tab=certificates).
+[**Settings → Certificates to install**](app:/settings?settings_tab=certificates).
 Without it the handshake fails and `curl` reports an unknown issuer.
 [Connecting clients](connecting-clients.md#trusting-the-tenant-ca)
 covers trusting the CA in browsers, runtimes and the system store.
@@ -133,7 +133,7 @@ and the links [**Live**](app:/monitor) (the monitor),
 labels collapse to icons; hover for the name.
 
 **Admin** opens your current [tenant's page](app:/tenants/{tenant}) (its
-tabs need a tenant admin), or the [Admin Panel](app:/admin) for a super
+pages need a tenant admin), or the [Admin Panel](app:/admin) for a super
 admin on an installation with the `super_admin_bypass` gate; without a
 current tenant the link is not shown. The links keep the current page's
 query string, which is how a tenant chosen for one browser tab follows

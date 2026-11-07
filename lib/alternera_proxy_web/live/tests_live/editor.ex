@@ -6279,7 +6279,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
           >
             Allow body matching
           </.link>
-          in the tenant's Proxy Settings to use body conditions.
+          on the tenant's Settings page to use body conditions.
         </p>
         <p :if={@state == :body_only} id={@dom_prefix <> "body-matching-needs-other-condition"}>
           A body condition also needs at least one other condition (method, host, path, header or query); a test with only body conditions cannot be saved.
