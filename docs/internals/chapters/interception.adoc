@@ -1700,19 +1700,42 @@ retrying when that runs past its deadline.
 A Throttle or Circuit breaker step holds a pass for the rest of the
 exchange instead, below.
 
-`Pipelines.Guards` is a behaviour and a facade: the gates live in the
-`alternera_plugin_guards` package with the two steps, and `config
-:alternera_proxy, :guards` names the module that implements them,
-`Plugins.Guards.Gate`. The package depends on the SDK alone, so it does
-not name the behaviour; `Guards.load!/0`, in `Application.start/2` after
-`PluginRegistry.check_build!/0`, raises unless the module is loaded and
-exports every callback, and keeps it in `:persistent_term`. Before that,
-at compile time (the MCP tool descriptions list a container's fields) or
-in a task that does not start the application, the configured module
-answers unchecked. `Guards.enter([], …)` and `Guards.leave([], …)`
-answer without it, and `Guards.retry_after_ms/1` is the proxy's own. How
-the gates count, and the Throttle and Circuit breaker steps, are in
-xref:plugins.adoc#guards-plugins[the guards' chapter].
+`Pipelines.Guards` is a behaviour and a facade: each kind's gate lives in
+its own package with its step, `alternera_plugin_throttle`
+(`Plugins.Throttle.Gate`) and `alternera_plugin_circuit_breaker`
+(`Plugins.CircuitBreaker.Gate`), and `config :alternera_proxy, :guards`
+is a map naming the module for each kind. The behaviour is per kind: the
+settings vocabulary (`setting_keys/0`, `setting_errors/1`, `default/1`,
+`limit/1`), `settings/1`, `enter/3`, `leave/2` and `refusal/2`, plus
+`failure_kinds/0` and `default_failures/0`, optional callbacks a breaker
+must export. The packages depend on the SDK alone, so they do not name
+the behaviour; `Guards.load!/0`, in `Application.start/2` after
+`PluginRegistry.check_build!/0`, raises unless the setting is a map with a
+loaded module for each kind that exports every callback its kind needs,
+and keeps the map in `:persistent_term`. Before that, at compile time (the
+MCP tool descriptions list a container's fields) or in a task that does
+not start the application, the configured modules answer unchecked.
+
+The facade keeps its signatures, so the containers and the
+editors call it as before: `setting_keys/1`, `setting_errors/2` and
+`settings/2` dispatch on the kind; `default/1` and `limit/1` ask each
+kind for the key (the two kinds' keys are apart but for `name`, which has
+neither); `failure_kinds/0` and `default_failures/0` ask the breaker; and
+`refusal/2` asks the kind that refuses with the type (`throttled`,
+`circuit_open`). The order across the kinds is the facade's own:
+`enter/3` splits the guards by kind, asks the breaker's gate for every
+breaker first, so an open circuit refuses before a throttle spends a
+turn, then the throttle's gate for every throttle in the time left, and
+when a throttle refuses it leaves the breakers' passes `:not_sent`, which
+a breaker counts as neither success nor failure. A pass is tagged with its
+kind (`{:throttle, pid, ref}`, `{:circuit_breaker, pid, ref}`), and
+`leave/2` groups the passes by tag and hands each group to its kind's
+gate, logging and skipping a pass of neither kind.
+`Guards.enter([], …)` and `Guards.leave([], …)` answer without a gate,
+and `Guards.retry_after_ms/1` is the proxy's own. How each gate counts,
+and the Throttle and Circuit breaker steps, are in their chapters
+(xref:plugins.adoc#throttle-plugin[Throttle],
+xref:plugins.adoc#circuit-breaker-plugin[Circuit breaker]).
 
 A step that holds something for the rest of the exchange is a plugin on
 `Plugin.Provisional.Hold`: its request phase returns `{:hold, held}` or
@@ -1731,7 +1754,8 @@ nothing, since nothing the client gets depends on the release, and the
 plugin's `{:ok, summary}` goes on the Close's outcome.
 
 The Throttle and Circuit breaker steps in Before are such plugins
-(xref:plugins.adoc#guards-steps[the guards' chapter]).
+(xref:plugins.adoc#throttle-step[Throttle],
+xref:plugins.adoc#circuit-breaker-step[Circuit breaker]).
 
 Each holding step has a Close in After (`Plugins.Close`, `settings: {of:
 id}`), which returns `{:release, of}` on the response head; `released/3`

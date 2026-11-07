@@ -1,9 +1,9 @@
-defmodule AlterneraProxy.Plugins.Guards.Gate.Throttle do
+defmodule AlterneraProxy.Plugins.Throttle.Server do
   @moduledoc """
-  A Throttle container's state on this node (`Plugins.Guards.Gate`): how
+  A Throttle container's state on this node (`Plugins.Throttle.Gate`): how
   many calls may start in a window and how many may be out at once.
 
-  Settings, from the container or the step (`Gate.setting_errors/2` checks them):
+  Settings, from the container or the step (`Gate.setting_errors/1` checks them):
 
     * `calls` per `per_ms`: no window of `per_ms` sees more than `calls`
       calls start. The starts of the last `calls` calls are kept, so the
@@ -25,15 +25,13 @@ defmodule AlterneraProxy.Plugins.Guards.Gate.Throttle do
 
   require Logger
 
-  alias AlterneraProxy.Plugins.Guards.Gate
+  alias AlterneraProxy.Plugins.Throttle.Gate
 
   @idle_ms 60_000
   @refusal_log_ms 1_000
 
-  def kind, do: :throttle
-
   def start_link(key),
-    do: GenServer.start_link(__MODULE__, key, name: Gate.via(__MODULE__, key))
+    do: GenServer.start_link(__MODULE__, key, name: Gate.via(key))
 
   @doc """
   Waits for a turn, at most `timeout_ms` or the throttle's `max_wait_ms`,
@@ -62,14 +60,14 @@ defmodule AlterneraProxy.Plugins.Guards.Gate.Throttle do
   # A process that stopped idle between the lookup and the call is
   # started again, once.
   defp call(guard, message, timeout, retried? \\ false) do
-    pid = Gate.whereis(__MODULE__, {guard.tenant_id, guard.name})
+    pid = Gate.whereis({guard.tenant_id, guard.name})
     GenServer.call(pid, message, timeout)
   catch
     :exit, {reason, _call} when reason in [:noproc, :normal] and not retried? ->
       call(guard, message, timeout, true)
 
     :exit, reason ->
-      Logger.error("[Guards.Throttle] #{guard.name} did not answer: #{inspect(reason)}")
+      Logger.error("[Throttle] #{guard.name} did not answer: #{inspect(reason)}")
       {:error, "the throttle did not answer", nil}
   end
 
@@ -260,7 +258,7 @@ defmodule AlterneraProxy.Plugins.Guards.Gate.Throttle do
   defp log_refusal(state, reason, now) do
     if is_nil(state.refusal_logged_at) or now - state.refusal_logged_at >= @refusal_log_ms do
       Logger.warning(
-        "[Guards.Throttle] #{state.name} (tenant #{state.tenant_id}) refused #{state.refused} call(s): #{reason}"
+        "[Throttle] #{state.name} (tenant #{state.tenant_id}) refused #{state.refused} call(s): #{reason}"
       )
 
       :telemetry.execute(

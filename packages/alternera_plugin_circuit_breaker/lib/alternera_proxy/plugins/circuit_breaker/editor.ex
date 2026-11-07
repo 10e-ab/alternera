@@ -1,36 +1,37 @@
-defmodule AlterneraProxy.Plugins.Guards.Editor do
+defmodule AlterneraProxy.Plugins.CircuitBreaker.Editor do
   @moduledoc """
-  Editor for a Throttle or Circuit breaker step that opens the rest of the
-  exchange in Before (`AlterneraProxy.Plugins.Throttle`,
-  `AlterneraProxy.Plugins.CircuitBreaker`, whose `editor/0` names it), on
-  the editor contract (`AlterneraProxy.Plugin.Editor`). Its settings are a
-  Throttle or Circuit breaker container's, and so are its fields: the ones
-  the container's panels show, with the same labels (`fields/1`), each
-  blank at its default (the placeholder), a breaker's outcomes as
+  Editor for a Circuit breaker step that opens the rest of the exchange in
+  Before (`AlterneraProxy.Plugins.CircuitBreaker`, whose `editor/0` names
+  it), on the editor contract (`AlterneraProxy.Plugin.Editor`). Its settings
+  are a Circuit breaker container's, and so are its fields: the ones the
+  container's panel shows, with the same labels (`fields/0`), each blank at
+  its default (the placeholder), the outcomes counted as failures as
   checkboxes, and what is wrong with them as the save would say it
-  (`Gate.setting_errors/2`). One setting is the step's own,
-  not a container's: On refusal (`on_refusal`, `Plugins.ExchangeGuard`), a
-  segmented Fail / Skip to After whose Fail, the default, leaves the key
-  out, so a step never touched there keeps the settings it had.
+  (`Gate.setting_errors/1`). One setting is the step's own, not a
+  container's: On refusal (`on_refusal`), a segmented Fail / Skip to After
+  whose Fail, the default, leaves the key out, so a step never touched there
+  keeps the settings it had.
+
+  The Throttle step's editor is built the same way in its own package; what
+  the two share is written out in each, by decision, so neither package
+  depends on the other.
 
   Of the props (`AlterneraProxy.Plugin.Editor.props/0`) it reads `id`,
-  `prefix` (the step's DOM id), `plugin` (which of the two), `settings`,
-  `read_only` and, through the notify, `node_key` and `notify`. A number is
-  kept as an integer when it is one, as typed otherwise, so the save refuses
-  it by name; a blank field is left out. The settings go to the pipeline
-  editor with `AlterneraProxy.Plugin.Editor.notify_step_settings_changed/2`.
-  Who else edits the settings is shown by the step card above them, as for
-  every editor a plugin brings.
+  `prefix` (the step's DOM id), `settings`, `read_only` and, through the
+  notify, `node_key` and `notify`. A number is kept as an integer when it is
+  one, as typed otherwise, so the save refuses it by name; a blank field is
+  left out (`Plugin.Editor.put_number/3`, `put_text/3`). The settings go to
+  the pipeline editor with
+  `AlterneraProxy.Plugin.Editor.notify_step_settings_changed/2`.
   """
   use Phoenix.LiveComponent
   require Logger
 
-  import AlterneraProxy.Plugin.Editor, only: [notify_step_settings_changed: 2, section_toggle: 1]
+  import AlterneraProxy.Plugin.Editor,
+    only: [notify_step_settings_changed: 2, put_number: 3, put_text: 3, section_toggle: 1]
 
   alias AlterneraProxy.Plugins.CircuitBreaker
-  alias AlterneraProxy.Plugins.ExchangeGuard
-  alias AlterneraProxy.Plugins.Guards.Gate
-  alias AlterneraProxy.Plugins.Throttle
+  alias AlterneraProxy.Plugins.CircuitBreaker.Gate
 
   @failure_labels %{
     "5xx" => "5xx response",
@@ -53,7 +54,7 @@ defmodule AlterneraProxy.Plugins.Guards.Editor do
   @impl true
   def handle_event(event, params, %{assigns: %{read_only: true}} = socket) do
     Logger.warning(
-      "Guards.Editor #{event} refused: the pipeline editor is read-only (#{inspect(Map.keys(params))})"
+      "CircuitBreaker.Editor #{event} refused: the pipeline editor is read-only (#{inspect(Map.keys(params))})"
     )
 
     {:noreply, socket}
@@ -65,23 +66,21 @@ defmodule AlterneraProxy.Plugins.Guards.Editor do
     field = String.replace_prefix(name, socket.assigns.prefix <> "-guard-", "")
     settings = settings(socket.assigns.settings)
 
-    case Map.fetch!(params, name) do
-      value when is_binary(value) ->
-        if field in text_fields(kind(socket.assigns)) do
-          changed(socket, settings, put(settings, field, value))
-        else
-          Logger.warning("Guards.Editor ignored a change of #{name}")
-          {:noreply, socket}
-        end
+    case {Map.fetch!(params, name), List.keyfind(fields(), field, 0)} do
+      {value, {"name", _label, :text}} when is_binary(value) ->
+        changed(socket, settings, put_text(settings, field, value))
 
-      other ->
-        Logger.warning("Guards.Editor ignored #{name} = #{inspect(other)}")
+      {value, {_field, _label, :number}} when is_binary(value) ->
+        changed(socket, settings, put_number(settings, field, value))
+
+      {value, _field} ->
+        Logger.warning("CircuitBreaker.Editor ignored #{name} = #{inspect(value)}")
         {:noreply, socket}
     end
   end
 
-  # A breaker's outcome checkbox (`<prefix>-guard-on[<outcome>]`, a hidden
-  # "false" before the checkbox's "true"): none left keeps the one there was.
+  # An outcome checkbox (`<prefix>-guard-on[<outcome>]`, a hidden "false"
+  # before the checkbox's "true"): none left keeps the one there was.
   def handle_event("change", %{"_target" => [name, outcome]} = params, socket) do
     settings = settings(socket.assigns.settings)
     value = get_in(params, [name, outcome])
@@ -93,7 +92,10 @@ defmodule AlterneraProxy.Plugins.Guards.Editor do
       on = Enum.filter(Gate.failure_kinds(), &(&1 in counted))
       changed(socket, settings, if(on == [], do: settings, else: Map.put(settings, "on", on)))
     else
-      Logger.warning("Guards.Editor ignored an outcome #{inspect({name, outcome, value})}")
+      Logger.warning(
+        "CircuitBreaker.Editor ignored an outcome #{inspect({name, outcome, value})}"
+      )
+
       {:noreply, socket}
     end
   end
@@ -108,17 +110,17 @@ defmodule AlterneraProxy.Plugins.Guards.Editor do
       value == "fail" ->
         changed(socket, settings, Map.delete(settings, "on_refusal"))
 
-      value in ExchangeGuard.on_refusal_values() ->
+      value in CircuitBreaker.on_refusal_values() ->
         changed(socket, settings, Map.put(settings, "on_refusal", value))
 
       true ->
-        Logger.warning("Guards.Editor ignored on_refusal #{inspect(value)}")
+        Logger.warning("CircuitBreaker.Editor ignored on_refusal #{inspect(value)}")
         {:noreply, socket}
     end
   end
 
   def handle_event(event, params, socket) do
-    Logger.warning("Guards.Editor ignored #{event}: #{inspect(Map.keys(params))}")
+    Logger.warning("CircuitBreaker.Editor ignored #{event}: #{inspect(Map.keys(params))}")
     {:noreply, socket}
   end
 
@@ -129,25 +131,9 @@ defmodule AlterneraProxy.Plugins.Guards.Editor do
     {:noreply, assign(socket, :settings, changed)}
   end
 
-  defp kind(assigns) do
-    case assigns[:plugin] do
-      plugin when plugin in [:circuit_breaker, "circuit_breaker"] -> :circuit_breaker
-      _throttle -> :throttle
-    end
-  end
-
   # The settings a field edits, in order, as `{field, label, input}`, with
-  # the labels the containers' panels give them.
-  defp fields(:throttle),
-    do: [
-      {"name", "Name", :text},
-      {"calls", "Calls", :number},
-      {"per_ms", "Period (ms)", :number},
-      {"max_concurrent", "Max at a time", :number},
-      {"max_wait_ms", "Max wait (ms)", :number}
-    ]
-
-  defp fields(:circuit_breaker),
+  # the labels the container's panel gives them.
+  defp fields,
     do: [
       {"name", "Name", :text},
       {"failures", "Failures", :number},
@@ -156,9 +142,9 @@ defmodule AlterneraProxy.Plugins.Guards.Editor do
       {"on", "Counts as a failure", :failures}
     ]
 
-  defp placeholder(_kind, "name"), do: "its own"
+  defp placeholder("name"), do: "its own"
 
-  defp placeholder(_kind, field) do
+  defp placeholder(field) do
     case Gate.default(field) do
       nil -> "none"
       value -> to_string(value)
@@ -181,34 +167,6 @@ defmodule AlterneraProxy.Plugins.Guards.Editor do
   defp on_refusal(%{"on_refusal" => "skip_to_after"}), do: "skip_to_after"
   defp on_refusal(_settings), do: "fail"
 
-  # The status a refusal answers with, as the plugin says it
-  # (`exchange_opener/0`).
-  defp refusal_status(:circuit_breaker), do: CircuitBreaker.exchange_opener().refusal_status
-  defp refusal_status(:throttle), do: Throttle.exchange_opener().refusal_status
-
-  defp text_fields(kind),
-    do: for({field, _label, input} <- fields(kind), input != :failures, do: field)
-
-  defp put(settings, "name", value) do
-    case String.trim(value) do
-      "" -> Map.delete(settings, "name")
-      name -> Map.put(settings, "name", name)
-    end
-  end
-
-  defp put(settings, field, value) do
-    case String.trim(value) do
-      "" ->
-        Map.delete(settings, field)
-
-      typed ->
-        case Integer.parse(typed) do
-          {number, ""} -> Map.put(settings, field, number)
-          _not_a_number -> Map.put(settings, field, typed)
-        end
-    end
-  end
-
   defp settings(settings) when is_map(settings),
     do: Map.new(settings, fn {key, value} -> {to_string(key), value} end)
 
@@ -219,29 +177,24 @@ defmodule AlterneraProxy.Plugins.Guards.Editor do
 
   @impl true
   def render(assigns) do
-    kind = kind(assigns)
     settings = settings(assigns.settings)
 
     assigns =
       assign(assigns,
-        kind: kind,
         values: settings,
-        fields: fields(kind),
+        fields: fields(),
         counted: failures_counted(settings["on"]),
         on_refusal: on_refusal(settings),
         problems:
-          Enum.map(
-            Gate.setting_errors(kind, settings) ++ on_refusal_errors(settings),
-            &labelled(kind, &1)
-          )
+          Enum.map(Gate.setting_errors(settings) ++ on_refusal_errors(settings), &labelled/1)
       )
 
     ~H"""
-    <div id={@id} data-step-editor="exchange_guard" class="group/code">
+    <div id={@id} data-step-editor="circuit_breaker" class="group/code">
       <.section_toggle id={@id}>Configuration</.section_toggle>
       <div id={"#{@id}-content"} class="mt-2 space-y-3 group-data-[collapsed]/code:hidden">
         <p id={"#{@prefix}-guard-help"} class="text-xs text-gray-500 dark:text-gray-300">
-          {help(@kind)}
+          Refuses the exchange here (circuit_open, 503) while the circuit is open; its Close in After counts the response status. After Failures failed exchanges in a row the circuit opens for Open for, then Trial calls go through. Steps and containers with the same Name share one circuit across the tenant's pipelines.
         </p>
         <div id={"#{@prefix}-guard-settings"} class="grid grid-cols-1 md:grid-cols-4 gap-3">
           <%= for {field, label, input} <- @fields do %>
@@ -289,7 +242,7 @@ defmodule AlterneraProxy.Plugins.Guards.Editor do
                     id={"#{@prefix}-guard-#{field}"}
                     name={"#{@prefix}-guard-#{field}"}
                     value={text(@values[field])}
-                    placeholder={placeholder(@kind, field)}
+                    placeholder={placeholder(field)}
                     min={input == :number && elem(range(field), 0)}
                     max={input == :number && elem(range(field), 1)}
                     autocomplete="off"
@@ -335,7 +288,7 @@ defmodule AlterneraProxy.Plugins.Guards.Editor do
             id={"#{@prefix}-guard-on_refusal-help"}
             class="mt-1 text-xs text-gray-500 dark:text-gray-300"
           >
-            {on_refusal_help(@kind, @on_refusal)}
+            {on_refusal_help(@on_refusal)}
           </p>
         </div>
         <ul
@@ -350,24 +303,12 @@ defmodule AlterneraProxy.Plugins.Guards.Editor do
     """
   end
 
-  defp help(:throttle),
-    do:
-      "Waits here for a turn and holds it for the rest of the exchange, until its Close in After gives it back: " <>
-        "at most Calls per Period, at most Max at a time, or both. No turn within Max wait fails the step throttled (429). " <>
-        "Steps and containers with the same Name share their turns across the tenant's pipelines."
-
-  defp help(:circuit_breaker),
-    do:
-      "Refuses the exchange here (circuit_open, 503) while the circuit is open; its Close in After counts the response status. " <>
-        "After Failures failed exchanges in a row the circuit opens for Open for, then Trial calls go through. " <>
-        "Steps and containers with the same Name share one circuit across the tenant's pipelines."
-
-  # A stored value the save refuses (`ExchangeGuard.init/2`), said here.
+  # A stored value the save refuses (`CircuitBreaker.init/1`), said here.
   defp on_refusal_errors(%{"on_refusal" => value}) do
-    if value in ExchangeGuard.on_refusal_values(),
+    if value in CircuitBreaker.on_refusal_values(),
       do: [],
       else: [
-        "on_refusal is #{Enum.map_join(ExchangeGuard.on_refusal_values(), " or ", &inspect/1)}"
+        "on_refusal is #{Enum.map_join(CircuitBreaker.on_refusal_values(), " or ", &inspect/1)}"
       ]
   end
 
@@ -376,8 +317,8 @@ defmodule AlterneraProxy.Plugins.Guards.Editor do
   # `Gate` names settings by their keys, as the API and the YAML write
   # them; here they read as the fields above are labelled. `on` is left
   # as it is: the word is too common to replace.
-  defp labelled(kind, message) do
-    fields(kind)
+  defp labelled(message) do
+    fields()
     |> Enum.reject(fn {field, _label, _input} -> field == "on" end)
     |> Enum.reduce(message, fn {field, label, _input}, message ->
       String.replace(message, ~r/\b#{field}\b/, label)
@@ -388,17 +329,14 @@ defmodule AlterneraProxy.Plugins.Guards.Editor do
     end)
   end
 
-  # What On refusal does, for the step's kind.
-  defp on_refusal_help(kind, "skip_to_after"),
+  # What On refusal does, with the status the plugin says it refuses with
+  # (`exchange_opener/0`).
+  defp on_refusal_help("skip_to_after"),
     do:
-      "Answers #{refusal_status(kind)} with Retry-After and skips to After: " <>
+      "Answers #{CircuitBreaker.exchange_opener().refusal_status} with Retry-After and skips to After: " <>
         "the Implementation and the After steps above the Close are skipped, the steps below it run on the answer."
 
-  defp on_refusal_help(:circuit_breaker, _fail),
+  defp on_refusal_help(_fail),
     do:
       "Raises circuit_open: a Try or On error can answer, else the client gets 503 with Retry-After."
-
-  defp on_refusal_help(_throttle, _fail),
-    do:
-      "Raises throttled: a Try or On error can answer, else the client gets 429 with Retry-After."
 end

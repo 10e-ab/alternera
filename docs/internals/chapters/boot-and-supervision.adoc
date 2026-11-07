@@ -24,10 +24,11 @@ Tables and state created here, in order:
   in `:persistent_term` (<<interception-seam>>). The proxy's supervisors ask
   those hooks for their children, so this comes before the tree, and a
   missing implementation stops the boot here.
-* `Pipelines.Guards.load!/0` puts the module that implements the Throttle
-  and Circuit breaker gates (`config :alternera_proxy, :guards`) in
-  `:persistent_term`, after checking that it exports every callback
-  (<<guard-containers>>); a build without it stops the boot here.
+* `Pipelines.Guards.load!/0` puts the modules that implement the Throttle
+  and Circuit breaker gates, one per kind (`config :alternera_proxy,
+  :guards`), in `:persistent_term`, after checking that each exports every
+  callback its kind needs (<<guard-containers>>); a build without either
+  stops the boot here.
 * `InstanceIdentity.init/0` resolves this instance's stable id from
   `INSTANCE_ID`, falling back to `node()`. Anything that stamps rows with an
   instance id or scopes a sweep to one instance depends on it.
@@ -187,10 +188,11 @@ the steps armed at the time to the decision bound.
 
 The Throttle and Circuit breaker gates' state, one temporary process per
 tenant and name started on the first call that needs it, is not in this
-tree: the `alternera_plugin_guards` package's own application starts its
-`Registry` and `DynamicSupervisor`, and, being a dependency, starts
-before the proxy's (xref:plugins.adoc#guards-plugins[the guards'
-chapter]).
+tree: each kind's package, `alternera_plugin_throttle` and
+`alternera_plugin_circuit_breaker`, has its own application that starts
+its `Registry` and `DynamicSupervisor`, and, being a dependency, starts
+before the proxy's (xref:plugins.adoc#throttle-plugin[Throttle],
+xref:plugins.adoc#circuit-breaker-plugin[Circuit breaker]).
 
 `Accounts.SignInThrottle` is the last of the group. It owns
 `:sign_in_throttle`, the failed web sign-in counters the sign-in action

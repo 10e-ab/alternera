@@ -623,10 +623,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp with_recorded(step, :none), do: step
 
   # In a preview, a Throttle or Circuit breaker step that refused the
-  # recorded exchange refuses it again (`Plugins.ExchangeGuard`): whether a
-  # turn was free is the recording's, as the upstream's answer is, and the
-  # dry run takes none to find out. `ApiActions.recorded_outputs/4` reads
-  # it off the execution as `%{"refused" => …}`.
+  # recorded exchange refuses it again (`Plugins.Throttle`,
+  # `Plugins.CircuitBreaker`): whether a turn was free is the recording's,
+  # as the upstream's answer is, and the dry run takes none to find out.
+  # `ApiActions.recorded_outputs/4` reads it off the execution as
+  # `%{"refused" => …}`.
   defp with_recorded_refusal(context, step, frame, true) do
     case frame.ex
          |> Map.get(:recorded_outputs)
@@ -5293,9 +5294,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
   # A step in Before that holds something for the rest of the exchange
   # (`Plugin.Provisional.Hold`; a Throttle or Circuit breaker step's passes,
-  # `Plugins.ExchangeGuard`): what it holds is kept, opaque, under its
-  # pipeline and id (`hold_key/2`) with its plugin and enough of its
-  # context to give it back (`release_hold/2`), until its Close
+  # `Plugins.Throttle`, `Plugins.CircuitBreaker`): what it holds is kept,
+  # opaque, under its pipeline and id (`hold_key/2`) with its plugin and
+  # enough of its context to give it back (`release_hold/2`), until its Close
   # (`released/3`) or the exchange ends some other way (`release_holds/2`).
   # A dry run holds nothing real, and keeps the hold all the same: its
   # Close closes it, as on traffic.

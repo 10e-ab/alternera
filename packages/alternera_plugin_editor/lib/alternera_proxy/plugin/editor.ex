@@ -192,6 +192,44 @@ defmodule AlterneraProxy.Plugin.Editor do
   end
 
   @doc """
+  `settings` with a text field as typed into an input: trimmed, and left
+  out when blank, so a cleared field falls back to the setting's default.
+
+      put_text(%{}, "name", "  erp ")  #=> %{"name" => "erp"}
+      put_text(%{"name" => "erp"}, "name", " ")  #=> %{}
+  """
+  @spec put_text(map(), String.t(), String.t()) :: map()
+  def put_text(settings, field, value) when is_binary(value) do
+    case String.trim(value) do
+      "" -> Map.delete(settings, field)
+      text -> Map.put(settings, field, text)
+    end
+  end
+
+  @doc """
+  `settings` with a number field as typed into an input: an integer when
+  the text is one, else the text as typed, so the save refuses it by name
+  instead of the editor dropping it; left out when blank.
+
+      put_number(%{}, "ttl", " 60")  #=> %{"ttl" => 60}
+      put_number(%{}, "ttl", "6O")  #=> %{"ttl" => "6O"}
+      put_number(%{"ttl" => 60}, "ttl", "")  #=> %{}
+  """
+  @spec put_number(map(), String.t(), String.t()) :: map()
+  def put_number(settings, field, value) when is_binary(value) do
+    case String.trim(value) do
+      "" ->
+        Map.delete(settings, field)
+
+      typed ->
+        case Integer.parse(typed) do
+          {number, ""} -> Map.put(settings, field, number)
+          _not_a_number -> Map.put(settings, field, typed)
+        end
+    end
+  end
+
+  @doc """
   Asks the pipeline editor for the starter of a step, for a plugin that has
   one (`AlterneraProxy.Plugin.Provisional.Editing`): `mode` is passed on to its
   `starter/3`, and `source` names the body it is built from, `:step_input` for
