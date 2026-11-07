@@ -242,8 +242,9 @@ is open already); the page behind stays as it was.
   panes; following a link or typing an address shows that page with the
   tabs minimised; switching tenant or signing out closes them. **Back**
   goes to what you were looking at before you switched or opened a tab:
-  the previous tab, or the page with the Workbench minimised. **Forward**
-  returns. Neither opens or closes a tab, and a tab closed since is
+  the previous tab, or the page with the Workbench minimised. Back to a
+  page shows it as you left it: minimised there, the Workbench stays
+  minimised. **Forward** returns. Neither opens or closes a tab, and a tab closed since is
   skipped. A link such as `/monitor?trace=<id>` or `/tests/<id>/edit`
   opens its tab and leaves the page at its list.
 

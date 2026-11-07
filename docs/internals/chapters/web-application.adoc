@@ -2161,7 +2161,12 @@ no tab, the page's or a page navigation's, sends nil, which minimises the
 Workbench so the page it lands on shows. A tab closed
 since stays closed: the reply says `closed: true` and the hook goes on
 the way the steps say it went (`history.back()` or `forward()`), so the
-entry is stepped over. The hook mirrors the tab
+entry is stepped over. Every change the server pushes after that
+(`workbench:persist`) marks the current entry again with what is on
+screen (`markShown/2`): the selected tab, or no tab while the Workbench
+is minimised or empty. Without it, a Workbench minimised on a page and
+then left by a navigation kept the tab on that page's entry, and Back
+into the page brought the tab up again. The hook mirrors the tab
 keys, each with its pane, to sessionStorage (`alternera-workbench`, stamped with
 the user id) with the layout (`Tabs.to_storage/1`: a pane's index, or
 `%{split, ratio, children}`), the root's orientation, the focused pane

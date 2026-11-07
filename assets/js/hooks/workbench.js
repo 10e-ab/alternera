@@ -31,7 +31,9 @@
 //     entry has none (the page's, a navigation's too), so the page shows.
 //     It opens and closes no tab. A tab closed since is stepped over: the
 //     reply says so and the browser goes on the same way, which each
-//     entry's step tells.
+//     entry's step tells. Every change after ("workbench:persist") marks
+//     the current entry again with what is on screen (`S.markShown`): a
+//     Workbench minimised before a navigation away is minimised on Back.
 //   * A reload. The server pushes its tabs' keys on every change
 //     ("workbench:persist"); they are kept in sessionStorage under the
 //     user's id and handed back on mount ("init"). "workbench:clear" drops
@@ -124,6 +126,19 @@ window.addEventListener("phx:navigate", () => {
 window.addEventListener("workbench:address", () => {
   if (active && active.ready) active.pushEvent("page", { url: window.location.href });
 });
+
+// Keeps the current history entry's tab in step with the screen, so Back
+// into it later shows what was there when the user left: a Workbench
+// minimised on a page, then a navigation away, comes back minimised.
+function markEntry(payload) {
+  const shown = S.shownKey(payload);
+  if (S.historyKey(window.history.state) === shown) return;
+  try {
+    window.history.replaceState(S.markShown(window.history.state, shown), "", window.location.href);
+  } catch (_e) {
+    // No history entry to mark; Back then does what the entry says.
+  }
+}
 
 function readStored(userId) {
   try {
@@ -244,7 +259,10 @@ const Workbench = {
     // pinned, so nothing is applied before the server has answered.
     this.pinTop = readPin(this.userId);
 
-    this.handleEvent("workbench:persist", (payload) => writeStored(this.userId, payload));
+    this.handleEvent("workbench:persist", (payload) => {
+      writeStored(this.userId, payload);
+      markEntry(payload);
+    });
     this.handleEvent("workbench:clear", () => {
       clearStored();
       writePin(null, null);

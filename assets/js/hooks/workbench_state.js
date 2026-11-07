@@ -319,6 +319,23 @@ export function historyEntries(state, from, to, step) {
   ];
 }
 
+// The tab on screen after a change the server pushed (`workbench:persist`,
+// `Tabs.to_storage/1`): the selected one, or null for the page while the
+// Workbench is minimised or empty.
+export function shownKey(payload) {
+  if (!payload || payload.minimised) return null;
+  return typeof payload.selected === "string" && payload.selected !== "" ? payload.selected : null;
+}
+
+// The current entry's state marked with what is on screen now, `key` or no
+// tab for the page, its step and LiveView's state kept: an entry tells what
+// was shown when the user left it, so Back to a page whose Workbench was
+// minimised there shows the page, and a tab restored there comes back.
+export function markShown(state, key) {
+  const { [HISTORY_FIELD]: _tab, ...base } = state && typeof state === "object" ? state : {};
+  return key ? { ...base, [HISTORY_FIELD]: key } : base;
+}
+
 // Which way a popstate went, from the step of the entry left (`last`) to
 // the one reached: "back", "forward", or null when either is not the
 // Workbench's.

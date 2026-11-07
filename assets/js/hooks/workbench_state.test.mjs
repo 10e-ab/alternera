@@ -239,6 +239,21 @@ test("a move from the page leaves no tab on the current entry", () => {
   assert.deepEqual(next, { type: "patch", [S.HISTORY_FIELD]: "trace:b", [S.STEP_FIELD]: 10 });
 });
 
+test("the entry on screen follows a minimise and a restore", () => {
+  const lv = { type: "patch", id: "phx-1", [S.HISTORY_FIELD]: "trace:a", [S.STEP_FIELD]: 3 };
+
+  assert.equal(S.shownKey({ selected: "trace:a", minimised: true }), null);
+  assert.equal(S.shownKey({ selected: null, minimised: false }), null);
+  assert.equal(S.shownKey({ selected: "trace:a", minimised: false }), "trace:a");
+
+  const page = S.markShown(lv, null);
+  assert.deepEqual(page, { type: "patch", id: "phx-1", [S.STEP_FIELD]: 3 });
+  assert.equal(S.historyKey(page), null);
+
+  assert.deepEqual(S.markShown(page, "trace:b"), { ...page, [S.HISTORY_FIELD]: "trace:b" });
+  assert.deepEqual(S.markShown(null, "trace:b"), { [S.HISTORY_FIELD]: "trace:b" });
+});
+
 test("the steps of the entries left and reached give the direction", () => {
   assert.equal(S.historyStep({ [S.STEP_FIELD]: 4 }), 4);
   assert.equal(S.historyStep({ type: "patch" }), null);

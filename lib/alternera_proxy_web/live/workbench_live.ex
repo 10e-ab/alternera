@@ -42,6 +42,10 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
   included) minimises the Workbench, so the page shows. A tab closed
   since stays closed (no tab is ever opened or closed by it), and the
   reply tells the hook to step over its entry in the same direction.
+  Every change after that (`workbench:persist`) marks the current entry
+  again with what is on screen, the selected tab or, minimised or empty,
+  the page: a Workbench minimised before a navigation away is minimised
+  again on Back.
 
   ## Panes
 
