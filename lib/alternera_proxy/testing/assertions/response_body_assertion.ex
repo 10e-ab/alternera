@@ -13,6 +13,8 @@ defmodule AlterneraProxy.Testing.Assertions.ResponseBodyAssertion do
 
   - `equals`: Body must exactly match the expected value (supports JSON normalization)
   - `contains`: Body must contain the substring
+  - `not_contains`: Body must not contain the substring (a field a pipeline
+    removes, by its name)
   - `json_path_equals`: Extract value via JSONPath and compare to expected value
   - `json_schema`: Validate response body against a JSON Schema
 
@@ -113,6 +115,9 @@ defmodule AlterneraProxy.Testing.Assertions.ResponseBodyAssertion do
       operator == "contains" ->
         evaluate_contains(actual_body, config)
 
+      operator == "not_contains" ->
+        evaluate_not_contains(actual_body, config)
+
       operator == "json_path_equals" ->
         evaluate_json_path_equals(actual_body, config)
 
@@ -136,7 +141,7 @@ defmodule AlterneraProxy.Testing.Assertions.ResponseBodyAssertion do
 
   @impl true
   def supported_operators do
-    ["equals", "contains", "json_path_equals", "json_schema"]
+    ["equals", "contains", "not_contains", "json_path_equals", "json_schema"]
   end
 
   @impl true
@@ -288,6 +293,21 @@ defmodule AlterneraProxy.Testing.Assertions.ResponseBodyAssertion do
          expected: "contains '#{substring}'",
          actual: actual_body
        }}
+    end
+  end
+
+  defp evaluate_not_contains(actual_body, config) do
+    substring = Map.get(config, "value")
+
+    if String.contains?(actual_body, substring) do
+      {:error,
+       %{
+         reason: "Response body contains '#{substring}'",
+         expected: "does not contain '#{substring}'",
+         actual: actual_body
+       }}
+    else
+      {:ok, %{actual: actual_body, expected: "does not contain '#{substring}'", passed: true}}
     end
   end
 

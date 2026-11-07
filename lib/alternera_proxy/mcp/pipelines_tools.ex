@@ -30,6 +30,17 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
   alias AlterneraProxy.Proxy.TrafficQuery
   alias AlterneraProxy.Testing.PipelineTestApi
 
+  @tests_argument """
+  Pipeline tests as YAML, a list:
+  - name: sends X-Env
+    request: {method: GET, url: http://api.example/orders/1}
+    answers: [{kind: upstream, status_code: 200, response_body: '{"id":1}'}]
+    expectations:
+      assertions:
+        - {type: request_header, header_name: X-Env, operator: equals, value: staging}
+  request is what the client sends; answers what the upstream returns (default 200 {}). Or exchange: <id> in place of both, a recorded exchange's. Assertion types: request_header, request_url, request_body, response_header, status_code, response_body; operators equals, contains, exists, not_exists (response_body: not_contains). A value masked:… stands for that masked value.
+  """
+
   @private_argument "true for a pipeline that runs only when another pipeline calls it (a Call step or Lua pipeline.call): it matches no request, whatever its host and conditions. Give it labels host (the host of its callers) and path [private]; do not imitate this with a fake or .invalid host or a condition that can never match"
 
   actions do
@@ -312,7 +323,8 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       Create a pipeline that matches requests like a recorded HTTP exchange:
       the exchange's host as the host pattern, a method and a path condition
       (no query), and no steps; add them with update_pipeline. The exchange
-      needs no response.
+      needs no response. To write the pipeline with a test of the
+      exchange, use get_pipeline_text with exchange_id instead.
       """
 
       argument :exchange_id, :string do
@@ -906,11 +918,19 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       description """
       A pipeline as YAML text (`Mcp.PipelineTextTools`), the text the
       flow's Text layout shows: much smaller than get_pipeline's JSON.
-      Returns text, pipeline_id and updated_at.
+      Returns text, pipeline_id, updated_at and tests: its pipeline tests as
+      text (name, request, expectations); with none, tests_template, one
+      to fill in and pass as tests. With
+      exchange_id (and no pipeline_id): a new pipeline that matches requests
+      like that exchange, a test drawn from it in tests, and the exchange's
+      request and recorded answers. Start there when the user starts from
+      an exchange.
       """
 
-      argument :pipeline_id, :uuid do
-        allow_nil? false
+      argument :pipeline_id, :uuid
+
+      argument :exchange_id, :uuid do
+        description "A recorded exchange to start from: the test's request and answers"
       end
 
       run fn input, context -> PipelineTextTools.get(input.arguments, context) end
@@ -919,7 +939,10 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
     action :check_pipeline_text, :map do
       description """
       Checks a pipeline's YAML text as save_pipeline_text would save it,
-      without saving: each problem on the line it is about.
+      without saving: each problem on the line it is about. Then runs the
+      pipeline's tests on the text, the stored ones and those in tests, and
+      returns tests_passed and each test's outcome and failures. Write a
+      test of what the user asked for in tests and check until it passes.
       """
 
       argument :text, :string do
@@ -927,6 +950,10 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       end
 
       argument :pipeline_id, :uuid
+
+      argument :tests, :string do
+        description @tests_argument
+      end
 
       run fn input, context -> PipelineTextTools.check(input.arguments, context) end
     end
@@ -935,7 +962,10 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       description """
       Saves a pipeline's whole YAML text, as a new pipeline or over
       pipeline_id, through create_pipeline or update_pipeline after the
-      same check check_pipeline_text runs.
+      same check check_pipeline_text runs. With tests, it runs them and the
+      stored tests first, saves nothing unless all pass, then saves the
+      tests written in tests (a test named like a stored one replaces the
+      fields it gives).
       """
 
       argument :text, :string do
@@ -943,6 +973,10 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       end
 
       argument :pipeline_id, :uuid
+
+      argument :tests, :string do
+        description "The tests as check_pipeline_text takes them, the ones it passed"
+      end
 
       argument :expected_updated_at, :string
 

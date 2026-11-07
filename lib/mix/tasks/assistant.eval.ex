@@ -143,39 +143,51 @@ defmodule Mix.Tasks.Assistant.Eval do
     """)
 
     header =
-      ~w(task result turns calls tools errors in_tokens max_in out_tokens model_s tool_s wall_s)
+      ~w(task result turns calls tools errors saves checked tested guides in_tokens max_in
+         out_tokens model_s tool_s wall_s)
 
     lines =
       Enum.map(rows, fn row ->
-        [
-          row["task"],
-          if(row["passed"], do: "pass", else: "FAIL"),
-          row["turns"],
-          row["model_calls"],
-          length(row["tool_calls"] || []),
-          row["tool_errors"],
-          row["input_tokens"],
-          row["max_input_tokens"],
-          row["output_tokens"],
-          div(row["model_ms"] || 0, 1000),
-          div(Enum.sum(for [_tool, ms] <- row["tool_ms"] || [], do: ms), 1000),
-          div(row["wall_ms"] || 0, 1000)
-        ]
+        ([
+           row["task"],
+           if(row["passed"], do: "pass", else: "FAIL"),
+           row["turns"],
+           row["model_calls"],
+           length(row["tool_calls"] || []),
+           row["tool_errors"]
+         ] ++
+           work_cells(row) ++
+           [
+             row["input_tokens"],
+             row["max_input_tokens"],
+             row["output_tokens"],
+             div(row["model_ms"] || 0, 1000),
+             div(Enum.sum(for [_tool, ms] <- row["tool_ms"] || [], do: ms), 1000),
+             div(row["wall_ms"] || 0, 1000)
+           ])
         |> Enum.map(&to_string/1)
       end)
 
     table([header | lines])
 
-    for row <- rows, not row["passed"] do
-      Mix.shell().info("  #{row["task"]}: #{row["reason"]}")
+    notes(rows)
 
-      if waiting = row["unfinished_tool"],
-        do: Mix.shell().info("    waiting on #{waiting["tool"]}: #{waiting["input"]}")
+    by_category =
+      rows
+      |> Enum.group_by(& &1["category"])
+      |> Enum.map_join(", ", fn {category, rows} ->
+        "#{category} #{Enum.count(rows, & &1["passed"])}/#{length(rows)}"
+      end)
 
-      for [tool, ms] <- row["tool_ms"] || [],
-          ms >= 10_000,
-          do: Mix.shell().info("    #{tool} took #{div(ms, 1000)} s")
-    end
+    Mix.shell().info("\nBy category: #{by_category}")
+
+    unchecked(rows)
+  end
+
+  # Why each task failed, and what any task did that costs every later
+  # request: a large tool result, a clearing, a compaction.
+  defp notes(rows) do
+    for row <- rows, not row["passed"], do: failure(row)
 
     # A large result rides along in every later request of the turn, so
     # name it whatever the outcome.
@@ -199,15 +211,38 @@ defmodule Mix.Tasks.Assistant.Eval do
             "  #{row["task"]}: compacted #{messages} messages into a note, " <>
               "#{div(before, 1024)} KB to #{max(div(after_bytes, 1024), 1)} KB"
           )
+  end
 
-    by_category =
-      rows
-      |> Enum.group_by(& &1["category"])
-      |> Enum.map_join(", ", fn {category, rows} ->
-        "#{category} #{Enum.count(rows, & &1["passed"])}/#{length(rows)}"
-      end)
+  defp failure(row) do
+    Mix.shell().info("  #{row["task"]}: #{row["reason"]}")
 
-    Mix.shell().info("\nBy category: #{by_category}")
+    if waiting = row["unfinished_tool"],
+      do: Mix.shell().info("    waiting on #{waiting["tool"]}: #{waiting["input"]}")
+
+    for [tool, ms] <- row["tool_ms"] || [],
+        ms >= 10_000,
+        do: Mix.shell().info("    #{tool} took #{div(ms, 1000)} s")
+  end
+
+  # Saves, checked saves, tested saves and guide reads; "?" for a row
+  # written before the eval counted them.
+  defp work_cells(row),
+    do: Enum.map(~w(saves checked_saves tested_saves guide_reads), &(row[&1] || "?"))
+
+  # A pass whose save nothing checked was lucky as far as the agent knew:
+  # the eval's check saw the outcome, the agent did not.
+  defp unchecked(rows) do
+    tasks =
+      for row <- rows,
+          row["passed"],
+          (row["saves"] || 0) > 0 and row["checked_saves"] == 0,
+          do: row["task"]
+
+    if tasks != [],
+      do:
+        Mix.shell().info(
+          "Passed without a check before the pipeline save: #{Enum.join(tasks, ", ")}"
+        )
   end
 
   defp table(rows) do

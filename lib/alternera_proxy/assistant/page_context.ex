@@ -202,9 +202,24 @@ defmodule AlterneraProxy.Assistant.PageContext do
         "Where the user is in the proxy's web UI: " <>
           Enum.join(lines, ", ") <>
           "." <>
-          (pipeline || "") <> (review || "") <> (modal_hint(context, opts[:data_access]) || "")
+          (pipeline || "") <>
+          (review || "") <>
+          (exchange_hint(context, opts[:data_access]) || "") <>
+          (modal_hint(context, opts[:data_access]) || "")
     end
   end
+
+  # Without a hint a model read the selected exchange with the log and body
+  # tools, then built the pipeline and its test by hand; the one call that
+  # returns all three is the way in. Only where the agent may read traffic.
+  defp exchange_hint(%{exchange_id: id}, data_access)
+       when is_binary(id) and data_access in [:masked, :unmasked],
+       do:
+         " To change what the proxy does to requests like the selected exchange, call " <>
+           "get_pipeline_text with exchange_id (that value) first: it returns the pipeline, " <>
+           "a test of that request and the exchange itself."
+
+  defp exchange_hint(_context, _data_access), do: nil
 
   # The open viewer modal and what it shows (spec 066). Ids only: the agent
   # reads what is in the modal through its tools, at the tenant's level.
@@ -293,12 +308,13 @@ defmodule AlterneraProxy.Assistant.PageContext do
         "an index), then only the topics the change needs, such as a plugin's id for its step's " <>
         "settings. Call describe_pipelines only with plugin set: without it, it " <>
         "returns the whole catalogue.",
-      "Before you create a mock or a spy, read get_test_guide: the condition rows, a mock's " <>
-        "answer and a spy's assertions, with examples.",
-      "To create a pipeline or change one, read it with get_pipeline_text (not get_pipeline), " <>
-        "change the text and save it whole with save_pipeline_text after check_pipeline_text (or " <>
-        "use create_pipeline or update_pipeline with validate_pipeline), and preview_pipeline " <>
-        "before the save (it takes the changed text as text); the sidebar asks the user to " <>
+      "Before you create a mock or a spy, read get_test_guide.",
+      "To create a pipeline or change one, read it with get_pipeline_text (not get_pipeline); " <>
+        "it returns its tests too. From an exchange, call it with exchange_id: a test of its " <>
+        "real request and answer. " <>
+        "Write a test of what the user asked for (a request and what " <>
+        "must then be true) as tests on check_pipeline_text, change the text until tests_passed, " <>
+        "then save_pipeline_text with the same tests to keep it; the sidebar asks the user to " <>
         "confirm each save. Do this on a pipeline's own page too: the user's open editor takes " <>
         "the saved pipeline. A refactor across several pipelines too, never a draft per pipeline.",
       "Join a pipeline's shared draft only when the user asks for it in a message (to edit " <>

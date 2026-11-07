@@ -40,8 +40,11 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
   # (14 KB of definitions, the JSON way to do the same) are left to
   # find_tools. The draft tools are too: the system prompt joins a draft
   # only when the user asks for one.
+  #
+  # The user guide (search_user_docs, get_user_doc) is a find_tools away
+  # too: a model building a pipeline read it at some 11 KB a page where the
+  # pipeline guide's recipes say the same in a few hundred bytes.
   @core ~w(
-    search_user_docs get_user_doc
     get_pipeline_guide describe_pipelines
     list_pipelines
     get_pipeline_text check_pipeline_text save_pipeline_text
@@ -55,7 +58,7 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
   @areas %{
     traffic: ~w(
       search_http_proxy_logs get_http_exchange_body get_http_traffic_timeline
-      describe_search_fields create_test_from_exchange create_pipeline_from_exchange
+      describe_search_fields create_test_from_exchange
     ),
     tests: ~w(list_test_executions create_test_from_exchange delete_test match_test_pipelines),
     pipelines: ~w(
@@ -156,6 +159,56 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
   end
 
   def prompt(system_prompt, _profile), do: system_prompt
+
+  @doc """
+  A call `profile` answers itself, with this error text, instead of
+  running it; nil for one it runs. Under the compact profile,
+  `describe_pipelines` without `plugin` or `vocabulary`: the whole
+  catalogue is some 87 KB, more than a local model's context keeps, and a
+  model that asked for it learned nothing it could use. The error names the
+  smaller ways to the same answers.
+
+  And `save_pipeline_text` of a new pipeline (no `pipeline_id`) without
+  `tests`: a local model checked its tests until they passed, then saved
+  the text alone, and the pipeline landed without the test that proved
+  it (every failure of the exchange tasks in the assistant eval). A
+  stored pipeline keeps its stored tests, so its save is let through.
+  """
+  @spec refusal(String.t() | nil, map()) :: String.t() | nil
+  def refusal("compact", %{name: "describe_pipelines", input: input}) do
+    input = arguments(input)
+
+    if blank?(input["plugin"]) and input["vocabulary"] != true do
+      "describe_pipelines without plugin returns every plugin, too much to read here. " <>
+        "For a whole pipeline with a passing test, call get_pipeline_guide with topic " <>
+        "recipes; for one plugin's settings, call describe_pipelines with plugin (its id, " <>
+        "such as set, rewrite, transform or respond), or get_pipeline_guide with topic plugins " <>
+        "for the list of ids."
+    end
+  end
+
+  def refusal("compact", %{name: "save_pipeline_text", input: input}) do
+    input = arguments(input)
+
+    if blank?(input["pipeline_id"]) and blank?(input["tests"]) do
+      "Nothing was saved: a new pipeline is saved with the tests that prove it. Call " <>
+        "save_pipeline_text again with the same text and, as tests, the tests that passed in " <>
+        "check_pipeline_text. Only if the user asked for a pipeline without a test, tell them " <>
+        "and save it with create_pipeline (find_tools gives its schema)."
+    end
+  end
+
+  def refusal(_profile, _use), do: nil
+
+  # The arguments as the model gave them: the turn wraps an Ash action's
+  # arguments in `"input"` before it runs the tool (`Api.wrap_input/2`).
+  defp arguments(%{"input" => inner} = input) when is_map(inner) and map_size(input) == 1,
+    do: inner
+
+  defp arguments(input) when is_map(input), do: input
+  defp arguments(_input), do: %{}
+
+  defp blank?(value), do: not is_binary(value) or String.trim(value) == ""
 
   @doc "Whether `name` is `find_tools`, which runs here and reads nothing."
   @spec find?(String.t()) :: boolean()

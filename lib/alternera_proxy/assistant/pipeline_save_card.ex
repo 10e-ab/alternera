@@ -11,6 +11,13 @@ defmodule AlterneraProxy.Assistant.PipelineSaveCard do
   changed lines only. Each change is one hunk, with the unchanged line
   before it on both sides so a line added says where. A new pipeline shows
   its whole text.
+
+  A save with `tests` names them on the card's target line: the save runs
+  them and the pipeline's stored tests first, and goes through only when
+  every one passes (`Mcp.PipelineTestsText`), so the user confirms a
+  change that has been checked against what they asked for. The names are
+  the tests' `name:` lines; the save reads the text itself and refuses
+  one that does not read.
   """
 
   require Logger
@@ -20,6 +27,11 @@ defmodule AlterneraProxy.Assistant.PipelineSaveCard do
   alias AlterneraProxy.SystemActor
 
   @max_hunks 12
+
+  # A test's own name line: at the top of an item (`- name:`, or `name:`
+  # below its first key), under a `tests:` key or not. A request header's
+  # `- name:` sits deeper and does not match.
+  @test_name ~r/^(?:  )?(?:- |  )?name:\s*(.+?)\s*$/
 
   @doc """
   `{title, target, change}` for a card over `args`, the call's arguments,
@@ -34,14 +46,35 @@ defmodule AlterneraProxy.Assistant.PipelineSaveCard do
     case stored(tenant_id, id) do
       {:ok, pipeline, names} ->
         old = pipeline |> Map.from_struct() |> PipelineText.render(names)
-        {"Save pipeline " <> pipeline.name, nil, change(old, text)}
+        {"Save pipeline " <> pipeline.name, tests_line(args["tests"]), change(old, text)}
 
       :error ->
-        {"Save pipeline text", "pipeline_id: " <> id, content(text)}
+        target = Enum.join(["pipeline_id: " <> id | List.wrap(tests_line(args["tests"]))], "; ")
+        {"Save pipeline text", target, content(text)}
     end
   end
 
-  def details(_tenant_id, args), do: {"Create a pipeline", nil, content(args["text"])}
+  def details(_tenant_id, args),
+    do: {"Create a pipeline", tests_line(args["tests"]), content(args["text"])}
+
+  @doc """
+  The card's line for a save's `tests`: their names, and that the save
+  waits for them; nil without tests.
+  """
+  @spec tests_line(term()) :: String.t() | nil
+  def tests_line(tests) when is_binary(tests) and tests != "" do
+    names =
+      for line <- String.split(tests, "\n"),
+          [_, name] <- [Regex.run(@test_name, line)],
+          do: String.trim(name, "\"")
+
+    case names do
+      [] -> "Saved only if its tests and the stored ones pass"
+      names -> "Saved only if these tests pass, with the stored ones: " <> Enum.join(names, ", ")
+    end
+  end
+
+  def tests_line(_tests), do: nil
 
   @doc """
   The lines that differ between `old` and `new`, as hunks of

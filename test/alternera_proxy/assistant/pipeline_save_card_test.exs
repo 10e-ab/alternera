@@ -37,4 +37,26 @@ defmodule AlterneraProxy.Assistant.PipelineSaveCardTest do
     assert {"Create a pipeline", nil, %{content: "name: X\n"}} =
              PipelineSaveCard.details("tenant", %{"text" => "name: X\n"})
   end
+
+  test "a save with tests names them, and not a request header's name" do
+    tests = """
+    - name: sends X-Env
+      request:
+        url: http://a.example/
+        headers:
+          - name: accept
+            value: "*/*"
+      expectations:
+        assertions:
+          - {type: status_code, operator: equals, value: 200}
+    - expectations: {assertions: []}
+      name: keeps the body
+    """
+
+    assert {"Create a pipeline", line, _content} =
+             PipelineSaveCard.details("tenant", %{"text" => "name: X\n", "tests" => tests})
+
+    assert line ==
+             "Saved only if these tests pass, with the stored ones: sends X-Env, keeps the body"
+  end
 end

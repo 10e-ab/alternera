@@ -117,4 +117,52 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfileTest do
       assert %{name: ""} = ToolProfile.unwrap(%{id: "3", name: "", input: input})
     end
   end
+
+  test "the compact profile refuses the whole plugin catalogue and names the smaller ways" do
+    whole = %{name: "describe_pipelines", input: %{}}
+    assert ToolProfile.refusal("compact", whole) =~ "topic recipes"
+    assert ToolProfile.refusal("compact", %{whole | input: %{"plugin" => " "}}) =~ "plugin"
+    assert ToolProfile.refusal("compact", %{whole | input: nil}) =~ "too much"
+
+    assert ToolProfile.refusal("compact", %{whole | input: %{"plugin" => "set"}}) == nil
+    assert ToolProfile.refusal("compact", %{whole | input: %{"vocabulary" => true}}) == nil
+    assert ToolProfile.refusal("full", whole) == nil
+    assert ToolProfile.refusal(nil, whole) == nil
+    assert ToolProfile.refusal("compact", %{name: "list_pipelines", input: %{}}) == nil
+  end
+
+  test "the user guide is a find_tools away under the compact profile" do
+    refute "search_user_docs" in ToolProfile.core()
+    refute "get_user_doc" in ToolProfile.core()
+  end
+
+  test "the compact profile refuses a new pipeline saved without its tests" do
+    save = %{name: "save_pipeline_text", input: %{"text" => "name: x"}}
+    assert ToolProfile.refusal("compact", save) =~ "as tests, the tests that passed"
+    assert ToolProfile.refusal("compact", %{save | input: nil}) =~ "Nothing was saved"
+
+    with_tests = %{save | input: %{"text" => "name: x", "tests" => "- name: t"}}
+    assert ToolProfile.refusal("compact", with_tests) == nil
+
+    stored = %{save | input: %{"text" => "name: x", "pipeline_id" => Ecto.UUID.generate()}}
+    assert ToolProfile.refusal("compact", stored) == nil
+    assert ToolProfile.refusal("full", save) == nil
+  end
+
+  test "a refusal reads the arguments inside the turn's input wrapper" do
+    wrapped = fn name, args -> %{name: name, input: %{"input" => args}} end
+
+    assert ToolProfile.refusal("compact", wrapped.("describe_pipelines", %{"plugin" => "set"})) ==
+             nil
+
+    assert ToolProfile.refusal("compact", wrapped.("describe_pipelines", %{})) =~ "recipes"
+
+    assert ToolProfile.refusal(
+             "compact",
+             wrapped.("save_pipeline_text", %{"text" => "x", "tests" => "- name: t"})
+           ) == nil
+
+    assert ToolProfile.refusal("compact", wrapped.("save_pipeline_text", %{"text" => "x"})) =~
+             "Nothing was saved"
+  end
 end

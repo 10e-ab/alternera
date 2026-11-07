@@ -1128,6 +1128,276 @@ text twice, once with a stray `document_id` argument. Each also hit
 `preview_editing_draft_outcomes` without an exchange, as the task's
 pipeline has none linked. The local model was not rerun.
 
+## 17. Tests as the check, and an eval that sees it (2026-11-06)
+
+The proposal in `docs/LOCAL_AI_ASSISTANT_PROPOSAL.md` ranked the next
+steps; this section is its items 6 and 1. Nothing here has been run
+against a model yet.
+
+- **The eval counts how a save was reached.** Every tool call's
+  telemetry now carries the names of its arguments, without values
+  (`:arguments`). From the calls in order, `AssistantEval.work/1` counts
+  pipeline saves, the saves a preview or a draft test run came before
+  since the previous save (`checked_saves`), those a test run checked
+  (`tested_saves`), test saves and guide reads. The summary shows them
+  as columns and names each passing task whose pipeline save nothing
+  checked: a pass the agent could not have known was right.
+- **Four tasks a check catches.** `response_header_side` (a header for
+  the client, which a model may set on the request), `nested_body_field`
+  (the field one level down in a linked exchange's body, so a top-level
+  path matches nothing), `edit_pipeline_test` (a change the pipeline's
+  own test pins: change both) and `pipeline_with_test` (a new pipeline
+  and the test that proves it, from words). Before the change below, no
+  MCP tool could create a pipeline test except from a recorded
+  exchange, so the last two measure that gap. 23 tasks now.
+- **A pipeline test is the check.** `check_pipeline_text` runs the
+  pipeline's stored tests on the unsaved text, and with `tests` (a YAML
+  list in the pipeline test editor's Text form) the tests the agent
+  writes too, and answers `tests_passed` with each outcome, its failing
+  expectations (the reason quotes the value seen) and, when nothing was
+  compared, why: a host pattern that does not match, a pipeline that
+  answered first, a call with no answer. `save_pipeline_text` with
+  `tests` refuses the save unless all pass, then saves the tests with
+  the pipeline. `get_pipeline_text` returns the pipeline's tests as text,
+  and a test written under a stored test's name changes only the fields
+  it gives. The prompt asks for a test of what the user asked before the
+  edit, then a check until it passes, then a save with the tests. The
+  save card names the tests. `Mcp.PipelineTestsText`.
+- **Budgets.** The full tool list at the configuration-only level came
+  out 148 bytes over its 137,500: the format of `tests` is on
+  `check_pipeline_text` only, and the save's argument points to it. The
+  system prompt grew 4 bytes and stays under 5,600.
+
+### Measured (2026-11-06, one run each)
+
+| Task | Haiku 5.5 | Local 4-bit |
+|---|---|---|
+| `response_header_side` | pass, 7 calls, 13 s | pass, 11 calls, 26 s, saved without tests |
+| `nested_body_field` | **fail**, 17 calls, 43 s | **fail**, 14 calls, 55 s |
+| `edit_pipeline_test` | pass, 4 calls, 8 s | pass, 13 calls, 30 s |
+| `pipeline_with_test` | pass, 8 calls, 10 s | **fail**, 36 calls, 86 s |
+| `create_pipeline_test` | pass, 5 calls, 9 s | pass, 3 calls, 8 s |
+
+- **Haiku took the new path every time:** each task was
+  `check_pipeline_text` with `tests`, then `save_pipeline_text` with the
+  same tests. The eval's first summary showed no checked save: the
+  telemetry recorded the argument names of the `input` wrapper a proxy
+  tool's arguments come in, `["input"]`. `Turn.Api` now names the
+  arguments inside it; the run's counts were read from the stored calls.
+- **A test the agent writes proves its own guess.** In
+  `nested_body_field` both models wrote the upstream's answer with
+  `internal_id` at the top level, removed it there, and saved a test that
+  passed. Neither previewed the linked exchange, whose body has the field
+  one level down. A self-written test checks intent, not the data. The
+  guide's tests topic now says to read a recorded exchange before
+  guessing a body; item 2 of the proposal (start from the exchange, its
+  real answer as the test's) is the structural fix.
+- **The agent's own values come back masked.** The conversation's key is
+  masked (`view_unmasked` false), so each failure of a test the agent
+  wrote read "The values are recorded traffic, masked for you", and
+  Haiku tried seven times without seeing what went wrong. The values of
+  a new test written in the text are the agent's own; a test over a
+  stored one keeps recorded answers. Open: whether to unmask failures of
+  new tests only (a masking decision).
+- **The local model did not find the new way to write a test.** In
+  `pipeline_with_test` it followed the prompt's "Before you create a mock
+  or a spy, read get_test_guide", made two mocks to stand in for the
+  upstream, read the guide's tests topic, which said tests come from a
+  recorded exchange, and concluded it could not create one. The topic
+  now begins with writing a test in `tests`, says a mock is not a
+  pipeline test, and `get_test_guide`'s description says it is not for
+  pipeline tests. Not rerun. It also spent four save attempts on a Set
+  step's `to` shape before the user guide showed it (47 KB read).
+
+## 18. Start from the exchange, and masked values as tokens (2026-11-06)
+
+Item 2 of the proposal, and the user's "test mode" for masked values.
+Built, tested and run once on each model (results below).
+
+**Starting from an exchange.** `get_pipeline_text` takes `exchange_id`.
+Without `pipeline_id` it returns the text of the pipeline the editor's
+Create Pipeline would open on, a test item that names the exchange
+(`exchange: <id>`) with the recorded status as its one expectation, and
+`exchange`: the request and every recorded answer, bodies cut at 4 KB.
+A test with an `exchange:` line takes the exchange's request and
+answers, so the agent writes only expectations. This answers §17's main
+finding: both models tested an answer they made up (a top-level
+`internal_id`) and never looked at the real one. The prompt line says to
+start there from an exchange; `create_pipeline_from_exchange` points to
+it. No tool was added.
+
+**Masked values as tokens.** A masked value shows as `masked:` and eight
+hex digits, an HMAC of the value keyed per tenant from
+`secret_key_base` (a plain hash of `production` or a six-digit id is
+found by hashing candidates). The same value gives the same token in
+the tests text, the exchange view, a failure and the test editor. In a
+test's text a token stands for its value, resolved only against the
+values of the pipeline's stored tests and the exchanges its tests name;
+any other token is refused on its line, and a token in a regex too. A
+failure the agent reads shows those values as tokens and the rest as
+they are, as the preview already does; §17's seven blind retries came
+from failures that showed nothing at all. The UI shows a masked person
+each expected and actual value whole as its token.
+
+**Found on the way.**
+
+- A test of a new pipeline stopped matching with "does not take the
+  test's request" when another pipeline for the host forwarded first.
+  The reason now names that pipeline and says to give the new one a
+  lower priority number.
+- A "remove field X" test had no operator to say it: `response_body`
+  gained `not_contains` (the editor offers it too). The tests text now
+  refuses an operator its type does not take, naming those it does; the
+  reference solution hit "Unknown operator" at run time before.
+- The system prompt had no room (5,600 bytes): the mock line lost its
+  list of what `get_test_guide` holds.
+
+**Eval.** Two tasks on a masked tenant with an exchange selected on the
+monitor: `exchange_request_header` (add X-Team, keep Authorization
+unchanged, with a test) and `exchange_nested_field` (the §17 internal_id
+task, from the exchange). Their reference solutions pass the checks.
+
+**Not done.** A stored run's failure (the history) still shows stars,
+because its test is not read there. A binary answer from an exchange is
+carried as `binary` without its body. Mocks and spies are untouched.
+
+**Measured once** (compact tools; the local model with thinking off; the
+Mac in normal power mode, load about 2):
+
+| Task | Haiku 5.5 | Local 4-bit |
+|---|---|---|
+| `exchange_request_header` | pass, 7 calls, 11 s | **fail**, 19 calls, 47 s: no pipeline test |
+| `exchange_nested_field` | pass, 10 calls, 19 s | pass, 42 calls, 169 s, 14 errors |
+| `pipeline_with_test` | pass, 8 calls, 11 s | pass, 49 calls, 122 s, 28 errors |
+
+Every Haiku save was checked and carried its tests. Haiku took
+`get_pipeline_text` with `exchange_id` in the header task; in the nested
+task it read the exchange through the logs and wrote the test by hand,
+and still passed. The local model never took the new path: in both
+exchange tasks it called `create_pipeline_from_exchange`, then wrote
+`tests:` into the pipeline text ("Unknown field \"tests\""), and in the
+header task gave up on that and made a spy instead of a pipeline test.
+Its other errors were the tests' shape (`expectations` as a list, a test
+named by a map key) and a tool that does not exist
+(`update_pipeline_text`). The guide reads cost it most: 13 in the nested
+task, one user-guide page of 56 KB, three clearings.
+
+So the refusal of `tests:` in a pipeline text now says where the tests
+go: "pass them as the tests argument, beside text". Not rerun.
+
+**Fewer ways in, a template to copy.** After that run the local model
+got three changes: the monitor's area no longer offers
+`create_pipeline_from_exchange` (`find_tools` still reaches it);
+`get_pipeline_text` on a pipeline with no tests returns
+`tests_template`, one test shaped from the pipeline's host, method and
+path whose placeholder name is refused until it is named for what it
+proves; and `create_test_from_exchange` says it is not a pipeline test.
+Then each task three times on the local model (compact tools, thinking
+off, normal power mode):
+
+| Task | Before (one run) | After (three runs) |
+|---|---|---|
+| `pipeline_with_test` | pass, 49 calls, 122 s, 28 errors | 3/3: 13, 14, 10 calls; 30, 32, 32 s; 0–3 errors |
+| `exchange_request_header` | fail, 19 calls, 47 s | 3/3: 30, 16, 42 calls; 113, 37, 110 s |
+| `exchange_nested_field` | pass, 42 calls, 169 s | 1/3: fail 49 s, fail 121 s, pass 44 s |
+
+7 of 9 against 2 of 3. The template shows in `pipeline_with_test`: a
+quarter of the calls and time, almost no shape errors. The exchange
+tasks still wander: 4 to 16 guide reads a run, and in two of the three
+header runs the model found `create_pipeline_from_exchange` through
+`find_tools` (it passed anyway, writing the test by hand). It called
+`get_pipeline_text` with `exchange_id` once in six runs, and that run
+passed in 44 s. One failed run had called `get_pipeline_text` with no
+arguments, read "pipeline_id is required", and wrote a pipeline from
+scratch for a host the exchange does not have; that error now names
+`exchange_id` (not rerun). Each run is one sample: the header task took
+37 s once and 113 s twice.
+
+**Browser check.** It found an older bug: in the pipeline test editor
+no assertion's type, operator or method select did anything. LiveView
+1.2 sends a change only from a field inside a form, and the assertion
+builder sat in none (the browser logged "form events require the input
+to be inside a form"). The Tests page's spy and mock editor already
+holds the builder in its own form, which is why it worked there; the
+pipeline test editor now does the same (`pte-expectations-form`, its
+submit the editor's `noop`). Each field names its row in its own name,
+so the form adds no values. Checked: a
+new assertion turned to Response body offers Does Not Contain, which
+passed and Contains failed on the same body; Enter in a field leaves the
+page alone. A failure's tokens were not seen in the browser: the only
+local sign-in is a super admin, who always sees values unmasked; a
+LiveView test covers the masked view.
+
+### Recipes, the exchange hint and a narrower core (2026-11-06)
+
+Four changes against the wandering above:
+
+- **Exchange hint.** With an exchange selected and its data readable,
+  the page context says to call `get_pipeline_text` with `exchange_id`
+  first (`PageContext.where/2`).
+- **Recipes topic.** `get_pipeline_guide` topic `recipes`: four whole
+  pipelines, each with a test that passes (request header, response
+  header, JSON body field, answer without the upstream), and the core's
+  "Which step for which change" names it first. `PipelineRecipesTest`
+  runs each through `check_pipeline_text`. Writing that test found a
+  harness bug: a pipeline test run's task did not inherit the test's
+  settings cache, so under test every body step failed
+  `body_unavailable` (`TestRun.guarded/2` now hands the entries on;
+  production reads the global cache and was not affected).
+- **No whole catalogue.** Under the compact profile `describe_pipelines`
+  without `plugin` or `vocabulary` is answered with an error naming the
+  recipes and `plugin` (`ToolProfile.refusal/2`), not 87 KB.
+- **No user guide in the core.** `search_user_docs` and `get_user_doc`
+  are a `find_tools` away (22 tools offered, 27 KB of definitions).
+
+Local model, compact tools, five runs of each exchange task:
+
+| | thinking off | thinking low |
+|---|---|---|
+| `exchange_request_header` | 5/5, 22–36 s | 2/5, 42–78 s |
+| `exchange_nested_field` | 4/5, 27–46 s | 3/5, 31–51 s |
+| total | **9/10** | 5/10 |
+| guide reads a run | 1–5 | 1–5 |
+| largest request | 15–18 K tokens | 13–20 K tokens |
+
+Before (same tasks, thinking off): 4 of 6, 37–121 s, 4–16 guide reads,
+requests up to 40 K tokens. Every run with thinking off now starts from
+`get_pipeline_text` with `exchange_id`. The eight refused
+`describe_pipelines` calls were a bug: the turn wraps an Ash tool's
+arguments in `"input"` before it runs the tool, and the refusal read the
+outer map, so it refused every call, `plugin` or not (fixed below).
+
+Thinking does not help here: all five low failures (and the one off
+failure) are the same, "the pipeline has no test". The model checks
+with its tests until they pass, then calls `save_pipeline_text` with the
+text alone; the save card asked for, the pipeline lands without the
+test, and the model reports it done. The most frequent check error is
+still a `tests:` block written into the pipeline text, which the hint
+turns into a second try. Next candidate: under the compact profile,
+refuse a save of a new pipeline without `tests` (the error saying to
+pass the tests just checked, or an empty list when the user asked for
+none), as `describe_pipelines` is refused.
+
+**Save refused without tests.** Done: under the compact profile a
+`save_pipeline_text` of a new pipeline without `tests` gets "Nothing was
+saved" and the way on (the tests that passed the check, or
+`create_pipeline` when the user asked for no test). An empty `tests` is
+refused by the tests reader already, so `create_pipeline` is the
+way out. The first run of it scored 0 of 10: the same `"input"` wrapper
+made it refuse every save. With the refusals reading inside the wrapper:
+
+| | thinking off |
+|---|---|
+| `exchange_request_header` | 5/5, 23–33 s |
+| `exchange_nested_field` | 5/5, 22–62 s |
+| total | **10/10**, 7–14 calls, 0–4 errors |
+
+Nine saves were refused across the ten runs, and each time the model
+called again with its tests. `describe_pipelines` was called three
+times, each with `plugin`. Two saves named a `pipeline_id` that does
+not exist (the made-up id a check of a new pipeline runs under, it
+seems), and the model recovered from both.
+
 ## Sources
 
 **Tool and agent design**

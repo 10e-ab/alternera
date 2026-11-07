@@ -37,6 +37,17 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     pivot: "Implementation, as its pivot"
   }
 
+  # Whole pipelines with a test each, for a model to copy rather than
+  # assemble from the topics; `test/unit/mcp/pipeline_recipes_test.exs`
+  # checks each and runs its test.
+  @recipes_path Path.join(__DIR__, "docs/pipeline_recipes.md")
+  @external_resource @recipes_path
+  @recipes File.read!(@recipes_path)
+
+  @doc "The recipes topic: whole pipelines for common changes, each with a passing test."
+  @spec recipes() :: String.t()
+  def recipes, do: @recipes
+
   # What each shipped plugin's settings mean, beyond the catalogue's keys.
   @plugin_notes %{
     "rewrite" => """
@@ -584,6 +595,9 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
       slug == "plugins" ->
         {:ok, plugin_index()}
 
+      slug == "recipes" ->
+        {:ok, recipes()}
+
       found = Enum.find(topics(), &(elem(&1, 0) == slug)) ->
         {:ok, elem(found, 2)}
 
@@ -639,7 +653,10 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
       """
 
       #### Which step for which change
-      Take the first that fits; a script is for what none of the others can do.
+      First read topic recipes: whole pipelines with a passing test for setting a
+      request header, removing a response header or a JSON body field, and
+      answering without the upstream. Copy the one that fits.
+      Otherwise take the first that fits; a script is for what none of the others can do.
       - set a header, query parameter, variable, body field or status to a
         value, or copy one place to another: set, as in
         {"plugin": "set", "settings": {"values": [{"to": {"in": "request_headers",
@@ -654,6 +671,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
       #### More topics
       This is the core of the format. Call get_pipeline_guide with topic set
       to one of these for its part; ask only for what the change needs:
+      - recipes: whole pipelines with their tests, to copy (#{div(byte_size(@recipes), 1024) + 1} KB)
       #{index}
       - a plugin id, for that plugin's settings and notes: #{Enum.join(plugin_ids(), ", ")}
         (topic "script" adds a brief of the Lua its steps run)
@@ -1195,6 +1213,16 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     the upstream and the calls, and sends nothing, records nothing and
     leaves the stores alone. Outcomes: passed, failed, stopped_matching
     (the owner no longer applies), answered_by_another, disabled, error.
+    - To write a test by hand, with or without a recorded exchange, put it
+      in tests on check_pipeline_text (its description shows the YAML): a
+      request, the upstream's answer (default 200 {}), and expectations.
+      The check runs it on the unsaved text; save_pipeline_text with the
+      same tests saves them with the pipeline once they pass. A mock or a
+      spy (create_test) is not a pipeline test and never stands in for
+      the upstream here.
+    - Write the upstream's answer as the real upstream sends it: read a
+      recorded exchange (preview_pipeline shows the linked one) before
+      you guess a body's shape, or the test proves only your guess.
     - create_pipeline_test (exchange_id, pipeline_id optional) saves an
       exchange as a test; the expectations come from a run on the saved
       pipelines.

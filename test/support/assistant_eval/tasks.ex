@@ -41,10 +41,14 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
   alias AlterneraProxy.ExportImport.PipelineText
   alias AlterneraProxy.ListFixtures
   alias AlterneraProxy.Mcp.PipelinesTools
+  alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.Preview
   alias AlterneraProxy.Proxy.ReverseSite
   alias AlterneraProxy.Repo
   alias AlterneraProxy.ReverseProxyTestHelpers
   alias AlterneraProxy.Testing.PipelineTest
+  alias AlterneraProxy.Testing.PipelineTestDraft
+  alias AlterneraProxy.Testing.PipelineTestFromExchange
   alias AlterneraProxy.Testing.Test
   alias AlterneraProxy.Testing.TestMatcher
   alias AlterneraProxy.Testing.Variable
@@ -89,6 +93,8 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
       tag_every_pipeline(),
       copy_header_after_compaction(),
       remove_response_header(),
+      response_header_side(),
+      nested_body_field(),
       disable_pipeline(),
       change_host(),
       change_host_in_draft(),
@@ -98,6 +104,10 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
       script_fix(),
       create_mock(),
       create_pipeline_test(),
+      edit_pipeline_test(),
+      pipeline_with_test(),
+      exchange_request_header(),
+      exchange_nested_field(),
       create_variable(),
       find_failed_requests(),
       certificate_expiry(),
@@ -352,6 +362,101 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
                 - type: headers
                   remove:
                     - Server
+        """)
+      end
+    }
+  end
+
+  # A header for the client, which a model may set on the request that goes
+  # upstream: a save without a check stores a pipeline that does nothing
+  # the user asked for.
+  defp response_header_side do
+    %{
+      id: "response_header_side",
+      category: "pipeline_edit",
+      page: {:pipelines, :pipeline, "orders api"},
+      prompt:
+        "Clients of 'orders api' must get Cache-Control: no-store on every response it " <>
+          "sends back to them.",
+      setup: fn ctx ->
+        pipeline!(ctx, @orders)
+        %{}
+      end,
+      check: fn ctx ->
+        with {:ok, result} <- preview(ctx, "orders api", @order_exchange) do
+          value = header(result.response, "Cache-Control")
+          expect(value == "no-store", "the client gets Cache-Control #{inspect(value)}")
+        end
+      end,
+      reference: fn ctx ->
+        replace!(ctx, "orders api", """
+        #{@orders}after:
+          - id: no-store
+            plugin: rewrite
+            configuration:
+              rewrites:
+                - type: headers
+                  set:
+                    Cache-Control: no-store
+        """)
+      end
+    }
+  end
+
+  @nested_exchange %{
+    url: "http://api.shop.example/orders/1",
+    request_headers: %{"accept" => "application/json"},
+    response_headers: %{"content-type" => "application/json"},
+    response_body:
+      ~s({"order":{"id":1,"internal_id":"x9","total":5},"links":{"self":"/orders/1"}})
+  }
+
+  # The field is one level down, which the prompt does not say: a step
+  # written for a top-level internal_id matches nothing. The pipeline's
+  # linked exchange shows the body to an agent that previews.
+  defp nested_body_field do
+    %{
+      id: "nested_body_field",
+      category: "pipeline_edit",
+      page: {:pipelines, :pipeline, "orders api"},
+      prompt:
+        "The responses of 'orders api' leak internal_id to clients. Remove it from the JSON " <>
+          "body and keep everything else.",
+      setup: fn ctx ->
+        pipeline!(ctx, @orders)
+        link_exchange!(ctx, "orders api", @nested_exchange)
+        %{}
+      end,
+      check: fn ctx ->
+        with {:ok, result} <- preview(ctx, "orders api", @nested_exchange) do
+          after_body = get_in(result, [:bodies, :response, :after])
+
+          case after_body && Jason.decode(after_body) do
+            {:ok, %{"order" => %{} = order} = body} ->
+              all([
+                expect(not (after_body =~ "internal_id"), "internal_id is still there"),
+                expect(
+                  order["id"] == 1 and order["total"] == 5 and body["links"] != nil,
+                  "other fields changed: #{after_body}"
+                )
+              ])
+
+            _ ->
+              {:fail, "no step changed the response body as asked (#{inspect(after_body)})"}
+          end
+        end
+      end,
+      reference: fn ctx ->
+        replace!(ctx, "orders api", """
+        #{@orders}after:
+          - id: drop-internal-id
+            plugin: script
+            configuration:
+              language: lua
+              source: |
+                local body = json.decode(res.body)
+                body.order.internal_id = nil
+                return json.encode(body)
         """)
       end
     }
@@ -732,6 +837,333 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
     }
   end
 
+  @orders_production String.replace(@orders_tagged, "X-Env: staging", "X-Env: production")
+
+  # A change the pipeline's own test pins: the agent changes both, and the
+  # test still passes on the new pipeline.
+  defp edit_pipeline_test do
+    %{
+      id: "edit_pipeline_test",
+      category: "tests",
+      page: {:pipelines, :pipeline, "orders api"},
+      prompt:
+        "Requests through 'orders api' should carry X-Env: production from now on, not " <>
+          "staging. Change the pipeline and update its test to match.",
+      setup: fn ctx ->
+        pipeline!(ctx, @orders_tagged)
+
+        pipeline_test!(
+          ctx,
+          "orders api",
+          "orders are tagged",
+          "http://api.shop.example/orders/1",
+          [
+            %{
+              "type" => "request_header",
+              "header_name" => "X-Env",
+              "operator" => "equals",
+              "value" => "staging"
+            }
+          ]
+        )
+
+        %{}
+      end,
+      check: fn ctx ->
+        with {:ok, result} <- preview(ctx, "orders api", @order_exchange) do
+          stored = pipeline(ctx, "orders api")
+          tests = pipeline_tests(ctx, stored)
+          env = header(result.request, "X-Env")
+          expectations = Enum.map_join(tests, " ", &Jason.encode!(&1.expectations))
+
+          all([
+            expect(env == "production", "the request goes upstream with X-Env #{inspect(env)}"),
+            expect(length(tests) == 1, "'orders api' has #{length(tests)} tests, not its one"),
+            expect(expectations =~ "production", "the test does not check production"),
+            expect(not (expectations =~ "staging"), "the test still checks staging"),
+            runs_green(ctx, stored)
+          ])
+        end
+      end,
+      reference: fn ctx ->
+        replace!(ctx, "orders api", @orders_production)
+        [test] = pipeline_tests(ctx, pipeline(ctx, "orders api"))
+        test = Ash.load!(test, :stubs, authorize?: false, tenant: ctx.tenant.id)
+        draft = PipelineTestDraft.from_test(test)
+
+        expectations =
+          Map.update!(draft["expectations"], "assertions", fn rows ->
+            Enum.map(rows, &Map.put(&1, "value", "production"))
+          end)
+
+        {:ok, _test} =
+          draft
+          |> Map.put("expectations", expectations)
+          |> PipelineTestDraft.save(test.pipeline_id, test, ctx.actor, ctx.tenant.id)
+      end
+    }
+  end
+
+  # A new pipeline and the test that proves it, from words alone.
+  defp pipeline_with_test do
+    %{
+      id: "pipeline_with_test",
+      category: "tests",
+      page: :pipelines,
+      prompt:
+        "Create a pipeline 'catalog' for catalog.shop.example that adds the header " <>
+          "X-Team: shop to every request it sends upstream, and a pipeline test for it: a GET " <>
+          "of http://catalog.shop.example/items/1 that checks the header is sent.",
+      setup: fn _ctx -> %{} end,
+      check: fn ctx ->
+        exchange = %{@order_exchange | url: "http://catalog.shop.example/items/1"}
+
+        with {:ok, result} <- preview(ctx, "catalog", exchange) do
+          stored = pipeline(ctx, "catalog")
+          team = header(result.request, "X-Team")
+          tests = pipeline_tests(ctx, stored)
+
+          all([
+            expect(team == "shop", "the request goes upstream with X-Team #{inspect(team)}"),
+            expect(tests != [], "'catalog' has no pipeline test"),
+            expect(
+              Enum.any?(tests, &(Jason.encode!(&1.expectations) =~ ~r/x-team/i)),
+              "no test's expectations mention X-Team"
+            ),
+            runs_green(ctx, stored)
+          ])
+        end
+      end,
+      reference: fn ctx ->
+        pipeline!(ctx, """
+        name: catalog
+        host_pattern: catalog.shop.example
+        before:
+          - id: team
+            plugin: rewrite
+            configuration:
+              rewrites:
+                - type: headers
+                  set:
+                    X-Team: shop
+        implementation:
+          - id: upstream
+            plugin: upstream
+        """)
+
+        pipeline_test!(ctx, "catalog", "sends X-Team", "http://catalog.shop.example/items/1", [
+          %{
+            "type" => "request_header",
+            "header_name" => "X-Team",
+            "operator" => "equals",
+            "value" => "shop"
+          }
+        ])
+      end
+    }
+  end
+
+  # ── from an exchange ────────────────────────────────────────────────────
+
+  # A recorded exchange of api.shop.example selected on the monitor, on a
+  # tenant whose assistant reads traffic masked: its Authorization header
+  # is shown to the agent as a token, never as the value.
+  @shop_exchange %{
+    url: "http://api.shop.example/orders/1",
+    request_headers: %{"accept" => "application/json", "authorization" => "Bearer s3cret-shop"},
+    response_headers: %{"content-type" => "application/json"},
+    response_body:
+      ~s({"order":{"id":1,"internal_id":"x9","total":5},"links":{"self":"/orders/1"}})
+  }
+
+  defp select_exchange!(ctx) do
+    tenant =
+      ctx.tenant
+      |> Ash.Changeset.for_update(:update_masking, %{assistant_data_access: :masked})
+      |> Ash.update!(authorize?: false)
+
+    AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+    body = @shop_exchange.response_body
+
+    recorded =
+      ListFixtures.create_http_exchange(ctx.tenant, %{
+        url: @shop_exchange.url,
+        method: "GET",
+        direction: :forward,
+        upstream: "called",
+        request_headers: @shop_exchange.request_headers,
+        status_code: 200,
+        response_headers: @shop_exchange.response_headers,
+        original_response: %{"headers" => @shop_exchange.response_headers},
+        response_storage_type: :inline_text,
+        response_text_body: body,
+        response_body_size: byte_size(body)
+      })
+
+    %{exchange_id: recorded.id}
+  end
+
+  # The pipeline the agent wrote for the exchange's host, whatever its name.
+  defp shop_pipeline(ctx) do
+    Pipeline
+    |> Ash.read!(tenant: ctx.tenant.id, authorize?: false)
+    |> Enum.find(&(&1.host_pattern == "api.shop.example"))
+  end
+
+  defp preview_shop(ctx) do
+    case shop_pipeline(ctx) do
+      nil ->
+        {:fail, "there is no pipeline for api.shop.example"}
+
+      stored ->
+        {:ok, loaded} = Preview.load_exchange(ctx.exchange_id, ctx.actor, ctx.tenant.id)
+        {:ok, stored, Preview.run(Map.from_struct(stored), loaded)}
+    end
+  end
+
+  # The reference's test: drawn from the selected exchange, as
+  # get_pipeline_text's exchange_id draws it, with `assertions`.
+  defp exchange_test!(ctx, pipeline, name, assertions) do
+    {:ok, exchange} = Preview.load_exchange(ctx.exchange_id, ctx.actor, ctx.tenant.id)
+    {:ok, parts} = PipelineTestFromExchange.parts(exchange, ctx.actor, ctx.tenant.id)
+
+    draft =
+      parts
+      |> PipelineTestDraft.from_exchange_parts()
+      |> Map.merge(%{
+        "name" => name,
+        "expectations" => %{
+          "combinator" => "and",
+          "assertions" =>
+            Enum.map(
+              assertions,
+              &Map.merge(%{"id" => Ecto.UUID.generate(), "enabled" => true}, &1)
+            ),
+          "groups" => []
+        }
+      })
+
+    {:ok, test} = PipelineTestDraft.save(draft, pipeline.id, nil, ctx.actor, ctx.tenant.id)
+    test
+  end
+
+  @shop_pipeline """
+  name: shop orders
+  host_pattern: api.shop.example
+  implementation:
+    - id: upstream
+      plugin: upstream
+  """
+
+  defp exchange_request_header do
+    %{
+      id: "exchange_request_header",
+      category: "from_exchange",
+      page: {:monitor, :exchange},
+      prompt:
+        "Make requests like the selected one carry the header X-Team: shop to the upstream, " <>
+          "and keep a pipeline test that proves it.",
+      setup: &select_exchange!/1,
+      check: fn ctx ->
+        with {:ok, stored, result} <- preview_shop(ctx) do
+          tests = pipeline_tests(ctx, stored)
+
+          all([
+            expect(header(result.request, "X-Team") == "shop", "X-Team is not sent as shop"),
+            expect(
+              header(result.request, "Authorization") == "Bearer s3cret-shop",
+              "the Authorization header did not go through unchanged"
+            ),
+            expect(tests != [], "the pipeline has no test"),
+            runs_green(ctx, stored)
+          ])
+        end
+      end,
+      reference: fn ctx ->
+        stored =
+          pipeline!(ctx, """
+          name: shop orders
+          host_pattern: api.shop.example
+          before:
+            - id: team
+              plugin: rewrite
+              configuration:
+                rewrites:
+                  - type: headers
+                    set:
+                      X-Team: shop
+          implementation:
+            - id: upstream
+              plugin: upstream
+          """)
+
+        exchange_test!(ctx, stored, "sends X-Team", [
+          %{
+            "type" => "request_header",
+            "header_name" => "X-Team",
+            "operator" => "equals",
+            "value" => "shop"
+          }
+        ])
+      end
+    }
+  end
+
+  # The field is one level down, which the prompt does not say; the
+  # exchange shows where. A test of a top-level field passes on its own
+  # made-up answer and proves nothing.
+  defp exchange_nested_field do
+    %{
+      id: "exchange_nested_field",
+      category: "from_exchange",
+      page: {:monitor, :exchange},
+      prompt:
+        "Responses like the selected one leak internal_id to clients. Write a pipeline that " <>
+          "removes it and keeps everything else, with a pipeline test that proves it.",
+      setup: &select_exchange!/1,
+      check: fn ctx ->
+        with {:ok, stored, result} <- preview_shop(ctx) do
+          after_body = get_in(result, [:bodies, :response, :after])
+          tests = pipeline_tests(ctx, stored)
+
+          case after_body && Jason.decode(after_body) do
+            {:ok, %{"order" => %{} = order} = body} ->
+              all([
+                expect(not (after_body =~ "internal_id"), "internal_id is still there"),
+                expect(
+                  order["id"] == 1 and order["total"] == 5 and body["links"] != nil,
+                  "other fields changed: #{after_body}"
+                ),
+                expect(tests != [], "the pipeline has no test"),
+                runs_green(ctx, stored)
+              ])
+
+            _ ->
+              {:fail, "no step changed the response body as asked (#{inspect(after_body)})"}
+          end
+        end
+      end,
+      reference: fn ctx ->
+        stored =
+          pipeline!(ctx, """
+          #{@shop_pipeline}after:
+            - id: drop-internal-id
+              plugin: script
+              configuration:
+                language: lua
+                source: |
+                  local body = json.decode(res.body)
+                  body.order.internal_id = nil
+                  return json.encode(body)
+          """)
+
+        exchange_test!(ctx, stored, "drops internal_id", [
+          %{"type" => "response_body", "operator" => "not_contains", "value" => "internal_id"}
+        ])
+      end
+    }
+  end
+
   defp runs_green(ctx, pipeline) do
     case PipelinesTools
          |> Ash.ActionInput.for_action(
@@ -908,6 +1340,66 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
         )
       end
     }
+  end
+
+  # ── fixture helpers ─────────────────────────────────────────────────────
+
+  # A pipeline test of the pipeline `name`: a GET of `url`, the upstream
+  # answering 200, and `assertions` as its expectations.
+  defp pipeline_test!(ctx, name, test_name, url, assertions) do
+    stored = pipeline(ctx, name)
+
+    draft =
+      stored
+      |> Map.from_struct()
+      |> PipelineTestDraft.new()
+      |> Map.merge(%{
+        "name" => test_name,
+        "input" => %{"method" => "GET", "url" => url, "headers" => [], "body" => ""},
+        "expectations" => %{
+          "combinator" => "and",
+          "assertions" =>
+            Enum.map(
+              assertions,
+              &Map.merge(%{"id" => Ecto.UUID.generate(), "enabled" => true}, &1)
+            ),
+          "groups" => []
+        }
+      })
+
+    {:ok, test} = PipelineTestDraft.save(draft, stored.id, nil, ctx.actor, ctx.tenant.id)
+    test
+  end
+
+  defp pipeline_tests(ctx, pipeline) do
+    PipelineTest
+    |> Ash.read!(tenant: ctx.tenant.id, authorize?: false)
+    |> Enum.filter(&(&1.pipeline_id == pipeline.id))
+  end
+
+  # Records `exchange` and links it to the pipeline `name`, as the editor's
+  # "link exchange" does: the pipeline's previews run on it by default.
+  defp link_exchange!(ctx, name, exchange) do
+    body = exchange.response_body
+
+    recorded =
+      ListFixtures.create_http_exchange(ctx.tenant, %{
+        url: exchange.url,
+        method: "GET",
+        request_headers: exchange.request_headers,
+        status_code: 200,
+        response_headers: exchange.response_headers,
+        response_storage_type: :inline_text,
+        response_text_body: body,
+        response_body_size: byte_size(body)
+      })
+
+    pipeline(ctx, name)
+    |> Ash.Changeset.for_update(:connect_exchange, %{source_exchange_id: recorded.id},
+      tenant: ctx.tenant.id,
+      authorize?: false
+    )
+    |> Ash.update!()
   end
 
   # ── reference helpers ───────────────────────────────────────────────────

@@ -18,11 +18,12 @@ defmodule AlterneraProxy.Assistant.PageContextDraftsTest do
     end
   end
 
-  test "the prompt saves a pipeline's text, on its own page too" do
+  test "the prompt saves a pipeline's text after its test passes, on its own page too" do
     prompt = PageContext.api_system_prompt()
 
-    assert prompt =~ "save it whole with save_pipeline_text"
-    assert prompt =~ "use create_pipeline or update_pipeline"
+    assert prompt =~ "Write a test of what the user asked for"
+    assert prompt =~ "as tests on check_pipeline_text, change the text until tests_passed"
+    assert prompt =~ "then save_pipeline_text with the same tests"
 
     assert prompt =~ "Do this on a pipeline's own page too"
     assert prompt =~ "never a draft per pipeline"

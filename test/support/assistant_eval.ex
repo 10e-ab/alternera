@@ -237,6 +237,10 @@ defmodule AlterneraProxy.AssistantEval do
   defp page_context(%{page: {page, :pipeline, name}}, ctx),
     do: PageContext.new(tenant_id: ctx.tenant.id, page: page, pipeline_id: pipeline_id(ctx, name))
 
+  # The page with one exchange selected, the one the task's setup recorded.
+  defp page_context(%{page: {page, :exchange}}, ctx),
+    do: PageContext.new(tenant_id: ctx.tenant.id, page: page, exchange_id: ctx.exchange_id)
+
   defp page_context(%{page: page}, ctx) when is_atom(page),
     do: PageContext.new(tenant_id: ctx.tenant.id, page: page)
 
@@ -375,6 +379,60 @@ defmodule AlterneraProxy.AssistantEval do
         Enum.map(compactions, fn {m, _md} -> [m.messages, m.bytes_before, m.bytes_after] end),
       tool_result_bytes: sum.(tools, :result_bytes)
     }
+    |> Map.merge(work(Enum.map(tools, fn {_m, md} -> {md.tool, md[:arguments] || []} end)))
+  end
+
+  # The saves that change a pipeline, and the calls that tell the agent
+  # what a change does before it is saved.
+  @pipeline_saves ~w(save_pipeline_text create_pipeline update_pipeline commit_editing_session)
+  @test_saves ~w(create_test update_test save_test_text create_pipeline_test update_pipeline_test)
+  @traces ~w(preview_pipeline preview_editing_draft preview_editing_draft_outcomes)
+  @guides ~w(get_pipeline_guide get_test_guide get_user_doc)
+
+  @doc """
+  How the agent worked, from its tool calls in order (`{tool, argument
+  names}`): its saves, and for each pipeline save whether it was checked
+  since the last one.
+
+    * `saves` — pipeline saves; `test_saves` — saves of a mock, a spy or a
+      pipeline test through their own tools;
+    * `checked_saves` — pipeline saves after a preview or a test run, or
+      that ran tests themselves (`tests` on the save);
+    * `tested_saves` — of those, the ones a test run checked: a verdict
+      on what the user asked, not a trace to read;
+    * `guide_reads` — calls of the guides and the user guide.
+
+  The checks of a task stay about the outcome; these say whether a pass
+  was checked or lucky.
+  """
+  def work(calls) do
+    {saves, _since} =
+      Enum.reduce(calls, {[], []}, fn {tool, _args} = call, {saves, since} ->
+        if tool in @pipeline_saves do
+          seen = [call | since]
+          {[{traced?(seen), tested?(seen)} | saves], []}
+        else
+          {saves, [call | since]}
+        end
+      end)
+
+    %{
+      saves: length(saves),
+      test_saves: Enum.count(calls, fn {tool, _} -> tool in @test_saves end),
+      checked_saves: Enum.count(saves, fn {traced, tested} -> traced or tested end),
+      tested_saves: Enum.count(saves, fn {_traced, tested} -> tested end),
+      guide_reads: Enum.count(calls, fn {tool, _} -> tool in @guides end)
+    }
+  end
+
+  defp traced?(calls), do: Enum.any?(calls, fn {tool, _} -> tool in @traces end)
+
+  defp tested?(calls) do
+    Enum.any?(calls, fn
+      {tool, args} when tool in ~w(check_pipeline_text save_pipeline_text) -> "tests" in args
+      # run_pipeline_tests runs the saved pipelines: not the change.
+      {tool, _args} -> tool == "run_pipeline_tests_on_draft"
+    end)
   end
 
   defp write(path, result) do

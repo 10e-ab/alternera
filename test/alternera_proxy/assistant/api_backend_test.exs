@@ -606,8 +606,13 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
 
     on_exit(fn -> :telemetry.detach(handler) end)
 
+    # A proxy tool's arguments come under "input"; the event names those
+    # inside it.
     {conversation, server, _fake} =
-      open(ctx, "openai_api", [{:tool, "list_pipelines", %{}}, {:text, "None yet."}])
+      open(ctx, "openai_api", [
+        {:tool, "list_pipelines", %{"input" => %{"limit" => 5, "enabled" => true}}},
+        {:text, "None yet."}
+      ])
 
     :ok = ConversationServer.send_message(server, "list my pipelines", ctx.admin)
     assert %{outcome: :success} = await_turn()
@@ -626,7 +631,13 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
     assert first.messages_bytes > 0
 
     assert_received {:telemetry, [:tool_call, :stop], call,
-                     %{tool: "list_pipelines", offered?: true, is_error: false, cut?: false}}
+                     %{
+                       tool: "list_pipelines",
+                       offered?: true,
+                       is_error: false,
+                       cut?: false,
+                       arguments: ["enabled", "limit"]
+                     }}
 
     assert call.result_bytes > 0
     assert_received {:telemetry, [:model_request, :stop], _second, %{step: 2, stop: :end_turn}}

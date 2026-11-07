@@ -443,6 +443,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
           draft={@draft}
           read_only={@read_only}
           masked={@masked}
+          tenant_id={@owner && @owner.tenant_id}
           target={@myself}
           dom_prefix={@dom_prefix}
         />
@@ -532,6 +533,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
         draft={@draft}
         read_only={@read_only}
         masked={@masked}
+        tenant_id={@owner && @owner.tenant_id}
         target={@myself}
         dom_prefix={@dom_prefix}
       />

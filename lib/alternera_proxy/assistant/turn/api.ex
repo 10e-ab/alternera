@@ -71,8 +71,10 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
       retry's own event follows, under the same step).
     * `[:alternera_proxy, :assistant, :tool_call, :stop]` — `:duration`
       (a card's wait included) and `:result_bytes`; metadata `:tool`,
-      `:offered?`, `:is_error` and `:cut?` (cut at the result cap); a
-      call that stayed nameless adds `:input_keys`.
+      `:offered?`, `:is_error`, `:cut?` (cut at the result cap) and
+      `:arguments`, the names of the arguments the call gave (sorted, no
+      values: the assistant eval tells a check with tests from one
+      without); a call that stayed nameless adds `:input_keys`.
     * `[:alternera_proxy, :assistant, :context, :cleared]` — `:results`,
       `:bytes_before` and `:bytes_after` (the messages, JSON): old tool
       results cleared to make room (`Turn.ContextClearing`).
@@ -634,13 +636,22 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
         tool: use.name,
         offered?: MapSet.member?(names, use.name),
         is_error: result.is_error,
-        cut?: String.contains?(result.content, "\n[Result cut at ")
+        cut?: String.contains?(result.content, "\n[Result cut at "),
+        arguments: argument_names(use)
       })
       |> nameless_keys(use)
     )
 
     result
   end
+
+  # A proxy tool takes its arguments under "input" (`card_details/3` reads
+  # them there too): the names are those inside it.
+  defp argument_names(%{input: %{"input" => %{} = args} = input}) when map_size(input) == 1,
+    do: args |> Map.keys() |> Enum.sort()
+
+  defp argument_names(%{input: %{} = input}), do: input |> Map.keys() |> Enum.sort()
+  defp argument_names(_use), do: []
 
   # A call that stays nameless carries the keys of its input (not the
   # values), so that the assistant eval can record what shape a local
@@ -664,6 +675,17 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
   end
 
   defp run_tool(spec, client, names, use) do
+    case ToolProfile.refusal(spec.config[:tools], use) do
+      nil ->
+        run_offered(spec, client, names, use)
+
+      text ->
+        Logger.info("[Assistant] refused #{use.name} under the #{spec.config[:tools]} profile")
+        tool_result(use, text, true)
+    end
+  end
+
+  defp run_offered(spec, client, names, use) do
     cond do
       not MapSet.member?(names, use.name) ->
         Logger.warning(

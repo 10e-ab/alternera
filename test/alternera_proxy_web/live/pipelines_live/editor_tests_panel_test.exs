@@ -234,7 +234,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTestsPanelTest do
     refute has_element?(view, "#pipeline-test-#{test.id}-accept")
   end
 
-  test "a viewer who sees recorded values masked sees a failure's values masked",
+  test "a viewer who sees recorded values masked sees a failure's values as tokens",
        %{conn: conn, tenant: tenant, admin: admin} do
     pipeline = add_pipeline(tenant, %{after: [set_header("tag", "X-Part", "1")]})
     ex = exchange(tenant, pipeline)
@@ -251,7 +251,15 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorTestsPanelTest do
     view |> element("#pipeline-tests-run-all") |> render_click()
 
     assert outcome(view, test) == "failed"
-    assert has_element?(view, "#pipeline-test-#{test.id}-failures", "**********")
-    refute has_element?(view, "#pipeline-test-#{test.id}-failures", "secret-2")
+    # Each value whole as its token: the viewer tells the value seen from
+    # the one expected without reading either.
+    assert has_element?(
+             view,
+             "#pipeline-test-#{test.id}-failures",
+             AlterneraProxy.MaskToken.token(tenant.id, "secret-2")
+           )
+
+    failures = view |> element("#pipeline-test-#{test.id}-failures") |> render()
+    refute failures =~ "secret-2"
   end
 end

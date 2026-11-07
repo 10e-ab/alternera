@@ -215,7 +215,7 @@ defmodule AlterneraProxyWeb.JsonApi.PipelineTestsApiTest do
       assert [%{id: ^run_id, trigger: :api, api_key_name: "Key " <> _}] = runs(ctx)
     end
 
-    test "a draft run is not stored, and its failures are masked for a test admin", ctx do
+    test "a draft run is not stored, and its failures show masked values as tokens", ctx do
       json =
         ctx.conn
         |> key_conn(ctx.tenant, :test_admin)
@@ -224,9 +224,10 @@ defmodule AlterneraProxyWeb.JsonApi.PipelineTestsApiTest do
 
       assert %{"stored" => false, "results" => [result]} = json
       assert result["outcome"] == "failed"
-      assert [%{"type" => "response_header", "expected" => "**********"} | _] = result["failures"]
-      # A reason quotes the values, so a masked viewer gets the note instead.
-      assert Enum.all?(result["failures"], &(&1["reason"] =~ "masked for you"))
+      # A value the tenant does not mask reads as it is; a masked one, such
+      # as the recorded Authorization header, only as its token.
+      assert [%{"type" => "response_header", "expected" => "1"} | _] = result["failures"]
+      refute Jason.encode!(result) =~ "s3cret"
       assert runs(ctx) == []
     end
 

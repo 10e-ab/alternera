@@ -149,6 +149,24 @@ defmodule AlterneraProxy.Testing.Assertions.ResponseBodyAssertionTest do
     end
   end
 
+  describe "evaluate/3 with not_contains operator" do
+    test "passes when the body lacks the substring" do
+      config = %{"operator" => "not_contains", "value" => "password"}
+      response = %{response_text_body: ~s({"user":"ann"})}
+
+      assert {:ok, result} = ResponseBodyAssertion.evaluate(config, %{}, response)
+      assert result.passed == true
+    end
+
+    test "fails when the body holds the substring" do
+      config = %{"operator" => "not_contains", "value" => "password"}
+      response = %{response_text_body: ~s({"user":"ann","password":"x"})}
+
+      assert {:error, reason} = ResponseBodyAssertion.evaluate(config, %{}, response)
+      assert reason.reason =~ "password"
+    end
+  end
+
   describe "evaluate/3 with json_path_equals operator" do
     test "passes when JSONPath extracts matching value" do
       config = %{
@@ -408,9 +426,10 @@ defmodule AlterneraProxy.Testing.Assertions.ResponseBodyAssertionTest do
       assert is_list(operators)
       assert "equals" in operators
       assert "contains" in operators
+      assert "not_contains" in operators
       assert "json_path_equals" in operators
       assert "json_schema" in operators
-      assert length(operators) == 4
+      assert length(operators) == 5
     end
   end
 

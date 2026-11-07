@@ -284,6 +284,61 @@ setting written beside `configuration:` instead of under it, because a
 save would drop it. `preview_pipeline` takes a text as `text`, to
 preview a change before it is saved.
 
+The text tools carry the pipeline's tests as well. `get_pipeline_text`
+returns them as `tests`, a YAML list with each test's name, request and
+expectations. `check_pipeline_text` runs the pipeline's stored tests on
+the text you check, and with `tests` the tests you write too, without
+saving anything, and answers `tests_passed` with each test's outcome and
+failing expectations. Write a test of the change you want first, then
+change the text until it passes:
+
+```yaml
+- name: sends X-Env
+  request: {method: GET, url: http://api.example/orders/1}
+  answers: [{kind: upstream, status_code: 200, response_body: '{"id":1}'}]
+  expectations:
+    assertions:
+      - {type: request_header, header_name: X-Env, operator: equals, value: staging}
+```
+
+`request` is what the client sends, `answers` what the upstream
+returns (200 with `{}` when left out), and `expectations` what must then
+be true. `save_pipeline_text` with the same `tests` runs them again,
+saves nothing unless every test, stored ones included, passes, and then
+saves the tests with the pipeline. A test named like a stored one
+changes only the fields it gives, so write its name and the
+expectations that change. An operator its assertion type does not take
+is refused on its line, naming the ones it does.
+
+Most pipelines start from a recorded exchange. `get_pipeline_text` with
+`exchange_id` (and no `pipeline_id`) returns a new pipeline that matches
+requests like it, a test of it in `tests`, and the exchange's request
+and recorded answers as `exchange`. The test names the exchange instead
+of copying it:
+
+```yaml
+- name: GET /orders/1
+  exchange: 0f0e4c1a-3b7d-4c55-9a51-2f6c3e1d8b90
+  expectations:
+    assertions:
+      - {type: response_body, operator: not_contains, value: internal_id}
+```
+
+`exchange:` gives the test the request the client sent and the answers
+the upstream and every call gave, so the test checks the change against
+what the upstream really answers. With `pipeline_id` as well, the text
+is that pipeline's instead. A test cannot run on a pipeline that does
+not get the request: when a pipeline of yours forwards it first, the
+result names that pipeline.
+
+A value masked for you reads as `masked:` and eight characters, the
+same for the same value wherever it appears, here and in the
+[Tests panel](pipeline-tests.md#masked-values-in-a-run). Written in an
+expectation, it stands for that value, so a test can say that the
+Authorization header reaches the upstream unchanged without anyone
+reading it. A test accepts only the values its exchange or the
+pipeline's stored tests hold, and not in a regex.
+
 `get_pipeline` also lists the pipeline's callers: the pipelines that
 call it, which keep it from being deleted. The pipeline format is
 `get_pipeline_guide`'s result rather than part of the `create_pipeline`

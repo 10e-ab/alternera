@@ -144,7 +144,8 @@ defmodule AlterneraProxy.Mcp.TestingTools do
       description """
       How to write a mock or a spy (`Mcp.TestGuide.brief/0`): the condition rows,
       a mock's answer and response_script, a spy's assertions, with
-      examples a test runs.
+      examples a test runs. Not for a pipeline test: that goes in tests on
+      check_pipeline_text.
       """
 
       run fn _input, _context -> {:ok, TestGuide.brief()} end
@@ -594,6 +595,9 @@ defmodule AlterneraProxy.Mcp.TestingTools do
       This copies the request and response data from a captured HTTP exchange
       to create a new mock or spy test. The test will be linked to the
       original exchange via created_from_request_id.
+
+      Not a pipeline test: to prove what a pipeline does to this request,
+      call get_pipeline_text with exchange_id.
       """
 
       argument :exchange_id, :string do

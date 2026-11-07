@@ -246,7 +246,12 @@ a level-three heading. `get_pipeline_guide` takes a `topic`
 opening and The sections with an index of the other `####` topics and
 their sizes (`PipelineGuide.topics/0` splits `format/0` at those
 headings); a topic's slug returns that section, `plugins` an index of
-the plugins, a shipped plugin's id that plugin's notes (for `script`
+the plugins, `recipes` whole pipelines each with a test that passes
+(`PipelineGuide.recipes/0`, from `mcp/docs/pipeline_recipes.md`: setting
+a request header, removing a response header and a JSON body field,
+answering without the upstream; `PipelineRecipesTest` runs each through
+`check_pipeline_text`, and the core's "Which step for which change"
+names it first), a shipped plugin's id that plugin's notes (for `script`
 followed by `Plugins.Script.brief/0`, a short guide to writing its Lua
 whose step and examples `ScriptBriefTest` runs), and `all` the whole
 `format/0`. The API backends' system prompt sends a model to the core
@@ -254,7 +259,10 @@ and the topics it needs, and `ContextBudgetTest` holds each to a size.
 `describe_pipelines` returns the same facts as data: with `plugin` the
 one entry of `Catalogue.describe/0`'s plugins, with `vocabulary` its
 vocabulary alone, and with neither all of it, which the JSON:API
-`describe` action also returns. `list_pipeline_plugins` is the short form of its plugin list
+`describe` action also returns. Under the assistant's compact tool
+profile a call with neither is answered with an error that names the
+recipes and `plugin` instead (`ToolProfile.refusal/2`): all of it is
+some 87 KB. `list_pipeline_plugins` is the short form of its plugin list
 (`Catalogue.installed/0`): one row per installed plugin with its `source`
 (`PluginRegistry.source/1`: `built_in`, `configured` or `experimental`)
 and the OTP application and version its module belongs to.
@@ -272,6 +280,59 @@ key written twice, on its second line, for every Text layout, and
 <<interception>>). `preview_pipeline` takes a
 text as `text` (`PipelineTextTools.preview_arguments/2`), read the same
 way; the JSON:API route has no such argument.
+The pipeline's tests travel with its text (`Mcp.PipelineTestsText`).
+`get_pipeline_text` with `exchange_id` starts from a recorded exchange:
+the text of the pipeline `PipelineFromExchange.seed/2` suggests (or of
+`pipeline_id`'s when given), the stored tests' text followed by an item
+`- name: <method> <path>`, `exchange: <id>` and an expectation of the
+recorded upstream status, and `exchange`, the request and each answer
+shown under the token scope with every body cut at 4,000 bytes
+(`PipelineTestApi.exchange_test/2`), with a `note` on how to use them.
+`get_pipeline_text` returns them as `tests`, a YAML list of the pipeline
+test editor's Text layout items (`Testing.PipelineTestText`) with the
+name, the request's method and URL and the expectations, as
+`PipelineTests.shown_test/3` shows them to the caller. A pipeline with no
+tests returns `tests` nil and `tests_template`
+(`PipelineTestsText.template/1`): one test shaped from the pipeline's
+host, method and path condition, with an upstream answer and two
+expectations to change, so that a model copies the shape rather than
+reading a guide for it. Its name, `what this test proves`, is refused on
+its line until the test is named for what it proves.
+`check_pipeline_text`
+runs the pipeline's enabled stored tests on the checked text, and with a
+`tests` argument the tests it writes too: each is read on its own lines
+(`PipelineTestText.parse/1`, then a name other than the template's, at least one assertion, a type
+`Assertions.Evaluator.types/0` knows, a header assertion's `header_name`, an
+`operator` where the type takes one and one it has
+(`Evaluator.operators/1`), no value shown as the mask value, and no token
+in a regex), laid
+over the stored test of the same name, so a field the text leaves out
+keeps its stored value, or over a new test of the pipeline
+(`PipelineTestDraft.new/1`). A test with an `exchange: <id>` line of its
+own is laid over the test `PipelineTestApi.exchange_test/2` draws from
+that exchange instead (`PipelineTestFromExchange.parts/3`, with no
+owner check, and `PipelineTestDraft.from_exchange_parts/1`): the
+request as the client sent it and an answer per recorded call, so the
+test writes only expectations. A token (`masked:` and eight hex digits,
+see <<recording>>) in a test's fields is replaced by its value
+(`PipelineTestsText.resolve/4`), from the hidden values of the
+pipeline's stored tests and of the exchanges the tests name and from
+nothing else; any other token is refused on its line. The tests are then
+run unsaved
+(`PipelineTestApi.run_unsaved/3`, the writer's right to run tests
+required) on the tenant's pipelines with the text in place of the
+stored pipeline; a new pipeline runs under an id made up for the run.
+The result adds `tests_passed` and, per test, its outcome, its failing
+expectations masked as `run_pipeline_tests_on_draft` masks them, and why
+an outcome compared nothing (the host pattern or condition that did not
+match, the pipeline that answered first, a call with no answer).
+A caller who may check a text but not run tests (a `log_viewer` key)
+gets the check without the stored tests, and is refused when it writes
+`tests`. `save_pipeline_text` with `tests` runs the same check before the save,
+refuses the save unless every test passes, and after the pipeline saves
+the tests it wrote (`PipelineTestDraft.save/5`), their answers moved from
+the run's id to the saved pipeline's; a test that then fails to save is
+reported beside the saved pipeline. Without `tests` a save runs no test.
 `get_test_guide` is the same for mocks and spies: `Mcp.TestGuide.brief/0`,
 the text of `lib/alternera_proxy/mcp/docs/test_brief.md` (the condition
 rows, a mock's answer and its `response_script`, a spy's assertions),

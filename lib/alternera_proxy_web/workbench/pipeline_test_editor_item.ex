@@ -65,6 +65,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
 
   @behaviour AlterneraProxyWeb.Workbench.Item
 
+  alias AlterneraProxy.DataMasker
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Testing.PipelineTest
@@ -182,7 +183,8 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorItem do
   # The test with its recorded values as an export shows them under
   # `scope`: the input, the expectations, the seed and the answers.
   defp shown_test(test, tenant_id, scope) do
-    shown = PipelineTests.shown_test(test, tenant_id, scope)
+    # A masked value as its token, which the run's failures show too.
+    shown = PipelineTests.shown_test(test, tenant_id, DataMasker.tokenized(scope, tenant_id))
 
     stubs =
       Enum.zip_with(test.stubs, shown["stubs"], fn stub, shown_stub ->

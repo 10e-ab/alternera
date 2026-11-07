@@ -200,7 +200,22 @@ with `scripts/assistant_spike.sh`:
   the pipeline on the user's page included, a change goes through the
   pipeline's text (`get_pipeline_text`, `check_pipeline_text`,
   `save_pipeline_text`) or `create_pipeline` and `update_pipeline`, each
-  save with its card. `Mcp.DraftGuard` lets a save through a draft only
+  save with its card. The prompt asks it to write first a pipeline test
+  of what the user asked for and pass it as `tests` to
+  `check_pipeline_text` until `tests_passed`, then to save with the same
+  tests, so the save runs them again and keeps them. Starting from an
+  exchange, it calls `get_pipeline_text` with `exchange_id`, whose test
+  carries the exchange's real request and answers, so the agent's test
+  does not prove an answer it made up. The page context says so when an
+  exchange is selected and the user may read its data
+  (`PageContext.where/2`): a local model left to find that way read the
+  guide four to sixteen times and took it in one run of six. Under the
+  compact tool profile a `save_pipeline_text` of a new pipeline without
+  `tests` is answered with an error before any card
+  (`ToolProfile.refusal/2`), which asks for the tests that passed the
+  check, or `create_pipeline` when the user asked for no test: a local
+  model that had checked its tests saved the text alone, and the pipeline
+  landed without them. `Mcp.DraftGuard` lets a save through a draft only
   the user's own clients are in with no unsaved changes, and the open
   editor takes the saved pipeline. When a save is refused with
   `editing_session_open` the agent does not retry but says who has it
@@ -211,7 +226,9 @@ with `scripts/assistant_spike.sh`:
   A `save_pipeline_text` card (`Assistant.PipelineSaveCard`) names the
   pipeline and shows the changed lines of its text against the stored
   one, each hunk led by the unchanged line before it, at most 12; a new
-  pipeline shows its whole text.
+  pipeline shows its whole text. A save with `tests` names them on the
+  card's target line, read from their `name:` lines, and says the save
+  goes through only if they and the stored tests pass.
 * `--mcp-config <file>`: the turn writes it beside the prompt file
   (`<turn>.mcp.json`) in a folder it makes 0700, sets the file to 0600
   before the key is written, and removes it when the turn ends (a failed
@@ -482,11 +499,17 @@ kind ran. A worker process runs the loop:
   carries the core tools of `ToolProfile.core/0`, the ones that read and
   change pipelines (as YAML text: the JSON tools `get_pipeline`,
   `create_pipeline`, `update_pipeline` and `validate_pipeline`, 14 KB of
-  definitions, are left to `find_tools`), mocks and variables and search
-  the user guide; then the tools of the page's area
+  definitions, are left to `find_tools`), mocks and variables (the user
+  guide's `search_user_docs` and `get_user_doc` are left to `find_tools`
+  too: a model building a pipeline read pages of some 11 KB where the
+  pipeline guide's `recipes` topic says the same in a few hundred bytes);
+  then the tools of the page's area
   (`ToolProfile.area/1` on the page context, which
   `ConversationServer` puts in the turn's spec as `:area`): the traffic
-  search and exchange tools on the monitor and search, test executions on
+  search and exchange tools on the monitor and search (not
+  `create_pipeline_from_exchange`: from an exchange, `get_pipeline_text`
+  with `exchange_id` gives the pipeline and a test of it, and a local
+  model offered both took the one without the test), test executions on
   the tests page, a pipeline's tests, executions and releases on the
   pipelines page (the review tools with a review item open), and on the
   tenant page the tools of its tab (reverse sites, certificates,
@@ -626,9 +649,10 @@ prompt, the prefix every request opens with; `[..., :model_request,
 text and the tokens it read, read from cache and wrote (nil where the
 provider reports none), or `:exception` with the reason when the call
 failed; `[..., :tool_call, :stop]` per tool call, with its duration (a
-card's wait included), the result's bytes and whether it was an error,
-offered at all, or cut at the result cap (a call that stayed nameless
-adds `:input_keys`, the keys of its input without their values); and
+card's wait included), the result's bytes, whether it was an error,
+offered at all, or cut at the result cap, and `:arguments`, the names of
+the arguments the call gave without their values (a call that stayed
+nameless adds `:input_keys`, the keys of its input); and
 `[..., :turn, :stop]` with
 the turn's duration, steps and result. Nothing in the proxy attaches a
 handler; the CLI backend reports none, since the CLI runs its own loop.
@@ -645,9 +669,16 @@ not pass yet gets one follow-up, "Yes, go ahead and save it.", since the
 assistant asks before it saves. Each result is one JSON line under
 `tmp/assistant_eval/`, with the events' totals, each tool call's time
 and result bytes, the input keys of any call that stayed nameless, and
-the machine's power mode and load average; the summary names any tool
-result of 20,000 bytes or more, since it rides along in every later
-request of the turn. `AssistantEval.ReferenceTest`, in the suite,
+the machine's power mode and load average. From the calls in order and
+their argument names (`AssistantEval.work/1`) it counts the pipeline
+saves, those a preview or a test run checked since the save before
+(`checked_saves`), those a test run checked (`tested_saves`: a
+`check_pipeline_text` or `save_pipeline_text` with `tests`, or
+`run_pipeline_tests_on_draft`), the test saves and the guide reads; a
+task's check judges the outcome only, and these say whether the agent
+knew it was right before it saved. The summary names any tool result of
+20,000 bytes or more, since it rides along in every later request of the
+turn, and each passing task with a pipeline save nothing checked. `AssistantEval.ReferenceTest`, in the suite,
 applies each task's reference solution to show its check fails before it
 and passes after.
 

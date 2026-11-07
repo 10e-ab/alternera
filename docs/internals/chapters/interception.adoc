@@ -2960,7 +2960,9 @@ The outcome is one of these:
   never its caller's. `run/3` drops the private store itself afterwards,
   whether the run ended or was killed;
 * `:stopped_matching` when the owner is not among the applied pipelines,
-  naming the host pattern or the first condition that fails;
+  naming the host pattern or the first condition that fails, or, when
+  they all hold, the pipelines that ran (`ran_first`): one of them
+  forwarded the request before the owner's turn;
 * `:answered_by_another` when another pipeline's answer came before the
   owner's;
 * otherwise `:passed` or `:failed` from `TestRun.Compare`.
@@ -3064,9 +3066,19 @@ and the MCP tools in `Mcp.PipelinesTools`, one tool per route, so both
 answer the same. The routes are generic actions on `PipelineTest` and
 `PipelineTestRun` returning a map: a resource route would serialise the
 stored input, stubs and expectations, which must reach a masked caller
-masked. Recorded values go out under `MaskingAccess.scope/2`
-(`PipelineTests.shown_test/3`, the export's view; a failure's expected
-and actual value become the mask). Reads need membership, as reading
+masked. Recorded values go out under `MaskingAccess.scope/2` made a
+token scope (`DataMasker.tokenized/2`, see <<recording>>): a test read
+through `PipelineTests.shown_test/3` shows each masked value as its
+token. A failure of a run with the test at hand is shown with the
+values `PipelineTests.hidden_values/2` finds in the test (input, answers,
+seed, expectations) replaced by their tokens in its reason, expected and
+actual value, and so is either side of a header assertion on a header
+the tenant masks; the rest reads as it is, as the preview shows a
+request after the pipeline, and a failing body's `paths` are kept. A
+stored run's failure, whose test is not read, gets the mask value and
+the masked note, as before. The Tests panel and the test tab show a
+masked viewer each expected and actual value whole as its token
+(`TestsPanel.result_detail/1` with `tenant_id`). Reads need membership, as reading
 tests does; a write, a run or a verdict asks `PipelineTest`'s create
 policy first (`Ash.can?/2` on a changeset carrying the tenant), so a
 key's role is capped as everywhere. A run on the saved pipelines is

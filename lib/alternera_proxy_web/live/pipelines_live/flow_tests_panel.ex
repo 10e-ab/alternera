@@ -331,6 +331,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTestsPanel do
           dom_id={@row_id}
           result={@result}
           masked={@tests.masked?}
+          tenant_id={@test.tenant_id}
         />
         <section id={"#{@id}-test-panel-actions"} class="space-y-2">
           <div class="flex flex-wrap items-center gap-1.5">

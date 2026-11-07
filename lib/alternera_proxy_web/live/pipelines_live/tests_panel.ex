@@ -100,6 +100,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
   alias AlterneraProxy.Accounts.User
   alias AlterneraProxy.DataMasker
   alias AlterneraProxy.MaskingAccess
+  alias AlterneraProxy.MaskToken
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Testing.PipelineTest
   alias AlterneraProxy.Testing.PipelineTests
@@ -1432,7 +1433,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
         </p>
       </.callout>
 
-      <.result_detail :if={@result} dom_id={@dom_id} result={@result} masked={@masked} />
+      <.result_detail
+        :if={@result}
+        dom_id={@dom_id}
+        result={@result}
+        masked={@masked}
+        tenant_id={@test.tenant_id}
+      />
 
       <.history
         :if={@history_open}
@@ -1550,13 +1557,17 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
   expectations that did not hold (type and why, with the expected and
   actual values folded under the why), the
   sentence `describe/1` gives for any other outcome but a pass. The values
-  are recorded traffic, shown as the mask token when `masked`. The
+  are recorded traffic, shown as the mask token when `masked`: each
+  value whole as its token (`AlterneraProxy.MaskToken`) given `tenant_id`,
+  so that a masked viewer still tells a value that changed from one that
+  did not and from none, else as `**********`. The
   pipeline test editor (`Workbench.PipelineTestEditorItem`) adds a cell of
   its own to each failing row (`failure_actions`, given the failure).
   """
   attr :dom_id, :string, required: true
   attr :result, :map, required: true
   attr :masked, :boolean, default: true
+  attr :tenant_id, :string, default: nil, doc: "for a masked value's token"
 
   slot :failure_actions, doc: "a last cell per failing row, given the failure (`:let`)"
 
@@ -1608,12 +1619,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
                   label="Expected"
                   value={failure[:expected]}
                   masked={@masked}
+                  tenant_id={@tenant_id}
                 />
                 <.failure_value
                   id={"#{@dom_id}-failure-#{index}-actual"}
                   label="Actual"
                   value={failure[:actual]}
                   masked={@masked}
+                  tenant_id={@tenant_id}
                 />
               </div>
             </details>
@@ -1641,6 +1654,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
   attr :label, :string, required: true
   attr :value, :any, required: true
   attr :masked, :boolean, required: true
+  attr :tenant_id, :string, default: nil
 
   # An expected or actual value: JSON or XML whole in the body viewer, with
   # its formatting and copy button; anything else a line cut for the table.
@@ -1671,10 +1685,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestsPanel do
   defp failure_value(assigns) do
     ~H"""
     <.alternera_detail_list layout="inline" size="xs" label_width="w-16">
-      <:item label={@label} class="min-w-0 font-mono break-all">{DataMasker.mask_value()}</:item>
+      <:item label={@label} class="min-w-0 font-mono break-all">
+        {masked_value(@value, @tenant_id)}
+      </:item>
     </.alternera_detail_list>
     """
   end
+
+  # A masked value whole as its token, which says whether two values are
+  # the same one; nothing seen reads as such.
+  defp masked_value(nil, _tenant_id), do: "(none)"
+  defp masked_value(_value, nil), do: DataMasker.mask_value()
+
+  defp masked_value(value, tenant_id),
+    do: MaskToken.token(tenant_id, payload_text(value) || to_string(value))
 
   defp payload_text(value) when is_binary(value), do: value
 

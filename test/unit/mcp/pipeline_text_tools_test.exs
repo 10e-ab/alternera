@@ -109,6 +109,49 @@ defmodule AlterneraProxy.Mcp.PipelineTextToolsTest do
     assert message(result) =~ "line 7: before is written twice (lines 6 and 7)"
   end
 
+  test "a pipeline without tests comes with a test to fill in, refused as it stands", ctx do
+    text =
+      String.replace(@orders, "implementation:", """
+      conditions:
+        - {type: method, operator: equals, value: GET}
+        - {type: path, operator: template, pattern: "/orders/{id}"}
+      implementation:\
+      """)
+
+    {:ok, %{pipeline_id: id}} = run(ctx, :save_pipeline_text, %{text: text})
+
+    assert {:ok, %{tests: nil, tests_template: template, note: note}} =
+             run(ctx, :get_pipeline_text, %{pipeline_id: id})
+
+    assert template =~ "request: {method: GET, url: http://api.shop.example/orders/1}"
+    assert note =~ "pass it as tests"
+
+    assert message(
+             run(ctx, :check_pipeline_text, %{pipeline_id: id, text: text, tests: template})
+           ) =~
+             "line 1: This is the template's name"
+
+    named =
+      template
+      |> String.replace("what this test proves", "orders answer 200")
+      |> String.replace(~r/\n.*X-Example.*/, "")
+
+    assert {:ok, %{tests_passed: true}} =
+             run(ctx, :check_pipeline_text, %{pipeline_id: id, text: text, tests: named})
+  end
+
+  test "get_pipeline_text without an id names exchange_id", ctx do
+    assert message(run(ctx, :get_pipeline_text, %{})) =~ "or exchange_id to start a new pipeline"
+  end
+
+  test "tests written into the text are pointed to the tests argument", ctx do
+    text = @orders <> "tests:\n  - name: x\n"
+    result = run(ctx, :check_pipeline_text, %{text: text})
+
+    assert message(result) =~ ~s(Unknown field "tests")
+    assert message(result) =~ "pass them as the tests argument"
+  end
+
   test "a step the save check refuses is named on the line of its id", ctx do
     {:ok, %{pipeline_id: id}} = run(ctx, :save_pipeline_text, %{text: @orders})
 

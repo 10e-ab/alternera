@@ -33,14 +33,17 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
   alias AlterneraProxy.DataMasker
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.MaskingAccess
+  alias AlterneraProxy.MaskToken
   alias AlterneraProxy.Partition.UUIDv7
   alias AlterneraProxy.Pipelines.ApiActions
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.Testing.Assertions.Evaluator
   alias AlterneraProxy.Testing.Errors.Settled
   alias AlterneraProxy.Testing.Errors.StaleTest
   alias AlterneraProxy.Testing.Hooks
   alias AlterneraProxy.Testing.PipelineTest
+  alias AlterneraProxy.Testing.PipelineTestDraft
   alias AlterneraProxy.Testing.PipelineTestFromExchange
   alias AlterneraProxy.Testing.PipelineTestResult
   alias AlterneraProxy.Testing.PipelineTestRun
@@ -125,7 +128,10 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
 
   defp view(test, context, tenant_id) do
     test
-    |> PipelineTests.shown_test(tenant_id, scope(context, tenant_id))
+    |> PipelineTests.shown_test(
+      tenant_id,
+      DataMasker.tokenized(scope(context, tenant_id), tenant_id)
+    )
     |> Map.merge(%{
       "id" => test.id,
       "pipeline_id" => test.pipeline_id,
@@ -149,6 +155,100 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
         {:error, message} -> refused(:exchange_id, message)
       end
     end
+  end
+
+  @body_shown 4_000
+
+  @doc """
+  A test drawn from exchange `exchange_id` for any pipeline, saved or not,
+  the one written from the exchange included: nothing is saved. The
+  result holds
+
+    * `draft`, the new test's draft (`PipelineTestDraft.from_exchange_parts/1`):
+      the request as the client sent it and the recorded answers, with
+      the values as stored;
+    * `hidden`, the values of those the caller sees masked, each of which
+      a token stands for (`MaskToken`);
+    * `shown`, the request and the answers as the caller may see them, a
+      masked value as its token, each body cut at #{@body_shown} bytes.
+
+  Reading the exchange needs the right to read traffic, as reading it
+  anywhere else does.
+  """
+  @spec exchange_test(String.t(), map()) :: {:ok, map()} | {:error, term()}
+  def exchange_test(exchange_id, context) do
+    with {:ok, tenant_id} <- tenant(context),
+         {:ok, exchange} <- read_exchange(exchange_id, context, tenant_id) do
+      case PipelineTestFromExchange.parts(exchange, context.actor, tenant_id) do
+        {:ok, parts} ->
+          scope = DataMasker.tokenized(scope(context, tenant_id), tenant_id)
+
+          {:ok,
+           %{
+             # Named by the path alone: the query may hold a masked value.
+             draft:
+               parts
+               |> PipelineTestDraft.from_exchange_parts()
+               |> Map.put(
+                 "name",
+                 "#{parts.input["method"]} #{URI.parse(parts.input["url"] || "").path || "/"}"
+               ),
+             hidden: PipelineTests.hidden_values(parts, scope),
+             shown: shown_parts(parts, tenant_id, scope)
+           }}
+
+        {:error, message} ->
+          refused(:exchange_id, message)
+      end
+    end
+  end
+
+  defp read_exchange(exchange_id, context, tenant_id) do
+    case Ash.get(HttpExchange, exchange_id, actor: context.actor, tenant: tenant_id) do
+      {:ok, exchange} -> {:ok, exchange}
+      {:error, %Ash.Error.Invalid{}} -> not_found(HttpExchange, exchange_id)
+      {:error, error} -> failed("read exchange #{exchange_id}", error)
+    end
+  end
+
+  defp shown_parts(%{input: input, stubs: stubs}, tenant_id, scope) do
+    %{
+      request: %{
+        method: input["method"],
+        url: DataMasker.shown_url(input["url"], tenant_id, scope),
+        headers: DataMasker.shown_headers(input["headers"] || %{}, tenant_id, scope),
+        body: shown_body_text(input["body"], tenant_id, scope)
+      },
+      answers:
+        Enum.map(stubs, fn stub ->
+          %{
+            kind: to_string(stub.kind),
+            step_id: Map.get(stub, :step_id),
+            ordinal: Map.get(stub, :ordinal),
+            status_code: stub.status_code,
+            headers: DataMasker.shown_headers(stub.response_headers || %{}, tenant_id, scope),
+            body: shown_body_text(Map.get(stub, :response_text_body), tenant_id, scope)
+          }
+          |> Map.reject(fn {_key, value} -> is_nil(value) end)
+        end)
+    }
+  end
+
+  defp shown_body_text(nil, _tenant_id, _scope), do: nil
+  defp shown_body_text("", _tenant_id, _scope), do: nil
+
+  defp shown_body_text(body, tenant_id, scope) do
+    if String.valid?(body),
+      do: cut_body(DataMasker.shown_body(body, tenant_id, scope)),
+      else: "(binary, #{byte_size(body)} bytes)"
+  end
+
+  defp cut_body(shown) do
+    if byte_size(shown) > @body_shown,
+      do:
+        String.slice(shown, 0, @body_shown) <>
+          "\n… (#{byte_size(shown)} bytes in all; the test keeps the whole body)",
+      else: shown
   end
 
   defp owner(%{pipeline_id: id}, _exchange_id, _context, _tenant_id) when is_binary(id),
@@ -336,7 +436,7 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
 
   # A stored result: JSON already, its failures masked.
   defp stored_view(row, context, tenant_id) do
-    masked? = scope(context, tenant_id) != :unmasked
+    hiding = if scope(context, tenant_id) == :unmasked, do: :unmasked, else: :stars
     detail = row.detail || %{}
 
     %{
@@ -344,7 +444,7 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
       pipeline_id: row.pipeline_id,
       outcome: row.outcome,
       duration_us: row.duration_us,
-      failures: Enum.map(List.wrap(detail["failed"]), &shown_failure(&1, masked?)),
+      failures: Enum.map(List.wrap(detail["failed"]), &shown_failure(&1, hiding)),
       detail: Map.drop(detail, ["failed"])
     }
   end
@@ -383,9 +483,114 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
     end
   end
 
+  @doc "The assertion types a pipeline test's expectations may have."
+  @spec assertion_types() :: [String.t()]
+  def assertion_types, do: Evaluator.types()
+
+  @doc "The operators an assertion of `type` takes (`Evaluator.operators/1`)."
+  @spec assertion_operators(String.t()) :: [String.t()] | nil
+  def assertion_operators(type), do: Evaluator.operators(type)
+
+  @doc """
+  The tests of `pipeline_id`, their stubs loaded, in the order they were
+  made: what `run_unsaved/3` runs beside the tests a caller writes.
+  """
+  @spec pipeline_tests(String.t(), map()) :: {:ok, [PipelineTest.t()]} | {:error, term()}
+  def pipeline_tests(pipeline_id, context) do
+    with {:ok, tenant_id} <- tenant(context),
+         {:ok, tests} <- read_tests(%{pipeline_id: pipeline_id}, context, tenant_id),
+         do: {:ok, Enum.map(tests, &load_stubs(&1, tenant_id))}
+  end
+
+  @doc """
+  Runs `tests`, `PipelineTest`s saved or not with their stubs in place,
+  on `pipelines` (stored form, the caller's unsaved pipeline among them):
+  the check `save_pipeline_text` and `check_pipeline_text` run
+  (`Mcp.PipelineTestsText`). Nothing is stored. Each result is the test's
+  name, its outcome, its failing expectations (masked as `run_draft/2`
+  masks them) and, for an outcome that compared nothing, why: a verdict
+  in a few lines, not the run's whole record.
+  """
+  @spec run_unsaved([PipelineTest.t()], [map()], map()) :: {:ok, [map()]} | {:error, term()}
+  def run_unsaved(tests, pipelines, context) do
+    with {:ok, tenant_id} <- tenant(context),
+         :ok <- writer(context, tenant_id, "run pipeline tests") do
+      {:ok,
+       Enum.map(tests, fn test ->
+         result = PipelineTests.run(test, tenant_id, pipelines: pipelines)
+         hiding = hiding(test, context, tenant_id)
+         detail = result.detail || %{}
+
+         %{
+           name: test.name,
+           outcome: result.outcome,
+           # A field the assertion reports no value for is left out: a
+           # model reads "actual: nil" as the value seen.
+           failures:
+             Enum.map(
+               List.wrap(detail[:failed]),
+               &(&1 |> shown_failure(hiding) |> Map.reject(fn {_key, value} -> is_nil(value) end))
+             )
+         }
+         |> Map.merge(why(result.outcome, detail))
+       end)}
+    end
+  end
+
+  defp why(:stopped_matching, detail) do
+    %{
+      reason:
+        case {detail[:condition], detail[:ran_first]} do
+          {nil, [_ | _] = ran_first} ->
+            "The pipeline's host and conditions hold, but #{Enum.join(ran_first, ", ")} " <>
+              "ran first and forwarded the request, so this pipeline never ran: give it a " <>
+              "lower priority number than those, or narrow theirs."
+
+          {%{kind: "host", host_pattern: pattern}, _ran_first} ->
+            "The pipeline does not take the test's request: its host pattern " <>
+              "#{inspect(pattern)} does not match the request's host."
+
+          {%{kind: "private"}, _ran_first} ->
+            "The pipeline is private: it takes no request of its own."
+
+          {%{} = condition, _ran_first} when map_size(condition) > 1 ->
+            "The pipeline does not take the test's request: the condition " <>
+              "#{inspect(plain(condition))} does not hold."
+
+          _other ->
+            "The pipeline does not take the test's request."
+        end
+    }
+  end
+
+  defp why(:answered_by_another, detail),
+    do: %{
+      reason:
+        "Pipeline #{detail[:pipeline_name] || detail[:pipeline_id]} answered the request " <>
+          "before this one ran."
+    }
+
+  defp why(:disabled, _detail),
+    do: %{reason: "The pipeline is disabled, so its tests do not run it."}
+
+  defp why(:error, %{reason: :no_stub_for_call} = detail),
+    do: %{
+      reason:
+        "Step #{detail[:step_id]} made a call the test has no answer for: add one under " <>
+          "answers (kind: call, step_id: #{detail[:step_id]})."
+    }
+
+  defp why(:error, %{reason: :timeout, limit_ms: ms}),
+    do: %{reason: "The run took longer than #{ms} ms."}
+
+  defp why(:error, detail),
+    do: %{reason: detail[:message] || "The run failed: #{inspect(plain(detail))}"}
+
+  defp why(_outcome, _detail), do: %{}
+
   # A run's result as it came: its failures masked.
   defp run_view(test, result, context, tenant_id) do
-    masked? = scope(context, tenant_id) != :unmasked
+    hiding = hiding(test, context, tenant_id)
     detail = result.detail || %{}
 
     %{
@@ -393,15 +598,59 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
       name: test.name,
       outcome: result.outcome,
       duration_us: Map.get(result, :duration_us),
-      failures: Enum.map(List.wrap(detail[:failed]), &shown_failure(&1, masked?)),
+      failures: Enum.map(List.wrap(detail[:failed]), &shown_failure(&1, hiding)),
       detail: detail |> Map.drop([:failed]) |> plain()
     }
   end
 
-  # A reason quotes both values ("expected '36', got '50'"), so a masked
-  # viewer gets the note the Tests panel shows in its place, and no body
-  # paths either.
-  defp shown_failure(failure, true = _masked?) do
+  # How a failure of `test` is shown to the caller: as it is, or with each
+  # value the caller sees masked in the test replaced by its token
+  # (`MaskToken`), whose dictionary is built once per test.
+  defp hiding(test, context, tenant_id) do
+    case scope(context, tenant_id) do
+      :unmasked ->
+        :unmasked
+
+      scope ->
+        tokens = DataMasker.tokenized(scope, tenant_id)
+        test = with_stubs(test, tenant_id)
+
+        {:tokens, tenant_id,
+         MaskToken.dictionary(tenant_id, PipelineTests.hidden_values(test, tokens)),
+         test.expectations}
+    end
+  end
+
+  defp with_stubs(%PipelineTest{stubs: stubs} = test, _tenant_id) when is_list(stubs), do: test
+  defp with_stubs(%PipelineTest{} = test, tenant_id), do: load_stubs(test, tenant_id)
+  defp with_stubs(test, _tenant_id), do: test
+
+  # A reason quotes both values ("expected '36', got '50'"). Shown with
+  # tokens, each value the viewer sees masked in the test is its token,
+  # and so is either side of a header assertion on a header the tenant
+  # masks, whatever the pipeline wrote there; the rest reads as it is, as
+  # the preview shows a request after the pipeline. Where the test is not
+  # at hand (a stored result), a masked viewer gets the note the Tests
+  # panel shows in its place, and no body paths either.
+  defp shown_failure(failure, {:tokens, tenant_id, dictionary, expectations}) do
+    shown = shown_failure(failure, :unmasked)
+
+    dictionary =
+      if masked_header?(assertion_of(expectations, failure_get(failure, :id)), tenant_id),
+        do:
+          Map.merge(
+            dictionary,
+            MaskToken.dictionary(tenant_id, [shown.expected, shown.actual])
+          ),
+        else: dictionary
+
+    shown
+    |> Map.update!(:reason, &MaskToken.hide(&1, dictionary))
+    |> Map.update!(:expected, &MaskToken.hide(&1, dictionary))
+    |> Map.update!(:actual, &MaskToken.hide(&1, dictionary))
+  end
+
+  defp shown_failure(failure, :stars) do
     %{
       type: to_string(Map.get(failure, :type) || Map.get(failure, "type")),
       reason: "The values are recorded traffic, masked for you.",
@@ -410,7 +659,7 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
     }
   end
 
-  defp shown_failure(failure, false = _masked?) do
+  defp shown_failure(failure, :unmasked) do
     get = fn key -> Map.get(failure, key) || Map.get(failure, to_string(key)) end
 
     %{
@@ -421,6 +670,20 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
     }
     |> then(&if(paths = get.(:paths), do: Map.put(&1, :paths, paths), else: &1))
   end
+
+  defp failure_get(failure, key), do: Map.get(failure, key) || Map.get(failure, to_string(key))
+
+  defp assertion_of(%{} = group, id) when is_binary(id) do
+    Enum.find(List.wrap(group["assertions"]), &(&1["id"] == id)) ||
+      Enum.find_value(List.wrap(group["groups"]), &assertion_of(&1, id))
+  end
+
+  defp assertion_of(_group, _id), do: nil
+
+  defp masked_header?(%{"header_name" => name}, tenant_id) when is_binary(name),
+    do: DataMasker.hidden_values({:headers, %{name => "x"}}, tenant_id) != []
+
+  defp masked_header?(_assertion, _tenant_id), do: false
 
   # -- the review (FR-068) -------------------------------------------------
 
@@ -452,7 +715,7 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
     with {:ok, tenant_id} <- tenant(context),
          {:ok, test} <- fetch(id, context, tenant_id) do
       result = PipelineTests.run(test, tenant_id)
-      masked? = scope(context, tenant_id) != :unmasked
+      hiding = hiding(test, context, tenant_id)
 
       {:ok,
        %{
@@ -461,7 +724,7 @@ defmodule AlterneraProxy.Testing.PipelineTestApi do
          failures:
            for failure <- List.wrap((result.detail || %{})[:failed]) do
              failure
-             |> shown_failure(masked?)
+             |> shown_failure(hiding)
              |> Map.put(
                :ignorable,
                Enum.map(PipelineTests.ignorable(test, failure), &field_view/1)

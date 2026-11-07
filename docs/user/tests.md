@@ -710,7 +710,7 @@ and the operators the editor offers:
 | `status_code` | equals, not_equals, one_of (comma-separated), in_range |
 | `response_time` | less_than, less_than_or_equal, in milliseconds |
 | `response_header`, `request_header` | exists, not_exists, equals, contains, matches_regex |
-| `response_body` | equals, contains, json_path_equals, json_schema |
+| `response_body` | equals, contains, not_contains, json_path_equals, json_schema |
 | `request_body` | is_empty, not_empty, equals, contains, matches_regex, json_path_equals, json_schema |
 | `request_method` | equals, one_of |
 | `request_query` | exists, not_exists, equals, contains |

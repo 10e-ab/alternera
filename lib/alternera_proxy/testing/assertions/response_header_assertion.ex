@@ -80,7 +80,7 @@ defmodule AlterneraProxy.Testing.Assertions.ResponseHeaderAssertion do
     expected_value = Map.get(config, "value")
 
     with :ok <- validate_header_name_present(header_name),
-         :ok <- validate_headers_available(headers) do
+         :ok <- validate_headers_available(headers, operator) do
       dispatch_evaluation(operator, headers, header_name, expected_value)
     end
   end
@@ -93,11 +93,17 @@ defmodule AlterneraProxy.Testing.Assertions.ResponseHeaderAssertion do
 
   defp validate_header_name_present(_), do: :ok
 
-  defp validate_headers_available(headers) when headers == %{},
+  # An empty set of headers lacks every header: not_exists holds on it (a
+  # pipeline that removes a response's only header leaves one).
+  defp validate_headers_available(headers, "not_exists") when headers == %{}, do: :ok
+
+  defp validate_headers_available(headers, _operator) when headers == %{},
     do: {:error, "Response headers not available"}
 
-  defp validate_headers_available(nil), do: {:error, "Response headers not available"}
-  defp validate_headers_available(_headers), do: :ok
+  defp validate_headers_available(nil, _operator),
+    do: {:error, "Response headers not available"}
+
+  defp validate_headers_available(_headers, _operator), do: :ok
 
   defp dispatch_evaluation("exists", headers, header_name, _value),
     do: evaluate_exists(headers, header_name)

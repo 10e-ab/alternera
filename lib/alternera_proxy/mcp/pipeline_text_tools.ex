@@ -16,6 +16,24 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   A list the text leaves out is saved empty and `private` false, as the
   Text layout reads it; a scalar field left out (a description, a
   deadline) keeps its stored value on an update.
+
+  The pipeline's tests come with it (`Mcp.PipelineTestsText`):
+  `get_pipeline_text` returns them as text beside the pipeline's,
+  `check_pipeline_text` runs them on the checked text, the stored ones and
+  any written in `tests`, and `save_pipeline_text` with `tests` runs them
+  all before the save, saves nothing unless every one passes, and saves
+  the tests written after the pipeline. A save without `tests` saves the
+  pipeline as before.
+
+  `get_pipeline_text` with `exchange_id` starts from a recorded exchange,
+  the way a user usually starts: the text of a new pipeline that matches
+  requests like it (`Pipelines.PipelineFromExchange.seed/2`), or of the
+  stored pipeline with `pipeline_id`, and in `tests` a test drawn from the
+  exchange, written as an `exchange: <id>` line and an expectation of the
+  recorded status. The request and the recorded answers come as
+  `exchange`, a masked value as its token (`AlterneraProxy.MaskToken`), so
+  the agent writes what must be true against what the upstream really
+  answers, not against an answer it made up.
   """
 
   require Logger
@@ -24,13 +42,45 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   alias AlterneraProxy.ExportImport.PipelineText
   alias AlterneraProxy.Mcp.ErrorLog
   alias AlterneraProxy.Mcp.PipelinesTools
+  alias AlterneraProxy.Mcp.PipelineTestsText
   alias AlterneraProxy.Pipelines.Pipeline
+  alias AlterneraProxy.Pipelines.PipelineFromExchange
   alias AlterneraProxy.Pipelines.Validation
+  alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.Testing.PipelineTestApi
+  alias AlterneraProxy.Testing.PipelineTests
 
-  @doc "`get_pipeline_text`: the pipeline `pipeline_id` as text, with its `updated_at`."
+  @doc """
+  `get_pipeline_text`: the pipeline `pipeline_id` as text, with its
+  `updated_at` and its tests as text (`tests`, nil when it has none).
+  """
   @spec get(map(), map()) :: {:ok, map()} | {:error, String.t()}
+  def get(%{exchange_id: exchange_id} = arguments, context) when is_binary(exchange_id) do
+    with {:ok, exchange} <- exchange(exchange_id, context),
+         {:ok, pipeline} <- from_exchange(arguments[:pipeline_id], exchange, context),
+         {:ok, drawn} <- exchange_test(exchange_id, context) do
+      stored_tests = if pipeline.id, do: stored_tests_text(pipeline.id, context)
+
+      {:ok,
+       %{
+         pipeline_id: pipeline.id,
+         updated_at: Map.get(pipeline, :updated_at),
+         text: render(pipeline, context),
+         tests: (stored_tests || "") <> exchange_item(drawn.draft, exchange_id, exchange),
+         exchange: drawn.shown,
+         note:
+           "tests ends with a test drawn from this exchange: its exchange: line gives it the " <>
+             "request the client sent and the answers recorded below, so write only what must " <>
+             "be true once the pipeline does what the user asked, in its expectations. Then " <>
+             "check_pipeline_text with the text and these tests until tests_passed. A value " <>
+             "masked for you shows as masked:…; in an expectation it stands for that value."
+       }}
+    end
+  end
+
   def get(arguments, context) do
-    with {:ok, pipeline} <- stored(arguments[:pipeline_id], context) do
+    with {:ok, id} <- pipeline_id(arguments),
+         {:ok, pipeline} <- stored(id, context) do
       ids_to_names = context |> pipelines() |> Map.new(&{to_string(&1.id), &1.name})
 
       text =
@@ -38,7 +88,103 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
         |> Map.from_struct()
         |> PipelineText.render(ids_to_names)
 
-      {:ok, %{pipeline_id: pipeline.id, updated_at: pipeline.updated_at, text: text}}
+      {:ok,
+       pipeline.id
+       |> stored_tests_text(context)
+       |> with_tests(pipeline)
+       |> Map.merge(%{pipeline_id: pipeline.id, updated_at: pipeline.updated_at, text: text})}
+    end
+  end
+
+  # A pipeline with no tests gets one to fill in, shaped from it, so that a
+  # model copies the shape instead of reading a guide for it.
+  defp with_tests(tests, pipeline) when tests in [nil, ""] do
+    %{
+      tests: nil,
+      tests_template: PipelineTestsText.template(pipeline),
+      note:
+        "The pipeline has no tests. tests_template is one to fill in: name it for what it " <>
+          "proves, make its request one the pipeline takes and its expectations what the user " <>
+          "asked for, then pass it as tests (beside text) to check_pipeline_text and " <>
+          "save_pipeline_text."
+    }
+  end
+
+  defp with_tests(tests, _pipeline), do: %{tests: tests}
+
+  defp pipeline_id(arguments) do
+    case arguments[:pipeline_id] do
+      id when id in [nil, ""] ->
+        {:error,
+         "Give pipeline_id to read a pipeline, or exchange_id to start a new pipeline and a " <>
+           "test of it from a recorded exchange (such as the one the user selected)."}
+
+      id ->
+        {:ok, id}
+    end
+  end
+
+  defp render(pipeline, context) do
+    ids_to_names = context |> pipelines() |> Map.new(&{to_string(&1.id), &1.name})
+    pipeline |> Map.from_struct() |> PipelineText.render(ids_to_names)
+  end
+
+  defp exchange(id, context) do
+    case Ash.get(HttpExchange, id, actor: Map.get(context, :actor), tenant: context.tenant) do
+      {:ok, exchange} ->
+        {:ok, exchange}
+
+      {:error, error} ->
+        ErrorLog.log("read exchange #{id} for a pipeline text", error)
+        {:error, "Exchange #{id} not found"}
+    end
+  end
+
+  defp from_exchange(nil, exchange, context),
+    do: PipelineFromExchange.seed(exchange, context.tenant)
+
+  defp from_exchange(pipeline_id, _exchange, context), do: stored(pipeline_id, context)
+
+  defp exchange_test(exchange_id, context) do
+    case PipelineTestApi.exchange_test(exchange_id, context) do
+      {:ok, drawn} ->
+        {:ok, drawn}
+
+      {:error, %{__exception__: true} = error} ->
+        {:error, "No test can be drawn from exchange #{exchange_id}: #{Exception.message(error)}"}
+
+      {:error, error} ->
+        ErrorLog.log("draw a test from exchange #{exchange_id}", error)
+        {:error, "No test can be drawn from exchange #{exchange_id}"}
+    end
+  end
+
+  # The test drawn from the exchange as an item of the tests text: its
+  # name, its exchange, and the recorded status as the one expectation to
+  # start from.
+  defp exchange_item(draft, exchange_id, exchange) do
+    status =
+      Enum.find_value(draft["stubs"], exchange.status_code, fn stub ->
+        if stub["kind"] == "upstream", do: stub["status_code"]
+      end)
+
+    """
+    - name: #{draft["name"]}
+      exchange: #{exchange_id}
+      expectations:
+        assertions:
+          - {type: status_code, operator: equals, value: #{status}}
+    """
+  end
+
+  defp stored_tests_text(pipeline_id, context) do
+    case PipelineTestApi.pipeline_tests(to_string(pipeline_id), context) do
+      {:ok, tests} ->
+        PipelineTestsText.render(tests, context)
+
+      {:error, error} ->
+        ErrorLog.log("read the tests of pipeline #{pipeline_id} for its text", error)
+        nil
     end
   end
 
@@ -48,8 +194,10 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   """
   @spec check(map(), map()) :: {:ok, map()} | {:error, String.t()}
   def check(arguments, context) do
-    with {:ok, _fields, warnings} <- read_and_check(arguments, context),
-         do: {:ok, %{valid: true, warnings: warnings}}
+    with {:ok, fields, warnings} <- read_and_check(arguments, context),
+         {:ok, tested} <- tested(fields, arguments, context, "run") do
+      {:ok, Map.merge(%{valid: true, warnings: warnings}, verdict(tested))}
+    end
   end
 
   @doc """
@@ -57,10 +205,130 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   pipeline or over `pipeline_id`.
   """
   @spec save(map(), map()) :: {:ok, map()} | {:error, String.t()}
+  def save(%{tests: tests} = arguments, context) when is_binary(tests) do
+    with {:ok, fields, _warnings} <- read_and_check(arguments, context),
+         {:ok, tested} <- tested(fields, arguments, context, "saved"),
+         :ok <- all_passed(tested),
+         {:ok, saved} <- write(fields, arguments, context) do
+      tests = PipelineTestsText.save(tested.drafts, saved.pipeline_id, tested.run_id, context)
+      {:ok, Map.merge(saved, %{tests: tests, tests_run: tested.results})}
+    end
+  end
+
   def save(arguments, context) do
     with {:ok, fields, _warnings} <- read_and_check(arguments, context),
          do: write(fields, arguments, context)
   end
+
+  # The pipeline's tests run on `fields`: the stored ones, and those
+  # `arguments[:tests]` writes. `{:ok, nil}` when there are none.
+  defp tested(fields, arguments, context, done) do
+    given = arguments[:tests]
+
+    with {:ok, owner, stored_pipeline} <- run_owner(fields, arguments, context),
+         {:ok, stored} <- stored_tests(stored_pipeline, context),
+         {:ok, written} <- written_tests(given),
+         {:ok, written} <- PipelineTestsText.resolve(written, given, stored, context) do
+      if written == [] and stored == [] do
+        {:ok, nil}
+      else
+        drafts = PipelineTestsText.drafts(written, owner, stored)
+
+        case PipelineTestsText.run(drafts, owner, stored, context) do
+          {:ok, run} ->
+            {:ok,
+             Map.merge(run, %{
+               drafts: drafts,
+               run_id: if(stored_pipeline, do: nil, else: to_string(owner.id))
+             })}
+
+          # A reader who may check a text but not run tests: the stored
+          # tests are left out of a check that asked for none.
+          {:error, %Ash.Error.Forbidden{}} when written == [] ->
+            {:ok, nil}
+
+          {:error, message} when is_binary(message) ->
+            {:error, message <> "; nothing was #{done}."}
+
+          {:error, error} ->
+            ErrorLog.log("run the tests of a pipeline text", error)
+            {:error, "The tests could not run: #{error_message(error)}; nothing was #{done}."}
+        end
+      end
+    end
+  end
+
+  defp written_tests(nil), do: {:ok, []}
+  defp written_tests(text), do: PipelineTestsText.read(text)
+
+  # The pipeline the tests run on: the stored one with the text's fields
+  # over it, or a new one.
+  defp run_owner(fields, arguments, context) do
+    given =
+      for {key, value} <- fields,
+          not is_nil(value),
+          into: %{},
+          do: {String.to_existing_atom(key), value}
+
+    case arguments[:pipeline_id] do
+      nil ->
+        {:ok, PipelineTestsText.new_pipeline(given, context.tenant), nil}
+
+      id ->
+        with {:ok, pipeline} <- stored(id, context),
+             do: {:ok, pipeline |> PipelineTests.stored_form() |> Map.merge(given), pipeline}
+    end
+  end
+
+  defp stored_tests(nil, _context), do: {:ok, []}
+
+  defp stored_tests(pipeline, context) do
+    case PipelineTestApi.pipeline_tests(to_string(pipeline.id), context) do
+      {:ok, tests} ->
+        {:ok, tests}
+
+      {:error, error} ->
+        ErrorLog.log("read the tests of pipeline #{pipeline.id}", error)
+        {:error, "The pipeline's tests could not be read: #{error_message(error)}"}
+    end
+  end
+
+  defp verdict(nil), do: %{}
+
+  defp verdict(%{passed: passed, results: results}),
+    do: %{tests_passed: passed, tests: results}
+
+  defp all_passed(nil), do: :ok
+  defp all_passed(%{passed: true}), do: :ok
+
+  defp all_passed(%{results: results}) do
+    failing =
+      results
+      |> Enum.reject(&(&1.outcome == :passed))
+      |> Enum.map_join("\n", &failing_line/1)
+
+    {:error,
+     "Not every test passes on this text; nothing was saved. Change the pipeline, or a " <>
+       "test whose expectation the change makes wrong (by its name in tests), and save " <>
+       "again.\n" <> failing}
+  end
+
+  defp failing_line(%{name: name, test: which} = result) do
+    reasons =
+      case result do
+        %{reason: reason} -> [reason]
+        %{failures: failures} -> Enum.map(failures, &failure_line/1)
+      end
+
+    "- #{name} (#{which}): #{result.outcome}. " <> Enum.join(reasons, " ")
+  end
+
+  # The reason quotes what was seen; without one, the two values.
+  defp failure_line(%{type: type, reason: reason}) when is_binary(reason),
+    do: "#{type}: #{reason}."
+
+  defp failure_line(%{type: type} = failure),
+    do: "#{type}: expected #{inspect(failure[:expected])}, got #{inspect(failure[:actual])}."
 
   @doc """
   `preview_pipeline`'s arguments with `text` read into the fields it
@@ -125,8 +393,17 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
 
       {:error, diagnostics} ->
         {:error,
-         "The text does not read as a pipeline; nothing was #{done}.\n" <> lines(diagnostics)}
+         "The text does not read as a pipeline; nothing was #{done}.\n" <>
+           lines(diagnostics) <> tests_hint(diagnostics)}
     end
+  end
+
+  # A model that read the pipeline's text and its tests together writes the
+  # tests into the text; say where they go instead.
+  defp tests_hint(diagnostics) do
+    if Enum.any?(diagnostics, &String.starts_with?(&1.message, ~s(Unknown field "tests"))),
+      do: "\nThe tests are not part of the text: pass them as the tests argument, beside text.",
+      else: ""
   end
 
   defp save_check(text, fields, stored, context, done) do

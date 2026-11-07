@@ -1076,7 +1076,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
             </span>
           </label>
         </div>
-      <% @operator == "contains" -> %>
+      <% @operator in ["contains", "not_contains"] -> %>
         <textarea
           name="value"
           phx-blur="update_assertion_value"
@@ -1276,7 +1276,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
     do: ["exists", "not_exists", "equals", "contains", "matches_regex"]
 
   def get_operators_for_type("response_body"),
-    do: ["equals", "contains", "json_path_equals", "json_schema"]
+    do: ["equals", "contains", "not_contains", "json_path_equals", "json_schema"]
 
   # Request assertion types
   def get_operators_for_type("request_header"),
@@ -1354,6 +1354,7 @@ defmodule AlterneraProxyWeb.Components.AssertionBuilder do
   def format_operator_label("exists"), do: "Exists"
   def format_operator_label("not_exists"), do: "Does Not Exist"
   def format_operator_label("contains"), do: "Contains"
+  def format_operator_label("not_contains"), do: "Does Not Contain"
   def format_operator_label("matches_regex"), do: "Matches Regex"
   def format_operator_label("matches"), do: "Matches"
   def format_operator_label("is_empty"), do: "Is Empty"

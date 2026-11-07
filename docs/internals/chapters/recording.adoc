@@ -1038,6 +1038,23 @@ while `:masking_access` is off, so an installation without the feature
 searches stored values whatever it has stored. A surface therefore differs
 between the two kinds of viewer only in the scope it passes.
 
+A third scope, `{:tokens, tenant_id}` (`DataMasker.tokenized/2` from a
+masked one), masks what the tenant's scope masks but writes each hidden
+value as its token (`AlterneraProxy.MaskToken`) in place of the mask
+value: `masked:` and the first four bytes of an HMAC-SHA256 of the
+value, as eight hex digits, keyed by a SHA-256 of the endpoint's
+`secret_key_base` and the tenant id. One value gives one token in a
+tenant and another in the next; the key keeps a short value from being
+found by hashing candidates, and the fixed length hides its length. The
+pipeline-test views use it (<<interception>>), because a test needs to
+show whether two hidden values are the same one. `hidden_values/2`
+lists the values a scope hides in a header map, a query map, a URL or a
+body, each as stored: what a token stands for. A token goes back to its
+value only through `MaskToken.resolve/2` and a dictionary of those
+values (`MaskToken.dictionary/2`); `MaskToken.hide/2` puts tokens back
+in a text, a value replaced only where no letter or digit adjoins it.
+Exports and every other surface keep the mask value.
+
 The surfaces and where each applies the scope:
 
 * the MCP traffic tools (`search_http_proxy_logs`,
@@ -1208,7 +1225,8 @@ removes.
 
 Both substitutions share one regex engine, `AlterneraProxy.BodyPatterns`:
 `DataMasker` and `DataRedactor` hand it their pattern list and their token
-(the mask value, `[REDACTED]`, or `""` for search filtering) and it does
+(the mask value, `[REDACTED]`, `""` for search filtering, or a function
+of the value a match hides, for the token scope) and it does
 the matching, the shape-preserving replacement and the invalid-pattern
 warning. A pattern that does not compile is skipped, and the warning
 names the pattern and says what happened to the body. A pattern that

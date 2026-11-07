@@ -84,12 +84,23 @@ failure orange):
   actual and why they differ (for a JSON body, the paths that differ).
 - **Stopped matching**: the request no longer matches, so the pipeline
   never ran; the panel names the condition, or the host pattern, that
-  fails.
+  fails, or the pipeline that ran first and forwarded the request.
 - **Answered by another pipeline**: one earlier in the cascade answered
   first; the panel names it and the step.
 - **Pipeline disabled**: not run; neither a pass nor a failure.
 - **Error**: the run could not complete, for instance because a step
   made a call the test has no recorded answer for.
+
+### Masked values in a run
+
+Someone who sees recorded values [masked](recording.md#masking) still
+sees a failure's expected and actual values, each as `masked:` and
+eight characters. The same value gives the same characters, and the
+characters say nothing about the value, so a failure tells a header
+that changed from one that kept its value, or from one that is gone
+(**(none)**), without showing either. The test itself reads the same
+way in its tab. The AI assistant reads masked values by the same
+characters ([using MCP](mcp.md)).
 
 ## Auto-test
 
