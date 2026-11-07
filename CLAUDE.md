@@ -336,9 +336,11 @@ what the spec says; verify against `lib/` and `config/`, never against
   `ASDF_RUBY_VERSION=3.4.3 asciidoctor -o /dev/null --failure-level=WARN docs/internals/index.adoc docs/internals/plugins.adoc`
 - Diagrams: edit the Mermaid block in the chapter, then run
   `scripts/build_internals_docs.sh` (needs `mmdc`) and commit the
-  regenerated SVG with the chapter. The script re-renders every diagram;
-  restore the SVGs whose source did not change so the diff carries no
-  renderer noise.
+  regenerated SVG with the chapter. The script pins Mermaid CLI 12.2.0 with
+  mermaid 12.3.0 and refuses other versions; with them the output is
+  byte-identical, so an SVG whose block did not change does not change.
+  Moving Mermaid to a newer version is a separate commit that re-renders
+  every SVG and changes nothing else (see `docs/internals/README.md`).
 - Never run `.specify/scripts/bash/update-agent-context.sh`; it empties
   this file.
 

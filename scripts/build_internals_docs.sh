@@ -31,6 +31,26 @@ find_asciidoctor() {
 ASCIIDOCTOR_BIN="$(find_asciidoctor)"
 command -v mmdc >/dev/null || { echo "mmdc (Mermaid CLI) not found" >&2; exit 1; }
 
+# The script re-renders every diagram, so a different Mermaid restyles every
+# committed SVG. Pin the CLI and the mermaid library it resolved: the CLI
+# takes mermaid as ^12.0.0, so the CLI version alone does not fix the output.
+MMDC_VERSION="12.2.0"
+MERMAID_VERSION="12.3.0"
+
+check_mermaid_versions() {
+  local cli_dir mmdc_version mermaid_version
+  mmdc_version="$(mmdc --version)"
+  cli_dir="$(npm root -g)/@mermaid-js/mermaid-cli"
+  mermaid_version="$(node -p "require('$cli_dir/node_modules/mermaid/package.json').version" 2>/dev/null || echo unknown)"
+  if [[ "$mmdc_version" != "$MMDC_VERSION" || "$mermaid_version" != "$MERMAID_VERSION" ]]; then
+    echo "need Mermaid CLI $MMDC_VERSION with mermaid $MERMAID_VERSION, found $mmdc_version with mermaid $mermaid_version" >&2
+    echo "see docs/internals/README.md, Setup" >&2
+    exit 1
+  fi
+}
+
+check_mermaid_versions
+
 mkdir -p "$OUT" "$IMAGES"
 
 "$ASCIIDOCTOR_BIN" \
