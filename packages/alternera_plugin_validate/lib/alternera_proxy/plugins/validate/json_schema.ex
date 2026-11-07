@@ -1,6 +1,6 @@
 defmodule AlterneraProxy.Plugins.Validate.JsonSchema do
   @moduledoc """
-  The Validate plugin's JSON Schema checks, on `JsonXema` (drafts 4, 6 and 7).
+  The Validate JSON plugin's JSON Schema checks, on `JsonXema` (drafts 4, 6 and 7).
 
   `check/1` refuses a schema `JsonXema` cannot build, with its reason.
   `validate/2` checks a decoded JSON value against a schema, compiling it

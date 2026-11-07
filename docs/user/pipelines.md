@@ -108,7 +108,7 @@ have a page each under **Pipeline plugins** in this guide.
 | Request       | `request`       | [Calls](plugin-request.md) an HTTP or HTTPS service through the forward side | none |
 | Respond       | `respond`       | [Answers](plugin-respond.md) the request with a status, headers and body of its own | none |
 | Fail          | `fail`          | [Stops](plugin-fail.md) its side with an error of the type and message you give | none |
-| Validate      | `validate`      | [Checks](plugin-validate.md) a JSON body against a schema | none |
+| Validate JSON | `validate`      | [Checks](plugin-validate.md) a JSON body against a JSON Schema | none |
 | Authorize     | `authorize`     | Sends the request with an [auth profile's](plugin-authorize.md) token | `auth_profiles` |
 | Assert caller | `assert_caller` | [Tells the upstream](plugin-assert_caller.md) who the signed-in caller is, in a token the tenant signs | `client_auth` |
 | Call pipeline | `call`          | [Runs another pipeline](plugin-call.md) on the exchange, with inputs, and gives its result | none |
@@ -365,7 +365,7 @@ side (the upstream never answered), a response condition does not hold.
 
 The branch is decided when the choice is first reached and kept for the
 exchange, so a body step inside a branch runs in the branch the head
-phase chose. A choice after a body step (a Validate, a Transform or
+phase chose. A choice after a body step (a Validate JSON, a Transform or
 Script on the body, a Request reading or writing it), at any depth
 before it in the section, **waits for the body**, as a Respond or Fail
 after a body step does: it is decided once those body steps have run,
@@ -569,7 +569,7 @@ its time. Each failure has a **type**:
 | `input_error` | a Call step's input that could not be read or converted, or a wrapper's [inner parameter](#inner-parameters) an endpoint left missing or of the wrong type |
 | `missing_value`, `unreadable_value` | a [Set](plugin-set.md) step whose From row, without **If missing**, has nothing to read, or reads a body that is not JSON or a path through a value that is not an object |
 | `invalid_items`, `too_many_items` | a [For each](plugin-for_each.md) step |
-| `validation` | a [Validate](plugin-validate.md) step whose body did not match its schema, was not JSON or could not be held |
+| `validation` | a [Validate JSON](plugin-validate.md) step whose body did not match its schema, was not JSON or could not be held |
 | `store_…` | a [Store](plugin-store.md) step (`store_key_not_found`, `store_key_exists`, `store_unavailable` and others) |
 | `connection`, `tls`, `timeout`, `unavailable`, `blocked` | an [upstream failure](#on-error), or a Request step's call |
 | `http_status` | a Request step whose call answered a status it does not count as success |
@@ -655,7 +655,7 @@ the upstream's status when it is a 4xx (404 stays 404, the client's
 problem), else 502; 413 for a request body over a
 [body limit](#body-size) and 502 for a response body over one; 429 for
 `throttled` and 503 for `circuit_open`, with a `Retry-After` header; 503
-for `pipelines_unavailable`; 502 for every other error. A Validate step's
+for `pipelines_unavailable`; 502 for every other error. A Validate JSON step's
 400 reaches the client only through an On error.
 
 The tenant's **Pipeline error detail** on the
@@ -892,7 +892,7 @@ is stopped decides what happens next:
   and fails with `timeout` like any other failure: its **On failure**
   policy applies, a Try's catch can take it and On error can answer it.
   A step that works on a body larger than 64 KiB is stopped the same way.
-- Any other step (Set, Validate, Transform, Store, a plugin of your own)
+- Any other step (Set, Validate JSON, Transform, Store, a plugin of your own)
   is stopped by ending the process that runs the pipeline's steps, so
   the whole request fails with `timeout` naming the step: its **On
   failure** policy, a Try and On error do not run, the client gets the
@@ -1041,7 +1041,7 @@ steps after it in the same pipeline to read, without a variable:
 | Request | `body` (JSON when it is, else the text), `status`, `headers` (names in lower case) |
 | Script | `body`, what it returned, and `outputs`, the values it set in its `outputs` table (kept when it returns `nil` too) |
 | Transform | `body`, the result |
-| Validate | `valid` and `errors` |
+| Validate JSON | `valid` and `errors` |
 | Call pipeline | `body`, the called pipeline's result |
 | For each | `body`, what each run returned, in order, and `errors` |
 | Store | `value`, `found` and the others its [page](plugin-store.md) lists |
@@ -1849,7 +1849,7 @@ blames the pipeline (`pipeline_failed`), or the side that sent a
 malformed body.
 
 Body steps of every plugin (a Transform body action, a Script that
-reads or writes a body, a Validate) run only while the tenant's **Allow
+reads or writes a body, a Validate JSON) run only while the tenant's **Allow
 body transformations** is on (the default for a new tenant) in
 [**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings); while
 it is off they fail or are skipped as below, and a step that failed
@@ -1893,7 +1893,7 @@ and a Respond or Fail after the body step still runs where the walk
 reaches it. A step set to **on failure: go on** lets the walk go on and
 the body through untouched. With **Bypass**, the body steps are skipped,
 the execution records why, and the body goes on as it came; a
-[Validate step](plugin-validate.md) still fails, since it demands the
+[Validate JSON step](plugin-validate.md) still fails, since it demands the
 body.
 
 On error runs on the same body, by the setting of the pipeline the On
@@ -1911,7 +1911,7 @@ has happened.
 
 A message without a body is not refused: a request without one, a HEAD
 response, a 204 or a 304. Its body steps are skipped, a Respond or Fail
-after them still runs, and on the request side a Validate step fails, as
+after them still runs, and on the request side a Validate JSON step fails, as
 it always did.
 
 For example, a health check whose wrapper pipeline sets the status in a
@@ -2919,7 +2919,7 @@ A card's parts:
   [Configuration](#the-configuration-plugin) fields, or the fields of
   [Respond](plugin-respond.md) (**Status**, **Headers**, **Body**,
   **Body from**, **Content type**), [Fail](plugin-fail.md) (**Error
-  type**, **Message**, **Status**), [Validate](plugin-validate.md)
+  type**, **Message**, **Status**), [Validate JSON](plugin-validate.md)
   (**JSON Schema**, a parse problem shown under it),
   [Request](plugin-request.md) (**Method**, **URL**, **Headers**,
   **Send a body** with **From**, **To**, **Proxy user**, **Success
@@ -3248,7 +3248,7 @@ sends such a call on its own. When the previewed exchange went through
 the pipeline on live traffic and the step made its call then, the
 preview uses that call's recorded response, including inside a pipeline
 a [Call](plugin-call.md) step runs. Otherwise the steps after it that
-read what it wrote (`${var.response}`, a Transform, a Validate, a
+read what it wrote (`${var.response}`, a Transform, a Validate JSON, a
 Respond) see nothing.
 
 The step's card has a strip under its header, also when folded:

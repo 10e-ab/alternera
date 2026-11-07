@@ -34,19 +34,24 @@ defmodule AlterneraProxy.Plugins.Validate do
   errors and the walk goes on. A match writes `valid: true` and `[]`. A
   body that could not be checked (not JSON, not held) is a mismatch with
   one error saying why. Without rows the step is what it always was.
+
+  It is shown as "Validate JSON"; its id, `validate`, and this module's
+  name stay as they were, since stored and compiled pipelines name them.
   """
 
   use AlterneraProxy.Plugin,
     id: "validate",
-    docs: "validate/docs/user.md",
-    name: "Validate",
+    docs: "../../../docs/validate.md",
+    name: "Validate JSON",
     description:
-      "Checks the body against a JSON Schema: a mismatch fails the step with type validation, or, with On mismatch: Continue, is written as valid false and the list of errors, each where its To row says.",
+      "Checks a JSON body against a JSON Schema: a mismatch fails the step with type validation, or, with On mismatch: Continue, is written as valid false and the list of errors, each where its To row says.",
     feature: nil,
     directional: true
 
+  @behaviour AlterneraProxy.Plugin.Provisional.Analysis
   @behaviour AlterneraProxy.Plugin.Provisional.Editing
 
+  alias AlterneraProxy.Plugin.Provisional.Analysis
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugins.Validate.JsonSchema
 
@@ -72,12 +77,15 @@ defmodule AlterneraProxy.Plugins.Validate do
     end
   end
 
-  def init(_settings), do: {:error, ["Validate settings must be an object"]}
+  def init(_settings), do: {:error, ["Validate JSON settings must be an object"]}
 
   defp known_keys(settings) do
     case Enum.map(Map.keys(settings), &to_string/1) -- @keys do
-      [] -> :ok
-      unknown -> {:error, "unknown Validate setting(s): #{Enum.join(Enum.sort(unknown), ", ")}"}
+      [] ->
+        :ok
+
+      unknown ->
+        {:error, "unknown Validate JSON setting(s): #{Enum.join(Enum.sort(unknown), ", ")}"}
     end
   end
 
@@ -88,7 +96,9 @@ defmodule AlterneraProxy.Plugins.Validate do
   # and its rows may write the response its flow makes.
   defp direction("answer"), do: {:ok, :request, :answer}
 
-  defp direction(nil), do: {:error, "a Validate step needs a direction (its section gives it)"}
+  defp direction(nil),
+    do: {:error, "a Validate JSON step needs a direction (its section gives it)"}
+
   defp direction(other), do: {:error, "direction #{inspect(other)} is not request or response"}
 
   defp on_invalid(nil), do: {:ok, :fail}
@@ -104,7 +114,7 @@ defmodule AlterneraProxy.Plugins.Validate do
            direction
          ) do
       {:ok, rows} -> {:ok, rows}
-      {:error, message} -> {:error, "Validate: " <> message}
+      {:error, message} -> {:error, "Validate JSON: " <> message}
     end
   end
 
@@ -131,7 +141,7 @@ defmodule AlterneraProxy.Plugins.Validate do
     ]
   end
 
-  defp schema(nil), do: {:error, "a Validate step needs a schema"}
+  defp schema(nil), do: {:error, "a Validate JSON step needs a schema"}
 
   # A schema that cannot be written as JSON (a term no encoder takes, text
   # that is not UTF-8) is refused, not raised.
@@ -275,6 +285,15 @@ defmodule AlterneraProxy.Plugins.Validate do
     head = binary_part(text, 0, bytes)
     if String.valid?(head), do: head, else: prefix(text, bytes - 1)
   end
+
+  # What the step writes, for the proxy's secret analysis: the places its
+  # To rows name, and the variables. Its schema resolves no template, so it
+  # stamps a secret reference only where the exchange already holds one.
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def writes(settings, _direction), do: Enum.uniq(Analysis.target_parts(settings) ++ [:variables])
+
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def secret_references?(_settings), do: false
 
   @impl true
   def editor, do: AlterneraProxy.Plugins.Validate.Editor

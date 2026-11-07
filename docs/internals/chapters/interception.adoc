@@ -25,10 +25,11 @@ pattern-matched dispatch instead of a loop over the tenant's definitions.
   their compiled and cached form and the check every write of a
   pipeline, a test or a variable runs against them.
 
-| `Plugin`, `Pipelines.PluginRegistry`, `Plugins.Rewrite`, `Plugins.Transform`, `Plugins.Transform.Settings`, `Plugins.Configuration`, `Plugins.Authorize`, `Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`, `Plugins.ForEach`, `Plugins.Validate`, `Plugins.Validate.JsonSchema`
+| `Plugin`, `Pipelines.PluginRegistry`, `Plugins.Rewrite`, `Plugins.Transform`, `Plugins.Transform.Settings`, `Plugins.Configuration`, `Plugins.Authorize`, `Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`, `Plugins.ForEach`
 | The plugin behaviour, the registry of installed plugins, the built-in
-  plugins, the settings Rewrite and Transform share, and the JSON Schema
-  checks Validate runs.
+  plugins and the settings Rewrite and Transform share. Validate JSON
+  (`Plugins.Validate`) and its JSON Schema checks are in its package
+  (xref:plugins.adoc#validate-plugin[Validate JSON]).
 
 | `Pipelines.Runner`, `Runner.Prepare`, `Runner.Result`, `Runner.Error`, `Pipelines.CallTargets`
 | Walks a matched pipeline's sections; the only caller of plugin phases;
@@ -998,7 +999,7 @@ shipped plugins, `shipped/0`, are `Plugins.Rewrite`, `Plugins.Transform`,
 `Plugins.AssertCaller`, `Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`,
 `Plugins.ForEach`, `Plugins.Return`, `Plugins.Throttle`, `Plugins.RateLimit`
 (xref:plugins.adoc#rate-limit-plugin[Rate limit]), `Plugins.CircuitBreaker`,
-`Plugins.ResponseCache` (xref:plugins.adoc#response-cache-plugin[Response cache]), `Plugins.Close`, `Plugins.Validate`, `Plugins.Store`,
+`Plugins.ResponseCache` (xref:plugins.adoc#response-cache-plugin[Response cache]), `Plugins.Close`, `Plugins.Validate` (xref:plugins.adoc#validate-plugin[Validate JSON]), `Plugins.Store`,
 `Plugins.Request`, `Plugins.Continue` and `Plugins.Upstream`, in that order. The experimental ones,
 `Plugins.Map` today, are in the code base with their tests but not
 shipped: they are installed only while the application env key
@@ -1034,9 +1035,9 @@ match. The core has no clause for such a plugin's editor, so its
 `editor/0` returns its LiveComponent module, and
 `Editor.StepBodies.step_editor/1` passes a module straight through; a
 `{:builtin, id}` it has no clause for would fail there, which is why the
-boot check refuses it first. `Plugins.Map` does the
-same, because its editor is in its package, and so do `Plugins.Script`,
-`Plugins.Set` and `Plugins.Validate`, whose editors sit beside them under
+boot check refuses it first. `Plugins.Map` and `Plugins.Validate` do the
+same, because their editors are in their packages, and so do
+`Plugins.Script` and `Plugins.Set`, whose editors sit beside them under
 `lib/alternera_proxy/plugins/` and name no web module (`assets/css/app.css`
 has a `@source` line for `plugins/*/editor.ex`, since Tailwind scans
 `lib/alternera_proxy_web` and the packages). What such an
@@ -5529,29 +5530,10 @@ with the outcomes of the body steps that ran before it and the stop, and
 after a head-phase stop no response body step runs. `Preview.mask/2`
 masks that stop's answer as it masks a head stop's.
 
-A Validate step (`Plugins.Validate`) registers two outputs, `valid` and
-`errors` (`:value`, no default), takes a To list (`targets`) and
-`on_invalid`, `:fail` by default. `outcome/4` turns a body into `:valid`
-or `{:invalid, message, errors}`: the message the step fails with
-(`Validate.JsonSchema` paths and schema words, at most 2,000 bytes) and the list
-the `errors` output holds (`error_entries/1`: `%{"path", "message"}`, at
-most 50, each message at most 500 bytes, plus one counting the rest); a
-body that is not JSON or not held (`context.unheld`) is invalid with one
-entry naming why. A match, and a mismatch under `:continue`, write the
-rows (`Targets.writes/2`) and apply; a mismatch under `:fail` fails with
-`validation` and the 400 or 502 status, and hands the rows' values over
-as `%{status:, outputs:}` (`Runner.Error`'s `outputs`) when there are
-any, the bare status otherwise. A step prepared before outputs has no
-`targets` and fails as it always did.
-
-`Validate.JsonSchema.validate/2` runs a schema's `pattern` and `patternProperties`
-regexes inside `JsonXema`, which compiles them with `Regex` itself: they
-do not go through `RegexCache` and its `match_limit` of 100,000, but run
-under the VM's default limit (10,000,000), in the process that runs the
-step. A tenant's catastrophic pattern therefore costs at most that limit
-per match, on a body within the tenant's cap; it is not interrupted
-otherwise. A compiled schema is kept through `Plugin.Provisional.Cache`, under
-the name `validate` and the schema as key, about 512 of them. On the proxy
+A Validate JSON step's outputs, its error list and its JSON Schema checks
+are its package's (xref:plugins.adoc#validate-plugin[Validate JSON]). A
+compiled schema is kept through `Plugin.Provisional.Cache`, under the name
+`validate` and the schema as key, about 512 of them. On the proxy
 `Pipelines.PluginCache` holds such entries in `:pipelines_cache`, under a
 SHA-256 of the key, with the key itself in the row and compared on every hit,
 so two schemas never share a build. Each name has its own count, which is not

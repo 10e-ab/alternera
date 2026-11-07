@@ -234,6 +234,9 @@ After the plan, Validate moved the same way: `Plugins.Validate.JsonSchema` and
 `Plugins.Validate.Editor` sit beside it, it calls nothing past the SDK, and
 `Plugin.Provisional.Cache`, with `cache_get/2` and `cache_put/4` on the host, took
 the place of writing to `:pipelines_cache` by name.
+Later it moved again, into a package of its own
+(`packages/alternera_plugin_validate`, with `json_xema` as its dependency),
+and is shown as Validate JSON; its id `validate` and its module name stayed.
 
 Steps 1 and 3 to 6 can stop at any point and leave the proxy better than they
 found it, which makes this a safe thing to try. The length of the two allow-lists
