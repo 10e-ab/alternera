@@ -328,6 +328,9 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
 
   defp steps(_nodes), do: []
 
+  defp branch_steps(%{} = branch), do: branch["steps"] || []
+  defp branch_steps(_other), do: []
+
   defp parts(%{"plugin" => "rewrite", "settings" => %{"rewrites" => rewrites}}, side)
        when is_list(rewrites) do
     Enum.map(rewrites, fn
@@ -344,9 +347,6 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
         nil
     end)
   end
-
-  defp branch_steps(%{} = branch), do: branch["steps"] || []
-  defp branch_steps(_other), do: []
 
   defp parts(%{"plugin" => "transform"}, side),
     do: [if(side == "after", do: "response_body", else: "request_body")]
