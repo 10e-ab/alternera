@@ -125,7 +125,8 @@ defmodule AlterneraProxy.Mcp.PipelineTextToolsTest do
 
     assert template =~ "request: {method: GET, url: http://api.shop.example/orders/1}"
     assert note =~ "pass it as tests"
-    assert note =~ "topic recipes"
+    # Nothing in it but the upstream: the generic line.
+    assert note =~ "get_pipeline_guide with query"
 
     assert message(
              run(ctx, :check_pipeline_text, %{pipeline_id: id, text: text, tests: template})
@@ -172,7 +173,26 @@ defmodule AlterneraProxy.Mcp.PipelineTextToolsTest do
              run(ctx, :get_pipeline_text, %{pipeline_id: id})
 
     assert tests =~ "exchange: #{exchange.id}"
-    assert note =~ "topic recipes"
+    # A JSON answer names the body recipes.
+    assert note =~ "Recipes like this: recipe:remove_a_field_from_a_json_response"
+  end
+
+  test "the note names the recipes that do what the pipeline's steps do", ctx do
+    text =
+      @orders <>
+        """
+        after:
+          - id: drop-server
+            plugin: rewrite
+            configuration:
+              rewrites:
+                - {type: headers, remove: [Server]}
+        """
+
+    {:ok, %{pipeline_id: id}} = run(ctx, :save_pipeline_text, %{text: text})
+    assert {:ok, %{note: note}} = run(ctx, :get_pipeline_text, %{pipeline_id: id})
+    assert note =~ "Recipes like this: recipe:remove_a_response_header (Remove a response header)"
+    assert note =~ "topic recipe:<slug>"
   end
 
   test "a save or check without pipeline_id of a stored pipeline's name names its id", ctx do

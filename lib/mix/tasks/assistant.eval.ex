@@ -143,7 +143,7 @@ defmodule Mix.Tasks.Assistant.Eval do
     """)
 
     header =
-      ~w(task result turns calls tools errors saves checked tested guides in_tokens max_in
+      ~w(task result turns calls tools errors saves checked tested guides recipes in_tokens max_in
          out_tokens model_s tool_s wall_s)
 
     lines =
@@ -227,7 +227,7 @@ defmodule Mix.Tasks.Assistant.Eval do
   # Saves, checked saves, tested saves and guide reads; "?" for a row
   # written before the eval counted them.
   defp work_cells(row),
-    do: Enum.map(~w(saves checked_saves tested_saves guide_reads), &(row[&1] || "?"))
+    do: Enum.map(~w(saves checked_saves tested_saves guide_reads recipe_reads), &(row[&1] || "?"))
 
   # A pass whose save nothing checked was lucky as far as the agent knew:
   # the eval's check saw the outcome, the agent did not.

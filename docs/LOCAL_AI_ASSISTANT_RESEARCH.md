@@ -1663,6 +1663,66 @@ writing from words looks first (the result of `check_pipeline_text` for
 a new pipeline, or the recipes topic) is the next thing to try; the
 plan leaves the hint in the note.
 
+## 26. Recipes found one at a time, and the hint (2026-11-07)
+
+`docs/ASSISTANT_CONTEXT_PLAN.md` step 2: `get_pipeline_guide` takes a
+`query` and serves one recipe as `recipe:<slug>`, the user's message
+carries "Recipes that may fit: …" on its bracketed line when a recipe's
+title, description, category or labels fit it, and
+`get_pipeline_text`'s note names the recipes that do what the
+pipeline's steps do.
+
+**Which recipes to add.** A count over the dev database's 189 pipelines
+(the demo database was down) of what they use beyond the four shipped
+recipes: `rewrite_host` in 32 Before rewrites, 24 private pipelines,
+15 pipelines with a variable reference, 7 Fail steps in Before, 5
+`json_rename` actions, 3 cache steps. Five recipes follow from it:
+another host (with a path prefix), a request value into a header,
+block a path or a method, rename a JSON field, a private helper and
+its Call step. A header from a tenant variable became a header from a
+request value: the variable has to exist in the tenant, so its test
+cannot pass on a fresh one. A cached GET is left out at 3 uses. The
+helper recipe let the system prompt's private-pipeline paragraph shrink
+to one sentence that names it (330 bytes off the prompt).
+
+**A hint that did not fit.** The first run scored the hint on the
+recipes' YAML too. "Pipeline 'orders api' should handle
+api.shop-staging.example instead of api.shop.example" named the host
+recipe and the helper recipe: every recipe's YAML uses api.shop.example
+and orders, which is what the eval's pipelines, and users' own, are
+called. The local model stalled on that run's change_host (it said it
+would save and stopped), whether from the hint or not. The hint now
+scores titles, descriptions, categories and labels only, and folds a
+plural to its singular ("answers" finds "Answer"); the runs below are
+on that version.
+
+The eight baseline tasks of §24 (add_request_header,
+remove_response_header, script_response_body,
+create_maintenance_pipeline, change_host, find_failed_requests,
+certificate_expiry, create_reverse_site), ×3 on the local model and
+Haiku, ×1 on Sonnet, compact tools; §24's numbers are the same tasks ×1:
+
+| Model | Passed | §24 | guide calls/run | §24 | tool KB/run | §24 | recipe reads/run |
+|---|---|---|---|---|---|---|---|
+| qwen3.6:35b-a3b (local, thinking off) | 24/24 | 7/8 | 0.79 | 0.75 | 6.1 | 10.4 | 0.67 |
+| claude-haiku-5-5 | 24/24 | 8/8 | 1.08 | 1.75 | 10.2 | 15.8 | 0.50 |
+| claude-sonnet-5-5 | 8/8 | | 1.25 | | 12.8 | | 0.50 |
+
+- Every pipeline task with a matching recipe read exactly that recipe
+  on every model: set_a_request_header, remove_a_response_header,
+  remove_a_field_from_a_json_response (for script_response_body),
+  answer_without_the_upstream. Haiku's tool results per run fell by a
+  third against §24, the local model's by 40 %.
+- The local model also read copy_a_request_value_into_a_header twice in
+  add_request_header and send_requests_to_another_host once each in
+  change_host and create_reverse_site, and used `query` twice; all
+  passed. Neither Anthropic model used `query`: the hint named the
+  recipe first.
+- Tool calls per run: local 4.3 (§24 4.0), Haiku 3.6 (4.4). The local
+  model's 104 calls took 333 s of wall time over 24 runs.
+- Ollama exited once mid-run (its log ends with the runner stopping,
+  no error); the local runs were repeated whole after a restart.
+
 ## Sources
 
 **Tool and agent design**

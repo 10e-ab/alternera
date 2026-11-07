@@ -4544,9 +4544,12 @@ in `Editor.Events`) or the flow view (`flow_toggle_private`) also sets the
 it there. `private` is a meta field of the editing document
 (`Editing.Document`); a draft written before it existed saves as not
 private. Neither a draft operation nor a tool sets the label:
-`Private.model_guidance/0`, which the assistant's system prompt
-and `Mcp.PipelineGuide` both carry, tells a model to set `path` and a
-`host` label itself.
+`Private.model_guidance/0`, which `Mcp.PipelineGuide` carries (topic
+`private_pipelines`), tells a model to set `path` and a `host` label
+itself, and the recipe `a_private_helper_and_its_call_step` shows a
+helper so labelled with its caller. The assistant's system prompt keeps
+one sentence of it, `Private.prompt_line/0`: a helper must be private,
+and that recipe has the rest.
 
 `priv/repo/migrations/20261029180000_private_callee_pipelines.exs` gave
 the pipelines whose host ended in `.callee.invalid` the host `[private]`,

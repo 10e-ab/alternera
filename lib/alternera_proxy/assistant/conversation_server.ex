@@ -104,6 +104,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   alias AlterneraProxy.Assistant.Turn
   alias AlterneraProxy.Editing.ClientToken
   alias AlterneraProxy.Editing.Kind
+  alias AlterneraProxy.Pipelines.RecipeIndex
   alias AlterneraProxy.Settings
   alias AlterneraProxy.SystemActor
 
@@ -952,7 +953,8 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     opts = [
       user_name: user.name || to_string(user.email),
       data_access: Settings.get_assistant_data_access(tenant_id),
-      working_dir: nil
+      working_dir: nil,
+      recipes: recipe_hint(text)
     ]
 
     # Where the user is rides on the message, not the system prompt, so the
@@ -987,6 +989,10 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     )
   end
 
+  # On every message, not the first alone: a later message often asks for
+  # the change the first only led up to.
+  defp recipe_hint(text), do: text |> RecipeIndex.hint() |> Enum.map(&{&1.slug, &1.title})
+
   defp put_model(config, nil), do: config
   defp put_model(config, model), do: Map.put(config, :model, model)
 
@@ -1004,7 +1010,8 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     opts = [
       user_name: user.name || to_string(user.email),
       data_access: Settings.get_assistant_data_access(tenant_id),
-      working_dir: working_dir
+      working_dir: working_dir,
+      recipes: recipe_hint(text)
     ]
 
     # Where the user is rides on the message, as on a model API: a resumed

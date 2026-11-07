@@ -262,7 +262,12 @@ passes a save:
    conditions, the places a step reads and writes, step outputs, errors,
    limits and the rest. Ask for one with `topic`, for a plugin's settings
    with its id (`script` adds a short guide to writing Lua for a Script
-   step), or for the whole text with `all`. `describe_pipelines` returns
+   step), or for the whole text with `all`. Recipes are whole pipelines
+   for common changes, each with a test that passes: give `query` a few
+   words of the change ("remove the Server header") and no topic, and the
+   result names the three that fit best; `topic` `recipe:<slug>` returns
+   one to copy, and topic `recipes` the first few in full with an index
+   of the rest. `describe_pipelines` returns
    the same facts as data: with `plugin` one plugin's entry (its settings,
    the sections it may sit in, whether a timeout stops it), with
    `vocabulary` the places a step may read and write in each section, the
@@ -395,7 +400,10 @@ call it, which keep it from being deleted. The pipeline format is
 description, because a client sends every tool's description with every
 request to its model, and most requests never need the guide. It comes in
 topics for the same reason: a change to one step needs the core and that
-step's plugin, a small part of the whole.
+step's plugin, a small part of the whole. `get_pipeline_text`'s `note`
+names the recipes that do what the pipeline's steps do (a pipeline that
+removes a response header gets the response-header recipe), or, read
+from an exchange, those that fit its answer.
 
 ### Working in a shared draft
 

@@ -26,10 +26,9 @@ defmodule AlterneraProxy.Pipelines.Private do
   @path_label "[private]"
 
   @doc """
-  What a model must know about private pipelines. The assistant's system
-  prompt says it (`Assistant.PageContext`), so a model that never reads the
-  pipeline guide knows it too, and the guide repeats it
-  (`Mcp.PipelineGuide`).
+  What a model must know about private pipelines, as the pipeline guide
+  says it (`Mcp.PipelineGuide`, topic private_pipelines). The assistant's
+  system prompt says `prompt_line/0` instead.
   """
   @spec model_guidance() :: String.t()
   def model_guidance do
@@ -40,6 +39,19 @@ defmodule AlterneraProxy.Pipelines.Private do
       "groups with them, and a label path with the value #{@path_label}. Do not imitate this " <>
       "with a fake host, an .invalid host, or a condition that can never match. Before building " <>
       "a helper pipeline, check that private is set."
+  end
+
+  @doc """
+  The assistant's system prompt's sentence on private pipelines
+  (`Assistant.PageContext`): a model that never reads the guide must still
+  know a helper is private, a trap that fails silently; the rest is in the
+  recipe it names, a whole helper and its caller with a passing test.
+  """
+  @spec prompt_line() :: String.t()
+  def prompt_line do
+    "A pipeline that runs only when another calls it (a Call step or Lua pipeline.call) must " <>
+      "be private, never a fake or .invalid host or a condition that cannot match: copy " <>
+      "get_pipeline_guide topic recipe:a_private_helper_and_its_call_step."
   end
 
   @doc "The `path` label a pipeline gets when it is switched to private."

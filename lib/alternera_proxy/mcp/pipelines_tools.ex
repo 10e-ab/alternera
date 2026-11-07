@@ -936,10 +936,16 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       """
 
       argument :topic, :string do
-        description ~s[A topic from the core's index, or a plugin id ("script" adds a Lua brief)]
+        description ~s[A topic from the core's index, a plugin id ("script" adds a Lua brief), or recipe:<slug>]
       end
 
-      run fn input, _context -> PipelineGuide.guide(input.arguments[:topic]) end
+      argument :query, :string do
+        description "A few words of the change, to list the recipes that fit it (without a topic)"
+      end
+
+      run fn input, _context ->
+        PipelineGuide.guide(input.arguments[:topic], input.arguments[:query])
+      end
     end
 
     action :get_pipeline_text, :map do

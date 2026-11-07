@@ -467,6 +467,14 @@ line in red, each new one in green, with the unchanged line before them.
 On a tenant that runs pipelines interpreted, a saved pipeline serves
 traffic at once, so the card is where you review the change.
 
+For a common change the agent starts from a recipe: a whole pipeline
+with a test that passes, such as removing a response header, sending
+requests to another host or sharing steps through a private helper.
+Each message you send is matched against the recipes, and the ones that
+fit are named to the agent beside it, so asking to "remove the Server
+header" points it at that recipe before it writes anything. The same
+recipes are open to any [MCP client](mcp.md#building-a-pipeline-from-a-program).
+
 This holds for the pipeline you have open too. When the editor you have
 open on it has no unsaved changes and nobody else is in it, the save
 goes through and the editor moves on to the saved pipeline. When the

@@ -1,19 +1,29 @@
 defmodule AlterneraProxy.Mcp.PipelineRecipesTest do
   @moduledoc """
-  The guide's recipes (`PipelineGuide.recipes/0`, topic `recipes`) are
-  what a small model copies, so each must be a pipeline the save check
-  takes whose test passes on it: each pair of YAML blocks (the pipeline,
-  then its tests) goes through `check_pipeline_text` as a new pipeline.
+  The guide's recipes (`Pipelines.RecipeIndex`, topics `recipes` and
+  `recipe:<slug>`) are what a small model copies, so each must be a
+  pipeline the save check takes whose test passes on it: each recipe's
+  pipeline and tests go through `check_pipeline_text` as a new pipeline.
+  A recipe with a helper (three blocks: the helper, the caller, its
+  tests) saves the helper first.
   """
   use AlterneraProxy.DataCase, async: true
 
   alias AlterneraProxy.Mcp.PipelineGuide
   alias AlterneraProxy.Mcp.PipelinesTools
+  alias AlterneraProxy.Pipelines.RecipeIndex
   alias AlterneraProxy.TestHelpers
 
-  defp recipes(text \\ PipelineGuide.recipes()) do
-    ~r/^##### (.+?)\n.*?```yaml\n(.*?)```.*?```yaml\n(.*?)```/ms
+  defp blocks(text) do
+    ~r/```yaml\n(.*?)```/s
     |> Regex.scan(text, capture: :all_but_first)
+    |> List.flatten()
+  end
+
+  defp run(ctx, action, args) do
+    PipelinesTools
+    |> Ash.ActionInput.for_action(action, args, actor: ctx.actor, tenant: ctx.tenant.id)
+    |> Ash.run_action()
   end
 
   setup do
@@ -23,36 +33,107 @@ defmodule AlterneraProxy.Mcp.PipelineRecipesTest do
     %{tenant: tenant, actor: TestHelpers.member_with_key(tenant, :tenant_admin)}
   end
 
-  test "get_pipeline_guide serves the recipes and the core names them first" do
+  test "every shipped recipe is indexed, with a description and a category" do
+    entries = RecipeIndex.entries()
+    assert length(entries) == 10
+    assert length(Enum.filter(entries, & &1.index?)) == 5
+
+    for entry <- entries do
+      assert entry.description != "", entry.slug
+      assert entry.category in ~w(headers body routing answering auth caching testing other)
+      refute entry.text =~ ~r/^(category|labels): /m, entry.slug
+    end
+
+    assert entries |> Enum.map(& &1.slug) |> Enum.uniq() |> length() == 10
+  end
+
+  test "the recipes topic holds the first ones in full and an index of the rest" do
     assert {:ok, recipes} = PipelineGuide.guide("recipes")
     assert recipes == PipelineGuide.recipes()
+    refute recipes =~ "category: "
+    refute recipes =~ "<!-- index -->"
+
+    for entry <- RecipeIndex.entries(), entry.topic == "recipes" do
+      if entry.index?,
+        do: assert(recipes =~ "- recipe:#{entry.slug}: #{entry.title}."),
+        else: assert(recipes =~ "##### #{entry.title}\n")
+    end
 
     {:ok, core} = PipelineGuide.guide(nil)
-    assert core =~ "First read topic recipes"
+    assert core =~ "First find a recipe: get_pipeline_guide with query"
     assert core =~ "- recipes: whole pipelines with their tests"
-    assert length(recipes()) == 4
+  end
+
+  test "topic recipe:<slug> serves that recipe alone" do
+    assert {:ok, text} = PipelineGuide.guide("recipe:rename_a_field_in_a_json_response")
+    assert text =~ "##### Rename a field in a JSON response"
+    assert text =~ "json_rename"
+    assert text =~ "check_pipeline_text"
+    refute text =~ "json_remove"
+
+    assert {:error, message} = PipelineGuide.guide("recipe:no_such_thing")
+    assert message =~ "set_a_request_header"
+  end
+
+  test "a query lists at most three recipes, the title hit first" do
+    assert {:ok, text} = PipelineGuide.guide(nil, "rename a json field")
+    lines = text |> String.split("\n", trim: true) |> tl()
+    assert length(lines) <= 3
+    assert hd(lines) =~ "recipe:rename_a_field_in_a_json_response"
+
+    assert {:ok, ^text} = PipelineGuide.guide("recipes", "rename a json field")
+    assert {:ok, "No recipe fits" <> _} = PipelineGuide.guide(nil, "zebra")
+
+    # A query beside another topic is that topic.
+    assert PipelineGuide.guide("conditions", "rename") == PipelineGuide.guide("conditions")
+  end
+
+  test "the hint names a recipe only for a message about one" do
+    assert [%{slug: "remove_a_response_header"} | _] =
+             RecipeIndex.hint("remove the Server header from the responses")
+
+    assert [%{slug: "a_private_helper_and_its_call_step"}] =
+             RecipeIndex.hint("share steps between pipelines")
+
+    assert RecipeIndex.hint("can you help me") == []
+    assert RecipeIndex.hint("hi") == []
+  end
+
+  test "a pipeline's steps match the recipes that do the same" do
+    assert [%{slug: "remove_a_response_header"} | _] =
+             RecipeIndex.match(["rewrite", "after", "response_headers"])
+
+    assert RecipeIndex.match(["upstream", "implementation"]) == []
   end
 
   test "the large-bodies topic is served, and named in the core's index" do
     assert {:ok, text} = PipelineGuide.guide("large-bodies")
     assert text == PipelineGuide.large_bodies()
-    assert length(recipes(text)) == 1
+    assert length(blocks(text)) == 2
+    refute text =~ "labels: "
 
     {:ok, core} = PipelineGuide.guide(nil)
     assert core =~ "- large-bodies:"
   end
 
   test "each recipe passes the save check and its test passes on it", ctx do
-    for [title, pipeline, tests] <- recipes() ++ recipes(PipelineGuide.large_bodies()) do
-      result =
-        PipelinesTools
-        |> Ash.ActionInput.for_action(:check_pipeline_text, %{text: pipeline, tests: tests},
-          actor: ctx.actor,
-          tenant: ctx.tenant.id
-        )
-        |> Ash.run_action()
+    for entry <- RecipeIndex.entries() do
+      {pipeline, tests} =
+        case blocks(entry.text) do
+          [pipeline, tests] ->
+            {pipeline, tests}
 
-      assert {:ok, %{valid: true, tests_passed: true}} = result, "#{title}: #{inspect(result)}"
+          [helper, pipeline, tests] ->
+            assert {:ok, %{saved: true}} = run(ctx, :save_pipeline_text, %{text: helper}),
+                   entry.slug
+
+            {pipeline, tests}
+        end
+
+      result = run(ctx, :check_pipeline_text, %{text: pipeline, tests: tests})
+
+      assert {:ok, %{valid: true, tests_passed: true}} = result,
+             "#{entry.slug}: #{inspect(result)}"
     end
   end
 end
