@@ -1185,7 +1185,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     {:noreply,
      socket
      |> assign(:pending_tab, tab)
-     |> assign(:leave_to, Map.get(@tab_labels, tab, tab))}
+     |> assign(:leave_to, Map.get(@tab_labels, tab, "another page"))}
   end
 
   def handle_event("switch_tab", %{"tab" => tab}, socket) do
