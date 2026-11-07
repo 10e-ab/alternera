@@ -29,8 +29,10 @@ defmodule AlterneraProxy.Plugins.ResponseCache do
     feature: nil
 
   @behaviour AlterneraProxy.Plugin.Provisional.Analysis
+  @behaviour AlterneraProxy.Plugin.Provisional.Checks
 
   alias AlterneraProxy.Pipelines.Store.CacheKey
+  alias AlterneraProxy.Plugin.Provisional.Checks
 
   @default_statuses [200, 203, 204, 301, 404, 410]
   @setting_keys ~w(key ttl store wait_ms skip_lookup_when store_when limits response on_miss)
@@ -149,6 +151,43 @@ defmodule AlterneraProxy.Plugins.ResponseCache do
       lands: "Hits skip to here: the steps below it run on the stored response.",
       rank: 0
     }
+
+  # The settings are a cache container's around Upstream, checked with
+  # the same vocabulary: the key is resolved before the request body
+  # arrives, `skip_lookup_when` reads the request and `store_when` the
+  # response as it reaches the Close.
+  @impl AlterneraProxy.Plugin.Provisional.Checks
+  def flow_errors(step, _place) do
+    settings = Map.get(step, "settings") || %{}
+
+    on_error =
+      if Map.get(step, "on_error", "fail") != "fail",
+        do: [
+          ~s(a Response cache step fails on a miss only with on_miss "fail"; it takes no other on_error)
+        ],
+        else: []
+
+    reads_body =
+      if Checks.cache_key_reads_body?(Map.get(settings, "key")),
+        do: [
+          "a Response cache step's key cannot read the body: it is looked up on the request head"
+        ],
+        else: []
+
+    on_error ++
+      reads_body ++
+      Checks.cache_settings_errors(settings) ++
+      conditions_errors(settings, "skip_lookup_when", :request) ++
+      conditions_errors(settings, "store_when", :response)
+  end
+
+  defp conditions_errors(settings, key, side) do
+    case Map.get(settings, key) do
+      nil -> []
+      list when is_list(list) -> Enum.map(Checks.condition_errors(list, side), &"#{key}, #{&1}")
+      _other -> ["#{key} must be a list of conditions"]
+    end
+  end
 
   @impl true
   def editor, do: {:builtin, :response_cache}

@@ -1112,34 +1112,24 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     do: ctx.slot in [:top, :try_alone] and Flow.pivot_cache?(node)
 
   defp cache_setting_errors(node, path, ctx) do
-    [
-      if(Map.has_key?(node, "response") and not response_cache?(node, ctx),
-        do: "response is for a cache around the Upstream step only"
-      ),
-      if(response_cache?(node, ctx), do: response_rules_error(Map.get(node, "response"))),
-      if(Map.has_key?(node, "key"), do: CacheKey.error(Map.get(node, "key"))),
-      bounded(
-        node,
-        "ttl",
-        0,
-        @max_ttl_seconds,
-        "ttl must be a whole number of seconds, 0 to #{@max_ttl_seconds}"
-      ),
-      bounded(node, "wait_ms", 0, @max_wait_ms, "wait_ms must be 0 to #{@max_wait_ms}"),
-      case Map.get(node, "store") do
-        nil ->
-          nil
+    {own, settings} =
+      if response_cache?(node, ctx) do
+        {[], node}
+      else
+        {[
+           if(Map.has_key?(node, "response"),
+             do: "response is for a cache around the Upstream step only"
+           )
+         ], Map.delete(node, "response")}
+      end
 
-        name ->
-          unless Store.valid_name?(name),
-            do: "store must be a store name: up to 64 letters, digits, _ . or -"
-      end,
-      if(Map.has_key?(node, "disabled") and not is_boolean(Map.get(node, "disabled")),
+    disabled =
+      if Map.has_key?(node, "disabled") and not is_boolean(Map.get(node, "disabled")),
         do: "disabled must be true or false"
-      ),
-      limits_error(Map.get(node, "limits"))
-    ]
+
+    (own ++ [disabled])
     |> Enum.reject(&is_nil/1)
+    |> Enum.concat(cache_settings_errors(settings))
     |> Enum.map(&err(ctx, node, path, &1))
     |> Enum.concat(
       cache_conditions(node, "skip_lookup_when", path, condition_ctx(node, ctx, :request))
@@ -1147,6 +1137,38 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     |> Enum.concat(
       cache_conditions(node, "store_when", path, condition_ctx(node, ctx, :response))
     )
+  end
+
+  @doc """
+  What is wrong with a cache's settings (string keys): its `key`, `ttl`,
+  `wait_ms`, `store`, `response` rules and `limits`, as messages. A cache
+  container's are checked with it, and a plugin's through
+  `Plugin.Provisional.Checks.cache_settings_errors/1`.
+  """
+  @spec cache_settings_errors(map()) :: [String.t()]
+  def cache_settings_errors(settings) when is_map(settings) do
+    [
+      if(Map.has_key?(settings, "key"), do: CacheKey.error(Map.get(settings, "key"))),
+      bounded(
+        settings,
+        "ttl",
+        0,
+        @max_ttl_seconds,
+        "ttl must be a whole number of seconds, 0 to #{@max_ttl_seconds}"
+      ),
+      bounded(settings, "wait_ms", 0, @max_wait_ms, "wait_ms must be 0 to #{@max_wait_ms}"),
+      case Map.get(settings, "store") do
+        nil ->
+          nil
+
+        name ->
+          unless Store.valid_name?(name),
+            do: "store must be a store name: up to 64 letters, digits, _ . or -"
+      end,
+      response_rules_error(Map.get(settings, "response")),
+      limits_error(Map.get(settings, "limits"))
+    ]
+    |> Enum.reject(&is_nil/1)
   end
 
   # A response cache looks up before the upstream call and decides to
@@ -1342,11 +1364,23 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
   defp conditions_errors(conditions, node, path, ctx, where) do
     conditions
+    |> condition_list_errors(condition_side(ctx.side))
+    |> Enum.map(&err(ctx, node, path, "#{where}, #{&1}"))
+  end
+
+  @doc """
+  What is wrong with a list of conditions read on `side`, one message per
+  wrong condition, `"condition <n>: …"` (1-based): `condition_error/2` on
+  each.
+  """
+  @spec condition_list_errors([term()], atom()) :: [String.t()]
+  def condition_list_errors(conditions, side) when is_list(conditions) do
+    conditions
     |> Enum.with_index(1)
     |> Enum.flat_map(fn {condition, index} ->
-      case condition_error(condition, condition_side(ctx.side)) do
+      case condition_error(condition, side) do
         nil -> []
-        message -> [err(ctx, node, path, "#{where}, condition #{index}: #{message}")]
+        message -> ["condition #{index}: #{message}"]
       end
     end)
   end
@@ -1775,7 +1809,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
             direction_errors(step, path, ctx) ++
             pivot_errors(step, path, ctx) ++
             side_errors(step, path, ctx) ++
-            exchange_guard_errors(step, path, ctx)
+            placed_errors(step, path, ctx)
 
         case plugin_errors(step, path, ctx) do
           [] -> {step, errors}
@@ -1916,6 +1950,29 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
   defp side_errors(_step, _path, _ctx), do: []
 
+  # Where a step may stand is checked first; only a step that stands
+  # where it may has its settings checked against the flow, by its plugin's
+  # `flow_errors/2` (`Plugin.Provisional.Checks`).
+  defp placed_errors(step, path, ctx) do
+    case exchange_guard_errors(step, path, ctx) do
+      [] -> flow_hook_errors(step, path, ctx)
+      errors -> errors
+    end
+  end
+
+  defp flow_hook_errors(%{"plugin" => id} = step, path, ctx) when is_binary(id) do
+    with {:ok, plugin} <- PluginRegistry.fetch(id),
+         true <- function_exported?(plugin, :flow_errors, 2) do
+      step
+      |> plugin.flow_errors(%{section: ctx.section, side: ctx.side})
+      |> Enum.map(&err(ctx, step, path, &1))
+    else
+      _none -> []
+    end
+  end
+
+  defp flow_hook_errors(_step, _path, _ctx), do: []
+
   # A step whose plugin opens the rest of the exchange from Before
   # (`StepAnalysis.exchange_opener/1`) does so once per exchange, so not in
   # a loop, and not in a cache container, whose hit would skip it. Its
@@ -1927,12 +1984,15 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   end
 
   defp exchange_guard_errors(%{"plugin" => id} = step, path, ctx) when is_binary(id) do
-    if StepAnalysis.opener?(id), do: opener_errors(step, id, path, ctx), else: []
+    case StepAnalysis.exchange_opener(id) do
+      nil -> []
+      opener -> opener_errors(step, id, opener, path, ctx)
+    end
   end
 
   defp exchange_guard_errors(_step, _path, _ctx), do: []
 
-  defp opener_errors(step, id, path, ctx) do
+  defp opener_errors(step, id, opener, path, ctx) do
     name = opener_name(id)
 
     cond do
@@ -1962,15 +2022,10 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
       not is_binary(Map.get(step, "id")) ->
         [err(ctx, step, path, "a #{name} step needs an id: its Close names it")]
 
-      # The Response cache's settings are a cache container's, checked as
-      # one; they move into the plugin's own `init/1` and `warnings/1`
-      # when it leaves `lib/alternera_proxy/plugins/`.
-      id == "response_cache" ->
-        response_cache_errors(step, path, ctx)
-
       # Going on past a refusal would call the partner anyway: what a
-      # refused request does is the step's on_refusal.
-      Map.get(step, "on_error", "fail") != "fail" ->
+      # refused request does is the step's on_refusal. An opener that
+      # refuses nothing (`refusal_status: nil`) checks its own on_error.
+      opener.refusal_status != nil and Map.get(step, "on_error", "fail") != "fail" ->
         [
           err(
             ctx,
@@ -1991,54 +2046,6 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
       {:ok, plugin} -> plugin.__plugin__().name
       :error -> to_string(id)
     end
-  end
-
-  # A Response cache step's settings are a container's around Upstream
-  # (`check_cache/3`), checked the same way: its key is resolved before
-  # the request body arrives, its `skip_lookup_when` reads the request and
-  # its `store_when` the response as it reaches the Close.
-  defp response_cache_errors(step, path, ctx) do
-    settings = Map.get(step, "settings") || %{}
-    key = Map.get(settings, "key")
-
-    messages =
-      [
-        if(Map.get(step, "on_error", "fail") != "fail",
-          do:
-            "a Response cache step fails on a miss only with on_miss \"fail\"; it takes no other on_error"
-        ),
-        if(Map.has_key?(settings, "key"), do: CacheKey.error(key)),
-        if(CacheKey.reads_body?(key),
-          do:
-            "a Response cache step's key cannot read the body: it is looked up on the request head"
-        ),
-        bounded(
-          settings,
-          "ttl",
-          0,
-          @max_ttl_seconds,
-          "ttl must be a whole number of seconds, 0 to #{@max_ttl_seconds}"
-        ),
-        bounded(settings, "wait_ms", 0, @max_wait_ms, "wait_ms must be 0 to #{@max_wait_ms}"),
-        case Map.get(settings, "store") do
-          nil ->
-            nil
-
-          name ->
-            unless Store.valid_name?(name),
-              do: "store must be a store name: up to 64 letters, digits, _ . or -"
-        end,
-        response_rules_error(Map.get(settings, "response")),
-        limits_error(Map.get(settings, "limits"))
-      ]
-      |> Enum.reject(&is_nil/1)
-      |> Enum.map(&err(ctx, step, path, &1))
-
-    conditions = Map.merge(step, Map.take(settings, ["skip_lookup_when", "store_when"]))
-
-    messages ++
-      cache_conditions(conditions, "skip_lookup_when", path, %{ctx | side: :request}) ++
-      cache_conditions(conditions, "store_when", path, %{ctx | side: :response})
   end
 
   @side_labels %{
