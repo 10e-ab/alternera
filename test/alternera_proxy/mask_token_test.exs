@@ -97,4 +97,13 @@ defmodule AlterneraProxy.MaskTokenTest do
     assert MaskToken.hide("caf\u00e9 s3cret", dictionary) ==
              "caf\u00e9 #{MaskToken.token(@tenant, "s3cret")}"
   end
+
+  test "hiding leaves a token alone that a shorter value would match inside" do
+    long = MaskToken.token(@tenant, "Bearer s3cret")
+    hex = String.replace_prefix(long, "masked:", "")
+    dictionary = MaskToken.dictionary(@tenant, ["Bearer s3cret", "masked", hex])
+
+    assert MaskToken.hide("Bearer s3cret and masked", dictionary) ==
+             "#{long} and #{MaskToken.token(@tenant, "masked")}"
+  end
 end

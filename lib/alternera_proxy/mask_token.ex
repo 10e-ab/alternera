@@ -145,8 +145,17 @@ defmodule AlterneraProxy.MaskToken do
     hide_with(term, by_value)
   end
 
+  # Each pass leaves the tokens already in the text alone, those an earlier
+  # pass put there among them: a shorter hidden value (`masked`, or eight
+  # hex digits) must not match inside one and corrupt it.
   defp hide_with(text, by_value) when is_binary(text) do
-    Enum.reduce(by_value, text, fn {regex, token}, acc -> Regex.replace(regex, acc, token) end)
+    Enum.reduce(by_value, text, fn {regex, token}, acc ->
+      @pattern
+      |> Regex.split(acc, include_captures: true)
+      |> Enum.map_join(fn part ->
+        if token?(part), do: part, else: Regex.replace(regex, part, token)
+      end)
+    end)
   end
 
   defp hide_with(%{} = map, by_value) when not is_struct(map),
