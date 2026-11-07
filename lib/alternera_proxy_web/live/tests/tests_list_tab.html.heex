@@ -350,23 +350,6 @@
             >
               {test.name || "Unnamed Test"}
             </div>
-            <%!-- Edit without opening the row and its Actions menu, as the
-               menu's Edit does. A literal icon span rather than <.icon>: a
-               stream row. --%>
-            <button
-              id={"test-row-edit-#{test.id}"}
-              type="button"
-              data-no-expand
-              data-palette-exclude
-              phx-click="edit_test"
-              phx-target={@myself}
-              phx-value-test-id={test.id}
-              title="Edit"
-              aria-label={"Edit #{test.name || "Unnamed Test"}"}
-              class="alternera-icon-btn flex-shrink-0 p-0.5"
-            >
-              <span class="hero-pencil-square h-4 w-4" aria-hidden="true" />
-            </button>
             <%!-- Changed by someone else (spec 061, ListChangeMarks). A
                literal span rather than <.change_dot>: a stream row. --%>
             <span
@@ -539,6 +522,27 @@
             {if test.enabled, do: "Enabled", else: "Disabled"}
           </button>
         </:col>
+
+        <:row_action :let={test}>
+          <%!-- Edit without opening the row and its Actions menu, as the
+             menu's Edit does. A literal icon span rather than <.icon>: a
+             stream row. In the row's right-hand gutter, under Reset column
+             widths. --%>
+          <button
+            id={"test-row-edit-#{test.id}"}
+            type="button"
+            data-no-expand
+            data-palette-exclude
+            phx-click="edit_test"
+            phx-target={@myself}
+            phx-value-test-id={test.id}
+            title="Edit"
+            aria-label={"Edit #{test.name || "Unnamed Test"}"}
+            class="alternera-icon-btn p-1"
+          >
+            <span class="hero-pencil-square h-4 w-4" aria-hidden="true" />
+          </button>
+        </:row_action>
 
         <%!-- Expanded Content --%>
         <:expanded :let={test}>

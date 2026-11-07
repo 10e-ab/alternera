@@ -158,6 +158,12 @@ defmodule AlterneraProxyWeb.Components.AlterneraExpandableTable do
 
   slot :expanded, required: true, doc: "content to show when row is expanded"
 
+  slot :row_action,
+    doc:
+      "one icon button per row (an Edit pencil) in the row's right-hand gutter, under the " <>
+        "header's Reset column widths button; give it `data-no-expand` so a click on it " <>
+        "does not also expand the row"
+
   def alternera_expandable_table(assigns) do
     # Derived values are computed HERE, not as `<% x = ... %>` inside the
     # template. HEEx cannot change-track a dynamic that reads a template-local
@@ -205,7 +211,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraExpandableTable do
           <div class="alternera-table-inner w-full min-w-0">
             <%!-- Header row --%>
             <div class="bg-gray-100 dark:bg-gray-700/90 border-b-2 border-gray-300 dark:border-gray-500 relative">
-              <div class={["alternera-table-head flex items-center w-full", @resizable && "pr-6"]}>
+              <div class={["alternera-table-head flex items-center w-full", gutter_class(assigns)]}>
                 <%!-- The rows start with the expand chevron; the same box
                      here puts each header over its column (the LayoutTable
                      hook also measures it). --%>
@@ -338,7 +344,7 @@ defmodule AlterneraProxyWeb.Components.AlterneraExpandableTable do
                       data-expand-label={@row_label && @row_label.(row)}
                       class={[
                         "main-row-content flex items-center w-full relative cursor-pointer",
-                        @resizable && "pr-6"
+                        gutter_class(assigns)
                       ]}
                     >
                       <%!-- Expand/collapse chevron. Single persistent element
@@ -388,6 +394,14 @@ defmodule AlterneraProxyWeb.Components.AlterneraExpandableTable do
                           {render_slot(col, row)}
                         <% end %>
                       </div>
+                      <%!-- The row's action, centred under the header's Reset
+                           column widths button (px-3 around a 14px icon). --%>
+                      <div
+                        :if={@row_action != []}
+                        class="absolute right-0 inset-y-0 w-[38px] flex items-center justify-center"
+                      >
+                        {render_slot(@row_action, row)}
+                      </div>
                     </div>
                     <%!-- Expanded details section. A collapsed row carries no
                          details at all under server-side expansion: the slot is
@@ -434,6 +448,13 @@ defmodule AlterneraProxyWeb.Components.AlterneraExpandableTable do
     </div>
     """
   end
+
+  # The right-hand gutter the header and every row keep clear: the Reset
+  # column widths button's width when a row action sits under it, else room
+  # for the button's overlap alone.
+  defp gutter_class(%{row_action: [_ | _]}), do: "pr-10"
+  defp gutter_class(%{resizable: true}), do: "pr-6"
+  defp gutter_class(_assigns), do: nil
 
   # Helper to convert column class to flex-compatible classes
   # Only treat explicit width classes (w-XX) as fixed, not min-w or max-w
