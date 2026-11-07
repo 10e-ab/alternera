@@ -73,9 +73,9 @@ defmodule AlterneraProxy.Plugin.Editor do
       named values as `steps.<id>.outputs.<name>`).
     * `editing_in`: who else is in this step's settings, as `%{node, clients}`:
       the step's id in the editing session, nil before it has one, and the
-      other clients, `[]` without any. The proxy's own editors draw them on
-      their Configuration line; for any other editor the step card shows them
-      above it.
+      other clients, `[]` without any. Pass it to `section_toggle/1`'s
+      `editing` and the host draws them on the Configuration line; for an
+      editor without one the step card shows them above it.
 
   The preview exchange, the exchange the pipeline editor previews against:
 
@@ -168,6 +168,7 @@ defmodule AlterneraProxy.Plugin.Editor do
   import Phoenix.LiveView, only: [send_update: 2]
 
   alias Phoenix.LiveView.JS
+  alias Phoenix.LiveView.TagEngine
 
   @props ~w(id prefix node_key plugin section settings errors tenant_id read_only
             json_paths name_hints played_header_names step_input? input_as_recorded?
@@ -464,22 +465,33 @@ defmodule AlterneraProxy.Plugin.Editor do
 
   The toggle's `data-fold-kind="configuration"` is what a section's ⋮ menu folds
   it by, for a plugin that says it draws one
-  (`c:AlterneraProxy.Plugin.Provisional.Editing.configuration_toggle?/0`). The
-  `heading` slot renders after the toggle on its line, for what a host puts
-  there (the proxy: who else is in the step's settings); with it, the line
-  carries `data-settings-heading`, which tells the step card not to show them
+  (`c:AlterneraProxy.Plugin.Provisional.Editing.configuration_toggle?/0`).
+
+  `editing` takes the `editing_in` the editor was given: the others in the
+  step's settings then show on the toggle's line, open or closed, drawn by the
+  host's component (`config :alternera_plugin_editor, :presence, Module`,
+  whose `settings_chips/1` takes `id` and `editing`); without a host, as in a
+  plugin's own tests, nothing is drawn. The `heading` slot renders after the
+  toggle on its line too, for anything else. With either, the line carries
+  `data-settings-heading`, which tells the step card not to show the others
   itself.
   """
   @doc type: :component
   attr :id, :string, required: true
   attr :aria_label, :string, default: nil
   attr :class, :string, default: nil
+  attr :editing, :map, default: nil
   slot :heading
   slot :inner_block
 
   def section_toggle(assigns) do
+    assigns = assign(assigns, :chips, presence_chips(assigns.editing))
+
     ~H"""
-    <div class="flex items-center gap-2" data-settings-heading={@heading != []}>
+    <div
+      class="flex items-center gap-2"
+      data-settings-heading={@heading != [] or @chips != nil}
+    >
       <button
         type="button"
         id={"#{@id}-toggle"}
@@ -506,7 +518,24 @@ defmodule AlterneraProxy.Plugin.Editor do
         {render_slot(@inner_block)}
       </button>
       {render_slot(@heading)}
+      {@chips &&
+        TagEngine.component(
+          @chips,
+          [id: "#{@id}-editing", editing: @editing],
+          {__MODULE__, __ENV__.function, __ENV__.file, __ENV__.line}
+        )}
     </div>
     """
+  end
+
+  # The host's component for the others in a step's settings, nil without
+  # a host or without `editing`.
+  defp presence_chips(nil), do: nil
+
+  defp presence_chips(%{}) do
+    case Application.get_env(:alternera_plugin_editor, :presence) do
+      nil -> nil
+      module -> Function.capture(module, :settings_chips, 1)
+    end
   end
 end

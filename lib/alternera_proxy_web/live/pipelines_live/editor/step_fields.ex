@@ -214,10 +214,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepFields do
   @doc """
   The toggle of a step editor's Configuration section (a Transform or
   Rewrite step's direction and list, a Configuration step's overrides):
-  `Plugin.Editor.section_toggle/1`, with the presence the package does not
-  have. `editing` (`%{node, clients}`, what the pipeline editor hands a
-  plugin's editor as `editing_in`) puts the others in the step's settings on
-  the toggle's line (`<id>-editing`), open or closed.
+  `Plugin.Editor.section_toggle/1`. `editing` (`%{node, clients}`, what the
+  pipeline editor hands a plugin's editor as `editing_in`) puts the others
+  in the step's settings on the toggle's line (`<id>-editing`), open or
+  closed, drawn by `settings_chips/1`.
   """
   attr :id, :string, required: true
   attr :aria_label, :string, default: nil
@@ -227,19 +227,35 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepFields do
 
   def section_toggle(assigns) do
     ~H"""
-    <AlterneraProxy.Plugin.Editor.section_toggle id={@id} aria_label={@aria_label} class={@class}>
-      <:heading :if={@editing}>
-        <EditingPresence.chips
-          id={"#{@id}-editing"}
-          clients={@editing.clients}
-          node={@editing.node}
-          fields={["settings"]}
-          where="in this step's configuration"
-          size={:sm}
-        />
-      </:heading>
+    <AlterneraProxy.Plugin.Editor.section_toggle
+      id={@id}
+      aria_label={@aria_label}
+      class={@class}
+      editing={@editing}
+    >
       {render_slot(@inner_block)}
     </AlterneraProxy.Plugin.Editor.section_toggle>
+    """
+  end
+
+  @doc """
+  The others in a step's settings, on its Configuration line: what
+  `Plugin.Editor.section_toggle/1` draws for every editor, the proxy's and a
+  package's, given `editing_in` (`config :alternera_plugin_editor, :presence`).
+  """
+  attr :id, :string, required: true
+  attr :editing, :map, required: true
+
+  def settings_chips(assigns) do
+    ~H"""
+    <EditingPresence.chips
+      id={@id}
+      clients={@editing.clients}
+      node={@editing.node}
+      fields={["settings"]}
+      where="in this step's configuration"
+      size={:sm}
+    />
     """
   end
 

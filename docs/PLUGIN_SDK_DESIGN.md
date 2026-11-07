@@ -216,11 +216,14 @@ Landed 2026-11-07, for what the External plugin prototype found missing:
 - `docs/WRITING_PLUGINS.md`: a plugin's processes are an OTP application of
   its own, with `mod:`, not a hook in the proxy's supervision tree.
 
+- `Plugin.Editor.section_toggle/1` takes `editing` (the `editing_in` an
+  editor gets) and draws the presence chips through the component
+  `config :alternera_plugin_editor, :presence` names, so a package editor's
+  Configuration line shows them as the proxy's own editors' do.
+
 Still open: the shared editor parts (`LocationPicker`, `TargetList`), which
-wait for a plugin outside the proxy with a To list, the test kit's
-reach (it covers the contract and one phase, not a pipeline run), and the
-presence chips in `Plugin.Editor.section_toggle/1`, which a package editor
-still draws without.
+wait for a plugin outside the proxy with a To list, and the test kit's
+reach (it covers the contract and one phase, not a pipeline run).
 
 ## Cost
 

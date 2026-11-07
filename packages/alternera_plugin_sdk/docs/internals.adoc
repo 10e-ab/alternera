@@ -317,13 +317,21 @@ step starts with, a starter built from a sample body
 (`Plugin.Editor.request_step_input/3` asks for it, and a step just added gets
 it), whether the editor draws a Configuration toggle for a section's ⋮ menu to
 fold, and whether a step chooses to stream, which earns it a body cue on any
-side. The presence chips on a Configuration line are the proxy's:
-`Plugin.Editor.section_toggle/1` draws none, `Editor.StepFields.section_toggle/1`
-adds them for the proxy's own editors, and for any other editor the step card's
-`EditingPresence.in_field` shows them at the top of the settings. Such an editor builds on
+side. The presence chips on a Configuration line are the proxy's, drawn the
+same way for its own editors and a package's: `Plugin.Editor.section_toggle/1`,
+given the `editing_in` an editor gets, renders the component that
+`config :alternera_plugin_editor, :presence` names
+(`Editor.StepFields.settings_chips/1`) through
+`Phoenix.LiveView.TagEngine.component/3` and marks its line
+`data-settings-heading`; without a host it draws none.
+`Editor.StepFields.section_toggle/1` passes `editing` on. For an editor
+without a toggle the step card's `EditingPresence.in_field` shows them at the
+top of the settings, hidden by CSS when the settings hold such a line.
+
+Such an editor builds on
 `AlterneraProxy.Plugin.Editor` in `packages/alternera_plugin_editor`, apart
 from the SDK so that the runtime SDK does not depend on LiveView: its
-`props/0` names the 24 assigns `StepBodies` passes every step editor,
+`props/0` names the 26 assigns `StepBodies` passes every step editor,
 `notify_step_settings_changed/2` reports new settings to the pipeline editor,
 and `disclosure/1` is the collapsible field group the proxy's own editors
 draw their Advanced and Id & description groups with (`StepFields.disclosure/1`
