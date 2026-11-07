@@ -332,6 +332,14 @@ The preview also warns about what the target cannot satisfy:
 - A pipeline from an older format that the import converted is named
   with the row it took ([format versions](#format-versions)).
 
+- A pipeline whose name, description, labels or new step ids break one
+  of the target tenant's refusing [conventions](assistant.md#conventions)
+  is not refused: it lands switched off (`Pipeline "<name>" breaks this
+  tenant's conventions and lands disabled: <what the rule says>`), and
+  the results list it under **Pipelines**. Switch it on once it is
+  renamed, or after deciding the rule does not apply. A test whose name
+  breaks one comes in as it is.
+
 ### Choosing an import mode
 
 A resource in the file is matched to an existing one first by **id**,

@@ -9,6 +9,7 @@ defmodule AlterneraProxy.Mcp.TestingTools do
   alias AlterneraProxy.DataMasker
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Matching.Conditions
+  alias AlterneraProxy.Pipelines.Conventions
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Testing.MockScriptStarter
   alias AlterneraProxy.Testing.Scenario
@@ -306,7 +307,13 @@ defmodule AlterneraProxy.Mcp.TestingTools do
           case Ash.create(Test, attrs, create_opts) do
             {:ok, test} ->
               scope = MaskingAccess.scope(actor, tenant_id)
-              {:ok, test |> TestMasking.mask(scope) |> format_test() |> warn_unconditioned(test)}
+
+              {:ok,
+               test
+               |> TestMasking.mask(scope)
+               |> format_test()
+               |> warn_unconditioned(test)
+               |> Conventions.with_warnings(:test_name, test.name, tenant_id)}
 
             {:error, error} ->
               ErrorLog.log("create test", error)
@@ -461,7 +468,16 @@ defmodule AlterneraProxy.Mcp.TestingTools do
                   case Ash.update(test, attrs, update_opts) do
                     {:ok, updated_test} ->
                       scope = MaskingAccess.scope(actor, tenant_id)
-                      {:ok, updated_test |> TestMasking.mask(scope) |> format_test()}
+
+                      {:ok,
+                       updated_test
+                       |> TestMasking.mask(scope)
+                       |> format_test()
+                       |> Conventions.with_warnings(
+                         :test_name,
+                         input.arguments[:name] && updated_test.name,
+                         tenant_id
+                       )}
 
                     {:error, error} ->
                       ErrorLog.log("update test", error)

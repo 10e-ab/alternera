@@ -384,6 +384,13 @@ defmodule AlterneraProxy.Testing.PipelineTest do
     change AlterneraProxy.PaperTrail.ApiKeyMetadata, on: [:create, :update, :destroy]
   end
 
+  validations do
+    # The tenant's rules for test names (`Pipelines.Conventions`).
+    validate {AlterneraProxy.Pipelines.Validations.Convention, field: :name, kind: :test_name} do
+      on [:create, :update]
+    end
+  end
+
   multitenancy do
     strategy :attribute
     attribute :tenant_id

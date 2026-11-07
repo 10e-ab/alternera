@@ -25,6 +25,8 @@ defmodule AlterneraProxy.Application.AccountsHooks do
     * Proxy user changed: runs from `after_transaction`, so a request racing
       the write cannot put the old decision back.
     * Membership changed: runs from `after_action`, inside the transaction.
+    * Tenant created: runs from `after_transaction`, once the tenant is
+      committed; a failure is logged and the tenant stays.
   """
 
   @behaviour AlterneraProxy.Accounts.Hooks
@@ -35,6 +37,7 @@ defmodule AlterneraProxy.Application.AccountsHooks do
   alias AlterneraProxy.Assistant.Access
   alias AlterneraProxy.MaskedSearch
   alias AlterneraProxy.Pipelines.Cache, as: PipelinesCache
+  alias AlterneraProxy.Pipelines.Conventions
   alias AlterneraProxy.Pipelines.Engine
   alias AlterneraProxy.Pipelines.Evaluator
   alias AlterneraProxy.Pipelines.Runtime, as: PipelinesRuntime
@@ -140,6 +143,16 @@ defmodule AlterneraProxy.Application.AccountsHooks do
 
   @impl true
   def membership_changed(user_id), do: Access.forget(user_id)
+
+  # Off in the test environment (`:seed_default_conventions`), where a
+  # fixture tenant would otherwise refuse every pipeline a test saves over
+  # MCP without tests; the tests that are about the default turn it on.
+  @impl true
+  def tenant_created(tenant_id) do
+    if Application.get_env(:alternera_proxy, :seed_default_conventions, true),
+      do: Conventions.seed_defaults(tenant_id),
+      else: :ok
+  end
 
   @impl true
   defdelegate check_mask_pattern(pattern), to: MaskedSearch

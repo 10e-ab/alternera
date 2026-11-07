@@ -48,6 +48,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
 
   require Logger
 
+  alias AlterneraProxy.Pipelines.Conventions
   alias AlterneraProxy.Pipelines.TestRun.Compare
   alias AlterneraProxy.Testing.Assertions.IgnoreFields
   alias AlterneraProxy.Testing.AssertionSuggestions, as: Suggestions
@@ -1143,7 +1144,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
         case PipelineTestDraft.save(draft, to_string(owner.id), original, user, tenant_id) do
           {:ok, test} ->
             socket.assigns.notify.({:pte_saved, test})
-            socket
+            name_warning(socket, original, test)
 
           # Logged by `save/5`.
           {:error, message} ->
@@ -1154,6 +1155,17 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditor do
         TestWriteAccess.log_refusal("#{@log} save", user, tenant_id, access)
         message = TestWriteAccess.refusal_message(access, "change tests")
         socket |> put(:error, message) |> NotificationHelpers.notify_error(message)
+    end
+  end
+
+  # A name new to this save that breaks one of the tenant's warning
+  # conventions (a refusing one has refused the save already).
+  defp name_warning(socket, original, test) do
+    with true <- original == nil or original.name != test.name,
+         [_ | _] = warnings <- Conventions.check(:test_name, test.name, test.tenant_id) do
+      NotificationHelpers.notify_warning(socket, Enum.map_join(warnings, " ", &elem(&1, 1)))
+    else
+      _ -> socket
     end
   end
 end

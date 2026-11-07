@@ -148,7 +148,8 @@
     class="bg-white dark:bg-gray-800 shadow-sm rounded-lg mb-6 px-6"
   >
     <%!-- Reverse Sites, Variables and Authorization exist only while their
-          licensed feature is on. See `@licensed_tabs` in the LiveView. --%>
+          licensed feature is on, Assistant while the assistant is licensed.
+          See `@licensed_tabs` and `tab_modes/0` in the LiveView. --%>
     <.alternera_tabs
       id="tenant-tabs"
       active={@active_tab}
@@ -185,6 +186,11 @@
         id="authorization"
         label="Authorization"
       />
+      <:tab
+        :if={@tab_modes.assistant != :hidden}
+        id="assistant"
+        label="Assistant"
+      />
       <:tab id="notifications" label="Notifications" />
       <:tab id="storage" label="Storage" />
       <:tab
@@ -213,7 +219,6 @@
             id="settings-tab"
             tenant={@tenant}
             current_user={@current_user}
-            is_tenant_admin={@is_tenant_admin}
             assistant_fill={@assistant_fill}
             scroll_to={@settings_scroll}
           />
@@ -360,6 +365,17 @@
           tenant={@tenant}
           current_user={@current_user}
           is_admin={@is_tenant_admin}
+        />
+      <% end %>
+    <% "assistant" -> %>
+      <%= if @tab_modes.assistant != :hidden do %>
+        <.live_component
+          module={AssistantTab}
+          id="assistant-tab"
+          tenant={@tenant}
+          current_user={@current_user}
+          is_tenant_admin={@is_tenant_admin}
+          active={@assistant_tab}
         />
       <% end %>
     <% "notifications" -> %>

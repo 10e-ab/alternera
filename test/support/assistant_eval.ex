@@ -46,6 +46,7 @@ defmodule AlterneraProxy.AssistantEval do
   alias AlterneraProxy.ExportImport.PipelineText
   alias AlterneraProxy.ListFixtures
   alias AlterneraProxy.Mcp.PipelinesTools
+  alias AlterneraProxy.Pipelines.Conventions
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Preview
   alias AlterneraProxy.SystemSettings
@@ -127,8 +128,18 @@ defmodule AlterneraProxy.AssistantEval do
     member = TestHelpers.create_user(%{email: email()})
     TestHelpers.create_membership(member, tenant, "tenant_admin")
 
+    tenant_conventions!(tenant)
     %{tenant: tenant, admin: admin, actor: TestHelpers.with_api_key(member, :tenant_admin)}
   end
+
+  @doc """
+  The conventions every eval tenant has: those a new tenant starts with
+  (`Conventions.seed_defaults/1`), which the test environment leaves out of
+  its fixture tenants. A new pipeline saved through the MCP tools comes
+  with its tests, so the tasks score as a user meets them. The reference
+  test seeds them too.
+  """
+  def tenant_conventions!(tenant), do: Conventions.seed_defaults(tenant.id)
 
   # The eval's rows stay in its database from one run to the next, and
   # create_user/1's default email counts from 1 again in every run: two
@@ -498,7 +509,11 @@ defmodule AlterneraProxy.AssistantEval do
 
   # ── fixtures and checks ─────────────────────────────────────────────────
 
-  @doc "Creates a pipeline from the Text layout's YAML, as the MCP tool does."
+  @doc """
+  Creates a pipeline from the Text layout's YAML, as the MCP tool does. A
+  fixture, not a save the tenant's needs-test rule is about: it is created
+  as a save whose tests follow.
+  """
   def pipeline!(ctx, yaml) do
     {:ok, fields} = PipelineText.parse(yaml)
 
@@ -511,7 +526,8 @@ defmodule AlterneraProxy.AssistantEval do
       PipelinesTools
       |> Ash.ActionInput.for_action(:create_pipeline, args,
         actor: ctx.actor,
-        tenant: ctx.tenant.id
+        tenant: ctx.tenant.id,
+        context: %{tests_follow: true}
       )
       |> Ash.run_action()
 

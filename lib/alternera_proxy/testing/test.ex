@@ -816,6 +816,9 @@ defmodule AlterneraProxy.Testing.Test do
     validate {AlterneraProxy.Testing.Validations.BodyConditionNeedsOtherCondition, []}
     validate AlterneraProxy.Testing.Validations.ResponseScript
     validate AlterneraProxy.Testing.Validations.StatusCode
+
+    # The tenant's rules for test names (`Pipelines.Conventions`).
+    validate {AlterneraProxy.Pipelines.Validations.Convention, field: :name, kind: :test_name}
   end
 
   # A file-backed mock that shrinks back to an inline body used to keep its

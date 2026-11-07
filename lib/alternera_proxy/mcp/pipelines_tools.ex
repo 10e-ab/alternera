@@ -302,13 +302,30 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
 
           create_opts = [actor: actor, tenant: tenant_id]
 
-          case Ash.create(Pipeline, attrs, create_opts) do
-            {:ok, rule} ->
-              {:ok, format_pipeline_full(rule)}
+          # The tenant's rule that a new pipeline comes with its tests
+          # (`Pipelines.Conventions.needs_test/1`). save_pipeline_text with
+          # tests saves them right after this create, and says so.
+          needs_test =
+            if input.context[:tests_follow] == true,
+              do: nil,
+              else: PipelineTextTools.needs_test(tenant_id, :create_pipeline)
 
-            {:error, error} ->
-              ErrorLog.log("create pipeline", error)
-              {:error, "Failed to create pipeline: #{inspect(error)}"}
+          case needs_test do
+            {:refuse, message} ->
+              {:error, message}
+
+            needs_test ->
+              case Ash.create(Pipeline, attrs, create_opts) do
+                {:ok, rule} ->
+                  {:ok,
+                   rule
+                   |> format_pipeline_full()
+                   |> Map.update(:warnings, [], &(&1 ++ PipelineTextTools.warning(needs_test)))}
+
+                {:error, error} ->
+                  ErrorLog.log("create pipeline", error)
+                  {:error, "Failed to create pipeline: #{inspect(error)}"}
+              end
           end
         rescue
           error ->
@@ -358,6 +375,10 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
             |> Map.take([:exchange_id, :name, :enabled, :priority])
             |> Map.reject(fn {_k, v} -> is_nil(v) end)
 
+          needs_test = PipelineTextTools.needs_test(tenant_id, :create_pipeline_from_exchange)
+
+          with {:refuse, message} <- needs_test, do: throw({:refused, message})
+
           Pipeline
           |> Ash.Changeset.for_create(:create_from_exchange, args,
             actor: actor,
@@ -366,7 +387,10 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
           |> Ash.create(actor: actor, tenant: tenant_id)
           |> case do
             {:ok, pipeline} ->
-              {:ok, format_pipeline_full(pipeline)}
+              {:ok,
+               pipeline
+               |> format_pipeline_full()
+               |> Map.update(:warnings, [], &(&1 ++ PipelineTextTools.warning(needs_test)))}
 
             {:error, error} ->
               ErrorLog.log("create pipeline from exchange", error)
@@ -376,6 +400,9 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
           error ->
             Logger.error("Error in create_pipeline_from_exchange: #{Exception.message(error)}")
             {:error, "Error processing request: #{Exception.message(error)}"}
+        catch
+          # The tenant's rule that a new pipeline comes with its tests.
+          {:refused, message} -> {:error, message}
         end
       end
     end

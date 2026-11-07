@@ -1,0 +1,45 @@
+<div id={@id} class="space-y-4">
+  <div>
+    <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+      Assistant <.help_link topic={:tenant_assistant} />
+    </h2>
+    <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
+      The assistant in this tenant, and the tenant's rules for names that every save is checked against.
+    </p>
+  </div>
+
+  <%!-- The sub-tab is the URL's `assistant_tab`: the page handles the click
+        and patches the URL, so a link opens a sub-tab. --%>
+  <.alternera_tabs
+    id="tenant-assistant-tabs"
+    size="sm"
+    active={@active}
+    on_change="switch_assistant_tab"
+    nav_label="Assistant"
+  >
+    <:tab id="settings" label="Settings" />
+    <:tab id="conventions" label="Conventions" />
+  </.alternera_tabs>
+
+  <%= case @active do %>
+    <% "conventions" -> %>
+      <.live_component
+        module={ConventionsSection}
+        id="tenant-conventions-section"
+        tenant={@tenant}
+        current_user={@current_user}
+        is_tenant_admin={@is_tenant_admin}
+      />
+    <% _settings -> %>
+      <%!-- The assistant's own settings (Assistant.TenantSettings), a
+            component of its own: they are not Tenant attributes and save
+            through TenantConfig.put/3. --%>
+      <.live_component
+        module={AssistantSection}
+        id="tenant-assistant-section"
+        tenant={@tenant}
+        current_user={@current_user}
+        is_tenant_admin={@is_tenant_admin}
+      />
+  <% end %>
+</div>

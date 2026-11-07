@@ -659,6 +659,15 @@ defmodule AlterneraProxyWeb.ImportLive do
                 >
                   <li :for={error <- Map.get(@results.pipelines, :errors, [])}>{error}</li>
                 </ul>
+                <ul
+                  :if={Map.get(@results.pipelines, :landed_disabled, []) != []}
+                  id="import-results-pipelines-landed-disabled"
+                  class="mt-2 list-disc pl-5 text-xs text-amber-700 dark:text-amber-300 space-y-1"
+                >
+                  <li :for={landing <- Map.get(@results.pipelines, :landed_disabled, [])}>
+                    {landing}
+                  </li>
+                </ul>
               </div>
               <div class="bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-emerald-500 rounded-lg p-4">
                 <h3 class="text-sm font-semibold text-emerald-700 dark:text-emerald-400 mb-2">

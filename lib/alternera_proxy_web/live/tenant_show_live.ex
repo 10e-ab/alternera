@@ -9,6 +9,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
   import AlterneraProxyWeb.AlterneraInfoCard
   require Logger
   alias AlterneraProxy.Accounts.{ProxyUser, Tenant, TenantRole, UserTenantMembership}
+  alias AlterneraProxy.Assistant.Availability
   alias AlterneraProxy.Assistant.ConversationServer
   alias AlterneraProxy.Partition.Manager, as: PartitionManager
   alias AlterneraProxy.Partition.RowCounts
@@ -23,6 +24,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
   alias AlterneraProxyWeb.TenantShow.{
     AccessCertificatesTab,
     ApiTab,
+    AssistantTab,
     AuthorizationTab,
     CallerAssertionKeysTab,
     CertificatesTab,
@@ -73,6 +75,14 @@ defmodule AlterneraProxyWeb.TenantShowLive do
 
   @default_tab "settings"
   @assistant_params ["assistant_fill", "group"]
+
+  # The Assistant tab's sub-tabs, picked by `?assistant_tab=`. The tab itself
+  # exists while the installation is licensed for the assistant
+  # (`Availability.licensed?/0`); it is not one of `@licensed_tabs`, whose
+  # features gate stored rows, but `tab_modes/0` reports it beside them.
+  # The ids are the `<:tab>`s of `tenant_show/assistant_tab.html.heex`.
+  @assistant_tabs ~w(settings conventions)
+  @default_assistant_tab "settings"
 
   @doc """
   What the assistant sidebar is told here (spec 057, FR-014): the tenant
@@ -273,7 +283,12 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     |> assign(:active_tab, active_tab)
     # Placeholder: handle_params/3 always runs before the first render and
     # computes the real modes.
-    |> assign(:tab_modes, Map.new(@licensed_tabs, fn {key, _, _} -> {key, :hidden} end))
+    |> assign(
+      :tab_modes,
+      Map.new(@licensed_tabs, fn {key, _, _} -> {key, :hidden} end)
+      |> Map.put(:assistant, :hidden)
+    )
+    |> assign(:assistant_tab, @default_assistant_tab)
     |> assign(:editing_section, nil)
     |> assign(:form_data, %{})
     |> assign(:error, nil)
@@ -587,6 +602,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     socket =
       socket
       |> assign(:active_tab, active_tab)
+      |> assign(:assistant_tab, assistant_tab(params))
       |> assign(:tab_modes, tab_modes)
       |> assign(:current_uri, current_uri)
       |> assign(:query_string, get_query_string(current_uri))
@@ -658,26 +674,33 @@ defmodule AlterneraProxyWeb.TenantShowLive do
   # page.
   defp resolve_active_tab(tab_modes, active_tab, params) do
     if tab_hidden?(tab_modes, active_tab) do
-      {@default_tab, Map.put(params, "tenants_tab", @default_tab), true}
+      {@default_tab,
+       params |> Map.put("tenants_tab", @default_tab) |> Map.delete("assistant_tab"), true}
     else
       {active_tab, params, false}
     end
   end
 
-  # `:licensed` or `:hidden` per licensed tab. Recomputed on every
-  # navigation: the licence can change under an open page.
+  # `:licensed` or `:hidden` per licensed tab, and for the Assistant tab.
+  # Recomputed on every navigation: the licence can change under an open page.
   defp tab_modes do
-    Map.new(@licensed_tabs, fn {key, _tab, feature} ->
+    @licensed_tabs
+    |> Map.new(fn {key, _tab, feature} ->
       mode = if AlterneraProxy.Licensing.feature_enabled?(feature), do: :licensed, else: :hidden
       {key, mode}
     end)
+    |> Map.put(:assistant, if(Availability.licensed?(), do: :licensed, else: :hidden))
   end
 
   defp tab_hidden?(tab_modes, active_tab) do
-    Enum.any?(@licensed_tabs, fn {key, tab, _feature} ->
+    Enum.any?([{:assistant, "assistant", :assistant} | @licensed_tabs], fn {key, tab, _feature} ->
       tab == active_tab and Map.get(tab_modes, key) == :hidden
     end)
   end
+
+  # The Assistant tab's sub-tab; an unknown one (a stale link) is Settings.
+  defp assistant_tab(%{"assistant_tab" => tab}) when tab in @assistant_tabs, do: tab
+  defp assistant_tab(_params), do: @default_assistant_tab
 
   defp extract_cert_form_state(params, socket) do
     case {params["extract_host"], params["extract_port"]} do
@@ -806,6 +829,10 @@ defmodule AlterneraProxyWeb.TenantShowLive do
   end
 
   def handle_info({:settings_tab_notify, msg}, socket) do
+    handle_component_notification(socket, msg)
+  end
+
+  def handle_info({:conventions_section_notify, msg}, socket) do
     handle_component_notification(socket, msg)
   end
 
@@ -1040,13 +1067,38 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     # Update tab parameter. A viewer modal belongs to the tab it opened on
     # (spec 066), so leaving the tab closes it.
     updated_params =
-      existing_params |> Map.put("tenants_tab", tab) |> Map.drop(@viewer_params)
+      existing_params
+      |> Map.put("tenants_tab", tab)
+      |> Map.drop(@viewer_params)
+      # The Assistant tab's sub-tab means nothing on another tab.
+      |> then(&if(tab == "assistant", do: &1, else: Map.delete(&1, "assistant_tab")))
 
     # Build new URI with tenant_id
     tenant_id = socket.assigns.tenant.id
     new_uri = build_tenant_uri(tenant_id, updated_params)
 
     {:noreply, push_patch(socket, to: new_uri)}
+  end
+
+  # The Assistant tab's sub-tab bar: the sub-tab is in the URL, so a link
+  # (`?tenants_tab=assistant&assistant_tab=conventions`) opens it.
+  def handle_event("switch_assistant_tab", %{"tab" => tab}, socket)
+      when tab in @assistant_tabs do
+    uri = URI.parse(socket.assigns.current_uri)
+    existing_params = if uri.query, do: URI.decode_query(uri.query), else: %{}
+
+    new_uri =
+      build_tenant_uri(
+        socket.assigns.tenant.id,
+        Map.merge(existing_params, %{"tenants_tab" => "assistant", "assistant_tab" => tab})
+      )
+
+    {:noreply, push_patch(socket, to: new_uri)}
+  end
+
+  def handle_event("switch_assistant_tab", params, socket) do
+    Logger.warning("Tenant page ignored an unknown assistant sub-tab #{inspect(params)}")
+    {:noreply, socket}
   end
 
   def handle_event("delete_tenant", _params, socket) do

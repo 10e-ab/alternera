@@ -81,6 +81,9 @@ defmodule AlterneraProxyWeb.UserDocs.Help do
     admin_system: {"admin-users-and-tenants", "system"},
     # tenant tabs
     tenant_settings: {"tenant-settings", "settings-groups"},
+    # The Assistant tab (`TenantShow.AssistantTab`) and its Conventions sub-tab.
+    tenant_assistant: {"assistant", "tenant-settings"},
+    conventions: {"assistant", "conventions"},
     tenant_api: {"api", "api-keys"},
     tenant_members: {"members-and-proxy-users", "members-and-roles"},
     proxy_users: {"members-and-proxy-users", "proxy-users"},
@@ -114,8 +117,9 @@ defmodule AlterneraProxyWeb.UserDocs.Help do
     settings_testing: {"tenant-settings", "testing"},
     settings_tree_views: {"tenant-settings", "tree-views"},
     settings_reverse_proxy: {"tenant-settings", "reverse-proxy"},
-    # The tenant's Assistant card (`TenantShow.AssistantSection`), whose
-    # settings live in their own resource, not in a Tenant settings group.
+    # The tenant's Assistant card (`TenantShow.AssistantSection`, the
+    # Settings sub-tab of the tenant page's Assistant tab), whose settings
+    # live in their own resource, not in a Tenant settings group.
     settings_assistant: {"assistant", "tenant-settings"},
     # monitor notes
     blocked_upstream_addresses:

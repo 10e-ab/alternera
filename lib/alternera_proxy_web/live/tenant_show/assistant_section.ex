@@ -1,9 +1,10 @@
 defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
   @moduledoc """
-  The Configuration tab's **Assistant** card: this tenant's assistant
-  settings (`AlterneraProxy.Assistant.TenantConfig`), rendered by
-  `AlterneraProxyWeb.TenantShow.SettingsTab` while the `:assistant`
-  licensing gate is on (`Assistant.Availability.licensed?/0`).
+  The tenant page's **Assistant** card: this tenant's assistant settings
+  (`AlterneraProxy.Assistant.TenantConfig`), the Settings sub-tab of the
+  Assistant tab (`AlterneraProxyWeb.TenantShow.AssistantTab`), which the
+  page shows while the `:assistant` licensing gate is on
+  (`Assistant.Availability.licensed?/0`).
 
   It holds the tenant's switch, whether the Text layouts (pipelines and tests)
   offer Suggest (`pipeline_suggestions`, `Assistant.Completion`), who may
@@ -18,8 +19,8 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
   `Accounts.Tenant`, saved through `:update_masking`, which refuses it to a
   conversation key); the rest are `TenantConfig`'s.
 
-  The card shows the saved values with an **Edit** button, like the other
-  cards of the tab, and its form saves the data access level (when it
+  The card shows the saved values with an **Edit** button, like the
+  tenant page's other cards, and its form saves the data access level (when it
   changed) and then one `TenantConfig.put/3` call, both acting as the
   current user, whose policies are the authorization: a tenant
   admin of this tenant, or a super admin with `:super_admin_bypass`. Anyone

@@ -17,11 +17,11 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
 
     * Admin → System (`AlterneraProxyWeb.Admin.SystemTab`), whose
       authorization boundary is `AdminLive.mount/3`.
-    * The tenant page's Assistant section
-      (`AlterneraProxyWeb.TenantShow.AssistantSection`) on an installation
-      without `:multi_user` (the Free edition), where that page is the only
-      one its one user reaches; the section renders it only for a super
-      admin.
+    * The tenant page's Assistant card, the Settings sub-tab of its
+      Assistant tab (`AlterneraProxyWeb.TenantShow.AssistantSection`), on
+      an installation without `:multi_user` (the Free edition), where that
+      page is the only one its one user reaches; the section renders it
+      only for a super admin.
 
   `multi_user?` decides what the card says. With it, the switch is an
   installation-wide permission ("Allow the assistant on this

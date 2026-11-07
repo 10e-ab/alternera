@@ -2983,7 +2983,12 @@ does not fill a required inner parameter of a wrapper around it, a
 **Save**
 lists them in a "Saved with … warnings" box above the Save buttons until
 the next save; **Save and close** shows them on the page it returns to;
-the MCP tools return them with the pipeline. A successful save clears
+the MCP tools return them with the pipeline. The tenant's
+[conventions](assistant.md#conventions) are checked on the same save:
+a name, description, label or new step id that breaks a refusing rule
+is shown under its field or node with the rule's message and example,
+and a warning rule's message joins the warnings. A pipeline saved
+before a rule keeps its name and step ids. A successful save clears
 the tenant's pipeline cache. The MCP tool `validate_pipeline` and `POST
 /tenants/:tenant_id/pipelines/validate` run the same checks without
 saving. Drafts, closing and discarding are under [drafts and

@@ -131,8 +131,9 @@ switch off on the System tab to keep the assistant away everywhere.
 ## Tenant settings
 
 A tenant administrator sets up the assistant for the tenant on the
-**Assistant** card of the tenant's
-[**Configuration**](app:/tenants/{tenant}?tenants_tab=settings) tab:
+tenant's [**Assistant**](app:/tenants/{tenant}?tenants_tab=assistant)
+tab, which shows while the assistant is part of the installation's
+licence. Its **Settings** sub-tab holds the assistant's card:
 
 - **Offer the assistant in this tenant** turns it on or off for everyone
   in the tenant, super admins included. It is on by default.
@@ -161,7 +162,7 @@ A tenant administrator sets up the assistant for the tenant on the
   [What the agent may read](#what-the-agent-may-read).
 
 On an installation with a single user there is one **Assistant** card
-on the Configuration tab: the installation's, with its switch, the
+on the Assistant tab's Settings: the installation's, with its switch, the
 backends, the retention and what the assistant may read. The tenant has
 no switch, backends or default of its own there.
 
@@ -175,6 +176,63 @@ was entered for: moving the base URL to another host asks for the key
 again, or for **Remove the stored key**. The proxy reaches the server
 over IPv4, so use a name or an IPv4 address; an IPv6 address is
 refused. A server at an allowed address may take no key.
+
+## Conventions
+
+A convention is a rule of the tenant's for how its pipelines, tests and
+variables are named and described: "pipeline names are the team, a dash
+and the service", "every pipeline has an `owner` label", "test names say
+what they prove in lower case". Tenant administrators write them on the
+Assistant tab's [**Conventions**](app:/tenants/{tenant}?tenants_tab=assistant&assistant_tab=conventions)
+sub-tab, where each rule also shows how many bytes the assistant reads
+for it when it writes a value the rule is about.
+
+A convention is checked whenever something is saved, whoever saves it:
+the pipeline editor, a test or variable form, the API, an import, and
+the assistant or another program working over MCP. A rule set to
+**Refuse** turns the save down with the rule's message, for example
+"Pipeline names are team-service (for example shop-orders)"; a rule set
+to **Warn** lets the save through and shows the message as a warning.
+Only what a save sets is checked: a pipeline saved before the rule
+existed keeps its name and step ids, can still be edited and disabled,
+and is checked again only on the value that changes. An import is never
+refused by a convention: a pipeline that breaks a refusing rule comes in
+switched off, and the import's preview and its results say so (see
+[the preview](import-export.md#the-preview)); a test comes in as it is.
+
+Each rule has:
+
+- **Applies to**: a pipeline's name, a step's id, one of a pipeline's
+  labels (named in **Label**), a pipeline's description, a test's name (a
+  mock's, a spy's or a pipeline test's), a variable's key, or **New
+  pipelines need tests**.
+- **Rule**: **Matches a pattern** (a regular expression that must match
+  the whole value; at most 200 bytes, no backreferences), **Is present**
+  (not blank: a description, a label), or **Is one of** a list of
+  values.
+- **Severity**: **Refuse** or **Warn**.
+- **Message** (up to 200 characters) and **Example** (up to 80): what a
+  refusal says, followed by "(for example …)". The example must keep the
+  rule, so a pattern that does not match its own example is refused.
+
+**Try a value** checks a value against the tenant's saved rules and shows
+what a save would answer, before anyone runs into it.
+
+**New pipelines need tests** is on, set to Refuse, for every tenant
+until an administrator changes or deletes it. It applies to a new
+pipeline the assistant or another program saves over MCP: saved without
+the tests that prove it, it is refused (or, set to Warn, saved with a warning) with a message
+saying how to pass them. The pipeline editor and the API are not
+affected: there a pipeline test is added after the pipeline exists.
+
+The assistant reads the rules that apply to what it is about to write
+in the result it writes from: when it opens a pipeline as text it is
+told, in one line, the rules for names, ids and labels, and the rule for
+test names sits above the test it is given to fill in. Nothing of a
+convention is added to what every message of a conversation carries.
+The assistant may read the conventions and may not change them.
+
+A tenant has at most 50 rules. Each change is kept with who made it.
 
 ## A conversation
 

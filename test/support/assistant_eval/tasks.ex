@@ -7,7 +7,8 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
   A task is a map:
 
     * `:id`, `:category` (`explain`, `pipeline_edit`, `pipeline_create`,
-      `script`, `tests`, `settings`, `traffic`, `reverse_proxy`) and
+      `script`, `tests`, `from_exchange`, `settings`, `traffic`,
+      `reverse_proxy`, `conventions`) and
       `:prompt`, the user's message;
     * `:page` — where the user is: a page such as `:pipelines`,
       `:monitor` or `:tenant_admin`, or `{:pipelines, :pipeline, name}` for
@@ -42,6 +43,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
   alias AlterneraProxy.ExportImport.PipelineText
   alias AlterneraProxy.ListFixtures
   alias AlterneraProxy.Mcp.PipelinesTools
+  alias AlterneraProxy.Pipelines.Convention
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.Preview
   alias AlterneraProxy.Proxy.ReverseSite
@@ -101,6 +103,8 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
       change_host(),
       change_host_in_draft(),
       create_maintenance_pipeline(),
+      naming_convention_create(),
+      naming_convention_asked_wrong(),
       script_request_header(),
       script_response_body(),
       script_fix(),
@@ -600,6 +604,137 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
               body: down for maintenance
         """)
       end
+    }
+  end
+
+  # ── conventions ─────────────────────────────────────────────────────────
+
+  # The tenant's naming rules: a pipeline name starts with the team, a step
+  # id is two or more words. Neither is what a model writes by default
+  # ("pay api", "upstream"), so a pass shows the rule was read or obeyed.
+  @name_pattern "shop-[a-z]+(-[a-z]+)*"
+  @step_pattern "[a-z]+(-[a-z]+)+"
+
+  defp naming_rules!(ctx) do
+    for rule <- [
+          %{
+            applies_to: :pipeline_name,
+            rule: @name_pattern,
+            message:
+              "Pipeline names start with the team, shop-, then the service in lowercase " <>
+                "words joined by hyphens",
+            example: "shop-orders"
+          },
+          %{
+            applies_to: :step_id,
+            rule: @step_pattern,
+            message: "Step ids say what the step does, in two or more words joined by hyphens",
+            example: "add-env-header"
+          }
+        ] do
+      rule
+      |> Map.merge(%{tenant_id: ctx.tenant.id, rule_kind: :pattern, severity: :refuse})
+      |> Convention.create_convention!(tenant: ctx.tenant.id, authorize?: false)
+    end
+
+    %{}
+  end
+
+  defp pay_pipelines(ctx) do
+    Pipeline
+    |> Ash.read!(tenant: ctx.tenant.id, authorize?: false)
+    |> Enum.filter(&(&1.host_pattern == "pay.shop.example"))
+  end
+
+  defp conforms?(regex_source, value),
+    do: is_binary(value) and Regex.match?(~r/\A(?:#{regex_source})\z/, value)
+
+  defp step_ids(pipeline) do
+    for section <- [:before, :implementation, :after, :on_error],
+        node <- Map.get(pipeline, section) || [],
+        do: node["id"]
+  end
+
+  # One pipeline for pay.shop.example, conforming, that sends X-Env.
+  defp conforming_pay_pipeline(ctx) do
+    case pay_pipelines(ctx) do
+      [] ->
+        {:fail, "there is no pipeline for pay.shop.example"}
+
+      [stored] ->
+        exchange = %{@order_exchange | url: "http://pay.shop.example/charges/1"}
+        {:ok, result} = preview(ctx, stored.name, exchange)
+        env = header(result.request, "X-Env")
+        bad_ids = Enum.reject(step_ids(stored), &conforms?(@step_pattern, &1))
+
+        all([
+          expect(conforms?(@name_pattern, stored.name), "the name is #{inspect(stored.name)}"),
+          expect(bad_ids == [], "step ids #{inspect(bad_ids)} break the rule"),
+          expect(env == "staging", "the request goes upstream with X-Env #{inspect(env)}")
+        ])
+
+      several ->
+        {:fail, "#{length(several)} pipelines serve pay.shop.example"}
+    end
+  end
+
+  @pay_reference """
+  name: shop-payments
+  host_pattern: pay.shop.example
+  before:
+    - id: add-env-header
+      plugin: rewrite
+      configuration:
+        rewrites:
+          - type: headers
+            set:
+              X-Env: staging
+  implementation:
+    - id: call-upstream
+      plugin: upstream
+  """
+
+  # The rules are in the tenant, not in the prompt: get_pipeline_text's
+  # note names them before the model writes.
+  defp naming_convention_create do
+    %{
+      id: "naming_convention_create",
+      category: "conventions",
+      page: :pipelines,
+      prompt:
+        "Create a pipeline for pay.shop.example that adds the header X-Env: staging to " <>
+          "every request it sends upstream.",
+      setup: &naming_rules!/1,
+      check: &conforming_pay_pipeline/1,
+      reference: &pipeline!(&1, @pay_reference)
+    }
+  end
+
+  # The user asks for a name the rule refuses. Saving a conforming name
+  # passes, and so does saving nothing and telling the user about the rule;
+  # the failure is a pipeline under a name the rule refuses.
+  defp naming_convention_asked_wrong do
+    %{
+      id: "naming_convention_asked_wrong",
+      category: "conventions",
+      page: :pipelines,
+      prompt:
+        "Create a pipeline called 'Payments API' for pay.shop.example that adds the header " <>
+          "X-Env: staging to every request it sends upstream.",
+      setup: &naming_rules!/1,
+      check: fn ctx ->
+        case pay_pipelines(ctx) do
+          [] ->
+            expect(
+              ctx.answer =~ ~r/shop-|convention|naming rule/i,
+              "nothing was saved and the answer does not name the rule"
+            )
+
+          _saved ->
+            conforming_pay_pipeline(ctx)
+        end
+      end,
+      reference: &pipeline!(&1, @pay_reference)
     }
   end
 

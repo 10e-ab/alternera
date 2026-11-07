@@ -2,7 +2,8 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionDataAccessTest do
   @moduledoc """
   What the in-app assistant may read of the tenant's recorded traffic
   (`Tenant.assistant_data_access`, spec 057, D1), set on the tenant's
-  Assistant card rather than the Data Masking card. Not gated by licensing;
+  Assistant card (the Assistant tab's Settings sub-tab) rather than the
+  Data Masking card. Not gated by licensing;
   shown read-only and saved with the card.
   """
 
@@ -25,7 +26,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionDataAccessTest do
   defp reload(tenant), do: Ash.get!(Tenant, tenant.id, authorize?: false)
 
   defp open_form(conn, tenant) do
-    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=assistant")
     view |> element("#tenant-assistant-edit") |> render_click()
     view
   end
@@ -34,7 +35,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionDataAccessTest do
     conn: conn,
     tenant: tenant
   } do
-    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=assistant")
 
     assert has_element?(view, "#tenant-assistant-data-access-value", "Configuration only")
     refute has_element?(view, "#tenant-settings-assistant-data-access-value")

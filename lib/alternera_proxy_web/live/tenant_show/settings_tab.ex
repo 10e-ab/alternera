@@ -2,8 +2,10 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
   @moduledoc """
   LiveComponent for managing tenant settings in the tenant page.
   Handles basic info, data masking, redaction, proxy settings, file storage, and rate limits.
-  The assistant's card is `AlterneraProxyWeb.TenantShow.AssistantSection`,
-  rendered here while the `:assistant` licensing gate is on.
+  The assistant's own card is not here: it is the Settings sub-tab of the
+  tenant page's Assistant tab (`AlterneraProxyWeb.TenantShow.AssistantTab`).
+  The assistant's fills below are another thing: they fill this tab's
+  settings groups.
 
   ## The assistant's fills (spec 058, R4)
 
@@ -26,7 +28,6 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
 
   alias AlterneraProxy.Accounts.EffectiveRole
   alias AlterneraProxy.Accounts.Tenant
-  alias AlterneraProxy.Assistant.Availability
   alias AlterneraProxy.MaskedSearch
   alias AlterneraProxy.Pipelines.BodySteps
   alias AlterneraProxy.Pipelines.Pipeline
@@ -161,12 +162,8 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
       |> assign(:id, id)
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
-      # The page's mount answered it from its memberships; the Assistant
-      # card reads no membership row of its own.
-      |> assign(:is_tenant_admin, Map.get(assigns, :is_tenant_admin, false))
       |> assign(:lapsed_gates, lapsed_gates(tenant))
       |> assign(:masking_access, masking_access?())
-      |> assign(:assistant_licensed?, Availability.licensed?())
       |> assign_mask_pattern_problems(tenant)
       |> once(assigns[:scroll_to], &scroll_to_card/2)
       |> once(assigns[:assistant_fill], &apply_assistant_fill/2)

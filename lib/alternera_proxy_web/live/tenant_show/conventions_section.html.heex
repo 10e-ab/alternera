@@ -1,0 +1,347 @@
+<div id={@id} class="space-y-4">
+  <div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+    <div class="min-w-0 flex-1 basis-64">
+      <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+        Conventions <.help_link topic={:conventions} />
+      </h2>
+      <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
+        Rules for names and descriptions, checked on every save: by the editors, the API, an import and the assistant.
+      </p>
+    </div>
+    <.alternera_button
+      :if={@can_edit?}
+      id="convention-new"
+      variant="primary"
+      phx-click="new"
+      phx-target={@myself}
+    >
+      <.icon name="hero-plus" class="w-4 h-4 mr-1" /> New rule
+    </.alternera_button>
+  </div>
+
+  <div id="conventions-card" class="alternera-card">
+    <%= if @rows == [] do %>
+      <div id="conventions-empty" class="p-6">
+        <.alternera_empty_state
+          message="No conventions"
+          description={
+            if @can_edit?,
+              do: "Add a rule for how this tenant's pipelines, tests and variables are named.",
+              else: "This tenant has no rules for names. Tenant admins add them here."
+          }
+          icon="hero-check-badge"
+        />
+      </div>
+    <% else %>
+      <div class="overflow-x-auto">
+        <table id="conventions-table" class="alternera-table text-sm">
+          <thead>
+            <tr>
+              <th>Enabled</th>
+              <th>Applies to</th>
+              <th>Rule</th>
+              <th>Severity</th>
+              <th>Message</th>
+              <th
+                class="text-right"
+                title="Bytes the assistant reads for this rule when it writes a value the rule is about"
+              >
+                Model reads
+              </th>
+              <th :if={@can_edit?}><span class="sr-only">Actions</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr :for={row <- @rows} id={"convention-#{row.convention.id}"}>
+              <td>
+                <%= if @can_edit? do %>
+                  <.switch_button
+                    id={"convention-enabled-#{row.convention.id}"}
+                    checked={row.convention.enabled}
+                    aria-label={"Rule enabled: #{row.subject}"}
+                    phx-click="toggle"
+                    phx-value-id={row.convention.id}
+                    phx-target={@myself}
+                  />
+                <% else %>
+                  <span id={"convention-enabled-#{row.convention.id}"}>
+                    {if row.convention.enabled, do: "On", else: "Off"}
+                  </span>
+                <% end %>
+              </td>
+              <td class="whitespace-nowrap">{row.subject}</td>
+              <td>
+                <%= case rule_text(row.convention) do %>
+                  <% nil -> %>
+                    <code class="font-mono text-xs break-all">{row.convention.rule}</code>
+                  <% text -> %>
+                    {text}
+                <% end %>
+              </td>
+              <td>
+                <.alternera_badge
+                  id={"convention-severity-#{row.convention.id}"}
+                  color={severity_color(row.convention.severity)}
+                >
+                  {severity_word(row.convention.severity)}
+                </.alternera_badge>
+              </td>
+              <td class="min-w-[16rem]">
+                <div>{row.convention.message}</div>
+                <div
+                  :if={row.convention.example not in [nil, ""]}
+                  class="text-xs text-gray-500 dark:text-gray-300"
+                >
+                  for example <span class="font-mono">{row.convention.example}</span>
+                </div>
+              </td>
+              <td
+                id={"convention-bytes-#{row.convention.id}"}
+                class={[
+                  "text-right whitespace-nowrap tabular-nums",
+                  not row.convention.enabled && "text-gray-400 dark:text-gray-500"
+                ]}
+                title={
+                  if row.convention.enabled,
+                    do: "What the assistant reads for this rule",
+                    else: "Not read while the rule is switched off"
+                }
+              >
+                {if row.model_bytes, do: "#{row.model_bytes} B", else: "—"}
+              </td>
+              <td :if={@can_edit?} class="whitespace-nowrap text-right">
+                <div class="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    id={"convention-edit-#{row.convention.id}"}
+                    phx-click="edit"
+                    phx-value-id={row.convention.id}
+                    phx-target={@myself}
+                    class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    id={"convention-delete-#{row.convention.id}"}
+                    phx-click="delete"
+                    phx-value-id={row.convention.id}
+                    phx-target={@myself}
+                    data-confirm={"Delete the rule on #{row.subject}? Saves are no longer checked against it."}
+                    class="alternera-btn alternera-btn-danger-outline alternera-btn-xs"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    <% end %>
+  </div>
+
+  <%!-- Try a value: what a save would answer, against the saved, enabled rules. --%>
+  <div id="convention-try" class="alternera-card p-6">
+    <h3 class="text-base font-medium text-gray-900 dark:text-white">Try a value</h3>
+    <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
+      Checks a value against the saved rules that are switched on, as a save would.
+    </p>
+    <.form
+      for={@try_form}
+      id="convention-try-form"
+      phx-change="try"
+      phx-submit="try"
+      phx-target={@myself}
+      class="mt-4 flex flex-wrap items-end gap-3"
+    >
+      <.input
+        field={@try_form[:applies_to]}
+        type="select"
+        label="Applies to"
+        options={@try_kind_options}
+        class="mt-2 block w-56"
+      />
+      <.input
+        :if={@try_form[:applies_to].value == "pipeline_label"}
+        field={@try_form[:label_key]}
+        type="text"
+        label="Label"
+        placeholder="owner"
+        class="mt-2 block w-40 font-mono"
+      />
+      <div class="min-w-0 flex-1 basis-64">
+        <.input
+          field={@try_form[:value]}
+          type="text"
+          label="Value"
+          class="mt-2 block w-full font-mono"
+          autocomplete="off"
+        />
+      </div>
+      <button
+        type="submit"
+        id="convention-try-submit"
+        class="alternera-btn alternera-btn-secondary"
+      >
+        Check
+      </button>
+    </.form>
+
+    <div :if={@try_findings} id="convention-try-result" class="mt-4 text-sm">
+      <%= if @try_findings == [] do %>
+        <p id="convention-try-accepted" class="text-gray-700 dark:text-gray-200">
+          Accepted: no rule refuses or warns.
+        </p>
+      <% else %>
+        <ul class="space-y-1.5">
+          <li
+            :for={{{severity, message}, index} <- Enum.with_index(@try_findings)}
+            id={"convention-try-finding-#{index}"}
+            class="flex items-start gap-2"
+          >
+            <.alternera_badge color={severity_color(severity)}>
+              {severity_word(severity)}
+            </.alternera_badge>
+            <span class="text-gray-700 dark:text-gray-200">{message}</span>
+          </li>
+        </ul>
+      <% end %>
+    </div>
+  </div>
+
+  <.alternera_modal
+    :if={@can_edit?}
+    id="convention-modal"
+    show={@editing != nil}
+    title={if @editing == :new, do: "New rule", else: "Edit rule"}
+    on_cancel="cancel"
+    on_cancel_target={@myself}
+    size="lg"
+  >
+    <:body>
+      <.form
+        for={@form}
+        id="convention-form"
+        phx-change="validate"
+        phx-submit="save"
+        phx-target={@myself}
+        class="space-y-4"
+      >
+        <.callout :if={@form_error} id="convention-form-error" kind={:error}>
+          {@form_error}
+        </.callout>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <.input
+            field={@form[:applies_to]}
+            type="select"
+            label="Applies to"
+            options={@kind_options}
+          />
+          <.input
+            :if={@form_kind == :pipeline_label}
+            field={@form[:label_key]}
+            type="text"
+            label="Label"
+            placeholder="owner"
+            class="mt-2 block w-full font-mono"
+          />
+        </div>
+
+        <div :if={@form_kind != :pipeline_needs_test} class="space-y-4">
+          <.input
+            field={@form[:rule_kind]}
+            type="select"
+            label="Rule"
+            options={@rule_kind_options}
+          />
+          <.input
+            :if={@form_rule_kind == "pattern"}
+            field={@form[:rule]}
+            type="text"
+            label="Pattern"
+            placeholder="[a-z]+-[a-z]+"
+            class="mt-2 block w-full font-mono"
+            autocomplete="off"
+          />
+          <.input
+            :if={@form_rule_kind == "one_of"}
+            field={@form[:values]}
+            type="textarea"
+            label="Values, one per line"
+            rows="4"
+            class="mt-2 block w-full font-mono"
+          />
+        </div>
+        <p
+          :if={@form_kind == :pipeline_needs_test}
+          id="convention-needs-test-note"
+          class="text-sm text-gray-500 dark:text-gray-300"
+        >
+          A new pipeline the assistant or another program saves over MCP must come with the tests that prove it.
+        </p>
+
+        <.input
+          field={@form[:severity]}
+          type="select"
+          label="Severity"
+          options={@severity_options}
+        />
+
+        <div>
+          <.input
+            field={@form[:message]}
+            type="text"
+            label="Message"
+            maxlength={@message_max}
+            placeholder="Pipeline names are team-service"
+          />
+          <p
+            id="convention-message-count"
+            class={[
+              "mt-1 text-xs",
+              if(@message_length > @message_max,
+                do: "text-rose-600",
+                else: "text-gray-500 dark:text-gray-300"
+              )
+            ]}
+          >
+            {@message_length} of {@message_max} characters
+          </p>
+        </div>
+
+        <.input
+          :if={@form_kind != :pipeline_needs_test}
+          field={@form[:example]}
+          type="text"
+          label="Example"
+          maxlength="80"
+          placeholder="shop-orders"
+          class="mt-2 block w-full font-mono"
+        />
+
+        <.input field={@form[:enabled]} type="checkbox" label="Enabled" />
+      </.form>
+    </:body>
+    <:actions>
+      <.alternera_button
+        id="convention-cancel"
+        type="button"
+        variant="secondary"
+        phx-click="cancel"
+        phx-target={@myself}
+      >
+        Cancel
+      </.alternera_button>
+      <.alternera_button
+        id="convention-save"
+        type="submit"
+        variant="primary"
+        form="convention-form"
+      >
+        Save
+      </.alternera_button>
+    </:actions>
+  </.alternera_modal>
+</div>

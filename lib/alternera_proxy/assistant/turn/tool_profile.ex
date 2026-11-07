@@ -95,7 +95,8 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
     "storage" => :tenant_settings,
     "api" => :tenant_settings,
     "notifications" => :tenant_settings,
-    "history" => :tenant_settings
+    "history" => :tenant_settings,
+    "assistant" => :tenant_settings
   }
 
   @max_matches 6
@@ -168,11 +169,10 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
   model that asked for it learned nothing it could use. The error names the
   smaller ways to the same answers.
 
-  And `save_pipeline_text` of a new pipeline (no `pipeline_id`) without
-  `tests`: a local model checked its tests until they passed, then saved
-  the text alone, and the pipeline landed without the test that proved
-  it (every failure of the exchange tasks in the assistant eval). A
-  stored pipeline keeps its stored tests, so its save is let through.
+  A save of a new pipeline without its tests was refused here too, for
+  the compact profile alone; it is the tenant's `pipeline_needs_test`
+  convention now (`Mcp.PipelineTextTools.needs_test/2`), which every
+  client gets.
   """
   @spec refusal(String.t() | nil, map()) :: String.t() | nil
   def refusal("compact", %{name: "describe_pipelines", input: input}) do
@@ -184,17 +184,6 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfile do
         "recipes; for one plugin's settings, call describe_pipelines with plugin (its id, " <>
         "such as set, rewrite, transform or respond), or get_pipeline_guide with topic plugins " <>
         "for the list of ids."
-    end
-  end
-
-  def refusal("compact", %{name: "save_pipeline_text", input: input}) do
-    input = arguments(input)
-
-    if blank?(input["pipeline_id"]) and blank?(input["tests"]) do
-      "Nothing was saved: a new pipeline is saved with the tests that prove it. Call " <>
-        "save_pipeline_text again with the same text and, as tests, the tests that passed in " <>
-        "check_pipeline_text. Only if the user asked for a pipeline without a test, tell them " <>
-        "and save it with create_pipeline (find_tools gives its schema)."
     end
   end
 

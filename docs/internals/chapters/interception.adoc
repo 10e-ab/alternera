@@ -20,6 +20,11 @@ pattern-matched dispatch instead of a loop over the tenant's definitions.
   the sections and the pivot, their validation on write, and whether a
   pipeline's host reaches a site with an upstream.
 
+| `Pipelines.Convention`, `Pipelines.Conventions`, `Pipelines.Validations.Convention`, `Pipelines.Validations.ConventionRule`
+| A tenant's naming and writing rules (table `pipeline_conventions`),
+  their compiled and cached form and the check every write of a
+  pipeline, a test or a variable runs against them.
+
 | `Plugin`, `Pipelines.PluginRegistry`, `Plugins.Rewrite`, `Plugins.Transform`, `Plugins.Transform.Settings`, `Plugins.Configuration`, `Plugins.Authorize`, `Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`, `Plugins.ForEach`, `Plugins.Validate`, `Plugins.Validate.JsonSchema`
 | The plugin behaviour, the registry of installed plugins, the built-in
   plugins, the settings Rewrite and Transform share, and the JSON Schema
@@ -1350,6 +1355,60 @@ no node has, else its default. A step id is therefore given when its
 step is created and kept after, through a reorder, a move into a
 container, into another section or into On error, and through a client (an
 MCP tool, an old export) that sends the nodes back without ids.
+
+[[pipeline-conventions]]
+*Conventions.* A tenant's rules for the names and texts it writes are
+rows of `Pipelines.Convention` (table `pipeline_conventions`, at most 50
+a tenant, each change kept as a `Convention.Version` with its actor). A
+rule applies to one kind (`pipeline_name`, `step_id`, `pipeline_label`
+with its `label_key`, `pipeline_description`, `test_name`,
+`variable_key`, `pipeline_needs_test`), is a `pattern`, `required` or
+`one_of`, and is `refuse` or `warn`, with a message of at most 200
+characters and an example of at most 80. `Validations.ConventionRule`
+refuses a rule a check could not apply: a pattern that does not compile,
+holds a backreference or is longer than 200 bytes
+(`Conventions.compile_pattern/1`, which anchors it as `\A(?:…)\z`, so it
+matches the whole value), an example the rule itself would refuse, an
+empty list. `Pipelines.Conventions.for_tenant/1` reads a tenant's enabled
+rules once, compiles them and keeps them in `SettingsCache` under
+`{:conventions, tenant_id}`; a write drops the entry on this node after
+its transaction (`Conventions.refresh/1`) and the cache's full refresh
+drops every entry, so another node sees a change within
+`Settings.Defaults.settings_refresh_ms/0`. A pattern that no longer
+compiles is logged and left out.
+
+`ValidateSections` checks a pipeline write against them after its own
+checks, on what the write sets only: the name, the description and the
+labels on a create or when the write changes them, and the ids of nodes
+the write adds (ids of no stored node of the pipeline), so a pipeline
+saved before a rule stays editable. A `refuse` rule adds an error on the
+field (`"before step addenv: <message> (for example add-env)"` for a step
+id); a `warn` rule adds `"name: <message> (for example …)"` or `"Step
+<id>: …"` to the warnings above, which the Text layout puts on the name's
+or the step's line. An import (`import_context/0`) is not refused by a
+convention: what a refusing rule catches joins the warnings, sets
+`enabled` to false and is listed under `ValidateSections.landing_key/0`
+in the changeset context and the record's metadata, so the import
+preview warns that the pipeline lands disabled and the result lists it
+(`landed_disabled`). `Testing.Test` and
+`Testing.PipelineTest` check their `name`, `Testing.Variable` its `key`
+after the key's own format, with `Validations.Convention` (create, or an
+update that changes the field); a `warn` rule there lets the write
+through, and the MCP tools and the editors that saved it report the
+message (`Conventions.with_warnings/4`, a toast in the test editor and the
+Variables tab).
+The importer writes tests and pipeline tests in the import's context
+too, so a test name does not stop an import.
+
+A new tenant starts with `Conventions.default_rules/0`, the refusing
+`pipeline_needs_test` rule: the tenant's create runs
+`Accounts.Hooks.tenant_created/1` after its transaction, whose
+implementation calls `Conventions.seed_defaults/1` (a failure is logged
+and the tenant stays). `config :alternera_proxy, :seed_default_conventions`
+turns that off; the test environment does, so a fixture tenant does not
+refuse every pipeline a test saves over MCP. The migration
+`SeedPipelineNeedsTestConvention` gave every tenant that existed before
+the same rule.
 
 [[pipeline-runner]]
 ==== The runner

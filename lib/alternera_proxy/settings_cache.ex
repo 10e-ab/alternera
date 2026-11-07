@@ -297,6 +297,45 @@ defmodule AlterneraProxy.SettingsCache do
   defp normalize_tenant_id(tenant_id), do: tenant_id
 
   @doc """
+  A tenant's conventions as `Pipelines.Conventions` cached them, compiled:
+  `{:ok, rules}`, or `:miss` when they are not cached on this node.
+
+  An entry of its own, `{:conventions, tenant_id}`, beside the settings: it
+  is not built from the tenant's row, so `put_settings/4` leaves it alone.
+  The full refresh (`populate_ets/2`) drops every tenant's, which is how a
+  change made on another node reaches this one.
+  """
+  @spec get_conventions(String.t()) :: {:ok, list()} | :miss
+  def get_conventions(tenant_id) do
+    case :ets.lookup(table_name(), {:conventions, normalize_tenant_id(tenant_id)}) do
+      [{_, rules}] -> {:ok, rules}
+      [] -> :miss
+    end
+  rescue
+    ArgumentError -> :miss
+  end
+
+  @doc "Caches a tenant's compiled conventions (`get_conventions/1`)."
+  @spec put_conventions(String.t(), list()) :: :ok
+  def put_conventions(tenant_id, rules) when is_list(rules) do
+    :ets.insert(table_name(), {{:conventions, normalize_tenant_id(tenant_id)}, rules})
+    :ok
+  rescue
+    ArgumentError ->
+      Logger.warning("Settings cache table missing; conventions of #{tenant_id} not cached")
+      :ok
+  end
+
+  @doc "Drops a tenant's cached conventions, so the next check reads them again."
+  @spec drop_conventions(String.t()) :: :ok
+  def drop_conventions(tenant_id) do
+    :ets.delete(table_name(), {:conventions, normalize_tenant_id(tenant_id)})
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  @doc """
   Refresh the cache from database. Called when settings are updated.
   """
   def refresh do
@@ -577,6 +616,7 @@ defmodule AlterneraProxy.SettingsCache do
   defp delete_settings(table, normalized_id) do
     :ets.delete(table, {:settings, normalized_id})
     :ets.delete(table, {:body_matching_enabled, normalized_id})
+    :ets.delete(table, {:conventions, normalized_id})
     :ets.match_delete(table, {{:setting, normalized_id, :_}, :_})
   end
 
@@ -618,6 +658,10 @@ defmodule AlterneraProxy.SettingsCache do
     stale_keys = MapSet.difference(current_keys, new_keys)
 
     Enum.each(stale_keys, &delete_settings(table, &1))
+
+    # Each tenant's conventions are read again at their next check, so a
+    # change another node wrote is seen here within one refresh.
+    :ets.match_delete(table, {{:conventions, :_}, :_})
   end
 
   # Private Functions

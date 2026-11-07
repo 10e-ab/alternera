@@ -76,6 +76,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Matching
   alias AlterneraProxy.Matching.PathTemplate
+  alias AlterneraProxy.Pipelines.Conventions
   alias AlterneraProxy.Pipelines.PathParams
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxy.Proxy.RewrittenBodies
@@ -2591,6 +2592,8 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
           )
         )
 
+        {:noreply, socket |> assign(:editing, nil) |> name_warning(test)}
+
       {:error, error} ->
         Logger.error(
           "TestsLive.Editor: created test #{id} could not be read back: #{inspect(error)}"
@@ -2600,9 +2603,19 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
           socket,
           {:test_saved, :created, %{id: id, type: Map.get(socket.assigns.test, :type)}}
         )
-    end
 
-    {:noreply, assign(socket, :editing, nil)}
+        {:noreply, assign(socket, :editing, nil)}
+    end
+  end
+
+  # A saved name that breaks one of the tenant's warning conventions
+  # (`Pipelines.Conventions`; a refusing one refused the save) is saved,
+  # and a toast says which rule.
+  defp name_warning(socket, test) do
+    case Conventions.check(:test_name, test.name, test.tenant_id) do
+      [] -> socket
+      warnings -> notify_warning(socket, Enum.map_join(warnings, " ", &elem(&1, 1)))
+    end
   end
 
   # Saved and staying open (G2): the page shows the stored test as the one
@@ -2623,7 +2636,8 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
          |> assign(:form_error, nil)
          |> assign(:field_errors, %{})
          |> assign(:editing_diverged, nil)
-         |> assign(:editing_confirm, nil)}
+         |> assign(:editing_confirm, nil)
+         |> name_warning(test)}
 
       {:error, error} ->
         Logger.error(

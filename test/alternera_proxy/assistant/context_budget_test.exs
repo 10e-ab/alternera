@@ -202,7 +202,8 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
       [page: :tenant_admin, tab: "authorization"],
       [page: :tenant_admin, tab: "variables"],
       [page: :tenant_admin, tab: "members"],
-      [page: :tenant_admin, tab: "settings"]
+      [page: :tenant_admin, tab: "settings"],
+      [page: :tenant_admin, tab: "assistant"]
     ]
 
     mcp_tools = for tool <- AshAi.Info.tools(AlterneraProxy.Mcp), do: to_string(tool.name)

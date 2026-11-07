@@ -696,7 +696,9 @@ defmodule AlterneraProxy.Testing.PipelineTests do
   """
   @spec import_tests(map(), [map()], term(), String.t(), %{String.t() => String.t()}) :: :ok
   def import_tests(pipeline, tests, actor, tenant_id, callee_ids \\ %{}) do
-    opts = [actor: actor, tenant: tenant_id]
+    # The import's context: a test name that breaks one of the tenant's
+    # conventions does not stop the import (`Pipelines.Validations.Convention`).
+    opts = [actor: actor, tenant: tenant_id, context: %{pipeline_import: true}]
 
     # The document's tests first: the ones the pipeline had are removed
     # only once all of those are in, so a document that cannot be read

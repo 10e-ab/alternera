@@ -2,7 +2,8 @@ defmodule AlterneraProxyWeb.Assistant.DataAccess do
   @moduledoc """
   What the assistant may read of a tenant's recorded traffic
   (`Accounts.Tenant.assistant_data_access`) as the settings forms show and
-  save it: the tenant's Assistant card (`TenantShow.AssistantSection`), and
+  save it: the tenant's Assistant card (`TenantShow.AssistantSection`, on
+  the tenant page's Assistant tab), and
   in the Free edition the installation's (`Admin.AssistantCard`), which is
   then the one Assistant card.
 
