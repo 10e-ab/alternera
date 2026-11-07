@@ -1049,7 +1049,9 @@ use [context](#context) (from a wrapper to the pipelines inside it), an
 [inner parameter](#inner-parameters) (from the pipelines inside back to
 their wrapper) or a call's
 [inputs and result](plugin-call.md#inputs-and-the-result). A save
-refuses a step that reads a variable no step of its pipeline writes.
+refuses a step that reads a variable no step of its pipeline writes,
+and says so at the row that reads it when that is a Set value or an input
+of a Call or For each.
 
 A variable holds any JSON value, as large as the tenant's **Body
 inspection cap** ([tenant settings](tenant-settings.md)) but never less

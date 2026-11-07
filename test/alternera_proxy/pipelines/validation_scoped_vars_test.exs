@@ -9,6 +9,7 @@ defmodule AlterneraProxy.Pipelines.ValidationScopedVarsTest do
 
   alias AlterneraProxy.Pipelines.FlowCheck
   alias AlterneraProxy.Pipelines.Validation
+  alias AlterneraProxy.Plugin.RowError
 
   setup do
     {:ok, tenant_id: AlterneraProxy.TestHelpers.create_tenant().id}
@@ -87,6 +88,44 @@ defmodule AlterneraProxy.Pipelines.ValidationScopedVarsTest do
              FlowCheck.var_ref_errors(%{before: [choice]})
 
     assert message =~ "step inner: reads variable ghost"
+  end
+
+  test "a read in a row of a Set or a Call names the row, as its editor reads it back" do
+    set = %{
+      "id" => "set-1",
+      "plugin" => "set",
+      "settings" => %{
+        "values" => [
+          %{"to" => %{"in" => "request_headers", "name" => "X-A"}, "value" => "a"},
+          %{"to" => %{"in" => "request_headers", "name" => "X-B"}, "value" => "${var.nope}"}
+        ]
+      }
+    }
+
+    call = %{
+      "id" => "call-1",
+      "plugin" => "call",
+      "settings" => %{"inputs" => [%{"name" => "x", "value" => "${var.gone}"}]}
+    }
+
+    assert [{:before, at_set}, {:before, at_call}] =
+             FlowCheck.var_ref_errors(%{"before" => [set, call]})
+
+    assert at_set =~ "before step set-1: Set value 2: reads variable nope"
+
+    assert {1, "reads variable nope" <> _} =
+             RowError.parse(at_set, "Set value")
+
+    assert at_call =~ "before step call-1: input 1: reads variable gone"
+
+    # A read outside the rows stays the step's.
+    assert [{:before, message}] =
+             FlowCheck.var_ref_errors(%{
+               "before" => [put_in(set, ["settings", "when"], "${var.elsewhere}")]
+             })
+             |> Enum.filter(fn {_, m} -> m =~ "elsewhere" end)
+
+    assert message =~ "step set-1: reads variable elsewhere"
   end
 
   test "a variable written in After may be read in Before: one pipeline (V1)", %{tenant_id: t} do
