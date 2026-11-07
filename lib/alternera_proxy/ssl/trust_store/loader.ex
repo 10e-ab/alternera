@@ -143,6 +143,17 @@ defmodule AlterneraProxy.SSL.TrustStore.Loader do
     {:noreply, state}
   end
 
+  # A message this code does not know, from a node on newer code during a
+  # rolling deploy (`multi-instance.adoc`, Rolling deploys). A crash here
+  # would lose what the sender broadcast next.
+  def handle_info(message, state) do
+    Logger.warning(
+      "TrustStore.Loader ignored an unknown message: #{inspect(message, limit: 5, printable_limit: 200)}"
+    )
+
+    {:noreply, state}
+  end
+
   # `TrustStore.load/0` logs its own failure; the snapshot is kept.
   defp reload(retire? \\ true) do
     case TrustStore.load() do

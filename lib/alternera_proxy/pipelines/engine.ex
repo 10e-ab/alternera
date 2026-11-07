@@ -1030,7 +1030,10 @@ defmodule AlterneraProxy.Pipelines.Engine do
   # A message this code does not know, from a node running newer code during a
   # rolling deploy. A crash here would lose whatever the sender broadcast next.
   def handle_info(message, state) do
-    Logger.warning("Pipelines.Engine ignored an unknown message: #{inspect(message)}")
+    Logger.warning(
+      "Pipelines.Engine ignored an unknown message: #{inspect(message, limit: 5, printable_limit: 200)}"
+    )
+
     {:noreply, state}
   end
 
