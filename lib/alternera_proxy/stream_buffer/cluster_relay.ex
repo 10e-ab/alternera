@@ -157,6 +157,14 @@ defmodule AlterneraProxy.StreamBuffer.ClusterRelay do
     {:stop, {:dependency_down, process}, state}
   end
 
+  # A message this code does not know, from a node on newer code during a
+  # rolling deploy (`multi-instance.adoc`, Rolling deploys). A crash here
+  # would lose what the sender broadcast next.
+  def handle_info(message, state) do
+    Logger.warning("StreamBuffer.ClusterRelay ignored an unknown message: #{inspect(message)}")
+    {:noreply, state}
+  end
+
   defp forward(node, stream_type, batch) do
     message = {:remote_batch, stream_type, batch}
 

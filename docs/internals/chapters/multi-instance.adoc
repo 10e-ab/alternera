@@ -169,6 +169,16 @@ have it yet. `Pipelines.Engine` does both. Release control's messages travel on
 to, and any message it does not know is logged and ignored. Such a node keeps
 what it had before: `SettingsCache`'s periodic reload.
 
+Every other process that takes messages from other nodes has the same
+catch-all: `Licensing.Loader`, `SSL.TrustStore.Loader`, `SsrfAllowlist.Loader`,
+`Proxy.PoolManager`, `Testing.AuthTokenCache`, `StreamBuffer` and
+`StreamBuffer.ClusterRelay`. For `PoolManager` and `AuthTokenCache` it matters
+most: they are children of `Proxy.Supervisor`, whose `rest_for_one` restarts
+everything after a crashed child, the proxy listener included, so one unknown
+message on `"pool_manager:retire"` or `"auth_profiles:changes"` dropped every
+connection the node held. A new process that subscribes to a topic other nodes
+broadcast on gets one too.
+
 === What is still per node
 
 * Quotas: connection admission, the tenant connection quota, rate limits,
