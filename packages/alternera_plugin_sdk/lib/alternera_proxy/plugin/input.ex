@@ -1,8 +1,8 @@
 defmodule AlterneraProxy.Plugin.Input do
   @moduledoc """
   An input of the call a pipeline runs in, as a step reads it: the rule for
-  its name and its value at a path. `Pipelines.CallInputs` parses and
-  resolves the inputs a Call step passes.
+  its name and its value at a path. `Plugin.Provisional.Inputs` parses and
+  resolves the inputs a step passes.
   """
 
   alias AlterneraProxy.Plugin.JsonPath

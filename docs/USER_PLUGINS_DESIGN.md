@@ -83,8 +83,10 @@ stable.
   name `Plugin.Host`, `Plugin.Targets`, `Plugin.Template`, `Plugin.Body`,
   `Plugin.Variables`, `Plugin.JsonPath` and `Plugin.Editor.props/0`, which it does
   not name today. Each is reviewed before it is named: naming one is the promise.
-- **Provisional:** capabilities added for a plugin of ours, so far Script and
-  Validate. They live under
+- **Provisional:** capabilities added for a plugin of ours, so far Script,
+  Validate, and the External plugin prototype (`Outbound`, `Upstream`,
+  `Inputs`, `SavedOutput`, and `writes/2` and `produces_response?/1` on
+  `Analysis`). They live under
   `AlterneraProxy.Plugin.Provisional.*`, their documentation says so, and a
   change to them needs a changelog line but no new major. One moves to stable
   only when a plugin outside this repository has used it and it has not changed

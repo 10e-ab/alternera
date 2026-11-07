@@ -103,9 +103,11 @@ defmodule AlterneraProxy.Pipelines.SecretPartsTest do
       for module <- PluginRegistry.all() do
         id = module.__plugin__().id
 
-        assert id in SecretParts.known_plugins(),
-               "plugin #{id} has no rule in Pipelines.SecretParts: decide which parts it " <>
-                 "can write a secret into (`secret`) and which it writes (`writes`)"
+        # A plugin from another project answers `writes/2` instead.
+        assert id in SecretParts.known_plugins() or function_exported?(module, :writes, 2),
+               "plugin #{id} has no rule in Pipelines.SecretParts and answers no writes/2: " <>
+                 "decide which parts it can write a secret into (`secret`) and which it " <>
+                 "writes (`writes`)"
       end
     end
 

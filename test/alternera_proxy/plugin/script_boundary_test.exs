@@ -50,7 +50,6 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
     "lib/alternera_proxy/export_import/format.ex" => 1,
     "lib/alternera_proxy/export_import/importer.ex" => 2,
     "lib/alternera_proxy/mcp/pipeline_guide.ex" => 2,
-    "lib/alternera_proxy/pipelines/runner/prepare.ex" => 1,
     "lib/alternera_proxy/pipelines/secret_parts.ex" => 3,
     "lib/alternera_proxy/testing/pipeline_profiles.ex" => 1
   }

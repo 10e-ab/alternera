@@ -55,6 +55,9 @@ defmodule AlterneraProxy.Proxy.ReverseSite.Validations.UpstreamHostAllowed do
 
   defp message(reason) when reason in [:metadata_service, :link_local], do: @link_local
 
+  defp message(:reserved_upstream_name),
+    do: "is a name a plugin of this installation claims; only that plugin's own calls reach it"
+
   defp message(_reason) do
     "is a loopback, private or reserved address; the operator of this installation has " <>
       "to allow it (#{SsrfAllowlist.where_to_allow()})"

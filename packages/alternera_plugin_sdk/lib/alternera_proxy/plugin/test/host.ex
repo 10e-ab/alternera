@@ -12,6 +12,12 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   limits are the proxy's defaults, an error's map is its own fields, and the
   stores and caches live in the calling process: a test starts empty and sees
   its own writes.
+
+  Nothing leaves the process. An outbound call (`Plugin.Provisional.Outbound`)
+  goes to the function `AlterneraProxy.Plugin.Test.stub_outbound/1` set in the
+  calling process, and fails `unavailable` without one. A recorded exchange's
+  body is its `:request_body` or `:response_body`. Fingerprints are keyed with
+  a fixed test key, and a saved body copy keeps 64 KiB, as the proxy's does.
   """
 
   @behaviour AlterneraProxy.Plugin.Host
@@ -140,6 +146,36 @@ defmodule AlterneraProxy.Plugin.Test.Host do
     Process.put({__MODULE__, :cache, name}, Map.put(held, key, value))
     :ok
   end
+
+  @impl true
+  def outbound_call(request, context, opts) do
+    case Process.get({__MODULE__, :outbound}) do
+      stub when is_function(stub, 3) ->
+        stub.(request, context, opts)
+
+      nil ->
+        {:error, "unavailable",
+         "no outbound call is stubbed in this test (Plugin.Test.stub_outbound/1)"}
+    end
+  end
+
+  @impl true
+  def recorded_body(exchange, side) do
+    case Map.get(exchange, :"#{side}_body") do
+      body when is_binary(body) -> {:ok, body}
+      nil -> {:error, :none}
+    end
+  end
+
+  @impl true
+  def fingerprint_key, do: "alternera-plugin-test-fingerprint-key"
+
+  @impl true
+  def saved_body_max_bytes, do: 65_536
+
+  @doc false
+  def put_outbound_stub(stub) when is_function(stub, 3),
+    do: Process.put({__MODULE__, :outbound}, stub)
 
   defp cached(name), do: Process.get({__MODULE__, :cache, name}, %{})
 

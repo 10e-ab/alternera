@@ -962,98 +962,16 @@ module attribute. Body masking is stricter and is described in
 
 ==== Plugins
 
-`AlterneraProxy.Plugin` is the behaviour every plugin implements. Its shape
-borrows from Plug, settings prepared once and the prepared form used on
-every request, and from Livebook Smart Cells, a plugin that owns its
-settings, brings the editor for them and registers under a display name.
-`use AlterneraProxy.Plugin` takes an `id` (stored in every step, so it
-never changes once shipped), a `name`, a `description` and a `feature`,
-the licence feature that gates the plugin, or `nil`, and defines
-`__plugin__/0` and, for a plugin that does not define its own, a default
-`requirements/1` that returns `[:request]` when the plugin exports
-`request/3` and `[]` otherwise.
+`AlterneraProxy.Plugin` is the behaviour every plugin implements, in the
+SDK package `packages/alternera_plugin_sdk`. The contract (its callbacks,
+what each returns, the sides a step may stand on), the modules a step builds
+on, `Plugin.Host`, the provisional tier and the editor package are in
+xref:plugins.adoc#plugin-sdk[The plugin SDK], the first chapter of the
+plugins guide. This section is the proxy's side: how it describes, registers
+and documents the plugins. How the runner calls a step is in
+<<pipeline-runner>>.
 
-* `init/1` turns settings into prepared options, or refuses them with
-  `{:error, messages}` at the first entry or key it cannot use. It runs on
-  every write, to validate. It is pure: no database, no licence check.
-* `load/1` prepares stored settings, when the interpreted cache fills, in
-  the compiler and in the editor's preview. It is lenient where `init/1`
-  is strict: an entry or key the plugin cannot use (a Rewrite of a type
-  it no longer takes, a Configuration value from no vocabulary it reads)
-  is skipped and named, and it returns `{:ok, opts, skipped}`. It refuses
-  only settings with nothing usable left: no valid direction, a list
-  whose every entry is skipped, a Configuration step with no readable
-  override but something skipped. The default, injected by `use
-  AlterneraProxy.Plugin` for a plugin that does not define it, is `init/1`
-  skipping nothing. Rewrite and Transform share theirs
-  (`Plugins.Transform.Settings.load/3`); Configuration's keeps the readable
-  overrides. The options of either must be plain data, because the
-  compiler embeds them in the generated module as a literal.
-* `request/3` and `response/3` take the message head, the prepared
-  options and a context (tenant, pipeline id and name, step index, phase),
-  and return `{:cont, message}` or `{:cont, message, extras}`, where
-  `extras` may carry `directives`, handling instructions for the
-  forwarder, and a `summary` for the execution row.
-* `request_body/3` and `response_body/3` take the decoded body and a
-  context that also carries `content_type` (the message's `Content-Type`
-  value or nil, as an earlier body step left it), and return
-  `{:ok, body, summary}`, `{:ok, body, summary, %{content_type: value}}`
-  or `{:skip, reason}`. The four-element form is the one header a body
-  phase can change: the runner checks the value with
-  `Plugin.check_content_type/1` (a non-empty string of at most 256
-  bytes, no control character, CR, LF, NUL and tab included, no leading
-  or trailing space) and fails the step, body and type as they stood,
-  when it does not pass; a nil value changes nothing.
-* `requirements/1` names, from the prepared options, the phases the step
-  runs in. A phase runs for a step only when the plugin exports it and
-  `requirements/1` names it: a forwarder rebuilds a response head or
-  holds a body only when some step asks it to, and a plugin that exports
-  phases on both sides (Rewrite, Transform) runs on the one its settings
-  pick.
-* `editor/0` and `describe/1` serve the pipelines page: the step's editor
-  and a one-line summary of its settings. A built-in plugin's editor is
-  `{:builtin, id}` (`{:builtin, :transform}`; Rewrite and Transform share
-  one, as Continue and Upstream do), which the pipeline editor maps to its
-  LiveComponent, so no plugin names a web module; a plugin that brings its
-  editor returns the LiveComponent module itself, as `Plugins.Script` does
-  with `Plugins.Script.Editor`.
-* `settings_schema/0` describes the settings `init/1` takes as plain
-  data, one map per key: `key`, `type` (`:enum`, `:integer`, `:string`,
-  `:map` or `:list`), `required`, `description`, and by type `values` and
-  `aliases` (older spellings an enum still reads, each to today's value),
-  `range` (`{min, max}`, inclusive) or `item`, which is `:string`, the
-  objects of a list told apart by one key: `%{tag: "type", variants:
-  [...]}`, each variant with its `value`, `description`, `fields` and an
-  optional `only` (`%{"direction" => ["request"]}`) limiting it to
-  settings whose other keys hold those values, or objects all of one
-  shape, `%{fields: [...]}` (a Map step's `fields`). The `reference-plugins`
-  page of the user guide is generated from it
-  (`AlterneraProxyWeb.UserDocs.Generated.Plugins`). The built-in plugins
-  build it from the constants their `init/1` checks against
-  (`Map.Settings.directions/0`, `outputs/0` and `missing_modes/0`,
-  `Script.Settings.directions/0` and `languages/0`, `Rewrite.types/1`, `Transform.Head.protocols/0` and `path_actions/0`,
-  `Transform.Body.actions/0`, `Configuration.Overrides.values/1`,
-  `aliases/1` and `timeout_bounds/0`), and a test per plugin feeds every
-  listed type, action and value to `init/1` and checks that a value
-  outside the schema and a missing required field are refused. `use
-  AlterneraProxy.Plugin` defines it as `[]` for a plugin that does not.
-* `sides/0` names where a step of the plugin may stand: `:request`
-  (Before, or among the Implementation's own steps), `:response`
-  (After) and `:on_error`; the default, injected like the others, is
-  all three. Configuration answers `[:request]`, and the two pivots
-  `[:pivot]`, whose place is `FlowCheck`'s own rule. `FlowCheck` refuses
-  a step elsewhere ("a Configuration step stands on Before (or
-  Implementation's own steps) only"), and the editor's Add step picker
-  offers a plugin only where it
-  may stand (`PluginRegistry.allowed_in?/2`; the pivots only in an empty
-  Implementation, or in the empty steps of a Try that is its only
-  node). No picker adds a container next to the pivot; the Upstream
-  card's "Cache its response" wraps the pivot Upstream in a new cache
-  in place (`EditorTree.cache_pivot_upstream/1`), and the response
-  cache's "Remove the cache" takes it out again
-  (`EditorTree.uncache_pivot_upstream/2`).
-
-`Pipelines.Catalogue` reads these callbacks, with `Location.allowed/3`,
+`Pipelines.Catalogue` reads the plugins' callbacks, with `Location.allowed/3`,
 the `FlowCheck` condition lists, `Matcher.match_vocabulary/0`,
 `Runner.Error.types/0` and the limits, into one JSON-ready description of
 the plugins and the vocabulary: what the `describe` action and the MCP
@@ -1063,9 +981,6 @@ and the MCP pipeline format (`Mcp.PipelineGuide`, which the
 location's `read` and `write` lists are the sides on which a save
 accepts the access (`request`, `answer`, `response`, `on_error`), so On
 error is listed as a request step, as `FlowCheck` checks it.
-
-A `{:halt, response, extras}` result and a WebSocket-message phase are
-reserved; the runner treats a halt as an invalid result.
 
 `Pipelines.PluginRegistry` is the registry: two compiled-in lists and one
 configured list. The
@@ -1116,24 +1031,9 @@ same, because its editor is in its package, and so do `Plugins.Script`,
 `lib/alternera_proxy/plugins/` and name no web module (`assets/css/app.css`
 has a `@source` line for `plugins/*/editor.ex`, since Tailwind scans
 `lib/alternera_proxy_web` and the packages). What such an
-editor tells the pipeline editor beyond its settings goes through
-`Plugin.Provisional.Editing`, read by `Pipelines.StepEditing` as
-`Pipelines.StepAnalysis` reads `Plugin.Provisional.Analysis`: the settings a new
-step starts with, a starter built from a sample body
-(`Plugin.Editor.request_step_input/3` asks for it, and a step just added gets
-it), whether the editor draws a Configuration toggle for a section's ⋮ menu to
-fold, and whether a step chooses to stream, which earns it a body cue on any
-side. The presence chips on a Configuration line are the proxy's:
-`Plugin.Editor.section_toggle/1` draws none, `Editor.StepFields.section_toggle/1`
-adds them for the proxy's own editors, and for any other editor the step card's
-`EditingPresence.in_field` shows them at the top of the settings. Such an editor builds on
-`AlterneraProxy.Plugin.Editor` in `packages/alternera_plugin_editor`, apart
-from the SDK so that the runtime SDK does not depend on LiveView: its
-`props/0` names the 24 assigns `StepBodies` passes every step editor,
-`notify_step_settings_changed/2` reports new settings to the pipeline editor,
-and `disclosure/1` is the collapsible field group the proxy's own editors
-draw their Advanced and Id & description groups with (`StepFields.disclosure/1`
-wraps it and fills its `heading` slot with the presence chips).
+editor tells the pipeline editor beyond its settings, and the editor
+package it builds on, are in
+xref:plugins.adoc#plugin-editor-package[The editor package].
 A package editor's JavaScript is a colocated hook in its HEEx, which the
 LiveView compiler (the package's `compilers: [:phoenix_live_view]`) writes
 under `_build/<env>/phoenix-colocated/<app>/`; `mix alternera.plugin_assets`
@@ -1144,8 +1044,10 @@ under `_build/<env>/phoenix-colocated/<app>/`; `mix alternera.plugin_assets`
 exists, merged as `pluginHooks` for `app.js`, and
 `assets/css/plugin_sources.css`, an `@source` for each package's `lib` and
 colocated output, imported by `app.css`, so a class named in a package is
-generated. Both files are committed and
-`test/mix/tasks/plugin_assets_test.exs` fails when they are stale. The key is also read with
+generated. Both files are git-ignored, because a build with
+`config/plugins.exs` writes other content;
+`test/mix/tasks/plugin_assets_test.exs` checks what they hold for the Map
+package. The key is also read with
 `Application.compile_env/3`, because `PluginRegistry.documented/0` decides which
 pages the compiled user guide holds; `PluginRegistry.check_build!/0`, run right
 after `check_configured!/0`, refuses to boot when the runtime value
@@ -1159,29 +1061,8 @@ Markdown file in `user_doc/0`, and
 prose stays in `pipelines.md`. How a plugin works internally is in the second book,
 xref:plugins.adoc[the plugins guide].
 
-`AlterneraProxy.Plugin.*` is the SDK a plugin builds on: `Location`,
-`Body`, `StepOutputs`, `Targets` (the To list), `Error` (the error-type
-rule and the failed-call body cap, which `Runner.Error` delegates to),
-`Input`, `ValueType`, `JsonPath`, `Template` and
-`Variables`, the template language `HttpUtils.resolve_variables/2`
-delegates to, and `Test` with `Test.Contract`, the kit a plugin's own
-suite checks the contract with (a context, `run/5` the way the runner
-calls a phase, the result shapes as predicates, and `plugin_contract/2`,
-the `describe` block of tests the proxy's
-`test/alternera_proxy/plugin_contract_test.exs` runs over its registry
-and `packages/alternera_plugin_map/test` over Map alone). The contract's
-major is `AlterneraProxy.Plugin.sdk_version/0`;
-its moduledoc's "Compatibility" section says what a minor may change (keys
-and callbacks are only added, a new trait defaults to false), and a
-compiled pipelines module stamps the major it embeds its prepared settings
-under (`plugin_sdk_version/0`, <<compiling-pipelines-and-tests>>). The SDK
-calls no `Pipelines` or `Proxy` module except
-`Proxy.Streaming.H1Grammar`, which
-`test/alternera_proxy/plugin/sdk_dependencies_test.exs` checks. Tenant
-variables and `${allowed_methods}` need the running pipelines, so
-`Plugin.Host` calls them through the implementation named under
-`:alternera_plugin_sdk, :host`, `Pipelines.PluginHost`. The SDK's own default
-there is `Plugin.Test.Host`, for a plugin's tests in a project with no proxy. A
+The modules a step builds on are listed in
+xref:plugins.adoc#plugin-sdk-modules[What a step builds on]. A
 plugin from elsewhere comes in through the git-ignored `config/plugins.exs`,
 which `config.exs` imports and `mix.exs` reads for its dependencies, with
 `plugins.lock` as the lock; `PluginRegistry.check_configured!/0` refuses one that
@@ -1456,6 +1337,7 @@ step is created and kept after, through a reorder, a move into a
 container, into another section or into On error, and through a client (an
 MCP tool, an old export) that sends the nodes back without ids.
 
+[[pipeline-runner]]
 ==== The runner
 
 `Pipelines.Runner` is the only caller of plugin phases. `prepare/2` (the
@@ -1805,7 +1687,9 @@ pipeline id, step id}` (`hold_key/2`), which ride the request between
 pipelines and into the codec's exchange, and the walk goes on. A held
 breaker pass is kept even while closed, with its owner monitored, so
 its first report counts and any later one is a no-op; a throttle pass
-is already kept by ref.
+is already kept by ref. `Guards.leave/2` releases the two kinds of pass and
+logs and skips anything else, a pass of a step that is not one of these
+two included, since it runs where the exchange ends.
 
 Each step has a Close in After (`Plugins.Close`, `settings: {of: id}`),
 which returns `{:release, of}` on the response head; `released/3` pops
@@ -2147,7 +2031,10 @@ head to the request body phase): its steps see it as the response
 (`Location.allowed/3` admits them for `:answer`; a Script's default target
 writes there, a Request, a Call or a Script with a To list only through
 its rows: with none it keeps its outputs, and
-`Runner.produces_response?/1` counts it alike), and the last step that changed
+`Runner.produces_response?/1` counts it alike: it asks each enabled step's
+plugin, `Plugin.Provisional.Analysis.produces_response?/1` through
+`StepAnalysis.produces_response?/1`, and a plugin that does not say makes
+no response), and the last step that changed
 it is recorded (`note_building/3`). When the request side ends,
 `building_answer/2` turns it into a `:respond` stop through
 `check_answer/1` (status 200 when none was written, the content type from
@@ -2588,7 +2475,11 @@ depth header among them; the proxy's framing headers are also written
 first, so `call_depth/1`, which takes the first, reads the proxy's), and
 the grant
 (`ProxyUser.fetch_granted_proxy_user/2`: of the tenant, active, with
-`pipelines_may_act_as`; otherwise `not_found`). It then opens a listening
+`pipelines_may_act_as`; otherwise `not_found`). A plugin's own call to a name it
+claims (`upstream`, `Pipelines.OutboundCall`) has no grant: its `upstream` is
+checked instead, it acts as no proxy user, and the forwarder dials it where
+the plugin says
+(xref:plugins.adoc#plugin-sdk-outbound[Outbound calls and reserved names]). It then opens a listening
 socket on `127.0.0.1:0`, starts a task under `AlterneraProxy.TaskSupervisor`
 that accepts the one connection and runs
 `H1PoolForwarder.handle_connection/2` on it, and writes the request to
@@ -2743,9 +2634,12 @@ A plugin whose steps act outside the proxy says so with `side_effect?/0`
 editor handle such a step without knowing what it does. Its summary
 carries `fingerprint`, `"hmac-sha256:"` and an HMAC of the resolved
 call (Request: method, URL, headers with lowercased names sorted, body
-and proxy user), written length-prefixed by `SavedStepOutputs.fingerprint/1`
+and proxy user), written length-prefixed by
+`Plugin.Provisional.SavedOutput.fingerprint/1` (which
+`SavedStepOutputs.fingerprint/1` delegates to)
 so it does not depend on the runtime's term encoding, and keyed from the
-endpoint's `secret_key_base` so a stored fingerprint cannot confirm a
+endpoint's `secret_key_base` (`SavedStepOutputs.fingerprint_key/0`, which
+`Plugin.Host.fingerprint_key/0` hands the SDK) so a stored fingerprint cannot confirm a
 guessed secret in a header without that key; in the dry run and the
 real run alike, both computed from the request map `resolve_call/3`
 builds. The HMAC is fed part by part, and a body handle is fed from its
@@ -2754,7 +2648,8 @@ memory and the same body in a file have one fingerprint; a body held in
 a file is not unstamped, since no step stamped it (a step's result is in
 memory). Its real run's extras carry `record`, a JSON-ready copy of what
 it did (Request: the request as built and the final response, bodies cut
-at 64 KB by `ExchangeSnapshot.cut_body/1`, or base64 when not UTF-8).
+at 64 KB on a whole UTF-8 character by `SavedOutput.copy_body/1`, or base64
+when not UTF-8).
 What a later preview reuses is its `writes`, nothing else.
 
 The identity of a preview carries two more keys. `run_step_id` names
@@ -3299,6 +3194,10 @@ AlterneraProxy.Plugin`, is false): `Runner.prepare_with/5` stores it, and
 `keeps_request_body?/1` when the plugin has one, on the prepared step as
 `exchange?` and `keeps_request_body?`, so the compiler embeds both. Only
 a step with `exchange?: true` gets `:view` in its context, built per call.
+Every step gets `:exchange_request`, a reference to the request head, and
+`:plugin`, its module: a plugin's outbound call takes its parent exchange and
+trace from the first and is held to its own upstream by the second
+(xref:plugins.adoc#plugin-sdk-outbound[Outbound calls and reserved names]).
 It returns what it writes as `writes: [{location, value}]` in its extras
 (`{:cont, message, extras}`, or a body phase's fourth element); the
 runner writes them in order after the phase's own result
@@ -3688,7 +3587,14 @@ from its plugin, its settings and its direction: the parts its own
 `{{secret.NAME}}` references can land in (none for a step whose settings
 name no secret, for Respond and Fail, for a response-direction Rewrite
 and for a Request step, whose references go into its call), and every
-part it writes at all. When the step runs, `Runner`'s
+part it writes at all. A plugin `SecretParts` has no rule for (one from
+another project) says what it writes with `writes/2`
+(`Plugin.Provisional.Analysis`, read by `StepAnalysis.writes/2`, an answer
+naming anything but a part logged and read as no answer): the second list,
+and the first too unless its `secret_references?/1` answers false and the
+references its settings hold, `Runner.var_refs/2`, name no secret. A plugin
+that answers no `writes/2` counts every part of its direction and the
+variables in both lists. When the step runs, `Runner`'s
 `note_secret_parts/3` adds the first list when the step's scope carries
 the exchange's token, and the second when the exchange already holds a
 secret, since a step that copies a value (a Transform from a header into

@@ -50,6 +50,18 @@ defmodule AlterneraProxy.Proxy.ReverseSiteUpstreamHostTest do
   end
 
   describe "create" do
+    test "refuses a name a plugin claims, whatever the allowlist says", %{tenant: tenant} do
+      previous = Enum.map(AlterneraProxy.ReservedUpstreams.claims(), & &1.module)
+      :ok = AlterneraProxy.ReservedUpstreams.install([AlterneraProxy.ReservedUpstreamTestPlugin])
+      on_exit(fn -> AlterneraProxy.ReservedUpstreams.install(previous) end)
+
+      assert {:error, error} = create_site(tenant, "m1.sdktest.internal")
+
+      assert upstream_host_messages(error) == [
+               "is a name a plugin of this installation claims; only that plugin's own calls reach it"
+             ]
+    end
+
     test "refuses the metadata address", %{tenant: tenant} do
       assert {:error, error} = create_site(tenant, "169.254.169.254")
       assert upstream_host_messages(error) == [@link_local]

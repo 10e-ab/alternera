@@ -198,9 +198,29 @@ Landed with those decisions, the same day:
   `StepFields.disclosure/1` wraps it.
 - `mix alternera.plugin_assets` and Map's first colocated hook.
 
+Landed 2026-11-07, for what the External plugin prototype found missing:
+
+- `Plugin.Provisional.Upstream`: a plugin claims a host suffix under
+  `.internal`; the SSRF guard refuses the names to everyone, and only the
+  plugin's own call dials one, where the plugin says (`ReservedUpstreams`).
+- `Plugin.Provisional.Outbound`: a plugin's call out through the forward side,
+  as a proxy user or to its own names (`Pipelines.OutboundCall`, shared with
+  the Request step), and `Plugin.Test.stub_outbound/1`.
+- `Plugin.Provisional.Inputs` and `SavedOutput`: the Call step's inputs and
+  the Request step's fingerprint and body copy, moved into the SDK.
+- `writes/2` and `produces_response?/1` on `Plugin.Provisional.Analysis`, so
+  `SecretParts` and the runner's response check ask the plugin instead of
+  naming the proxy's own.
+- `Plugin.Editor.callout/1` and `badge/1`, which the proxy's `<.callout>` and
+  `<.alternera_badge>` now are.
+- `docs/WRITING_PLUGINS.md`: a plugin's processes are an OTP application of
+  its own, with `mod:`, not a hook in the proxy's supervision tree.
+
 Still open: the shared editor parts (`LocationPicker`, `TargetList`), which
-wait for a plugin outside the proxy with a To list, and the test kit's
-reach (it covers the contract and one phase, not a pipeline run).
+wait for a plugin outside the proxy with a To list, the test kit's
+reach (it covers the contract and one phase, not a pipeline run), and the
+presence chips in `Plugin.Editor.section_toggle/1`, which a package editor
+still draws without.
 
 ## Cost
 

@@ -25,6 +25,12 @@ defmodule AlterneraProxy.SsrfProtection do
   5. Blocks cloud metadata services
   6. Optionally allows certain hosts via allowlist
 
+  A name an installed plugin claims (`AlterneraProxy.ReservedUpstreams`, a
+  suffix under `.internal`) is refused before any of that, allowlisted or
+  not, at every entry point: `:reserved_upstream_name`. Only a plugin's own
+  call dials one, through `resolve_upstream/4` with `:reserved`, at the
+  addresses the plugin names.
+
   ## The check and the dial share one lookup
 
   `resolve_connection/3` looks the name up once and answers with the
@@ -37,6 +43,7 @@ defmodule AlterneraProxy.SsrfProtection do
 
   require Logger
 
+  alias AlterneraProxy.ReservedUpstreams
   alias AlterneraProxy.SsrfAllowlist
 
   @doc """
@@ -87,10 +94,35 @@ defmodule AlterneraProxy.SsrfProtection do
   @spec resolve_connection(String.t(), :inet.port_number() | String.t(), keyword()) ::
           {:ok, [dial_target(), ...]} | {:error, atom()}
   def resolve_connection(host, port, opts \\ []) do
-    with :ok <- validate_port(port) do
+    with :ok <- validate_port(port),
+         :ok <- refuse_reserved(host) do
       resolve_targets(host, opts)
     end
   end
+
+  @doc """
+  The check of a pooled upstream dial, by what vouches for its target:
+  `false` for a client's target (`resolve_connection/3`), `true` for a
+  reverse site's own upstream (`resolve_reverse_upstream/3`), `:reserved`
+  for a plugin's own call to a name it claims (`ReservedUpstreams.dial/2`:
+  the addresses the plugin names, loopback included, and nothing for a name
+  nobody claims). Takes the options of `resolve_connection/3`.
+  """
+  @spec resolve_upstream(
+          String.t(),
+          :inet.port_number() | String.t(),
+          boolean() | :reserved,
+          keyword()
+        ) :: {:ok, [dial_target(), ...]} | {:error, atom()}
+  def resolve_upstream(host, port, :reserved, _opts) do
+    case ReservedUpstreams.dial(host, port) do
+      :not_reserved -> {:error, :not_reserved_upstream}
+      answer -> answer
+    end
+  end
+
+  def resolve_upstream(host, port, true, opts), do: resolve_reverse_upstream(host, port, opts)
+  def resolve_upstream(host, port, false, opts), do: resolve_connection(host, port, opts)
 
   @doc """
   The check for a reverse site's own upstream, answering with the addresses
@@ -107,7 +139,8 @@ defmodule AlterneraProxy.SsrfProtection do
   @spec resolve_reverse_upstream(String.t(), :inet.port_number() | String.t(), keyword()) ::
           {:ok, [dial_target(), ...]} | {:error, atom()}
   def resolve_reverse_upstream(host, port, opts \\ []) do
-    with :ok <- validate_port(port) do
+    with :ok <- validate_port(port),
+         :ok <- refuse_reserved(host) do
       resolver = Keyword.get(opts, :resolver, &:inet.getaddrs/2)
 
       case resolve_host(host, resolver) do
@@ -128,15 +161,22 @@ defmodule AlterneraProxy.SsrfProtection do
   What `resolve_reverse_upstream/3` would answer for an upstream written as
   an address, without a lookup: the check a site's upstream gets when it is
   saved. A name passes here and is checked when it is dialed, since what it
-  resolves to can change after the save. The address is read the way the
-  dial reads it, so `127.1` is `127.0.0.1`.
+  resolves to can change after the save; a name a plugin claims is refused.
+  The address is read the way the dial reads it, so `127.1` is `127.0.0.1`.
   """
   @spec check_reverse_upstream_literal(String.t(), keyword()) :: :ok | {:error, atom()}
   def check_reverse_upstream_literal(host, opts \\ []) when is_binary(host) do
-    case :inet.parse_address(String.to_charlist(host)) do
-      {:ok, ip} -> reverse_upstream_check(host, opts).(ip)
-      {:error, _not_an_address} -> :ok
+    with :ok <- refuse_reserved(host) do
+      case :inet.parse_address(String.to_charlist(host)) do
+        {:ok, ip} -> reverse_upstream_check(host, opts).(ip)
+        {:error, _not_an_address} -> :ok
+      end
     end
+  end
+
+  # A plugin's name: only its own call dials it (`resolve_upstream/4`).
+  defp refuse_reserved(host) do
+    if ReservedUpstreams.reserved?(host), do: {:error, :reserved_upstream_name}, else: :ok
   end
 
   # The dial target of an allowlisted host on the forward path: the name
@@ -195,17 +235,25 @@ defmodule AlterneraProxy.SsrfProtection do
   defp time_left(:infinity), do: :infinity
   defp time_left(deadline), do: max(deadline - System.monotonic_time(:millisecond), 0)
 
-  # Validate port is in valid range
-  defp validate_port(port) when is_integer(port) and port > 0 and port <= 65_535, do: :ok
+  defp validate_port(port) do
+    with {:ok, _port} <- port_number(port), do: :ok
+  end
 
-  defp validate_port(port) when is_binary(port) do
+  @doc """
+  A dial's port as a number: an integer in 1..65535, or a string of digits
+  that reads as one. `{:error, :invalid_port}` for anything else.
+  """
+  @spec port_number(term()) :: {:ok, :inet.port_number()} | {:error, :invalid_port}
+  def port_number(port) when is_integer(port) and port > 0 and port <= 65_535, do: {:ok, port}
+
+  def port_number(port) when is_binary(port) do
     case Integer.parse(port) do
-      {port_int, ""} -> validate_port(port_int)
+      {port_int, ""} -> port_number(port_int)
       _ -> {:error, :invalid_port}
     end
   end
 
-  defp validate_port(_), do: {:error, :invalid_port}
+  def port_number(_), do: {:error, :invalid_port}
 
   # The allowlist is consulted first (callers pass `:ssrf_connect_allowlist`;
   # dev and test list loopback there). Everything else is looked up ONCE:

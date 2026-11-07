@@ -7,10 +7,13 @@ defmodule AlterneraProxyWeb.Components.Callout do
   yellow and orange siblings) turns muddy brown on the dark theme, so the
   colour lives in the left stripe, the icon and the title only; the card and
   the body text stay neutral in both themes. Badges and pills are not blocks
-  and keep their tints.
+  and keep their tints. The markup is the editor package's
+  (`AlterneraProxy.Plugin.Editor.callout/1`), so a plugin's editor draws the
+  same box.
   """
   use Phoenix.Component
-  import AlterneraProxyWeb.Components.Icon, only: [icon: 1]
+
+  alias AlterneraProxy.Plugin.Editor
 
   @doc """
   A neutral card with a coloured left stripe and icon.
@@ -37,56 +40,14 @@ defmodule AlterneraProxyWeb.Components.Callout do
   slot :title
   slot :inner_block, required: true
 
-  def callout(assigns) do
-    assigns = update(assigns, :icon, &if(&1 == :default, do: icon_for(assigns.kind), else: &1))
-
-    ~H"""
-    <div
-      class={[
-        "flex items-start rounded-lg border border-l-4 bg-white dark:bg-gray-900/60",
-        "border-gray-200 dark:border-gray-700",
-        stripe(@kind),
-        if(@size == :sm, do: "gap-2 p-2 text-xs", else: "gap-3 p-4 text-sm"),
-        @class
-      ]}
-      {@rest}
-    >
-      <.icon
-        :if={@icon}
-        name={@icon}
-        class={[
-          "flex-shrink-0",
-          if(@size == :sm, do: "w-4 h-4 mt-px", else: "w-5 h-5 mt-0.5"),
-          accent(@kind)
-        ]}
-      />
-      <div class="min-w-0 flex-1 text-gray-700 dark:text-gray-300">
-        <p :for={title <- @title} class={["font-semibold", accent(@kind)]}>
-          {render_slot(title)}
-        </p>
-        <div class={@title != [] && "mt-0.5"}>{render_slot(@inner_block)}</div>
-      </div>
-    </div>
-    """
-  end
+  # The look is the editor package's (`AlterneraProxy.Plugin.Editor.callout/1`),
+  # so a plugin's editor draws the same box; the attributes above are the same.
+  def callout(assigns), do: Editor.callout(assigns)
 
   @doc """
   The text colour of a kind's title and icon, for a line inside the inner
   block that should read as part of the title (it carries its own id).
   """
   @spec accent(:info | :warning | :error | :success) :: String.t()
-  def accent(:info), do: "text-blue-700 dark:text-blue-400"
-  def accent(:warning), do: "text-amber-700 dark:text-amber-400"
-  def accent(:error), do: "text-red-700 dark:text-red-400"
-  def accent(:success), do: "text-emerald-700 dark:text-emerald-400"
-
-  defp icon_for(:info), do: "hero-information-circle"
-  defp icon_for(:warning), do: "hero-exclamation-triangle"
-  defp icon_for(:error), do: "hero-x-circle"
-  defp icon_for(:success), do: "hero-check-circle"
-
-  defp stripe(:info), do: "border-l-blue-500 dark:border-l-blue-500"
-  defp stripe(:warning), do: "border-l-amber-500 dark:border-l-amber-500"
-  defp stripe(:error), do: "border-l-red-500 dark:border-l-red-500"
-  defp stripe(:success), do: "border-l-emerald-500 dark:border-l-emerald-500"
+  defdelegate accent(kind), to: Editor, as: :callout_accent
 end

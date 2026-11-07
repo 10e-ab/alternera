@@ -3,7 +3,10 @@ defmodule AlterneraProxy.Plugin.Host do
   What the plugin SDK asks of the application around it. Resolving a
   template needs two things only the running pipelines know: the tenant's
   variables and the methods the tenant's pipelines allow for a request.
-  Reading a body needs the application's in-memory limit. The SDK asks
+  Reading a body needs the application's in-memory limit. A call out of the
+  proxy (`Plugin.Provisional.Outbound`) goes through the application's forward
+  side, and a saved output's fingerprint (`Plugin.Provisional.SavedOutput`) is
+  keyed with the application's secret. The SDK asks
   through this behaviour, so it names no module of the application. The
   application names the implementation under `:host`:
 
@@ -36,6 +39,12 @@ defmodule AlterneraProxy.Plugin.Host do
               {:ok, [map()], %{truncated: boolean()}} | {:error, atom()}
   @callback cache_get(String.t(), term()) :: {:ok, term()} | :miss
   @callback cache_put(String.t(), term(), term(), pos_integer()) :: :ok
+  @callback outbound_call(map(), map(), keyword()) ::
+              {:ok, map()} | {:error, String.t(), String.t()}
+  @callback recorded_body(map(), :request | :response) ::
+              {:ok, binary()} | {:error, :none} | {:error, String.t()}
+  @callback fingerprint_key() :: binary()
+  @callback saved_body_max_bytes() :: pos_integer()
 
   @doc "Whether `text` holds a tenant variable reference, `{{NAME}}` or `{{secret.NAME}}`."
   @spec tenant_var_references?(String.t()) :: boolean()

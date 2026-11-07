@@ -23,30 +23,26 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
   supersets of what one run does: a part a step could have written but
   did not costs a scan of an exchange that holds no stamp; a part missed
   would record a token. A plugin this module does not know writes every
-  part of its direction and the variables.
+  part of its direction and the variables, unless its plugin says which it
+  writes (`Plugin.Provisional.Analysis.writes/2`); it then stamps a
+  reference in all of those, unless it says it holds none
+  (`secret_references?/1`) and its settings reference no secret.
   """
 
   alias AlterneraProxy.Pipelines.StepAnalysis
   alias AlterneraProxy.Pipelines.TenantVars
+  alias AlterneraProxy.Plugin.Provisional.Analysis
 
   @request_parts [:url, :request_headers, :request_body]
   @response_parts [:response_headers, :response_body]
 
-  @location_parts %{
-    "query" => :url,
-    "request_headers" => :request_headers,
-    "request_body" => :request_body,
-    "response_headers" => :response_headers,
-    "response_body" => :response_body,
-    "vars" => :variables
-  }
-
   @typedoc "A step's parts: see the moduledoc."
   @type t :: %{secret: [atom()], writes: [atom()]}
 
-  # The plugins this module has a rule for. A plugin missing here writes
-  # every part (fail-safe), and `SecretPartsTest` fails until someone
-  # decides its parts.
+  # The plugins this module has a rule for. A plugin missing here answers
+  # for itself (`Plugin.Provisional.Analysis.writes/2`), or writes every part
+  # (fail-safe); `SecretPartsTest` fails for an installed plugin that does
+  # neither, until someone decides its parts.
   @known ~w(rewrite transform set script map validate request respond fail configuration authorize assert_caller call for_each return throttle rate_limit circuit_breaker response_cache close continue upstream store)
 
   @doc "The plugin ids this module has a rule of their own for."
@@ -60,9 +56,34 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
   `:unknown`).
   """
   @spec of(String.t(), map(), String.t() | nil, TenantVars.refs() | :unknown) :: t()
-  def of(id, settings, direction, refs) do
+  def of(id, settings, direction, refs) when id in @known do
     writes = writes(id, settings, direction)
     %{secret: secret(id, settings, direction, refs, writes), writes: writes}
+  end
+
+  def of(id, settings, direction, refs) do
+    case StepAnalysis.writes(%{"plugin" => id, "settings" => settings}, direction) do
+      nil ->
+        writes = direction_parts(direction) ++ [:variables]
+        %{secret: writes, writes: writes}
+
+      writes ->
+        %{secret: plugin_secret(id, settings, refs, writes), writes: writes}
+    end
+  end
+
+  # A plugin that says what it writes and that its settings hold no secret
+  # reference stamps none, unless the templates the runner resolves for it
+  # name one. One that does not say may reach a secret without a template (a
+  # plugin that says `tenant_vars?/1` gets the exchange's token whatever its
+  # settings hold).
+  defp plugin_secret(id, settings, refs, writes) do
+    cond do
+      StepAnalysis.secret_references?(id, settings, true) -> writes
+      refs == :unknown -> writes
+      match?(%{secret: [_ | _]}, refs) -> writes
+      true -> []
+    end
   end
 
   @doc """
@@ -158,11 +179,6 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
   defp secret("script", settings, _direction, _refs, writes),
     do: if(StepAnalysis.secret_references?("script", settings), do: writes, else: [])
 
-  # A plugin this module has no rule for may reach a secret without a
-  # template (a plugin that says `tenant_vars?/1` gets the exchange's token
-  # whatever its settings hold): every part it writes.
-  defp secret(id, _settings, _direction, _refs, writes) when id not in @known, do: writes
-
   defp secret(_id, _settings, _direction, :unknown, writes), do: writes
   defp secret(_id, _settings, _direction, %{secret: []}, _writes), do: []
   defp secret(_id, _settings, _direction, _refs, writes), do: writes
@@ -204,7 +220,7 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
   defp writes(id, settings, direction) when id in ["transform", "script", "map"] do
     own =
       case Map.get(settings, "target") do
-        %{"in" => kind} -> List.wrap(Map.get(@location_parts, kind))
+        %{"in" => kind} -> List.wrap(Analysis.location_part(kind))
         _none -> [own_body(direction)]
       end
 
@@ -214,7 +230,7 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
   # Each row names the place it writes (`Plugins.Set`).
   defp writes("set", settings, _direction) do
     for %{"to" => %{"in" => kind}} <- List.wrap(Map.get(settings, "values")),
-        part = Map.get(@location_parts, kind),
+        part = Analysis.location_part(kind),
         part != nil,
         uniq: true,
         do: part
@@ -227,12 +243,7 @@ defmodule AlterneraProxy.Pipelines.SecretParts do
 
   # ── helpers ────────────────────────────────────────────────────────────
 
-  defp row_parts(settings) do
-    for %{"to" => %{"in" => kind}} <- List.wrap(Map.get(settings, "targets")),
-        part = Map.get(@location_parts, kind),
-        part != nil,
-        do: part
-  end
+  defp row_parts(settings), do: Analysis.target_parts(settings)
 
   defp rewrite_values(rewrite) do
     for key <- ~w(add set modify),

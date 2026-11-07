@@ -21,6 +21,18 @@ defmodule AlterneraProxy.Plugin.Provisional.Analysis do
           optional(:steps_unknown) => true
         }
 
+  @typedoc """
+  A part of the exchange a step can write: the URL (path and query), either
+  side's headers or body, or the pipeline's variables.
+  """
+  @type part ::
+          :url
+          | :request_headers
+          | :request_body
+          | :response_headers
+          | :response_body
+          | :variables
+
   @doc "What a step with these settings reads, or nil when it holds nothing to analyse."
   @callback step_reads(settings :: map()) :: reads() | nil
 
@@ -77,7 +89,29 @@ defmodule AlterneraProxy.Plugin.Provisional.Analysis do
   """
   @callback warnings(settings :: map()) :: [String.t()]
 
-  @optional_callbacks step_reads: 1,
+  @doc """
+  Whether a step with these settings makes the response in an Implementation
+  of own steps: one that answers (Respond, Fail), or one whose To rows write
+  the response (`rows_write_response?/1`). An Implementation with no such
+  step fails `no_response`, and the editor warns at save. A plugin without
+  this callback makes no response.
+  """
+  @callback produces_response?(settings :: map()) :: boolean()
+
+  @doc """
+  Every part of the exchange a step with these settings can write, in
+  `direction` (`"request"`, `"response"`, `"answer"`, or nil for a step that
+  may run on either side). A superset is safe: the proxy scans the parts named
+  for stamped secret references once one is in the exchange, so a part
+  missed would let a reference reach the recording unresolved. A plugin
+  without this callback is taken to write every part of its direction and the
+  variables. `target_parts/1` gives the parts the step's To rows write.
+  """
+  @callback writes(settings :: map(), direction :: String.t() | nil) :: [part()]
+
+  @optional_callbacks produces_response?: 1,
+                      writes: 2,
+                      step_reads: 1,
                       pipelines_called: 1,
                       stores: 1,
                       secret_references?: 1,
@@ -85,4 +119,56 @@ defmodule AlterneraProxy.Plugin.Provisional.Analysis do
                       rename: 4,
                       output_renames: 2,
                       warnings: 1
+
+  @location_parts %{
+    "query" => :url,
+    "request_headers" => :request_headers,
+    "request_body" => :request_body,
+    "response_headers" => :response_headers,
+    "response_body" => :response_body,
+    "vars" => :variables
+  }
+
+  @response_kinds ~w(response_body response_status response_headers)
+
+  @doc "Every part (`t:part/0`)."
+  @spec parts() :: [part()]
+  def parts,
+    do: [:url, :request_headers, :request_body, :response_headers, :response_body, :variables]
+
+  @doc """
+  The part a location of kind `in` (`Plugin.Location`, as stored: `"vars"`,
+  `"response_body"`) writes, or nil for one that writes no part (a status).
+  """
+  @spec location_part(String.t()) :: part() | nil
+  def location_part(kind), do: Map.get(@location_parts, kind)
+
+  @doc """
+  The parts a step's To rows (`"targets"`, `Plugin.Targets`) write, each once,
+  for a `writes/2` answer.
+  """
+  @spec target_parts(map()) :: [part()]
+  def target_parts(settings) do
+    for %{"to" => %{"in" => kind}} <- List.wrap(Map.get(settings, "targets")),
+        part = location_part(kind),
+        part != nil,
+        uniq: true,
+        do: part
+  end
+
+  @doc """
+  Whether a step's To rows (`"targets"`, and a single `"target"` beside them)
+  write the response's body, status or headers, for a `produces_response?/1`
+  answer.
+  """
+  @spec rows_write_response?(map()) :: boolean()
+  def rows_write_response?(settings) do
+    rows =
+      case Map.get(settings, "target") do
+        %{} = to -> [%{"to" => to} | List.wrap(Map.get(settings, "targets"))]
+        _none -> List.wrap(Map.get(settings, "targets"))
+      end
+
+    Enum.any?(rows, &match?(%{"to" => %{"in" => kind}} when kind in @response_kinds, &1))
+  end
 end

@@ -71,7 +71,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1ConnectionPool do
 
   @type key ::
           {tenant_id :: binary() | nil, host :: binary(), port :: pos_integer(),
-           scheme :: :http | :https, reverse_trusted? :: boolean(),
+           scheme :: :http | :https, reverse_trusted? :: boolean() | :reserved,
            client_identity_fp :: binary() | nil, generation :: non_neg_integer()}
 
   @type fun_result ::

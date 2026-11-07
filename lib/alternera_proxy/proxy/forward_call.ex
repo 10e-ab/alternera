@@ -24,6 +24,18 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
   user the call is made as, and an Assert caller step names the original
   caller with that user in `act`.
 
+  A plugin's call to a name it claims (`AlterneraProxy.ReservedUpstreams`)
+  comes this way with `upstream:` in place of `proxy_user_id`: the plugin's
+  id, the `protocol` its processes speak (`:http1` or `:http2`) and
+  `headers` written into the head as it leaves (a token, say). It acts as no
+  proxy user, so no proxy user's mocks, spies or pipeline pin apply, and it is
+  recorded under the plugin's name. While its target is still that name, the
+  handler dials it where the plugin says (`SsrfProtection.resolve_upstream/4`
+  with `:reserved`), speaks that protocol whatever the tenant's outbound
+  settings or a Configuration step say, and adds the headers, which no
+  pipeline step and no recording sees. A forward pipeline that moves the
+  call elsewhere makes it an ordinary request, without any of that.
+
   What the handler is told through its `:forward_call` option:
 
     * `exchange_id` — the id the call's exchange is recorded under, minted
@@ -70,14 +82,25 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
   alias AlterneraProxy.Proxy.Interceptors.PipelineHook
   alias AlterneraProxy.Proxy.Streaming.{H1ChunkedDecoder, H1Grammar, H1PoolForwarder}
   alias AlterneraProxy.Proxy.TraceContext
+  alias AlterneraProxy.ReservedUpstreams
   alias AlterneraProxy.Settings
 
-  @typedoc "One call, as the Request step builds it."
+  @typedoc """
+  A plugin's call to a name it claims: see the moduledoc.
+  """
+  @type upstream :: %{
+          required(:plugin) => String.t(),
+          required(:protocol) => :http1 | :http2,
+          optional(:headers) => [{String.t(), String.t()}]
+        }
+
+  @typedoc "One call, as the Request step builds it. One of `proxy_user_id` and `upstream`."
   @type call :: %{
           required(:method) => String.t(),
           required(:url) => String.t(),
           required(:tenant_id) => String.t(),
-          required(:proxy_user_id) => String.t(),
+          optional(:proxy_user_id) => String.t(),
+          optional(:upstream) => upstream(),
           required(:timeout_ms) => pos_integer(),
           optional(:headers) => [{String.t(), String.t()}],
           optional(:body) => binary() | Body.t(),
@@ -115,6 +138,15 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
   # Both doors read it into the exchange's starting call depth and strip it
   # before forwarding.
   @depth_header "alternera-proxy-depth"
+
+  # The headers this module frames the call with, which a step's headers
+  # never set.
+  @framing_headers ~w(host content-length transfer-encoding connection proxy-connection
+                      proxy-authorization te upgrade) ++ [@depth_header]
+
+  # What a plugin's upstream headers may not name: those, and keep-alive,
+  # the other connection-specific field HTTP/2 refuses.
+  @upstream_refused @framing_headers ++ ["keep-alive"]
 
   # A response read into a step is held whole; this bounds it unless the
   # caller passes its own `:cap`.
@@ -164,6 +196,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
          :ok <- check_method(call.method),
          {:ok, uri} <- parse_url(call.url),
          :ok <- check_headers(Map.get(call, :headers) || []),
+         {:ok, call} <- check_upstream(call, uri),
          {:ok, user} <- granted_user(call) do
       exchange_id = Keyword.get_lazy(opts, :exchange_id, &Uniq.UUID.uuid7/0)
 
@@ -247,6 +280,89 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
   defp unsafe?(text) when is_binary(text), do: String.contains?(text, ["\r", "\n", <<0>>])
   defp unsafe?(_text), do: true
 
+  # A plugin's call goes only to a name that plugin claims, and its headers
+  # get the check a step's do, their names lower-cased for the H2 bridge.
+  # They are written ahead of everything else in the head, so none may be
+  # one the call is framed with: a second content-length or
+  # transfer-encoding would frame the request two ways, and a
+  # connection-specific field is a protocol error on the H2 bridge. The
+  # call's own headers may not carry one of them: the plugin's value is the
+  # one that leaves.
+  defp check_upstream(%{upstream: upstream} = call, uri) do
+    with %{plugin: plugin, protocol: protocol}
+         when is_binary(plugin) and protocol in [:http1, :http2] <- upstream,
+         {:ok, %{id: ^plugin}} <- ReservedUpstreams.owner(uri.host),
+         {:ok, headers} <- upstream_headers(Map.get(upstream, :headers) || []),
+         :ok <- check_headers(headers),
+         :ok <- check_not_framing(headers),
+         :ok <- check_not_overridden(Map.get(call, :headers) || [], headers) do
+      {:ok, %{call | upstream: Map.put(upstream, :headers, headers)}}
+    else
+      {:error, _type, _message} = error ->
+        error
+
+      _other ->
+        # Not the map itself: its headers may hold a token.
+        plugin = if is_map(upstream), do: Map.get(upstream, :plugin)
+
+        Logger.warning(
+          "[ForwardCall] refused a plugin call: #{inspect(plugin)} does not claim " <>
+            "#{inspect(uri.host)}, or its upstream is not a map with :http1 or :http2"
+        )
+
+        {:error, "invalid_request",
+         "a plugin's call goes to a name the plugin claims, over :http1 or :http2"}
+    end
+  end
+
+  defp check_upstream(call, _uri), do: {:ok, call}
+
+  defp upstream_headers(headers) when is_list(headers) do
+    if Enum.all?(headers, &match?({name, value} when is_binary(name) and is_binary(value), &1)) do
+      {:ok, Enum.map(headers, fn {name, value} -> {String.downcase(name), value} end)}
+    else
+      upstream_headers(:malformed)
+    end
+  end
+
+  # Not the headers themselves: they may hold a token.
+  defp upstream_headers(_headers) do
+    Logger.warning(
+      "[ForwardCall] refused a plugin call's upstream headers: not a list of {name, value} strings"
+    )
+
+    {:error, "invalid_request", "a plugin's upstream headers are a list of {name, value} strings"}
+  end
+
+  # Their names are lower-cased by now.
+  defp check_not_framing(headers) do
+    case Enum.find(headers, fn {name, _value} -> name in @upstream_refused end) do
+      nil ->
+        :ok
+
+      {name, _value} ->
+        Logger.warning("[ForwardCall] refused a plugin call's upstream header #{inspect(name)}")
+
+        {:error, "invalid_request",
+         "the header #{inspect(name)} frames the call; a plugin cannot set it"}
+    end
+  end
+
+  defp check_not_overridden(headers, upstream_headers) do
+    names = MapSet.new(upstream_headers, &elem(&1, 0))
+
+    case Enum.find(headers, fn {name, _value} -> String.downcase(name) in names end) do
+      nil ->
+        :ok
+
+      {name, _value} ->
+        {:error, "invalid_request", "the header #{inspect(name)} is the plugin's to send"}
+    end
+  end
+
+  # A plugin's call acts as no proxy user.
+  defp granted_user(%{upstream: %{plugin: plugin}}), do: {:ok, {:plugin, plugin}}
+
   # A grant removed after the step was saved fails the call (FR-045a).
   defp granted_user(call) do
     case ProxyUser.fetch_granted_proxy_user(call.tenant_id, call.proxy_user_id) do
@@ -269,9 +385,19 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
   # with its credentials redacted, as the token fetch itself is
   # (`Proxy.CredentialRedaction`). The caller the call is made for, when
   # one signed in, is `on_behalf_of`.
-  defp auth_info(user, call) do
-    on_behalf_of = Map.get(call, :on_behalf_of)
+  defp auth_info({:plugin, plugin}, call) do
+    %{
+      method: "pipeline",
+      redact_credentials: Map.get(call, :redact_credentials) == true,
+      ip: @client_ip,
+      tenant_id: call.tenant_id,
+      display_name: "Plugin " <> plugin,
+      proxy_user_id: nil
+    }
+    |> with_on_behalf_of(Map.get(call, :on_behalf_of))
+  end
 
+  defp auth_info(user, call) do
     %{
       method: "pipeline",
       redact_credentials: Map.get(call, :redact_credentials) == true,
@@ -283,7 +409,7 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
       spy_version: user.spy_version,
       compiled_pipelines_version: user.compiled_pipelines_version
     }
-    |> then(&if(on_behalf_of, do: Map.put(&1, :on_behalf_of, on_behalf_of), else: &1))
+    |> with_on_behalf_of(Map.get(call, :on_behalf_of))
   end
 
   defp serve(call, uri, user, depth, exchange_id, deadline, read) do
@@ -352,6 +478,9 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
         # with them. A call that does not say (one not made by a Request
         # step) may carry them anywhere in its request.
         secrets: Map.get(call, :secrets, :unknown),
+        # A plugin's call to a name it claims: `H1PoolForwarder` compares the
+        # name with where the request ends up.
+        reserved: reserved(call, uri),
         report: {self(), ref}
       }
     ]
@@ -372,6 +501,20 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
         {:error, "unavailable", "could not start the call's handler: #{inspect(reason)}"}
     end
   end
+
+  defp reserved(%{upstream: upstream}, uri) do
+    %{
+      plugin: upstream.plugin,
+      host: ReservedUpstreams.normalize(uri.host),
+      headers: upstream.headers,
+      http2?: upstream.protocol == :http2
+    }
+  end
+
+  defp reserved(_call, _uri), do: nil
+
+  defp with_on_behalf_of(info, nil), do: info
+  defp with_on_behalf_of(info, on_behalf_of), do: Map.put(info, :on_behalf_of, on_behalf_of)
 
   defp handle(listen, opts, timeout) do
     case :gen_tcp.accept(listen, timeout) do
@@ -632,10 +775,6 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
 
   defp unwrap({:inline, body}), do: body
   defp unwrap(body), do: body
-
-  # The step's headers, without the ones this module frames the call with.
-  @framing_headers ~w(host content-length transfer-encoding connection proxy-connection
-                      proxy-authorization te upgrade) ++ [@depth_header]
 
   @doc """
   The headers the call is framed with, which a caller's headers never

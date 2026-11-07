@@ -43,6 +43,12 @@ defmodule AlterneraProxy.Plugins.Respond do
       "Answers the exchange with a status, headers and a body. In Before: answers early, the upstream is not contacted. In the Implementation's own steps: the response the pipeline makes. In After: replaces the response that came back. In a catch or On error: answers the error.",
     feature: nil
 
+  @behaviour AlterneraProxy.Plugin.Provisional.Analysis
+
+  # It answers: in an Implementation of own steps, the response.
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def produces_response?(_settings), do: true
+
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Template
   alias AlterneraProxy.Proxy.Streaming.H1Grammar

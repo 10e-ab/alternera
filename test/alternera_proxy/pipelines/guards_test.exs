@@ -293,6 +293,22 @@ defmodule AlterneraProxy.Pipelines.GuardsTest do
       Guards.leave(passes, {:response, 200, []})
     end
 
+    test "leave/2 skips and logs a pass it does not know, and releases the rest" do
+      gate = throttle(%{max_concurrent: 1})
+      {:ok, passes} = Guards.enter([gate], 100)
+      Logger.put_module_level(Guards, :error)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert :ok = Guards.leave([:not_a_pass | passes], {:response, 200, []})
+        end)
+
+      Logger.delete_module_level(Guards)
+      assert log =~ "skipped a pass it does not know: :not_a_pass"
+      assert {:ok, again} = Guards.enter([gate], 100)
+      Guards.leave(again, {:response, 200, []})
+    end
+
     test "a refused throttle gives back what was taken before it" do
       first = throttle(%{max_concurrent: 1})
       full = throttle(%{max_concurrent: 1, max_wait_ms: 50})

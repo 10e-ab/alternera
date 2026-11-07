@@ -632,7 +632,11 @@ identity carry the decrypted key. The three dial sites pass the error
 through `CertificateVerifier.scrub_connect_error/1`, which replaces the
 value with `:redacted`, before returning it to code that logs the reason.
 
-`get_ssl_options_with_identity/3` adds the upstream client identity when
+`get_ssl_options_with_identity/3` first asks `ReservedUpstreams.tls/1`: a
+name a plugin claims takes the plugin's own `:ssl` options, verification
+included, with no identity, and fails the dial when the plugin has none
+(xref:plugins.adoc#plugin-sdk-outbound[Outbound calls and reserved names]).
+For any other host it adds the upstream client identity when
 one matches the host, as `certs_keys`, and returns the identity's
 fingerprint. That fingerprint becomes the last element of the pool and
 holder keys (<<streaming-path>>), so a connection carrying one identity is

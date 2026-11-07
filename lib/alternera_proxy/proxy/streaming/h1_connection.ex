@@ -761,7 +761,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
       # address is refused even there. `reverse_trusted?` is part of the H1
       # pool key (see H1ConnectionPool), so a forward request never reuses a
       # connection that was dialed under the reverse check. The self-loop
-      # guard above applies to both.
+      # guard above applies to both. `:reserved` marks a plugin's own call
+      # to a name it claims (`AlterneraProxy.ReservedUpstreams`).
       #
       # The dial goes to the addresses the guard checked (`targets`), never
       # to a second lookup of the name; `host` stays the name for SNI,
@@ -769,9 +770,12 @@ defmodule AlterneraProxy.Proxy.Streaming.H1Connection do
       ssrf_allowlist = SsrfProtection.allowlist()
 
       checked =
-        if Keyword.get(opts, :reverse_trusted?, false),
-          do: SsrfProtection.resolve_reverse_upstream(host, port, allowlist: ssrf_allowlist),
-          else: SsrfProtection.resolve_connection(host, port, allowlist: ssrf_allowlist)
+        SsrfProtection.resolve_upstream(
+          host,
+          port,
+          Keyword.get(opts, :reverse_trusted?, false),
+          allowlist: ssrf_allowlist
+        )
 
       case checked do
         {:ok, targets} ->
