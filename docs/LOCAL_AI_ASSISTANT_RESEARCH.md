@@ -1723,6 +1723,52 @@ Haiku, ×1 on Sonnet, compact tools; §24's numbers are the same tasks ×1:
 - Ollama exited once mid-run (its log ends with the runner stopping,
   no error); the local runs were repeated whole after a restart.
 
+## 27. The context view and tenant notes (2026-11-07)
+
+`docs/ASSISTANT_CONTEXT_PLAN.md` step 3: the tenant page's Assistant tab
+gets a Context sub-tab (`Mcp.ContextReport`) that shows what the
+assistant gives a model to read, part by part, and tenant admins write
+notes (at most 2,048 bytes) that end the system prompt.
+
+**What a tenant's model reads**, measured by the report on a dev
+tenant at Configuration only with the compact tools: 24,781 bytes
+(~6,200 tokens) on every request, of which the system prompt is 5,280,
+the compact profile's line about `find_tools` 241 and the tool list
+(17 tools) 19,260. A page's area takes the list to between 20,354
+(authorization) and 30,578 (reverse sites) against the 34,000 budget.
+A first pipeline change, every request plus the guide's core and the
+largest recipe, is 44,374 bytes (~11,100 tokens). The full tool list
+would be 196 tools and 174,975 bytes.
+
+**The report and the request agree.** `context_budget_test` builds the
+report for the tenant of a test conversation and compares it with the
+first request the fake model API receives: the system prompt and line,
+the compact list, the pipelines page's list and the full list are equal
+in bytes. Two things had to be right for that: the tools are listed for
+a stand-in conversation key with the role the user would get (the
+policies read the key's role, and without one the report found no tools
+at all), and the endpoint's feature gates apply (without them the full
+list counted 7 Scenario and Observatory tools the endpoint hides).
+
+**A 2 KB note does not slow the tasks.** `change_host` and
+`add_request_header`, three runs each, on the local model with thinking
+off and the compact tools, without notes and with a 1,910-byte note of
+house advice (team-named upstreams, staging hosts, British English,
+test names, which headers never to remove, a time zone):
+
+| | Passed | Model s/run | Calls/run | Guide calls/run | Max input tokens |
+|---|---|---|---|---|---|
+| No notes | 6/6 | 16.8 | 6.8 | 2.5 | 6,700–12,400 |
+| 1,910-byte note | 6/6 | 11.3 | 4.5 | 0.67 | 7,100–8,700 |
+
+The note adds about 480 tokens to every request (5 KB of system prompt
+becomes 7 KB). The runs with it were the faster ones, which says more
+about how much one run differs from the next on this model (3 to 31
+seconds for the same task without notes) than about the note; what the
+table shows is that it costs nothing a run can see. Every run passed
+its task's own check; whether a run took the note's advice where a task
+gave it room was not scored.
+
 ## Sources
 
 **Tool and agent design**

@@ -236,6 +236,43 @@ The assistant may read the conventions and may not change them.
 
 A tenant has at most 50 rules. Each change is kept with who made it.
 
+## Context and notes
+
+The Assistant tab's
+[**Context**](app:/tenants/{tenant}?tenants_tab=assistant&assistant_tab=context)
+sub-tab shows what the assistant gives a model to read in this tenant,
+part by part, with the size of each in bytes and an estimate in tokens
+(about four bytes a token). It is measured as a model API backend sends
+it, with the compact tool list, for you and the tenant's data-access
+level:
+
+- **Every request** carries the system prompt, the tenant's notes and the
+  tool list. A local model reads all of it before your first word, so
+  this is the part to keep small.
+- **Each page** adds the tools of its area to the list: the traffic tools
+  on the monitor, a pipeline's tests on the pipelines page, a tab's own
+  tools here on the tenant's page.
+- **When read**: the pipeline guide's core, its topics, each recipe and
+  the line about the tenant's conventions reach the model only when it
+  asks for them.
+
+The totals at the top are what every request carries and what a first
+pipeline change usually adds to it (the guide's core and one recipe).
+Each part shows its ceiling: the proxy's tests keep its own parts within
+these, so a change that makes one larger has to say why. **Show** opens a
+part's text as the model reads it.
+
+**Notes** are the tenant administrators' own words to the assistant,
+added at the end of its system prompt in every conversation in the
+tenant: house advice such as "our upstreams are named after the team",
+"answer in British English", or "the staging hosts end in
+.staging.example". They hold at most 2,048 bytes; the counter under the
+box shows how many are used and what that adds to every request. Notes
+change what the assistant is told, not what it may do: its tools, your
+role and the tenant's data-access level decide that, whatever the notes
+say. The assistant may read the notes and may not change them. Each
+change is kept with who made it.
+
 ## A conversation
 
 Open the sidebar with the **Assistant** button in the navigation bar, or

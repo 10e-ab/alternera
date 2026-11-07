@@ -141,13 +141,14 @@ defmodule AlterneraProxy.Assistant.PageContext do
   Where the user is and how to work with the proxy (research R11), as one
   text. `opts`: `:user_name` (for
   the "working with" line), `:tenant_name`, `:data_access` (the tenant's
-  level), `:working_dir`.
+  level), `:working_dir`, `:notes` (the tenant's, `notes_block/1`).
   """
   @spec system_prompt(t() | nil, keyword()) :: String.t()
   def system_prompt(context, opts \\ []) do
     [where(context, opts), guidance(opts)]
     |> Enum.reject(&(&1 == ""))
     |> Enum.join("\n\n")
+    |> Kernel.<>(notes_block(opts[:notes]))
   end
 
   @doc """
@@ -160,8 +161,25 @@ defmodule AlterneraProxy.Assistant.PageContext do
   def api_system_prompt(opts \\ []) do
     guidance(opts) <>
       "\nA user message may start with a line in square brackets saying where the user " <>
-      "was in the web UI when they sent it; the proxy adds that line, not the user."
+      "was in the web UI when they sent it; the proxy adds that line, not the user." <>
+      notes_block(opts[:notes])
   end
+
+  @doc """
+  The tenant's notes (`Assistant.TenantSettings`) as the block that ends
+  the system prompt, or "" without any. Last, so the guidance before them
+  stays a fixed prefix across tenants, and inside the system prompt, so a
+  provider that caches it caches them too.
+  """
+  @spec notes_block(String.t() | nil) :: String.t()
+  def notes_block(notes) when is_binary(notes) do
+    case String.trim(notes) do
+      "" -> ""
+      notes -> "\n\nNotes from the tenant's administrators:\n" <> notes
+    end
+  end
+
+  def notes_block(_notes), do: ""
 
   @doc """
   The user message of a turn, on every backend: `text` after a bracketed line

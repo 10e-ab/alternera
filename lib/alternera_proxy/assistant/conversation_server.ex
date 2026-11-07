@@ -102,6 +102,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   alias AlterneraProxy.Assistant.Permissions
   alias AlterneraProxy.Assistant.PipelineSaveCard
   alias AlterneraProxy.Assistant.Recording
+  alias AlterneraProxy.Assistant.TenantConfig
   alias AlterneraProxy.Assistant.Turn
   alias AlterneraProxy.Editing.ClientToken
   alias AlterneraProxy.Editing.Kind
@@ -957,7 +958,8 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
       user_name: user.name || to_string(user.email),
       data_access: Settings.get_assistant_data_access(tenant_id),
       working_dir: nil,
-      recipes: recipe_hint(text)
+      recipes: recipe_hint(text),
+      notes: TenantConfig.get(tenant_id).notes
     ]
 
     # Where the user is rides on the message, not the system prompt, so the
@@ -1017,7 +1019,8 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
       user_name: user.name || to_string(user.email),
       data_access: Settings.get_assistant_data_access(tenant_id),
       working_dir: working_dir,
-      recipes: recipe_hint(text)
+      recipes: recipe_hint(text),
+      notes: TenantConfig.get(tenant_id).notes
     ]
 
     # Where the user is rides on the message, as on a model API: a resumed

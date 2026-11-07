@@ -31,6 +31,9 @@ defmodule Mix.Tasks.Assistant.Eval do
     * `--runs` — how many times to run each task (default 1). Each run
       takes minutes on a local model; three runs show how steady it is.
     * `--turn-timeout` — seconds a turn may take (default 900).
+    * `--notes FILE` — the eval tenant's notes for the assistant
+      (`Assistant.TenantSettings`), read from FILE: to see what notes
+      cost the tasks.
     * `--report FILE` — summarise a results file instead of running.
 
   Each task runs in a test of its own (`test/assistant_eval/`, tag
@@ -61,6 +64,7 @@ defmodule Mix.Tasks.Assistant.Eval do
     tasks: :string,
     runs: :integer,
     turn_timeout: :integer,
+    notes: :string,
     report: :string
   ]
 
@@ -97,7 +101,8 @@ defmodule Mix.Tasks.Assistant.Eval do
       {"ASSISTANT_EVAL_TASKS", opts[:tasks] || ""},
       {"ASSISTANT_EVAL_RESULTS", Path.expand(results)},
       {"ASSISTANT_EVAL_RUN_ID", run_id},
-      {"ASSISTANT_EVAL_TURN_TIMEOUT_MS", to_string((opts[:turn_timeout] || 900) * 1000)}
+      {"ASSISTANT_EVAL_TURN_TIMEOUT_MS", to_string((opts[:turn_timeout] || 900) * 1000)},
+      {"ASSISTANT_EVAL_NOTES", notes_path(opts[:notes])}
     ]
 
     for run <- 1..(opts[:runs] || 1) do
@@ -117,6 +122,9 @@ defmodule Mix.Tasks.Assistant.Eval do
 
     report(results)
   end
+
+  defp notes_path(nil), do: ""
+  defp notes_path(path), do: Path.expand(path)
 
   # ── the summary ─────────────────────────────────────────────────────────
 

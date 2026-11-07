@@ -4,7 +4,7 @@
       Assistant <.help_link topic={:tenant_assistant} />
     </h2>
     <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
-      The assistant in this tenant, and the tenant's rules for names that every save is checked against.
+      The assistant in this tenant, the tenant's rules for names that every save is checked against, and what it gives a model to read.
     </p>
   </div>
 
@@ -19,9 +19,18 @@
   >
     <:tab id="settings" label="Settings" />
     <:tab id="conventions" label="Conventions" />
+    <:tab id="context" label="Context" />
   </.alternera_tabs>
 
   <%= case @active do %>
+    <% "context" -> %>
+      <.live_component
+        module={ContextSection}
+        id="tenant-context-section"
+        tenant={@tenant}
+        current_user={@current_user}
+        is_tenant_admin={@is_tenant_admin}
+      />
     <% "conventions" -> %>
       <.live_component
         module={ConventionsSection}

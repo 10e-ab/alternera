@@ -11,9 +11,10 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
   OpenAI-compatible backend sends them, on the real MCP endpoint, at each
   data-access level.
 
-  The budgets are a ratchet: today's size and a little room. When a change
-  makes something smaller, lower its budget in the same change so the
-  saving stays. Raise one only on purpose, saying why in the commit.
+  The budgets are a ratchet (`Assistant.ContextBudget`): today's size and
+  a little room. When a change makes something smaller, lower its budget
+  in the same change so the saving stays. Raise one only on purpose,
+  saying why in the commit.
   """
 
   # async: false — serves the endpoint on a real port and sets the MCP url
@@ -22,47 +23,26 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
 
   import AlterneraProxy.TestHelpers
 
+  alias AlterneraProxy.Assistant.ContextBudget
   alias AlterneraProxy.Assistant.Conversation
   alias AlterneraProxy.Assistant.Conversations
   alias AlterneraProxy.Assistant.ConversationServer
   alias AlterneraProxy.Assistant.PageContext
+  alias AlterneraProxy.Assistant.TenantConfig
   alias AlterneraProxy.Assistant.Turn.ToolProfile
   alias AlterneraProxy.FakeModelApi
+  alias AlterneraProxy.Mcp.ContextReport
   alias AlterneraProxy.Mcp.PipelineGuide
   alias AlterneraProxy.Mcp.PipelinesTools
   alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.RecipeIndex
   alias AlterneraProxy.SystemSettings
+  alias AlterneraProxyWeb.Plugs.McpNormalizeInput
 
-  # Bytes of JSON, as sent; about four bytes make a token of this text.
-  @budgets %{
-    config_only: %{tools: 143_500, count: 167},
-    masked: %{tools: 178_000, count: 204},
-    # The compact profile (`Turn.ToolProfile`), at the masked level: 20
-    # tools and about 21 KB. A pipeline is read and written as YAML text
-    # there; the JSON tools for the same (get, create, update and
-    # validate_pipeline, 14 KB) are left to find_tools.
-    compact: %{tools: 22_000, count: 20},
-    # The core plus the tools of the page's area (`ToolProfile.area/1`).
-    compact_page: %{tools: 34_000},
-    # It names the small pieces below, so a model reads those and not
-    # the whole guide and catalogue.
-    system_prompt: 5_300,
-    largest_tool: 8_800,
-    # get_pipeline_guide without a topic: the core, which step for which
-    # change, and an index.
-    guide_core: 14_800,
-    # Any one topic of it: a section, or a plugin's notes (script's
-    # carries the Lua brief).
-    guide_topic: 12_500,
-    # The recipes topic: the first recipes in full and one index line for
-    # each of the rest (`Pipelines.RecipeIndex`), so it keeps its size as
-    # recipes are added; a recipe:<slug> topic is any one topic.
-    recipes_topic: 6_000,
-    # describe_pipelines with one plugin set.
-    plugin_entry: 9_500
-  }
+  # Bytes of JSON, as sent (`Assistant.ContextBudget`, which the tenant
+  # page's Context view shows too).
+  @budgets ContextBudget.all()
 
   setup do
     {:ok, listener} =
@@ -194,6 +174,70 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
     assert system.(hinted) == system.(plain)
     refute user.(plain) =~ "Recipes that may fit"
     assert user.(hinted) =~ "Recipes that may fit: remove_a_response_header"
+  end
+
+  test "the tenant page's context report measures what the first request carries", ctx do
+    set_level(ctx.tenant, :masked)
+    request = first_request(ctx, %{tools: "compact"})
+    [%{"role" => "system", "content" => system} | _] = request["messages"]
+
+    report =
+      ContextReport.build(ctx.tenant.id, ctx.admin,
+        data_access: :masked,
+        user_name: "Ada",
+        available: &McpNormalizeInput.available_tools/1
+      )
+
+    [prompt, line, tools] = report.every_request
+    assert report.notes == nil
+    assert prompt.text <> "\n\n" <> line.text == system
+    assert prompt.bytes + line.bytes == byte_size(system)
+    assert prompt.bytes <= prompt.budget
+    assert tools.bytes == byte_size(Jason.encode!(request["tools"]))
+    assert report.totals.every_request == byte_size(system) + tools.bytes
+
+    page = PageContext.new(tenant_id: ctx.tenant.id, page: :pipelines)
+    on_page = first_request(ctx, %{tools: "compact"}, page)["tools"]
+    area = Enum.find(report.areas, &(&1.id == "area:pipelines"))
+    assert area.bytes == byte_size(Jason.encode!(on_page))
+
+    full = first_request(ctx)["tools"]
+    assert report.full_tools.count == length(full)
+    assert report.full_tools.bytes == byte_size(Jason.encode!(full))
+  end
+
+  test "notes at their cap end the system prompt, within the budget for that case", ctx do
+    set_level(ctx.tenant, :masked)
+    max = TenantConfig.notes_max_bytes()
+    notes = String.duplicate("Name pipelines after the team that owns them. ", 60)
+    notes = binary_part(notes, 0, max) |> String.trim()
+    {:ok, _settings} = TenantConfig.put(ctx.tenant.id, %{notes: notes}, ctx.admin)
+
+    # The full profile, as the base budget is measured: the compact one
+    # adds its line about find_tools.
+    request = first_request(ctx)
+    [%{"role" => "system", "content" => system} | _] = request["messages"]
+
+    assert system =~ "Notes from the tenant's administrators:\n" <> notes
+
+    assert byte_size(system) <= @budgets.system_prompt_with_notes,
+           over(
+             "The system prompt with notes",
+             byte_size(system),
+             @budgets.system_prompt_with_notes
+           )
+
+    report =
+      ContextReport.build(ctx.tenant.id, ctx.admin,
+        data_access: :masked,
+        user_name: "Ada",
+        notes: notes
+      )
+
+    [prompt, line, _tools] = report.every_request
+    assert prompt.bytes + report.notes.bytes == byte_size(system)
+    compact = first_request(ctx, %{tools: "compact"})["messages"] |> hd() |> Map.fetch!("content")
+    assert prompt.bytes + report.notes.bytes + line.bytes == byte_size(compact)
   end
 
   test "the compact profile's tool list stays within budget", ctx do

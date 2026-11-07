@@ -15,12 +15,20 @@ defmodule AlterneraProxy.Assistant.TenantSettings do
       runs on the proxy's machine and only the installation configures it.
     * `default_backend` — the backend a new conversation starts on when its
       user has not chosen one; nil leaves the installation's default.
+    * `notes` — the tenant admins' notes for the assistant, appended to its
+      system prompt; at most 2,048 bytes (`notes_max_bytes/0`), blank
+      stored as nil.
     * the two API keys, Vault-encrypted and write-only, set through the
       `:put` action's arguments the way `InstallationSettings` takes its
       own.
 
   Its own table rather than columns on `Accounts.Tenant`, so the keys stay
   out of the tenant's version history, its export and its settings cache.
+  Its own history (`TenantSettings.Version`) keeps a snapshot of every
+  save, with who made it: the switch, who may use it, the backends, the
+  default backend, Suggest and the notes. The two key columns are ignored
+  by it (`ignore_attributes`), so a key never enters a version, not even
+  encrypted.
 
   A conversation key may change none of it (`Validations.NotByAssistant`):
   the assistant may not choose who uses it, which keys it spends or where
@@ -31,9 +39,16 @@ defmodule AlterneraProxy.Assistant.TenantSettings do
     otp_app: :alternera_proxy,
     domain: AlterneraProxy.Assistant,
     data_layer: AshPostgres.DataLayer,
-    authorizers: [Ash.Policy.Authorizer]
+    authorizers: [Ash.Policy.Authorizer],
+    extensions: [AshPaperTrail.Resource]
 
-  @fields [:enabled, :users, :backends, :default_backend, :pipeline_suggestions]
+  @fields [:enabled, :users, :backends, :default_backend, :pipeline_suggestions, :notes]
+
+  @notes_max_bytes 2048
+
+  @doc "The most bytes the tenant's notes may hold."
+  @spec notes_max_bytes() :: pos_integer()
+  def notes_max_bytes, do: @notes_max_bytes
 
   postgres do
     table "assistant_tenant_settings"
@@ -42,6 +57,29 @@ defmodule AlterneraProxy.Assistant.TenantSettings do
     references do
       reference :tenant, on_delete: :delete
     end
+  end
+
+  paper_trail do
+    change_tracking_mode(:snapshot)
+    store_action_name?(true)
+    reference_source?(false)
+    attributes_as_attributes([:tenant_id])
+    public_timestamps?(true)
+
+    version_extensions(authorizers: [Ash.Policy.Authorizer])
+
+    belongs_to_actor(:user, AlterneraProxy.Accounts.User,
+      domain: AlterneraProxy.Accounts,
+      allow_nil?: true
+    )
+
+    # The keys never enter a version, not even encrypted.
+    ignore_attributes([
+      :inserted_at,
+      :updated_at,
+      :anthropic_api_key_encrypted,
+      :openai_api_key_encrypted
+    ])
   end
 
   code_interface do
@@ -109,8 +147,23 @@ defmodule AlterneraProxy.Assistant.TenantSettings do
       validate one_of(:default_backend, ["claude_code", "anthropic_api", "openai_api"]),
         where: [present(:default_backend)]
 
+      validate &__MODULE__.validate_notes_size/2
+
       validate {AlterneraProxy.Assistant.Validations.NotByAssistant,
                 fields: @fields ++ [:anthropic_api_key_encrypted, :openai_api_key_encrypted]}
+    end
+  end
+
+  @doc false
+  def validate_notes_size(changeset, _context) do
+    case Ash.Changeset.get_attribute(changeset, :notes) do
+      notes when is_binary(notes) and byte_size(notes) > @notes_max_bytes ->
+        {:error,
+         field: :notes,
+         message: "is longer than #{@notes_max_bytes} bytes (#{byte_size(notes)} bytes)"}
+
+      _ ->
+        :ok
     end
   end
 
@@ -185,6 +238,15 @@ defmodule AlterneraProxy.Assistant.TenantSettings do
       public? true
 
       description "Whether the Text layouts (a pipeline's, a test's) offer Suggest here: a request that sends the text around the cursor to the member's API backend (`Assistant.Completion`). Each member may still turn it off for themselves."
+    end
+
+    attribute :notes, :string do
+      allow_nil? true
+      public? true
+      # Trimmed, and blank or whitespace only is stored as nil.
+      constraints trim?: true, allow_empty?: false
+
+      description "Notes from the tenant's administrators, appended to the assistant's system prompt; at most 2,048 bytes"
     end
 
     attribute :anthropic_api_key_encrypted, :binary do

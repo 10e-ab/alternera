@@ -117,7 +117,7 @@ defmodule AlterneraProxy.Assistant.ConversationKey do
 
   defp do_mint(conversation, user) do
     with :ok <- revoke(conversation.id),
-         {:ok, role} <- role_in(user, conversation.tenant_id),
+         {:ok, role} <- role(user, conversation.tenant_id),
          {:ok, key} <- create(conversation, user, role) do
       {:ok, key, key.__metadata__[:plaintext_api_key]}
     else
@@ -144,7 +144,13 @@ defmodule AlterneraProxy.Assistant.ConversationKey do
     )
   end
 
-  defp role_in(user, tenant_id) do
+  @doc """
+  The role a conversation key of `user` in `tenant_id` carries: the
+  user's enabled membership's, or tenant admin for a super admin without
+  one; `{:error, :not_member}` otherwise.
+  """
+  @spec role(struct(), String.t()) :: {:ok, atom()} | {:error, term()}
+  def role(user, tenant_id) do
     query =
       Ash.Query.for_read(UserTenantMembership, :enabled_for_user_and_tenant, %{
         user_id: user.id,

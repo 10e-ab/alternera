@@ -8,6 +8,9 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantTab do
       use it, its backends and what it may read.
     * **Conventions**: the tenant's rules for names and descriptions
       (`AlterneraProxyWeb.TenantShow.ConventionsSection`).
+    * **Context**: what the assistant gives a model to read in this tenant,
+      part by part with its size, and the tenant's notes for the assistant
+      (`AlterneraProxyWeb.TenantShow.ContextSection`).
 
   `AlterneraProxyWeb.TenantShowLive` shows the tab while the installation
   is licensed for the assistant (`Assistant.Availability.licensed?/0`) and
@@ -18,7 +21,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantTab do
 
   use AlterneraProxyWeb, :live_component
 
-  alias AlterneraProxyWeb.TenantShow.{AssistantSection, ConventionsSection}
+  alias AlterneraProxyWeb.TenantShow.{AssistantSection, ContextSection, ConventionsSection}
 
   @impl true
   def update(assigns, socket) do

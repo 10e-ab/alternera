@@ -81,9 +81,11 @@ defmodule AlterneraProxyWeb.UserDocs.Help do
     admin_system: {"admin-users-and-tenants", "system"},
     # tenant tabs
     tenant_settings: {"tenant-settings", "settings-groups"},
-    # The Assistant tab (`TenantShow.AssistantTab`) and its Conventions sub-tab.
+    # The Assistant tab (`TenantShow.AssistantTab`) and its Conventions and
+    # Context sub-tabs.
     tenant_assistant: {"assistant", "tenant-settings"},
     conventions: {"assistant", "conventions"},
+    assistant_context: {"assistant", "context-and-notes"},
     tenant_api: {"api", "api-keys"},
     tenant_members: {"members-and-proxy-users", "members-and-roles"},
     proxy_users: {"members-and-proxy-users", "proxy-users"},

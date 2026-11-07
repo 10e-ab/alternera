@@ -1,0 +1,179 @@
+<div id={@id} class="space-y-4">
+  <div>
+    <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
+      Context <.help_link topic={:assistant_context} />
+    </h2>
+    <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
+      What the assistant gives a model to read in this tenant, measured as a model API backend sends it with the compact tool list, for you; tokens are an estimate at four bytes each.
+    </p>
+  </div>
+
+  <%!-- The totals: what every request carries, and what a first pipeline
+        change usually adds to it. --%>
+  <div id="context-totals" class="alternera-card p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+    <div id="context-total-every-request">
+      <div class="text-sm text-gray-500 dark:text-gray-300">Every request</div>
+      <div class="mt-1 text-xl font-semibold text-gray-900 dark:text-white tabular-nums">
+        {delimit(@report.totals.every_request)} bytes
+      </div>
+      <div class="text-sm text-gray-500 dark:text-gray-300 tabular-nums">
+        ~{delimit(tokens(@report.totals.every_request))} tokens
+      </div>
+    </div>
+    <div id="context-total-first-change">
+      <div class="text-sm text-gray-500 dark:text-gray-300">A first pipeline change</div>
+      <div class="mt-1 text-xl font-semibold text-gray-900 dark:text-white tabular-nums">
+        {delimit(@report.totals.first_change)} bytes
+      </div>
+      <div class="text-sm text-gray-500 dark:text-gray-300 tabular-nums">
+        ~{delimit(tokens(@report.totals.first_change))} tokens
+      </div>
+      <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+        Every request, plus the guide's core and the largest recipe.
+      </p>
+    </div>
+  </div>
+
+  <div id="context-every-request">
+    <.alternera_section
+      title="Every request"
+      description="The system prompt, the tenant's notes and the tool list: sent with each request, before your first word."
+    >
+      <.parts_table
+        id="context-every-request-table"
+        parts={@every_request_parts}
+        open_part={@open_part}
+        target={@myself}
+      />
+      <p id="context-full-tools" class="mt-3 text-xs text-gray-500 dark:text-gray-300">
+        Without the compact profile: {delimit(@report.full_tools.count)} tools, {delimit(
+          @report.full_tools.bytes
+        )} bytes.
+      </p>
+    </.alternera_section>
+  </div>
+
+  <div id="context-areas">
+    <.alternera_section
+      title="Each page adds"
+      description="On a page, the tool list holds the tools of its area too. The size is the whole list on that page."
+    >
+      <div class="overflow-x-auto">
+        <table id="context-areas-table" class="alternera-table alternera-table-plain text-sm">
+          <thead>
+            <tr>
+              <th>Page</th>
+              <th class="text-right">Bytes</th>
+              <th class="text-right">Tokens</th>
+              <th class="text-right">Budget</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr :for={part <- @report.areas} id={"context-part-#{dom_id(part.id)}"}>
+              <td>
+                <div>{part.label}</div>
+                <div class="text-xs text-gray-500 dark:text-gray-300 font-mono break-words">
+                  {if part.text in [nil, ""], do: "no tools added", else: "adds " <> part.text}
+                </div>
+              </td>
+              <.size_cells part={part} />
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </.alternera_section>
+  </div>
+
+  <div id="context-guide">
+    <.alternera_section
+      title="When read"
+      description="The pipeline guide's core, its topics and the line about the tenant's conventions reach the model only when it asks for them."
+    >
+      <.parts_table
+        id="context-guide-table"
+        parts={@report.guide}
+        open_part={@open_part}
+        target={@myself}
+      />
+    </.alternera_section>
+  </div>
+
+  <div id="context-recipes">
+    <.alternera_section
+      title="Recipes"
+      description="The recipes topic and each recipe, read when the model asks for one."
+    >
+      <.parts_table
+        id="context-recipes-table"
+        parts={@report.recipes}
+        open_part={@open_part}
+        target={@myself}
+      />
+    </.alternera_section>
+  </div>
+
+  <div id="context-notes">
+    <.alternera_section
+      title="Notes"
+      description={"Notes change what the assistant is told, not what it may do. At most #{delimit(@notes_max)} bytes, added to the end of the system prompt in every conversation in the tenant."}
+    >
+      <%= if @can_edit? do %>
+        <.form
+          for={@notes_form}
+          id="assistant-notes-form"
+          phx-change="validate_notes"
+          phx-submit="save_notes"
+          phx-target={@myself}
+          class="space-y-3"
+        >
+          <.callout :if={@form_error} id="assistant-notes-error" kind={:error}>
+            {@form_error}
+          </.callout>
+          <div>
+            <.input
+              field={@notes_form[:text]}
+              type="textarea"
+              label="Notes for the assistant"
+              rows="6"
+              placeholder="Our upstreams are named after the team."
+            />
+            <p
+              id="assistant-notes-count"
+              class={[
+                "mt-1 text-xs tabular-nums",
+                if(@notes_bytes > @notes_max,
+                  do: "text-rose-600 dark:text-rose-400 font-medium",
+                  else: "text-gray-500 dark:text-gray-300"
+                )
+              ]}
+            >
+              {delimit(@notes_bytes)} of {delimit(@notes_max)} bytes<span :if={
+                @notes_bytes > @notes_max
+              }>, {delimit(@notes_bytes - @notes_max)} over the limit</span>; adds ~{delimit(
+                @notes_tokens
+              )} tokens to every request
+            </p>
+          </div>
+          <div>
+            <.alternera_button id="assistant-notes-save" type="submit" variant="primary">
+              Save notes
+            </.alternera_button>
+          </div>
+        </.form>
+      <% else %>
+        <%= if @notes in [nil, ""] do %>
+          <p id="assistant-notes-empty" class="text-sm text-gray-500 dark:text-gray-300">
+            No notes
+          </p>
+        <% else %>
+          <p
+            id="assistant-notes-read"
+            class="text-sm text-gray-700 dark:text-gray-200 whitespace-pre-wrap"
+          >
+            {@notes}
+          </p>
+        <% end %>
+      <% end %>
+    </.alternera_section>
+  </div>
+</div>
