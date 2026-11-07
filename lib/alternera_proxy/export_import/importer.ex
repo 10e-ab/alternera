@@ -2275,7 +2275,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
           end)
 
         {summary, Enum.reverse(changes), Enum.reverse(errors),
-         recipe_cap_warnings(summary, map_size(by_slug))}
+         recipe_cap_warnings(summary, map_size(by_slug)) ++ duplicate_slug_warnings(recipes)}
 
       {:error, message} ->
         {empty, [], [message], []}
@@ -2319,6 +2319,19 @@ defmodule AlterneraProxy.ExportImport.Importer do
     else
       []
     end
+  end
+
+  # Only a hand-edited file holds two recipes of one slug (an export
+  # writes one per slug); the first imports and the rest fail on it.
+  defp duplicate_slug_warnings(recipes) do
+    recipes
+    |> Enum.map(&recipe_attrs(&1)[:slug])
+    |> Enum.frequencies()
+    |> Enum.filter(fn {slug, count} -> is_binary(slug) and count > 1 end)
+    |> Enum.map(fn {slug, count} ->
+      "The file holds #{count} recipes with the slug #{slug}: the first is imported and " <>
+        "the others fail, since a tenant's recipe slugs are unique"
+    end)
   end
 
   # The recipes are written through `ExportImport.Hooks` (`Mcp.RecipeCheck`),

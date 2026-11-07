@@ -344,6 +344,8 @@ The preview also warns about what the target cannot satisfy:
   with the row it took ([format versions](#format-versions)).
 - New recipes that would take the target past the 200 recipes a tenant
   may have are named: the ones past it fail to import.
+- Two recipes in the file with one slug, which only an edited file
+  holds, are named: the first imports and the others fail.
 
 - A pipeline whose name, description, labels or new step ids break one
   of the target tenant's refusing [conventions](assistant.md#conventions)

@@ -192,6 +192,20 @@ defmodule AlterneraProxy.ExportImport.RecipeImportTest do
     assert error =~ "at most 200 recipes"
   end
 
+  test "a file with two recipes of one slug says so in the preview, and the second fails", ctx do
+    {:ok, recipe} = RecipeCheck.create(@attrs, ctx.source.id, ctx.source_admin)
+    {:ok, zip} = Archive.create_archive([], [], ctx.source, recipes: [recipe, recipe])
+
+    {:ok, preview} = Importer.validate(zip, ctx.target.id, actor: ctx.target_admin)
+
+    assert Enum.any?(
+             preview.warnings,
+             &(&1 =~ "2 recipes with the slug #{@slug}: the first is imported")
+           )
+
+    assert %{created: 1, failed: 1} = import!(zip, ctx, :create_only)
+  end
+
   test "a version 7 archive imports no recipe, whatever it holds", ctx do
     {:ok, _} = RecipeCheck.create(@attrs, ctx.source.id, ctx.source_admin)
     {:ok, entries} = :zip.unzip(export!(ctx.source), [:memory])
