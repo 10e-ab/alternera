@@ -134,8 +134,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaisesTest do
       {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
       list = "#pipeline-on_error-raises"
 
-      # No choice yet: the rows have no button of their own.
-      refute has_element?(view, "#{list}-type-no_route-add")
+      assert has_element?(view, "#{list}-type-no_route-add", "+ branch")
       view |> element("#{list}-switch") |> render_click()
       [choice] = on_error(key)
       refute has_element?(view, "#{list}-type-no_route-add")
@@ -158,6 +157,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaisesTest do
       assert has_element?(view, "#{list}-type-validation-handled")
       refute has_element?(view, "#{list}-type-validation-add")
       assert has_element?(view, "#{list}-type-http_status-add")
+      assert has_element?(view, "#{list}-switch")
+    end
+
+    test "without a choice, a row's + branch adds a choice with that error's branch alone",
+         %{conn: conn, pipeline: pipeline, key: key} do
+      {:ok, view, _html} = live(conn, "/pipelines/#{pipeline.id}/edit")
+      list = "#pipeline-on_error-raises"
+
+      assert has_element?(view, "#{list}-type-connection-add")
+      view |> element("#{list}-type-no_route-add") |> render_click()
+
+      assert [%{"type" => "choice", "otherwise" => []} = choice] = on_error(key)
+      assert branch_types(choice) == ["no_route"]
+      assert has_element?(view, "#{list}-type-no_route-handled")
+      refute has_element?(view, "#{list}-type-no_route-add")
+
+      # The next row's button adds to that choice, not a second one.
+      view |> element("#{list}-type-connection-add") |> render_click()
+      assert [choice2] = on_error(key)
+      assert branch_types(choice2) == ["no_route", "connection"]
       assert has_element?(view, "#{list}-switch")
     end
 
@@ -223,6 +242,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaisesTest do
       assert [choice2] = on_error(key)
       assert branch_types(choice2) == branch_types(choice) ++ ["validation"]
       assert Enum.all?(choice2["branches"], &match?(%{"_eid" => _}, &1))
+    end
+
+    test "without a choice, a row's + branch adds a choice with that error's branch alone",
+         %{conn: conn, pipeline: pipeline, key: key} do
+      view = open(conn, pipeline)
+      render_hook(view, "select_node", %{"path" => "pipeline"})
+      list = "#pipeline-flow-on_error-raises"
+
+      view |> element("#{list}-type-no_route-add") |> render_click()
+      assert [%{"type" => "choice"} = choice] = on_error(key)
+      assert branch_types(choice) == ["no_route"]
+      settle(view)
+      refute has_element?(view, "#{list}-type-no_route-add")
+      assert has_element?(view, "#{list}-type-connection-add")
+      assert has_element?(view, "#{list}-switch")
     end
 
     test "a row's + branch adds that error's branch alone",

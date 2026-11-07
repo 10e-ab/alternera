@@ -782,9 +782,10 @@ branch of a Choice in On error already names is marked handled.
 listed type not handled yet, each with an **Error** condition on that
 type and no steps. When On error already holds a Choice that switches on
 error types, the button adds branches for the new types to it instead,
-and never removes one. With that Choice there, each type not handled
-yet also has a **+ branch** button on its own row, which adds the
-branch for that type alone.
+and never removes one. Each type not handled yet also has a **+ branch**
+button on its own row, which adds the branch for that type alone: to
+that Choice, or, before there is one, as a new Choice holding just that
+branch.
 
 **One handler for many pipelines.** A pipeline that matches first, with
 a Continue, wraps every pipeline after it on the same host. Put its

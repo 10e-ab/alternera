@@ -16,10 +16,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaises do
   choice that switches on error types (`switch/1`: enabled, at its top
   level, every condition of its branches an `error` condition on the
   type), the button adds the branches for the new types to that choice
-  instead, never removing one. Once that choice is there, each type not
-  handled yet also has a **+ branch** button of its own on its row, which
-  adds the branch for that type alone (`only/2`; the click carries the
-  type as `phx-value-type`). The Parallel editor changes its tree
+  instead, never removing one. Each type not handled yet also has a
+  **+ branch** button of its own on its row, which adds the branch for
+  that type alone (`only/2`; the click carries the type as
+  `phx-value-type`): to that choice, or, before there is one, as a new
+  choice holding just that branch. The Parallel editor changes its tree
   (`tree_change/2`, `Editor.Events`' `add_error_switch`), the canvas
   sends the session's operations (`ops/1`, `FlowEditing.add_error_switch/2`):
   either way an ordinary draft change. A read-only editor shows the list
@@ -305,12 +306,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaises do
                 → {entry.status}
               </span>
               <button
-                :if={@switch_attrs && @summary.switch && not entry.handled?}
+                :if={@switch_attrs && not entry.handled?}
                 type="button"
                 id={"#{@id}-type-#{EditorTree.dom(entry.type)}-add"}
                 class="alternera-btn alternera-btn-outline alternera-btn-xs"
                 phx-value-type={entry.type}
-                title={"Add a branch for #{entry.type} to On error's choice"}
+                title={row_add_title(@summary, entry.type)}
                 {@switch_attrs}
               >
                 + branch
@@ -383,6 +384,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.OnErrorRaises do
     </button>
     """
   end
+
+  defp row_add_title(%{switch: nil}, type),
+    do: "Add a choice to On error with a branch for #{type} alone"
+
+  defp row_add_title(_summary, type), do: "Add a branch for #{type} to On error's choice"
 
   defp label(%{id: id}) when is_binary(id) and id != "", do: id
   defp label(%{path: path}), do: path
