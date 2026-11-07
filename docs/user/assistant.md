@@ -266,7 +266,9 @@ part's text as the model reads it.
 added at the end of its system prompt in every conversation in the
 tenant: house advice such as "our upstreams are named after the team",
 "answer in British English", or "the staging hosts end in
-.staging.example". They hold at most 2,048 bytes; the counter under the
+.staging.example". The model reads them as written, in every member's
+conversations, so write only what each of them should be told. They
+hold at most 2,048 bytes; the counter under the
 box shows how many are used and what that adds to every request. Notes
 change what the assistant is told, not what it may do: its tools, your
 role and the tenant's data-access level decide that, whatever the notes
