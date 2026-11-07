@@ -374,6 +374,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
              )
     end
 
+    test "the refresh beside Last match moves the preview to a newer match", %{
+      conn: conn,
+      tenant: tenant,
+      pipeline: pipeline
+    } do
+      first = record_run(tenant, pipeline)
+      {:ok, view, _html} = live(conn, ~p"/pipelines/#{pipeline}/flow")
+      bar = "#pipeline-flow-preview-bar"
+      render_hook(view, "select_node", %{"path" => "implementation/0"})
+
+      assert has_element?(
+               view,
+               ~s(#pipeline-flow-preview a[data-workbench-open="exchange:#{first.id}"])
+             )
+
+      newer = record_run(tenant, pipeline)
+      view |> element("#{bar} #pipeline-flow-pipeline-preview-last-refresh") |> render_click()
+
+      assert has_element?(
+               view,
+               ~s(#pipeline-flow-preview a[data-workbench-open="exchange:#{newer.id}"])
+             )
+    end
+
     test "the Request end without an exchange says how to get one", %{
       conn: conn,
       pipeline: pipeline

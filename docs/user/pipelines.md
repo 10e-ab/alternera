@@ -3090,7 +3090,8 @@ active one shows its time, the rest have it as a tooltip:
   with none shows **Connected exchange · none**, greyed out.
 - **Last match · 12 min ago**: the exchange of the pipeline's newest
   recorded execution in the last day (**Last call** for a [private
-  pipeline](#private-pipelines)).
+  pipeline](#private-pipelines)). The refresh button after it looks
+  again.
 
 It starts on the linked exchange, else the connected one, else the last
 match; with none of them the column says how to get one (a new pipeline
@@ -3099,8 +3100,8 @@ made from, if any). The choice is kept in the address (`preview=opened`,
 `preview=source` or `preview=last`, the linked exchange as
 `exchange=<id>`), so a reload keeps it; closing the editor drops it. The
 last match is looked up once and kept while you edit; **Refresh** with
-**Last match** selected, or the refresh button in the heading, looks it
-up again.
+**Last match** selected, or the refresh button after **Last match** or
+in the heading, looks it up again.
 
 The preview starts from the request as the client sent it. The monitor
 records a request's method and headers as forwarded, and its URL and
@@ -3650,9 +3651,10 @@ upstream's response is the recorded one, and wrappers show what they
 recorded. **Preview against**, under the toolbar, offers **Linked
 exchange** (the one the editor previewed when you pressed **Flow**, or
 whose executions you came from), **Connected exchange** (or *none*) and
-**Last match** in the day; the first offered is chosen. The Pipeline
-card's settings show the last match, or **No match in the last day**,
-with a button that looks again. With no exchange, the **Request** end
+**Last match** in the day; the first offered is chosen. The refresh
+button after **Last match** looks for a newer match, and a preview on
+**Last match** moves to it. The Pipeline card's settings show the last
+match, or **No match in the last day**, with a button that looks again. With no exchange, the **Request** end
 says how to get one.
 
 The diagram marks each step with what it did (**applied**,

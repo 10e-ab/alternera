@@ -159,7 +159,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
   the exchange the editor was opened from and the linked exchange with their
   time in the viewer's timezone, the last match with how long ago it ran.
   Only the active option shows that; each has the full time as its tooltip. A click sends `set_preview_source` with
-  `source` ("opened", "selected", "source" or "last") to `target`.
+  `source` ("opened", "selected", "source" or "last") to `target`. With a
+  last-match option, a ↻ after the group (`pipeline-preview-last-refresh`)
+  sends `refresh_last_match` to `target`, which reads the last match again
+  (every caller, the editor and the flow, handles it).
   """
   attr :options, :list, required: true
   attr :selected, :atom, default: nil
@@ -201,6 +204,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
           {shown_label(option, option.kind == @selected, @copy_at, @current_user)}
         </button>
       </div>
+      <button
+        :if={Enum.any?(@options, &(&1.kind == :last))}
+        type="button"
+        id={@dom_prefix <> "pipeline-preview-last-refresh"}
+        phx-click="refresh_last_match"
+        phx-target={@target}
+        title="Look up the last match again"
+        aria-label="Look up the last match again"
+        class="alternera-icon-btn -ml-1"
+      >
+        <.icon name="hero-arrow-path" class="w-3.5 h-3.5" />
+      </button>
     </div>
     """
   end

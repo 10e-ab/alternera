@@ -302,6 +302,27 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorPreviewSourceTest do
     assert has_element?(view, "#pipeline-preview-option-last", "just now")
   end
 
+  test "the refresh beside Last match reads the last match again", %{conn: conn, tenant: tenant} do
+    first = exchange(tenant, "/first")
+    newer = exchange(tenant, "/newer")
+    pipeline = pipeline(tenant)
+    execution(tenant, pipeline, first, 300)
+
+    view = edit(conn, pipeline)
+    assert previewed?(view, "/first")
+
+    assert has_element?(
+             view,
+             "#pipeline-preview-selector #pipeline-preview-last-refresh[title][aria-label]"
+           )
+
+    execution(tenant, pipeline, newer, 0)
+    view |> element("#pipeline-preview-last-refresh") |> render_click()
+
+    assert previewed?(view, "/newer")
+    assert has_element?(view, "#pipeline-preview-option-last", "just now")
+  end
+
   test "a last match this pipeline changed is previewed from the request as the client sent it",
        %{conn: conn, tenant: tenant} do
     # Recorded as forwarded: the pipeline's X-Env is in the head, the head
