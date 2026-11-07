@@ -277,6 +277,11 @@ config :alternera_proxy, :monitoring, socket_monitor_notifications: false
 # `Editing.SessionSupervisor`'s 200 children within a run.
 config :alternera_proxy, :editing_idle_ms, 100
 
+# A new tenant's default conventions (`Pipelines.Conventions.seed_defaults/1`):
+# off for fixture tenants, which would otherwise refuse every pipeline a test
+# saves over MCP without tests. The tests about the default turn it on.
+config :alternera_proxy, :seed_default_conventions, false
+
 # Usage plans: the plan copy's boot load and broadcast reloads, and the quota
 # flusher's tick, would query outside every test's sandbox. Tests call
 # `CallerLimits.Plans.reload/1` and `CallerLimits.Flusher.flush/1` instead.

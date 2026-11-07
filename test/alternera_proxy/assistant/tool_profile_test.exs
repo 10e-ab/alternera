@@ -136,16 +136,11 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfileTest do
     refute "get_user_doc" in ToolProfile.core()
   end
 
-  test "the compact profile refuses a new pipeline saved without its tests" do
+  test "a new pipeline saved without its tests is the tenant's convention, not the profile's" do
+    # The refusal moved to the `pipeline_needs_test` convention, which every
+    # client gets (test/alternera_proxy/pipelines/conventions_test.exs).
     save = %{name: "save_pipeline_text", input: %{"text" => "name: x"}}
-    assert ToolProfile.refusal("compact", save) =~ "as tests, the tests that passed"
-    assert ToolProfile.refusal("compact", %{save | input: nil}) =~ "Nothing was saved"
-
-    with_tests = %{save | input: %{"text" => "name: x", "tests" => "- name: t"}}
-    assert ToolProfile.refusal("compact", with_tests) == nil
-
-    stored = %{save | input: %{"text" => "name: x", "pipeline_id" => Ecto.UUID.generate()}}
-    assert ToolProfile.refusal("compact", stored) == nil
+    assert ToolProfile.refusal("compact", save) == nil
     assert ToolProfile.refusal("full", save) == nil
   end
 
@@ -156,13 +151,5 @@ defmodule AlterneraProxy.Assistant.Turn.ToolProfileTest do
              nil
 
     assert ToolProfile.refusal("compact", wrapped.("describe_pipelines", %{})) =~ "recipes"
-
-    assert ToolProfile.refusal(
-             "compact",
-             wrapped.("save_pipeline_text", %{"text" => "x", "tests" => "- name: t"})
-           ) == nil
-
-    assert ToolProfile.refusal("compact", wrapped.("save_pipeline_text", %{"text" => "x"})) =~
-             "Nothing was saved"
   end
 end

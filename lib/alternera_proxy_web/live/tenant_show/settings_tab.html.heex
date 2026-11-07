@@ -403,18 +403,6 @@
     </div>
   </div>
 
-  <%!-- The assistant's own settings (Assistant.TenantSettings), a component
-        of its own: they are not Tenant attributes and save through
-        TenantConfig.put/3. --%>
-  <.live_component
-    :if={@assistant_licensed?}
-    module={AlterneraProxyWeb.TenantShow.AssistantSection}
-    id="tenant-assistant-section"
-    tenant={@tenant}
-    current_user={@current_user}
-    is_tenant_admin={@is_tenant_admin}
-  />
-
   <%!-- Data Redaction Settings --%>
   <div
     id="settings-card-redaction"

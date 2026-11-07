@@ -335,14 +335,22 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
       end)
   end
 
-  # A warning about one step ("Step <id>: …") on that step's line; any
-  # other on the Implementation key, which most of them are about.
+  # A warning about one step ("Step <id>: …") on that step's line; one
+  # about the name, the description or the labels (a convention's,
+  # "name: …") on that key; any other on the Implementation key, which
+  # most of them are about.
   defp warning_line(text, warning) do
     with [_all, id] <- Regex.run(~r/^Step (\S+):/, warning),
          line when is_integer(line) <- id_line(text, id) do
       line
     else
-      _other -> key_line(text, "implementation") || 1
+      _other ->
+        with [_all, key] <- Regex.run(~r/^(name|description|labels): /, warning),
+             line when is_integer(line) <- key_line(text, key) do
+          line
+        else
+          _other -> key_line(text, "implementation") || 1
+        end
     end
   end
 

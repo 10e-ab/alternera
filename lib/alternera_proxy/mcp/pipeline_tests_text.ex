@@ -50,6 +50,7 @@ defmodule AlterneraProxy.Mcp.PipelineTestsText do
   alias AlterneraProxy.DataMasker
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.MaskToken
+  alias AlterneraProxy.Pipelines.Conventions
   alias AlterneraProxy.Testing.PipelineTest
   alias AlterneraProxy.Testing.PipelineTestApi
   alias AlterneraProxy.Testing.PipelineTestDraft
@@ -93,6 +94,12 @@ defmodule AlterneraProxy.Mcp.PipelineTestsText do
   pipeline's host, method and path condition: a request it takes, the
   upstream's answer and one expectation. Its name is a placeholder
   `read/1` refuses, so that the template is not saved as it stands.
+
+  When the pipeline's tenant has a rule for test names
+  (`Pipelines.Conventions`), a comment line above the test names it, so
+  the name the model writes in place of the placeholder can conform. The
+  placeholder itself stays as it is, not the rule's example: an example
+  copied as a name would be accepted, and name nothing the test proves.
   """
   @spec template(map()) :: String.t()
   def template(pipeline) do
@@ -101,15 +108,22 @@ defmodule AlterneraProxy.Mcp.PipelineTestsText do
     path = example_path(condition(conditions, "path", "pattern"))
     host = example_host(Map.get(pipeline, :host_pattern))
 
-    """
-    - name: #{@template_name}
-      request: {method: #{method}, url: http://#{host}#{path}}
-      answers: [{kind: upstream, status_code: 200, response_body: '{"id":1}'}]
-      expectations:
-        assertions:
-          - {type: status_code, operator: equals, value: 200}
-          - {type: request_header, header_name: X-Example, operator: equals, value: changed}
-    """
+    rule =
+      case Conventions.hint(Map.get(pipeline, :tenant_id), [:test_name]) do
+        nil -> ""
+        hint -> "# " <> hint <> "\n"
+      end
+
+    rule <>
+      """
+      - name: #{@template_name}
+        request: {method: #{method}, url: http://#{host}#{path}}
+        answers: [{kind: upstream, status_code: 200, response_body: '{"id":1}'}]
+        expectations:
+          assertions:
+            - {type: status_code, operator: equals, value: 200}
+            - {type: request_header, header_name: X-Example, operator: equals, value: changed}
+      """
   end
 
   defp condition(conditions, type, field) do
@@ -419,7 +433,8 @@ defmodule AlterneraProxy.Mcp.PipelineTestsText do
   def resolve([], _text, _stored, _context), do: {:ok, []}
 
   def resolve(tests, text, stored, context) do
-    with {:ok, tests} <- with_exchanges(tests, context) do
+    with :ok <- conventions(tests, stored, context.tenant),
+         {:ok, tests} <- with_exchanges(tests, context) do
       scope =
         context
         |> Map.get(:actor)
@@ -441,6 +456,41 @@ defmodule AlterneraProxy.Mcp.PipelineTestsText do
       end)
       |> collect_resolved()
     end
+  end
+
+  # The tenant's refusing rules on test names (`Pipelines.Conventions`),
+  # for each test this text adds: a test written under a stored test's name
+  # keeps its name. Each on the test's first line, where its name is.
+  defp conventions(tests, stored, tenant_id) do
+    case for(
+           test <- new_tests(tests, stored),
+           {:refuse, message} <- Conventions.check(:test_name, test.name, tenant_id),
+           do: YamlText.error(test.line, "Test #{test.name}: #{message}")
+         ) do
+      [] ->
+        :ok
+
+      diagnostics ->
+        {:error,
+         "A test name breaks a rule of this tenant; nothing was run or saved.\n" <>
+           Enum.map_join(diagnostics, "\n", &"line #{&1.line}: #{&1.message}")}
+    end
+  end
+
+  @doc """
+  The tenant's warning rules on the names of the tests in `tests` that are
+  not in `stored`, as warnings of a check or a save (`Pipelines.Conventions`).
+  """
+  @spec name_warnings([test()], [PipelineTest.t()], String.t() | nil) :: [String.t()]
+  def name_warnings(tests, stored, tenant_id) do
+    for test <- new_tests(tests, stored),
+        {:warn, message} <- Conventions.check(:test_name, test.name, tenant_id),
+        do: "Test #{test.name}: #{message}"
+  end
+
+  defp new_tests(tests, stored) do
+    names = MapSet.new(stored, &key(&1.name))
+    Enum.reject(tests, &MapSet.member?(names, key(&1.name)))
   end
 
   defp with_exchanges(tests, context) do

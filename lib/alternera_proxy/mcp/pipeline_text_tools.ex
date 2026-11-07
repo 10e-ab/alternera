@@ -56,8 +56,10 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   alias AlterneraProxy.Mcp.ErrorLog
   alias AlterneraProxy.Mcp.PipelinesTools
   alias AlterneraProxy.Mcp.PipelineTestsText
+  alias AlterneraProxy.Pipelines.Conventions
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineFromExchange
+  alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.StepEditing
   alias AlterneraProxy.Pipelines.Validation
   alias AlterneraProxy.Proxy.HttpExchange
@@ -91,7 +93,8 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
              "masked for you shows as masked:…; in an expectation it stands for that value. " <>
              @recipes_hint
        }
-       |> with_script_starters(drawn.draft, context.tenant)}
+       |> with_script_starters(drawn.draft, context.tenant)
+       |> with_rules(context.tenant, if(pipeline.id, do: :stored, else: :new))}
     end
   end
 
@@ -101,8 +104,11 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
       tests = stored_tests_text(pipeline.id, context)
 
       case linked_exchange_test(tests, pipeline, context) do
-        {:ok, drawn} -> {:ok, drawn}
-        nil -> {:ok, stored_text(pipeline, tests, context)}
+        {:ok, drawn} ->
+          {:ok, drawn}
+
+        nil ->
+          {:ok, pipeline |> stored_text(tests, context) |> with_rules(context.tenant, :stored)}
       end
     end
   end
@@ -224,6 +230,30 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
 
   defp large_starter(_body, _side, _large_at), do: :error
 
+  # The tenant's conventions (`Pipelines.Conventions`) on what the model is
+  # about to write, one line at the end of the note, only when it has any:
+  # a hint in the result the model acts on is followed far more often than
+  # one in the guide (research §22), and a first try that conforms needs
+  # no refusal. A stored pipeline keeps its name, so only the ids of new
+  # steps and the names of new tests are named for it.
+  @rule_kinds %{
+    new: [:pipeline_name, :pipeline_description, :pipeline_label, :step_id, :test_name],
+    stored: [:step_id, :test_name]
+  }
+
+  defp with_rules(result, tenant_id, which) do
+    # tests_template names the test-name rule above its test.
+    kinds =
+      if Map.get(result, :tests_template),
+        do: @rule_kinds[which] -- [:test_name],
+        else: @rule_kinds[which]
+
+    case Conventions.hint(tenant_id, kinds) do
+      nil -> result
+      hint -> Map.update!(result, :note, &(&1 <> " " <> hint))
+    end
+  end
+
   # A pipeline with no tests gets one to fill in, shaped from it, so that a
   # model copies the shape instead of reading a guide for it.
   defp with_tests(tests, pipeline) when tests in [nil, ""] do
@@ -332,7 +362,8 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
     with {:ok, fields, warnings} <- read_and_check(arguments, context),
          :ok <- not_a_copy(fields, arguments, context, :check),
          {:ok, tested} <- tested(fields, arguments, context, "run") do
-      {:ok, Map.merge(%{valid: true, warnings: warnings}, verdict(tested))}
+      {:ok,
+       Map.merge(%{valid: true, warnings: warnings ++ name_warnings(tested)}, verdict(tested))}
     end
   end
 
@@ -346,17 +377,74 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
          :ok <- not_a_copy(fields, arguments, context),
          {:ok, tested} <- tested(fields, arguments, context, "saved"),
          :ok <- all_passed(tested),
-         {:ok, saved} <- write(fields, arguments, context) do
+         {:ok, saved} <- write(fields, arguments, context, tests_follow: true) do
       tests = PipelineTestsText.save(tested.drafts, saved.pipeline_id, tested.run_id, context)
-      {:ok, Map.merge(saved, %{tests: tests, tests_run: tested.results})}
+
+      {:ok,
+       saved
+       |> Map.merge(%{tests: tests, tests_run: tested.results})
+       |> Map.update(:warnings, name_warnings(tested), &(&1 ++ name_warnings(tested)))}
     end
   end
 
   def save(arguments, context) do
     with {:ok, fields, _warnings} <- read_and_check(arguments, context),
          :ok <- not_a_copy(fields, arguments, context),
-         do: write(fields, arguments, context)
+         needs_test = untested_new(fields, arguments, context),
+         :ok <- refused(needs_test),
+         {:ok, saved} <- write(fields, arguments, context, tests_follow: true) do
+      {:ok, Map.update(saved, :warnings, warning(needs_test), &(&1 ++ warning(needs_test)))}
+    end
   end
+
+  # A private pipeline takes no request of its own, so no test can prove
+  # it: the rule asks for tests of the pipelines that call it instead.
+  defp untested_new(fields, arguments, context) do
+    if arguments[:pipeline_id] in [nil, ""] and not Private.private?(fields),
+      do: needs_test(context.tenant, :save_pipeline_text)
+  end
+
+  defp refused({:refuse, message}), do: {:error, message}
+  defp refused(_needs_test), do: :ok
+
+  @doc """
+  The tenant's rule that a new pipeline comes with the tests that prove it
+  (`Pipelines.Conventions.needs_test/1`), for a save of a new pipeline
+  with no tests through `tool`: `{severity, text}` saying what to do
+  instead, or nil when the tenant has no such rule. The rule replaced a
+  refusal the compact tool profile made alone: a local model checked its
+  tests until they passed, then saved the text without them, and the
+  pipeline landed untested (assistant eval, research §18). As a
+  convention every client gets it, an external MCP client too.
+  """
+  @spec needs_test(String.t() | nil, atom()) :: {:refuse | :warn, String.t()} | nil
+  def needs_test(tenant_id, tool) do
+    case Conventions.needs_test(tenant_id) do
+      nil -> nil
+      {:refuse, message} -> {:refuse, "Nothing was saved: #{message}. " <> way_on(tool)}
+      {:warn, message} -> {:warn, "#{message}. " <> way_on(tool)}
+    end
+  end
+
+  defp way_on(:save_pipeline_text),
+    do:
+      "Call save_pipeline_text again with the same text and, as tests, the tests that passed " <>
+        "in check_pipeline_text."
+
+  defp way_on(:create_pipeline_from_exchange),
+    do:
+      "Start from get_pipeline_text with exchange_id: it gives a test of the exchange to save " <>
+        "with the pipeline through save_pipeline_text."
+
+  defp way_on(_tool),
+    do:
+      "Save the pipeline with the tests that prove it: save_pipeline_text with text and tests " <>
+        "(check them with check_pipeline_text first)."
+
+  @doc "A `needs_test/2` warning as a list of warnings; `[]` for anything else."
+  @spec warning(term()) :: [String.t()]
+  def warning({:warn, message}), do: [message]
+  def warning(_needs_test), do: []
 
   # A save without pipeline_id of a text named as a stored pipeline is,
   # almost always, a change to that pipeline that lost its id: a model
@@ -407,7 +495,8 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
             {:ok,
              Map.merge(run, %{
                drafts: drafts,
-               run_id: if(stored_pipeline, do: nil, else: to_string(owner.id))
+               run_id: if(stored_pipeline, do: nil, else: to_string(owner.id)),
+               name_warnings: PipelineTestsText.name_warnings(written, stored, context.tenant)
              })}
 
           # A reader who may check a text but not run tests: the stored
@@ -460,6 +549,10 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
         {:error, "The pipeline's tests could not be read: #{error_message(error)}"}
     end
   end
+
+  # The tenant's warning rules on the names of the tests written.
+  defp name_warnings(%{name_warnings: warnings}), do: warnings
+  defp name_warnings(_tested), do: []
 
   defp verdict(nil), do: %{}
 
@@ -597,7 +690,9 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
     end
   end
 
-  defp write(fields, arguments, context) do
+  # `tests_follow`: the save checked the tenant's needs-test rule itself
+  # (`needs_test/2`), so create_pipeline does not check it again.
+  defp write(fields, arguments, context, opts) do
     {action, input} =
       case arguments[:pipeline_id] do
         nil ->
@@ -616,7 +711,8 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
       action,
       Map.reject(input, fn {_key, value} -> is_nil(value) end),
       actor: Map.get(context, :actor),
-      tenant: context.tenant
+      tenant: context.tenant,
+      context: %{tests_follow: Keyword.get(opts, :tests_follow, false)}
     )
     |> Ash.run_action()
     |> case do

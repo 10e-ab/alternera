@@ -48,6 +48,12 @@ defmodule AlterneraProxy.Accounts.Hooks do
   @callback auth_profile_in_tenant?(tenant_id :: String.t() | nil, profile_id :: String.t()) ::
               boolean()
 
+  @doc """
+  Gives a tenant just committed what it starts with outside the Kernel: the
+  default conventions (`Pipelines.Conventions.seed_defaults/1`).
+  """
+  @callback tenant_created(tenant_id :: String.t()) :: :ok
+
   @doc "Drops what is cached about a user whose membership changed."
   @callback membership_changed(user_id :: String.t()) :: term()
 
@@ -77,6 +83,9 @@ defmodule AlterneraProxy.Accounts.Hooks do
   @doc "See `c:auth_profile_in_tenant?/2`."
   def auth_profile_in_tenant?(tenant_id, profile_id),
     do: impl().auth_profile_in_tenant?(tenant_id, profile_id)
+
+  @doc "See `c:tenant_created/1`."
+  def tenant_created(tenant_id), do: impl().tenant_created(tenant_id)
 
   @doc "See `c:membership_changed/1`."
   def membership_changed(user_id), do: impl().membership_changed(user_id)

@@ -1,10 +1,11 @@
 defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
   @moduledoc """
-  The Configuration tab's Assistant card (`TenantShow.AssistantSection`) and
-  the Members tab's per-member Assistant toggle: a tenant admin switches the
-  assistant on, chooses who may use it and adds the tenant's own API
-  backends; a key is never rendered; a refused model-server address keeps
-  the form open; a member who is not a tenant admin only reads the card.
+  The tenant's Assistant card (`TenantShow.AssistantSection`, the Assistant
+  tab's Settings sub-tab) and the Members tab's per-member Assistant
+  toggle: a tenant admin switches the assistant on, chooses who may use it
+  and adds the tenant's own API backends; a key is never rendered; a
+  refused model-server address keeps the form open; a member who is not a
+  tenant admin only reads the card.
   """
 
   use AlterneraProxyWeb.ConnCase, async: true
@@ -33,7 +34,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
     {:ok, conn: conn, owner: owner, tenant: tenant}
   end
 
-  defp open(conn, user, tenant, tab \\ "settings") do
+  defp open(conn, user, tenant, tab \\ "assistant") do
     {:ok, view, _html} =
       live(log_in_user(conn, user), ~p"/tenants/#{tenant.id}?tenants_tab=#{tab}")
 

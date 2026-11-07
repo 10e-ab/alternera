@@ -16,6 +16,7 @@ defmodule AlterneraProxyWeb.TenantShow.VariablesTab do
   require Ash.Query
 
   alias AlterneraProxy.ErrorMessage
+  alias AlterneraProxy.Pipelines.Conventions
   alias AlterneraProxy.Testing.{Environment, Variable}
   alias AlterneraProxyWeb.Live.Shared.Pagination
 
@@ -326,6 +327,16 @@ defmodule AlterneraProxyWeb.TenantShow.VariablesTab do
     end
   end
 
+  # A saved key that breaks one of the tenant's warning conventions
+  # (`Pipelines.Conventions`; a refusing one refused the save) is saved,
+  # and the notice says which rule.
+  defp saved_notice(done, var) do
+    case Conventions.check(:variable_key, var.key, var.tenant_id) do
+      [] -> {:success, done}
+      warnings -> {:warning, "#{done}. " <> Enum.map_join(warnings, " ", &elem(&1, 1))}
+    end
+  end
+
   defp notify_parent(msg) do
     send(self(), {:variables_tab_notify, msg})
   end
@@ -421,13 +432,13 @@ defmodule AlterneraProxyWeb.TenantShow.VariablesTab do
            actor: socket.assigns.current_user
          )
          |> Ash.create() do
-      {:ok, _var} ->
+      {:ok, var} ->
         socket =
           socket
           |> assign(:show_variable_modal, false)
           |> reload_variables()
 
-        notify_parent({:success, "Variable created"})
+        notify_parent(saved_notice("Variable created", var))
         {:noreply, socket}
 
       {:error, error} ->
@@ -464,13 +475,13 @@ defmodule AlterneraProxyWeb.TenantShow.VariablesTab do
            actor: socket.assigns.current_user
          )
          |> Ash.update() do
-      {:ok, _updated_var} ->
+      {:ok, updated_var} ->
         socket =
           socket
           |> assign(:show_variable_modal, false)
           |> reload_variables()
 
-        notify_parent({:success, "Variable updated"})
+        notify_parent(saved_notice("Variable updated", updated_var))
         {:noreply, socket}
 
       {:error, error} ->

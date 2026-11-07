@@ -11,6 +11,7 @@ defmodule AlterneraProxy.Mcp.AdminTools do
   alias AlterneraProxy.Accounts.TrustedIssuer
   alias AlterneraProxy.Accounts.User
   alias AlterneraProxy.Accounts.UserTenantMembership
+  alias AlterneraProxy.Pipelines.Conventions
   alias AlterneraProxy.Pipelines.Runtime, as: PipelinesRuntime
   alias AlterneraProxy.Proxy.CallerAssertion
   alias AlterneraProxy.Testing.AuthProfile
@@ -1815,7 +1816,10 @@ defmodule AlterneraProxy.Mcp.AdminTools do
 
           case Ash.create(Variable, attrs, opts) do
             {:ok, var} ->
-              {:ok, format_variable(var)}
+              {:ok,
+               var
+               |> format_variable()
+               |> Conventions.with_warnings(:variable_key, var.key, var.tenant_id)}
 
             {:error, error} ->
               ErrorLog.log("create variable", error)
@@ -1864,7 +1868,14 @@ defmodule AlterneraProxy.Mcp.AdminTools do
 
               case Ash.update(var, attrs, opts) do
                 {:ok, updated} ->
-                  {:ok, format_variable(updated)}
+                  {:ok,
+                   updated
+                   |> format_variable()
+                   |> Conventions.with_warnings(
+                     :variable_key,
+                     Map.get(attrs, :key) && updated.key,
+                     updated.tenant_id
+                   )}
 
                 {:error, error} ->
                   ErrorLog.log("update variable", error)

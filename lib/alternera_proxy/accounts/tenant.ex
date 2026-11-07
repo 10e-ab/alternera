@@ -405,6 +405,17 @@ defmodule AlterneraProxy.Accounts.Tenant do
       # Auto-provision a default per-tenant MITM CA so every active tenant owns
       # its own CA (async; no-op under the SQL sandbox in tests)
       change AlterneraProxy.Accounts.Changes.GenerateTenantCa
+
+      # What a new tenant starts with above the Kernel: its default
+      # conventions (`Accounts.Hooks.tenant_created/1`).
+      change after_transaction(fn
+               _changeset, {:ok, tenant} = result, _context ->
+                 Hooks.tenant_created(tenant.id)
+                 result
+
+               _changeset, result, _context ->
+                 result
+             end)
     end
 
     update :update do

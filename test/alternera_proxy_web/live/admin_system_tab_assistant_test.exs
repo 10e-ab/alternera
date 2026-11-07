@@ -151,7 +151,7 @@ defmodule AlterneraProxyWeb.AdminSystemTabAssistantTest do
 
       assert {:error, {:redirect, %{to: "/"}}} = live(conn, @path)
 
-      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=settings")
+      {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=assistant")
 
       # One Assistant card: the installation's, with the tenant's data
       # access in it. No tenant card, so no second switch. Like the page's

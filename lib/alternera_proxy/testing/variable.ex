@@ -327,6 +327,12 @@ defmodule AlterneraProxy.Testing.Variable do
       message "must contain only uppercase letters, numbers, and underscores"
     end
 
+    # The tenant's own rules for keys (`Pipelines.Conventions`), after the
+    # format every key has.
+    validate {AlterneraProxy.Pipelines.Validations.Convention, field: :key, kind: :variable_key} do
+      only_when_valid? true
+    end
+
     # Non-global variables must have an environment_id
     validate fn changeset, _context ->
       is_global = Ash.Changeset.get_attribute(changeset, :is_global)

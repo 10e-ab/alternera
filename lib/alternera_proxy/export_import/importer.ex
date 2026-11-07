@@ -747,7 +747,15 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
       results = %{
         tests: %{created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0, errors: []},
-        pipelines: %{created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0, errors: []},
+        pipelines: %{
+          created: 0,
+          updated: 0,
+          unchanged: 0,
+          skipped: 0,
+          failed: 0,
+          errors: [],
+          landed_disabled: []
+        },
         settings: %{updated: 0, unchanged: 0, failed: 0, errors: []}
       }
 
@@ -1480,7 +1488,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
         undefined_variable_warnings(parsed.pipelines, tenant_id) ++
         unresolved_call_warnings(parsed.pipelines, tenant_id) ++
         unresolved_proxy_user_warnings(parsed.pipelines, tenant_id) ++
-        unresolved_access_user_warnings(parsed.pipelines, tenant_id)
+        unresolved_access_user_warnings(parsed.pipelines, tenant_id) ++
+        landing_warnings(pipeline_changes)
 
     preview = %{
       format_version: parsed.format_version,
@@ -1698,9 +1707,14 @@ defmodule AlterneraProxy.ExportImport.Importer do
             {sum, ch, errs}
 
           true ->
-            case save_check_errors(existing, pipeline_data, tenant_id, mode, actor) do
-              [] -> preview_pipeline_change(existing, pipeline_data, mode, {sum, ch, errs})
-              messages -> {sum, ch, Enum.reverse(messages, errs)}
+            case save_check(existing, pipeline_data, tenant_id, mode, actor) do
+              {:ok, landing} ->
+                existing
+                |> preview_pipeline_change(pipeline_data, mode, {sum, ch, errs})
+                |> with_landing(landing)
+
+              {:error, messages} ->
+                {sum, ch, Enum.reverse(messages, errs)}
             end
         end
       end)
@@ -1736,10 +1750,15 @@ defmodule AlterneraProxy.ExportImport.Importer do
   # it, so it learns whether Apply would refuse the pipeline and writes
   # nothing. Calls are not remapped here: under the import context the
   # save check does not read the callee (`pipeline_import_opts/1`).
-  defp save_check_errors(existing, pipeline_data, tenant_id, mode, actor) do
+  #
+  # A pipeline that breaks one of the tenant's refusing conventions is not
+  # refused under the import's context: it lands disabled, and the change
+  # carries what the convention caught (`ValidateSections.landing_key/0`)
+  # for the preview's warnings (`landing_warnings/1`).
+  defp save_check(existing, pipeline_data, tenant_id, mode, actor) do
     case pipeline_changeset(existing, pipeline_data, tenant_id, actor, mode) do
-      %Ash.Changeset{valid?: true} ->
-        []
+      %Ash.Changeset{valid?: true} = changeset ->
+        {:ok, Map.get(changeset.context, ValidateSections.landing_key(), [])}
 
       changeset ->
         Logger.warning(
@@ -1747,8 +1766,34 @@ defmodule AlterneraProxy.ExportImport.Importer do
             inspect(changeset.errors)
         )
 
-        ["Pipeline #{inspect(pipeline_data["name"])}: #{one_line(changeset)}"]
+        {:error, ["Pipeline #{inspect(pipeline_data["name"])}: #{one_line(changeset)}"]}
     end
+  end
+
+  # A convention only catches what the write sets, so a pipeline it lands
+  # disabled is always a create or a change, never a skip.
+  defp with_landing(acc, []), do: acc
+
+  defp with_landing({sum, [change | ch], errs}, landing),
+    do: {sum, [Map.put(change, :landing, landing) | ch], errs}
+
+  defp save_check_errors(existing, pipeline_data, tenant_id, mode, actor) do
+    case save_check(existing, pipeline_data, tenant_id, mode, actor) do
+      {:ok, _landing} -> []
+      {:error, messages} -> messages
+    end
+  end
+
+  defp landing_warnings(changes) do
+    for %{resource_type: "pipeline", landing: [_ | _] = caught, name: name} <- changes do
+      landing_message(name, caught)
+    end
+  end
+
+  @doc false
+  def landing_message(name, caught) do
+    "Pipeline #{inspect(name)} breaks this tenant's conventions and lands disabled: " <>
+      Enum.join(caught, "; ")
   end
 
   # `test_params/1` and `pipeline_params/1` read the document as stated: nil for
@@ -2240,8 +2285,11 @@ defmodule AlterneraProxy.ExportImport.Importer do
           {nil, _} ->
             case create_pipeline_from_import(data, tenant_id, actor) do
               {:ok, created} ->
-                {update_in(acc, [:pipelines, :created], &(&1 + 1)),
-                 [{created, pipeline_data} | written], landed(targets, pipeline_data, created)}
+                acc =
+                  acc |> update_in([:pipelines, :created], &(&1 + 1)) |> landed_disabled(created)
+
+                {acc, [{created, pipeline_data} | written],
+                 landed(targets, pipeline_data, created)}
 
               {:error, error} ->
                 Logger.error("Failed to import pipeline '#{name}': #{inspect(error)}")
@@ -2254,8 +2302,12 @@ defmodule AlterneraProxy.ExportImport.Importer do
           {existing, mode} ->
             result = import_pipeline(existing, data, tenant_id, actor, mode)
 
-            {count_write(result, existing, acc, :pipelines, name),
-             written_after(written, result, pipeline_data), targets}
+            acc =
+              result
+              |> count_write(existing, acc, :pipelines, name)
+              |> landed_disabled(result)
+
+            {acc, written_after(written, result, pipeline_data), targets}
         end
       end)
 
@@ -2288,6 +2340,26 @@ defmodule AlterneraProxy.ExportImport.Importer do
     |> put_in([:ids, data["id"]], to_string(record.id))
     |> put_in([:names, record.name], to_string(record.id))
   end
+
+  # A pipeline a refusing convention landed disabled, named in the result
+  # with what the convention caught (`ValidateSections.landing_key/0`).
+  defp landed_disabled(acc, {:ok, record}), do: landed_disabled(acc, record)
+
+  defp landed_disabled(acc, %Pipeline{} = record) do
+    case record.__metadata__[ValidateSections.landing_key()] do
+      [_ | _] = caught ->
+        update_in(
+          acc,
+          [:pipelines, :landed_disabled],
+          &(&1 ++ [landing_message(record.name, caught)])
+        )
+
+      _none ->
+        acc
+    end
+  end
+
+  defp landed_disabled(acc, _error), do: acc
 
   defp written_after(written, {:ok, record}, data), do: [{record, data} | written]
   defp written_after(written, _error, _data), do: written
@@ -2662,14 +2734,19 @@ defmodule AlterneraProxy.ExportImport.Importer do
   # whatever the importer's own masking scope is — the file never held the
   # values in the first place, so nobody importing it may write its tokens
   # back as literals.
+  #
+  # Either way the write carries the import's context, so a test name that
+  # breaks one of the tenant's conventions does not stop the import
+  # (`Pipelines.Validations.Convention`), as for a pipeline.
   defp masked_ash_opts(data, tenant_id, actor) do
-    opts = build_ash_opts(tenant_id, actor)
+    context =
+      if data["masked"] == true,
+        do: Map.put(ValidateSections.import_context(), :import_masked_source, true),
+        else: ValidateSections.import_context()
 
-    if data["masked"] == true do
-      Keyword.put(opts, :context, %{import_masked_source: true})
-    else
-      opts
-    end
+    tenant_id
+    |> build_ash_opts(actor)
+    |> Keyword.put(:context, context)
   end
 
   defp create_pipeline_from_import(data, tenant_id, actor) do

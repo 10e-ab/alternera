@@ -46,6 +46,14 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
 
   Only a write that changes a section or On error is checked, so a pipeline holding a
   step its plugin no longer accepts stays editable and can be disabled.
+
+  The tenant's conventions (`Pipelines.Conventions`) are checked on the
+  name, description and labels a write sets and on the ids of the nodes
+  it adds: a refusing rule is an error, a warning one of the warnings. An
+  import is not refused: a pipeline that breaks a refusing rule lands
+  disabled, with the rule's message among the warnings and in the
+  record's `convention_landing/0` metadata (`landing_key/0` in the
+  changeset context, which the import preview reads).
   """
   use Ash.Resource.Change
 
@@ -55,6 +63,7 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
   alias AlterneraProxy.Accounts.ProxyUser
   alias AlterneraProxy.Pipelines.Callers
   alias AlterneraProxy.Pipelines.CallInputs
+  alias AlterneraProxy.Pipelines.Conventions
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.FlowCheck
@@ -92,16 +101,124 @@ defmodule AlterneraProxy.Pipelines.Changes.ValidateSections do
         end
       end)
 
-    cond do
-      changed != %{} ->
-        validate(changeset, changed)
+    changeset =
+      cond do
+        changed != %{} ->
+          validate(changeset, changed)
 
-      Ash.Changeset.changing_attribute?(changeset, :conditions) ->
-        check_path_params(changeset, %{})
+        Ash.Changeset.changing_attribute?(changeset, :conditions) ->
+          check_path_params(changeset, %{})
 
-      true ->
+        true ->
+          changeset
+      end
+
+    check_conventions(changeset, Map.keys(changed))
+  end
+
+  # The tenant's conventions (`Pipelines.Conventions`) on what this write
+  # sets: the name, the description and the labels on a create or when the
+  # write changes them, and the ids of the nodes it adds (an id the stored
+  # pipeline already has, in any section, is not checked again). So a
+  # pipeline saved before a rule existed stays editable and can be
+  # disabled, as a step its plugin no longer accepts does. A refusing rule
+  # is an error on the field, or `"<section> step <id>: …"` for a node; a
+  # warning joins the write's warnings. An import is never refused here,
+  # so a migration is not stopped: what a refusing rule catches lands the
+  # pipeline disabled (`land_disabled/2`) and joins the warnings.
+  defp check_conventions(changeset, changed_sections) do
+    tenant_id =
+      Ash.Changeset.get_attribute(changeset, :tenant_id) ||
+        if is_binary(changeset.tenant), do: changeset.tenant
+
+    case Conventions.for_tenant(tenant_id) do
+      [] ->
         changeset
+
+      rules ->
+        import? = Map.get(changeset.context, @import_key) == true
+        create? = changeset.action_type == :create
+
+        findings =
+          field_findings(changeset, rules, create?) ++
+            id_findings(changeset, rules, changed_sections)
+
+        findings
+        |> Enum.reduce(changeset, fn {field, severity, message, warning}, acc ->
+          if severity == :refuse and not import? do
+            Logger.warning("Pipeline convention refused: #{message}")
+            Ash.Changeset.add_error(acc, field: field, message: message)
+          else
+            Logger.info("Pipeline convention warning: #{warning}")
+
+            Ash.Changeset.put_context(
+              acc,
+              @warnings_key,
+              Map.get(acc.context, @warnings_key, []) ++ [warning]
+            )
+          end
+        end)
+        |> land_disabled(if import?, do: for({_, :refuse, _, w} <- findings, do: w), else: [])
     end
+  end
+
+  @landing_key :convention_landing
+
+  @doc """
+  The changeset context key, and the record metadata key, under which an
+  import's write lists what a refusing convention caught: the pipeline
+  lands disabled for it.
+  """
+  @spec landing_key() :: atom()
+  def landing_key, do: @landing_key
+
+  defp land_disabled(changeset, []), do: changeset
+
+  defp land_disabled(changeset, caught) do
+    Logger.warning(
+      "Imported pipeline #{inspect(Ash.Changeset.get_attribute(changeset, :name))} breaks " <>
+        "the tenant's conventions and lands disabled: #{Enum.join(caught, "; ")}"
+    )
+
+    changeset
+    |> Ash.Changeset.force_change_attribute(:enabled, false)
+    |> Ash.Changeset.put_context(@landing_key, caught)
+    |> Ash.Changeset.after_action(fn _changeset, record ->
+      {:ok, Ash.Resource.put_metadata(record, @landing_key, caught)}
+    end)
+  end
+
+  @convention_fields [
+    {:name, :pipeline_name, "name"},
+    {:description, :pipeline_description, "description"},
+    {:labels, :pipeline_label, "labels"}
+  ]
+
+  defp field_findings(changeset, rules, create?) do
+    for {field, kind, about} <- @convention_fields,
+        create? or Ash.Changeset.changing_attribute?(changeset, field),
+        {severity, message} <-
+          Conventions.check_rules(rules, kind, Ash.Changeset.get_attribute(changeset, field)),
+        do: {field, severity, message, "#{about}: #{message}"}
+  end
+
+  defp id_findings(_changeset, _rules, []), do: []
+
+  defp id_findings(changeset, rules, changed_sections) do
+    stored =
+      changeset
+      |> stored_sections()
+      |> Map.values()
+      |> Enum.flat_map(&Node.ids/1)
+      |> MapSet.new()
+
+    for section <- changed_sections,
+        nodes = Ash.Changeset.get_attribute(changeset, section),
+        is_list(nodes),
+        id <- Node.ids(nodes),
+        not MapSet.member?(stored, id),
+        {severity, message} <- Conventions.check_rules(rules, :step_id, id),
+        do: {section, severity, "#{section} step #{id}: #{message}", "Step #{id}: #{message}"}
   end
 
   # A step reading a path parameter needs the pipeline's template to name

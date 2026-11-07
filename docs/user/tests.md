@@ -341,6 +341,12 @@ snapshot. The same builder serves the JSON:API action
 `POST /api/json/tenants/:tenant_id/tests/from-exchange` and the MCP tool
 `create_test_from_exchange`, so every surface produces the same test.
 
+A test's name is checked against the tenant's
+[conventions](assistant.md#conventions) when the test is created or
+renamed: a name that breaks a refusing rule is not saved, and the
+editor shows the rule's message and example; a warning rule
+saves the test and shows its message in a notice.
+
 ## Creating a test from scratch
 
 On the [**Mocks & Spies**](app:/tests?tests_tab=mocks_spies) tab **New**

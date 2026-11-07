@@ -10,11 +10,13 @@ defmodule AlterneraProxy.AssistantEval.ReferenceTest do
   """
   use AlterneraProxy.DataCase, async: true
 
+  alias AlterneraProxy.AssistantEval
   alias AlterneraProxy.AssistantEval.Tasks
   alias AlterneraProxy.TestHelpers
 
   setup do
     tenant = TestHelpers.create_tenant()
+    AssistantEval.tenant_conventions!(tenant)
     %{tenant: tenant, actor: TestHelpers.member_with_key(tenant, :tenant_admin)}
   end
 

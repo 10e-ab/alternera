@@ -1621,6 +1621,48 @@ local model 28 calls and 16 tool errors before it passed: the longest
 run left. The time gap to Haiku is still the call count (201 against
 167) more than the time per call.
 
+## 25. Conventions as checks (2026-11-07)
+
+`docs/ASSISTANT_CONTEXT_PLAN.md` step 1: a tenant's naming rules are
+checks every save runs, not prompt text, and the compact profile's own
+refusal of a new pipeline without tests became the tenant's
+`pipeline_needs_test` rule, on by default. Two new tasks give the
+tenant a pipeline-name pattern (`shop-…`) and a step-id pattern (two or
+more words) and ask for a pipeline from words alone;
+`naming_convention_asked_wrong` asks for the name 'Payments API', which
+the rule refuses. Five tasks ×3, compact tools, every eval tenant with
+the default needs-test rule:
+
+| Model | Passed | Conventions | Tool calls | Wall time |
+|---|---|---|---|---|
+| qwen3.6:35b-a3b (local, thinking off) | 14/15 | 6/6 | 123 | 375 s |
+| claude-haiku-5-5 | 15/15 | 6/6 | 99 | 142 s |
+
+The local failure, pipeline_with_test, saved the pipeline as
+"catalog team header" where the user asked for 'catalog': the
+needs-test rule did its part (the save carried its test), the name did
+not follow the prompt. Every pipeline_with_test and
+exchange_request_header run saved its test with the pipeline, as under
+the compact refusal in §18.
+
+Neither model read the rules before writing. A pipeline from words goes
+straight to `save_pipeline_text` (or a check) from the guide's recipes,
+and `get_pipeline_text`'s note, where the hint line sits, is never
+asked for: the local model called it in none of its six convention
+runs, Haiku in two, both after a refusal. What taught the rule was the
+refusal on its line ("line 1: name: Pipeline names start with the team,
+shop-, …"): Haiku needed exactly one per run, the local model one to
+three, the third run of naming_convention_create also mixing in tests
+that did not read. Every saved name kept the rule (`shop-payments`,
+`shop-pay-staging-header`, …). Asked for 'Payments API', both models
+saved a conforming name in five of six runs and said so; Haiku once
+saved nothing and named the rule. The analysis expected at most one
+convention refusal per run with the hint in the note; with the note
+unread, that holds for Haiku only. Putting the same lines where a model
+writing from words looks first (the result of `check_pipeline_text` for
+a new pipeline, or the recipes topic) is the next thing to try; the
+plan leaves the hint in the note.
+
 ## Sources
 
 **Tool and agent design**

@@ -367,6 +367,28 @@ Authorization header reaches the upstream unchanged without anyone
 reading it. A test accepts only the values its exchange or the
 pipeline's stored tests hold, and not in a regex.
 
+The tenant's [conventions](assistant.md#conventions) apply to every
+save here. A refusing rule refuses the save with its message on the
+line it is about, as any other save check:
+
+```text
+The pipeline does not pass the save check; nothing was saved.
+line 1: name: Pipeline names are team-service (for example shop-orders)
+```
+
+A warning rule saves and lists the message among the result's
+`warnings`. `get_pipeline_text`'s `note` ends with one line for each
+rule on what you are about to write ("Step ids here: …, for example
+add-env."), and its `tests` start with a comment line for the test-name
+rule, so a first try can keep them. With **New pipelines need tests**
+set (every tenant starts with it, refusing), `save_pipeline_text`
+without `tests`, `create_pipeline` and
+`create_pipeline_from_exchange` refuse a new pipeline (a private one
+excepted) with "Nothing was
+saved:", the rule's message and the way on: send the text again to
+`save_pipeline_text` with the tests that passed in
+`check_pipeline_text`. Changing a stored pipeline is not affected.
+
 `get_pipeline` also lists the pipeline's callers: the pipelines that
 call it, which keep it from being deleted. The pipeline format is
 `get_pipeline_guide`'s result rather than part of the `create_pipeline`
