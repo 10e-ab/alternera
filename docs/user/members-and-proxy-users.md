@@ -225,7 +225,8 @@ and on exchanges), a generated username of the form
 (`?tenants_tab=proxy`) lists them with **Name** (display name, username,
 **Active** or **Inactive**), **Authentication**, **Usage** (**Requests
 (24h)** and **Last used**) and **Actions**, by display name, ten rows
-per page. The tab itself needs no licence.
+per page. The tab itself needs no licence. A row's actions are **Edit**,
+**Deactivate** or **Activate** (pause and play icons) and **Delete**.
 
 The **Authentication** column shows one badge per method (**Password**,
 **API key**, **Issuer token**, **IP**, **Cert**), an **any of** / **all of** badge when there is more
@@ -237,19 +238,59 @@ over TLS to the proxy port" for a user that requires a certificate under
 **All**. The certificate count includes deactivated and expired
 certificates, which the proxy refuses all the same.
 
+### The proxy user editor
+
+**Edit** and **New Proxy User** open the user in a
+[Workbench](getting-started.md#the-workbench) tab, beside whatever else is open there.
+The top line holds the display name, the username with a copy button,
+and an **Active** switch that applies at once. Below it the sections,
+listed on the left for jumping to one:
+
+- **Sign-in**: one switch per [method](#authentication-methods), each
+  with what it holds under it: the password's **Regenerate**, the user's
+  [API keys](#api-keys), [token subjects](#token-subjects), the
+  certificate picker and the [IP addresses](#allowing-a-client-by-ip-address).
+  **Any method** / **All methods** says how they combine.
+- **Access**, where licensing covers client authentication: **Only
+  from**, **Reverse sites**, **Groups** and **Token scopes**.
+- **Permissions**: **Pipelines may act as this user**, **Test-control
+  headers** and **Relay client address**.
+- **Overrides**, where there are compiled versions to pin or a pin to
+  clear: the [version pins](#pinning-a-version-to-one-proxy-user).
+- **Usage**: requests in the last 24 hours, the last request, the
+  [usage plan](usage-plans.md), and **Connections in Live**, which opens
+  the monitor's [Connections](monitor-tabs.md#connections) tab filtered to this user.
+- **Delete**.
+
+The switches, fields and selects are saved together by **Save** in the
+footer; **Discard** puts them back. Credentials act at once: a new API
+key, a token subject or an IP address is stored when it is added, and
+deleted when its bin icon is confirmed. **Close** with unsaved changes
+asks "Discard your unsaved changes?" first. A password or API key shown
+once is gone when you switch to another tab.
+
+With the Workbench switched off, **New Proxy User** and **Edit proxy
+user** open dialogs instead, the row also carries **Manage IP
+addresses**, **Manage API keys and token subjects** and **Regenerate
+password**, and the version pins are selects in the row; the sections
+below name those where they differ.
+
 ### Creating a proxy user
 
-**New Proxy User** asks for the display name and, under **How this user
-signs in**, at least one method; **Password** is ticked by default and
-**Method Matching** is **Any ticked method (OR)**. Ticking **Client certificate** reveals a picker
+**New Proxy User** asks for the display name and at least one sign-in
+method; **Password** is on by default and the methods combine as **Any
+method**. Turning on **Client certificate** reveals a picker
 of the unassigned [access certificates](#access-certificates), with the
 note that unticking one releases it rather than deleting it; without
-any it says so and points at the section above the list. When
+any it says so and points at the section above the list. **Create proxy
+user** saves it, and the tab becomes the new user's. When
 **Password** is among the methods the proxy mints a 16-byte random
-password and shows it once, in a credentials box headed "Proxy user
-created! Save these credentials - the password won't be shown again."
-with the username, the masked password (eye to reveal, button to copy)
-and an **Authentication** summary such as "all of: Password + Cert".
+password and shows it once, in a box reading "Copy the password now. It
+won't be shown again." with the username and the masked password (eye
+to reveal, button to copy). The dialog shows it in a credentials box
+headed "Proxy user created! Save these credentials - the password won't
+be shown again.", with an **Authentication** summary such as "all of:
+Password + Cert".
 The hash is stored; the password is not, and there is no way to read it
 back.
 
@@ -334,22 +375,23 @@ Sites: all" (or `none`, or the number of sites).
 
 #### API keys
 
-The **Manage API keys and token subjects** button in the row opens
-**API Keys and Token Subjects for** the user. **Create
-key** takes a **Name**, what the key is for, and an optional **Expires**
-date; a key with an expiry stops signing in at the end of that day
+The editor lists the user's keys under **API key**, which also holds
+the form for a new one; with the Workbench off, **Manage API keys and
+token subjects** in the row opens **API Keys and Token Subjects for**
+the user. A new key takes a **Name**, what the key is for, and an
+optional expiry date; a key with an expiry stops signing in at the end of that day
 (UTC). The new key is shown once, under "Copy the key … now", with a
 copy button: only a hash of it is stored, so it cannot be shown again.
 **I have copied it** closes the box. A key is `alternera_ck_` followed
 by 32 characters; the list shows its first characters, its state
 (**Active**, **Off** or **Expired**), and when it was created and
-expires. **Turn off** stops a key and
+expires. **Turn off** (the pause icon) stops a key and
 **Turn on** brings it back; **Delete** removes it after asking. A
 change applies to the next request on the node that made it, and on the
 other nodes within 30 seconds.
 
-Without the licence no key can be created, but the button stays on a
-user that has keys, and they can still be turned off and deleted. Keys
+Without the licence no key can be created, but a user that has keys
+still lists them, and they can still be turned off and deleted. Keys
 that exist keep signing in at the sites that ask for them, so a lapse
 does not open those sites. Over the MCP tools the fields are
 `all_reverse_sites` and `reverse_site_ids` on `create_proxy_user` and
@@ -375,8 +417,9 @@ A caller that already has an identity provider signs in with the access
 token the provider gives it, at a site that trusts that provider (a
 [trusted issuer](reverse-proxy.md#trusted-issuers)). The token names its
 caller in a claim, its subject; mapping that subject to a proxy user makes
-the token sign in as the user, with the user's groups. **Token
-subjects**, below the keys in the same box, lists the user's mappings,
+the token sign in as the user, with the user's groups. **Token from a
+trusted issuer** in the editor (in the dialog, **Token subjects**, below
+the keys) lists the user's mappings,
 each an issuer and a subject; **Add subject** takes the issuer and the
 subject's value, and the bin icon removes one after asking. One subject of one issuer maps to one proxy
 user. A change applies as an API key's does.
@@ -388,21 +431,21 @@ be removed, and keep signing in. Over the MCP tools:
 
 ### Regenerating a lost password
 
-**Regenerate password** (the key icon) in the row asks first, then
-mints a new password, shown once in the same credentials box, and
-retires the old one. It is the only
+**Regenerate**, beside **Password** in the editor (the key icon in the
+row with the Workbench off), asks first, then mints a new password,
+shown once as a new user's is, and retires the old one. It is the only
 remedy for a lost password, since the stored hash cannot be read back.
 
 ### Editing, deactivating and deleting a proxy user
 
-**Edit proxy user** can rename the user and add or remove methods.
+**Edit** can rename the user and add or remove methods.
 Removing **Password** retires the stored hash, so a forgotten or leaked
 password cannot come back by re-ticking the box: adding **Password** to
 a user that has none mints a fresh password and reveals it once after
-saving, as the dialog's note says. Removing **Client certificate**
+saving. Removing **Client certificate**
 releases every certificate bound to the user. Removing **IP address**
 hides the address list but keeps it, so the same addresses are live
-again if the method is re-ticked later. **Deactivate** refuses the
+again if the method is re-ticked later. **Deactivate** (or the editor's **Active** switch) refuses the
 user's connections on the next request. A proxy user that served a
 request in the last 24 hours — the same window as **Requests (24h)** —
 cannot be deleted: "Cannot delete proxy user that served traffic in the
@@ -413,8 +456,9 @@ user's recorded exchanges are kept either way.
 
 ### Allowing a client by IP address
 
-With **IP address** ticked, **Manage IP addresses** opens the list of
-source addresses that resolve to this user, each with an optional
+With **IP address** on, the editor lists under it the
+source addresses that resolve to this user (with the Workbench off,
+**Manage IP addresses** in the row opens them), each with an optional
 description, its own **Active** toggle and its own usage. Single IPv4
 or IPv6 addresses only, no ranges; at most 10 per user; and each address
 may belong to one proxy user in the whole installation ("This IP
@@ -604,7 +648,7 @@ rule existed is not covered by it.
 
 A new certificate can be bound while it is created, through the **Proxy
 User** select of the Register and Generate dialogs. A certificate that
-already exists has no such select: open **Edit proxy user** on the
+already exists has no such select: open **Edit** on the
 [**Proxy Users**](app:/tenants/{tenant}?tenants_tab=proxy) list and tick
 it in the **Client certificate** picker, which lists the unassigned
 certificates plus the ones already bound to that user. Unticking one
@@ -650,13 +694,15 @@ override any of the three for its own traffic, which lets one client
 try a new version while everyone else stays on the current one — a
 canary, or a rollback for a single integration.
 
-The row for each [proxy user](app:/tenants/{tenant}?tenants_tab=proxy)
-carries a **Mock:**, **Spy:** and **Pipeline:** selector, shown only for
-the types that have compiled versions. Each offers:
+The **Overrides** section of a [proxy user's](app:/tenants/{tenant}?tenants_tab=proxy)
+editor has a **Mock**, **Spy** and **Pipeline** select, shown only for
+the types that have compiled versions, and **Save** applies them; with
+the Workbench off they are selects in the user's row that apply at
+once. Each offers:
 
 | Choice | Effect for this proxy user |
 |---|---|
-| **Tenant Default** | Whatever the tenant has active — the active version number is shown beside the label |
+| **Tenant default** | Whatever the tenant has active — the active version number is shown beside the label |
 | **Interpreted** | Skip compiled matching entirely and evaluate conditions one by one |
 | **v1**, **v2**, … | Pin that specific version, whether or not the tenant has it active |
 
@@ -664,14 +710,14 @@ The list of versions is capped by the tenant's **Compiled Versions to
 Keep** setting; a pinned version older than that stays selectable on its
 own row. A pin holds until you change it: a later tenant-wide activation
 does not move a pinned user, so clear pins once a rollout is done.
-**Tenant Default** clears one.
+**Tenant default** clears one.
 
 Pinning is gated by the `compiled_proxy_users` licensing feature, and
 the selectors are not shown without it. A pin set earlier keeps applying
 after a licence lapse, and clearing one is never gated: a notice appears
 above the table while any user still holds a pin, and each pinned user's
-row keeps a reduced selector per pin, showing the pinned version and
-offering only **Tenant Default (clear pin)**. A user without a pin shows
+**Overrides** (or row) keeps a reduced select per pin, showing the
+pinned version and offering only the tenant default, which clears it. A user without a pin shows
 nothing, and a new pin cannot be set. The JSON:API `PATCH` of the proxy
 user clears a pin too (set the version to null), and so does the MCP
 tool `update_proxy_user` with `clear_version_pins`.

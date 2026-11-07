@@ -2047,6 +2047,32 @@ card's ticked changes taken out (`Releases.leave_out/5`, an opener and its
 Close together); the tab then loads both sides again, keeping the cards
 still there open.
 
+A proxy user's editor is a tab (`Workbench.ProxyUserItem`), keyed
+`proxy-user:<tenant id>:<user id>`, or `proxy-user:<tenant id>:new` for a
+user not created yet, which takes the saved user's key (`:rekey`). The
+tenant is in the key because the tenant admin page (`/tenants/<id>`)
+shows a tenant that need not be the Workbench's, and a Workbench asked to
+open in another tenant clears itself (`switch_tenant`): the Proxy Users
+tab opens the tab with `Workbench.open_or_queue/3` and `tenant: :key`,
+which sends no tenant, and `load/2` reads the user as the signed-in user
+in the key's tenant, so the resource policies decide what it shows. The
+reads and writes it shares with the tab's dialogs, which stay for a
+Workbench switched off, are `TenantShow.ProxyUserForm`'s. The tab's state
+is the form, the stored form it is compared with for unsaved changes,
+the user's credentials and what licensing and roles offer; the component
+sends each change as `{:proxy_user_item, key, state, effects}`, which
+`handle_info/3` hands back. The form is several HEEx forms, one per
+section and one per sign-in method, each posting to one `change` event
+that merges its fields (LiveView's `_unused_` markers dropped, list
+fields without the empty partner and sorted, so an unchanged form
+compares equal); credentials (API keys, token subjects, IP addresses)
+are written at once, the rest by Save, version pins through
+`ProxyUserForm.pin_version/5`. `deactivate/1` drops a password or key
+shown once. Every write broadcasts `{:proxy_users_changed, tenant_id}`
+on `"proxy_users:<tenant_id>"` (`ProxyUserForm.broadcast_changed/1`),
+and `TenantShowLive` reloads its Proxy Users and Access Certificates
+sections on it.
+
 The counts, lanes and cards are function components
 (`PipelinesLive.ReleaseCompareView`), also drawn by the import page for a
 file's pipelines (`ImportLive.PipelinePick`): there the sides come from

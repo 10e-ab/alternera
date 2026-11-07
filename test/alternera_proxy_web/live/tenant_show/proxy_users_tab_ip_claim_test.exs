@@ -22,7 +22,7 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTabIpClaimTest do
   alias AlterneraProxy.Accounts.ProxyIpAddress
   alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.Licensing
-  alias AlterneraProxyWeb.TenantShow.ProxyUsersTab
+  alias AlterneraProxyWeb.TenantShow.ProxyUserForm
 
   @sentence "Only a super admin can add an IP address on an installation with more than one tenant."
 
@@ -87,13 +87,14 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTabIpClaimTest do
       view = open_ip_modal(ctx.conn, ctx.admin, ctx.tenant, ctx.proxy_user)
       ip = unique_ip()
 
-      # The test env runs at `level: :none`. The level is raised for this
-      # module only, and only around the event: the tab also logs from its
+      # The test env runs at `level: :none`. The level is raised for the
+      # module that logs the refusal only (`ProxyUserForm`, which the tab
+      # calls), and only around the event: the tab also logs from its
       # row-loading tasks, which other tests leave running.
-      Logger.put_module_level(ProxyUsersTab, :warning)
-      on_exit(fn -> Logger.delete_module_level(ProxyUsersTab) end)
+      Logger.put_module_level(ProxyUserForm, :warning)
+      on_exit(fn -> Logger.delete_module_level(ProxyUserForm) end)
       log = capture_log(fn -> push_add_ip(view, ctx.proxy_user, ip) end)
-      Logger.delete_module_level(ProxyUsersTab)
+      Logger.delete_module_level(ProxyUserForm)
 
       assert has_element?(view, "#ip-error", @sentence)
       assert row_count(ip) == 0

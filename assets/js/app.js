@@ -2317,6 +2317,14 @@ window.addEventListener("phx:pipeline_scroll_to_node", (e) => {
   scrollToWhenDrawn(`[data-node-key="${CSS.escape(key)}"]`, flash === true);
 });
 
+// A section list that jumps to its sections (the Workbench's proxy user
+// editor): `JS.dispatch("alternera:scroll-into-view", to: "#section")`
+// fires on the section, which brings itself to the top of whatever
+// scrolls it (the Workbench frame's body).
+window.addEventListener("alternera:scroll-into-view", (e) => {
+  if (e.target instanceof Element) e.target.scrollIntoView({ behavior: "smooth", block: "start" });
+});
+
 // Closing a viewer modal that a click opened (spec 066). The click added a
 // history entry carrying the modal's URL parameter; going back removes it,
 // so Back after closing lands where the user was before opening instead of
