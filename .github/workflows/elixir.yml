@@ -214,6 +214,7 @@ jobs:
         runuser -u ci -- sh -c "cd packages/alternera_plugin_map && mix deps.get && mix test --warnings-as-errors"
         runuser -u ci -- sh -c "cd packages/alternera_plugin_guards && mix deps.get && mix test --warnings-as-errors"
         runuser -u ci -- sh -c "cd packages/alternera_plugin_response_cache && mix deps.get && mix test --warnings-as-errors"
+        runuser -u ci -- sh -c "cd packages/alternera_plugin_validate && mix deps.get && mix test --warnings-as-errors"
     - name: Run integration tests
       run: ERL_CRASH_DUMP="$GITHUB_WORKSPACE/erl_crash.dump" runuser -u ci -- mix test --only integration
     # erl_child_setup prints its own reason before it aborts; dying silently

@@ -1,16 +1,19 @@
 ---
-title: Validate
+title: Validate JSON
 section: Pipeline plugins
 order: 14
-summary: Pipeline plugin that checks a JSON body against a schema.
+summary: Pipeline plugin that checks a JSON body against a JSON Schema.
 verified: "0.1.0"
 ---
 
-A **Validate** step checks the body of its side's message, the request
+A **Validate JSON** step checks the body of its side's message, the request
 in Before and the response in After, against a JSON Schema: to refuse a
 malformed request before it reaches the upstream, or to catch an
 upstream that breaks its contract. The body is left as it is. Add one to
 a pipeline from [**Pipelines**](app:/pipelines).
+
+The step was called Validate before; its plugin id is still `validate`,
+so stored and exported pipelines are unchanged.
 
 ```yaml
 - plugin: validate
@@ -34,8 +37,8 @@ closed with 502, like any failed step.
 
 ## When the body is not held
 
-A Validate step needs the body. When the proxy does not hold it, a
-Validate step in a pipeline whose **Over the limit** is Refuse fails as
+A Validate JSON step needs the body. When the proxy does not hold it, a
+Validate JSON step in a pipeline whose **Over the limit** is Refuse fails as
 any body step does, with `body_too_large` or `body_unavailable`
 ([When the body cannot be held](pipelines.md#when-the-body-cannot-be-held)).
 In one set to Bypass, where the other body steps are skipped, it fails

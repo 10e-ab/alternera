@@ -1,0 +1,91 @@
+[[validate-plugin]]
+== Validate JSON
+
+`packages/alternera_plugin_validate` holds the Validate JSON step
+(`Plugins.Validate`), its JSON Schema checks (`Plugins.Validate.JsonSchema`)
+and its editor (`Plugins.Validate.Editor`). It depends on the SDK, the
+editor contract and `json_xema` alone. The step is shown as "Validate
+JSON"; its id, `validate`, and its module name are what stored and compiled
+pipelines name, so neither changed when it was renamed and moved.
+
+[[validate-plugin-step]]
+=== The step
+
+`init/1` refuses a setting it does not know (`direction`, `schema`,
+`on_invalid`, `targets`), a schema that is not a JSON object, one over
+262,144 bytes as JSON and one `JsonSchema.check/1` cannot build, each with
+a message that names the step. The schema is kept in the prepared settings
+as given, plain data the compiler can embed. The step asks for its side's
+body (`requirements/1`), says the body is required (`body_required?/1`) and
+cannot be stopped mid-body (`stoppable?/1` is false); how the runner runs
+such a step when the body is not held is in
+xref:index.adoc#interception[Interception].
+
+It registers two outputs, `valid` and `errors` (`:value`, no default),
+takes a To list (`targets`) and `on_invalid`, `:fail` by default.
+`outcome/4` turns a body into `:valid` or `{:invalid, message, errors}`:
+the message the step fails with (`JsonSchema` paths and schema words, at
+most 2,000 bytes) and the list the `errors` output holds
+(`error_entries/1`: `%{"path", "message"}`, at most 50, each message at
+most 500 bytes, plus one counting the rest); a body that is not JSON or
+not held (`context.unheld`) is invalid with one entry naming why. A match,
+and a mismatch under `:continue`, write the rows (`Targets.writes/2`) and
+apply; a mismatch under `:fail` fails with `validation` and the 400 or 502
+status, and hands the rows' values over as `%{status:, outputs:}`
+(`Runner.Error`'s `outputs`) when there are any, the bare status
+otherwise. A step prepared before outputs has no `targets` and fails as
+it always did.
+
+It answers what it writes for the proxy's secret analysis itself
+(`Plugin.Provisional.Analysis`): `writes/2` gives the parts its To rows
+name and the variables, and `secret_references?/1` is false, since its
+schema resolves no template. `Pipelines.SecretParts` therefore stamps a
+reference in those parts only when the step's settings reference a secret
+or their references cannot be read, as its own rule for the id did before.
+
+[[validate-plugin-schema]]
+=== The JSON Schema checks
+
+`JsonSchema.validate/2` checks a decoded value against a schema with
+`JsonXema` (drafts 4, 6 and 7). A `$schema` naming 2019-09 or 2020-12,
+which `JsonXema` does not read, is dropped first. The errors walk
+`JsonXema`'s reason: one entry per failed constraint, sorted by path, the
+path written as `$.texts[0]` and a member that the body names (under
+`patternProperties` or `additionalProperties`) shown as `*` when it is
+longer than 64 bytes or holds a control character. A message says what
+the schema asked for, never the value.
+
+`validate/2` runs a schema's `pattern` and `patternProperties` regexes
+inside `JsonXema`, which compiles them with `Regex` itself: they do not
+go through the proxy's `RegexCache` and its `match_limit` of 100,000, but
+run under the VM's default limit (10,000,000), in the process that runs
+the step. A tenant's catastrophic pattern therefore costs at most that
+limit per match, on a body within the tenant's cap; it is not interrupted
+otherwise. A compiled schema is kept through `Plugin.Provisional.Cache`,
+under the name `validate` and the schema as key; how the proxy holds those
+entries is in xref:index.adoc#interception[Interception].
+
+[[validate-plugin-editor]]
+=== The editor
+
+`Plugins.Validate.Editor` is a LiveComponent on the editor package
+(xref:plugins.adoc#plugin-editor-package[The editor package]). It edits
+the schema as JSON text: text that parses as a JSON object is the step's
+`schema`, any other text is kept as typed with the parse problem under the
+field and refused by name on save. On mismatch is stored only as
+`"continue"`, the key left out for the default, and the To list is the
+editor package's `TargetList` over `outputs/0`, left out of the settings
+while it is empty. `configuration_toggle?/0` is true, so the step may move
+to and from the Configuration step.
+
+[[validate-plugin-tests]]
+=== Tests
+
+The package's `test/` checks the contract with the SDK's kit and no proxy
+around (`plugin_contract/2`, the name and id, a match and a mismatch, what
+it writes). The behavioural tests run the step through the runner and the
+doors and stay in the proxy's `test/`, among them
+`test/alternera_proxy/plugins/validate_test.exs` and
+`test/alternera_proxy/proxy/streaming/validate_unheld_body_test.exs`.
+`test/alternera_proxy/plugin/sdk_dependencies_test.exs` checks that the
+package calls only itself, the SDK and the editor contract.

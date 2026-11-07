@@ -1,6 +1,6 @@
 defmodule AlterneraProxy.Plugins.Validate.Editor do
   @moduledoc """
-  Editor for a Validate step's settings (`AlterneraProxy.Plugins.Validate`),
+  Editor for a Validate JSON step's settings (`AlterneraProxy.Plugins.Validate`),
   mounted by the pipeline editor once per step:
 
     * **JSON Schema**, a textarea holding the schema as JSON. Text that

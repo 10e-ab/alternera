@@ -77,6 +77,26 @@ defmodule AlterneraProxy.Pipelines.SecretPartsTest do
       end
     end
 
+    test "a Validate JSON step answers its parts itself: its To rows and the variables" do
+      settings = %{
+        "schema" => %{"type" => "object"},
+        "targets" => [
+          %{"output" => "valid", "to" => %{"in" => "response_headers", "name" => "X"}}
+        ]
+      }
+
+      writes = [:response_headers, :variables]
+      refute "validate" in SecretParts.known_plugins()
+
+      assert SecretParts.of("validate", settings, "request", @none) == %{
+               secret: [],
+               writes: writes
+             }
+
+      assert SecretParts.of("validate", settings, "request", @secret).secret == writes
+      assert SecretParts.of("validate", settings, "request", :unknown).secret == writes
+    end
+
     test "settings whose references cannot be read count as writing a secret" do
       settings = %{"actions" => []}
       assert SecretParts.of("transform", settings, "request", :unknown).secret != []

@@ -1,6 +1,6 @@
 defmodule AlterneraProxy.Plugins.ValidateTest do
   @moduledoc """
-  The Validate plugin (FR-091): a body checked against a JSON Schema, a
+  The Validate JSON plugin (FR-091): a body checked against a JSON Schema, a
   `validation` failure (400 on the request, 502 on the response) that
   names where it failed and never a value from the body, and a body that
   must be held: when the proxy could not hold it the step fails instead
@@ -50,7 +50,7 @@ defmodule AlterneraProxy.Plugins.ValidateTest do
       assert {:error, [message]} =
                Validate.init(%{"direction" => "request", "schema" => @schema, "extra" => 1})
 
-      assert message =~ "unknown Validate setting"
+      assert message =~ "unknown Validate JSON setting"
     end
 
     test "a schema that is not JSON is refused, not raised" do
