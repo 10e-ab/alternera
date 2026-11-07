@@ -332,6 +332,22 @@ given the `editing_in` an editor gets, renders the component that
 without a toggle the step card's `EditingPresence.in_field` shows them at the
 top of the settings, hidden by CSS when the settings hold such a line.
 
+Conditions go the same way. `Plugin.Editor.Conditions` draws a list of
+them in a step editor, the picker (`picker/1`) and the rows (`rows/1`), by
+rendering the components of the module `config :alternera_plugin_editor,
+:conditions` names, the proxy's `Components.ConditionEditor`, and answers
+`types/1` and `default_condition/1` from it. The condition editor stays in
+the proxy because its types and operators are the matcher's (`Matching`,
+`Pipelines.Matcher`) and its rows draw masked values and the proxy user
+select. The facade passes on only the attributes a step editor needs
+(`id_prefix`, `text_event`, `steps_before`, `numbered_labels`), not the
+match editor's (`name_key`, `enabled_toggle`, masking, presence). The
+events go to the step editor (`target`), which keeps the conditions in its
+settings as lists and names each by a key of its own. Without a host the
+picker and the rows draw a note, `types/1` answers `[]` and
+`default_condition/1` a bare condition. The Response cache editor draws
+its two lists through it.
+
 Such an editor builds on
 `AlterneraProxy.Plugin.Editor` in `packages/alternera_plugin_editor`, apart
 from the SDK so that the runtime SDK does not depend on LiveView: its

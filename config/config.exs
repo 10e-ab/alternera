@@ -738,6 +738,10 @@ config :alternera_plugin_sdk, :host, AlterneraProxy.Pipelines.PluginHost
 # (`AlterneraProxy.Plugin.Editor.section_toggle/1`).
 config :alternera_plugin_editor, :presence, AlterneraProxyWeb.PipelinesLive.Editor.StepFields
 
+# The condition rows and picker a plugin editor draws
+# (`AlterneraProxy.Plugin.Editor.Conditions`).
+config :alternera_plugin_editor, :conditions, AlterneraProxyWeb.Components.ConditionEditor
+
 # What the policy checks ask about an actor's roles (`AlterneraProxy.Checks.ActorRoles`),
 # named here so the checks do not depend on the Accounts resources at compile time.
 config :alternera_proxy, :actor_roles, AlterneraProxy.Accounts.EffectiveRole
