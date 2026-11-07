@@ -1,0 +1,77 @@
+[[response-cache-plugin]]
+== Response cache
+
+`packages/alternera_plugin_response_cache` holds the Response cache step
+(`Plugins.ResponseCache`) and its editor (`Plugins.ResponseCache.Editor`).
+It depends on the SDK and the editor contract alone. What a response cache
+does, the lookup, the single flight, the hit's answer and the fill at the
+Close, is the proxy's and is shared with the cache container around
+Upstream (xref:index.adoc#response-cache-step[the Response cache step]);
+the package says what to look up with, checks its settings against the
+flow and edits them.
+
+[[response-cache-plugin-step]]
+=== The step
+
+`init/1` refuses a setting it does not know (the container's keys and
+`on_miss`) and an `on_miss` other than `"run"` or `"fail"`, and builds a
+`Plugin.Provisional.ResponseCache` config with `new_config/1`: the key
+(`default_key/0` when it has none), `ttl` and `wait_ms` as whole numbers
+or nil, the store, the two condition lists, the limits it knows and the
+response rules, `statuses` at 200, 203, 204, 301, 404 and 410 unless set.
+`id`, `path`, `version` and `dry_run?` stay at the placeholders
+`new_config/1` puts there: the proxy's `Runner.Prepare` fills them in
+`with_response_cache/2`, which recognizes the config by its shape
+(`type: :cache` with an `on_miss`), from the step's place, the
+pipeline's `cache_version` and the run. A dry run and a pipeline's
+version are the run's and the pipeline's, so they are read where the
+pipeline is prepared, not from the step's context: a context is the
+exchange's, and the cache key and its version must be the same for every
+exchange of one prepared pipeline.
+
+The request phase answers `Provisional.ResponseCache.look_up/1` of the
+config, `{:look_up_response, config}`, which the runner carries out
+(`looked_up/3`). `cache_settings/1`, the callback that makes a plugin a
+response cache step to the proxy, gives the stored settings without
+`on_miss`: the proxy reads the key and the store from it
+(`StepAnalysis.response_cache_settings/1`) for the key's warnings, a Store
+step's invalidate, the pipeline's cache containers and the preview's
+Clear. `exchange_opener/0` ranks it 0 with no refusal status and says that
+its hits land below the Close; `raises/1` lists `cache_miss` for
+`on_miss: "fail"`. It writes no part of the exchange and references no
+secret (`writes/2`, `secret_references?/1`).
+
+`flow_errors/2` (`Plugin.Provisional.Checks`) checks the settings as a
+container's, through the host: the key, `ttl`, `wait_ms`, `store`,
+`response` and `limits` with `cache_settings_errors/1`, `skip_lookup_when`
+on the request and `store_when` on the response with
+`condition_errors/2`, and on top that the key does not read the body
+(`cache_key_reads_body?/1`: it is looked up on the request head) and that
+the step takes no `on_error` but `"fail"`. The proxy calls it only once
+the step stands where an opener may.
+
+The compiled pipelines module names the plugin by its module,
+`AlterneraProxy.Plugins.ResponseCache`, which the package keeps, so a
+pipeline compiled before the move runs unchanged; the module is loaded
+from the package's application, a dependency of the proxy's.
+
+[[response-cache-plugin-editor]]
+=== The editor
+
+`Plugins.ResponseCache.Editor` is a `Phoenix.LiveComponent` on
+`Plugin.Editor`, its Configuration section (`configuration_toggle?/0`).
+It draws the container's fields, each blank at its default (the key's
+placeholder is `default_key/0`), the two condition lists through
+`Plugin.Editor.Conditions` (the host's condition editor; the types of a
+side without Proxy user, whose options need the viewer), the response
+rules and On miss, a segmented Run on / Fail whose Run on leaves the key
+out. A condition is named in the condition editor's events by its list
+and place (`skip_lookup_when-0`). A number is kept as an integer when it
+is one, as typed otherwise, so the save refuses it by name. It sends each
+change with `notify_step_settings_changed/2`.
+
+The package's own suite (`cd packages/alternera_plugin_response_cache &&
+mix test`) checks the plugin with the SDK's contract kit; the proxy's
+`test/alternera_proxy/pipelines/response_cache_step_test.exs` runs the
+step through the runner and its save, and
+`editor_response_cache_step_test.exs` the editor in the pipeline editor.

@@ -5,11 +5,13 @@ The SDK is two path dependencies under `packages/`, each a Mix project of
 its own that depends on nothing of the proxy: `alternera_plugin_sdk`, the
 contract and the modules a step builds on, and `alternera_plugin_editor`, the
 contract of a step's editor, apart so that the runtime SDK does not depend on
-LiveView. Two plugin packages are built on those two alone:
+LiveView. Three plugin packages are built on those two alone:
 `alternera_plugin_map`, the Map plugin (xref:plugins.adoc#map-plugin[Map]),
-and `alternera_plugin_guards`, the Throttle and Circuit breaker steps and the
+`alternera_plugin_guards`, the Throttle and Circuit breaker steps and the
 gates the proxy's containers share with them
-(xref:plugins.adoc#guards-plugins[Throttle and Circuit breaker]). How the proxy registers the plugins and
+(xref:plugins.adoc#guards-plugins[Throttle and Circuit breaker]), and
+`alternera_plugin_response_cache`, the Response cache step
+(xref:plugins.adoc#response-cache-plugin[Response cache]). How the proxy registers the plugins and
 runs their steps is in xref:index.adoc#interception[Interception].
 
 [[plugin-contract]]
@@ -123,8 +125,10 @@ suite checks the contract with (a context, `run/5` the way the runner
 calls a phase, the result shapes as predicates, and `plugin_contract/2`,
 the `describe` block of tests the proxy's
 `test/alternera_proxy/plugin_contract_test.exs` runs over its registry
-and `packages/alternera_plugin_map/test` and
-`packages/alternera_plugin_guards/test` over their own plugins alone). The contract's
+and `packages/alternera_plugin_map/test`,
+`packages/alternera_plugin_guards/test` and
+`packages/alternera_plugin_response_cache/test` over their own plugins
+alone). The contract's
 major is `AlterneraProxy.Plugin.sdk_version/0`;
 its moduledoc's "Compatibility" section says what a minor may change (keys
 and callbacks are only added, a new trait defaults to false), and a
@@ -209,7 +213,16 @@ callback `Plugin.Host` declares.
   condition's shape only and finds no cache setting wrong. The place
   carries no steps before the step: no check reads them yet. The Response
   cache step is on it
-  (xref:index.adoc#response-cache-step[the Response cache step]).
+  (xref:plugins.adoc#response-cache-plugin[Response cache]).
+* `Provisional.ResponseCache` is a step that caches the response of the
+  rest of the exchange through the proxy's response cache: the config type
+  its `init/1` builds (`new_config/1`, with `default_key/0`), the result
+  its request phase answers (`look_up/1`, `{:look_up_response, config}`,
+  which `Plugin.exchange_guard_result/0` keeps as a deprecated alias), and
+  `cache_settings/1`, by which the proxy knows such a step and reads its
+  key and store. The lookup, the flight, the hit's answer and the fill
+  are the proxy's (xref:index.adoc#response-cache-step[the Response
+  cache step]).
 * `Provisional.Editing` is what the pipeline editor asks, through
   `Pipelines.StepEditing` (<<plugin-editor-package>>).
 * `Provisional.Hold` is a step that holds something for the rest of the

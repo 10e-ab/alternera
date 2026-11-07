@@ -2,7 +2,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.EditorResponseCacheStepTest do
   @moduledoc """
   A Response cache step that opens the rest of the exchange in Before, and
   its Close in After, in the pipeline editor's Parallel layout
-  (`Plugins.ResponseCacheEditor`, `Plugins.CloseEditor`, `ExchangePairs`):
+  (`Plugins.ResponseCache.Editor`, `Plugins.CloseEditor`, `ExchangePairs`):
   the picker offers it among the openers, adding one brings its Close, its
   editor edits a response cache's settings and On miss into the draft and
   a save keeps them, and its Close says that hits land below it.

@@ -18,6 +18,7 @@ defmodule AlterneraProxy.Pipelines.ResponseCacheStores do
   alias AlterneraProxy.Pipelines.Flow
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.Runner
+  alias AlterneraProxy.Pipelines.StepAnalysis
   alias AlterneraProxy.Pipelines.Store
 
   @type cache :: %{id: String.t(), ref: Store.store_ref()}
@@ -44,14 +45,10 @@ defmodule AlterneraProxy.Pipelines.ResponseCacheStores do
   # A Response cache step keeps its store in its settings; the cache around
   # Upstream on itself.
   defp cache_settings(node) do
-    cond do
-      Flow.pivot_cache?(node) -> node
-      Map.get(node, "plugin", Map.get(node, :plugin)) == "response_cache" -> settings(node)
-      true -> nil
-    end
+    if Flow.pivot_cache?(node),
+      do: node,
+      else: StepAnalysis.response_cache_settings(node)
   end
-
-  defp settings(node), do: Map.get(node, "settings", Map.get(node, :settings)) || %{}
 
   defp ref(settings, pipeline_id, version, id) do
     case Map.get(settings, "store", Map.get(settings, :store)) do

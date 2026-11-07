@@ -1,10 +1,10 @@
-defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ResponseCacheEditor do
+defmodule AlterneraProxy.Plugins.ResponseCache.Editor do
   @moduledoc """
   Editor for a Response cache step that opens the rest of the exchange in
-  Before (`AlterneraProxy.Plugins.ResponseCache`, `{:builtin,
-  :response_cache}`). Its settings are a response cache container's, and
-  so are its fields, mirrored from the container's card
-  (`Editor.StepBodies.cache_body/1`): Key, Store, TTL, Wait and the
+  Before (`AlterneraProxy.Plugins.ResponseCache`, whose `editor/0` names
+  it), on the editor contract (`AlterneraProxy.Plugin.Editor`). Its
+  settings are a response cache container's, and so are its fields,
+  mirrored from the container's card in the proxy's editor: Key, Store, TTL, Wait and the
   limits, each blank at its default (the placeholder); Skip the lookup
   when (request side) and Keep only when (response side, read at the
   Close) as condition lists (`Plugin.Editor.Conditions`); and the response rules,
@@ -13,22 +13,23 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ResponseCacheEditor do
   leaves the key out, so a step never touched there keeps the settings it
   had.
 
-  Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id),
-  `settings`, `errors`, `steps_before`, `read_only` and `notify` (it
-  ignores the others). A number is kept as an integer when it is one, as
+  Of the props (`AlterneraProxy.Plugin.Editor.props/0`) it reads `id`,
+  `prefix` (the step's DOM id), `settings`, `errors`, `steps_before`,
+  `editing_in`, `read_only` and, through the notify, `node_key` and
+  `notify`. A number is kept as an integer when it is one, as
   typed otherwise, so the save refuses it by name; a blank field is left
   out. A condition is named in the condition editor's events by its list
   and place (`skip_lookup_when-0`). The settings go to the pipeline editor
-  with `PipelinesLive.Editor.notify_step_settings_changed/2`.
+  with `AlterneraProxy.Plugin.Editor.notify_step_settings_changed/2`.
   """
-  use AlterneraProxyWeb, :live_component
+  use Phoenix.LiveComponent
   require Logger
 
-  alias AlterneraProxy.Pipelines.Store.CacheKey
+  import AlterneraProxy.Plugin.Editor, only: [notify_step_settings_changed: 2, section_toggle: 1]
+
   alias AlterneraProxy.Plugin.Editor.Conditions
+  alias AlterneraProxy.Plugin.Provisional.ResponseCache, as: Cache
   alias AlterneraProxy.Plugins.ResponseCache
-  alias AlterneraProxyWeb.PipelinesLive.Editor
-  alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
 
   @text_fields ~w(key store)
   @number_fields ~w(ttl wait_ms)
@@ -61,7 +62,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ResponseCacheEditor do
   @impl true
   def handle_event(event, params, %{assigns: %{read_only: true}} = socket) do
     Logger.warning(
-      "ResponseCacheEditor #{event} refused: the pipeline editor is read-only (#{inspect(Map.keys(params))})"
+      "ResponseCache.Editor #{event} refused: the pipeline editor is read-only (#{inspect(Map.keys(params))})"
     )
 
     {:noreply, socket}
@@ -101,12 +102,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ResponseCacheEditor do
             changed(socket, settings, put_map(settings, "response", response))
 
           true ->
-            Logger.warning("ResponseCacheEditor ignored a change of #{name}")
+            Logger.warning("ResponseCache.Editor ignored a change of #{name}")
             {:noreply, socket}
         end
 
       other ->
-        Logger.warning("ResponseCacheEditor ignored #{name} = #{inspect(other)}")
+        Logger.warning("ResponseCache.Editor ignored #{name} = #{inspect(other)}")
         {:noreply, socket}
     end
   end
@@ -125,7 +126,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ResponseCacheEditor do
         changed(socket, settings, Map.put(settings, "on_miss", value))
 
       true ->
-        Logger.warning("ResponseCacheEditor ignored on_miss #{inspect(value)}")
+        Logger.warning("ResponseCache.Editor ignored on_miss #{inspect(value)}")
         {:noreply, socket}
     end
   end
@@ -144,7 +145,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ResponseCacheEditor do
         {:noreply, socket}
 
       not Enum.any?(types(list), &(elem(&1, 1) == type)) ->
-        Logger.warning("ResponseCacheEditor refused a #{inspect(type)} condition in #{list}")
+        Logger.warning("ResponseCache.Editor refused a #{inspect(type)} condition in #{list}")
         {:noreply, socket}
 
       true ->
@@ -171,7 +172,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ResponseCacheEditor do
 
       _none ->
         Logger.warning(
-          "ResponseCacheEditor ignored update_condition_operator: #{inspect(params)}"
+          "ResponseCache.Editor ignored update_condition_operator: #{inspect(params)}"
         )
 
         {:noreply, socket}
@@ -206,20 +207,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ResponseCacheEditor do
         change_condition(socket, key, &Map.put(&1, field, value))
 
       _other ->
-        Logger.warning("ResponseCacheEditor ignored update_condition_field: #{inspect(params)}")
+        Logger.warning("ResponseCache.Editor ignored update_condition_field: #{inspect(params)}")
         {:noreply, socket}
     end
   end
 
   def handle_event(event, params, socket) do
-    Logger.warning("ResponseCacheEditor ignored #{event}: #{inspect(Map.keys(params))}")
+    Logger.warning("ResponseCache.Editor ignored #{event}: #{inspect(Map.keys(params))}")
     {:noreply, socket}
   end
 
   defp changed(socket, settings, settings), do: {:noreply, socket}
 
   defp changed(socket, _settings, changed) do
-    Editor.notify_step_settings_changed(socket.assigns, changed)
+    notify_step_settings_changed(socket.assigns, changed)
     {:noreply, assign(socket, :settings, changed)}
   end
 
@@ -245,7 +246,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ResponseCacheEditor do
       changed(socket, settings(socket.assigns.settings), settings)
     else
       _other ->
-        Logger.warning("ResponseCacheEditor ignored a change of condition #{inspect(key)}")
+        Logger.warning("ResponseCache.Editor ignored a change of condition #{inspect(key)}")
         {:noreply, socket}
     end
   end
@@ -364,9 +365,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ResponseCacheEditor do
 
     ~H"""
     <div id={@id} data-step-editor="response_cache" class="group/code">
-      <StepFields.section_toggle id={@id} editing={@editing_in}>
+      <.section_toggle id={@id} editing={@editing_in}>
         Configuration
-      </StepFields.section_toggle>
+      </.section_toggle>
       <div id={"#{@id}-content"} class="mt-2 space-y-3 group-data-[collapsed]/code:hidden">
         <p id={"#{@prefix}-cache-help"} class="text-xs text-gray-500 dark:text-gray-300">
           Looks the request up here. A hit answers at once with the stored response and skips to After below its Close; a miss runs on, and its Close in After keeps the response as it reached it.
@@ -377,7 +378,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ResponseCacheEditor do
             field="key"
             label="Key"
             value={text(@values["key"])}
-            placeholder={CacheKey.default()}
+            placeholder={Cache.default_key()}
             read_only={@read_only}
             myself={@myself}
             wide

@@ -116,6 +116,7 @@ have a page each under **Pipeline plugins** in this guide.
 | Return        | `return`        | [Ends](plugin-return.md) a called pipeline with the result its Call step gets | none |
 | Throttle      | `throttle`      | Throttles the rest of the exchange from its place in Before, until its Close in After ([Throttle](plugin-throttle.md)) | none |
 | Circuit breaker | `circuit_breaker` | Guards the rest of the exchange with a circuit breaker, from its place in Before until its Close in After ([Circuit breaker](plugin-circuit_breaker.md)) | none |
+| Response cache | `response_cache` | [Caches](plugin-response_cache.md) the response of the rest of the exchange from its place in Before; its Close in After keeps it | none |
 | Close         | `close`         | Ends what a Throttle, Circuit breaker or Response cache step opened; added and removed with it ([the step and its Close](plugin-throttle.md#the-step-and-its-close)) | none |
 | Store         | `store`         | Does one [operation](plugin-store.md) on a key of a store | none |
 | Continue      | `continue`      | An Implementation: the next matched pipeline runs, then the upstream; After runs on what comes back | none |
@@ -540,7 +541,7 @@ reached through a whole exchange and through a Request step elsewhere
 sees one limit.
 
 A third step pairs with a Close the same way: the
-[Response cache step](caching-and-store.md#the-response-cache-step),
+[Response cache step](plugin-response_cache.md),
 whose hit answers and skips to After below its Close.
 
 ## When a step fails
@@ -574,7 +575,7 @@ its time. Each failure has a **type**:
 | `http_status` | a Request step whose call answered a status it does not count as success |
 | `invalid_request` | a Request step whose call was refused before sending (a line break in a header, a `..` segment or userinfo in the URL) |
 | `throttled`, `circuit_open` | a call or an exchange that a [throttle or circuit breaker](#throttle-and-circuit-breaker) refused; nothing was sent (status 429 for `throttled`, 503 for `circuit_open`, each with `Retry-After`) |
-| `cache_miss` | a [Response cache step](caching-and-store.md#the-response-cache-step) with **On miss** set to **Fail** that found no stored response; nothing was sent (status 504) |
+| `cache_miss` | a [Response cache step](plugin-response_cache.md) with **On miss** set to **Fail** that found no stored response; nothing was sent (status 504) |
 | `forward_pipeline_failed` | a Request step whose call a forward-side pipeline failed |
 | `auth_failed` | an [Authorize](plugin-authorize.md) step, or a Request step with [Authorize](plugin-request.md#authorizing-the-call-with-an-auth-profile), that found no enabled auth profile for the URL or could not get its token; nothing was sent |
 | `unresolved_variable` | a step whose [tenant variable](#tenant-variables-and-secrets) reference has no value, names a variable of the other kind, or would send a secret to the client |

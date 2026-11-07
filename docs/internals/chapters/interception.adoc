@@ -993,7 +993,7 @@ shipped plugins, `shipped/0`, are `Plugins.Rewrite`, `Plugins.Transform`,
 `Plugins.AssertCaller`, `Plugins.Respond`, `Plugins.Fail`, `Plugins.Call`,
 `Plugins.ForEach`, `Plugins.Return`, `Plugins.Throttle`, `Plugins.RateLimit`
 (xref:plugins.adoc#rate-limit-plugin[Rate limit]), `Plugins.CircuitBreaker`,
-`Plugins.ResponseCache`, `Plugins.Close`, `Plugins.Validate`, `Plugins.Store`,
+`Plugins.ResponseCache` (xref:plugins.adoc#response-cache-plugin[Response cache]), `Plugins.Close`, `Plugins.Validate`, `Plugins.Store`,
 `Plugins.Request`, `Plugins.Continue` and `Plugins.Upstream`, in that order. The experimental ones,
 `Plugins.Map` today, are in the code base with their tests but not
 shipped: they are installed only while the application env key
@@ -4339,31 +4339,45 @@ closed. Steps that hold run without the body (`BodyRewrite.unheld/5`).
 [[response-cache-step]]
 ==== The Response cache step
 
-The Response cache step (`Plugins.ResponseCache`) is the response cache
-as a paired step: it stands in Before with a Close in After
-(`Plugins.Close`), as a Throttle or Circuit breaker step does
+The Response cache step (`Plugins.ResponseCache`, in the
+`alternera_plugin_response_cache` package:
+xref:plugins.adoc#response-cache-plugin[Response cache]) is the
+response cache as a paired step: it stands in Before with a Close in
+After (`Plugins.Close`), as a Throttle or Circuit breaker step does
 (<<guard-containers>>), and caches whatever the rest of the exchange
-answers: the upstream, Continue, or an Implementation of own steps. Its
-`init/1` builds the same cache spec as `response_cache/3` (plus
-`on_miss`); `prepare/2`'s `with_response_cache/2` gives it the step's id,
-path and the pipeline's `cache_version`, so its private entries live
-under `{:private, pipeline id, version, step id}` as a container's do.
-Its `exchange_opener/0` (rank 0, and `lands`: its hits always skip to
-below the Close) puts it among `FlowCheck.opener_plugins/0`, so the
-pairing rules, the editor's pairs and the canvas brackets cover it.
-The step checks its own settings against the flow (`flow_errors/2`)
-with the container's vocabulary, which the host answers from
-`FlowCheck.cache_settings_errors/1` (the key, `ttl`, `wait_ms`, `store`,
-`response` and `limits`, as `cache_setting_errors/3` checks a
-container's) and `FlowCheck.condition_list_errors/2` (`skip_lookup_when`
-on the request, `store_when` on the response); on top, its key may not
-read the body (`CacheKey.reads_body?/1`), and it takes no `on_error` but
-`"fail"`, which it reaches with `on_miss: "fail"`. `FlowCheck` refuses a
-step that works on the response body above its Close
+answers: the upstream, Continue, or an Implementation of own steps. The
+proxy knows such a step by its plugin, not its id: one that exports
+`cache_settings/1` (`Plugin.Provisional.ResponseCache`), which
+`StepAnalysis.response_cache?/1` asks and
+`StepAnalysis.response_cache_settings/1` reads the step's key and store
+through, for the key's warnings, a Store step's invalidate, the
+pipeline's cache containers (`Prepare.cache_containers/1`), the
+preview's Clear (`ResponseCacheStores`, `FlowState`) and the outcome
+badge (`CacheOutcome`). Its `init/1` builds the same cache spec as
+`response_cache/3` (plus `on_miss`), with
+`Provisional.ResponseCache.new_config/1`; `prepare/2`'s
+`with_response_cache/2`, which knows the spec by its shape (`type:
+:cache` with an `on_miss`), gives it the step's id, path, the
+pipeline's `cache_version` and the run's `dry_run?`, so its private
+entries live under `{:private, pipeline id, version, step id}` as a
+container's do. Its `exchange_opener/0` (rank 0, and `lands`: its hits
+always skip to below the Close) puts it among
+`FlowCheck.opener_plugins/0`, so the pairing rules, the editor's pairs
+and the canvas brackets cover it. The step checks its own settings
+against the flow (`flow_errors/2`) with the container's vocabulary,
+which the host answers from `FlowCheck.cache_settings_errors/1` (the
+key, `ttl`, `wait_ms`, `store`, `response` and `limits`, as
+`cache_setting_errors/3` checks a container's) and
+`FlowCheck.condition_list_errors/2` (`skip_lookup_when` on the request,
+`store_when` on the response); on top, its key may not read the body
+(`CacheKey.reads_body?/1`), and it takes no `on_error` but `"fail"`,
+which it reaches with `on_miss: "fail"`. `FlowCheck` refuses a step that
+works on the response body above its Close
 (`cache_close_body_errors/2`, from the prepared steps' `needs`), and
 warns about it standing after a Throttle or Circuit breaker step.
 
-*Before.* The step returns `{:look_up_response, cache}`, and
+*Before.* The step returns `{:look_up_response, cache}`
+(`Provisional.ResponseCache.look_up/1`), and
 `looked_up/3` runs the lookup of the container (`response_decision/7`,
 the key reading the step's scope outputs; a pipeline test without a
 store of its own bypasses, `test_run`):

@@ -503,8 +503,10 @@ defmodule AlterneraProxy.Plugin do
   (`refusal` carries `status` and `retry_after_ms`) and After runs from
   below the step's Close. `{:release, of}`, in After, is the Close's
   (`Plugins.Close`): give back what step `of` holds. `{:look_up_response,
-  cache}` is the Response cache step's (`Plugins.ResponseCache`), whose
-  lookup and fill the runner owns. The runner carries them out
+  cache}` is deprecated here: it is
+  `t:AlterneraProxy.Plugin.Provisional.ResponseCache.result/0`, which a
+  step builds with `Provisional.ResponseCache.look_up/1`, and stays in this
+  type only for a plugin that names it. The runner carries them out
   (`Pipelines.Runner`'s `held/3`, `skipped_to_after/5`, `looked_up/3`,
   `released/3`).
   """
@@ -513,6 +515,7 @@ defmodule AlterneraProxy.Plugin do
           | {:hold, term(), map()}
           | {:release, String.t()}
           | {:skip_to_after, atom() | String.t(), String.t(), map()}
+          # Deprecated: `AlterneraProxy.Plugin.Provisional.ResponseCache.result()`.
           | {:look_up_response, map()}
 
   @typedoc """
@@ -528,6 +531,7 @@ defmodule AlterneraProxy.Plugin do
           | {:respond, answer(), extras()}
           | {:return, term()}
           | exchange_guard_result()
+          | AlterneraProxy.Plugin.Provisional.ResponseCache.result()
           | failure()
   @typedoc "What a body phase may change besides the body."
   @type body_extras :: %{
