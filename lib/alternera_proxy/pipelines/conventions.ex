@@ -94,7 +94,7 @@ defmodule AlterneraProxy.Pipelines.Conventions do
       byte_size(source) > @max_pattern_bytes ->
         {:error, "is longer than #{@max_pattern_bytes} bytes"}
 
-      Regex.match?(~r/\\[1-9]|\\[kg][<{'0-9]|\(\?P=/, source) ->
+      backreference?(source) ->
         {:error, "holds a backreference, which a convention may not use"}
 
       true ->
@@ -106,6 +106,15 @@ defmodule AlterneraProxy.Pipelines.Conventions do
   end
 
   def compile_pattern(_source), do: {:error, "is empty"}
+
+  # A backreference is `\1`–`\9`, `\k<n>` / `\k'n'` / `\k{n}`,
+  # `\g1` / `\g{n}` / `\g-1` / `\g+1` or `(?P=n)`, written after an even
+  # run of backslashes (none counts), so `\\1`, a literal backslash then
+  # `1`, is not one. This reads the source, not the compiled pattern: a form
+  # it misses is still bounded by the length cap and `RegexCache`'s match
+  # limit, under which a match that runs too long counts as no match.
+  @backreference ~r/(?<!\\)(?:\\\\)*(?:\\(?:[1-9]|[kg][<{'0-9+-])|\(\?P=)/
+  defp backreference?(source), do: Regex.match?(@backreference, source)
 
   @doc """
   A stored rule (a `Convention`, or a map with its fields) as the checks

@@ -129,9 +129,20 @@ defmodule AlterneraProxy.Pipelines.ConventionsTest do
       assert refuse.(%{rule: "[a-z"}) =~ "does not compile"
       assert refuse.(%{rule: "(a)\\1"}) =~ "backreference"
       assert refuse.(%{rule: "(?<x>a)\\k<x>"}) =~ "backreference"
+      assert refuse.(%{rule: "(?<x>a)\\k'x'"}) =~ "backreference"
+      assert refuse.(%{rule: "(a)\\g{-1}"}) =~ "backreference"
+      assert refuse.(%{rule: "(?P<x>a)(?P=x)"}) =~ "backreference"
+      assert refuse.(%{rule: "\\\\(a)\\1"}) =~ "backreference"
       assert refuse.(%{rule: String.duplicate("a", 201)}) =~ "200"
       assert refuse.(%{example: "Shop Orders"}) =~ "does not match the pattern"
       assert refuse.(%{example: nil}) =~ "give an example"
+    end
+
+    test "an escaped backslash before a digit is not a backreference" do
+      assert {:ok, regex} = Conventions.compile_pattern("a\\\\1")
+      assert Regex.match?(regex, "a\\1")
+      assert {:ok, _} = Conventions.compile_pattern("\\(\\?P=")
+      assert {:error, _} = Conventions.compile_pattern("(a)\\\\\\1")
     end
 
     test "a list rule needs values and an example among them; a label rule its label", ctx do
