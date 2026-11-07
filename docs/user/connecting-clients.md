@@ -177,7 +177,9 @@ is closed. After 10 failures from one address the proxy answers
 `429 Too Many Requests` for 60 seconds before looking at credentials at
 all (`ALTERNERA_PROXY_FAILED_AUTH_MAX_ATTEMPTS`,
 `ALTERNERA_PROXY_FAILED_AUTH_BLOCK_DURATION_MS`); a refused certificate
-counts as a failure.
+counts as a failure. A request the proxy could not check, because its
+database did not answer, gets the same 407 but does not count, so a
+database outage does not block clients once it is over.
 
 A proxy user given a [usage plan](usage-plans.md), a licensed feature, is limited here
 too: a request over the plan's rate or quota gets `429 Too Many Requests`

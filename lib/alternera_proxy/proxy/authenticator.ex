@@ -379,7 +379,12 @@ defmodule AlterneraProxy.Proxy.Authenticator do
       "Authentication failed - no valid credentials found (IP auth: #{inspect(ip_auth_result)}, Basic auth: #{inspect(basic_auth_result)})"
     )
 
-    {:error, :authentication_failed}
+    # A credential the proxy could not look up keeps saying so, so that the
+    # refusal is not counted against the address (`AuthRateLimiter.record_failure/2`).
+    case basic_auth_result do
+      {:error, :authentication_unavailable} = unavailable -> unavailable
+      _refused -> {:error, :authentication_failed}
+    end
   end
 
   @doc """
@@ -757,7 +762,10 @@ defmodule AlterneraProxy.Proxy.Authenticator do
             inspect(error)
         )
 
-        {:error, :invalid_credentials}
+        # Not a wrong password: the proxy could not check it, and the
+        # refusal is not counted against the address
+        # (`AuthRateLimiter.record_failure/2`).
+        {:error, :authentication_unavailable}
     end
   end
 

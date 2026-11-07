@@ -312,7 +312,15 @@ failure recorded against their IP. `AuthRateLimiter` blocks a source after
 `failed_auth_max_attempts` failures (default 10) for
 `failed_auth_block_duration_ms` (default one minute). Without the
 `blocked?/1` check here, the front door could only ever answer 407 and a
-brute-force source was never slowed down.
+brute-force source was never slowed down. A credential the proxy could not
+check is answered 407 too, but not counted: `Authenticator.authenticate/2`
+returns `{:error, :authentication_unavailable}` when the database did not
+answer the password lookup or the user's allowed networks
+(`Proxy.CallerNetworks`), and `AuthRateLimiter.record_failure/2` skips that
+reason, at the streaming front door (`authenticate_for_streaming/2`'s
+`:unchecked`), the per-request path, h2c and `CONNECT` over TLS alike.
+Counted, a client's tenth request during a database outage blocked it for
+a minute after the database came back.
 
 A blocked source does not get a credential verified. When the complete
 head carries `Proxy-Authorization` and the source is over the threshold,
@@ -386,7 +394,8 @@ A user with `allowed_networks` is then
 checked against the client address (`Proxy.CallerNetworks`,
 <<caller-networks>>):
 `Authenticator.authenticate/2` returns `{:error, :source_not_allowed}` from
-outside them, answered as any failed authentication, and the
+outside them, answered as any failed authentication (an unreadable list is
+`{:error, :authentication_unavailable}`, answered 407 and not counted), and the
 certificate leg (`SecureIngress.resolve_identity/3`) refuses the handshake
 with that reason. The authentication result carries the tenant,
 the display name, and the pinned pipeline, mock and spy versions the request

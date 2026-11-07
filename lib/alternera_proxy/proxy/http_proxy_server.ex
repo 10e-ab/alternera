@@ -1074,6 +1074,15 @@ defmodule AlterneraProxy.Proxy.HttpProxyServer do
         send_unauthenticated_streaming_response(ssl_socket, client_ip)
         ProxyHelpers.close_connection(ssl_socket, tls_leg_inbound_id(inbound), :normal)
 
+      :unchecked ->
+        send_unauthenticated_streaming_response(
+          ssl_socket,
+          client_ip,
+          :authentication_unavailable
+        )
+
+        ProxyHelpers.close_connection(ssl_socket, tls_leg_inbound_id(inbound), :normal)
+
       :incomplete ->
         case read_more_request_head_ssl(ssl_socket, data) do
           {:ok, more} ->
@@ -1192,6 +1201,19 @@ defmodule AlterneraProxy.Proxy.HttpProxyServer do
 
             send_unauthenticated_streaming_response(ssl_socket, client_ip)
             ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal)
+
+          {:unchecked, why} ->
+            Logger.warning(
+              "[SecureIngress] auth_match :all proxy user #{entry.proxy_user_id}: #{why}"
+            )
+
+            send_unauthenticated_streaming_response(
+              ssl_socket,
+              client_ip,
+              :authentication_unavailable
+            )
+
+            ProxyHelpers.close_connection(ssl_socket, inbound_id, :normal)
         end
 
       :incomplete ->
@@ -1229,6 +1251,9 @@ defmodule AlterneraProxy.Proxy.HttpProxyServer do
       case Authenticator.resolve_password_credentials(headers) do
         {:ok, user_id} when user_id == entry.proxy_user_id ->
           :ok
+
+        {:error, :authentication_unavailable} ->
+          {:unchecked, "request credentials could not be checked (lookup failed) — 407"}
 
         _other ->
           {:refuse, "request credentials missing or resolving to a different user — 407"}
@@ -1510,6 +1535,9 @@ defmodule AlterneraProxy.Proxy.HttpProxyServer do
   #     failed-auth threshold, in which case the credential was not verified.
   #     Definitive: safe to reject at the front door, with the 407 or 429
   #     `send_unauthenticated_streaming_response/2` picks.
+  #   * `:unchecked` — as `:unauthenticated`, but the proxy could not check
+  #     the credential (a lookup the database did not answer): answered the
+  #     same, not counted against the address (`AuthRateLimiter.record_failure/2`).
   #   * `:incomplete` — the head wasn't fully present in `initial_data`, so
   #     whether the client presents a `Proxy-Authorization` is not known yet.
   #     NOT definitive — a valid header-authed tenant may still be in the
@@ -1531,6 +1559,9 @@ defmodule AlterneraProxy.Proxy.HttpProxyServer do
           case Authenticator.authenticate(headers, real_client_ip) do
             {:ok, user_id, %{tenant_id: tenant_id} = info} ->
               {tenant_id, user_id, info}
+
+            {:error, :authentication_unavailable} ->
+              :unchecked
 
             _ ->
               :unauthenticated
@@ -1691,6 +1722,16 @@ defmodule AlterneraProxy.Proxy.HttpProxyServer do
         ProxyHelpers.close_socket(socket)
         :handled
 
+      :unchecked ->
+        send_unauthenticated_streaming_response(
+          socket,
+          real_client_ip,
+          :authentication_unavailable
+        )
+
+        ProxyHelpers.close_socket(socket)
+        :handled
+
       :incomplete ->
         # Route 2a: the request head wasn't fully present in `initial_data`, so
         # nothing could be authenticated yet: a Proxy-Authorization may be in
@@ -1711,7 +1752,7 @@ defmodule AlterneraProxy.Proxy.HttpProxyServer do
     end
   end
 
-  defp send_unauthenticated_streaming_response(socket, real_client_ip) do
+  defp send_unauthenticated_streaming_response(socket, real_client_ip, reason \\ nil) do
     if AuthRateLimiter.blocked?(real_client_ip) do
       ProxyHelpers.send_error_response(
         socket,
@@ -1719,7 +1760,7 @@ defmodule AlterneraProxy.Proxy.HttpProxyServer do
         "Too Many Requests - Please try again later"
       )
     else
-      AuthRateLimiter.record_failure(real_client_ip)
+      AuthRateLimiter.record_failure(real_client_ip, reason)
       ProxyHelpers.send_to_socket(socket, Authenticator.build_auth_required_response())
     end
   end
@@ -2534,8 +2575,9 @@ defmodule AlterneraProxy.Proxy.HttpProxyServer do
           "Authentication failed for IP #{request_data.client_ip}: #{inspect(reason)}"
         )
 
-        # Record failed auth attempt for rate limiting
-        AuthRateLimiter.record_failure(request_data.client_ip)
+        # Record failed auth attempt for rate limiting (one the proxy could
+        # not check is not the caller's: `record_failure/2`)
+        AuthRateLimiter.record_failure(request_data.client_ip, reason)
 
         # Send 407 Proxy Authentication Required and close
         response = Authenticator.build_auth_required_response()

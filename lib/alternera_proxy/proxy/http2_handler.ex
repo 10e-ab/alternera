@@ -306,8 +306,10 @@ defmodule AlterneraProxy.Proxy.Http2Handler do
         {:ok, _user_id, %{tenant_id: tenant_id} = auth_info} when is_binary(tenant_id) ->
           admit_authenticated_h2c(inbound_sock, transport, tenant_id, auth_info, opts)
 
-        _ ->
-          AuthRateLimiter.record_failure(client_ip)
+        other ->
+          # One the proxy could not check is not counted (`record_failure/2`).
+          reason = with {:error, reason} <- other, do: reason
+          AuthRateLimiter.record_failure(client_ip, reason)
           {:fallback, :h2c_unauthenticated}
       end
     end
