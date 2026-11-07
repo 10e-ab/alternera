@@ -458,6 +458,10 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTab do
   end
 
   @impl true
+  # The posted keys go into the form as they come, with no allowlist: the
+  # form only holds what the user typed. What reaches the tenant is built
+  # from known fields alone (`build_section_update_params/2`), so a key the
+  # page does not show is never saved.
   def handle_event("update_form", %{"form" => form_params}, socket) do
     {:noreply,
      socket
