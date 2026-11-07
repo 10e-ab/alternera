@@ -128,12 +128,16 @@ defmodule AlterneraProxy.MaskToken do
 
   def hide(term, dictionary) do
     # Each value's pattern is compiled once here, not once per string.
+    # Matched as bytes, without the "u" flag, so that a value or a text that
+    # is not valid UTF-8 (a header, a recorded body) is hidden instead of
+    # raising. UTF-8 is self-synchronising: a valid value matched as bytes
+    # in a valid text starts and ends on character boundaries. The
+    # boundary check is then ASCII letters and digits only.
     by_value =
       dictionary
       |> Enum.sort_by(fn {_token, value} -> -byte_size(value) end)
       |> Enum.map(fn {token, value} ->
-        regex =
-          Regex.compile!("(?<![[:alnum:]])" <> Regex.escape(value) <> "(?![[:alnum:]])", "u")
+        regex = Regex.compile!("(?<![[:alnum:]])" <> Regex.escape(value) <> "(?![[:alnum:]])")
 
         {regex, token}
       end)

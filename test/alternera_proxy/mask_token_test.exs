@@ -85,4 +85,16 @@ defmodule AlterneraProxy.MaskTokenTest do
 
     assert MaskToken.hide(nil, dictionary) == nil
   end
+
+  test "hiding takes a value or a text that is not valid UTF-8" do
+    raw = <<"key-", 0xFF, 0xFE>>
+    dictionary = MaskToken.dictionary(@tenant, [raw, "s3cret"])
+
+    assert MaskToken.hide(<<"a ", raw::binary, " b s3cret ", 0xC3>>, dictionary) ==
+             "a #{MaskToken.token(@tenant, raw)} b #{MaskToken.token(@tenant, "s3cret")} " <>
+               <<0xC3>>
+
+    assert MaskToken.hide("caf\u00e9 s3cret", dictionary) ==
+             "caf\u00e9 #{MaskToken.token(@tenant, "s3cret")}"
+  end
 end
