@@ -1,33 +1,45 @@
-defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ExchangeGuardEditor do
+defmodule AlterneraProxy.Plugins.Guards.Editor do
   @moduledoc """
   Editor for a Throttle or Circuit breaker step that opens the rest of the
   exchange in Before (`AlterneraProxy.Plugins.Throttle`,
-  `AlterneraProxy.Plugins.CircuitBreaker`, `{:builtin, :exchange_guard}`).
-  Its settings are a Throttle or Circuit breaker container's, and so are
-  its fields: the ones the container's panels show (`GuardText.fields/1`),
-  each blank at its default (the placeholder), a breaker's outcomes as
+  `AlterneraProxy.Plugins.CircuitBreaker`, whose `editor/0` names it), on
+  the editor contract (`AlterneraProxy.Plugin.Editor`). Its settings are a
+  Throttle or Circuit breaker container's, and so are its fields: the ones
+  the container's panels show, with the same labels (`fields/1`), each
+  blank at its default (the placeholder), a breaker's outcomes as
   checkboxes, and what is wrong with them as the save would say it
-  (`Pipelines.Guards.setting_errors/2`). One setting is the step's own,
+  (`Gate.setting_errors/2`). One setting is the step's own,
   not a container's: On refusal (`on_refusal`, `Plugins.ExchangeGuard`), a
   segmented Fail / Skip to After whose Fail, the default, leaves the key
   out, so a step never touched there keeps the settings it had.
 
-  Assigns from the pipeline editor: `id`, `prefix` (the step's DOM id),
-  `plugin` (which of the two), `settings`, `read_only` and `notify` (it
-  ignores the others). A number is kept as an integer when it is one, as
-  typed otherwise, so the save refuses it by name; a blank field is left
-  out. The settings go to the pipeline editor with
-  `PipelinesLive.Editor.notify_step_settings_changed/2`.
+  Of the props (`AlterneraProxy.Plugin.Editor.props/0`) it reads `id`,
+  `prefix` (the step's DOM id), `plugin` (which of the two), `settings`,
+  `read_only` and, through the notify, `node_key` and `notify`. A number is
+  kept as an integer when it is one, as typed otherwise, so the save refuses
+  it by name; a blank field is left out. The settings go to the pipeline
+  editor with `AlterneraProxy.Plugin.Editor.notify_step_settings_changed/2`.
+  Who else edits the settings is shown by the step card above them, as for
+  every editor a plugin brings.
   """
-  use AlterneraProxyWeb, :live_component
+  use Phoenix.LiveComponent
   require Logger
 
-  alias AlterneraProxy.Pipelines.Guards
+  import AlterneraProxy.Plugin.Editor, only: [notify_step_settings_changed: 2, section_toggle: 1]
+
+  alias AlterneraProxy.Plugins.CircuitBreaker
   alias AlterneraProxy.Plugins.ExchangeGuard
-  alias AlterneraProxyWeb.PipelinesLive.Editor
-  alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
-  alias AlterneraProxyWeb.PipelinesLive.ExchangePairs
-  alias AlterneraProxyWeb.PipelinesLive.GuardText
+  alias AlterneraProxy.Plugins.Guards.Gate
+  alias AlterneraProxy.Plugins.Throttle
+
+  @failure_labels %{
+    "5xx" => "5xx response",
+    "4xx" => "4xx response",
+    "connection" => "Connection failed",
+    "timeout" => "Timeout",
+    "unavailable" => "Unavailable",
+    "tls" => "TLS failure"
+  }
 
   @impl true
   def update(assigns, socket) do
@@ -35,14 +47,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ExchangeGuardEditor do
      socket
      |> assign(assigns)
      |> assign_new(:read_only, fn -> false end)
-     |> assign_new(:editing_in, fn -> nil end)
      |> assign(:prefix, assigns[:prefix] || socket.assigns[:prefix])}
   end
 
   @impl true
   def handle_event(event, params, %{assigns: %{read_only: true}} = socket) do
     Logger.warning(
-      "ExchangeGuardEditor #{event} refused: the pipeline editor is read-only (#{inspect(Map.keys(params))})"
+      "Guards.Editor #{event} refused: the pipeline editor is read-only (#{inspect(Map.keys(params))})"
     )
 
     {:noreply, socket}
@@ -59,12 +70,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ExchangeGuardEditor do
         if field in text_fields(kind(socket.assigns)) do
           changed(socket, settings, put(settings, field, value))
         else
-          Logger.warning("ExchangeGuardEditor ignored a change of #{name}")
+          Logger.warning("Guards.Editor ignored a change of #{name}")
           {:noreply, socket}
         end
 
       other ->
-        Logger.warning("ExchangeGuardEditor ignored #{name} = #{inspect(other)}")
+        Logger.warning("Guards.Editor ignored #{name} = #{inspect(other)}")
         {:noreply, socket}
     end
   end
@@ -76,13 +87,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ExchangeGuardEditor do
     value = get_in(params, [name, outcome])
 
     if name == socket.assigns.prefix <> "-guard-on" and value in ["true", "false"] and
-         outcome in Guards.failure_kinds() do
-      counted = GuardText.failures_counted(settings["on"])
+         outcome in Gate.failure_kinds() do
+      counted = failures_counted(settings["on"])
       counted = if value == "true", do: [outcome | counted], else: counted -- [outcome]
-      on = Enum.filter(Guards.failure_kinds(), &(&1 in counted))
+      on = Enum.filter(Gate.failure_kinds(), &(&1 in counted))
       changed(socket, settings, if(on == [], do: settings, else: Map.put(settings, "on", on)))
     else
-      Logger.warning("ExchangeGuardEditor ignored an outcome #{inspect({name, outcome, value})}")
+      Logger.warning("Guards.Editor ignored an outcome #{inspect({name, outcome, value})}")
       {:noreply, socket}
     end
   end
@@ -101,27 +112,82 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ExchangeGuardEditor do
         changed(socket, settings, Map.put(settings, "on_refusal", value))
 
       true ->
-        Logger.warning("ExchangeGuardEditor ignored on_refusal #{inspect(value)}")
+        Logger.warning("Guards.Editor ignored on_refusal #{inspect(value)}")
         {:noreply, socket}
     end
   end
 
   def handle_event(event, params, socket) do
-    Logger.warning("ExchangeGuardEditor ignored #{event}: #{inspect(Map.keys(params))}")
+    Logger.warning("Guards.Editor ignored #{event}: #{inspect(Map.keys(params))}")
     {:noreply, socket}
   end
 
   defp changed(socket, settings, settings), do: {:noreply, socket}
 
   defp changed(socket, _settings, changed) do
-    Editor.notify_step_settings_changed(socket.assigns, changed)
+    notify_step_settings_changed(socket.assigns, changed)
     {:noreply, assign(socket, :settings, changed)}
   end
 
-  defp kind(assigns), do: GuardText.kind(assigns[:plugin]) || :throttle
+  defp kind(assigns) do
+    case assigns[:plugin] do
+      plugin when plugin in [:circuit_breaker, "circuit_breaker"] -> :circuit_breaker
+      _throttle -> :throttle
+    end
+  end
+
+  # The settings a field edits, in order, as `{field, label, input}`, with
+  # the labels the containers' panels give them.
+  defp fields(:throttle),
+    do: [
+      {"name", "Name", :text},
+      {"calls", "Calls", :number},
+      {"per_ms", "Period (ms)", :number},
+      {"max_concurrent", "Max at a time", :number},
+      {"max_wait_ms", "Max wait (ms)", :number}
+    ]
+
+  defp fields(:circuit_breaker),
+    do: [
+      {"name", "Name", :text},
+      {"failures", "Failures", :number},
+      {"open_ms", "Open for (ms)", :number},
+      {"trial_calls", "Trial calls", :number},
+      {"on", "Counts as a failure", :failures}
+    ]
+
+  defp placeholder(_kind, "name"), do: "its own"
+
+  defp placeholder(_kind, field) do
+    case Gate.default(field) do
+      nil -> "none"
+      value -> to_string(value)
+    end
+  end
+
+  defp range(field) do
+    range = Gate.limit(field)
+    {Integer.to_string(range.first), Integer.to_string(range.last)}
+  end
+
+  defp failure_options,
+    do: Enum.map(Gate.failure_kinds(), &{&1, Map.fetch!(@failure_labels, &1)})
+
+  defp failures_counted([_ | _] = on), do: on
+  defp failures_counted(_none), do: Gate.default_failures()
+
+  # `"skip_to_after"` when set so, else `"fail"`, the default (a value the
+  # save refuses reads as the default).
+  defp on_refusal(%{"on_refusal" => "skip_to_after"}), do: "skip_to_after"
+  defp on_refusal(_settings), do: "fail"
+
+  # The status a refusal answers with, as the plugin says it
+  # (`exchange_opener/0`).
+  defp refusal_status(:circuit_breaker), do: CircuitBreaker.exchange_opener().refusal_status
+  defp refusal_status(:throttle), do: Throttle.exchange_opener().refusal_status
 
   defp text_fields(kind),
-    do: for({field, _label, input} <- GuardText.fields(kind), input != :failures, do: field)
+    do: for({field, _label, input} <- fields(kind), input != :failures, do: field)
 
   defp put(settings, "name", value) do
     case String.trim(value) do
@@ -160,21 +226,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ExchangeGuardEditor do
       assign(assigns,
         kind: kind,
         values: settings,
-        fields: GuardText.fields(kind),
-        counted: GuardText.failures_counted(settings["on"]),
-        on_refusal: ExchangePairs.on_refusal(settings),
+        fields: fields(kind),
+        counted: failures_counted(settings["on"]),
+        on_refusal: on_refusal(settings),
         problems:
           Enum.map(
-            Guards.setting_errors(kind, settings) ++ on_refusal_errors(settings),
+            Gate.setting_errors(kind, settings) ++ on_refusal_errors(settings),
             &labelled(kind, &1)
           )
       )
 
     ~H"""
     <div id={@id} data-step-editor="exchange_guard" class="group/code">
-      <StepFields.section_toggle id={@id} editing={@editing_in}>
-        Configuration
-      </StepFields.section_toggle>
+      <.section_toggle id={@id}>Configuration</.section_toggle>
       <div id={"#{@id}-content"} class="mt-2 space-y-3 group-data-[collapsed]/code:hidden">
         <p id={"#{@prefix}-guard-help"} class="text-xs text-gray-500 dark:text-gray-300">
           {help(@kind)}
@@ -189,7 +253,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ExchangeGuardEditor do
                   </legend>
                   <div class="mt-1 flex flex-wrap items-center gap-4">
                     <label
-                      :for={{outcome, outcome_label} <- GuardText.failure_options()}
+                      :for={{outcome, outcome_label} <- failure_options()}
                       class="inline-flex items-center gap-1 text-xs text-gray-700 dark:text-gray-300"
                     >
                       <input
@@ -225,9 +289,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ExchangeGuardEditor do
                     id={"#{@prefix}-guard-#{field}"}
                     name={"#{@prefix}-guard-#{field}"}
                     value={text(@values[field])}
-                    placeholder={GuardText.placeholder(@kind, field)}
-                    min={input == :number && elem(GuardText.range(field), 0)}
-                    max={input == :number && elem(GuardText.range(field), 1)}
+                    placeholder={placeholder(@kind, field)}
+                    min={input == :number && elem(range(field), 0)}
+                    max={input == :number && elem(range(field), 1)}
                     autocomplete="off"
                     spellcheck="false"
                     phx-change="change"
@@ -309,11 +373,11 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ExchangeGuardEditor do
 
   defp on_refusal_errors(_settings), do: []
 
-  # `Guards` names settings by their keys, as the API and the YAML write
+  # `Gate` names settings by their keys, as the API and the YAML write
   # them; here they read as the fields above are labelled. `on` is left
   # as it is: the word is too common to replace.
   defp labelled(kind, message) do
-    GuardText.fields(kind)
+    fields(kind)
     |> Enum.reject(fn {field, _label, _input} -> field == "on" end)
     |> Enum.reduce(message, fn {field, label, _input}, message ->
       String.replace(message, ~r/\b#{field}\b/, label)
@@ -327,7 +391,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ExchangeGuardEditor do
   # What On refusal does, for the step's kind.
   defp on_refusal_help(kind, "skip_to_after"),
     do:
-      "Answers #{ExchangePairs.refusal_status(to_string(kind))} with Retry-After and skips to After: " <>
+      "Answers #{refusal_status(kind)} with Retry-After and skips to After: " <>
         "the Implementation and the After steps above the Close are skipped, the steps below it run on the answer."
 
   defp on_refusal_help(:circuit_breaker, _fail),

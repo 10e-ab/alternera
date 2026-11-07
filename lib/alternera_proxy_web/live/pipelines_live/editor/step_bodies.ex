@@ -45,7 +45,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   alias AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.CloseEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.ConfigurationEditor
-  alias AlterneraProxyWeb.PipelinesLive.Plugins.ExchangeGuardEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.FailEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.PivotEditor
   alias AlterneraProxyWeb.PipelinesLive.Plugins.RateLimitEditor
@@ -1196,7 +1195,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepBodies do
   defp editor_module({:builtin, :call}), do: CallEditor
   defp editor_module({:builtin, :close}), do: CloseEditor
   defp editor_module({:builtin, :configuration}), do: ConfigurationEditor
-  defp editor_module({:builtin, :exchange_guard}), do: ExchangeGuardEditor
   defp editor_module({:builtin, :fail}), do: FailEditor
   defp editor_module({:builtin, :pivot}), do: PivotEditor
   defp editor_module({:builtin, :rate_limit}), do: RateLimitEditor

@@ -28,7 +28,7 @@ defmodule AlterneraProxy.Pipelines.ExchangeOpenerTest do
     def request(_request, _opts, _context), do: :cont
 
     @impl true
-    def editor, do: {:builtin, :exchange_guard}
+    def editor, do: {:builtin, :close}
 
     @impl true
     def describe(_settings), do: "Bad opener"

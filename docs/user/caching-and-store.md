@@ -477,7 +477,7 @@ exchange, whatever makes it: the upstream, the next pipeline through
 Continue, or the pipeline's own steps. Add it to Before ("Response
 cache: the rest of the exchange" in the Add step menu); the editor adds
 its **Close** to After with it, as for a
-[Throttle or Circuit breaker step](pipelines.md#around-the-rest-of-the-exchange),
+[Throttle or Circuit breaker step](plugin-throttle.md#the-step-and-its-close),
 and keeps the two together the same way.
 
 * **A hit** answers at once with the stored response, with an `Age`

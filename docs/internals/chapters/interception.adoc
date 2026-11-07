@@ -1633,49 +1633,19 @@ retrying when that runs past its deadline.
 A Throttle or Circuit breaker step holds a pass for the rest of the
 exchange instead, below.
 
-`enter/3` asks every breaker before any throttle, so an open circuit
-spends no throttle turn, and gives back what it took when a later guard
-refuses. The state of each guard is one process per tenant and name,
-`Guards.Throttle` or `Guards.CircuitBreaker`, registered in
-`Pipelines.Guards.Registry` and started on first use under the
-`DynamicSupervisor` `Pipelines.Guards.Supervisor` (`restart:
-:temporary`); the settings travel with each call and the latest call's
-are in force. A call that finds the process gone between the lookup and
-the call (it stopped idle) starts it again once.
-
-The throttle keeps the start times of its last `calls` calls, so no
-window of `per_ms` holds more starts than `calls`, whatever window the
-partner counts in, and the passes out, each the monitor of its caller,
-against `max_concurrent`. Waiters queue in arrival order with a deadline
-(the smaller of `max_wait_ms` and the step's time left); one timer wakes
-the process at the next turn or the next deadline, and a waiter past its
-deadline is answered `{:error, reason, retry_in_ms}`: with a full
-window, until the oldest start leaves it, else 1000 ms, since a cap frees
-a turn at no known time (`retry_in/2`). `Runner.Error` carries it as
-`retry_after_ms`, and `ErrorAnswer` turns it into a `Retry-After` header
-in whole seconds, rounded up; the breaker's is the time left open. What
-a call came back with does
-not change the turns; the `Retry-After` of a 429 or 503 (seconds or an
-HTTP date, `Guards.retry_after_ms/1`) is read only by the Request step's
-own retry. A caller that dies, waiting or out, is dropped on
-its `:DOWN`. Refusals are logged as one warning a second, with the count,
-and sent as `[:alternera_proxy, :pipelines, :throttle, :refused]`. A
-throttle with nothing out, nobody waiting and no start inside the window
-stops after 60 s idle.
-
-The breaker is `:closed`, `:open` or `:half_open`. A closed pass is not
-kept: its report says it is one, so a caller that never reports leaves
-nothing behind. `failures` failed reports in a row (`Guards.failure?/2`
-by the `on` list; a response by status class, an error by type; an unsent
-call is neither) open it until `open_ms` has passed; the next permit
-after that half-opens it and gives out at most `trial_calls` monitored
-trial passes. A trial that succeeds closes it, one that fails opens it
-again, and a trial whose caller dies gives its place back. A failure
-reported after the circuit opened changes nothing. Every change is sent
-as `[:alternera_proxy, :pipelines, :circuit_breaker, :state]` and logged,
-a warning on opening. A breaker that cannot be asked lets the call
-through, logged as an error. A closed breaker with no failures counted
-stops after 60 s idle; an open one is kept.
+`Pipelines.Guards` is a behaviour and a facade: the gates live in the
+`alternera_plugin_guards` package with the two steps, and `config
+:alternera_proxy, :guards` names the module that implements them,
+`Plugins.Guards.Gate`. The package depends on the SDK alone, so it does
+not name the behaviour; `Guards.load!/0`, in `Application.start/2` after
+`PluginRegistry.check_build!/0`, raises unless the module is loaded and
+exports every callback, and keeps it in `:persistent_term`. Before that,
+at compile time (the MCP tool descriptions list a container's fields) or
+in a task that does not start the application, the configured module
+answers unchecked. `Guards.enter([], …)` and `Guards.leave([], …)`
+answer without it, and `Guards.retry_after_ms/1` is the proxy's own. How
+the gates count, and the Throttle and Circuit breaker steps, are in
+xref:plugins.adoc#guards-plugins[the guards' chapter].
 
 A step that holds something for the rest of the exchange is a plugin on
 `Plugin.Provisional.Hold`: its request phase returns `{:hold, held}` or
@@ -1693,24 +1663,8 @@ below; a raise there is logged with the step and the plugin and adds
 nothing, since nothing the client gets depends on the release, and the
 plugin's `{:ok, summary}` goes on the Close's outcome.
 
-A Throttle or Circuit breaker step in Before (`Plugins.Throttle`,
-`Plugins.CircuitBreaker`, both on `Plugins.ExchangeGuard`) is such a
-plugin. It takes the container's settings and builds its own guard,
-named as a container's (`"<pipeline id>/<step id>"` when it has no
-name). It enters it with `owner:` the request's `pipeline_owner` (the
-door's process, since the step runs in a decision task that exits;
-`Hold.owner/1`) and `hold?: true`, and holds the passes with `held:`
-their count; a dry run or a pipeline test (`Hold.test_run?/1`) enters
-none and holds an empty list, so its Close closes it as on traffic. Its
-`release/3` is `Guards.leave/2`. A held breaker pass is kept even while
-closed, with its owner monitored, so its first report counts and any
-later one is a no-op; a throttle pass is already kept by ref.
-`Guards.leave/2` releases the two kinds of pass and logs and skips
-anything else. A preview of an exchange the step refused refuses it
-again: `ApiActions.recorded_outputs/4` reads the refusal off the
-execution as `%{"refused" => %{"type" => …, "message" => …}}` under the
-step's id, and `with_recorded_refusal/4` hands it to the step as
-`:recorded_refusal` (`Hold.recorded_refusal/1`).
+The Throttle and Circuit breaker steps in Before are such plugins
+(xref:plugins.adoc#guards-steps[the guards' chapter]).
 
 Each holding step has a Close in After (`Plugins.Close`, `settings: {of:
 id}`), which returns `{:release, of}` on the response head; `released/3`

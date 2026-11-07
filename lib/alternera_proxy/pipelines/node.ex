@@ -16,11 +16,11 @@ defmodule AlterneraProxy.Pipelines.Node do
       spec 062, `Pipelines.Runner`);
     * `throttle` — `"steps"`, whose outbound calls take turns: a `"name"`
       shared across the tenant's pipelines, `"calls"` per `"per_ms"`,
-      `"max_concurrent"` and `"max_wait_ms"` (`Pipelines.Guards.Throttle`);
+      `"max_concurrent"` and `"max_wait_ms"` (`Pipelines.Guards`);
     * `circuit_breaker` — `"steps"`, whose outbound calls are refused
       while the partner keeps failing: a `"name"`, `"failures"`,
       `"open_ms"`, `"trial_calls"` and `"on"`
-      (`Pipelines.Guards.CircuitBreaker`).
+      (`Pipelines.Guards`).
 
   A For each step (`Plugins.ForEach`) is a step that may hold nodes too:
   its `"steps"`, with `"inline" => true` in its settings, are an inline

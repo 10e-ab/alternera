@@ -27,7 +27,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Folds do
   # a Configuration toggle (`StepFields.section_toggle/1`). `FoldsTest`
   # checks the list against the editors' source. An editor a plugin brings
   # says so itself (`StepEditing.configuration_toggle?/1`).
-  @configuration_editors ~w(assert_caller call configuration exchange_guard fail rate_limit request respond response_cache return store transform)a
+  @configuration_editors ~w(assert_caller call configuration fail rate_limit request respond response_cache return store transform)a
 
   @doc "The built-in step editors that draw a Configuration toggle, by their `{:builtin, id}` id."
   def configuration_editors, do: @configuration_editors

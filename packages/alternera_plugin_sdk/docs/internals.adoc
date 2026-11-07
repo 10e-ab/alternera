@@ -1,12 +1,15 @@
 [[plugin-sdk]]
 == The plugin SDK
 
-The SDK is three path dependencies under `packages/`, each a Mix project of
+The SDK is two path dependencies under `packages/`, each a Mix project of
 its own that depends on nothing of the proxy: `alternera_plugin_sdk`, the
-contract and the modules a step builds on, `alternera_plugin_editor`, the
+contract and the modules a step builds on, and `alternera_plugin_editor`, the
 contract of a step's editor, apart so that the runtime SDK does not depend on
-LiveView, and `alternera_plugin_map`, the Map plugin built on those two alone
-(xref:plugins.adoc#map-plugin[Map]). How the proxy registers the plugins and
+LiveView. Two plugin packages are built on those two alone:
+`alternera_plugin_map`, the Map plugin (xref:plugins.adoc#map-plugin[Map]),
+and `alternera_plugin_guards`, the Throttle and Circuit breaker steps and the
+gates the proxy's containers share with them
+(xref:plugins.adoc#guards-plugins[Throttle and Circuit breaker]). How the proxy registers the plugins and
 runs their steps is in xref:index.adoc#interception[Interception].
 
 [[plugin-contract]]
@@ -120,7 +123,8 @@ suite checks the contract with (a context, `run/5` the way the runner
 calls a phase, the result shapes as predicates, and `plugin_contract/2`,
 the `describe` block of tests the proxy's
 `test/alternera_proxy/plugin_contract_test.exs` runs over its registry
-and `packages/alternera_plugin_map/test` over Map alone). The contract's
+and `packages/alternera_plugin_map/test` and
+`packages/alternera_plugin_guards/test` over their own plugins alone). The contract's
 major is `AlterneraProxy.Plugin.sdk_version/0`;
 its moduledoc's "Compatibility" section says what a minor may change (keys
 and callbacks are only added, a new trait defaults to false), and a

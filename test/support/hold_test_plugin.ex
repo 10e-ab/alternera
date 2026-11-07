@@ -59,7 +59,7 @@ defmodule AlterneraProxy.HoldTestPlugin do
     }
 
   @impl true
-  def editor, do: {:builtin, :exchange_guard}
+  def editor, do: {:builtin, :close}
 
   @impl true
   def describe(_settings), do: "Holds a term for the tests"

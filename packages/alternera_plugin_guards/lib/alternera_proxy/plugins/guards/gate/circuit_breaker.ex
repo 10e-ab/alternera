@@ -1,9 +1,9 @@
-defmodule AlterneraProxy.Pipelines.Guards.CircuitBreaker do
+defmodule AlterneraProxy.Plugins.Guards.Gate.CircuitBreaker do
   @moduledoc """
-  A Circuit breaker container's state on this node (`Pipelines.Guards`):
+  A Circuit breaker container's state on this node (`Plugins.Guards.Gate`):
   whether calling the partner is worth trying.
 
-  Settings, from the container (`Pipelines.FlowCheck` checks them):
+  Settings, from the container or the step (`Gate.setting_errors/2` checks them):
 
     * `failures`: failures in a row that open the circuit;
     * `open_ms`: how long it stays open, every call refused
@@ -11,8 +11,8 @@ defmodule AlterneraProxy.Pipelines.Guards.CircuitBreaker do
     * `trial_calls`: the calls let through, once that time is up, to see
       whether the partner is back (half open). A trial that succeeds
       closes the circuit, one that fails opens it again;
-    * `on`: the outcomes that are failures (`Guards.failure_kinds/0`,
-      default `Guards.default_failures/0`). Any other answer from the
+    * `on`: the outcomes that are failures (`Gate.failure_kinds/0`,
+      default `Gate.default_failures/0`). Any other answer from the
       partner is a success and starts the count again; a call the
       throttle refused never reached it and counts as neither.
 
@@ -27,14 +27,14 @@ defmodule AlterneraProxy.Pipelines.Guards.CircuitBreaker do
 
   require Logger
 
-  alias AlterneraProxy.Pipelines.Guards
+  alias AlterneraProxy.Plugins.Guards.Gate
 
   @idle_ms 60_000
 
   def kind, do: :circuit_breaker
 
   def start_link(key),
-    do: GenServer.start_link(__MODULE__, key, name: Guards.via(__MODULE__, key))
+    do: GenServer.start_link(__MODULE__, key, name: Gate.via(__MODULE__, key))
 
   @doc """
   Whether a call may go: `{:ok, pass}` to give to `report/2`, or
@@ -43,12 +43,12 @@ defmodule AlterneraProxy.Pipelines.Guards.CircuitBreaker do
   a Circuit breaker step's) is kept even while closed, so a second
   report of it counts nothing.
   """
-  @spec permit(Guards.guard(), pid(), boolean()) :: {:ok, tuple()} | {:error, non_neg_integer()}
+  @spec permit(Gate.guard(), pid(), boolean()) :: {:ok, tuple()} | {:error, non_neg_integer()}
   def permit(guard, owner \\ self(), hold? \\ false),
     do: call(guard, {:permit, guard.settings, owner, hold?})
 
   @doc "Reports what a permitted call came back with."
-  @spec report(tuple(), Guards.outcome()) :: :ok
+  @spec report(tuple(), Gate.outcome()) :: :ok
   def report({:circuit_breaker, nil, _ref}, _outcome), do: :ok
 
   def report({:circuit_breaker, pid, ref}, outcome),
@@ -62,7 +62,7 @@ defmodule AlterneraProxy.Pipelines.Guards.CircuitBreaker do
   end
 
   defp call(guard, message, retried? \\ false) do
-    pid = Guards.whereis(__MODULE__, {guard.tenant_id, guard.name})
+    pid = Gate.whereis(__MODULE__, {guard.tenant_id, guard.name})
     GenServer.call(pid, message, 5_000)
   catch
     :exit, {reason, _call} when reason in [:noproc, :normal] and not retried? ->
@@ -144,7 +144,7 @@ defmodule AlterneraProxy.Pipelines.Guards.CircuitBreaker do
 
   @impl true
   def handle_cast({:report, {:closed, _ref} = ref, outcome}, state) do
-    failure? = Guards.failure?(outcome, state.settings.on)
+    failure? = Gate.failure?(outcome, state.settings.on)
     reply({:noreply, reported(state, :closed, ref, failure?)})
   end
 
@@ -155,12 +155,12 @@ defmodule AlterneraProxy.Pipelines.Guards.CircuitBreaker do
 
       {:held, passes} ->
         state = %{drop_trial(state, ref) | passes: passes}
-        failure? = Guards.failure?(outcome, state.settings.on)
+        failure? = Gate.failure?(outcome, state.settings.on)
         reply({:noreply, reported(state, :closed, ref, failure?)})
 
       {kind, passes} ->
         state = %{state | passes: passes}
-        failure? = Guards.failure?(outcome, state.settings.on)
+        failure? = Gate.failure?(outcome, state.settings.on)
         reply({:noreply, reported(state, kind, ref, failure?)})
     end
   end

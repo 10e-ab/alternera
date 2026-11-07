@@ -1,9 +1,9 @@
-defmodule AlterneraProxy.Pipelines.Guards.Throttle do
+defmodule AlterneraProxy.Plugins.Guards.Gate.Throttle do
   @moduledoc """
-  A Throttle container's state on this node (`Pipelines.Guards`): how
+  A Throttle container's state on this node (`Plugins.Guards.Gate`): how
   many calls may start in a window and how many may be out at once.
 
-  Settings, from the container (`Pipelines.FlowCheck` checks them):
+  Settings, from the container or the step (`Gate.setting_errors/2` checks them):
 
     * `calls` per `per_ms`: no window of `per_ms` sees more than `calls`
       calls start. The starts of the last `calls` calls are kept, so the
@@ -25,7 +25,7 @@ defmodule AlterneraProxy.Pipelines.Guards.Throttle do
 
   require Logger
 
-  alias AlterneraProxy.Pipelines.Guards
+  alias AlterneraProxy.Plugins.Guards.Gate
 
   @idle_ms 60_000
   @refusal_log_ms 1_000
@@ -33,7 +33,7 @@ defmodule AlterneraProxy.Pipelines.Guards.Throttle do
   def kind, do: :throttle
 
   def start_link(key),
-    do: GenServer.start_link(__MODULE__, key, name: Guards.via(__MODULE__, key))
+    do: GenServer.start_link(__MODULE__, key, name: Gate.via(__MODULE__, key))
 
   @doc """
   Waits for a turn, at most `timeout_ms` or the throttle's `max_wait_ms`,
@@ -41,7 +41,7 @@ defmodule AlterneraProxy.Pipelines.Guards.Throttle do
   is `owner`'s: its exit gives it back. A refusal says when to try again,
   in milliseconds (`retry_in/2`), or nil when the throttle cannot tell.
   """
-  @spec acquire(Guards.guard(), non_neg_integer(), pid()) ::
+  @spec acquire(Gate.guard(), non_neg_integer(), pid()) ::
           {:ok, tuple()} | {:error, String.t(), pos_integer() | nil}
   def acquire(guard, timeout_ms, owner \\ self()) do
     wait_ms = min(timeout_ms, guard.settings.max_wait_ms)
@@ -49,7 +49,7 @@ defmodule AlterneraProxy.Pipelines.Guards.Throttle do
   end
 
   @doc "Gives a turn back, with what the call came back with; a turn given back already is a no-op."
-  @spec release(tuple(), Guards.outcome()) :: :ok
+  @spec release(tuple(), Gate.outcome()) :: :ok
   def release({:throttle, pid, ref}, outcome), do: GenServer.cast(pid, {:release, ref, outcome})
 
   @doc "What the throttle holds now, for the screens that show it."
@@ -62,7 +62,7 @@ defmodule AlterneraProxy.Pipelines.Guards.Throttle do
   # A process that stopped idle between the lookup and the call is
   # started again, once.
   defp call(guard, message, timeout, retried? \\ false) do
-    pid = Guards.whereis(__MODULE__, {guard.tenant_id, guard.name})
+    pid = Gate.whereis(__MODULE__, {guard.tenant_id, guard.name})
     GenServer.call(pid, message, timeout)
   catch
     :exit, {reason, _call} when reason in [:noproc, :normal] and not retried? ->

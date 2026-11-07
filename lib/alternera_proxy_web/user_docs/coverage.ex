@@ -717,13 +717,11 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
   # bring no page, so a new plugin cannot ship without one.
   @core "core plugin, documented in pipelines.md"
   @plugins_without_page %{
-    "circuit_breaker" => @core,
     "close" => @core,
     "configuration" => @core,
     "continue" => @core,
     "response_cache" => @core,
     "rewrite" => @core,
-    "throttle" => @core,
     "transform" => @core,
     "upstream" => @core
   }

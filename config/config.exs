@@ -760,6 +760,10 @@ config :alternera_proxy, :settings_cache_hooks, AlterneraProxy.Application.Setti
 config :alternera_proxy, :pipelines_hooks, AlterneraProxy.Application.PipelinesHooks
 config :alternera_proxy, :testing_hooks, AlterneraProxy.Application.TestingHooks
 
+# The Throttle and Circuit breaker gates the containers reach (`AlterneraProxy.Pipelines.Guards`),
+# from the shipped alternera_plugin_guards package; checked at boot.
+config :alternera_proxy, :guards, AlterneraProxy.Plugins.Guards.Gate
+
 # What intercepts the proxy's traffic (`AlterneraProxy.Proxy.Interceptors`): the proxy
 # owns the hooks and names neither implementation.
 config :alternera_proxy, :proxy_interceptors,
