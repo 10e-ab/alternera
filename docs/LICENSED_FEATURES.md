@@ -121,7 +121,7 @@ Every feature falls into one of three categories:
 | `synchronized_store` | Config surface + runtime | A pipeline store's `kind: :synchronized` and its `on_unavailable` (`Pipelines.StoreConfig` policy, Stores tab, MCP `update_store_config`), and the routing of its keys to one owner node (`Store.Limits.mode/2`) | No store can be made synchronized; a stored one can be set back to local. A synchronized store whose licence lapses works as a local one at once: each node keeps its own entries |
 | `persistent_store` | Config surface + runtime | A pipeline store's `kind: :persistent`, its `when_full` and `read_cache_ms` (`Pipelines.StoreConfig` policy, Stores tab, MCP `update_store_config`), the routing of its keys to the database (`Store.Limits.mode/2`) and the sweep of its expired rows | No store can be made persistent; a stored one can be set back to local, which deletes its rows. A persistent store whose licence lapses works as a local one at once; its rows stay unread |
 | `scheduled_trust_updates` | Runtime | The scheduled download and apply of Mozilla's list of removed roots (`Workers.TrustedRootsUpdateChecker`), which flags or turns off the roots it names; the Daily/Weekly/Monthly choices on Admin → Trusted roots | The check does not run; a stored interval stays stored. Check for update, the removed-root policies, the root switches and the blocklists keep working |
-| `assistant` | Free (in `@free_features`) | The assistant sidebar, its System card, the conversation key and the assistant MCP tools (`Assistant.Availability.licensed?/0`) | Free: a super admin chats with the assistant once a backend is set up on the System tab |
+| `assistant` | Free (in `@free_features`) | The assistant sidebar, its Admin → Assistant page, the conversation key and the assistant MCP tools (`Assistant.Availability.licensed?/0`) | Free: a super admin chats with the assistant once a backend is set up on Admin → Assistant |
 
 ## Per-feature detail
 
@@ -918,8 +918,8 @@ an upgraded install included. The sidebar is super-admin only and checks the
   `:not_licensed`
 - `lib/alternera_proxy_web/plugs/mcp_normalize_input.ex` — `gates/0` hides
   `assistant_permission` and `propose_form_values`
-- `lib/alternera_proxy_web/live/admin_live.ex` — `assistant_tab?/0` (the
-  System tab for a super admin without `multi_user`)
+- `lib/alternera_proxy_web/live/admin_live.ex` — `assistant_page?/0` (the
+  Assistant page for a super admin without `multi_user`)
 - Regression tests: `test/alternera_proxy/assistant/availability_test.exs`,
   `test/alternera_proxy/licensing_test.exs`
 

@@ -175,6 +175,28 @@ defmodule AlterneraProxyWeb.SettingsLiveTest do
     end
   end
 
+  describe "the header's API key count" do
+    test "follows a key created on the page", %{conn: conn, user: user, tenant: tenant} do
+      {:ok, view, _html} = live(log_in_user(conn, user), "/settings?settings_tab=api")
+      assert has_element?(view, "#settings-stats-api-keys", "0 API keys")
+
+      view |> element("button[phx-click='show_create_modal']") |> render_click()
+
+      view
+      |> form("#create-api-key-form", %{
+        "create_api_key" => %{
+          "name" => "header-count",
+          "tenant_id" => tenant.id,
+          "role" => "log_viewer",
+          "expires_in_days" => "30"
+        }
+      })
+      |> render_submit()
+
+      assert has_element?(view, "#settings-stats-api-keys", "1 API key")
+    end
+  end
+
   describe "API keys tab pagination" do
     # The control used to be gated in the template on a hardcoded
     # `total_count > 10`; it is now driven by the page count the shared

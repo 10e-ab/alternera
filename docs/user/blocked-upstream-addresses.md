@@ -69,7 +69,7 @@ carry a note naming the host that would need allowing:
 
 - A super admin's note also shows the current allowlist and how to add
   the host: on an installation licensed for `multi_user` the **Allowed
-  upstream addresses** card on Admin → System, which applies at once,
+  addresses** page on Admin, which applies at once,
   then the `SSRF_CONNECT_ALLOWLIST` line and a restart as the
   alternative; otherwise only the line.
 - Everyone else's note says to ask whoever runs the installation.

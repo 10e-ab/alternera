@@ -366,6 +366,8 @@ defmodule AlterneraProxyWeb.TenantShow.UserApiTab do
 
     case ApiKey.create(create_params, actor: current_user) do
       {:ok, api_key} ->
+        notify_parent(:keys_changed)
+
         socket
         |> assign(:new_api_key_credentials, api_key.__metadata__[:plaintext_api_key])
         |> assign(:create_form_error, nil)
@@ -494,6 +496,8 @@ defmodule AlterneraProxyWeb.TenantShow.UserApiTab do
             Logger.error("Failed to destroy old key during regeneration: #{inspect(e)}")
         end
 
+        notify_parent(:keys_changed)
+
         socket
         |> assign(:regenerate_api_key_id, nil)
         |> assign(:new_api_key_credentials, generated_key)
@@ -545,6 +549,9 @@ defmodule AlterneraProxyWeb.TenantShow.UserApiTab do
     assign(socket, :regenerate_api_key_id, nil)
   end
 
+  # `{kind, message}` for a toast, or `:keys_changed` after a key is created
+  # or regenerated (deleting and revoking toast, which tells the page too), so
+  # that SettingsLive recounts the keys in its header.
   defp notify_parent(msg) do
     send(self(), {:user_api_tab_notify, msg})
   end

@@ -203,6 +203,10 @@ defmodule AlterneraProxyWeb.SettingsLive do
     {:noreply, socket |> assign_header_counts() |> notify_success(message)}
   end
 
+  def handle_info({:user_api_tab_notify, :keys_changed}, socket) do
+    {:noreply, assign_header_counts(socket)}
+  end
+
   def handle_info({:user_api_tab_notify, {:error, message}}, socket) do
     {:noreply, notify_error(socket, message)}
   end
