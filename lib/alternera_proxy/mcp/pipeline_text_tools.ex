@@ -350,7 +350,7 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
 
   defp parts(%{"plugin" => "set", "settings" => %{"values" => values}}, _side)
        when is_list(values),
-       do: Enum.map(values, &get_in(&1, ["to", "in"]))
+       do: for(%{"to" => %{"in" => place}} <- values, do: place)
 
   defp parts(_step, _side), do: []
 

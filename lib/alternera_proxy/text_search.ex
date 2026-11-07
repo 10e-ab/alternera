@@ -2,7 +2,7 @@ defmodule AlterneraProxy.TextSearch do
   @moduledoc """
   The word scoring that the user guide's search
   (`AlterneraProxyWeb.UserDocs.Search`) and the pipeline recipes'
-  (`AlterneraProxy.Mcp.RecipeIndex`) share, so a query ranks the same way
+  (`AlterneraProxy.Pipelines.RecipeIndex`) share, so a query ranks the same way
   in both.
 
   An entry is scored field by field: each query token adds a field's
