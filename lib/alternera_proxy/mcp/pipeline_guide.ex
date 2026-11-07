@@ -186,9 +186,10 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     on the forward path; pipeline_calls_send_traceparent the tenant's, for
     Request steps after it; error_detail the tenant's pipeline_error_detail,
     lower or higher, for the error answer when a step after it fails (a
-    called pipeline's steps included). The redact_* lists add to the tenant's redaction, even
-    while it is off, body patterns per side; they are combined across
-    matched steps, every other key is first-wins.
+    called pipeline's steps included). The redact_* lists add to the
+    tenant's redaction, even while it is off, body patterns per side;
+    they are combined across matched steps, every other key is
+    first-wins.
     On an installation without its licence feature a new or changed
     configuration step is refused, and stored ones are not applied.
     """,

@@ -2774,9 +2774,10 @@ defmodule AlterneraProxy.Pipelines.Runner do
   (`Pipelines.ErrorAnswer`): at the level a Configuration step set for
   the exchange before the step failed (`error.error_detail`, stamped by
   `with_error_detail/2`; for a cause chain, the outermost error's), else
-  the `pipeline_error_detail` of the request's tenant, naming the request's id (the exchange's record id),
-  in `content_type` (`fail_closed_type/3`). Every error stop carries it
-  as `fail_closed_answer`.
+  the `pipeline_error_detail` of the request's tenant, naming the
+  request's id (the exchange's record id), in `content_type`
+  (`fail_closed_type/3`). Every error stop carries it as
+  `fail_closed_answer`.
   """
   @spec fail_closed_answer(Error.t(), map() | nil, String.t()) :: LocalAnswer.answer()
   def fail_closed_answer(%Error{} = error, request, content_type) do
