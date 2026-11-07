@@ -73,7 +73,7 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTabTest do
   end
 
   defp open_tab(conn, tenant) do
-    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=reverse_sites")
+    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=caller_sign_in")
     view
   end
 
@@ -191,7 +191,7 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTabTest do
       assert stored_issuers(tenant) == []
     end
 
-    test "a new issuer shows in the site form at once", %{conn: conn, tenant: tenant} do
+    test "a new issuer shows in the site form", %{conn: conn, tenant: tenant} do
       view = open_tab(conn, tenant)
       view |> element("#new-trusted-issuer") |> render_click()
 
@@ -204,6 +204,7 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTabTest do
 
       [issuer] = stored_issuers(tenant)
 
+      view |> element("#tenant-nav-reverse_sites") |> render_click()
       view |> element("#new-reverse-site") |> render_click()
       view |> element("#reverse-site-sign-in-optional") |> render_click()
 

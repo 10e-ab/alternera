@@ -1,26 +1,21 @@
 <div id={@id} class="space-y-4">
-  <div>
-    <h2 class="text-lg font-medium text-gray-900 dark:text-white flex items-center gap-2">
-      Assistant <.help_link topic={:tenant_assistant} />
-    </h2>
-    <p class="mt-1 text-sm text-gray-500 dark:text-gray-300">
-      The assistant in this tenant, the tenant's rules for names that every save is checked against, and what it gives a model to read.
-    </p>
-  </div>
-
   <%!-- The sub-tab is the URL's `assistant_tab`: the page handles the click
         and patches the URL, so a link opens a sub-tab. --%>
-  <.alternera_tabs
-    id="tenant-assistant-tabs"
-    size="sm"
-    active={@active}
-    on_change="switch_assistant_tab"
-    nav_label="Assistant"
-  >
-    <:tab id="settings" label="Settings" />
-    <:tab id="conventions" label="Conventions" />
-    <:tab id="context" label="Context" />
-  </.alternera_tabs>
+  <div class="flex items-end gap-3">
+    <.alternera_tabs
+      id="tenant-assistant-tabs"
+      size="sm"
+      active={@active}
+      on_change="switch_assistant_tab"
+      nav_label="Assistant"
+      class="flex-1"
+    >
+      <:tab id="settings" label="Settings" />
+      <:tab id="conventions" label="Conventions" />
+      <:tab id="context" label="Context" />
+    </.alternera_tabs>
+    <span class="mb-2"><.help_link topic={:tenant_assistant} /></span>
+  </div>
 
   <%= case @active do %>
     <% "context" -> %>

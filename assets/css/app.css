@@ -313,6 +313,60 @@
     @apply cursor-not-allowed bg-gray-50 text-gray-400 hover:bg-gray-50 dark:bg-gray-800/60 dark:text-gray-500 dark:hover:bg-gray-800/60;
   }
 
+  /* A field of an edit-in-place settings page
+   * (`AlterneraProxyWeb.TenantShow.SettingsFields`). A field whose value
+   * differs from the stored one carries `data-changed` and shows a blue left
+   * edge; the edge is there, transparent, on every field and pulled into the
+   * gutter, so the control does not move when it appears. */
+  .alternera-setting {
+    @apply -ml-3.5 border-l-2 border-transparent pl-3;
+  }
+
+  .alternera-setting[data-changed] {
+    @apply border-blue-500 dark:border-blue-400;
+  }
+
+  /* A toggle chip: a real checkbox (visually hidden) in a pill-shaped label,
+   * one of a group where several may be on (the allowed protocols). On is a
+   * solid fill with white text and a check mark, so it does not depend on
+   * telling hues apart. */
+  .alternera-chip {
+    @apply inline-flex cursor-pointer select-none items-center gap-1 rounded-full border border-gray-400 bg-white px-3 py-1 text-xs font-medium text-gray-700 transition-colors hover:bg-gray-100 dark:border-gray-500 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700;
+  }
+
+  .alternera-chip:has(:checked) {
+    @apply border-blue-600 bg-blue-600 text-white hover:bg-blue-700 dark:border-blue-500 dark:bg-blue-600 dark:text-white dark:hover:bg-blue-700;
+  }
+
+  .alternera-chip:has(:focus-visible) {
+    @apply ring-2 ring-blue-500 ring-offset-1 dark:ring-offset-gray-800;
+  }
+
+  .alternera-chip:has(:disabled) {
+    @apply cursor-not-allowed opacity-60;
+  }
+
+  .alternera-chip-mark {
+    @apply hidden h-3.5 w-3.5;
+  }
+
+  .alternera-chip:has(:checked) .alternera-chip-mark {
+    @apply inline-block;
+  }
+
+  /* An entry of a page's grouped side navigation (the tenant page): the
+   * current one is marked by `aria-current="page"`, with a blue edge and
+   * bold text beside the lighter fill. */
+  /* An entry of `<.side_nav>`, drawn like the user guide's page list: the
+   * current one is the blue pill (`alternera-pill-blue`'s colours). */
+  .alternera-sidenav-item {
+    @apply flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm text-gray-700 hover:bg-gray-100 hover:text-gray-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-gray-300 dark:hover:bg-gray-700 dark:hover:text-white;
+  }
+
+  .alternera-sidenav-item[aria-current="page"] {
+    @apply bg-blue-100 font-medium text-blue-800 dark:bg-blue-900/30 dark:text-blue-300;
+  }
+
   /* The Pause/Resume, Refresh and Clear buttons of a filter panel's action
    * row (`AlterneraProxyWeb.Components.FilterActions`): `alternera-btn` at a fixed
    * minimum width so Pause and Resume take the same room, solid gray

@@ -1,129 +1,129 @@
 <div data-palette-section="SSL Certificates">
-  <div class="flex flex-wrap justify-between items-center gap-2 mb-4">
-    <h2 class="text-lg font-medium text-gray-900 dark:text-gray-100 flex items-center gap-2">
-      SSL Certificates <.help_link topic={:tenant_certificates} />
-    </h2>
-    <div class="flex space-x-3">
-      <button
-        phx-click="show_generate_cert_form"
-        phx-target={@myself}
-        data-palette-section="Actions"
-        data-palette-action
-        class="alternera-btn alternera-btn-primary whitespace-nowrap"
-      >
-        Generate New
-      </button>
-      <button
-        phx-click="show_upload_cert_form"
-        phx-target={@myself}
-        data-palette-section="Actions"
-        data-palette-action
-        class="alternera-btn alternera-btn-secondary whitespace-nowrap"
-      >
-        Upload Existing
-      </button>
-    </div>
-  </div>
-
-  <.alternera_simple_table
-    id="ssl-certs-table"
-    rows={@certificates}
-    empty_message="No certificates. Get started by generating or uploading a certificate."
-    timezone={@timezone}
-    resizable={false}
-  >
-    <:col :let={cert} label="Name" class="flex-1 min-w-0">
-      <div>
-        <div class="text-sm font-medium text-gray-900 dark:text-gray-100">
-          {cert.name}
-        </div>
-        <div :if={cert.description} class="text-sm text-gray-500 dark:text-gray-300">
-          {cert.description}
-        </div>
-      </div>
-    </:col>
-    <:col :let={cert} label="Type" class="w-28 hidden md:block">
-      <span class="text-sm">{String.capitalize(to_string(cert.cert_type))}</span>
-    </:col>
-    <:col label="Valid Until" class="w-44 hidden md:block" type="datetime" field={:valid_until}>
-    </:col>
-    <:col :let={cert} label="Status" class="w-24">
-      <.alternera_badge
-        color={if cert.active, do: "green", else: "gray"}
-        variant="small"
-      >
-        {if cert.active, do: "Active", else: "Inactive"}
-      </.alternera_badge>
-    </:col>
-    <:col :let={cert} label="Actions" class="w-26">
-      <div class="flex items-center space-x-1">
+  <.alternera_section title="SSL Certificates">
+    <:action>
+      <div class="flex flex-wrap items-center gap-3">
+        <.help_link topic={:tenant_certificates} />
         <button
-          phx-click="view_cert_details"
-          phx-value-id={cert.id}
-          phx-target={@myself}
-          class="text-blue-600 hover:text-blue-900 dark:text-blue-400 dark:hover:text-blue-300"
-          title="Details"
-        >
-          <.icon name="hero-eye" class="w-4 h-4" />
-        </button>
-        <%= if not cert.active do %>
-          <button
-            phx-click="activate_cert"
-            phx-value-id={cert.id}
-            phx-target={@myself}
-            class="text-green-600 hover:text-green-900 dark:text-green-400 dark:hover:text-green-300"
-            title="Activate"
-          >
-            <.icon name="hero-check-circle" class="w-4 h-4" />
-          </button>
-        <% else %>
-          <button
-            phx-click="deactivate_cert"
-            phx-value-id={cert.id}
-            phx-target={@myself}
-            class="text-yellow-600 hover:text-yellow-900 dark:text-yellow-400 dark:hover:text-yellow-300"
-            title="Deactivate"
-          >
-            <.icon name="hero-pause-circle" class="w-4 h-4" />
-          </button>
-        <% end %>
-        <button
-          phx-click="download_cert"
-          phx-value-id={cert.id}
+          phx-click="show_generate_cert_form"
           phx-target={@myself}
           data-palette-section="Actions"
-          aria-label={"Download #{cert.name}"}
-          class="text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-gray-200"
-          title="Download"
+          data-palette-action
+          class="alternera-btn alternera-btn-primary whitespace-nowrap"
         >
-          <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
+          Generate New
         </button>
-        <%= if not cert.active do %>
+        <button
+          phx-click="show_upload_cert_form"
+          phx-target={@myself}
+          data-palette-section="Actions"
+          data-palette-action
+          class="alternera-btn alternera-btn-secondary whitespace-nowrap"
+        >
+          Upload Existing
+        </button>
+      </div>
+    </:action>
+
+    <.alternera_simple_table
+      id="ssl-certs-table"
+      rows={@certificates}
+      empty_message="No certificates. Get started by generating or uploading a certificate."
+      timezone={@timezone}
+      resizable={false}
+    >
+      <:col :let={cert} label="Name" class="flex-1 min-w-0">
+        <div>
+          <div class="text-sm font-medium text-gray-900 dark:text-gray-100">
+            {cert.name}
+          </div>
+          <div :if={cert.description} class="text-sm text-gray-500 dark:text-gray-300">
+            {cert.description}
+          </div>
+        </div>
+      </:col>
+      <:col :let={cert} label="Type" class="w-28 hidden md:block">
+        <span class="text-sm">{String.capitalize(to_string(cert.cert_type))}</span>
+      </:col>
+      <:col label="Valid Until" class="w-44 hidden md:block" type="datetime" field={:valid_until}>
+      </:col>
+      <:col :let={cert} label="Status" class="w-24">
+        <.alternera_badge
+          color={if cert.active, do: "green", else: "gray"}
+          variant="small"
+        >
+          {if cert.active, do: "Active", else: "Inactive"}
+        </.alternera_badge>
+      </:col>
+      <:col :let={cert} label="Actions" class="w-26">
+        <div class="flex items-center space-x-1">
           <button
-            phx-click="delete_cert"
+            phx-click="view_cert_details"
             phx-value-id={cert.id}
             phx-target={@myself}
-            data-confirm={"Are you sure you want to delete the certificate \"#{cert.name}\"?"}
-            data-palette-section="Actions"
-            aria-label={"Delete certificate \"#{cert.name}\""}
-            class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
-            title="Delete"
+            class="text-blue-600 hover:text-blue-900 dark:text-blue-400 dark:hover:text-blue-300"
+            title="Details"
           >
-            <.icon name="hero-trash" class="w-4 h-4" />
+            <.icon name="hero-eye" class="w-4 h-4" />
           </button>
-        <% end %>
-      </div>
-    </:col>
-  </.alternera_simple_table>
+          <%= if not cert.active do %>
+            <button
+              phx-click="activate_cert"
+              phx-value-id={cert.id}
+              phx-target={@myself}
+              class="text-green-600 hover:text-green-900 dark:text-green-400 dark:hover:text-green-300"
+              title="Activate"
+            >
+              <.icon name="hero-check-circle" class="w-4 h-4" />
+            </button>
+          <% else %>
+            <button
+              phx-click="deactivate_cert"
+              phx-value-id={cert.id}
+              phx-target={@myself}
+              class="text-yellow-600 hover:text-yellow-900 dark:text-yellow-400 dark:hover:text-yellow-300"
+              title="Deactivate"
+            >
+              <.icon name="hero-pause-circle" class="w-4 h-4" />
+            </button>
+          <% end %>
+          <button
+            phx-click="download_cert"
+            phx-value-id={cert.id}
+            phx-target={@myself}
+            data-palette-section="Actions"
+            aria-label={"Download #{cert.name}"}
+            class="text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-gray-200"
+            title="Download"
+          >
+            <.icon name="hero-arrow-down-tray" class="w-4 h-4" />
+          </button>
+          <%= if not cert.active do %>
+            <button
+              phx-click="delete_cert"
+              phx-value-id={cert.id}
+              phx-target={@myself}
+              data-confirm={"Are you sure you want to delete the certificate \"#{cert.name}\"?"}
+              data-palette-section="Actions"
+              aria-label={"Delete certificate \"#{cert.name}\""}
+              class="text-red-600 hover:text-red-900 dark:text-red-400 dark:hover:text-red-300"
+              title="Delete"
+            >
+              <.icon name="hero-trash" class="w-4 h-4" />
+            </button>
+          <% end %>
+        </div>
+      </:col>
+    </.alternera_simple_table>
 
-  <.alternera_pagination
-    current_page={@certificates_page}
-    total_pages={@certificates_total_pages}
-    total_count={@certificates_total_count}
-    per_page={Pagination.per_page()}
-    page_event="certificates_page"
-    target={@myself}
-  />
+    <.alternera_pagination
+      current_page={@certificates_page}
+      total_pages={@certificates_total_pages}
+      total_count={@certificates_total_count}
+      per_page={Pagination.per_page()}
+      page_event="certificates_page"
+      target={@myself}
+    />
+  </.alternera_section>
 
   <%!-- Domain Certificates Section - shown when tenant has any CA certs --%>
   <%= if @has_certificates do %>

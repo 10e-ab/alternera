@@ -404,12 +404,76 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
 
     # ── tenant tabs ────────────────────────────────────────────────────
     tab.(
+      :tenant_overview,
+      @tenant_bar,
+      "overview",
+      "/tenants/:id?tenants_tab=overview",
+      :settings_basic,
+      "tenant_show/settings_tab.html.heex"
+    ),
+    tab.(
       :tenant_settings,
       @tenant_bar,
       "settings",
       "/tenants/:id?tenants_tab=settings",
-      :tenant_settings,
-      "tenant_show_live.html.heex"
+      :settings_protocol,
+      "tenant_show/settings_tab.html.heex"
+    ),
+    tab.(
+      :tenant_privacy,
+      @tenant_bar,
+      "privacy",
+      "/tenants/:id?tenants_tab=privacy",
+      :masking,
+      "tenant_show/settings_tab.html.heex"
+    ),
+    tab.(
+      :tenant_rate_limits,
+      @tenant_bar,
+      "rate_limits",
+      "/tenants/:id?tenants_tab=rate_limits",
+      :settings_rate_limits,
+      "tenant_show/settings_tab.html.heex"
+    ),
+    tab.(
+      :tenant_automock,
+      @tenant_bar,
+      "automock",
+      "/tenants/:id?tenants_tab=automock",
+      :settings_testing,
+      "tenant_show/settings_tab.html.heex"
+    ),
+    tab.(
+      :tenant_performance,
+      @tenant_bar,
+      "performance",
+      "/tenants/:id?tenants_tab=performance",
+      :settings_pool,
+      "tenant_show/settings_tab.html.heex"
+    ),
+    tab.(
+      :tenant_display,
+      @tenant_bar,
+      "display",
+      "/tenants/:id?tenants_tab=display",
+      :settings_monitor,
+      "tenant_show/settings_tab.html.heex"
+    ),
+    tab.(
+      :tenant_caller_sign_in,
+      @tenant_bar,
+      "caller_sign_in",
+      "/tenants/:id?tenants_tab=caller_sign_in",
+      :caller_sign_in,
+      "tenant_show/trusted_issuers_tab.html.heex"
+    ),
+    tab.(
+      :tenant_usage_plans,
+      @tenant_bar,
+      "usage_plans",
+      "/tenants/:id?tenants_tab=usage_plans",
+      :usage_plans,
+      "tenant_show/usage_plans_tab.html.heex"
     ),
     tab.(
       :tenant_api,
@@ -544,10 +608,10 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
     ),
 
     # ── tenant settings groups (Tenant.settings_field_groups/0) ────────
-    # The Configuration tab's cards do not map one-to-one onto the groups:
-    # "Proxy Settings" edits protocol and recording fields, the redaction
+    # The settings pages' cards do not map one-to-one onto the groups: the
+    # Settings page's cards edit protocol and recording fields, the redaction
     # fields belong to the masking group, retention is edited on the
-    # Storage tab, the reverse-proxy switch on the Reverse Sites tab, and
+    # Storage page, the reverse-proxy switch on the Sites page, and
     # `max_concurrent_connections` (connection_quota) is API-only — its
     # link sits on the closest card.
     group.(
@@ -588,7 +652,7 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
     group.(
       :group_retention,
       :retention,
-      "tenant.settings.retention (Storage tab)",
+      "tenant.settings.retention (Storage page)",
       :settings_retention,
       "tenant_show/storage_tab.html.heex"
     ),
@@ -651,7 +715,7 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
     group.(
       :group_reverse_proxy,
       :reverse_proxy,
-      "tenant.settings.reverse_proxy (Reverse Sites tab)",
+      "tenant.settings.reverse_proxy (Sites page)",
       :settings_reverse_proxy,
       "tenant_show/reverse_sites_tab.html.heex"
     ),

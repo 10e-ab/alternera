@@ -1,10 +1,10 @@
 defmodule AlterneraProxyWeb.TenantShow.SettingsTabMaskingAccessGateTest do
   @moduledoc """
-  "Allow filtering on masked data" on the Data Masking card belongs to the
+  "Allow filtering on masked data" on the Privacy page's Data masking section belongs to the
   `:masking_access` gate. Without the gate the stored value is ignored and
   every search matches the recorded values
   (`AlterneraProxy.Settings.get_effective_allow_filter_on_masked_data/1`), so
-  the card says that, the switch is disabled, and saving the section leaves
+  the section says that, the switch is disabled, and saving the section leaves
   the stored value alone. The mask lists themselves are not gated.
   """
 
@@ -31,42 +31,26 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabMaskingAccessGateTest do
   # that WAS licensed would have passed it.
   defp store!(tenant, attrs), do: Tenant.update!(tenant, attrs, authorize?: false)
 
-  defp edit_masking(view) do
-    view
-    |> element("[phx-click='edit_section'][phx-value-section='masking']")
-    |> render_click()
-  end
+  defp privacy_page(conn, tenant), do: live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=privacy")
 
   describe "with the gate off" do
     setup do
       gate(false)
     end
 
-    test "the card says searches match the recorded values", %{conn: conn, tenant: tenant} do
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-
-      assert has_element?(
-               view,
-               "#masked-search-gate-summary",
-               "Yes. Every search matches the recorded values; keeping masked values out of " <>
-                 "search is not covered by licensing."
-             )
-    end
-
     test "the switch is disabled, shown on, with the note in place of the explanation", %{
       conn: conn,
       tenant: tenant
     } do
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-      edit_masking(view)
+      {:ok, view, _html} = privacy_page(conn, tenant)
 
       assert has_element?(view, @switch <> "[disabled][checked]")
 
       assert has_element?(
                view,
                "#masked-search-gate-note",
-               "Every search matches the recorded values. Keeping masked values out of search " <>
-                 "is not covered by licensing, so this setting cannot be changed."
+               "Every search matches the recorded values: keeping masked values out of search " <>
+                 "is not covered by licensing."
              )
 
       refute has_element?(view, "#masked-search-note")
@@ -76,14 +60,14 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabMaskingAccessGateTest do
       test "the section saves and a stored #{stored} stays", %{conn: conn, tenant: tenant} do
         store!(tenant, %{allow_filter_on_masked_data: unquote(stored)})
 
-        {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-        edit_masking(view)
+        {:ok, view, _html} = privacy_page(conn, tenant)
 
         view
-        |> form("#edit-masking-form", %{"form" => %{"mask_headers" => "x-gate-off-secret"}})
+        |> form("#tenant-settings-form", %{"form" => %{"mask_headers" => "x-gate-off-secret"}})
         |> render_submit()
 
-        refute has_element?(view, "#edit-masking-form")
+        refute has_element?(view, "#settings-error-masking")
+        assert has_element?(view, "#tenant-settings-unsaved", "No unsaved changes")
         assert_push_event(view, "notification", %{type: "success"})
 
         saved = reload(tenant)
@@ -93,16 +77,13 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabMaskingAccessGateTest do
     end
 
     test "a hand-made save cannot turn the stored value on", %{conn: conn, tenant: tenant} do
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-      edit_masking(view)
+      {:ok, view, _html} = privacy_page(conn, tenant)
 
       view
       |> with_target("#settings-tab")
-      |> render_submit("save_section", %{
+      |> render_submit("save", %{
         "form" => %{
           "mask_headers" => "x-forged",
-          "mask_query_params" => "",
-          "mask_body_patterns" => "",
           "allow_filter_on_masked_data" => "true"
         }
       })
@@ -139,11 +120,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabMaskingAccessGateTest do
     end
 
     test "the switch is the tenant's to set", %{conn: conn, tenant: tenant} do
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-
-      refute has_element?(view, "#masked-search-gate-summary")
-
-      edit_masking(view)
+      {:ok, view, _html} = privacy_page(conn, tenant)
 
       assert has_element?(view, @switch)
       refute has_element?(view, @switch <> "[disabled]")
@@ -152,12 +129,13 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabMaskingAccessGateTest do
       assert has_element?(view, "#masked-search-note")
 
       view
-      |> form("#edit-masking-form", %{"form" => %{"allow_filter_on_masked_data" => "true"}})
+      |> form("#tenant-settings-form", %{"form" => %{"allow_filter_on_masked_data" => "true"}})
       |> render_submit()
 
       assert reload(tenant).allow_filter_on_masked_data
+      assert has_element?(view, @switch <> "[checked]")
 
-      edit_masking(view)
+      {:ok, view, _html} = privacy_page(conn, tenant)
       assert has_element?(view, @switch <> "[checked]")
     end
   end

@@ -1,6 +1,6 @@
 defmodule AlterneraProxyWeb.TenantShow.SettingsTabBodyTransformationsTest do
   @moduledoc """
-  The body transformations switch and its cost box on the Proxy Settings card.
+  The body transformations switch and its cost box on the Settings page.
   """
 
   use AlterneraProxyWeb.ConnCase, async: true
@@ -35,16 +35,13 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabBodyTransformationsTest do
     "recording_mode" => "record_all",
     "retry_policy" => "safe",
     "enable_response_decompression" => "true",
-    "body_inspect_max_bytes" => "1048576"
+    "body_inspect_max_bytes" => "1048576",
+    # What an unticked box posts: the hidden "false" before it.
+    "body_transformations_enabled" => "false"
   }
 
   defp open_proxy_form(conn, tenant) do
-    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-
-    view
-    |> element("button[phx-click='edit_section'][phx-value-section='proxy']")
-    |> render_click()
-
+    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=settings")
     view
   end
 
@@ -57,7 +54,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabBodyTransformationsTest do
 
     refute has_element?(
              view,
-             "#edit-proxy-form input[name='form[body_transformations_enabled]'][checked]"
+             "#tenant-settings-form input[name='form[body_transformations_enabled]'][checked]"
            )
 
     assert has_element?(view, "#tenant-settings-body-transformations-cost")
@@ -68,7 +65,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabBodyTransformationsTest do
     view = open_proxy_form(conn, tenant)
     component = with_target(view, "#settings-tab")
 
-    render_submit(component, "save_section", %{
+    render_submit(component, "save", %{
       "form" => Map.put(@params, "body_transformations_enabled", "true")
     })
 
@@ -78,16 +75,16 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabBodyTransformationsTest do
 
     assert has_element?(
              view,
-             "#edit-proxy-form input[name='form[body_transformations_enabled]'][checked]"
+             "#tenant-settings-form input[name='form[body_transformations_enabled]'][checked]"
            )
 
-    render_submit(with_target(view, "#settings-tab"), "save_section", %{"form" => @params})
+    render_submit(with_target(view, "#settings-tab"), "save", %{"form" => @params})
     assert stored(tenant).body_transformations_enabled == false
   end
 
-  test "the read-only card shows the switch", %{conn: conn, tenant: tenant} do
-    {:ok, _view, html} = live(conn, ~p"/tenants/#{tenant.id}")
-    assert html =~ "Body transformations"
+  test "the page names the switch", %{conn: conn, tenant: tenant} do
+    {:ok, _view, html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=settings")
+    assert html =~ "Allow body transformations"
   end
 
   describe "turning body transformations off" do
@@ -112,7 +109,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabBodyTransformationsTest do
     end
 
     defp submit_off(view) do
-      render_submit(with_target(view, "#settings-tab"), "save_section", %{"form" => @params})
+      render_submit(with_target(view, "#settings-tab"), "save", %{"form" => @params})
     end
 
     test "asks first, listing Refuse and Bypass pipelines apart", ctx do
@@ -144,7 +141,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabBodyTransformationsTest do
       refute has_element?(view, "#body-transformations-off-bypass-#{head.id}")
 
       assert stored(tenant).body_transformations_enabled == true
-      assert has_element?(view, "#edit-proxy-form")
+      assert has_element?(view, "#tenant-settings-unsaved", "unsaved change")
     end
 
     test "a list with Refuse pipelines only leaves the Bypass heading out", ctx do
@@ -178,7 +175,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabBodyTransformationsTest do
 
       assert cached == false
       refute has_element?(view, "#body-transformations-off-confirm")
-      refute has_element?(view, "#edit-proxy-form")
+      assert has_element?(view, "#tenant-settings-unsaved", "No unsaved changes")
     end
 
     test "Cancel saves nothing and keeps the form", %{conn: conn, user: user, tenant: tenant} do
@@ -190,7 +187,13 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabBodyTransformationsTest do
       view |> element("#body-transformations-off-cancel-button") |> render_click()
 
       refute has_element?(view, "#body-transformations-off-confirm")
-      assert has_element?(view, "#edit-proxy-form")
+      assert has_element?(view, "#tenant-settings-unsaved", "unsaved change")
+
+      refute has_element?(
+               view,
+               "#tenant-settings-form input[name='form[body_transformations_enabled]'][checked]"
+             )
+
       assert stored(tenant).body_transformations_enabled == true
     end
 
@@ -221,7 +224,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabBodyTransformationsTest do
 
     view = open_proxy_form(conn, tenant)
 
-    render_submit(with_target(view, "#settings-tab"), "save_section", %{
+    render_submit(with_target(view, "#settings-tab"), "save", %{
       "form" => Map.put(@params, "body_transformations_enabled", "true")
     })
 

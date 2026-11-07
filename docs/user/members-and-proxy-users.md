@@ -134,19 +134,19 @@ values. Over MCP, `add_tenant_member` and `update_member_role` take
 ## Members and roles [pro]
 
 Roles apply on every installation, but managing members needs the
-`multi_tenant` gate: the tab is shown only with it, and adding a member,
+`multi_tenant` gate: the tenant page's **Members** entry is shown only with it, and adding a member,
 changing a role and enabling or disabling one are refused without it.
 Removing a member is never gated at the API (the `remove_tenant_member`
 MCP tool, a JSON:API `DELETE`), so a tenant can shrink back to a single
-user after a licence lapse although the tab is gone. A direct link to
-the tab without the feature renders an empty tab body.
+user after a licence lapse although the entry is gone. A direct link to
+the page without the feature renders an empty page.
 
-A membership joins one user to one tenant with a role. The
-[**Tenant Members**](app:/tenants/{tenant}?tenants_tab=members) tab
+A membership joins one user to one tenant with a role. The tenant page's
+[**Members**](app:/tenants/{tenant}?tenants_tab=members) page
 lists them with **User**, **Role**, **Joined** (in your timezone) and
 **Actions**, ten rows per page, in the order the members joined. The
 email is struck through when the membership is disabled, and under it
-the tab marks a **Super Admin** account, a **Disabled** membership and
+the page marks a **Super Admin** account, a **Disabled** membership and
 an **Unverified** account that has not yet followed the link in its
 invitation or confirmation email (only while email is enabled). The
 list labels the roles **Administrator**, **Test Admin** and **Log
@@ -220,12 +220,12 @@ A proxy user is the identity a connection on the proxy port resolves
 to. It carries a **Display Name** (up to 100 characters, shown in logs
 and on exchanges), a generated username of the form
 `proxy_user_<16 hex digits>`, an **Active** flag, and the
-[authentication methods](#authentication-methods) below. The
-[**Proxy Users**](app:/tenants/{tenant}?tenants_tab=proxy) tab
+[authentication methods](#authentication-methods) below. The tenant page's
+[**Proxy users**](app:/tenants/{tenant}?tenants_tab=proxy) page
 (`?tenants_tab=proxy`) lists them with **Name** (display name, username,
 **Active** or **Inactive**), **Authentication**, **Usage** (**Requests
 (24h)** and **Last used**) and **Actions**, by display name, ten rows
-per page. The tab itself needs no licence. A row's actions are **Edit**,
+per page. The page itself needs no licence. A row's actions are **Edit**,
 **Deactivate** or **Activate** (pause and play icons) and **Delete**.
 
 The **Authentication** column shows one badge per method (**Password**,
@@ -301,7 +301,9 @@ Three further switches, all off by default:
   `ALTERNERA-PROXY-TEST-CREATE`, `-UPDATE` and `-DELETE` headers
   ([creating tests with headers](tests.md#creating-tests-with-headers));
   without it those are ordinary request headers. The tenant's
-  **Auto-Mock Headers** switches have to be on as well. Switch it on for
+  **Auto-mock headers** switches (on the
+  [**Auto-mock and staleness**](app:/tenants/{tenant}?tenants_tab=automock)
+  page) have to be on as well. Switch it on for
   the user a test suite or a recording session runs as, not for the
   users ordinary clients share: whoever holds the credential can then
   overwrite and delete mocks. Such a user shows a **Test control** badge
@@ -595,7 +597,7 @@ SHA-256 fingerprint, which must be unique across the whole
 installation, and never validates the chain — the issuer is irrelevant,
 so a self-signed certificate works. The **Access Certificates** section
 sits above the list on the
-[**Proxy Users**](app:/tenants/{tenant}?tenants_tab=proxy) tab, because
+[**Proxy users**](app:/tenants/{tenant}?tenants_tab=proxy) page, because
 certificates are registered first and assigned to a proxy user
 afterwards; an **Unassigned** certificate authenticates as nobody.
 
@@ -649,7 +651,7 @@ rule existed is not covered by it.
 A new certificate can be bound while it is created, through the **Proxy
 User** select of the Register and Generate dialogs. A certificate that
 already exists has no such select: open **Edit** on the
-[**Proxy Users**](app:/tenants/{tenant}?tenants_tab=proxy) list and tick
+[**Proxy users**](app:/tenants/{tenant}?tenants_tab=proxy) list and tick
 it in the **Client certificate** picker, which lists the unassigned
 certificates plus the ones already bound to that user. Unticking one
 releases it back to **Unassigned**; it is not deleted.

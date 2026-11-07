@@ -46,6 +46,7 @@ defmodule AlterneraProxyWeb.Workbench.ProxyUserItem do
   require Logger
 
   import AlterneraProxyWeb.Components.EnabledSwitch, only: [enabled_switch: 1, switch_button: 1]
+  import AlterneraProxyWeb.Components.SectionJump, only: [section_jump: 1]
 
   alias AlterneraProxy.Accounts.ProxyUser
   alias AlterneraProxyWeb.TenantShow.ProxyUserForm
@@ -934,26 +935,16 @@ defmodule AlterneraProxyWeb.Workbench.ProxyUserItem do
       <.reveal :if={@state.reveal} state={@state} prefix={@dom_prefix} myself={@myself} />
 
       <div class="mt-4 grid gap-6 sm:grid-cols-[9rem_minmax(0,1fr)]">
-        <nav
-          aria-label="Sections"
-          class="hidden sm:block sm:sticky sm:top-0 self-start space-y-0.5"
-        >
-          <button
+        <.section_jump>
+          <:item
             :for={{id, label} <- @sections}
-            type="button"
             id={@dom_prefix <> "nav-" <> id}
-            phx-click={JS.dispatch("alternera:scroll-into-view", to: "#" <> @dom_prefix <> id)}
-            class={[
-              "block w-full text-left px-2 py-1.5 rounded text-sm hover:bg-gray-100 dark:hover:bg-gray-700/60",
-              if(id == "delete",
-                do: "text-red-700 dark:text-red-300",
-                else: "text-gray-600 dark:text-gray-300"
-              )
-            ]}
+            to={"#" <> @dom_prefix <> id}
+            danger={id == "delete"}
           >
             {label}
-          </button>
-        </nav>
+          </:item>
+        </.section_jump>
 
         <div class="min-w-0 divide-y divide-gray-200 dark:divide-gray-700">
           <.sign_in_section state={@state} methods={@methods} prefix={@dom_prefix} myself={@myself} />

@@ -12,7 +12,7 @@ Every request carries an API key as a Bearer token:
 Authorization: Bearer apikey_[your-api-key-here]
 ```
 
-Keys are generated on **Settings → API & Integration** and shown once. The
+Keys are generated on **Settings → Your API keys** and shown once. The
 Client-Id/Client-Secret headers authenticate proxy users, not the API.
 
 ## Base URL

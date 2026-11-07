@@ -2,9 +2,9 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabBodyCapMaximaTest do
   @moduledoc """
   The body matching cap and the body inspection cap have a maximum
   (`Settings.Defaults.body_match_max_bytes_ceiling/0`, 1 MiB, and
-  `body_inspect_max_bytes_ceiling/0`, 2 MiB). The inputs on the Proxy
-  Settings card advertise it, the help text names it, and a save above it
-  shows the resource's error in the card and stores nothing.
+  `body_inspect_max_bytes_ceiling/0`, 2 MiB). The inputs on the Settings
+  page advertise it, the help text names it, and a save above it shows the
+  resource's error in the section and stores nothing.
   """
 
   use AlterneraProxyWeb.ConnCase, async: true
@@ -21,18 +21,13 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabBodyCapMaximaTest do
   end
 
   defp open_proxy_form(conn, tenant) do
-    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-
-    view
-    |> element("button[phx-click='edit_section'][phx-value-section='proxy']")
-    |> render_click()
-
+    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=settings")
     view
   end
 
   defp save(view, params) do
     view
-    |> form("#edit-proxy-form", %{"form" => params})
+    |> form("#tenant-settings-form", %{"form" => params})
     |> render_submit()
   end
 
@@ -48,13 +43,13 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabBodyCapMaximaTest do
 
     assert has_element?(
              view,
-             "#edit-proxy-form input#tenant-settings-body-match-max-bytes" <>
+             "#tenant-settings-form input#tenant-settings-body-match-max-bytes" <>
                "[min='1'][max='#{Defaults.body_match_max_bytes_ceiling()}']"
            )
 
     assert has_element?(
              view,
-             "#edit-proxy-form input#tenant-settings-body-inspect-max-bytes" <>
+             "#tenant-settings-form input#tenant-settings-body-inspect-max-bytes" <>
                "[min='0'][max='#{Defaults.body_inspect_max_bytes_ceiling()}']"
            )
   end
@@ -62,15 +57,18 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabBodyCapMaximaTest do
   test "the help text of each input names its maximum", %{conn: conn, tenant: tenant} do
     view = open_proxy_form(conn, tenant)
 
+    assert has_element?(view, "#tenant-settings-body-match-max-bytes-help", "1 MiB")
+    assert has_element?(view, "#tenant-settings-body-inspect-max-bytes-help", "2 MiB")
+
     assert has_element?(
              view,
-             "#tenant-settings-body-match-max-bytes-help",
+             "#tenant-settings-body-match-max-bytes-setting-more",
              "maximum 1,048,576"
            )
 
     assert has_element?(
              view,
-             "#tenant-settings-body-inspect-max-bytes-help",
+             "#tenant-settings-body-inspect-max-bytes-setting-more",
              "maximum 2,097,152"
            )
   end
@@ -86,7 +84,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabBodyCapMaximaTest do
 
     assert has_element?(view, "#edit-proxy-form-error", "body_inspect_max_bytes")
     assert has_element?(view, "#edit-proxy-form-error", "2097152")
-    assert has_element?(view, "#edit-proxy-form")
+    assert has_element?(view, "#tenant-settings-body-inspect-max-bytes[value='3000000']")
 
     saved = stored(tenant)
     assert saved.body_inspect_max_bytes == 1_048_576
@@ -114,7 +112,8 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabBodyCapMaximaTest do
       "body_match_max_bytes" => to_string(Defaults.body_match_max_bytes_ceiling())
     })
 
-    refute has_element?(view, "#edit-proxy-form")
+    refute has_element?(view, "#edit-proxy-form-error")
+    assert has_element?(view, "#tenant-settings-unsaved", "No unsaved changes")
 
     saved = stored(tenant)
     assert saved.body_inspect_max_bytes == 2_097_152

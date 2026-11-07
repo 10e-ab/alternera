@@ -123,7 +123,7 @@ which is what the MCP tool and the JSON:API route used to do) and whose
 after-action materialises the CA files, refreshes the
 settings cache and reconciles the warning, best-effort and logged rather
 than fatal, since the row is the source of truth and the signing path
-re-materialises on demand. The certificates tab, the MCP certificate
+re-materialises on demand. The Domain certificates page (`tenants_tab=certificates`), the MCP certificate
 tools, the JSON:API `activate` route and the provisioner therefore all get
 the same result from one `Ash.update`. The action also refuses an
 uploaded CA whose `ca_key_pem_encrypted` is `nil`: such a row can be
@@ -157,7 +157,7 @@ activation's sibling deactivation runs through `Ash.bulk_update/4` with the
 `[:atomic]` strategy, so a change carrying hooks would either be skipped on
 the atomic path or, with `require_atomic? false`, break that bulk update; a
 notification is orthogonal to the strategy and is held until the
-transaction closes. The certificates tab used to do this itself and the MCP
+transaction closes. The certificates page used to do this itself and the MCP
 tools and the JSON:API routes did not do it at all, which left a
 deactivated CA in both caches, intercepting traffic it no longer had the
 right to intercept, and a deleted CA's key material on disk. The
@@ -169,7 +169,7 @@ the certificate expiry checker reconciles the warning as a safety net.
 
 `:destroy` refuses the tenant's *active* CA outright — deactivate it first.
 Destroying it would drop the tenant to full HTTPS passthrough without the
-warning a deactivation raises, which is why the certificates tab has always
+warning a deactivation raises, which is why the certificates page has always
 hidden Delete on that row; the refusal is what tells the MCP tool and the
 JSON:API route the same thing. `Changes.RefuseDestroyingActiveCertificate`
 re-reads the row inside the destroy's own transaction with `FOR UPDATE`
@@ -248,7 +248,7 @@ fails with `{:generation_failed, _}` like any other signing error. Such a
 key is also refused at the door: `SSL.CaUploadValidation` checks an
 uploaded CA before it is stored (the certificate carries `CA:TRUE`; the
 key, when given, is unencrypted, RSA or EC, and the certificate's own).
-The Certificates tab is the only way to upload a CA, so that is where the
+The Domain certificates page is the only way to upload a CA, so that is where the
 check runs; a row stored before it existed is what the deadline and
 `-passin` are for.
 
@@ -490,7 +490,7 @@ What happens to a removed root that is still trusted follows
   severity `:error`, raised while the list is not empty and resolved when
   it is; one for the installation, and one per tenant for the flagged
   roots that tenant still trusts (`TrustStore.flagged/2`), linking to its
-  SSL Verification tab. It runs in the loader after every rebuild, a
+  Verification page (`tenants_tab=ssl_verification`). It runs in the loader after every rebuild, a
   write's included, with the snapshot the rebuild replaced; every tenant
   is visited when `flagged` changed or on a first read, otherwise only the
   tenants with rows of their own in either snapshot. A fingerprint the stored notification's

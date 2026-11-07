@@ -553,7 +553,7 @@ defmodule AlterneraProxy.MaskedSearch do
             Logger.warning(
               "[MaskedSearch] Mask pattern uses syntax Postgres may read differently " <>
                 "(#{reason}); search excludes what Postgres matches, which can be less " <>
-                "than the screen masks. Re-save it under Data Masking Settings. " <>
+                "than the screen masks. Re-save it on the tenant's Privacy page. " <>
                 "pattern=#{inspect(pattern)}"
             )
 
@@ -566,7 +566,7 @@ defmodule AlterneraProxy.MaskedSearch do
             # it is fixed.
             Logger.warning(
               "[MaskedSearch] Mask pattern is not a valid Postgres regex and is NOT " <>
-                "excluded from search; fix it under Data Masking Settings. " <>
+                "excluded from search; fix it on the tenant's Privacy page. " <>
                 "pattern=#{inspect(pattern)}, reason=#{inspect(postgres_reason)}"
             )
 
@@ -613,12 +613,12 @@ defmodule AlterneraProxy.MaskedSearch do
           :warning,
           "A masked body pattern cannot be kept out of search",
           "Search cannot exclude what these patterns mask on screen, so a masked " <>
-            "value may be confirmed by searching for it. Open Data Masking Settings, " <>
+            "value may be confirmed by searching for it. Open Privacy, " <>
             "edit the body patterns and save; the form names what to change.\n" <> lines,
           tenant_id: tenant_id,
           category: :security,
-          link: "/tenants/#{tenant_id}?tenants_tab=settings",
-          link_text: "Data Masking Settings",
+          link: "/tenants/#{tenant_id}?tenants_tab=privacy",
+          link_text: "Privacy",
           metadata: %{"patterns" => Enum.map(problems, fn {pattern, _} -> pattern end)}
         )
 

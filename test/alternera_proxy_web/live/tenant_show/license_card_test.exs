@@ -1,6 +1,6 @@
 defmodule AlterneraProxyWeb.TenantShow.LicenseCardTest do
   @moduledoc """
-  The tenant page's Configuration tab carries the installation's licence
+  The tenant page's Overview carries the installation's licence
   card — the one place a Free-mode admin can reach it, and where
   `Workers.LicenseExpiryChecker` links to.
 
@@ -38,27 +38,27 @@ defmodule AlterneraProxyWeb.TenantShow.LicenseCardTest do
     {:ok, conn: log_in_user(conn, user), tenant: tenant, priv: priv}
   end
 
-  defp settings_path(tenant), do: ~p"/tenants/#{tenant.id}?tenants_tab=settings"
+  defp overview_path(tenant), do: ~p"/tenants/#{tenant.id}?tenants_tab=overview"
 
   # The page navigates to its own `current_uri`, which also carries the
   # AdminReturn stamp (`admin_tenant=`), so match the parts that matter.
-  defp assert_back_on_settings(view, tenant) do
+  defp assert_back_on_overview(view, tenant) do
     {path, flash} = assert_redirect(view)
     assert path =~ "/tenants/#{tenant.id}?"
-    assert path =~ "tenants_tab=settings"
+    assert path =~ "tenants_tab=overview"
     flash
   end
 
-  defp open_settings(conn, tenant) do
-    {:ok, view, _html} = live(conn, settings_path(tenant))
+  defp open_overview(conn, tenant) do
+    {:ok, view, _html} = live(conn, overview_path(tenant))
     assert has_element?(view, "#license-card")
-    # The tenant's own settings still render below the card.
-    assert has_element?(view, "[data-section='pool_tuning']")
+    # The tenant's own basic information still renders beside the card.
+    assert has_element?(view, "#settings-card-basic")
     view
   end
 
-  test "the card sits at the top of the Configuration tab", %{conn: conn, tenant: tenant} do
-    view = open_settings(conn, tenant)
+  test "the card sits on the Overview", %{conn: conn, tenant: tenant} do
+    view = open_overview(conn, tenant)
 
     assert has_element?(view, ~s(#license-state[data-state="none"]), "Free mode")
     assert has_element?(view, "#license-free-mode")
@@ -72,7 +72,7 @@ defmodule AlterneraProxyWeb.TenantShow.LicenseCardTest do
     priv: priv
   } do
     tenant_admin = create_user(%{current_tenant_id: tenant.id})
-    {:ok, view, _html} = live(log_in_user(build_conn(), tenant_admin), settings_path(tenant))
+    {:ok, view, _html} = live(log_in_user(build_conn(), tenant_admin), overview_path(tenant))
 
     assert has_element?(view, "#license-card")
     refute has_element?(view, "#license-key")
@@ -91,19 +91,21 @@ defmodule AlterneraProxyWeb.TenantShow.LicenseCardTest do
     tenant: tenant
   } do
     Licensing.put_test_override(:pro_edition, false)
-    {:ok, view, _html} = live(conn, settings_path(tenant))
+    {:ok, view, _html} = live(conn, overview_path(tenant))
 
     refute has_element?(view, "#license-card")
-    assert has_element?(view, "[data-section='pool_tuning']")
+    assert has_element?(view, "#settings-card-basic")
   end
 
   test "the card is not on the other tabs", %{conn: conn, tenant: tenant} do
-    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=certificates")
-    refute has_element?(view, "#license-card")
+    for tab <- ~w(settings certificates) do
+      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=#{tab}")
+      refute has_element?(view, "#license-card")
+    end
   end
 
   test "Verify shows the licensee without storing", %{conn: conn, tenant: tenant, priv: priv} do
-    view = open_settings(conn, tenant)
+    view = open_overview(conn, tenant)
 
     view
     |> form("#license-form", license: %{key: LicenseFixtures.token(priv)})
@@ -124,23 +126,23 @@ defmodule AlterneraProxyWeb.TenantShow.LicenseCardTest do
     priv: priv
   } do
     key = LicenseFixtures.token(priv)
-    view = open_settings(conn, tenant)
+    view = open_overview(conn, tenant)
 
     view |> form("#license-form", license: %{key: key}) |> render_submit()
 
-    flash = assert_back_on_settings(view, tenant)
+    flash = assert_back_on_overview(view, tenant)
     assert flash["info"] =~ "licensed to Acme AB until 2030-01-01"
     assert {:ok, ^key} = Store.fetch_key()
     assert Licensing.pro?()
 
-    view = open_settings(conn, tenant)
+    view = open_overview(conn, tenant)
     assert has_element?(view, ~s(#license-state[data-state="valid"]), "Licensed")
     assert has_element?(view, "#license-name", "Acme AB")
     assert has_element?(view, "#license-remove")
   end
 
   test "Save of a bad key shows why and stores nothing", %{conn: conn, tenant: tenant} do
-    view = open_settings(conn, tenant)
+    view = open_overview(conn, tenant)
 
     view |> form("#license-form", license: %{key: "RPL1-not-a-real-key"}) |> render_submit()
 
@@ -156,17 +158,17 @@ defmodule AlterneraProxyWeb.TenantShow.LicenseCardTest do
     priv: priv
   } do
     assert {:ok, _license} = Licensing.install_key(LicenseFixtures.token(priv))
-    view = open_settings(conn, tenant)
+    view = open_overview(conn, tenant)
     assert has_element?(view, ~s(#license-state[data-state="valid"]))
 
     view |> element("#license-remove") |> render_click()
 
-    flash = assert_back_on_settings(view, tenant)
+    flash = assert_back_on_overview(view, tenant)
     assert flash["info"] =~ "License removed"
     assert {:ok, nil} = Store.fetch_key()
     refute Licensing.pro?()
 
-    view = open_settings(conn, tenant)
+    view = open_overview(conn, tenant)
     assert has_element?(view, ~s(#license-state[data-state="none"]), "Free mode")
   end
 end

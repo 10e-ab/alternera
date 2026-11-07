@@ -1,6 +1,6 @@
 defmodule AlterneraProxyWeb.TenantShow.SettingsTabBodyMatchingTest do
   @moduledoc """
-  The body matching switch and its cap on the Proxy Settings card, next to
+  The body matching switch and its cap on the Settings page, next to
   the body inspection cap they are independent of.
   """
 
@@ -26,12 +26,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabBodyMatchingTest do
   }
 
   defp open_proxy_form(conn, tenant) do
-    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-
-    view
-    |> element("button[phx-click='edit_section'][phx-value-section='proxy']")
-    |> render_click()
-
+    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=settings")
     view
   end
 
@@ -43,21 +38,21 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabBodyMatchingTest do
   } do
     view = open_proxy_form(conn, tenant)
 
-    assert has_element?(view, "#edit-proxy-form input[name='form[body_matching_enabled]']")
+    assert has_element?(view, "#tenant-settings-form input[name='form[body_matching_enabled]']")
 
     refute has_element?(
              view,
-             "#edit-proxy-form input[name='form[body_matching_enabled]'][checked]"
+             "#tenant-settings-form input[name='form[body_matching_enabled]'][checked]"
            )
 
     assert has_element?(
              view,
-             "#edit-proxy-form input[name='form[body_match_max_bytes]'][min='1'][value='65536']"
+             "#tenant-settings-form input[name='form[body_match_max_bytes]'][min='1'][value='65536']"
            )
 
     assert has_element?(
              view,
-             "#edit-proxy-form input[name='form[body_inspect_max_bytes]'][value='1048576']"
+             "#tenant-settings-form input[name='form[body_inspect_max_bytes]'][value='1048576']"
            )
 
     assert has_element?(view, "#tenant-settings-body-matching-cost")
@@ -71,7 +66,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabBodyMatchingTest do
     params =
       Map.merge(@params, %{"body_matching_enabled" => "true", "body_match_max_bytes" => "4096"})
 
-    render_submit(component, "save_section", %{"form" => params})
+    render_submit(component, "save", %{"form" => params})
 
     saved = stored(tenant)
     assert saved.body_matching_enabled == true
@@ -88,14 +83,13 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabBodyMatchingTest do
 
     assert has_element?(
              view,
-             "#edit-proxy-form input[name='form[body_matching_enabled]'][checked]"
+             "#tenant-settings-form input[name='form[body_matching_enabled]'][checked]"
            )
 
-    # An unticked checkbox sends no key at all. The test client merges the
-    # DOM's checked boxes back into a form-level event, so the event goes
-    # straight to the component.
-    component = with_target(view, "#settings-tab")
-    render_submit(component, "save_section", %{"form" => @params})
+    # An unticked box posts the hidden "false" before it.
+    view
+    |> form("#tenant-settings-form", %{"form" => %{"body_matching_enabled" => "false"}})
+    |> render_submit()
 
     assert stored(tenant).body_matching_enabled == false
   end
@@ -109,20 +103,20 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabBodyMatchingTest do
 
     assert has_element?(
              view,
-             "#edit-proxy-form input[name='form[body_match_max_bytes]'][value='1024']"
+             "#tenant-settings-form input[name='form[body_match_max_bytes]'][value='1024']"
            )
 
     component = with_target(view, "#settings-tab")
 
-    render_submit(component, "save_section", %{
+    render_submit(component, "save", %{
       "form" => Map.put(@params, "body_match_max_bytes", "")
     })
 
     assert stored(tenant).body_match_max_bytes == 65_536
   end
 
-  test "the read-only card shows the switch and both caps", %{conn: conn, tenant: tenant} do
-    {:ok, _view, html} = live(conn, ~p"/tenants/#{tenant.id}")
+  test "the page names the switch and both caps", %{conn: conn, tenant: tenant} do
+    {:ok, _view, html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=settings")
 
     assert html =~ "Body matching cap"
     assert html =~ "Body inspection cap"

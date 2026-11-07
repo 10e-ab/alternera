@@ -1,9 +1,9 @@
 defmodule AlterneraProxyWeb.TenantShow.SettingsTabTreeViewsTest do
   @moduledoc """
-  The Tree views card edits the default Organize by of the Tests, Pipelines
-  and Search trees. The Tests default stays in the testing field group, so
-  the Testing card must no longer submit it: a save there would otherwise
-  clear it.
+  The Tree views section of the Display page edits the default Organize by
+  of the Tests, Pipelines and Search trees. The Tests default stays in the
+  testing field group, so the Auto-mock and staleness page must not submit
+  it: a save there would otherwise clear it.
   """
 
   use AlterneraProxyWeb.ConnCase, async: true
@@ -19,11 +19,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabTreeViewsTest do
   end
 
   test "saving the card stores each list's keys in order", %{conn: conn, tenant: tenant} do
-    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-
-    view
-    |> element("button[phx-click='edit_section'][phx-value-section='tree_views']")
-    |> render_click()
+    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=display")
 
     assert has_element?(
              view,
@@ -31,7 +27,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabTreeViewsTest do
            )
 
     view
-    |> form("#edit-tree-views-form",
+    |> form("#tenant-settings-form",
       form: %{
         "default_test_organize_by" => "api, resource",
         "default_pipeline_organize_by" => " app ,endpoint",
@@ -46,18 +42,23 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabTreeViewsTest do
     assert stored.default_search_organize_by == ["host", "status"]
   end
 
-  test "a Testing card save keeps the Tests default", %{conn: conn, tenant: tenant} do
-    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+  test "an Auto-mock and staleness save keeps the Tests default", %{
+    conn: conn,
+    tenant: tenant
+  } do
+    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=automock")
+
+    refute has_element?(
+             view,
+             "#tenant-settings-form input[name='form[default_test_organize_by]']"
+           )
 
     view
-    |> element("button[phx-click='edit_section'][phx-value-section='testing']")
-    |> render_click()
+    |> form("#tenant-settings-form", %{"form" => %{"strip_mock_response_headers" => "x-strip"}})
+    |> render_submit()
 
-    refute has_element?(view, "#edit-testing-form input[name='form[default_test_organize_by]']")
-
-    view |> form("#edit-testing-form") |> render_submit()
-
-    assert Ash.get!(Tenant, tenant.id, authorize?: false).default_test_organize_by ==
-             ["host", "path", "method"]
+    stored = Ash.get!(Tenant, tenant.id, authorize?: false)
+    assert stored.strip_mock_response_headers == ["x-strip"]
+    assert stored.default_test_organize_by == ["host", "path", "method"]
   end
 end

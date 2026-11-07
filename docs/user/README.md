@@ -123,7 +123,7 @@ gallery at the bottom of the page rather than next to the text.
 ```markdown
 Open the [**HTTP**](app:/monitor?monitor_tab=http) tab of the monitor.
 Proxy users are managed on the tenant's
-[**Proxy Users**](app:/tenants/{tenant}?tenants_tab=proxy) tab.
+[**Proxy users**](app:/tenants/{tenant}?tenants_tab=proxy) page.
 ```
 
 - `app:/path?tab_param=id` becomes `/path?tab_param=id`, navigated live

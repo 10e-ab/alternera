@@ -1,7 +1,7 @@
 defmodule AlterneraProxyWeb.TenantShow.StatCardsTest do
   @moduledoc """
-  The Requests stat card used to sit at 0 until the Storage tab had loaded
-  its partition estimates; now the card counts on mount, from the same
+  The requests count in the header used to sit at 0 until the Storage tab had loaded
+  its partition estimates; now the count is there on mount, from the same
   pg_class estimate the Storage tab shows.
   """
 
@@ -70,7 +70,8 @@ defmodule AlterneraProxyWeb.TenantShow.StatCardsTest do
 
     # The stats arrive by message from a Task, which render_async does not
     # track, so poll the card.
-    assert render_until(view, "#stat-card-requests", ~r/>\s*3\s*</) =~ ~r/>\s*3\s*</
+    assert render_until(view, "#stat-card-requests", ~r/>\s*3 requests\s*</) =~
+             ~r/>\s*3 requests\s*</
   end
 
   defp render_until(view, selector, needle, attempts \\ 40) do

@@ -1,6 +1,7 @@
 defmodule AlterneraProxyWeb.SupportedProxyHeadersTest do
   @moduledoc """
-  The tenant settings page documents the auto-mock headers. It is the only
+  The tenant page's Auto-mock and staleness page documents the auto-mock
+  headers. It is the only
   in-product reference for them, so a header that ships without a line here is
   a header nobody discovers.
   """
@@ -26,7 +27,7 @@ defmodule AlterneraProxyWeb.SupportedProxyHeadersTest do
   end
 
   test "every control header the proxy honours is listed", %{conn: conn, tenant: tenant} do
-    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tab=settings")
+    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=automock")
 
     html = render(view)
 

@@ -658,8 +658,8 @@ problem), else 502; 413 for a request body over a
 for `pipelines_unavailable`; 502 for every other error. A Validate JSON step's
 400 reaches the client only through an On error.
 
-The tenant's **Pipeline error detail** on the
-[**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings) card
+The tenant's **Pipeline error detail**, on the **Resilience** card of the
+[**Settings**](app:/tenants/{tenant}?tenants_tab=settings) page,
 decides what else the answer names ([Protocol](tenant-settings.md#protocol)),
 unless a [Configuration](#the-configuration-plugin) step that ran before
 the failing step set its **Error answer detail**, which replaces it for
@@ -1120,8 +1120,8 @@ runs on the head and reads the variable unset.
 ### Tenant variables and secrets [pro]
 
 A step can use the tenant's own
-[variables](variables-and-auth-profiles.md), stored once on the
-[**Variables**](app:/tenants/{tenant}?tenants_tab=variables) tab, so a
+[variables](variables-and-auth-profiles.md), stored once on the tenant's
+[**Variables**](app:/tenants/{tenant}?tenants_tab=variables) page, so a
 service's address or credential lives there instead of in the pipeline.
 A reference names the variable in double braces, and its kind says which
 kind of variable it reads:
@@ -1566,8 +1566,8 @@ Methods**.
 
 The three body conditions work as they do on a
 [mock or spy](tests.md#body-conditions), and like those they hold only
-while the tenant's **Allow body matching** is on in
-[**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings); while
+while the tenant's **Allow body matching** is on in the tenant's
+[**Settings**](app:/tenants/{tenant}?tenants_tab=settings); while
 it is off a pipeline with one never applies, and the editor says so under
 the conditions.
 
@@ -1850,8 +1850,8 @@ malformed body.
 
 Body steps of every plugin (a Transform body action, a Script that
 reads or writes a body, a Validate JSON) run only while the tenant's **Allow
-body transformations** is on (the default for a new tenant) in
-[**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings); while
+body transformations** is on (the default for a new tenant) in the
+tenant's [**Settings**](app:/tenants/{tenant}?tenants_tab=settings); while
 it is off they fail or are skipped as below, and a step that failed
 because of it links there from the preview and the executions. A held
 body is expensive: it is kept up to the tenant's **Body inspection
@@ -2061,7 +2061,7 @@ and `yes`/`no`, and a string of digits is read as a number.
   the bodies the exchange's body steps hold ([body size](#body-size)),
   not for the response of a [Request](plugin-request.md) step's call.
 - **Large bodies** replaces the tenant's
-  [**Large Payload File Storage**](tenant-settings.md#recording) domains:
+  [**Large payload file storage**](tenant-settings.md#recording) domains:
   how a body over the inline threshold (64 KB unless the installation
   sets another), and the copy a body step rewrote, is recorded. **Record
   in full to a file** (`file`) keeps the whole body in the body storage
@@ -2928,7 +2928,7 @@ A card's parts:
   pipeline](plugin-call.md). An [Authorize](plugin-authorize.md) step
   has no form: it links to the tenant's
   [**Authorization**](app:/tenants/{tenant}?tenants_tab=authorization)
-  tab. A Call step's **Pipeline** lists the tenant's other pipelines and
+  page. A Call step's **Pipeline** lists the tenant's other pipelines and
   warns when the called one calls this one back ("Calls back into this
   pipeline …"). No step has a direction field: its section sets it.
 - **Advanced**: **On failure**, **on failure: fail** (the default) or
@@ -3213,7 +3213,7 @@ the steps left them.
 Under a body the recording kept only in part, a note says how to get
 all of it: **Call upstream now** for the preview at once; for the next
 recording, add the host to the tenant's
-[**Large Payload File Storage**](app:/tenants/{tenant}?tenants_tab=settings)
+[**Large payload file storage**](app:/tenants/{tenant}?tenants_tab=storage)
 domains or, where [the Configuration plugin](#the-configuration-plugin)
 is available, a Configuration step in Before with **Large bodies** set to
 **Record in full to a file**, then send the request again.

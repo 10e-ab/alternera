@@ -114,7 +114,7 @@ defmodule AlterneraProxy.Workers.LicenseExpiryCheckerTest do
       n = active(nil)
       assert n.title == "License key rejected"
       assert n.category == :license
-      assert n.link == "/tenants/#{admin.current_tenant_id}?tenants_tab=settings"
+      assert n.link == "/tenants/#{admin.current_tenant_id}?tenants_tab=overview"
       refute active(tenant.id)
     end
 

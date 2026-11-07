@@ -44,7 +44,7 @@ defmodule AlterneraProxyWeb.TenantShow.UsagePlansTabTest do
   end
 
   defp open_tab(conn, tenant) do
-    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=reverse_sites")
+    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=usage_plans")
     view
   end
 
@@ -175,16 +175,18 @@ defmodule AlterneraProxyWeb.TenantShow.UsagePlansTabTest do
       assert [_plan] = stored_plans(tenant)
     end
 
-    test "a new plan shows in the site and issuer forms at once", %{conn: conn, tenant: tenant} do
+    test "a new plan shows in the site and issuer forms", %{conn: conn, tenant: tenant} do
       view = open_tab(conn, tenant)
       view |> element("#new-usage-plan") |> render_click()
       submit(view, %{"name" => "Fresh", "quota_requests" => "100", "quota_period" => "day"})
 
       [plan] = stored_plans(tenant)
 
+      view |> element("#tenant-nav-caller_sign_in") |> render_click()
       view |> element("#new-trusted-issuer") |> render_click()
       assert has_element?(view, "#trusted-issuer-unmapped-usage-plan option[value='#{plan.id}']")
 
+      view |> element("#tenant-nav-reverse_sites") |> render_click()
       view |> element("#new-reverse-site") |> render_click()
       view |> element("#reverse-site-sign-in-required") |> render_click()
       assert has_element?(view, "#reverse-site-default-usage-plan option[value='#{plan.id}']")

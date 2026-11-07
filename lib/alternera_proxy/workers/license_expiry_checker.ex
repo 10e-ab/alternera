@@ -134,7 +134,7 @@ defmodule AlterneraProxy.Workers.LicenseExpiryChecker do
     else
       case Admin.super_admin() do
         {:ok, %{current_tenant_id: tenant_id}} when is_binary(tenant_id) ->
-          "/tenants/#{tenant_id}?tenants_tab=settings"
+          "/tenants/#{tenant_id}?tenants_tab=overview"
 
         _ ->
           "/"

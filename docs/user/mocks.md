@@ -56,8 +56,8 @@ enabled condition must hold. Condition values may contain
 on a mock, a spy and a [pipeline](pipelines.md#conditions).
 
 The three Request Body conditions are evaluated only when **Allow body
-matching** is on in the tenant's
-[**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings) (off
+matching** is on in the **Protocols and bodies** card of the tenant's
+[**Settings**](app:/tenants/{tenant}?tenants_tab=settings) page (off
 by default). They also need another condition or an exact host, and they
 make the proxy hold the request body in memory before the upstream sees
 the request: see [Body conditions](tests.md#body-conditions).

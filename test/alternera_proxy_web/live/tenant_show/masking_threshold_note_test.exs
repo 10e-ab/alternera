@@ -16,12 +16,7 @@ defmodule AlterneraProxyWeb.TenantShow.MaskingThresholdNoteTest do
   end
 
   test "the large-payload notes name the installation setting", %{conn: conn, tenant: tenant} do
-    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-
-    # The info box belongs to the masking edit form.
-    view
-    |> element("button[phx-click='edit_section'][phx-value-section='masking']")
-    |> render_click()
+    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=privacy")
 
     html = render(view)
 

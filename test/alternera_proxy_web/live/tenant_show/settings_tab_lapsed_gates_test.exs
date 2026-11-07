@@ -2,11 +2,11 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabLapsedGatesTest do
   @moduledoc """
   A write that moves a gated field back to its free-tier default is never
   gated, so a tenant whose licence lapsed is not locked in. The Ash policies
-  honoured that; the settings page did not — it hid the Rate Limiting card and
+  honoured that; the settings page did not — it hid the Rate limits card and
   the bridging policy, while the stored values kept applying on the data plane.
 
   Unlicensed + a stored non-default value now renders the values read-only
-  with a reset; unlicensed + defaults stays hidden; editing stays refused.
+  with a reset; unlicensed + defaults stays hidden; saving stays refused.
   """
 
   use AlterneraProxyWeb.ConnCase, async: true
@@ -21,6 +21,11 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabLapsedGatesTest do
     user = create_user(%{current_tenant_id: tenant.id})
     {:ok, conn: log_in_user(conn, user), tenant: tenant}
   end
+
+  defp rate_limits_page(conn, tenant),
+    do: live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=rate_limits")
+
+  defp settings_page(conn, tenant), do: live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=settings")
 
   defp put_features(features), do: Licensing.put_test_override(:features, features)
 
@@ -52,14 +57,14 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabLapsedGatesTest do
 
       put_features(%{rate_limiting: false})
 
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+      {:ok, view, _html} = rate_limits_page(conn, tenant)
 
       assert has_element?(view, "#rate-limits-card")
       assert has_element?(view, "#rate-limits-lapsed-notice")
-      assert has_element?(view, "#rate-limits-card", "Per Minute: 120")
+      assert has_element?(view, "#rate-limits-card", "120 per minute")
       assert has_element?(view, "#rate-limits-lapsed-persisted", "Per hour")
-      refute has_element?(view, "#edit-rate-limits")
-      refute has_element?(view, "#edit-rate-limits-form")
+      refute has_element?(view, "#tenant-settings-rate-limit-enabled")
+      refute has_element?(view, "input[name='form[rate_limit_http_per_minute]']")
 
       view |> element("#reset-rate-limits") |> render_click()
 
@@ -70,23 +75,29 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabLapsedGatesTest do
     test "the card stays hidden when every field is at its default", %{conn: conn, tenant: tenant} do
       put_features(%{rate_limiting: false})
 
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+      # The hidden page's address lands on the Overview.
+      assert {:error, {:live_redirect, %{to: to}}} = rate_limits_page(conn, tenant)
+      assert to =~ "tenants_tab=overview"
+
+      {:ok, view, _html} = live(conn, to)
 
       refute has_element?(view, "#rate-limits-card")
       refute has_element?(view, "#reset-rate-limits")
+      refute has_element?(view, "#tenant-nav-rate_limits")
     end
 
     test "editing stays refused, also as a direct event", %{conn: conn, tenant: tenant} do
       store!(tenant, %{rate_limit_enabled: true, rate_limit_http_per_minute: 120})
       put_features(%{rate_limiting: false})
 
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+      {:ok, view, _html} = rate_limits_page(conn, tenant)
 
       view
       |> with_target("#settings-tab")
-      |> render_click("edit_section", %{"section" => "rate_limits"})
+      |> render_submit("save", %{"form" => %{"rate_limit_http_per_minute" => "999"}})
 
-      refute has_element?(view, "#edit-rate-limits-form")
+      assert reload(tenant).rate_limit_http_per_minute == 120
+      assert has_element?(view, "#settings-error-rate-limits", "PRO license")
     end
 
     test "a save is refused when licensing lapses while the form is open", %{
@@ -96,13 +107,12 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabLapsedGatesTest do
       store!(tenant, %{rate_limit_enabled: true, rate_limit_http_per_minute: 120})
       put_features(%{rate_limiting: true})
 
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-      view |> element("#edit-rate-limits") |> render_click()
+      {:ok, view, _html} = rate_limits_page(conn, tenant)
 
       put_features(%{rate_limiting: false})
 
       view
-      |> form("#edit-rate-limits-form", %{"form" => %{"rate_limit_http_per_minute" => "999"}})
+      |> form("#tenant-settings-form", %{"form" => %{"rate_limit_http_per_minute" => "999"}})
       |> render_submit()
 
       assert reload(tenant).rate_limit_http_per_minute == 120
@@ -114,15 +124,16 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabLapsedGatesTest do
       store!(tenant, %{rate_limit_enabled: true, rate_limit_http_per_minute: 120})
       put_features(%{rate_limiting: true})
 
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+      {:ok, view, _html} = rate_limits_page(conn, tenant)
 
       assert has_element?(view, "#rate-limits-card")
-      assert has_element?(view, "#edit-rate-limits")
       refute has_element?(view, "#rate-limits-lapsed-notice")
       refute has_element?(view, "#reset-rate-limits")
 
-      view |> element("#edit-rate-limits") |> render_click()
-      assert has_element?(view, "#edit-rate-limits-form")
+      assert has_element?(
+               view,
+               "#tenant-settings-form input[name='form[rate_limit_http_per_minute]'][value='120']"
+             )
     end
 
     test "a direct reset event is refused and leaves the limits alone", %{
@@ -132,7 +143,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabLapsedGatesTest do
       store!(tenant, %{rate_limit_enabled: true, rate_limit_http_per_minute: 120})
       put_features(%{rate_limiting: true})
 
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+      {:ok, view, _html} = rate_limits_page(conn, tenant)
 
       view
       |> with_target("#settings-tab")
@@ -150,7 +161,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabLapsedGatesTest do
       store!(tenant, %{protocol_bridging: :explicit, allowed_protocol_bridges: [:h2_h2]})
       put_features(%{protocol_bridging: false})
 
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+      {:ok, view, _html} = settings_page(conn, tenant)
 
       assert has_element?(view, "#protocol-bridging-lapsed-notice")
       assert has_element?(view, "#settings-tab", "Explicit list")
@@ -170,7 +181,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabLapsedGatesTest do
     test "nothing is shown when the policy is at its default", %{conn: conn, tenant: tenant} do
       put_features(%{protocol_bridging: false})
 
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+      {:ok, view, _html} = settings_page(conn, tenant)
 
       refute has_element?(view, "#protocol-bridging-lapsed-notice")
       refute has_element?(view, "#reset-protocol-bridging")
@@ -180,11 +191,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabLapsedGatesTest do
       store!(tenant, %{protocol_bridging: :same_only})
       put_features(%{protocol_bridging: false})
 
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-
-      view
-      |> element("button[phx-click='edit_section'][phx-value-section='proxy']")
-      |> render_click()
+      {:ok, view, _html} = settings_page(conn, tenant)
 
       refute has_element?(view, "select[name='form[protocol_bridging]']")
 
@@ -192,7 +199,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabLapsedGatesTest do
       # the bridging policy smuggled in as an extra (unrendered) param: the
       # save lands, the policy does not move.
       view
-      |> form("#edit-proxy-form", %{"form" => %{"retry_policy" => "disabled"}})
+      |> form("#tenant-settings-form", %{"form" => %{"retry_policy" => "disabled"}})
       |> render_submit(%{"form" => %{"protocol_bridging" => "upgrade_only"}})
 
       assert reload(tenant).retry_policy == :disabled
@@ -205,9 +212,13 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabLapsedGatesTest do
       store!(tenant, %{protocol_bridging: :same_only})
       put_features(%{protocol_bridging: true})
 
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+      {:ok, view, _html} = settings_page(conn, tenant)
 
-      assert has_element?(view, "#settings-tab", "Same version only")
+      assert has_element?(
+               view,
+               "select#tenant-settings-protocol-bridging option[value='same_only'][selected]"
+             )
+
       refute has_element?(view, "#protocol-bridging-lapsed-notice")
       refute has_element?(view, "#reset-protocol-bridging")
     end
@@ -217,7 +228,7 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabLapsedGatesTest do
     store!(tenant, %{rate_limit_enabled: true, rate_limit_http_per_minute: 120})
     put_features(%{rate_limiting: false})
 
-    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+    {:ok, view, _html} = rate_limits_page(conn, tenant)
 
     view
     |> with_target("#settings-tab")

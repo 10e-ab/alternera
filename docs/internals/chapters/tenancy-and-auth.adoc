@@ -671,7 +671,7 @@ nothing; clients reconnect.
 
 Three ways lead back, and MCP is not one of them:
 
-* **Enable Tenant** on the tenant page, offered to a super admin under the
+* **Enable tenant** in the tenant page's Actions menu, offered to a super admin under the
   `super_admin_bypass` licence. It runs the tenant's `:update` action with
   the flag flipped and writes nothing else: API keys and proxy users keep
   their own state.
@@ -1064,7 +1064,7 @@ off — the Free edition — `pro?()` is `false`, `license/0` is `nil` and
 refuses every key with `:free_edition`, and the loader never reads the
 store beyond one boot-time check that logs a warning if a key is stored
 there. The web layer follows the same predicate: the tenant page's
-Configuration tab renders no licence card, the admin panel has no
+Overview renders no licence card, the admin panel has no
 License tab (a direct `?admin_tab=license` lands on the default tab, as
 `?admin_tab=system` does without `:multi_user`), the first-run setup page
 asks for no key, and the user guide is shown without its gated sections
@@ -1076,7 +1076,7 @@ compile-time flag `config :alternera_proxy, :pro` is `false` in
 `config.exs` and `true` in the dev and test configs; no environment
 variable sets it in a release. The other ground is a licence key, and
 there is no environment variable for that either: the key is entered in
-the UI (the first-run setup page, the tenant page's Configuration tab, or
+the UI (the first-run setup page, the tenant page's Overview, or
 the admin panel's License tab) and kept in the single-row
 `installation_settings` table
 (`Accounts.InstallationSettings`, behind `Licensing.Store`). A key is
@@ -1138,7 +1138,7 @@ installation-scoped notification of category `:license` (see
 The catalogue below says what each gate blocks, as enforced in code
 rather than as labelled in the UI. Several gates cover only a control or
 a configuration surface while the engine runs regardless: compiled
-pipelines and compiled tests gate *compiling*, not evaluation; rate limiting gates the settings card,
+pipelines and compiled tests gate *compiling*, not evaluation; rate limiting gates the Rate limits settings page,
 not enforcement; scheduled probes gate the cron worker, not manual runs.
 
 [cols="1,3"]
@@ -1235,10 +1235,10 @@ not enforcement; scheduled probes gate the cron worker, not manual runs.
   stays allowed.
 
 | `rate_limiting`
-| The rate-limit settings card. The engine enforces whatever is
-  configured, so a lapsed licence leaves stored limits in force; the card
-  then renders read-only with a reset to the defaults, as the protocol
-  card does for a stored bridging policy.
+| The tenant page's Rate limits page. The engine enforces whatever is
+  configured, so a lapsed licence leaves stored limits in force; the page
+  then stays and renders them read-only with a reset to the defaults, as
+  the Resilience card does for a stored bridging policy.
 
 | `scheduled_probes`, `scheduled_scenarios`, `scheduled_pipeline_tests`
 | The cron workers. Manual, webhook and API runs are free, and so are a
@@ -1311,14 +1311,17 @@ than trusting the stored per-table values.
 [[settings-cache]]
 === Settings
 
-Tenant settings live as attributes on `Accounts.Tenant`, edited one
-section at a time by the settings tab: basic, masking, redaction, proxy,
-file storage, rate limits, pool tuning, storage tuning, monitor and
-testing, plus the protocol and bridging settings the codecs read.
-Installation defaults and bounds (for instance the minimum and maximum
-retention) come from configuration through `Settings.Defaults`, whose
-`section/1` backs the tab's "Load Defaults" button, and a tenant value
-outside the bounds is refused at write time.
+Tenant settings live as attributes on `Accounts.Tenant`. The tenant page
+edits them in place on its settings pages (`TenantShow.SettingsTab`, one
+form per page), which save each changed section through its own update:
+basic, masking, redaction, proxy, file storage, rate limits, pool
+tuning, storage tuning, monitor, store, tree views and testing, the
+proxy section carrying the protocol and bridging settings the codecs
+read. Installation defaults and bounds (for instance the minimum and
+maximum retention) come from configuration through `Settings.Defaults`,
+whose `section/1` backs the masking and redaction cards' "Fill in the
+defaults" buttons, and a tenant value outside the bounds is refused at
+write time.
 
 The data plane never reads the tenant row. `AlterneraProxy.Settings` is a
 facade of typed getters over `SettingsCache`, an ETS table with read

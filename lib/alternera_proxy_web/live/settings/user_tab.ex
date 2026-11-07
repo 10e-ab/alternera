@@ -15,6 +15,11 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
   the pipeline editor's Suggest (`pipeline_suggestions`,
   `Assistant.Completion`), which the tenant's switch overrides.
 
+  Both cards save on change, as the theme does: every change writes the
+  card's fields at once and shows **Saved** in its header (an error is a
+  toast and is logged). The fields are `AlterneraProxyWeb.Components.SettingRow`
+  rows with nothing marked changed, since nothing waits to be saved.
+
   Saved through the user's own `:update_assistant_preferences` action. The
   folders the coding agent works in are the installation's
   (`AlterneraProxy.Assistant.Folders`, on the installation's Assistant card),
@@ -25,6 +30,7 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
   import AlterneraProxyWeb.NotificationHelpers
   alias AlterneraProxy.Assistant.Access
   alias AlterneraProxy.Assistant.Backends
+  import AlterneraProxyWeb.Components.SettingRow, only: [setting_row: 1, setting_check: 1]
   alias AlterneraProxyWeb.Settings.Shared.TimezoneHelpers
 
   @editor_layout_options [
@@ -58,8 +64,8 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
 
       user_form_data = %{
         "timezone" => current_user.timezone || "UTC",
-        "auto_pause_on_expand" => current_user.auto_pause_on_expand || false,
-        "pause_on_focus_lost" => current_user.pause_on_focus_lost != false,
+        "auto_pause_on_expand" => to_string(current_user.auto_pause_on_expand || false),
+        "pause_on_focus_lost" => to_string(current_user.pause_on_focus_lost != false),
         "default_editor_layout" => current_user.default_editor_layout || ""
       }
 
@@ -68,7 +74,7 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
       |> assign(:user_form, to_form(user_form_data))
       |> assign(:timezone_options, TimezoneHelpers.get_timezone_options())
       |> assign(:editor_layout_options, @editor_layout_options)
-      |> assign(:saved, false)
+      |> assign(:saved, nil)
       |> assign(:assistant_card?, assistant_card?(current_user))
       |> assign_assistant_form(assistant_params(current_user), %{})
     end
@@ -125,10 +131,6 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
   defp assistant_errors(_error), do: %{}
 
   @impl true
-  def handle_event("validate_assistant_settings", %{"assistant" => params}, socket) do
-    {:noreply, assign_assistant_form(socket, params, socket.assigns.assistant_errors)}
-  end
-
   def handle_event("save_assistant_settings", %{"assistant" => params}, socket) do
     current_user = socket.assigns.current_user
 
@@ -149,7 +151,7 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
            socket
            |> assign(:current_user, updated_user)
            |> assign_assistant_form(assistant_params(updated_user), %{})
-           |> notify_success("Assistant settings saved")}
+           |> assign(:saved, :assistant)}
 
         {:error, error} ->
           Logger.warning(
@@ -161,6 +163,7 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
           socket =
             socket
             |> assign_assistant_form(params, errors)
+            |> assign(:saved, nil)
             |> notify_error(
               if errors == %{},
                 do: "Failed to save the assistant settings",
@@ -175,7 +178,7 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
     end
   end
 
-  def handle_event("save_user_settings", params, socket) do
+  def handle_event("save_user_settings", %{"form" => params}, socket) do
     current_user = socket.assigns.current_user
 
     # Update user preferences - safe because we're updating the authenticated user's own record
@@ -198,12 +201,31 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
         {:noreply,
          socket
          |> assign(:current_user, updated_user)
-         |> notify_success("User preferences updated successfully")
-         |> assign(:saved, true)}
+         |> assign(:user_form, to_form(params))
+         |> assign(:saved, :preferences)}
 
       {:error, error} ->
         Logger.error("Failed to update user preferences: #{inspect(error)}")
-        {:noreply, notify_error(socket, "Failed to update user preferences")}
+
+        {:noreply,
+         socket
+         |> assign(:saved, nil)
+         |> notify_error("Failed to update user preferences")}
     end
+  end
+
+  attr :id, :string, required: true
+
+  # The card header's confirmation that a change was written.
+  defp saved_note(assigns) do
+    ~H"""
+    <span
+      id={@id}
+      role="status"
+      class="inline-flex items-center gap-1 text-xs font-medium text-gray-600 dark:text-gray-300"
+    >
+      <.icon name="hero-check-circle" class="h-4 w-4 text-sky-600 dark:text-sky-400" /> Saved
+    </span>
+    """
   end
 end

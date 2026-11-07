@@ -62,7 +62,7 @@ defmodule AlterneraProxyWeb.TenantShow.TrustedIssuersTabUsagePlanTest do
   end
 
   defp open_edit(conn, tenant, issuer) do
-    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=reverse_sites")
+    {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?tenants_tab=caller_sign_in")
     view |> element("#edit-trusted-issuer-#{issuer.id}") |> render_click()
     view
   end

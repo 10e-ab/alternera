@@ -66,7 +66,7 @@ defmodule AlterneraProxyWeb.TenantShowRedactionGatingTest do
       assert has_element?(view, "textarea[name='form[redact_headers]'][readonly]")
 
       view
-      |> form("#edit-redaction-form", form: %{"redaction_enabled" => "true"})
+      |> form("#tenant-settings-form", form: %{"redaction_enabled" => "true"})
       |> render_change()
 
       for field <- ~w(redact_headers redact_query_params redact_body_patterns) do
@@ -90,8 +90,6 @@ defmodule AlterneraProxyWeb.TenantShowRedactionGatingTest do
         %Phoenix.LiveView.Socket{}
         |> Phoenix.Component.assign(:form_data, form_data)
         |> Phoenix.Component.assign(:tenant, ctx.tenant)
-        |> Phoenix.Component.assign(:editing_section, "redaction")
-        |> Phoenix.Component.assign(:error, nil)
 
       assert {:noreply, unchanged} =
                SettingsTab.handle_event("load_defaults", %{"section" => "redaction"}, socket)
@@ -101,8 +99,8 @@ defmodule AlterneraProxyWeb.TenantShowRedactionGatingTest do
 
     test "the locked fields still submit, so existing patterns are not wiped", ctx do
       # This is what `disabled` would have broken. Configure patterns while the
-      # flag is off, reopen the form, save without touching anything, and the
-      # patterns must survive.
+      # flag is off, open the page, save a change elsewhere on it, and the
+      # patterns must survive and still be in the form.
       {:ok, _} =
         ctx.tenant
         |> Ash.Changeset.for_update(:update, %{
@@ -113,9 +111,19 @@ defmodule AlterneraProxyWeb.TenantShowRedactionGatingTest do
 
       {view, _html} = open_redaction_form(ctx)
 
-      view |> form("#edit-redaction-form") |> render_submit()
+      for field <- ~w(redact_headers redact_query_params redact_body_patterns) do
+        refute has_element?(view, "textarea[name='form[#{field}]'][disabled]")
+      end
+
+      view
+      |> form("#tenant-settings-form", form: %{"mask_headers" => "x-other"})
+      |> render_submit()
+
+      assert has_element?(view, "textarea[name='form[redact_headers]']", "authorization")
+      assert has_element?(view, "textarea[name='form[redact_headers]']", "cookie")
 
       updated = Ash.get!(AlterneraProxy.Accounts.Tenant, ctx.tenant.id, authorize?: false)
+      assert updated.mask_headers == ["x-other"]
       assert updated.redact_headers == ["authorization", "cookie"]
       assert updated.redact_query_params == ["token"]
       refute updated.redaction_enabled
@@ -123,13 +131,7 @@ defmodule AlterneraProxyWeb.TenantShowRedactionGatingTest do
   end
 
   defp open_redaction_form(ctx) do
-    {:ok, view, _html} = live(ctx.conn, "/tenants/#{ctx.tenant.id}?tenants_tab=settings")
-
-    html =
-      view
-      |> element("[phx-click='edit_section'][phx-value-section='redaction']")
-      |> render_click()
-
+    {:ok, view, html} = live(ctx.conn, "/tenants/#{ctx.tenant.id}?tenants_tab=privacy")
     {view, html}
   end
 end

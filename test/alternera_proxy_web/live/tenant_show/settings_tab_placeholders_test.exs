@@ -18,19 +18,13 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabPlaceholdersTest do
     conn: conn,
     tenant: tenant
   } do
-    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-
-    view
-    |> element("button[phx-click='edit_section'][phx-value-section='proxy']")
-    |> render_click()
+    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=settings")
 
     html = render(view)
     assert html =~ "internal-api.com\n*.trusted-service.com"
     refute html =~ "internal-api.com\\n*.trusted-service.com"
 
-    view
-    |> element("button[phx-click='edit_section'][phx-value-section='file_storage']")
-    |> render_click()
+    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=storage")
 
     html = render(view)
     assert html =~ "googleapis.com\n*.googleapis.com"

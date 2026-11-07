@@ -1,13 +1,15 @@
 defmodule AlterneraProxyWeb.TenantShow.PoolTuningTest do
   @moduledoc """
-  Tests for pool tuning settings section in tenant settings UI.
-  TDD: These tests should be written FIRST and should FAIL until implementation is complete.
+  The Connection pools section of the tenant page's Performance page: its
+  fields, their defaults, what a save does to existing pools, and a save
+  that leaves the disabled inbound stream limit alone.
   """
   use AlterneraProxyWeb.ConnCase, async: true
   import Phoenix.LiveViewTest
   import AlterneraProxy.TestHelpers
 
   alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.Proxy.Streaming.H1ConnectionPool
   alias AlterneraProxy.Settings
 
   setup %{conn: conn} do
@@ -25,92 +27,86 @@ defmodule AlterneraProxyWeb.TenantShow.PoolTuningTest do
     {:ok, conn: conn, user: user, tenant: tenant}
   end
 
+  defp performance_page(conn, tenant),
+    do: live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=performance")
+
+  defp input(field), do: "#settings-card-pool-tuning input[name='form[#{field}]']"
+
   describe "pool_tuning section rendering" do
-    test "settings page shows pool tuning section", %{conn: conn, tenant: tenant} do
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+    test "the Performance page shows the pool tuning section", %{conn: conn, tenant: tenant} do
+      {:ok, view, _html} = performance_page(conn, tenant)
 
-      # Navigate to settings tab if needed - use more specific selector
-      if has_element?(view, "[data-tab-item][phx-value-tab='settings']") do
-        view |> element("[data-tab-item][phx-value-tab='settings']") |> render_click()
-      end
-
-      # Check for pool tuning section header
-      assert has_element?(view, "[data-section='pool_tuning']") or
-               render(view) =~ "Pool Tuning" or
-               render(view) =~ "Connection Pool"
+      assert has_element?(view, "#settings-card-pool-tuning[data-section='pool_tuning']")
+      assert has_element?(view, "#settings-card-pool-tuning", "Connection pools")
     end
 
     test "shows HTTP/1.1 settings group", %{conn: conn, tenant: tenant} do
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+      {:ok, view, _html} = performance_page(conn, tenant)
 
-      html = render(view)
-
-      # Check for HTTP/1.1 settings labels
-      assert html =~ "pool_size" or html =~ "Pool Size"
-      assert html =~ "pool_timeout" or html =~ "Pool Timeout"
-      assert html =~ "idle_timeout" or html =~ "Idle Timeout"
+      for field <- ~w(streaming_h1_pool_size http1_pool_timeout_ms http1_idle_timeout_ms) do
+        assert has_element?(view, input(field))
+      end
     end
 
     test "shows HTTP/2 settings group", %{conn: conn, tenant: tenant} do
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+      {:ok, view, _html} = performance_page(conn, tenant)
 
-      html = render(view)
+      for field <- ~w(http2_max_connections_per_host http2_busy_threshold http2_idle_timeout_ms) do
+        assert has_element?(view, input(field))
+      end
 
-      # Check for HTTP/2 settings labels
-      assert html =~ "max_connections" or html =~ "Max Connections"
-      assert html =~ "busy_threshold" or html =~ "Busy Threshold"
-      assert html =~ "Fallback to HTTP/1.1"
-      assert html =~ "HTTP/2 Idle Timeout"
+      assert has_element?(
+               view,
+               "#settings-card-pool-tuning select#tenant-settings-http2-fallback-to-http1"
+             )
+
+      assert has_element?(view, "#settings-card-pool-tuning", "Fall back to HTTP/1.1")
     end
 
     test "shows read timeout setting", %{conn: conn, tenant: tenant} do
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+      {:ok, view, _html} = performance_page(conn, tenant)
 
-      html = render(view)
-
-      assert html =~ "read_timeout" or html =~ "Read Timeout"
+      assert has_element?(view, input("read_timeout_ms"))
+      assert has_element?(view, "#settings-card-pool-tuning", "Read timeout (ms)")
     end
 
     test "shows the request-body rate floor setting", %{conn: conn, tenant: tenant} do
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+      {:ok, view, _html} = performance_page(conn, tenant)
 
-      assert render(view) =~ "Min Request Body Rate"
+      assert has_element?(view, input("inbound_body_min_rate_bytes_per_sec"))
+      assert has_element?(view, "#settings-card-pool-tuning", "Slowest request body")
     end
   end
 
   describe "default value display" do
     test "shows effective value from global defaults", %{conn: conn, tenant: tenant} do
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+      {:ok, view, _html} = performance_page(conn, tenant)
 
       defaults = Settings.Defaults.pool_defaults()
-      html = render(view)
 
-      # Should show the default pool size value somewhere
-      assert html =~ to_string(defaults.streaming_h1_pool_size)
+      assert has_element?(
+               view,
+               "#tenant-settings-http2-max-connections-per-host" <>
+                 "[placeholder='#{defaults.http2_max_connections_per_host}']"
+             )
+
+      assert has_element?(
+               view,
+               "#tenant-settings-streaming-h1-pool-size[placeholder='#{H1ConnectionPool.default_size()}']"
+             )
     end
   end
 
   describe "editing pool settings" do
-    test "can enter edit mode for pool tuning section", %{conn: conn, tenant: tenant} do
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+    test "the pool tuning fields are editable in place", %{conn: conn, tenant: tenant} do
+      {:ok, view, _html} = performance_page(conn, tenant)
 
-      # Click edit button for pool_tuning section
-      if has_element?(view, "[data-edit-section='pool_tuning']") do
-        view
-        |> element("[data-edit-section='pool_tuning']")
-        |> render_click()
-
-        # Should now show form inputs
-        assert has_element?(view, "input[name*='streaming_h1_pool_size']")
-      end
+      assert has_element?(view, "#tenant-settings-form " <> input("streaming_h1_pool_size"))
+      refute has_element?(view, input("streaming_h1_pool_size") <> "[disabled]")
     end
 
     test "the retired legacy pool size is neither edited nor shown", %{conn: conn, tenant: tenant} do
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-
-      view
-      |> element("button[phx-click='edit_section'][phx-value-section='pool_tuning']")
-      |> render_click()
+      {:ok, view, _html} = performance_page(conn, tenant)
 
       html = render(view)
       refute html =~ "http1_pool_size"
@@ -125,23 +121,19 @@ defmodule AlterneraProxyWeb.TenantShow.PoolTuningTest do
                |> Ash.update(authorize?: false)
     end
 
-    test "the form says what a save does to existing pools", %{conn: conn, tenant: tenant} do
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-
-      view
-      |> element("button[phx-click='edit_section'][phx-value-section='pool_tuning']")
-      |> render_click()
+    test "the section says what a save does to existing pools", %{conn: conn, tenant: tenant} do
+      {:ok, view, _html} = performance_page(conn, tenant)
 
       html = render(view)
-      assert html =~ "Saving recreates the tenant"
+      assert html =~ "Saving recreates this tenant"
       assert html =~ "closed once idle"
     end
   end
 
-  describe "read-only pool summary" do
-    # The summary used to omit two fields the form edits, so a value saved
-    # there disappeared from view until the form was reopened.
-    test "lists the streaming pool size and upstream connect timeout", %{
+  describe "stored pool values" do
+    # The old read-only summary omitted two fields the form edits, so a value
+    # saved there disappeared from view; the inputs now show what is stored.
+    test "show the streaming pool size and upstream connect timeout", %{
       conn: conn,
       tenant: tenant
     } do
@@ -152,22 +144,15 @@ defmodule AlterneraProxyWeb.TenantShow.PoolTuningTest do
       })
       |> Ash.update!(authorize?: false)
 
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-      html = render(view)
+      {:ok, view, _html} = performance_page(conn, tenant)
 
-      assert html =~ "Upstream Connect Timeout"
-      assert html =~ "4321 ms"
-      assert html =~ ~r/Streaming H1 Pool Size.*?7/s
-
-      # The row was added on a branch and on main at once, and the merge kept
-      # both copies.
-      assert length(Regex.scan(~r/Streaming H1 Pool Size/, html)) == 1
-      assert length(Regex.scan(~r/Upstream Connect Timeout/, html)) == 1
+      assert has_element?(view, input("streaming_h1_pool_size") <> "[value='7']")
+      assert has_element?(view, input("upstream_connect_timeout_ms") <> "[value='4321']")
     end
   end
 
-  describe "saving the card" do
-    # The Inbound Max Concurrent Streams input is rendered disabled, so the
+  describe "saving the section" do
+    # The Inbound concurrent streams input is rendered disabled, so the
     # browser never submits it; casting the absent param used to reset the
     # stored value on every save.
     test "keeps the stored inbound max concurrent streams", %{conn: conn, tenant: tenant} do
@@ -177,14 +162,10 @@ defmodule AlterneraProxyWeb.TenantShow.PoolTuningTest do
       })
       |> Ash.update!(authorize?: false)
 
-      {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
+      {:ok, view, _html} = performance_page(conn, tenant)
 
       view
-      |> element("button[phx-click='edit_section'][phx-value-section='pool_tuning']")
-      |> render_click()
-
-      view
-      |> form("#edit-pool-tuning-form", %{"form" => %{"streaming_h1_pool_size" => "25"}})
+      |> form("#tenant-settings-form", %{"form" => %{"streaming_h1_pool_size" => "25"}})
       |> render_submit()
 
       reloaded = Ash.get!(Tenant, tenant.id, authorize?: false)

@@ -1,7 +1,7 @@
 defmodule AlterneraProxyWeb.TenantShow.SettingsTabCopyTest do
   @moduledoc """
-  Three card texts promised things the code does not do: buffer settings on
-  the Storage card, a flat test tree for an empty Default Organize By, and a
+  Three section texts promised things the code does not do: buffer settings
+  on the Storage page, a flat test tree for an empty Tests tree key, and a
   graceful pool recreation on save.
   """
 
@@ -15,27 +15,18 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabCopyTest do
     {:ok, conn: log_in_user(conn, user), tenant: tenant}
   end
 
-  test "the card texts describe what a save does", %{conn: conn, tenant: tenant} do
-    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}")
-    html = render(view)
+  test "the section texts describe what a save does", %{conn: conn, tenant: tenant} do
+    {:ok, _view, html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=storage")
 
-    assert html =~ "Configure body storage thresholds."
+    assert html =~ "Body size limits"
     refute html =~ "exchange buffer settings"
 
-    view
-    |> element("button[phx-click='edit_section'][phx-value-section='tree_views']")
-    |> render_click()
-
-    html = render(view)
-    assert html =~ "Leave empty to group by host."
+    {:ok, _view, html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=display")
+    assert html =~ "Label keys of the test tree; empty groups by host."
     refute html =~ "Leave empty for no grouping"
 
-    view
-    |> element("button[phx-click='edit_section'][phx-value-section='pool_tuning']")
-    |> render_click()
-
-    html = render(view)
-    assert html =~ "Saving recreates the tenant"
+    {:ok, _view, html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=performance")
+    assert html =~ "Saving recreates this tenant"
     refute html =~ "graceful pool recreation"
   end
 end

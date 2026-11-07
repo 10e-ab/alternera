@@ -28,7 +28,7 @@ The agent runs on one of three backends:
 A super admin sets up the installation's backends on the **Assistant**
 card of the [**System**](app:/admin?admin_tab=system) tab (on an
 installation with a single user, that card is on the tenant's
-[**Configuration**](app:/tenants/{tenant}?tenants_tab=settings) tab
+[**Assistant**](app:/tenants/{tenant}?tenants_tab=assistant) page
 instead): the model, the default reasoning level (**Effort** for the
 provider API, **Reasoning** for the chat completions one), the
 **Tools** list, the address (chat completions), the API key, and the
@@ -39,7 +39,7 @@ own machine, which reads the whole prompt anew each turn. Left at
 **Default**, it is Compact when the address is on the proxy's machine or
 a private network and **All tools** otherwise. Compact also adds a few
 tools for the page you send from: the traffic tools on the monitor, a
-pipeline's tests and releases on the pipelines page, a settings tab's own
+pipeline's tests and releases on the pipelines page, a settings page's own
 tools on the tenant page. A key is
 stored encrypted and never shown again. To keep keys out of the
 database, set them in the proxy's environment instead; a key from the
@@ -132,7 +132,7 @@ switch off on the System tab to keep the assistant away everywhere.
 
 A tenant administrator sets up the assistant for the tenant on the
 tenant's [**Assistant**](app:/tenants/{tenant}?tenants_tab=assistant)
-tab, which shows while the assistant is part of the installation's
+page, which shows while the assistant is part of the installation's
 licence. Its **Settings** sub-tab holds the assistant's card:
 
 - **Offer the assistant in this tenant** turns it on or off for everyone
@@ -144,7 +144,7 @@ licence. Its **Settings** sub-tab holds the assistant's card:
   **Every member** (the default), **Tenant admins only**, or **Tenant
   admins and chosen members**, who are ticked in the **Assistant**
   column of the
-  [**Tenant Members**](app:/tenants/{tenant}?tenants_tab=members) tab. A
+  [**Members**](app:/tenants/{tenant}?tenants_tab=members) page. A
   super admin may always use it.
 - **Shared by the installation** lists the installation's backends that
   every member who may use the assistant can run on.
@@ -162,7 +162,7 @@ licence. Its **Settings** sub-tab holds the assistant's card:
   [What the agent may read](#what-the-agent-may-read).
 
 On an installation with a single user there is one **Assistant** card
-on the Assistant tab's Settings: the installation's, with its switch, the
+on the Assistant page's Settings: the installation's, with its switch, the
 backends, the retention and what the assistant may read. The tenant has
 no switch, backends or default of its own there.
 
@@ -183,7 +183,7 @@ A convention is a rule of the tenant's for how its pipelines, tests and
 variables are named and described: "pipeline names are the team, a dash
 and the service", "every pipeline has an `owner` label", "test names say
 what they prove in lower case". Tenant administrators write them on the
-Assistant tab's [**Conventions**](app:/tenants/{tenant}?tenants_tab=assistant&assistant_tab=conventions)
+Assistant page's [**Conventions**](app:/tenants/{tenant}?tenants_tab=assistant&assistant_tab=conventions)
 sub-tab, where each rule also shows how many bytes the assistant reads
 for it when it writes a value the rule is about.
 
@@ -349,7 +349,7 @@ exists only for the conversation and is never listed among your API
 keys. What it may read of the tenant's recorded traffic is the tenant's
 choice, set by a tenant administrator in **What it may read of recorded
 traffic** on the tenant's
-[**Assistant**](app:/tenants/{tenant}?tenants_tab=settings) card (on an
+[**Assistant**](app:/tenants/{tenant}?tenants_tab=assistant) card (on an
 installation with a single user, the one Assistant card there):
 
 | Setting               | What the agent reads                                                      |
@@ -429,7 +429,7 @@ super admin can let it work on a project on the machine with **Works
 in** and **Extra folders** under the coding agent on the
 [**System**](app:/admin?admin_tab=system) tab's **Assistant** card (on
 an installation with a single user, the same card on the tenant's
-Configuration tab). They are the installation's, not a user's, and are
+Assistant page). They are the installation's, not a user's, and are
 used in super admins' conversations only. The folder must exist and be
 readable by the proxy's operating-system user. (They used to be each
 super admin's own setting; the upgrade keeps the folders of the oldest
@@ -528,15 +528,16 @@ formatting, such as bold text, lists, code and tables; images are shown
 as text and never loaded.
 
 The agent can also prepare a change to your tenant's settings on the
-[**Configuration**](app:/tenants/{tenant}?tenants_tab=settings) tab for
+settings pages, such as
+[**Settings**](app:/tenants/{tenant}?tenants_tab=settings), for
 you to check, instead of saving it. The sidebar then shows a card with
 each setting it would change, from the current value to the new one,
-and **Open the form with these values**. That opens the settings group
-in edit mode with the values filled in and the changed fields outlined,
+and **Open the form with these values**. That opens the page that holds
+the settings with the values filled in and the changed fields outlined,
 and a notice above the settings lists the changes. Nothing is saved
-until you press the form's own **Save**; **Discard the assistant's
-changes** puts the form back as it was, and **Cancel** leaves without
-saving. Each card opens its form once; after that it shows **Opened in
+until you press **Save** in the bar at the bottom of the page;
+**Discard the assistant's changes** puts back what the form held
+before, and the bar's **Discard** drops every unsaved change. Each card opens its form once; after that it shows **Opened in
 the form**. The agent cannot prepare the masking or redaction settings,
 which include what it may read itself. Because you save the form, the
 tenant's settings history shows the change as yours; the card in the

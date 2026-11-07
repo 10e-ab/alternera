@@ -293,7 +293,7 @@ defmodule AlterneraProxyWeb.ApiKeyViewUnmaskedTest do
       open_create(view)
 
       view
-      |> with_target("[data-palette-section='My API Keys']")
+      |> with_target("[data-palette-section='Your API keys']")
       |> render_submit("create_api_key", %{
         "create_api_key" => %{
           "name" => "Forged",

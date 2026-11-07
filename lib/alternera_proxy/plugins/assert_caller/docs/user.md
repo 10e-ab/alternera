@@ -85,8 +85,8 @@ The upstream fetches the public keys from
 `https://<proxy>/.well-known/alternera/<tenant id>/jwks.json`, the
 issuer followed by `/jwks.json`, which any JWT library takes as its key
 set URL, and checks the signature (ES256), `iss`, `aud` and `exp`.
-**Caller assertion keys**, on the [**Reverse Sites**](app:/tenants/{tenant}?tenants_tab=reverse_sites)
-tab, shows the issuer and the key set URL to copy. The address is the
+**Caller assertion keys**, on the [**Caller sign-in**](app:/tenants/{tenant}?tenants_tab=caller_sign_in)
+page, shows the issuer and the key set URL to copy. The address is the
 proxy's web address, so the upstream must be able to reach it.
 
 The tenant's signing key is made the first time a step signs, and

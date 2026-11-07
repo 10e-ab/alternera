@@ -18,7 +18,7 @@ defmodule AlterneraProxyWeb.Components.LicenseCard do
   redraw it.
 
   `Workers.LicenseExpiryChecker` links its notifications to
-  `/admin?admin_tab=license` and `/tenants/:id?tenants_tab=settings`, so both
+  `/admin?admin_tab=license` and `/tenants/:id?tenants_tab=overview`, so both
   tab ids are part of that contract.
 
   The card exists only in the licensable edition: `refresh_license_status/1`

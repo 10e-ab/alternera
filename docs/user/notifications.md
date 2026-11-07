@@ -34,12 +34,12 @@ it with **View Certificates**. Both the certificate and the API-key
 checks run every four hours; the certificate one keeps a twenty-hour
 uniqueness window so the extra runs only fill in for a failed one. An
 API-key notification links to the tenant's
-[**API & Integration**](app:/tenants/{tenant}?tenants_tab=api) tab and
+[**API keys**](app:/tenants/{tenant}?tenants_tab=api) page and
 says that an expired key's requests are being rejected. The no-CA
 warning is raised when a tenant has no active CA — on a deactivation or
 deletion, and re-checked on every certificate run — links to the
-tenant's [Certificates](app:/tenants/{tenant}?tenants_tab=certificates)
-tab, and is recovered the moment a CA becomes active again. Test
+tenant's [**Domain**](app:/tenants/{tenant}?tenants_tab=certificates)
+certificates page, and is recovered the moment a CA becomes active again. Test
 staleness does not raise notifications; its findings live on the
 [staleness page](staleness.md#findings).
 
@@ -65,7 +65,7 @@ without it only the `license` ones. It updates live: an acknowledgement in
 one browser removes the banner in the others.
 
 The [**Notifications**](app:/tenants/{tenant}?tenants_tab=notifications)
-tab of the tenant page, open to the same people as the page, lists
+page of the tenant page, open to the same people as the page, lists
 every notification of the tenant, acknowledged ones included — pending rows first, then the worst
 severity, then the newest — ten per page and without filters, with
 acknowledged and recovered rows shaded; the count beside the heading is
@@ -92,8 +92,8 @@ after recovery revives it.
 Any member of the tenant can acknowledge from the banner — only
 notifications of the tenant they are switched to — and a tenant
 administrator also from the
-[tab](app:/tenants/{tenant}?tenants_tab=notifications). Deleting a row
-on the tab removes it outright.
+[page](app:/tenants/{tenant}?tenants_tab=notifications). Deleting a row
+there removes it outright.
 
 Through MCP, `acknowledge_notification` takes the `notification_id` and
 needs a tenant-admin key; the JSON:API's `PATCH` on the notification

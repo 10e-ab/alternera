@@ -76,6 +76,28 @@ defmodule AlterneraProxyWeb.WorkbenchProxyUserItemTest do
     refute has_element?(view, "#wb-proxy-user-unsaved")
   end
 
+  test "the section list jumps to each section, Delete in red", %{
+    conn: conn,
+    tenant: tenant,
+    proxy_user: proxy_user
+  } do
+    view = mount_workbench(conn, ProxyUserItem.key(tenant.id, proxy_user.id))
+
+    html = render(view)
+
+    # Overrides is shown only where its licence allows.
+    for id <- ~w(sign-in access permissions usage delete) do
+      assert html =~ ~s(id="p0-proxy-user-#{id}"), "no section #{id}"
+
+      assert has_element?(
+               view,
+               ~s(#p0-proxy-user-nav-#{id}[phx-click*="alternera:scroll-into-view"][phx-click*="#p0-proxy-user-#{id}"])
+             )
+    end
+
+    assert has_element?(view, "#p0-proxy-user-nav-delete.text-red-700")
+  end
+
   test "Discard puts the form back", %{conn: conn, tenant: tenant, proxy_user: proxy_user} do
     view = mount_workbench(conn, ProxyUserItem.key(tenant.id, proxy_user.id))
 

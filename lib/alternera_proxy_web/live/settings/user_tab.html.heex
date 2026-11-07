@@ -1,56 +1,94 @@
 <div>
   <.alternera_section title="Personal Preferences">
-    <:action><.help_link topic={:settings_user} /></:action>
-    <.form for={@user_form} phx-submit="save_user_settings" phx-target={@myself} class="space-y-4">
-      <div class="max-w-sm">
-        <.alternera_select
-          label="Display Timezone"
-          name="timezone"
-          value={@user_form[:timezone].value}
-          options={@timezone_options}
-        />
-      </div>
+    <:action>
+      <.saved_note :if={@saved == :preferences} id="settings-preferences-saved" />
+      <.help_link topic={:settings_user} />
+    </:action>
+    <.form
+      for={@user_form}
+      id="settings-preferences-form"
+      phx-change="save_user_settings"
+      phx-submit="save_user_settings"
+      phx-target={@myself}
+      class="space-y-5 max-w-xl"
+    >
+      <.setting_row field="timezone" changed={[]} label="Display timezone" for="settings-timezone">
+        <select
+          id="settings-timezone"
+          name="form[timezone]"
+          class="alternera-input w-full max-w-sm"
+        >
+          <option
+            :for={{value, label} <- @timezone_options}
+            value={value}
+            selected={value == @user_form[:timezone].value}
+          >
+            {label}
+          </option>
+        </select>
+        <:help>Timestamps in tables and lists are shown in this timezone.</:help>
+      </.setting_row>
 
-      <div class="max-w-sm">
-        <.alternera_select
-          label="Default editor layout"
-          name="default_editor_layout"
-          value={@user_form[:default_editor_layout].value}
-          options={@editor_layout_options}
-          help="The layout pipelines and tests open in. Not set: pipelines open on the canvas, tests in Parallel. A layout you pick while working still goes along with you."
-        />
-      </div>
+      <.setting_row
+        field="default_editor_layout"
+        changed={[]}
+        label="Default editor layout"
+        for="settings-default-editor-layout"
+      >
+        <select
+          id="settings-default-editor-layout"
+          name="form[default_editor_layout]"
+          class="alternera-input w-full max-w-sm"
+        >
+          <option
+            :for={{value, label} <- @editor_layout_options}
+            value={value}
+            selected={value == @user_form[:default_editor_layout].value}
+          >
+            {label}
+          </option>
+        </select>
+        <:help>The layout pipelines and tests open in.</:help>
+        <:more>
+          Not set: pipelines open on the canvas, tests in Parallel. A layout you pick while
+          working still goes along with you.
+        </:more>
+      </.setting_row>
 
-      <.alternera_checkbox
-        label="Auto-pause live updates when expanding rows"
-        name="auto_pause_on_expand"
-        checked={@user_form[:auto_pause_on_expand].value}
-        help="Automatically pause real-time updates when you expand a request for detailed viewing"
-      />
+      <.setting_check
+        id="settings-auto-pause-on-expand"
+        field="auto_pause_on_expand"
+        changed={[]}
+        form_data={@user_form.params}
+        label="Pause live updates when expanding rows"
+      >
+        <:help>Live updates stop while you look at an expanded request.</:help>
+      </.setting_check>
 
-      <.alternera_checkbox
-        label="Pause live updates when window loses focus"
-        name="pause_on_focus_lost"
-        checked={@user_form[:pause_on_focus_lost].value}
-        help="Pause streaming when you switch to another application. Note: This may not work reliably on multi-monitor setups where the browser remains visible."
-      />
-
-      <div class="pt-4" data-palette-section="Actions">
-        <.alternera_button type="submit">
-          Save Preferences
-        </.alternera_button>
-      </div>
+      <.setting_check
+        id="settings-pause-on-focus-lost"
+        field="pause_on_focus_lost"
+        changed={[]}
+        form_data={@user_form.params}
+        label="Pause live updates when the window loses focus"
+      >
+        <:help>Streaming stops while you are in another application.</:help>
+        <:more>
+          This may not work reliably on multi-monitor setups, where the browser stays visible
+          while another window has the focus.
+        </:more>
+      </.setting_check>
     </.form>
 
     <div class="mt-6 pt-6 border-t border-gray-200 dark:border-gray-700">
-      <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
-        Theme Preference
-      </label>
+      <span class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
+        Theme
+      </span>
       <div class="w-fit" data-palette-section="Actions">
         <Layouts.theme_toggle />
       </div>
-      <p class="text-xs text-gray-500 dark:text-gray-300 mt-3">
-        Choose between light, dark, or system theme (follows your OS setting)
+      <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+        Light, dark, or the system theme (follows your OS setting).
       </p>
     </div>
   </.alternera_section>
@@ -62,14 +100,17 @@
     data-palette-section="Assistant"
   >
     <.alternera_section title="Assistant">
-      <:action><.help_link topic={:assistant} /></:action>
+      <:action>
+        <.saved_note :if={@saved == :assistant} id="settings-assistant-saved" />
+        <.help_link topic={:assistant} />
+      </:action>
       <p class="text-sm text-gray-600 dark:text-gray-300 mb-4">
         The assistant works through the proxy's own tools, with your role in the tenant it works in.
       </p>
       <.form
         for={@assistant_form}
         id="settings-assistant-form"
-        phx-change="validate_assistant_settings"
+        phx-change="save_assistant_settings"
         phx-submit="save_assistant_settings"
         phx-target={@myself}
         class="space-y-4 max-w-2xl"
@@ -95,14 +136,9 @@
             label="Suggest in the Text layouts of pipelines and tests"
           />
           <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-            Suggest sends the pipeline's or test's text around the cursor to your API backend. The tenant can
-            turn it off for everyone.
+            Sends the text around the cursor to your API backend. The tenant can turn it off for
+            everyone.
           </p>
-        </div>
-        <div data-palette-section="Actions">
-          <.alternera_button type="submit" id="settings-assistant-save">
-            Save
-          </.alternera_button>
         </div>
       </.form>
     </.alternera_section>

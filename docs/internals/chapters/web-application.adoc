@@ -19,9 +19,9 @@ about the patterns the pages share, not a tour of each page.
 | Search (`/search`) | `SearchLive`, generic over a traffic type: one `Search.Target` module per type, its id, label, resource, table and catalogue taken from the core's `AlterneraProxy.Search.Types` (`Search.Targets.HttpExchanges`, `Search.Targets.WebSocketSessions`, `Search.Targets.WebSocketMessages`, `Search.Targets.InboundConnections`, `Search.Targets.OutboundConnections`, `Search.Targets.SslErrors`) supplies the resource, the simple filters, the advanced field catalogue (`AlterneraProxy.Search.Fields.*`), the row loaders, the sort, tree and timeline choices and the row components; `Search.QueryBuilder` walks the condition tree and the timeline modules aggregate.
 | Tests (`/tests`) | `TestsLive`, with the editor under `tests_live/` and the list, executions and scenarios tabs under `tests/`.
 | Pipelines (`/pipelines`) | `PipelinesLive.Index`, with one step editor per plugin under `PipelinesLive.Plugins` (`TransformEditor`, `ConfigurationEditor`), each picked by the `{:builtin, id}` its plugin's `editor/0` returns (`PipelinesLive.Editor.StepBodies` maps id to module); a plugin that brings its own editor returns the LiveComponent module.
-| Settings (`/settings`) | `SettingsLive`, the signed-in user's own settings: tabs for personal settings, security, API keys and SSL certificates.
-| Tenant (`/tenants/:id`) | `TenantShowLive`, tabs for members, proxy users, certificates of every kind, reverse sites.
-| Admin (`/admin`) | `AdminLive`, super-admin only: users, tenants, notifications, the licence key (the License tab, in the licensable edition only) and the System tab (`Admin.SystemTab` over `AlterneraProxy.SystemSettings`), shown with the `multi_user` feature (the Email and Allowed upstream addresses cards) or while the `:assistant` gate is on, which it is on every installation unless the configuration turns it off (the installation's Assistant card, `Admin.AssistantCard`, <<assistant>>). A super admin without `super_admin_bypass` is admitted to that tab alone when `:multi_user` is on (`AdminLive.system_only_offered?/1`); the top bar's Admin link takes them to their tenant's page, whose header carries the System settings link to it. Without `:multi_user` the one user is the super admin, and the tenant page's Assistant section (`TenantShow.AssistantSection`) renders `Admin.AssistantCard` in place of its own card, passing the tenant: that card is then the one Assistant card and saves the tenant's `assistant_data_access` too (`AlterneraProxyWeb.Assistant.DataAccess`). `Assistant.Access` ignores a tenant's own switch, backends and default without `:multi_user`.
+| Settings (`/settings`) | `SettingsLive`, the signed-in user's own settings: tabs for personal settings, security, the user's own API keys ("Your API keys", id `api`) and the certificates to install ("Certificates to install", id `certificates`); the ids stayed when the labels changed. `Settings.UserTab` saves its Personal Preferences and Assistant cards on every change (`phx-change`), with a **Saved** note in the card's header instead of a Save button, and builds its fields from `Components.SettingRow`.
+| Tenant (`/tenants/:id`) | `TenantShowLive`: a header with a line of counts (`Components.StatLine`) and an Actions menu (system settings, export, import, disable and delete), and a grouped side navigation (`Components.SideNav`) whose entries, each a `?tenants_tab=` id, open members, API keys, history, proxy users, reverse sites, caller sign-in, usage plans, certificates of every kind, variables, authorization, storage, notifications, the assistant and the settings pages. The settings pages (`overview`, `settings`, `privacy`, `rate_limits`, `automock`, `performance`, the cards under `storage`, and `display`) are `TenantShow.SettingsTab`, one form per page edited in place: Save writes each changed section through its own `Tenant.update/3`, in the page's order, keeps a failed section's edits and error beside the others' saves, and tells the page how many fields are unsaved (`{:dirty, n}`), so picking another entry asks first in the page's save bar (`Components.SaveBar`, **Keep editing** / **Discard and leave**) and the `UnsavedGuard` hook asks the browser before a reload or another screen.
+| Admin (`/admin`) | `AdminLive`, super-admin only: users, tenants, notifications, the licence key (the License tab, in the licensable edition only) and the System tab (`Admin.SystemTab` over `AlterneraProxy.SystemSettings`), shown with the `multi_user` feature (the Email and Allowed upstream addresses cards) or while the `:assistant` gate is on, which it is on every installation unless the configuration turns it off (the installation's Assistant card, `Admin.AssistantCard`, <<assistant>>). A super admin without `super_admin_bypass` is admitted to that tab alone when `:multi_user` is on (`AdminLive.system_only_offered?/1`); the top bar's Admin link takes them to their tenant's page, whose header's Actions menu carries the System settings link to it. Without `:multi_user` the one user is the super admin, and the tenant page's Assistant section (`TenantShow.AssistantSection`) renders `Admin.AssistantCard` in place of its own card, passing the tenant: that card is then the one Assistant card and saves the tenant's `assistant_data_access` too (`AlterneraProxyWeb.Assistant.DataAccess`). `Assistant.Access` ignores a tenant's own switch, backends and default without `:multi_user`.
 | Observatory (`/observatory`) | `ObservatoryLive` and its run and compare views.
 | Import, setup, sign-in, password | `ImportLive`, `SetupLive`, `SignInLive`, `ChangePasswordLive`.
 |===
@@ -1788,7 +1788,7 @@ Close patches back and the modal opens again on the same LiveView
 
 |`TenantShowLive`
 |`certificate`, `ca_certificate`
-|the Certificates and SSL Verification tabs' details
+|the Domain and Verification certificate pages' details (`tenants_tab=certificates` and `ssl_verification`)
 |===
 
 The trace modal's value is the exchange the trace was opened from, not the
@@ -1833,7 +1833,7 @@ URL replaces the entry. "Show all N in the table" and a trace member's
 **Open** call `dismissed/2` before their expansion and filter patches.
 Leaving the HTTP tab drops both monitor parameters
 (`UrlHelpers.build_monitor_path_with_tab/2`, and `handle_params/3` off the
-HTTP tab), and switching the tenant page's tab drops the certificate ones.
+HTTP tab), and switching the tenant page's entry drops the certificate ones.
 None of the parameters is a filter key, so a patch that changes only one
 of them reloads no list: the monitor's `handle_params/3` sets no
 `*_changed` flag, Search's `should_reload` stays false, and Search syncs its
@@ -2070,8 +2070,8 @@ are written at once, the rest by Save, version pins through
 `ProxyUserForm.pin_version/5`. `deactivate/1` drops a password or key
 shown once. Every write broadcasts `{:proxy_users_changed, tenant_id}`
 on `"proxy_users:<tenant_id>"` (`ProxyUserForm.broadcast_changed/1`),
-and `TenantShowLive` reloads its Proxy Users and Access Certificates
-sections on it.
+and `TenantShowLive` reloads the Proxy Users and Access Certificates
+sections of its Proxy users page on it.
 
 The counts, lanes and cards are function components
 (`PipelinesLive.ReleaseCompareView`), also drawn by the import page for a

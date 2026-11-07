@@ -2,8 +2,8 @@ defmodule AlterneraProxyWeb.AssistantUiControlTest do
   @moduledoc """
   The assistant points and the user clicks (spec 058, R1–R4): the agent's
   `app:` links render live in the sidebar, a form proposal renders as a
-  card whose link opens the tenant's settings form filled in, and the
-  form's own Save is the only write. `?group=` brings a settings card into
+  card whose link opens the tenant's settings page that holds the section,
+  filled in, and the page's own Save is the only write. `?group=` brings a settings card into
   view.
 
   The proposal is made by calling the conversation's server directly, as
@@ -26,8 +26,8 @@ defmodule AlterneraProxyWeb.AssistantUiControlTest do
   alias AlterneraProxy.Assistant.UiForms
   alias AlterneraProxy.SystemActor
 
-  @form "#edit-monitor-form"
-  @input "#edit-monitor-form input[name='form[monitor_max_scan_rows]']"
+  @form "#tenant-settings-form"
+  @input "#tenant-settings-form input[name='form[monitor_max_scan_rows]']"
 
   setup %{conn: conn} do
     dir = Path.join(System.tmp_dir!(), "assistant_ui_#{System.unique_integer([:positive])}")
@@ -139,7 +139,7 @@ defmodule AlterneraProxyWeb.AssistantUiControlTest do
     page |> form(@form) |> render_submit()
 
     refute has_element?(page, "#assistant-fill-notice")
-    refute has_element?(page, @form)
+    assert has_element?(page, "#tenant-settings-unsaved", "No unsaved changes")
     assert Ash.get!(Tenant, ctx.tenant.id, authorize?: false).monitor_max_scan_rows == 4321
   end
 
@@ -155,17 +155,18 @@ defmodule AlterneraProxyWeb.AssistantUiControlTest do
     refute has_element?(page, "#assistant-fill-notice")
     assert has_element?(page, @form)
     refute has_element?(page, "#{@input}[value='4321']")
-    assert_push_event(page, "assistant:clear_filled", %{form: "edit-monitor-form"})
+    assert_push_event(page, "assistant:clear_filled", %{form: "tenant-settings-form"})
   end
 
-  test "Cancel ends the fill and writes nothing", ctx do
+  test "the page's Discard ends the fill and writes nothing", ctx do
     param = propose(ctx, "tenant_settings.monitor", %{"monitor_max_scan_rows" => 4321})
 
     {:ok, page, _html} = live(ctx.conn, fill_path(ctx, param))
     render_async(page, 5_000)
-    page |> element("#{@form} [phx-click='cancel_edit']") |> render_click()
+    page |> element("#tenant-settings-discard") |> render_click()
 
     refute has_element?(page, "#assistant-fill-notice")
+    refute has_element?(page, "#{@input}[value='4321']")
     assert Ash.get!(Tenant, ctx.tenant.id, authorize?: false).monitor_max_scan_rows != 4321
   end
 
@@ -178,7 +179,7 @@ defmodule AlterneraProxyWeb.AssistantUiControlTest do
     render_async(again, 5_000)
 
     refute has_element?(again, "#assistant-fill-notice")
-    refute has_element?(again, @form)
+    refute has_element?(again, "#{@input}[value='4321']")
   end
 
   test "another user cannot open the proposal", ctx do
@@ -190,7 +191,7 @@ defmodule AlterneraProxyWeb.AssistantUiControlTest do
     {:ok, page, _html} = live(conn, fill_path(ctx, param))
     render_async(page, 5_000)
     refute has_element?(page, "#assistant-fill-notice")
-    refute has_element?(page, @form)
+    refute has_element?(page, "#{@input}[value='4321']")
   end
 
   test "?group= brings a settings card into view", ctx do

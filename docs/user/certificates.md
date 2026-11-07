@@ -7,15 +7,18 @@ verified: "0.1.0"
 ---
 
 This page covers the certificates that let the proxy read HTTPS and talk
-to upstreams, on three tabs of the [tenant page](app:/tenants/{tenant}):
+to upstreams, on the three pages of the
+[tenant page](app:/tenants/{tenant})'s **Certificates** group:
 
 - the tenant CA, which signs the certificates the proxy shows to
-  clients when it intercepts HTTPS (**Certificates** tab);
+  clients when it intercepts HTTPS
+  ([**Domain**](app:/tenants/{tenant}?tenants_tab=certificates));
 - upstream CA certificates, the authorities the proxy trusts when it
   verifies servers, and the verification mode
-  ([**SSL Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification) tab);
+  ([**Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification));
 - upstream client certificates, the identities the proxy presents to
-  servers that demand mutual TLS (**Client Certificates** tab).
+  servers that demand mutual TLS
+  ([**Upstream client**](app:/tenants/{tenant}?tenants_tab=client_certificates)).
 
 The certificate a client presents to the proxy is covered under
 [access certificates](members-and-proxy-users.md#access-certificates),
@@ -41,7 +44,7 @@ passthrough. The tunnel is opened and the bytes flow, but nothing is
 decrypted, recorded or matched against pipelines, and the passthrough is
 counted on the monitor's [Passthrough tab](monitor-tabs.md#passthrough)
 with the reason `no_active_ca`. The tenant page shows an amber banner on
-every tab — "No active CA — HTTPS is 100% passthrough" — and the same
+every page — "No active CA — HTTPS is 100% passthrough" — and the same
 text is raised as a **Security** warning notification. Deactivating,
 switching or deleting a CA also drops the leaf certificates every node
 has cached for the tenant, so a host the proxy was already intercepting
@@ -50,8 +53,8 @@ connection.
 
 ### Activating, downloading and deleting a CA
 
-The [**Certificates**](app:/tenants/{tenant}?tenants_tab=certificates)
-tab lists the tenant's CAs under **SSL
+The [**Domain**](app:/tenants/{tenant}?tenants_tab=certificates)
+page lists the tenant's CAs under **SSL
 Certificates** with **Name** (and description), **Type** (**Generated**
 or **Uploaded**), **Valid Until** and **Status**, newest first, ten per
 page. Exactly one can be **Active**; activating another deactivates the
@@ -142,7 +145,7 @@ deleting a CA (`list_tenant_certificates`, `get_tenant_certificate`,
 generate or upload one. Deleting the active CA is refused everywhere
 with "deactivate the certificate before deleting it", and a delete
 removes the CA's files on disk and clears its notification the same
-way the tab does.
+way the page does.
 
 Generating and uploading store the certificate's fingerprint, serial
 number and subject alongside the key size and validity you chose;
@@ -159,8 +162,8 @@ so that servers signed by it verify cleanly.
 ### Adding a CA by upload or from a host
 
 They are managed under **Custom CA Certificates** on the
-[**SSL Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification)
-tab. **Upload CA Certificate** opens a panel with **Name**, an optional
+[**Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification)
+page. **Upload CA Certificate** opens a panel with **Name**, an optional
 description and the **Certificate (PEM format)**, a single certificate;
 the upload is refused with "No certificate found in PEM data" or
 "Invalid PEM format" otherwise. **Extract from Host** opens a panel
@@ -213,8 +216,8 @@ Some upstreams require the client to present a certificate. An
 upstream client certificate is such an identity — leaf, optional
 intermediate chain and private key — that the proxy presents when it
 dials a host matching one of the identity's **Host Patterns**. The
-[**Client Certificates**](app:/tenants/{tenant}?tenants_tab=client_certificates)
-tab lists them under **Upstream
+[**Upstream client**](app:/tenants/{tenant}?tenants_tab=client_certificates)
+page lists them under **Upstream
 Client Certificates** with **Name / Status**, **Subject** and key type
 (such as `RSA 2048`), **Host Patterns**, **Expires** with a badge
 (**Valid**, **Expires in N days** under 30 days, **Expired**) and the
@@ -273,7 +276,7 @@ identity is dialled without one. Certificate material is immutable —
 rotate by uploading a new identity and deleting the old — and
 **Deactivate** removes one from selection without deleting it. Name,
 description and host patterns can be changed through the JSON:API
-only; the tab offers **Activate**, **Deactivate** and **Delete**,
+only; the page offers **Activate**, **Deactivate** and **Delete**,
 which warns that "Upstreams requiring this identity will start
 rejecting connections." Passing the expiry date does not deactivate an
 identity; the upstream decides whether it still accepts it.
@@ -312,8 +315,8 @@ surfacing as a connection reset on the first request.
   root they chain to. The fingerprint in the log line is the identity
   that was actually presented — compare it with the **Fingerprint
   (SHA-256)** column on the
-  [**Client Certificates**](app:/tenants/{tenant}?tenants_tab=client_certificates)
-  tab.
+  [**Upstream client**](app:/tenants/{tenant}?tenants_tab=client_certificates)
+  page.
 - **No identity is presented** (`client_cert_required`). The host
   pattern has to match the hostname the proxy dials, which after a
   **Host Rewrite** [transformation](pipelines.md#the-rewrite-and-transform-plugins) is the rewritten host, not
@@ -329,8 +332,8 @@ surfacing as a connection reset on the first request.
 ## SSL verification
 
 **Certificate Verification Mode** on the
-[**SSL Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification)
-tab decides how the proxy checks the
+[**Verification**](app:/tenants/{tenant}?tenants_tab=ssl_verification)
+page decides how the proxy checks the
 servers it connects to. Choosing a radio saves at once; there is no
 Save button:
 
@@ -343,7 +346,7 @@ Save button:
 Both verifying modes check the hostname and walk chains up to four
 certificates deep. The custom mode with an empty list trusts nothing,
 so every `https://` upstream fails to verify until a CA is added; the
-proxy logs a warning but the tab shows nothing.
+proxy logs a warning but the page shows nothing.
 
 A change of the mode or of the skip list, and the deletion of a custom
 CA, also applies to upstream connections the proxy already holds open:
@@ -450,7 +453,7 @@ The active tenant CA, every upstream CA, the active upstream client
 certificates and the access and server certificates are checked for
 expiry every four hours. One that expires
 within 30 days raises a **Certificate Expiring** warning, within 7 days
-an error, and past its date **Certificate Expired**, linking to the tab
+an error, and past its date **Certificate Expired**, linking to the page
 that holds it; the notification is resolved once the certificate is
 replaced, deleted or deactivated. What is checked and how the
 notification behaves is described under
