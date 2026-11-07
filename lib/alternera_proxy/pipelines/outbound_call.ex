@@ -117,6 +117,16 @@ defmodule AlterneraProxy.Pipelines.OutboundCall do
 
           {:error, "invalid_request", "a plugin's call goes only to its own upstream"}
         end
+
+      # `Plugin.Provisional.Outbound` refuses these before the host is
+      # asked; a caller that skipped it gets a refusal, not a crash.
+      _other ->
+        Logger.warning(
+          "[OutboundCall] refused a call naming neither or both of as: and upstream:"
+        )
+
+        {:error, "invalid_request",
+         "a call is made as: {:proxy_user, id} or for a plugin's upstream:, one of them"}
     end
   end
 

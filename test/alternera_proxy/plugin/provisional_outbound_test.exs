@@ -8,6 +8,7 @@ defmodule AlterneraProxy.Plugin.ProvisionalOutboundTest do
   """
   use ExUnit.Case, async: false
 
+  alias AlterneraProxy.Pipelines.OutboundCall
   alias AlterneraProxy.Plugin.Provisional.Outbound
   alias AlterneraProxy.Plugin.Test, as: PluginTest
   alias AlterneraProxy.Plugin.Test.Host, as: TestHost
@@ -105,6 +106,17 @@ defmodule AlterneraProxy.Plugin.ProvisionalOutboundTest do
     for context <- [Map.put(context(), :plugin, AlterneraProxy.Plugins.Fail), context()] do
       assert {:error, "invalid_request", "a plugin's call goes only to its own upstream"} =
                Outbound.call(context, request(), upstream: upstream)
+    end
+
+    refute_received {:forward_call, _call, _opts}
+  end
+
+  test "the host refuses a call that names neither or both of as: and upstream:" do
+    upstream = %{plugin: "sdk_test_upstream", protocol: :http1, headers: []}
+
+    for opts <- [[], [as: {:proxy_user, "u"}, upstream: upstream], [as: :me]] do
+      assert {:error, "invalid_request", _message} =
+               OutboundCall.request(request(), context(), opts)
     end
 
     refute_received {:forward_call, _call, _opts}
