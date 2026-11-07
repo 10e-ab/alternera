@@ -7,7 +7,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ResponseCacheEditor do
   (`Editor.StepBodies.cache_body/1`): Key, Store, TTL, Wait and the
   limits, each blank at its default (the placeholder); Skip the lookup
   when (request side) and Keep only when (response side, read at the
-  Close) as condition lists (`ConditionEditor`); and the response rules,
+  Close) as condition lists (`Plugin.Editor.Conditions`); and the response rules,
   Statuses and the three checkboxes. One setting is the step's own: On
   miss (`on_miss`), a segmented Run on / Fail whose Run on, the default,
   leaves the key out, so a step never touched there keeps the settings it
@@ -25,8 +25,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ResponseCacheEditor do
   require Logger
 
   alias AlterneraProxy.Pipelines.Store.CacheKey
+  alias AlterneraProxy.Plugin.Editor.Conditions
   alias AlterneraProxy.Plugins.ResponseCache
-  alias AlterneraProxyWeb.Components.ConditionEditor
   alias AlterneraProxyWeb.PipelinesLive.Editor
   alias AlterneraProxyWeb.PipelinesLive.Editor.StepFields
 
@@ -149,7 +149,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ResponseCacheEditor do
 
       true ->
         settings = settings(socket.assigns.settings)
-        conditions = conditions(settings, list) ++ [ConditionEditor.default_condition(type)]
+        conditions = conditions(settings, list) ++ [Conditions.default_condition(type)]
         changed(socket, settings, Map.put(settings, list, conditions))
     end
   end
@@ -272,7 +272,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ResponseCacheEditor do
   defp types("store_when"), do: side_types("response")
 
   defp side_types(side),
-    do: Enum.reject(ConditionEditor.node_types(side), &(elem(&1, 1) == "proxy_user"))
+    do: Enum.reject(Conditions.types(side), &(elem(&1, 1) == "proxy_user"))
 
   defp put_text(settings, field, value) do
     case String.trim(value) do
@@ -612,7 +612,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ResponseCacheEditor do
         <span class="text-xs font-semibold uppercase tracking-wide text-gray-700 dark:text-gray-200">
           {@label}
         </span>
-        <ConditionEditor.picker
+        <Conditions.picker
           :if={not @read_only}
           id={"#{@prefix}-cache-#{@dom}-add-condition"}
           owner={@list}
@@ -625,7 +625,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.ResponseCacheEditor do
       <p :if={@conditions == %{}} class="text-xs text-gray-500 dark:text-gray-300">
         No conditions.
       </p>
-      <ConditionEditor.rows
+      <Conditions.rows
         text_event="keyup"
         id_prefix={"#{@prefix}-cache-condition-"}
         conditions={@conditions}
