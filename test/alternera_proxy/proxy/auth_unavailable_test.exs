@@ -10,7 +10,7 @@ defmodule AlterneraProxy.Proxy.AuthUnavailableTest do
   The test process checks out no sandbox connection, so its reads fail as
   an outage's do.
   """
-  use ExUnit.Case, async: false
+  use ExUnit.Case, async: true
 
   import ExUnit.CaptureLog
 
