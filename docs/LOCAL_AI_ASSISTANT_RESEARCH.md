@@ -1398,6 +1398,68 @@ times, each with `plugin`. Two saves named a `pipeline_id` that does
 not exist (the made-up id a check of a new pipeline runs under, it
 seems), and the model recovered from both.
 
+## 19. Mocks and spies: where a local model stands (2026-11-07)
+
+Before doing for Tests what §18 did for pipelines, a measurement. The
+eval had one Tests task (`create_mock`); two were added, `create_spy`
+("a spy on GET …/orders/1 that checks the request carries X-Team: shop")
+and `mock_from_exchange` ("a mock that answers requests like the
+selected one the way the upstream answered it", on the masked shop
+exchange). Their reference solutions pass the reference test.
+
+Local model, compact tools, thinking off, three runs each: **7 of 9**.
+
+| task | result | calls | errors | wall |
+|---|---|---|---|---|
+| `create_mock` | 3/3 | 2–3 | 0 | 4–8 s |
+| `create_spy` | 3/3 | 5–7 | 2–3 | 13–17 s |
+| `mock_from_exchange` | 1/3 | 4–5 | 0 | 7–10 s |
+
+Tests are far easier than pipelines: one call shapes the whole mock,
+and requests stay under 12 K tokens. Two findings, both in the tools
+rather than the model:
+
+- **A mock from an exchange answers no ordinary request.** Both failures
+  called `create_test_from_exchange`, the right tool, and the mock it
+  made carries a third condition, `ALTERNERA-PROXY-TEST-ID` equals a
+  freshly minted UUID (`TestIdHeader.resolve/1`; the recorded request
+  sent none). By design the mock stays inert until a client sends that
+  header, and the create-from-exchange modal tells the operator so; the
+  MCP result does not, and the model told the user it was done. The
+  passing run wrote the mock with `create_test` and method and path
+  conditions.
+- **Every spy run hit "status_code is required"** (7 errors in 3 runs).
+  `status_code` is required on every test, its description speaks only
+  of a mock's answer, and a spy does not answer. The model recovered by
+  adding one each time.
+
+**What changed.** The user asked for the action menu's behaviour, not a
+new one. The menu's Create Mock opens the editor on the same
+`TestFromExchange.params/4`, minted test id included (checked in the
+browser), and the editor marks each condition the linked exchange does
+not meet. `create_test_from_exchange` now runs that check after the
+create (`TestMatcher.evaluate_condition_with_details/2`, each condition
+against the exchange's request) and returns `matches_source_exchange`,
+`mismatched_conditions` and a `warning` saying how to widen it with
+`update_test`. `create_test` stores 200 when no `status_code` is given,
+as the editor's New test does. And a condition row without what its
+type compares (a path row with `"path"` for its pattern, a method row
+without `value`, a header row without a name) is refused, read as the
+matcher reads it; one such spy was saved and matched nothing.
+
+Rerun, same tasks, three runs each: **8 of 9**. `mock_from_exchange`
+3/3 (it reads the warning and calls `update_test`), `create_mock` 3/3 at
+4–7 s, `create_spy` 2/3 at 7–11 s with 0–1 errors; its failure was the
+row with `"path"` for its pattern, refused now (not rerun).
+
+**Reuse check (pipelines).** `get_pipeline_text` with `exchange_id` seeds
+the pipeline with `PipelineFromExchange.seed/2`, the monitor's and
+`create_pipeline_from_exchange`'s builder, and draws the test's request
+and answers from `PipelineTestFromExchange.parts/3`, split out of the
+`build/4` that Save as pipeline test uses. The one copy was
+`PipelineTestDraft.from_exchange_parts/1`, which repeated `from_test/1`;
+it is now `from_test/1` of the unsaved test.
+
 ## Sources
 
 **Tool and agent design**

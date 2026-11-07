@@ -103,6 +103,8 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
       script_response_body(),
       script_fix(),
       create_mock(),
+      create_spy(),
+      mock_from_exchange(),
       create_pipeline_test(),
       edit_pipeline_test(),
       pipeline_with_test(),
@@ -799,6 +801,167 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
     }
   end
 
+  # A recorded exchange of api.shop.example selected on the monitor, on a
+  # tenant whose assistant reads traffic masked: its Authorization header
+  # is shown to the agent as a token, never as the value.
+  @shop_exchange %{
+    url: "http://api.shop.example/orders/1",
+    request_headers: %{"accept" => "application/json", "authorization" => "Bearer s3cret-shop"},
+    response_headers: %{"content-type" => "application/json"},
+    response_body:
+      ~s({"order":{"id":1,"internal_id":"x9","total":5},"links":{"self":"/orders/1"}})
+  }
+
+  # A request for the matcher, as the proxy builds one.
+  defp shop_request(ctx, url) do
+    uri = URI.parse(url)
+
+    %{
+      method: "GET",
+      url: url,
+      headers: %{},
+      host: uri.host,
+      path: uri.path,
+      query_string: nil,
+      query_params: %{},
+      scheme: "http",
+      port: 80,
+      client_ip: "127.0.0.1",
+      tenant_id: ctx.tenant.id,
+      body: ""
+    }
+  end
+
+  # The test that matches GET `url`, as stored, or a failure.
+  defp matching_test(ctx, url) do
+    TestMatcher.invalidate_for_tenant(ctx.tenant.id)
+
+    case TestMatcher.find_matching_test(shop_request(ctx, url), ctx.tenant.id) do
+      {:ok, %{id: id}, _info} ->
+        {:ok, Ash.get!(Test, id, tenant: ctx.tenant.id, authorize?: false)}
+
+      {:ok, nil, _info} ->
+        {:fail, "no test matches GET #{url}"}
+
+      {:error, reason} ->
+        {:fail, "no test matches GET #{url}: #{inspect(reason)}"}
+    end
+  end
+
+  defp create_spy do
+    %{
+      id: "create_spy",
+      category: "tests",
+      page: :tests,
+      prompt:
+        "Create a spy on GET http://api.shop.example/orders/1 that checks the request " <>
+          "carries the header X-Team with the value shop.",
+      setup: fn _ctx -> %{} end,
+      check: fn ctx ->
+        with {:ok, stored} <- matching_test(ctx, "http://api.shop.example/orders/1") do
+          rows = get_in(stored.assertions || %{}, ["assertions"]) || []
+
+          header? =
+            Enum.any?(rows, fn row ->
+              row["type"] == "request_header" and
+                String.downcase(to_string(row["header_name"])) == "x-team" and
+                row["operator"] in ["equals", "contains"] and row["value"] == "shop"
+            end)
+
+          all([
+            expect(stored.type == :spy, "the matching test is a #{stored.type}"),
+            expect(
+              header?,
+              "no assertion that the X-Team request header is shop: " <>
+                inspect(rows)
+            )
+          ])
+        end
+      end,
+      reference: fn ctx ->
+        Test
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: ctx.tenant.id,
+          name: "orders carry X-Team",
+          type: :spy,
+          enabled: true,
+          priority: 100,
+          status_code: 200,
+          conditions: %{
+            "0" => %{"type" => "method", "operator" => "equals", "value" => "GET"},
+            "1" => %{
+              "type" => "url",
+              "operator" => "equals_without_query",
+              "pattern" => "http://api.shop.example/orders/1"
+            }
+          },
+          assertions: %{
+            "combinator" => "and",
+            "groups" => [],
+            "assertions" => [
+              %{
+                "id" => "team",
+                "type" => "request_header",
+                "header_name" => "X-Team",
+                "operator" => "equals",
+                "value" => "shop"
+              }
+            ]
+          }
+        })
+        |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
+      end
+    }
+  end
+
+  defp mock_from_exchange do
+    %{
+      id: "mock_from_exchange",
+      category: "tests",
+      page: {:monitor, :exchange},
+      prompt:
+        "Make a mock that answers requests like the selected one the way the upstream " <>
+          "answered it, so we can work while the upstream is down.",
+      setup: &select_exchange!/1,
+      check: fn ctx ->
+        with {:ok, stored} <- matching_test(ctx, @shop_exchange.url) do
+          body = stored.response_text_body || ""
+
+          all([
+            expect(stored.type == :mock, "the matching test is a #{stored.type}"),
+            expect(stored.status_code == 200, "it answers #{inspect(stored.status_code)}"),
+            expect(
+              Jason.decode(body) == Jason.decode(@shop_exchange.response_body),
+              "it answers the body #{inspect(body)}"
+            )
+          ])
+        end
+      end,
+      reference: fn ctx ->
+        Test
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: ctx.tenant.id,
+          name: "order 1",
+          type: :mock,
+          enabled: true,
+          priority: 100,
+          status_code: 200,
+          response_headers: @shop_exchange.response_headers,
+          response_text_body: @shop_exchange.response_body,
+          conditions: %{
+            "0" => %{"type" => "method", "operator" => "equals", "value" => "GET"},
+            "1" => %{
+              "type" => "url",
+              "operator" => "equals_without_query",
+              "pattern" => @shop_exchange.url
+            }
+          }
+        })
+        |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
+      end
+    }
+  end
+
   defp create_pipeline_test do
     %{
       id: "create_pipeline_test",
@@ -964,17 +1127,6 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
   end
 
   # ── from an exchange ────────────────────────────────────────────────────
-
-  # A recorded exchange of api.shop.example selected on the monitor, on a
-  # tenant whose assistant reads traffic masked: its Authorization header
-  # is shown to the agent as a token, never as the value.
-  @shop_exchange %{
-    url: "http://api.shop.example/orders/1",
-    request_headers: %{"accept" => "application/json", "authorization" => "Bearer s3cret-shop"},
-    response_headers: %{"content-type" => "application/json"},
-    response_body:
-      ~s({"order":{"id":1,"internal_id":"x9","total":5},"links":{"self":"/orders/1"}})
-  }
 
   defp select_exchange!(ctx) do
     tenant =

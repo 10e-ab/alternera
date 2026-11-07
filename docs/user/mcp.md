@@ -225,7 +225,18 @@ as numbered rows, each with a `type`: for example `{"0": {"type":
 "operator": "equals", "pattern": "/health"}}`. A row without a known
 type is refused, naming the row. A mock or spy saved without conditions
 matches only a request that names it in its test-id header, whatever its
-host, and the result of `create_test` carries a `warning` saying so.
+host, and the result of `create_test` carries a `warning` saying so. A
+spy needs no `status_code`; `create_test` stores 200 when none is given,
+as **New** in the editor does.
+
+`create_test_from_exchange` builds the test the monitor's **Create Mock**
+and **Create Spy** open in the editor, and checks each of its conditions
+against the exchange as the editor's mismatch badge does. Its result says
+`matches_source_exchange`; when that is false it names the conditions the
+exchange does not meet in `mismatched_conditions`, with a `warning`. The
+usual one is the test-id header: a request that sent none gets a new id,
+so the test matches only a request that sends that header, until
+`update_test` gives it conditions without it.
 
 `get_test_guide` returns a short guide to writing one, with examples:
 the condition rows, a mock's answer and its response script, and a spy's

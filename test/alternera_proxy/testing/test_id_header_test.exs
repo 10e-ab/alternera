@@ -257,6 +257,49 @@ defmodule AlterneraProxy.Testing.TestIdHeaderTest do
     end
   end
 
+  describe "the MCP tool's check against the source exchange" do
+    setup do
+      %{tenant: create_tenant()}
+    end
+
+    defp mcp_result(exchange, type, tenant) do
+      {:ok, result} =
+        TestingTools
+        |> Ash.ActionInput.for_action(
+          :create_test_from_exchange,
+          %{exchange_id: exchange.id, type: type},
+          actor: AlterneraProxy.SystemActor.new(),
+          tenant: tenant.id
+        )
+        |> Ash.run_action()
+
+      result
+    end
+
+    test "a minted test id is named as the condition the exchange does not meet", %{
+      tenant: tenant
+    } do
+      result = mcp_result(create_exchange(tenant, %{}), "mock", tenant)
+
+      assert result.matches_source_exchange == false
+      assert [%{type: "header", field: @header}] = result.mismatched_conditions
+      assert result.warning =~ "test-id header condition"
+      assert result.warning =~ "update_test"
+    end
+
+    test "an adopted test id matches the exchange, and there is no warning", %{tenant: tenant} do
+      exchange =
+        create_exchange(tenant, %{
+          request_headers: %{"host" => "api.example.com", "Alternera-Proxy-Test-Id" => "cart-42"}
+        })
+
+      result = mcp_result(exchange, "mock", tenant)
+
+      assert result.matches_source_exchange == true
+      refute Map.has_key?(result, :warning)
+    end
+  end
+
   describe "adopted?/1" do
     test "is true exactly when resolve/1 adopts rather than mints" do
       for headers <- [

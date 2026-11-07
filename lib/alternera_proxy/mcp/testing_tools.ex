@@ -17,6 +17,7 @@ defmodule AlterneraProxy.Mcp.TestingTools do
   alias AlterneraProxy.Testing.TestExecution
   alias AlterneraProxy.Testing.TestFromExchange
   alias AlterneraProxy.Testing.TestMasking
+  alias AlterneraProxy.Testing.TestMatcher
   require Ash.Query
   require Logger
 
@@ -208,7 +209,7 @@ defmodule AlterneraProxy.Mcp.TestingTools do
       end
 
       argument :status_code, :integer do
-        description "HTTP status code for mock response: a final status, 200..599 (a 1xx is refused)"
+        description "HTTP status code for mock response: a final status, 200..599 (a 1xx is refused); 200 when omitted. A spy does not need it"
       end
 
       argument :response_headers, :map do
@@ -281,7 +282,9 @@ defmodule AlterneraProxy.Mcp.TestingTools do
             host_pattern: input.arguments[:host_pattern],
             conditions: input.arguments[:conditions],
             assertions: input.arguments[:assertions],
-            status_code: input.arguments[:status_code],
+            # 200 when not given, as the editor's New test starts: every test
+            # stores one, and a spy, which answers nothing, has no reason to name it.
+            status_code: input.arguments[:status_code] || 200,
             response_headers: input.arguments[:response_headers],
             response_text_body: input.arguments[:response_text_body],
             response_delay_ms: input.arguments[:response_delay_ms],
@@ -679,7 +682,10 @@ defmodule AlterneraProxy.Mcp.TestingTools do
                   scope = MaskingAccess.scope(actor, tenant_id)
 
                   {:ok,
-                   format_test_with_exchange_info(TestMasking.mask(test, scope), exchange, scope)}
+                   test
+                   |> TestMasking.mask(scope)
+                   |> format_test_with_exchange_info(exchange, scope)
+                   |> with_source_check(test, exchange)}
 
                 {:error, error} ->
                   ErrorLog.log("create test from exchange", error)
@@ -1362,6 +1368,63 @@ defmodule AlterneraProxy.Mcp.TestingTools do
     })
   end
 
+  # The check the test editor shows beside each condition of a test linked to
+  # an exchange (its mismatch badge): every condition evaluated against the
+  # exchange's own request with `TestMatcher.evaluate_condition_with_details/2`.
+  # A mock or spy built from an exchange that sent no test-id header gets a
+  # freshly minted one as a condition (`TestIdHeader`), so it answers only a
+  # request that sends that header, not the exchange it came from; the editor
+  # says so on that condition before the operator saves, and an agent reads it
+  # here, after the create, where it can still change the conditions.
+  defp with_source_check(result, %{type: type} = test, exchange) when type in [:mock, :spy] do
+    request = source_request(exchange)
+
+    mismatches =
+      for {key, condition} <- Enum.sort_by(test.conditions || %{}, &elem(&1, 0)),
+          is_map(condition),
+          Map.get(condition, "enabled", true) != false,
+          match?({:no_match, _}, TestMatcher.evaluate_condition_with_details(condition, request)) do
+        %{condition: key, type: condition["type"], field: condition["field"]}
+        |> Map.reject(fn {_k, v} -> is_nil(v) end)
+      end
+
+    if mismatches == [] do
+      Map.put(result, :matches_source_exchange, true)
+    else
+      Map.merge(result, %{
+        matches_source_exchange: false,
+        mismatched_conditions: mismatches,
+        warning:
+          "The exchange this #{type} was made from does not meet these conditions, so the " <>
+            "#{type} does not match requests like it: a test-id header condition matches only " <>
+            "a request that sends that header. To match requests like the exchange, call " <>
+            "update_test with conditions that leave these out (conditions replaces the whole set)."
+      })
+    end
+  end
+
+  defp with_source_check(result, _test, _exchange), do: result
+
+  defp source_request(exchange) do
+    uri = URI.parse(exchange.url || "")
+    query = uri.query
+
+    %{
+      method: exchange.method || "",
+      url: exchange.url,
+      path: uri.path || "/",
+      host: uri.host || "",
+      scheme: uri.scheme || "http",
+      protocol: uri.scheme || "http",
+      port: uri.port,
+      headers: exchange.request_headers || %{},
+      query_string: query,
+      query_params: if(query, do: URI.decode_query(query), else: %{}),
+      body: "",
+      client_ip: exchange.client_ip || ""
+    }
+  end
+
   # Scenario helper functions
 
   defp build_scenarios_query(arguments) do
@@ -1535,8 +1598,8 @@ defmodule AlterneraProxy.Mcp.TestingTools do
     conditions
     |> Enum.sort()
     |> Enum.find_value(:ok, fn
-      {_key, %{"type" => type}} when type in @condition_types ->
-        nil
+      {key, %{"type" => type} = row} when type in @condition_types ->
+        missing_part(key, type, row)
 
       {key, row} ->
         {:error,
@@ -1548,4 +1611,41 @@ defmodule AlterneraProxy.Mcp.TestingTools do
   end
 
   defp check_conditions(_conditions), do: :ok
+
+  # A row of a known type without what its type compares, read as the
+  # matcher reads it (`Conditions.host_pattern/1`, `field_name/2`): such a
+  # row matches no request, and the test is saved inert. A model wrote
+  # `"path": "/orders/1"` for a path row's pattern, and the spy it saved
+  # never matched.
+  defp missing_part(key, type, row) when type in ["path", "url", "host"] do
+    if Conditions.host_pattern(row) == "",
+      do:
+        {:error,
+         "Condition #{inspect(key)} #{inspect(row)} has no pattern: a #{type} row compares " <>
+           ~s("pattern", such as {"type": "#{type}", "operator": "equals", "pattern": ) <>
+           ~s("#{example_pattern(type)}"}.)}
+  end
+
+  defp missing_part(key, "method", row) do
+    unless is_binary(row["value"]) and row["value"] != "",
+      do:
+        {:error,
+         "Condition #{inspect(key)} #{inspect(row)} has no value: a method row is " <>
+           ~s({"type": "method", "operator": "equals", "value": "GET"}.)}
+  end
+
+  defp missing_part(key, type, row) when type in ["header", "query"] do
+    if is_nil(Conditions.field_name(row, String.to_existing_atom(type))),
+      do:
+        {:error,
+         "Condition #{inspect(key)} #{inspect(row)} names no #{type}: give its name as " <>
+           ~s("field" and the value as "value", such as {"type": "#{type}", "field": ) <>
+           ~s("X-Team", "operator": "equals", "value": "shop"}.)}
+  end
+
+  defp missing_part(_key, _type, _row), do: nil
+
+  defp example_pattern("path"), do: "/health"
+  defp example_pattern("url"), do: "http://api.example.com/health"
+  defp example_pattern("host"), do: "api.example.com"
 end

@@ -113,4 +113,52 @@ defmodule AlterneraProxy.Mcp.TestingToolsConditionsExampleTest do
     assert inspect(error) =~ ~s(Condition \\"1\\")
     assert inspect(error) =~ "has no known"
   end
+
+  test "a spy needs no status code: it takes 200, as the editor's New test does" do
+    tenant = TestHelpers.create_tenant()
+
+    assert {:ok, created} =
+             TestingTools
+             |> Ash.ActionInput.for_action(
+               :create_test,
+               %{type: "spy", host_pattern: "api.shop.example", conditions: example()},
+               actor: AlterneraProxy.SystemActor.new(),
+               tenant: tenant.id
+             )
+             |> Ash.run_action()
+
+    assert created.type == "spy" or created.type == :spy
+    assert created.status_code == 200
+  end
+
+  test "a row without what its type compares is refused, naming the row" do
+    tenant = TestHelpers.create_tenant()
+
+    create = fn conditions ->
+      TestingTools
+      |> Ash.ActionInput.for_action(
+        :create_test,
+        %{type: "spy", host_pattern: "api.shop.example", conditions: conditions},
+        actor: AlterneraProxy.SystemActor.new(),
+        tenant: tenant.id
+      )
+      |> Ash.run_action()
+    end
+
+    message = fn {:error, error} -> Exception.message(error) end
+
+    assert message.(
+             create.(%{"0" => %{"type" => "path", "operator" => "equals", "path" => "/x"}})
+           ) =~
+             "has no pattern"
+
+    assert message.(create.(%{"0" => %{"type" => "method", "operator" => "equals"}})) =~
+             "has no value"
+
+    assert message.(create.(%{"0" => %{"type" => "header", "operator" => "exists"}})) =~
+             "names no header"
+
+    assert {:ok, _} =
+             create.(%{"0" => %{"type" => "path", "operator" => "equals", "value" => "/x"}})
+  end
 end
