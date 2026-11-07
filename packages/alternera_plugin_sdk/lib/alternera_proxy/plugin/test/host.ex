@@ -18,6 +18,8 @@ defmodule AlterneraProxy.Plugin.Test.Host do
   calling process, and fails `unavailable` without one. A recorded exchange's
   body is its `:request_body` or `:response_body`. Fingerprints are keyed with
   a fixed test key, and a saved body copy keeps 64 KiB, as the proxy's does.
+  A step's flow checks (`Plugin.Provisional.Checks`) see each condition's
+  shape only, no cache setting is wrong and no cache key reads the body.
   """
 
   @behaviour AlterneraProxy.Plugin.Host
@@ -172,6 +174,23 @@ defmodule AlterneraProxy.Plugin.Test.Host do
 
   @impl true
   def saved_body_max_bytes, do: 65_536
+
+  @impl true
+  def condition_errors(conditions, _side) do
+    conditions
+    |> Enum.with_index(1)
+    |> Enum.flat_map(fn
+      {%{"type" => type}, _index} when is_binary(type) -> []
+      {%{}, index} -> ["condition #{index}: a condition needs a type"]
+      {_other, index} -> ["condition #{index}: a condition must be an object"]
+    end)
+  end
+
+  @impl true
+  def cache_settings_errors(_settings), do: []
+
+  @impl true
+  def cache_key_reads_body?(_key), do: false
 
   @doc false
   def put_outbound_stub(stub) when is_function(stub, 3),

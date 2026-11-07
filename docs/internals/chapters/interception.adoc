@@ -1689,7 +1689,12 @@ installed plugins that answer it, in the registry's order. `FlowCheck`
 keeps the pairs sound: the step in Before outside a For each and a cache
 container, with an id; the Close at After's top level; one Close per
 step; and the Closes in the reverse order of their steps
-(`pair_errors/1`), so the scopes nest. It warns about an opener that
+(`pair_errors/1`), so the scopes nest. An opener that refuses
+(`refusal_status` set) takes no `on_error` but `"fail"`: what a refused
+request does is its `on_refusal`. Only once a step stands where it may
+does `FlowCheck` ask its plugin's `flow_errors/2`
+(xref:plugins.adoc#plugin-sdk-provisional[`Plugin.Provisional.Checks`]),
+for any plugin that exports it. It warns about an opener that
 stands after one of a higher `rank` (`exchange_guard_warnings/1`): the
 Response cache ranks 0, the Circuit breaker 1, the Throttle 2, so a
 breaker after a throttle, or a cache after either, is named, because what
@@ -4346,8 +4351,14 @@ under `{:private, pipeline id, version, step id}` as a container's do.
 Its `exchange_opener/0` (rank 0, and `lands`: its hits always skip to
 below the Close) puts it among `FlowCheck.opener_plugins/0`, so the
 pairing rules, the editor's pairs and the canvas brackets cover it.
-`FlowCheck` checks its settings as a container's
-(`response_cache_errors/3`: the key may not read the body), refuses a
+The step checks its own settings against the flow (`flow_errors/2`)
+with the container's vocabulary, which the host answers from
+`FlowCheck.cache_settings_errors/1` (the key, `ttl`, `wait_ms`, `store`,
+`response` and `limits`, as `cache_setting_errors/3` checks a
+container's) and `FlowCheck.condition_list_errors/2` (`skip_lookup_when`
+on the request, `store_when` on the response); on top, its key may not
+read the body (`CacheKey.reads_body?/1`), and it takes no `on_error` but
+`"fail"`, which it reaches with `on_miss: "fail"`. `FlowCheck` refuses a
 step that works on the response body above its Close
 (`cache_close_body_errors/2`, from the prepared steps' `needs`), and
 warns about it standing after a Throttle or Circuit breaker step.

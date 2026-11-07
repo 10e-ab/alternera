@@ -192,6 +192,24 @@ callback `Plugin.Host` declares.
   of a higher rank (xref:index.adoc#guard-containers[Throttle and circuit
   breaker]); an answer that is not such a map is logged and read as none.
   The Throttle, Circuit breaker and Response cache steps export it.
+* `Provisional.Checks` is a step's settings checked where the step
+  stands, on a save. A plugin that exports `flow_errors/2` is called by
+  the proxy's `FlowCheck` with the stored step (string keys) and its place
+  (`section`, `side`) once the proxy's own checks of where the step may
+  stand have passed, and answers messages that the proxy prefixes with the
+  step's label. What it checks with is the host's:
+  `condition_errors/2` (a list of conditions read on `:request` or
+  `:response`, each answered `"condition <n>: …"`),
+  `cache_settings_errors/1` (a cache's key, `ttl`, `wait_ms`, `store`,
+  `response` rules and `limits`, the vocabulary a cache container around
+  Upstream shares) and `cache_key_reads_body?/1`. `Pipelines.PluginHost`
+  answers them from `FlowCheck.condition_list_errors/2`,
+  `FlowCheck.cache_settings_errors/1` and `Store.CacheKey.reads_body?/1`,
+  the code the container's own checks run; the test host checks a
+  condition's shape only and finds no cache setting wrong. The place
+  carries no steps before the step: no check reads them yet. The Response
+  cache step is on it
+  (xref:index.adoc#response-cache-step[the Response cache step]).
 * `Provisional.Editing` is what the pipeline editor asks, through
   `Pipelines.StepEditing` (<<plugin-editor-package>>).
 * `Provisional.Hold` is a step that holds something for the rest of the

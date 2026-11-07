@@ -6,18 +6,22 @@ defmodule AlterneraProxy.Pipelines.PluginHost do
   `Plugin.Provisional.Reads`, the caches of `Pipelines.PluginCache`, a step's
   call out through `Pipelines.OutboundCall`, a recorded body through
   `Proxy.RecordedBody`, and the saved-output fingerprint key and copy limit of
-  `Pipelines.SavedStepOutputs` and `Pipelines.ExchangeSnapshot`.
+  `Pipelines.SavedStepOutputs` and `Pipelines.ExchangeSnapshot`, and a
+  step's flow checks with `Pipelines.FlowCheck`'s conditions and cache
+  settings and `Store.CacheKey`.
   """
 
   @behaviour AlterneraProxy.Plugin.Host
 
   alias AlterneraProxy.Pipelines.AllowedMethods
   alias AlterneraProxy.Pipelines.ExchangeSnapshot
+  alias AlterneraProxy.Pipelines.FlowCheck
   alias AlterneraProxy.Pipelines.OutboundCall
   alias AlterneraProxy.Pipelines.PluginCache
   alias AlterneraProxy.Pipelines.PluginStore
   alias AlterneraProxy.Pipelines.Runner.Error
   alias AlterneraProxy.Pipelines.SavedStepOutputs
+  alias AlterneraProxy.Pipelines.Store.CacheKey
   alias AlterneraProxy.Pipelines.TenantVars
   alias AlterneraProxy.Proxy.RecordedBody
   alias AlterneraProxy.Settings
@@ -91,4 +95,13 @@ defmodule AlterneraProxy.Pipelines.PluginHost do
 
   @impl true
   defdelegate saved_body_max_bytes, to: ExchangeSnapshot, as: :max_body_size
+
+  @impl true
+  defdelegate condition_errors(conditions, side), to: FlowCheck, as: :condition_list_errors
+
+  @impl true
+  defdelegate cache_settings_errors(settings), to: FlowCheck
+
+  @impl true
+  defdelegate cache_key_reads_body?(key), to: CacheKey, as: :reads_body?
 end
