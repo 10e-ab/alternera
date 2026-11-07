@@ -1597,7 +1597,8 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
         class="mt-1 text-xs text-gray-500 dark:text-gray-300"
       >
         Where this user may call from, whatever signed it in: a request from anywhere else
-        is refused with 403. Empty: from anywhere. IP addresses or CIDR blocks, separated by
+        is refused, with 403 at a reverse site and 407 on the forward proxy port. Empty:
+        from anywhere. IP addresses or CIDR blocks, separated by
         commas or spaces; at most 32. Never signs anyone in; several users may share a
         network.
       </p>

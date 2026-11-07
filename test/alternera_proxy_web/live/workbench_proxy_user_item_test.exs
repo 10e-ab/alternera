@@ -269,6 +269,37 @@ defmodule AlterneraProxyWeb.WorkbenchProxyUserItemTest do
       :ok
     end
 
+    test "offers usage plans by name and saves the one picked", %{
+      conn: conn,
+      tenant: tenant,
+      proxy_user: proxy_user
+    } do
+      plan =
+        AlterneraProxy.Accounts.UsagePlan
+        |> Ash.Changeset.for_create(
+          :create,
+          %{tenant_id: tenant.id, name: "Partner plan", rate_requests: 5, rate_per_seconds: 10},
+          tenant: tenant.id
+        )
+        |> Ash.create!(authorize?: false)
+
+      view = mount_workbench(conn, ProxyUserItem.key(tenant.id, proxy_user.id))
+
+      assert has_element?(
+               view,
+               ~s(#p0-proxy-user-usage-plan option[value="#{plan.id}"]),
+               "Partner plan"
+             )
+
+      view
+      |> form("#p0-proxy-user-usage-plan-form", %{"user" => %{"usage_plan_id" => plan.id}})
+      |> render_change()
+
+      view |> element("#wb-proxy-user-save") |> render_click()
+
+      assert reload(proxy_user, tenant).usage_plan_id == plan.id
+    end
+
     test "creates an API key, shows it once, turns it off and deletes it", %{
       conn: conn,
       tenant: tenant
