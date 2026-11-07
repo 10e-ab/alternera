@@ -3581,6 +3581,13 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp flight_owner(%{msg: request}), do: request_owner(request)
   defp flight_owner(_frame), do: self()
 
+  # The request head of the exchange, which a step's outbound call takes its
+  # parent, trace and secret token from (`Pipelines.OutboundCall`) whether
+  # or not the step gets the view. A reference, not a copy: the step runs in
+  # this process unless it asks for a task.
+  defp exchange_request(%{phase: :request, msg: %{} = request}), do: request
+  defp exchange_request(%{ex: ex}), do: Map.get(ex, :request)
+
   defp request_owner(%{pipeline_owner: pid}) when is_pid(pid), do: pid
   defp request_owner(_request), do: self()
 
@@ -4550,7 +4557,9 @@ defmodule AlterneraProxy.Pipelines.Runner do
         dry_run?: dry_run?,
         test_run?: Map.get(frame.ex, :test_run?) == true,
         guards: Map.get(frame.ex, :guards, []),
-        owner: flight_owner(frame)
+        owner: flight_owner(frame),
+        exchange_request: exchange_request(frame),
+        plugin: Map.get(step, :module)
       })
       |> with_store_scope(frame.ex)
       |> with_tenant_vars(step, frame)

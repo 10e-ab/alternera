@@ -30,6 +30,8 @@ defmodule AlterneraProxy.Pipelines.Guards do
   call's settings are the ones in force.
   """
 
+  require Logger
+
   alias AlterneraProxy.Pipelines.Guards.CircuitBreaker
   alias AlterneraProxy.Pipelines.Guards.Throttle
 
@@ -242,8 +244,16 @@ defmodule AlterneraProxy.Pipelines.Guards do
   @spec leave(list(), outcome()) :: :ok
   def leave(passes, outcome) do
     Enum.each(passes, fn
-      {:throttle, _pid, _ref} = pass -> Throttle.release(pass, outcome)
-      {:circuit_breaker, _pid, _ref} = pass -> CircuitBreaker.report(pass, outcome)
+      {:throttle, _pid, _ref} = pass ->
+        Throttle.release(pass, outcome)
+
+      {:circuit_breaker, _pid, _ref} = pass ->
+        CircuitBreaker.report(pass, outcome)
+
+      # A hold the runner took from another plugin's step: skipped, not
+      # raised, because it runs where the exchange ends.
+      other ->
+        Logger.error("[Guards] leave/2 skipped a pass it does not know: #{inspect(other)}")
     end)
   end
 

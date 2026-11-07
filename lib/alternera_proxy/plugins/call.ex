@@ -51,7 +51,14 @@ defmodule AlterneraProxy.Plugins.Call do
 
   alias AlterneraProxy.Pipelines.CallInputs
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Provisional.Analysis
   alias AlterneraProxy.Plugin.Targets
+
+  @behaviour AlterneraProxy.Plugin.Provisional.Analysis
+
+  # Its To rows may write the response; without one it only keeps its outputs.
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def produces_response?(settings), do: Analysis.rows_write_response?(settings)
 
   @keys ~w(pipeline_id pipeline_name inputs targets target direction)
 

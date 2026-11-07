@@ -49,8 +49,8 @@ defmodule AlterneraProxy.Pipelines.SavedStepOutputs do
   alias AlterneraProxy.Pipelines.PreviewUpstream
   alias AlterneraProxy.Pipelines.StepVars
   alias AlterneraProxy.Pipelines.WireSecrets
-  alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Provisional.SavedOutput
 
   @type entry :: %{String.t() => term()}
 
@@ -64,41 +64,22 @@ defmodule AlterneraProxy.Pipelines.SavedStepOutputs do
         }
 
   @doc """
-  A fingerprint of a resolved call from its parts, `"hmac-sha256:"` and
-  hex: each part a string, nil, or a list of `{name, value}` pairs, written
-  length-prefixed in order, so it depends only on the values and never on
-  the runtime's term encoding (a saved output stays current across an OTP
-  upgrade). The parts can hold secrets (a resolved header value), so it is
-  an HMAC keyed from the endpoint's `secret_key_base`: a stored fingerprint
-  cannot confirm a guessed secret without that key. Changing the key makes
-  every saved output read as stale once.
-
-  A part may also be a body handle (`Plugin.Body`, a Request step's
-  source held in a file): it hashes as its bytes would, read from the file
-  a chunk at a time, so a body in memory and the same body in a file have
-  one fingerprint.
+  A fingerprint of a resolved call from its parts
+  (`Plugin.Provisional.SavedOutput.fingerprint/1`, keyed with
+  `fingerprint_key/0`).
   """
-  @spec fingerprint([String.t() | nil | [{String.t(), String.t()}] | Body.t()]) :: String.t()
-  def fingerprint(parts) do
-    mac =
-      Enum.reduce(parts, :crypto.mac_init(:hmac, :sha256, fingerprint_key()), fn part, mac ->
-        feed_part(mac, part)
-      end)
+  @spec fingerprint([SavedOutput.part()]) :: String.t()
+  defdelegate fingerprint(parts), to: SavedOutput
 
-    "hmac-sha256:" <> Base.encode16(:crypto.mac_final(mac), case: :lower)
-  end
-
-  defp feed_part(mac, {:inline, text}), do: feed_part(mac, text)
-
-  defp feed_part(mac, {:file, _path, size} = body) do
-    body
-    |> Body.stream()
-    |> Enum.reduce(:crypto.mac_update(mac, <<size::32>>), &:crypto.mac_update(&2, &1))
-  end
-
-  defp feed_part(mac, part), do: :crypto.mac_update(mac, fingerprint_part(part))
-
-  defp fingerprint_key do
+  @doc """
+  The key of a saved output's fingerprint, derived from the endpoint's
+  `secret_key_base`: a stored fingerprint cannot confirm a guessed secret
+  without it. Changing the secret makes every saved output read as stale
+  once. Without a secret the fingerprints are unkeyed, which is logged once
+  per node.
+  """
+  @spec fingerprint_key() :: binary()
+  def fingerprint_key do
     secret =
       case EndpointConfig.env([])[:secret_key_base] do
         secret when is_binary(secret) and secret != "" ->
@@ -119,15 +100,6 @@ defmodule AlterneraProxy.Pipelines.SavedStepOutputs do
       Logger.warning("Step output fingerprints are unkeyed: the endpoint has no secret_key_base")
     end
   end
-
-  defp fingerprint_part(nil), do: <<0xFFFFFFFF::32>>
-  defp fingerprint_part(text) when is_binary(text), do: [<<byte_size(text)::32>>, text]
-
-  defp fingerprint_part(pairs) when is_list(pairs),
-    do: [
-      <<length(pairs)::32>>
-      | Enum.map(pairs, fn {name, value} -> [fingerprint_part(name), fingerprint_part(value)] end)
-    ]
 
   @doc "The most one saved value may take as JSON, in bytes."
   @spec max_value_bytes() :: pos_integer()

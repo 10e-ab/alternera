@@ -11,6 +11,7 @@ defmodule AlterneraProxy.Pipelines.RunnerExchangeTest do
 
   import ExUnit.CaptureLog
 
+  alias AlterneraProxy.Pipelines.OutboundCall
   alias AlterneraProxy.Pipelines.Runner
   alias AlterneraProxy.Pipelines.Runner.Result
   alias AlterneraProxy.Plugin.Location
@@ -88,7 +89,14 @@ defmodule AlterneraProxy.Pipelines.RunnerExchangeTest do
 
     @impl true
     def request(request, _opts, context),
-      do: {:cont, request, %{summary: %{view?: Map.has_key?(context, :view)}}}
+      do:
+        {:cont, request,
+         %{
+           summary: %{
+             view?: Map.has_key?(context, :view),
+             parent: OutboundCall.context_fields(context).parent_exchange_id
+           }
+         }}
 
     @impl true
     def editor, do: nil
@@ -156,7 +164,15 @@ defmodule AlterneraProxy.Pipelines.RunnerExchangeTest do
 
   test "only a step that asks for the exchange gets the view" do
     %Result{outcomes: [blind]} = Runner.run_request(pipeline([{Blind, %{}}]), @request)
-    assert blind.summary == %{view?: false}
+    assert blind.summary == %{view?: false, parent: nil}
+  end
+
+  # `Plugin.Provisional.Outbound` records a plugin's call as a child of the
+  # exchange whether or not the plugin asks for the view.
+  test "a step without the view still gives its outbound call the exchange as parent" do
+    request = Map.put(@request, :id, "exchange-1")
+    %Result{outcomes: [blind]} = Runner.run_request(pipeline([{Blind, %{}}]), request)
+    assert blind.summary == %{view?: false, parent: "exchange-1"}
   end
 
   test "the response phase reads the request and the variables, and sets variables" do

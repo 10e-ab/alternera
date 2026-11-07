@@ -323,8 +323,10 @@ what the spec says; verify against `lib/` and `config/`, never against
 
 - A plugin's own mechanism goes in the `docs/internals.adoc` next to its
   code, included by `docs/internals/plugins.adoc`, a second book that an
-  extracted plugin's chapter leaves with it. `docs/internals/` keeps the
-  contract and how the runner calls plugins. Link between the two books with
+  extracted plugin's chapter leaves with it. The SDK's chapter, the contract
+  included, is `packages/alternera_plugin_sdk/docs/internals.adoc`, first in
+  that book; `docs/internals/` keeps how the proxy registers plugins and how
+  the runner calls them. Link between the two books with
   `xref:plugins.adoc#id[text]` and `xref:index.adoc#id[text]`.
 - Prose: concrete, present tense, mechanism and reasons; no marketing, no
   status reports. A real code bug goes into a task chip, and the guide

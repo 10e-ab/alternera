@@ -52,6 +52,7 @@ defmodule AlterneraProxy.Application do
   alias AlterneraProxy.Proxy.SiteCache
   alias AlterneraProxy.Proxy.Streaming.H1Connection
   alias AlterneraProxy.Proxy.WebSocketSessionCleanup
+  alias AlterneraProxy.ReservedUpstreams
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.SSL.CertificateManager
   alias AlterneraProxy.SSL.CertificateVerifier
@@ -86,6 +87,11 @@ defmodule AlterneraProxy.Application do
     # uninstalled step in the first pipeline that names it.
     PluginRegistry.check_configured!()
     PluginRegistry.check_build!()
+
+    # The host suffixes plugins claim, before anything dials: the SSRF guard
+    # refuses those names to everyone but the plugin's own calls. Two claims
+    # on one name stop the boot.
+    ReservedUpstreams.install(PluginRegistry.all())
 
     # Resolve and cache this instance's stable identity (INSTANCE_ID env var,
     # falling back to node()). Must run before anything that stamps rows with

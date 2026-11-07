@@ -170,7 +170,12 @@ defmodule AlterneraProxy.Plugin do
   summary instead of acting, and runs in the pass that decides,
   `Pipelines.BodyMatch.body_needed?/1`). `:dry_run?` is true in a preview
   (`Pipelines.Preview`): a step with effects outside the exchange (a call)
-  describes them in its summary and does not act.
+  describes them in its summary and does not act. `:exchange_request` and
+  `:plugin` are the host's, not the step's to read: the exchange's request
+  head, which `Plugin.Provisional.Outbound` takes a call's parent exchange,
+  trace and secret token from whether or not the step uses the exchange (a
+  step reads the exchange through `:view`, `exchange?/1`), and the module
+  whose step runs, the only plugin whose upstream its calls may reach.
 
   Three optional callbacks describe a plugin to the runner and the editor:
   `any_phase?/1` (the step answers or fails where the walk reaches it: in
@@ -439,7 +444,9 @@ defmodule AlterneraProxy.Plugin do
           optional(:directives) => directives(),
           optional(:error) => struct() | nil,
           optional(:content_type) => String.t() | nil,
-          optional(:view) => AlterneraProxy.Plugin.Location.view()
+          optional(:view) => AlterneraProxy.Plugin.Location.view(),
+          optional(:exchange_request) => map() | nil,
+          optional(:plugin) => module() | nil
         }
 
   @typedoc "Handling instructions for the forwarder. Earliest step wins per key."

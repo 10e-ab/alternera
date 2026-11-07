@@ -56,12 +56,27 @@ written against, and the proxy refuses to boot on another one.
 `AlterneraProxy.Plugin` documents the callbacks, and
 `AlterneraProxy.Plugin.Editor` the step editor. An editor is a LiveComponent.
 
+## Processes of its own
+
+A plugin that needs processes (a pool, a cache owner, OS processes behind
+ports) starts them from its own OTP application: `mod:` in its `mix.exs`, a
+supervisor of its own. A dependency's application starts before the proxy's,
+so its processes are up before any pipeline runs a step. The proxy has no
+callback for a plugin's children and needs none.
+
+A plugin whose processes serve its steps over HTTP on this node claims a host
+suffix under `.internal` (`AlterneraProxy.Plugin.Provisional.Upstream`): the
+SSRF guard then refuses those names to everyone, and the plugin's own calls
+(`AlterneraProxy.Plugin.Provisional.Outbound` with `upstream:`) reach its
+processes where it says, recorded as exchanges of their own.
+
 ## Testing it
 
 The SDK runs with no proxy around. `AlterneraProxy.Plugin.Test` holds a context
 and a way to run one phase, `AlterneraProxy.Plugin.Test.Contract` checks the
 contract, and `AlterneraProxy.Plugin.Test.Host` answers what would ask the proxy,
-with no setup.
+with no setup. An outbound call goes to the function
+`AlterneraProxy.Plugin.Test.stub_outbound/1` set; nothing leaves the test.
 
 ```elixir
 defmodule MyPluginTest do
@@ -112,8 +127,10 @@ hex-tarball`, so building the proxy needs no Gleam compiler.
 
 - **Stable:** the `AlterneraProxy.Plugin` behaviour and `t:AlterneraProxy.Plugin.context/0`.
 - **Provisional:** everything under `AlterneraProxy.Plugin.Provisional`, such as
-  the tenant's stores (`Store`), pipeline calls (`Calls`) and a cache for what a
-  plugin compiled (`Cache`). It works and Script and Validate are built on it, but
+  the tenant's stores (`Store`), pipeline calls (`Calls`), a cache for what a
+  plugin compiled (`Cache`), HTTP calls out of the proxy (`Outbound`), host
+  names a plugin claims (`Upstream`), named inputs (`Inputs`) and what a played
+  step saves (`SavedOutput`). It works and Script and Validate are built on it, but
   a release can change it with a changelog line.
 - **Everything else:** possible, and unsupported.
 

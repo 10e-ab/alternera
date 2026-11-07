@@ -240,7 +240,9 @@ loser gets `{:already_started, pid}` and uses the winner. The
 `reverse_trusted?` and `client_identity_fp` elements exist so that a
 reverse site that trusts its upstream and a tenant identity presented to
 the upstream (<<tls>>) never share a connection with traffic that must not
-carry them. The last element is the tenant's pool generation, read from
+carry them. `reverse_trusted?` is `true`, `false` or `:reserved`, the last
+for a plugin's own call to a name it claims, dialed where the plugin says
+(xref:plugins.adoc#plugin-sdk-outbound[Outbound calls and reserved names]). The last element is the tenant's pool generation, read from
 `PoolManager` on every acquisition; how it changes is described under
 <<applying-pool-settings>>. A pool's worker count is the tenant's
 `streaming_h1_pool_size` (default 16), read when the pool is spawned.

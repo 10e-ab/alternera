@@ -8,10 +8,14 @@
 :source-highlighter: rouge
 :experimental:
 
-How each plugin is built. The contract they all keep, and how the runner
-calls them, is in xref:index.adoc#interception[the internals guide]. A
-plugin's chapter is the `docs/internals.adoc` next to its code, so a plugin
-that moves to a project of its own takes its chapter with it.
+The plugin SDK, the contract every plugin keeps, and how each plugin is
+built. How the proxy registers the plugins and the runner calls them is in
+xref:index.adoc#interception[the internals guide]. A chapter is the
+`docs/internals.adoc` next to its code, the SDK's in
+`packages/alternera_plugin_sdk`, so a plugin that moves to a project of its
+own takes its chapter with it.
+
+include::../../packages/alternera_plugin_sdk/docs/internals.adoc[]
 
 include::../../lib/alternera_proxy/plugins/script/docs/internals.adoc[]
 

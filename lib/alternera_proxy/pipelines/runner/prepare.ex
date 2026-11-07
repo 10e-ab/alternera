@@ -621,18 +621,15 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   def side_direction(:response, _pivotless?), do: "response"
   def side_direction(_side, _pivotless?), do: nil
 
-  # The plugins whose step makes a response in an Implementation of own
-  # steps: one that answers (Respond, Fail), a Script that names no place,
-  # whose result goes to its own body, the response there, and a Request, a
-  # Call or a Script whose To rows write the response
-  # (`writes_response?/1`); without rows they only keep their outputs.
-  @producing ~w(respond fail)
-  @row_producing ~w(request call script)
-
   @doc """
   Whether a flow's nodes hold, at any depth, an enabled step that can make
-  a response: one of the plugins that answer or produce (`@producing`).
-  An Implementation of own steps and without one fails `no_response`
+  a response: one whose plugin says so for its settings
+  (`Plugin.Provisional.Analysis.produces_response?/1`, read through
+  `StepAnalysis.produces_response?/1`): Respond and Fail, which answer, a
+  Script that names no place (its result goes to its own body, the
+  response there), and a Request, Call or Script step whose To rows write
+  the response; without rows they only keep their outputs. An
+  Implementation of own steps and without one fails `no_response`
   (`Pipelines.FlowCheck` warns).
   """
   @spec produces_response?([map()]) :: boolean()
@@ -640,37 +637,7 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
     nodes
     |> Node.without_inline()
     |> Node.steps_in(skip_disabled: true)
-    |> Enum.any?(fn step ->
-      plugin = to_string(Map.get(step, "plugin", Map.get(step, :plugin)))
-
-      Step.enabled?(step) and
-        (plugin in @producing or (plugin in @row_producing and writes_response?(step)))
-    end)
-  end
-
-  @response_kinds ~w(response_body response_status response_headers)
-
-  defp writes_response?(step) do
-    settings = Map.get(step, "settings", Map.get(step, :settings)) || %{}
-
-    script_default_body?(step, settings) or response_rows?(settings)
-  end
-
-  # A Script with neither `target` nor `targets` writes its own body: in
-  # an Implementation of own steps, the response.
-  defp script_default_body?(step, settings) do
-    to_string(Map.get(step, "plugin", Map.get(step, :plugin))) == "script" and
-      not Map.has_key?(settings, "target") and not Map.has_key?(settings, "targets")
-  end
-
-  defp response_rows?(settings) do
-    rows =
-      case Map.get(settings, "target") do
-        %{} = to -> [%{"to" => to} | List.wrap(Map.get(settings, "targets"))]
-        _none -> List.wrap(Map.get(settings, "targets"))
-      end
-
-    Enum.any?(rows, &match?(%{"to" => %{"in" => kind}} when kind in @response_kinds, &1))
+    |> Enum.any?(&(Step.enabled?(&1) and StepAnalysis.produces_response?(&1)))
   end
 
   defp prepare_section(nodes, section, direction, identity) do

@@ -28,6 +28,7 @@ defmodule AlterneraProxy.Pipelines.ExchangeSnapshot do
 
   alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxy.Plugin.Body
+  alias AlterneraProxy.Plugin.Provisional.SavedOutput
   alias AlterneraProxy.Proxy.HttpExchange
 
   # 64KB
@@ -345,20 +346,7 @@ defmodule AlterneraProxy.Pipelines.ExchangeSnapshot do
   def cut_body({:file, _path, _size} = body),
     do: body |> Body.read_prefix(@max_body_size + 1) |> cut_body()
 
-  def cut_body(body) when byte_size(body) <= @max_body_size, do: body
-
-  def cut_body(body) do
-    length =
-      Enum.find(
-        [@max_body_size, @max_body_size - 1, @max_body_size - 2],
-        @max_body_size - 3,
-        &(not continuation_byte?(:binary.at(body, &1)))
-      )
-
-    binary_part(body, 0, length)
-  end
-
-  defp continuation_byte?(byte), do: Bitwise.band(byte, 0xC0) == 0x80
+  def cut_body(body) when is_binary(body), do: SavedOutput.cut(body, @max_body_size)
 
   defp format_datetime(nil), do: nil
 

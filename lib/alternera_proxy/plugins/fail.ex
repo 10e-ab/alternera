@@ -30,6 +30,12 @@ defmodule AlterneraProxy.Plugins.Fail do
       "Raises an error of a chosen type, with a message and optionally a status, for a try's catch or On error to handle.",
     feature: nil
 
+  @behaviour AlterneraProxy.Plugin.Provisional.Analysis
+
+  # It answers with the error: in an Implementation of own steps, the response.
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def produces_response?(_settings), do: true
+
   alias AlterneraProxy.Plugin.Error
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.Template

@@ -77,6 +77,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   alias AlterneraProxy.Proxy.Streaming.Termination
   alias AlterneraProxy.Proxy.TraceContext
   alias AlterneraProxy.Proxy.UpstreamFailure
+  alias AlterneraProxy.ReservedUpstreams
   alias AlterneraProxy.Settings.Defaults
   alias AlterneraProxy.SSL.ClientIdentityStore
 
@@ -6469,7 +6470,22 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     {:ok, :close, state}
   end
 
+  # A plugin's own call to a name it claims (`ForwardCall`'s `upstream:`)
+  # speaks the protocol the plugin's processes speak and no other: the
+  # tenant's outbound settings and a Configuration step's preference are
+  # about upstreams, and would only fail the call.
   defp forward_with_bridge_decision(state, parsed) do
+    case reserved_target(state, parsed) do
+      %{http2?: http2?} ->
+        outbound_protocol = resolve_outbound_protocol(state, http2?)
+        claim_and_forward(state, parsed, :auto, http2?, outbound_protocol)
+
+      nil ->
+        decide_bridge(state, parsed)
+    end
+  end
+
+  defp decide_bridge(state, parsed) do
     bridge_setting = bridge_h1_to_h2_setting(state.tenant_id)
 
     # Would the bridge be the selected path for this request? These are
@@ -6507,10 +6523,11 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # Whether the request will go through the H1→H2 bridge
   # (`forward_with_bridge_decision/2`'s `bridging?`).
   defp bridging?(state, parsed) do
-    case bridge_h1_to_h2_setting(state.tenant_id) do
-      :force_on -> true
-      :disabled -> false
-      :auto -> bridge_required?(state, parsed)
+    case {reserved_target(state, parsed), bridge_h1_to_h2_setting(state.tenant_id)} do
+      {%{http2?: http2?}, _setting} -> http2?
+      {nil, :force_on} -> true
+      {nil, :disabled} -> false
+      {nil, :auto} -> bridge_required?(state, parsed)
     end
   end
 
@@ -6825,7 +6842,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         state,
         parsed,
         {parsed.method, h2_path, "HTTP/1.1"},
-        reverse_trace_header_list(headers, parsed, Map.get(state, :reverse)),
+        with_reserved_headers(
+          reserved_headers(state, parsed),
+          reverse_trace_header_list(headers, parsed, Map.get(state, :reverse))
+        ),
         owner,
         has_body?,
         rec_acc
@@ -6863,7 +6883,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
            # Feature 026: a reverse H1→H2 bridge that dials the site's fixed
            # upstream gets the guard's reverse check (key-isolated in the H2
            # holder); a rule-rewritten target gets the client check.
-           reverse_trusted?: reverse_trusted?(state, parsed),
+           reverse_trusted?: dial_trust(state, parsed),
            # Tune the translator's per-event idle guard to the tenant's
            # `read_timeout_ms` (was the translator's hardcoded 60s default) so
            # slow-uplink tenants can raise it, and so the owner's completion
@@ -8492,6 +8512,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     # the client's `parsed.headers_block` bytes as they came. First, so a
     # client naming `X-Forwarded-For` removes its own copy and never the one
     # reverse mode writes.
+    reserved = reserved_headers(state, parsed)
+
     upstream_headers_block =
       state
       |> reverse_upstream_headers_block(%{
@@ -8499,6 +8521,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         | headers_block: strip_connection_lines(parsed.headers_block)
       })
       |> strip_upgrade_offer_lines()
+      |> strip_reserved_lines(reserved)
 
     # The request leaves the proxy here: the secret references the
     # pipeline steps left in the head are resolved now, after the recording
@@ -8511,7 +8534,10 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
            Map.get(parsed, :secret_token)
          ) do
       {:ok, request_line, upstream_headers_block} ->
-        send_request_head(state, conn, parsed, acc, request_line, upstream_headers_block)
+        reserved_lines = for {name, value} <- reserved, do: [name, ": ", value, "\r\n"]
+
+        head = [reserved_lines | upstream_headers_block]
+        send_request_head(state, conn, parsed, acc, request_line, head)
 
       {:error, reason} ->
         secret_reference_failure(state, conn, parsed, acc, reason)
@@ -12152,11 +12178,63 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     # them and H1Connection.connect_upstream applies the guard's reverse check
     # to the site's fixed upstream. Malformed reverse upstreams never reach
     # here (handle_connection/2 fails closed).
-    if reverse_trusted?(state, parsed) do
-      [{:reverse_trusted?, true} | base]
-    else
-      base
+    case dial_trust(state, parsed) do
+      false -> base
+      trust -> [{:reverse_trusted?, trust} | base]
     end
+  end
+
+  # The `reverse_trusted?` of a dial, in the pool key with the rest: true for
+  # a reverse site's own upstream, `:reserved` for a plugin's own call to a
+  # name it claims (`SsrfProtection.resolve_upstream/4`).
+  defp dial_trust(state, parsed) do
+    if reserved_target(state, parsed), do: :reserved, else: reverse_trusted?(state, parsed)
+  end
+
+  # A plugin's call to a name it claims (`ForwardCall`'s `upstream:`), while
+  # the request still goes to that name and the name is still that plugin's.
+  # A forward pipeline can move the call; it is then an ordinary request,
+  # without the dial, the protocol or the headers.
+  defp reserved_target(%{forward_call: %{reserved: %{host: host, plugin: plugin} = r}}, parsed) do
+    with true <- is_binary(parsed.host) and ReservedUpstreams.normalize(parsed.host) == host,
+         {:ok, %{id: ^plugin}} <- ReservedUpstreams.owner(host) do
+      r
+    else
+      _moved -> nil
+    end
+  end
+
+  defp reserved_target(_state, _parsed), do: nil
+
+  # The plugin's headers (a token), written as the request leaves: nothing a
+  # pipeline step or the recording sees holds them. First in the head.
+  defp reserved_headers(state, parsed) do
+    case reserved_target(state, parsed) do
+      %{headers: headers} -> headers
+      nil -> []
+    end
+  end
+
+  # The plugin's value is the one that leaves: a header of the same name a
+  # forward pipeline step set is dropped from the head, so the upstream
+  # never reads two. The names are lower-cased (`ForwardCall`).
+  defp strip_reserved_lines(headers_block, []), do: headers_block
+
+  defp strip_reserved_lines(headers_block, reserved) do
+    names = Enum.map(reserved, &elem(&1, 0))
+
+    headers_block
+    |> :binary.split("\r\n", [:global])
+    |> Enum.reject(&header_line_named?(&1, names))
+    |> Enum.join("\r\n")
+  end
+
+  # The same for the H2 bridge's header list, the plugin's first.
+  defp with_reserved_headers([], headers), do: headers
+
+  defp with_reserved_headers(reserved, headers) do
+    names = MapSet.new(reserved, &elem(&1, 0))
+    reserved ++ Enum.reject(headers, fn {name, _value} -> String.downcase(name) in names end)
   end
 
   # A reverse request that dials its site's fixed upstream dials the origin

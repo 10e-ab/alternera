@@ -1311,7 +1311,9 @@ twice. At save, `ReverseSite.Validations.UpstreamHostAllowed` runs on create
 and on an update that changes `upstream_host`, and refuses an upstream
 written as an address that `SsrfProtection.check_reverse_upstream_literal/2`
 refuses; a name passes, since what it resolves to can change after the
-save. At dial, `H1Connection`, `H2Connector` and `WebSocketUpgrade` send a
+save, unless a plugin claims it (`:reserved_upstream_name`, below). At dial,
+`H1Connection` and `H2Connector` (through `SsrfProtection.resolve_upstream/4`)
+and `WebSocketUpgrade` send a
 reverse-trusted target through `SsrfProtection.resolve_reverse_upstream/3`
 where a forward target goes through `resolve_connection/3`. Both look the
 name up once and answer with the addresses to dial. They differ in what
@@ -1329,6 +1331,12 @@ an HTTP/2 stream is bridged to an HTTP/1.1 upstream, and classified as a
 `:refused_address` termination. The validation leaves a stored upstream
 alone until `upstream_host` is edited, so a site saved before the check
 existed keeps serving 502 until its host is allowlisted.
+
+A name under a host suffix a plugin claims
+(xref:plugins.adoc#plugin-sdk-outbound[Outbound calls and reserved names])
+is refused by all three checks before anything else, whatever the
+allowlist holds: `{:error, :reserved_upstream_name}`, at save as at dial.
+Only a dial marked `:reserved`, the plugin's own call, reaches one.
 
 === Recording
 

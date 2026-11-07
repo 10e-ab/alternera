@@ -2,17 +2,24 @@ defmodule AlterneraProxy.Pipelines.PluginHost do
   @moduledoc """
   The pipelines' side of `AlterneraProxy.Plugin.Host`: tenant variables from
   `Pipelines.TenantVars`, allowed methods from `Pipelines.AllowedMethods`, the
-  in-memory limit from `Settings.Defaults`, and the reads of
-  `Plugin.Provisional.Reads`, and the caches of `Pipelines.PluginCache`.
+  in-memory limit from `Settings.Defaults`, the reads of
+  `Plugin.Provisional.Reads`, the caches of `Pipelines.PluginCache`, a step's
+  call out through `Pipelines.OutboundCall`, a recorded body through
+  `Proxy.RecordedBody`, and the saved-output fingerprint key and copy limit of
+  `Pipelines.SavedStepOutputs` and `Pipelines.ExchangeSnapshot`.
   """
 
   @behaviour AlterneraProxy.Plugin.Host
 
   alias AlterneraProxy.Pipelines.AllowedMethods
+  alias AlterneraProxy.Pipelines.ExchangeSnapshot
+  alias AlterneraProxy.Pipelines.OutboundCall
   alias AlterneraProxy.Pipelines.PluginCache
   alias AlterneraProxy.Pipelines.PluginStore
   alias AlterneraProxy.Pipelines.Runner.Error
+  alias AlterneraProxy.Pipelines.SavedStepOutputs
   alias AlterneraProxy.Pipelines.TenantVars
+  alias AlterneraProxy.Proxy.RecordedBody
   alias AlterneraProxy.Settings
   alias AlterneraProxy.Settings.Defaults
 
@@ -66,4 +73,22 @@ defmodule AlterneraProxy.Pipelines.PluginHost do
 
   @impl true
   defdelegate cache_put(name, key, value, max_entries), to: PluginCache, as: :put
+
+  @impl true
+  defdelegate outbound_call(request, context, opts), to: OutboundCall, as: :request
+
+  @impl true
+  def recorded_body(exchange, side) do
+    case RecordedBody.read(exchange, side) do
+      {:ok, body} -> {:ok, body}
+      {:error, :none} -> {:error, :none}
+      {:error, reason} -> {:error, RecordedBody.describe(reason)}
+    end
+  end
+
+  @impl true
+  defdelegate fingerprint_key, to: SavedStepOutputs
+
+  @impl true
+  defdelegate saved_body_max_bytes, to: ExchangeSnapshot, as: :max_body_size
 end

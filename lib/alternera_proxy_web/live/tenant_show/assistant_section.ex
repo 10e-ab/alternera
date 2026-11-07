@@ -488,6 +488,10 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
     "is refused: a link-local or cloud metadata address is never allowed"
   end
 
+  defp base_url_error(:reserved_upstream_name),
+    do:
+      "is refused: a plugin of this installation claims the name, and only its own calls reach it"
+
   defp base_url_error(:invalid), do: "must be an http:// or https:// address"
 
   defp base_url_error(:ipv6),

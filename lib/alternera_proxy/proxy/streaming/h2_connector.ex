@@ -225,10 +225,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2Connector do
   defp close_socket(socket, :http), do: :gen_tcp.close(socket)
 
   defp ssrf_check(host, port, allowlist, reverse_trusted?) do
-    checked =
-      if reverse_trusted?,
-        do: SsrfProtection.resolve_reverse_upstream(host, port, allowlist: allowlist),
-        else: SsrfProtection.resolve_connection(host, port, allowlist: allowlist)
+    checked = SsrfProtection.resolve_upstream(host, port, reverse_trusted?, allowlist: allowlist)
 
     case checked do
       {:ok, targets} ->

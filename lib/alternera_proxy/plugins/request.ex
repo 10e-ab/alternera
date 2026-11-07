@@ -94,7 +94,7 @@ defmodule AlterneraProxy.Plugins.Request do
   user, the values a real run sends. Played (the preview's Play) it runs
   for real and also returns `record`, a copy of the request as built and
   of the response as it came, bodies cut at 64 KB
-  (`Pipelines.ExchangeSnapshot.max_body_size/0`).
+  (`Plugin.Provisional.SavedOutput.copy_body/1`).
   `replay_recorded/2` builds the same from the exchange a live run
   recorded.
 
@@ -120,24 +120,30 @@ defmodule AlterneraProxy.Plugins.Request do
   require Logger
 
   alias AlterneraProxy.Licensing
-  alias AlterneraProxy.Pipelines.ExchangeSnapshot
   alias AlterneraProxy.Pipelines.Guards
-  alias AlterneraProxy.Pipelines.SavedStepOutputs
+  alias AlterneraProxy.Pipelines.OutboundCall
   alias AlterneraProxy.Pipelines.SecretParts
   alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.Error
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Provisional.Analysis
+  alias AlterneraProxy.Plugin.Provisional.Outbound
+  alias AlterneraProxy.Plugin.Provisional.SavedOutput
   alias AlterneraProxy.Plugin.Targets
   alias AlterneraProxy.Plugin.Template
   alias AlterneraProxy.Plugins.Request.ContentCoding
-  alias AlterneraProxy.Proxy.CallerAssertion
   alias AlterneraProxy.Proxy.ForwardCall
-  alias AlterneraProxy.Proxy.RecordedBody
   alias AlterneraProxy.Settings
   alias AlterneraProxy.Testing.AuthHostMatcher
   alias AlterneraProxy.Testing.AuthTokenCache
+
+  @behaviour AlterneraProxy.Plugin.Provisional.Analysis
+
+  # Its To rows may write the response; without one it only keeps its outputs.
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def produces_response?(settings), do: Analysis.rows_write_response?(settings)
 
   @methods ~w(GET POST PUT PATCH DELETE HEAD OPTIONS)
   @backoffs ~w(none linear exponential)
@@ -515,17 +521,10 @@ defmodule AlterneraProxy.Plugins.Request do
   end
 
   # Whether the call carries the trace on the wire: the step's choice, or
-  # for "tenant" an earlier Configuration step's, else the tenant's (read at
-  # the call, from the settings cache).
-  defp send_traceparent?(%{trace_context: "send"}, _context), do: true
-  defp send_traceparent?(%{trace_context: "off"}, _context), do: false
-
-  defp send_traceparent?(_opts, context) do
-    case context do
-      %{directives: %{pipeline_calls_send_traceparent: value}} -> value
-      _ -> Settings.get_pipeline_calls_send_traceparent(Map.get(context, :tenant_id))
-    end
-  end
+  # for "tenant" the exchange's (`OutboundCall.send_traceparent?/2`).
+  defp trace_choice(%{trace_context: "send"}), do: true
+  defp trace_choice(%{trace_context: "off"}), do: false
+  defp trace_choice(_opts), do: :tenant
 
   defp authorize(settings) do
     case Map.get(settings, "authorize", false) do
@@ -720,55 +719,18 @@ defmodule AlterneraProxy.Plugins.Request do
         "method" => request.method,
         "url" => Map.get(request, :shown_url, request.url),
         "headers" => header_pairs(request.headers),
-        "body" => copy_body(request.body)
+        "body" => SavedOutput.copy_body(request.body)
       },
       "response" => %{
         "status" => response.status,
         "headers" => header_pairs(response.headers),
-        "body" => copy_body(response.body),
+        "body" => SavedOutput.copy_body(response.body),
         "exchange_id" => response.exchange_id
       }
     }
   end
 
   defp header_pairs(headers), do: Enum.map(headers, fn {name, value} -> [name, value] end)
-
-  # A body as text, cut at the copy's cap on a whole UTF-8 character, or as
-  # base64 when it is not text; with its size and whether it was cut.
-  defp copy_body(nil), do: copy_body(<<>>)
-  defp copy_body({:inline, body}), do: copy_body(body)
-
-  # A spooled body: only what the copy keeps is read.
-  defp copy_body({:file, _path, size} = body) do
-    max = ExchangeSnapshot.max_body_size()
-    prefix = Body.read_prefix(body, max + 1)
-    text = ExchangeSnapshot.cut_body(prefix)
-
-    if String.valid?(text) do
-      %{"text" => text, "size" => size, "truncated" => size > max}
-    else
-      %{
-        "base64" => Base.encode64(binary_part(prefix, 0, min(byte_size(prefix), max))),
-        "size" => size,
-        "truncated" => size > max
-      }
-    end
-  end
-
-  defp copy_body(body) when is_binary(body) do
-    max = ExchangeSnapshot.max_body_size()
-    cut? = byte_size(body) > max
-
-    if String.valid?(body) do
-      %{"text" => ExchangeSnapshot.cut_body(body), "size" => byte_size(body), "truncated" => cut?}
-    else
-      %{
-        "base64" => Base.encode64(binary_part(body, 0, min(byte_size(body), max))),
-        "size" => byte_size(body),
-        "truncated" => cut?
-      }
-    end
-  end
 
   @impl true
   def replay_recorded(opts, exchange) do
@@ -824,10 +786,9 @@ defmodule AlterneraProxy.Plugins.Request do
   end
 
   defp recorded_body(exchange, side) do
-    case RecordedBody.read(exchange, side) do
+    case Outbound.recorded_body(exchange, side) do
       {:ok, body} -> {:ok, body}
-      {:error, :none} -> {:ok, <<>>}
-      {:error, reason} -> {:error, "the recorded #{side} body " <> RecordedBody.describe(reason)}
+      {:error, message} -> {:error, "the recorded #{side} body " <> message}
     end
   end
 
@@ -916,7 +877,7 @@ defmodule AlterneraProxy.Plugins.Request do
     do: "#{output} #{key} → #{Location.describe(to)}"
 
   @doc """
-  The fingerprint of a resolved call (`SavedStepOutputs.fingerprint/1`, a keyed
+  The fingerprint of a resolved call (`Plugin.Provisional.SavedOutput.fingerprint/1`, a keyed
   HMAC) of its method, URL, headers (names lowercased, sorted with their
   values), body and proxy user. The dry run and the real run compute it from the
   same request, so equal fingerprints mean the same call. A secret reference
@@ -933,7 +894,7 @@ defmodule AlterneraProxy.Plugins.Request do
       |> Enum.map(fn {name, value} -> {String.downcase(name), WireSecrets.unstamp(value)} end)
       |> Enum.sort()
 
-    SavedStepOutputs.fingerprint([
+    SavedOutput.fingerprint([
       request.method,
       WireSecrets.unstamp(request.url),
       headers,
@@ -951,8 +912,18 @@ defmodule AlterneraProxy.Plugins.Request do
   defp resolve_call(opts, context, view) do
     with {:ok, path} <- resolve_path(opts.path, view),
          {:ok, body, content_type} <- outgoing_body(opts.source, view) do
+      # The parts that come from the exchange (`Pipelines.OutboundCall`): the
+      # trace the call joins, the token its stamped secret references resolve
+      # with (the call's exchange starts out knowing which of its parts hold
+      # them), the auth profile's token fetch the exchange is (`with_token/3`
+      # will not wait for the token it is fetching), the signed-in caller it
+      # is made for (an Assert caller step on the forward side names it, with
+      # the step's proxy user in `act`) and its depth.
       {:ok,
-       %{
+       context
+       |> Map.put(:view, view)
+       |> OutboundCall.context_fields()
+       |> Map.merge(%{
          method: opts.method,
          url: opts.origin <> path,
          # The URL as the step's records show it: a secret reference as
@@ -960,37 +931,16 @@ defmodule AlterneraProxy.Plugins.Request do
          shown_url: opts.origin <> shown_path(path),
          headers: outgoing_headers(opts.headers, content_type, view),
          body: body,
-         tenant_id: Map.get(context, :tenant_id),
          proxy_user_id: opts.proxy_user_id,
-         parent_exchange_id: exchange_id(view),
-         # The call joins the exchange's trace (`Proxy.TraceContext`): the
-         # exchange's own id unless it is in another one, with the flags and
-         # `tracestate` that trace arrived with.
-         trace_id: trace_id(view),
-         trace_flags: request_field(view, :trace_flags),
-         tracestate: request_field(view, :tracestate),
-         send_traceparent?: send_traceparent?(opts, context),
-         # The secret references in the call are stamped with this exchange's
-         # token; the call's exchange resolves them with it (`ForwardCall`),
-         # and starts out knowing which of its parts hold them.
-         secret_token: secret_token(view),
-         # The exchange is an auth profile's token fetch
-         # (`Testing.AuthTokenFetcher`): `with_token/3` will not wait for the
-         # token it is fetching.
-         token_fetch: token_fetch(view),
-         # The exchange's signed-in caller, which the call is made for: an
-         # Assert caller step on the forward side names it, with the step's
-         # proxy user in `act` (`Proxy.CallerAssertion`).
-         on_behalf_of: CallerAssertion.on_behalf_of(request_field(view, :auth_info)),
+         send_traceparent?: OutboundCall.send_traceparent?(trace_choice(opts), context),
          secrets:
            SecretParts.of_call(
              opts.origin <> opts.path,
              Enum.map(opts.headers, fn {_name, value} -> value end),
              opts.source,
              Map.get(context, :secrets, [])
-           ),
-         depth: Map.get(context, :call_depth, 0) + 1
-       }}
+           )
+       })}
     end
   end
 
@@ -1287,46 +1237,6 @@ defmodule AlterneraProxy.Plugins.Request do
       else: resolved
   end
 
-  # The exchange this step runs for: the request's id in every phase.
-  defp secret_token(view) do
-    case Map.get(view, :request) do
-      %{secret_token: token} when is_binary(token) -> token
-      _ -> nil
-    end
-  end
-
-  defp exchange_id(view) do
-    case Map.get(view, :request) do
-      %{id: id} when is_binary(id) -> id
-      _ -> nil
-    end
-  end
-
-  # The exchange's trace: the one it is in, else its own id; nil for a
-  # request with neither (a step played in the editor).
-  defp trace_id(view) do
-    case Map.get(view, :request) do
-      %{trace_id: trace_id} when is_binary(trace_id) -> trace_id
-      _ -> exchange_id(view)
-    end
-  end
-
-  # The token an exchange that is an auth profile's token fetch is fetching
-  # (`auth_info.token_fetch`, `Proxy.InternalAuth`), or nil.
-  defp token_fetch(view) do
-    case request_field(view, :auth_info) do
-      %{token_fetch: %{profile_id: _} = fetch} -> fetch
-      _ -> nil
-    end
-  end
-
-  defp request_field(view, key) do
-    case Map.get(view, :request) do
-      %{} = request -> Map.get(request, key)
-      _ -> nil
-    end
-  end
-
   # The most of the response body the call reads. A whole-body target
   # becomes the body the exchange holds (spooled past the threshold), so
   # the step's pipeline's body limit raises it (0: no limit); a JSON path
@@ -1420,7 +1330,9 @@ defmodule AlterneraProxy.Plugins.Request do
         started = System.monotonic_time(:microsecond)
 
         result =
-          forward_call().request(Map.put(request, :timeout_ms, left), cap: opts.response_cap)
+          OutboundCall.forward_call().request(Map.put(request, :timeout_ms, left),
+            cap: opts.response_cap
+          )
 
         Guards.leave(passes, guard_outcome(result))
         time_us = System.monotonic_time(:microsecond) - started
@@ -1770,10 +1682,6 @@ defmodule AlterneraProxy.Plugins.Request do
   defp outbound_us(calls), do: calls |> Enum.map(&Map.get(&1, :time_us, 0)) |> Enum.sum()
 
   defp remaining(deadline), do: max(deadline - System.monotonic_time(:millisecond), 0)
-
-  # The call is made through a seam so the plugin's tests need no forward
-  # side (`config :alternera_proxy, :forward_call`).
-  defp forward_call, do: Application.get_env(:alternera_proxy, :forward_call, ForwardCall)
 
   ## The editor and the reference
 

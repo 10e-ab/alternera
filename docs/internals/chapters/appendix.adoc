@@ -186,7 +186,7 @@ that parent could then call its siblings.
 | Layer | Boundaries | May use
 
 | Kernel
-| `AlterneraProxy` (`lib/alternera_proxy.ex`): every core module no other boundary claims, which includes `Accounts`, the repos, `Settings`, `Matching`, `BodyStorage`, `DataRedactor`, `Monitoring` except `HealthCheck`, `Compression`, `Partition`, `RateLimiting`, `SsrfProtection`, `SsrfAllowlist`, `SelfLoopGuard` and `MaskedSearch`
+| `AlterneraProxy` (`lib/alternera_proxy.ex`): every core module no other boundary claims, which includes `Accounts`, the repos, `Settings`, `Matching`, `BodyStorage`, `DataRedactor`, `Monitoring` except `HealthCheck`, `Compression`, `Partition`, `RateLimiting`, `SsrfProtection`, `SsrfAllowlist`, `ReservedUpstreams`, `SelfLoopGuard` and `MaskedSearch`
 | nothing
 
 | Proxy
@@ -243,7 +243,8 @@ down to it: `HeaderUtils`, `HttpUtils`, `OrderedMap`, `VariablePlaceholders`
 (the `{{NAME}}` text, while `Testing.VariableSubstitutor` keeps the loading and
 its cache), the tenant host-list matching in `HostPattern`, the held-body
 file names in `BodyStorage.held_file?/1`, `SelfLoopGuard`, which `SSL` asks too,
-and `MaskedSearch`, the masking-aware search expressions, which
+`ReservedUpstreams`, the host suffixes plugins claim, which `SsrfProtection` and
+`SSL` ask and `Application` fills from the registry, and `MaskedSearch`, the masking-aware search expressions, which
 `Proxy.HttpExchange` filters with as `Search` does. `Proxy.HttpUtils` stays as a shim of
 delegates, because a stored compiled module calls it by name and is used for as
 long as `Matching.semantics_version/0` holds; moving the generated calls would

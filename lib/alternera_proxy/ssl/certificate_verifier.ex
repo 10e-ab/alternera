@@ -24,6 +24,7 @@ defmodule AlterneraProxy.SSL.CertificateVerifier do
   require Ash.Query
 
   alias AlterneraProxy.Accounts.Tenant
+  alias AlterneraProxy.ReservedUpstreams
   alias AlterneraProxy.Settings
 
   alias AlterneraProxy.SSL.{
@@ -99,11 +100,30 @@ defmodule AlterneraProxy.SSL.CertificateVerifier do
   recovered returns `{:error, {:client_identity_unavailable, ...}}` —
   never options without the identity, which would reproduce the
   upstream's mTLS rejection with a more confusing symptom.
+
+  A name an installed plugin claims (`AlterneraProxy.ReservedUpstreams`)
+  takes the plugin's options instead, with no identity: what it serves is
+  the plugin's own, which no tenant setting describes. Only the plugin's own
+  call gets that far; the SSRF guard refuses the name to everyone else.
   """
   @spec get_ssl_options_with_identity(String.t(), String.t(), keyword()) ::
           {:ok, keyword(), fingerprint :: String.t() | nil} | {:error, term()}
   def get_ssl_options_with_identity(tenant_id, hostname, opts \\ [])
       when is_binary(tenant_id) and is_binary(hostname) do
+    case ReservedUpstreams.tls(hostname) do
+      :not_reserved ->
+        tenant_ssl_options(tenant_id, hostname, opts)
+
+      {:ok, ssl_opts} ->
+        {:ok, ssl_opts, nil}
+
+      {:error, reason} = error ->
+        Logger.warning("No TLS options for the plugin's name #{hostname}: #{inspect(reason)}")
+        error
+    end
+  end
+
+  defp tenant_ssl_options(tenant_id, hostname, opts) do
     cache_ssl_settings? = Keyword.get(opts, :cache_ssl_settings?, true)
 
     with {:ok, ssl_settings} <- load_ssl_settings(tenant_id, cache_ssl_settings?),

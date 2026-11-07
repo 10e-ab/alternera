@@ -231,6 +231,121 @@ defmodule AlterneraProxy.Plugin.Editor do
   end
 
   @doc """
+  The status box for a warning, an error, a notice or a success message shown
+  as a block: a neutral card with a coloured left stripe, icon and title. A
+  tinted background turns muddy on the dark theme, so the colour stays in the
+  stripe, the icon and the title. The proxy's own `<.callout>` is this one.
+
+  `size` is `:md` (a banner) or `:sm` (inline, inside a step editor). `icon`
+  overrides the kind's icon; `nil` drops it. The `title` slot is optional.
+
+      <.callout kind={:warning} size={:sm} id={@prefix <> "-no-hosts"}>
+        <:title>No hosts</:title>
+        Nothing is configured to call.
+      </.callout>
+  """
+  @doc type: :component
+  attr :kind, :atom, values: [:info, :warning, :error, :success], default: :info
+  attr :size, :atom, values: [:sm, :md], default: :md
+  attr :icon, :any, default: :default
+  attr :class, :any, default: nil
+  attr :rest, :global
+  slot :title
+  slot :inner_block, required: true
+
+  def callout(assigns) do
+    assigns =
+      update(assigns, :icon, &if(&1 == :default, do: callout_icon(assigns.kind), else: &1))
+
+    ~H"""
+    <div
+      class={[
+        "flex items-start rounded-lg border border-l-4 bg-white dark:bg-gray-900/60",
+        "border-gray-200 dark:border-gray-700",
+        callout_stripe(@kind),
+        if(@size == :sm, do: "gap-2 p-2 text-xs", else: "gap-3 p-4 text-sm"),
+        @class
+      ]}
+      {@rest}
+    >
+      <.icon
+        :if={@icon}
+        name={@icon}
+        class={[
+          "flex-shrink-0",
+          if(@size == :sm, do: "w-4 h-4 mt-px", else: "w-5 h-5 mt-0.5"),
+          callout_accent(@kind)
+        ]}
+      />
+      <div class="min-w-0 flex-1 text-gray-700 dark:text-gray-300">
+        <p :for={title <- @title} class={["font-semibold", callout_accent(@kind)]}>
+          {render_slot(title)}
+        </p>
+        <div class={@title != [] && "mt-0.5"}>{render_slot(@inner_block)}</div>
+      </div>
+    </div>
+    """
+  end
+
+  @doc """
+  The text colour of a callout kind's title and icon, for a line inside the
+  callout that should read as part of the title.
+  """
+  @spec callout_accent(:info | :warning | :error | :success) :: String.t()
+  def callout_accent(:info), do: "text-blue-700 dark:text-blue-400"
+  def callout_accent(:warning), do: "text-amber-700 dark:text-amber-400"
+  def callout_accent(:error), do: "text-red-700 dark:text-red-400"
+  def callout_accent(:success), do: "text-emerald-700 dark:text-emerald-400"
+
+  defp callout_icon(:info), do: "hero-information-circle"
+  defp callout_icon(:warning), do: "hero-exclamation-triangle"
+  defp callout_icon(:error), do: "hero-x-circle"
+  defp callout_icon(:success), do: "hero-check-circle"
+
+  defp callout_stripe(:info), do: "border-l-blue-500 dark:border-l-blue-500"
+  defp callout_stripe(:warning), do: "border-l-amber-500 dark:border-l-amber-500"
+  defp callout_stripe(:error), do: "border-l-red-500 dark:border-l-red-500"
+  defp callout_stripe(:success), do: "border-l-emerald-500 dark:border-l-emerald-500"
+
+  @badge_colors ~w(green red blue purple yellow gray indigo amber orange cyan sky emerald teal pink fuchsia)
+
+  @doc """
+  A badge or pill: the proxy's `alternera-pill` look in `assets/css/app.css`,
+  one `alternera-pill-<color>` per colour. The proxy's `<.alternera_badge>` is
+  this one. Say an outcome in words, never by colour alone: a pass/fail pair
+  is sky and orange, which red-green colour blindness tells apart.
+
+      <.badge color="sky">Recorded</.badge>
+      <.badge color="orange" variant="pill">Not recorded</.badge>
+  """
+  @doc type: :component
+  attr :color, :string, default: "gray", values: @badge_colors
+  attr :variant, :string, default: "default", values: ["default", "pill", "small"]
+  attr :class, :string, default: nil
+  attr :rest, :global, include: ~w(title)
+  slot :inner_block, required: true
+
+  def badge(assigns) do
+    ~H"""
+    <span
+      class={[
+        "alternera-pill",
+        @variant == "pill" && "alternera-pill-round",
+        "alternera-pill-#{@color}",
+        @class
+      ]}
+      {@rest}
+    >
+      {render_slot(@inner_block)}
+    </span>
+    """
+  end
+
+  @doc "The colours `badge/1` takes."
+  @spec badge_colors() :: [String.t()]
+  def badge_colors, do: @badge_colors
+
+  @doc """
   An icon button that copies to the clipboard: `text`, or, with `selector`, that
   element's text or a form field's current value. It runs on the proxy's
   `CopyContent` hook, which swaps the icon for a check mark once it is done.

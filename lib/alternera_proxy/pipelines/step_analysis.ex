@@ -8,6 +8,7 @@ defmodule AlterneraProxy.Pipelines.StepAnalysis do
   require Logger
 
   alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Plugin.Provisional.Analysis
 
   @doc "See `c:AlterneraProxy.Plugin.Provisional.Analysis.step_reads/1`; nil when there is nothing."
   @spec reads(map()) :: map() | nil
@@ -89,10 +90,56 @@ defmodule AlterneraProxy.Pipelines.StepAnalysis do
     end
   end
 
-  @doc "See `c:AlterneraProxy.Plugin.Provisional.Analysis.secret_references?/1`."
-  @spec secret_references?(String.t(), map()) :: boolean()
-  def secret_references?(plugin, settings) do
-    ask(%{"plugin" => plugin, "settings" => settings}, :secret_references?, false)
+  @doc """
+  See `c:AlterneraProxy.Plugin.Provisional.Analysis.secret_references?/1`;
+  `default` when the plugin does not say.
+  """
+  @spec secret_references?(String.t(), map(), boolean()) :: boolean()
+  def secret_references?(plugin, settings, default \\ false) do
+    ask(%{"plugin" => plugin, "settings" => settings}, :secret_references?, default)
+  end
+
+  @doc """
+  Whether `step` makes the response in an Implementation of own steps
+  (`c:AlterneraProxy.Plugin.Provisional.Analysis.produces_response?/1`); false
+  when its plugin does not say.
+  """
+  @spec produces_response?(map()) :: boolean()
+  def produces_response?(step) do
+    # A step stored without settings (a Respond with its defaults) still asks.
+    step = %{"plugin" => field(step, "plugin"), "settings" => field(step, "settings") || %{}}
+    ask(step, :produces_response?, false) == true
+  end
+
+  @doc """
+  The parts of the exchange `step` can write in `direction`
+  (`c:AlterneraProxy.Plugin.Provisional.Analysis.writes/2`), nil when its
+  plugin does not say. An answer naming anything but a part is logged and
+  read as nil, which counts every part.
+  """
+  @spec writes(map(), String.t() | nil) :: [Analysis.part()] | nil
+  def writes(step, direction) do
+    case ask(step, :writes, [direction], nil) do
+      nil ->
+        nil
+
+      parts when is_list(parts) ->
+        if Enum.all?(parts, &(&1 in Analysis.parts())),
+          do: Enum.uniq(parts),
+          else: bad_writes(step, parts)
+
+      other ->
+        bad_writes(step, other)
+    end
+  end
+
+  defp bad_writes(step, answer) do
+    Logger.warning(
+      "The #{field(step, "plugin")} plugin answered writes/2 with #{inspect(answer)}, " <>
+        "not a list of #{inspect(Analysis.parts())}: every part is counted"
+    )
+
+    nil
   end
 
   @doc "Whether `module` limits its own heap."

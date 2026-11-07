@@ -100,6 +100,7 @@ defmodule AlterneraProxy.Plugins.Script do
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.MediaType
+  alias AlterneraProxy.Plugin.Provisional.Analysis
   alias AlterneraProxy.Plugin.Provisional.Calls
   alias AlterneraProxy.Plugin.Provisional.Reads, as: ProxyReads
   alias AlterneraProxy.Plugin.Targets
@@ -116,6 +117,15 @@ defmodule AlterneraProxy.Plugins.Script do
 
   @behaviour AlterneraProxy.Plugin.Provisional.Analysis
   @behaviour AlterneraProxy.Plugin.Provisional.Editing
+
+  # A script that names no place (neither `target` nor `targets`) writes
+  # its own body: in an Implementation of own steps, the response. So does
+  # one whose To rows write the response.
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def produces_response?(settings) do
+    (not Map.has_key?(settings, "target") and not Map.has_key?(settings, "targets")) or
+      Analysis.rows_write_response?(settings)
+  end
 
   @impl AlterneraProxy.Plugin.Provisional.Analysis
   def step_reads(settings) do

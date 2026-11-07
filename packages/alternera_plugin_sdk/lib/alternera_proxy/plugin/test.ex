@@ -15,6 +15,7 @@ defmodule AlterneraProxy.Plugin.Test do
 
   alias AlterneraProxy.Plugin
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Test.Host, as: TestHost
   alias AlterneraProxy.Plugin.UnresolvedVariableError
 
   @phases [:request, :response, :request_body, :response_body]
@@ -30,6 +31,19 @@ defmodule AlterneraProxy.Plugin.Test do
   """
   @spec call(module(), atom(), list()) :: term()
   def call(plugin, function, args), do: apply(plugin, function, args)
+
+  @doc """
+  Answers the outbound calls (`Plugin.Provisional.Outbound.call/3`) the calling
+  process makes from here on with `stub`, a function of the request, the
+  context and the options (`:upstream` carries the plugin's id) that returns
+  what `call/3` would: `{:ok, %{status:, headers:, body:, exchange_id:}}` or
+  `{:error, type, message}`. Without one a call fails `unavailable`.
+  """
+  @spec stub_outbound((map(), map(), keyword() -> term())) :: :ok
+  def stub_outbound(stub) when is_function(stub, 3) do
+    TestHost.put_outbound_stub(stub)
+    :ok
+  end
 
   @doc """
   A context like the one the runner hands a phase (`t:AlterneraProxy.Plugin.context/0`):
