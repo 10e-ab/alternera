@@ -51,7 +51,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PluginEditorTest do
     refute File.read!("lib/alternera_proxy/plugins/script/editor.ex") =~ "AlterneraProxyWeb"
   end
 
-  test "section_toggle/1 is free of presence until a heading asks for it" do
+  test "section_toggle/1 is free of presence until a heading or editing asks for it" do
     assigns = %{}
 
     plain =
@@ -70,6 +70,36 @@ defmodule AlterneraProxyWeb.PipelinesLive.PluginEditorTest do
 
     assert headed =~ "data-settings-heading"
     assert headed =~ ~s(id="who")
+  end
+
+  test "section_toggle/1 given editing_in draws the others through the host's component" do
+    assigns = %{
+      editing: %{
+        node: "n1",
+        clients: [%{id: "c1", name: "Ann", mode: "edit", client_kind: "user", focus: "n1"}]
+      }
+    }
+
+    html =
+      rendered_to_string(~H"""
+      <Editor.section_toggle id="s" editing={@editing}>Configuration</Editor.section_toggle>
+      """)
+
+    assert html =~ "data-settings-heading"
+    assert html =~ ~s(id="s-editing")
+    assert html =~ ~s(data-editing-client="c1")
+    assert html =~ "Ann, editing — in this step&#39;s configuration"
+
+    # Nobody else there: no chips, but the line still keeps the card's own off.
+    assigns = %{editing: %{node: "n1", clients: []}}
+
+    alone =
+      rendered_to_string(~H"""
+      <Editor.section_toggle id="s" editing={@editing}>Configuration</Editor.section_toggle>
+      """)
+
+    assert alone =~ "data-settings-heading"
+    refute alone =~ ~s(id="s-editing")
   end
 
   test "copy_button/1 copies what a selector finds, on the proxy's hook" do

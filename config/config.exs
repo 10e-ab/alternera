@@ -734,6 +734,10 @@ config :alternera_proxy, :user_guide, AlterneraProxyWeb.UserDocs
 # What the plugin SDK asks of the pipelines (`AlterneraProxy.Plugin.Host`).
 config :alternera_plugin_sdk, :host, AlterneraProxy.Pipelines.PluginHost
 
+# Who else is in a step's settings, on a plugin editor's Configuration line
+# (`AlterneraProxy.Plugin.Editor.section_toggle/1`).
+config :alternera_plugin_editor, :presence, AlterneraProxyWeb.PipelinesLive.Editor.StepFields
+
 # What the policy checks ask about an actor's roles (`AlterneraProxy.Checks.ActorRoles`),
 # named here so the checks do not depend on the Accounts resources at compile time.
 config :alternera_proxy, :actor_roles, AlterneraProxy.Accounts.EffectiveRole
