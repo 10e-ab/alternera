@@ -1,10 +1,10 @@
 defmodule AlterneraProxy.Pipelines.DefaultConventionsTest do
   @moduledoc """
   A new tenant starts with `Conventions.default_rules/0`: a new pipeline
-  saved through the MCP tools comes with its tests. Not async: it turns on
-  `:seed_default_conventions`, which the test environment leaves off for
-  its fixture tenants.
+  saved through the MCP tools comes with its tests.
   """
+  # async: false — turns on the global app-env key `:seed_default_conventions`,
+  # which the test environment leaves off for its fixture tenants.
   use AlterneraProxy.DataCase, async: false
 
   alias AlterneraProxy.Mcp.PipelinesTools
