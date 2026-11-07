@@ -188,7 +188,8 @@ defmodule AlterneraProxy.MixProject do
       {:alternera_plugin_sdk, path: "packages/alternera_plugin_sdk", override: true},
       {:alternera_plugin_editor, path: "packages/alternera_plugin_editor", override: true},
       {:alternera_plugin_map, path: "packages/alternera_plugin_map"},
-      {:alternera_plugin_guards, path: "packages/alternera_plugin_guards"},
+      {:alternera_plugin_throttle, path: "packages/alternera_plugin_throttle"},
+      {:alternera_plugin_circuit_breaker, path: "packages/alternera_plugin_circuit_breaker"},
       {:alternera_plugin_response_cache, path: "packages/alternera_plugin_response_cache"},
       {:alternera_plugin_validate, path: "packages/alternera_plugin_validate"},
       # JSON Schema for the test body assertions (the Validate JSON plugin's

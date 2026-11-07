@@ -1,13 +1,13 @@
-defmodule AlterneraPluginGuards.MixProject do
+defmodule AlterneraPluginCircuitBreaker.MixProject do
   use Mix.Project
 
   def project do
     [
-      app: :alternera_plugin_guards,
+      app: :alternera_plugin_circuit_breaker,
       version: "0.1.0",
       elixir: "~> 1.19",
       # The LiveView compiler writes the editor's colocated hooks, if it ever
-      # has any (`_build/<env>/phoenix-colocated/alternera_plugin_guards/`),
+      # has any (`_build/<env>/phoenix-colocated/alternera_plugin_circuit_breaker/`),
       # which the proxy's `mix alternera.plugin_assets` imports into its bundle.
       compilers: [:phoenix_live_view] ++ Mix.compilers(),
       start_permanent: Mix.env() == :prod,
@@ -15,11 +15,11 @@ defmodule AlterneraPluginGuards.MixProject do
     ]
   end
 
-  # The gates' `Registry` and `DynamicSupervisor` start with the package, a
+  # The gate's `Registry` and `DynamicSupervisor` start with the package, a
   # dependency of the proxy's application, so they are up before it is.
   def application do
     [
-      mod: {AlterneraProxy.Plugins.Guards.Application, []},
+      mod: {AlterneraProxy.Plugins.CircuitBreaker.Application, []},
       extra_applications: [:logger]
     ]
   end

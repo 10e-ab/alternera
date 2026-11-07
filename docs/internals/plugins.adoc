@@ -23,7 +23,9 @@ include::../../lib/alternera_proxy/plugins/rate_limit/docs/internals.adoc[]
 
 include::../../packages/alternera_plugin_map/docs/internals.adoc[]
 
-include::../../packages/alternera_plugin_guards/docs/internals.adoc[]
+include::../../packages/alternera_plugin_throttle/docs/internals.adoc[]
+
+include::../../packages/alternera_plugin_circuit_breaker/docs/internals.adoc[]
 
 include::../../packages/alternera_plugin_response_cache/docs/internals.adoc[]
 

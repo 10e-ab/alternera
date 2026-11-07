@@ -1,9 +1,9 @@
-defmodule AlterneraProxy.Plugins.Guards.Gate.CircuitBreaker do
+defmodule AlterneraProxy.Plugins.CircuitBreaker.Server do
   @moduledoc """
-  A Circuit breaker container's state on this node (`Plugins.Guards.Gate`):
+  A Circuit breaker container's state on this node (`Plugins.CircuitBreaker.Gate`):
   whether calling the partner is worth trying.
 
-  Settings, from the container or the step (`Gate.setting_errors/2` checks them):
+  Settings, from the container or the step (`Gate.setting_errors/1` checks them):
 
     * `failures`: failures in a row that open the circuit;
     * `open_ms`: how long it stays open, every call refused
@@ -27,14 +27,12 @@ defmodule AlterneraProxy.Plugins.Guards.Gate.CircuitBreaker do
 
   require Logger
 
-  alias AlterneraProxy.Plugins.Guards.Gate
+  alias AlterneraProxy.Plugins.CircuitBreaker.Gate
 
   @idle_ms 60_000
 
-  def kind, do: :circuit_breaker
-
   def start_link(key),
-    do: GenServer.start_link(__MODULE__, key, name: Gate.via(__MODULE__, key))
+    do: GenServer.start_link(__MODULE__, key, name: Gate.via(key))
 
   @doc """
   Whether a call may go: `{:ok, pass}` to give to `report/2`, or
@@ -62,7 +60,7 @@ defmodule AlterneraProxy.Plugins.Guards.Gate.CircuitBreaker do
   end
 
   defp call(guard, message, retried? \\ false) do
-    pid = Gate.whereis(__MODULE__, {guard.tenant_id, guard.name})
+    pid = Gate.whereis({guard.tenant_id, guard.name})
     GenServer.call(pid, message, 5_000)
   catch
     :exit, {reason, _call} when reason in [:noproc, :normal] and not retried? ->
@@ -72,7 +70,7 @@ defmodule AlterneraProxy.Plugins.Guards.Gate.CircuitBreaker do
     # partner, and failing every call because of it would be worse.
     :exit, reason ->
       Logger.error(
-        "[Guards.CircuitBreaker] #{guard.name} did not answer, letting the call through: #{inspect(reason)}"
+        "[CircuitBreaker] #{guard.name} did not answer, letting the call through: #{inspect(reason)}"
       )
 
       {:ok, {:circuit_breaker, nil, make_ref()}}
@@ -227,7 +225,7 @@ defmodule AlterneraProxy.Plugins.Guards.Gate.CircuitBreaker do
 
   defp open(state, why) do
     Logger.warning(
-      "[Guards.CircuitBreaker] #{state.name} (tenant #{state.tenant_id}) opened for #{state.settings.open_ms} ms: #{why}"
+      "[CircuitBreaker] #{state.name} (tenant #{state.tenant_id}) opened for #{state.settings.open_ms} ms: #{why}"
     )
 
     state
@@ -236,12 +234,12 @@ defmodule AlterneraProxy.Plugins.Guards.Gate.CircuitBreaker do
   end
 
   defp close(state) do
-    Logger.info("[Guards.CircuitBreaker] #{state.name} (tenant #{state.tenant_id}) closed")
+    Logger.info("[CircuitBreaker] #{state.name} (tenant #{state.tenant_id}) closed")
     state |> changed(:closed) |> Map.merge(%{open_until: nil, failures: 0})
   end
 
   defp half_open_when_due(%{state: :open, open_until: until} = state, now) when now >= until do
-    Logger.info("[Guards.CircuitBreaker] #{state.name} (tenant #{state.tenant_id}) half open")
+    Logger.info("[CircuitBreaker] #{state.name} (tenant #{state.tenant_id}) half open")
     changed(state, :half_open)
   end
 

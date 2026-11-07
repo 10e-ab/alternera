@@ -3,8 +3,10 @@ defmodule AlterneraProxy.Pipelines.GuardsTest do
   The Throttle and Circuit breaker containers and steps (`Pipelines.Guards`,
   Alternera Store findings F15 and F33): the save checks, and Request steps
   inside them through the runner, with the forward side stubbed
-  (`:forward_call`). The gates on their own are tested in their package
-  (`packages/alternera_plugin_guards/test/gate_test.exs`).
+  (`:forward_call`), and the facade's order across the two kinds. Each
+  gate on its own is tested in its package
+  (`packages/alternera_plugin_throttle/test/gate_test.exs`,
+  `packages/alternera_plugin_circuit_breaker/test/gate_test.exs`).
 
   Every test names its guards apart (`unique/1`), so the processes of one
   test never serve another's calls.
@@ -88,6 +90,103 @@ defmodule AlterneraProxy.Pipelines.GuardsTest do
         |> Calendar.strftime("%a, %d %b %Y %H:%M:%S GMT")
 
       assert Guards.retry_after_ms({:response, 503, [{"Retry-After", date}]}) in 8_000..10_000
+    end
+
+    defp facade_guard(kind, settings) do
+      %{
+        kind: kind,
+        tenant_id: "tenant-guards-facade",
+        name: "#{kind}-#{System.unique_integer([:positive])}",
+        settings: Guards.settings(kind, settings)
+      }
+    end
+
+    test "enter asks the breakers first: an open circuit takes no throttle turn" do
+      open = facade_guard(:circuit_breaker, %{"failures" => 1, "open_ms" => 10_000})
+      {:ok, passes} = Guards.enter([open], 100)
+      Guards.leave(passes, {:response, 500, []})
+      turn = facade_guard(:throttle, %{"max_concurrent" => 1})
+
+      assert {:error, "circuit_open", message, retry_in_ms} = Guards.enter([turn, open], 1_000)
+      assert retry_in_ms in 1..10_000
+      assert message =~ open.name
+      # The throttle's only turn was never taken.
+      assert {:ok, passes} = Guards.enter([turn], 100)
+      Guards.leave(passes, {:response, 200, []})
+    end
+
+    test "a refused throttle gives the breakers' passes back as not sent" do
+      breaker = facade_guard(:circuit_breaker, %{"failures" => 1})
+
+      full =
+        facade_guard(:throttle, %{"max_concurrent" => 1, "max_wait_ms" => 50})
+
+      {:ok, holding} = Guards.enter([full], 100)
+
+      assert {:error, "throttled", _message, _retry_in_ms} = Guards.enter([breaker, full], 1_000)
+      # Not sent counts as no failure: the breaker with failures 1 is closed.
+      assert {:ok, passes} = Guards.enter([breaker], 100)
+      Guards.leave(passes ++ holding, {:response, 200, []})
+    end
+
+    test "leave/2 hands each pass to its kind's gate and logs one of no kind" do
+      breaker = facade_guard(:circuit_breaker, %{"failures" => 1})
+      turn = facade_guard(:throttle, %{"max_concurrent" => 1})
+      {:ok, passes} = Guards.enter([breaker, turn], 100)
+      Logger.put_module_level(Guards, :error)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert :ok = Guards.leave([:not_a_pass | passes], {:response, 500, []})
+        end)
+
+      Logger.delete_module_level(Guards)
+
+      assert log =~ "skipped a pass it does not know: :not_a_pass"
+      # The breaker counted the failure and the throttle's turn came back.
+      assert {:error, "circuit_open", _message, _retry} = Guards.enter([breaker], 100)
+      assert {:ok, again} = Guards.enter([turn], 100)
+      Guards.leave(again, {:response, 200, []})
+    end
+
+    test "load!/0 wants a gate for each kind, and a breaker's vocabulary of the breaker" do
+      configured = Application.fetch_env!(:alternera_proxy, :guards)
+
+      try do
+        Application.put_env(:alternera_proxy, :guards, Map.delete(configured, :throttle))
+
+        assert_raise ArgumentError,
+                     ~r/for throttle, which is not a loaded module/,
+                     &Guards.load!/0
+
+        # The throttle's gate has no failure_kinds/0: it cannot be a breaker.
+        Application.put_env(
+          :alternera_proxy,
+          :guards,
+          Map.put(configured, :circuit_breaker, configured.throttle)
+        )
+
+        assert_raise ArgumentError,
+                     ~r/for circuit_breaker lacks failure_kinds\/0/,
+                     &Guards.load!/0
+
+        Application.put_env(:alternera_proxy, :guards, configured.throttle)
+        assert_raise ArgumentError, ~r/not a map/, &Guards.load!/0
+      after
+        Application.put_env(:alternera_proxy, :guards, configured)
+        Guards.load!()
+      end
+    end
+
+    test "the vocabulary and the refusals come from each kind's gate" do
+      assert "max_wait_ms" in Guards.setting_keys(:throttle)
+      assert "on" in Guards.setting_keys(:circuit_breaker)
+      assert Guards.default("max_wait_ms") == 10_000
+      assert Guards.default("failures") == 5
+      assert Guards.limit("calls") == 1..10_000
+      assert Guards.limit("trial_calls") == 1..100
+      assert Guards.refusal("throttled", 1_000) == %{status: 429, retry_after_ms: 1_000}
+      assert Guards.refusal("circuit_open", nil) == %{status: 503, retry_after_ms: nil}
     end
   end
 
@@ -309,7 +408,7 @@ defmodule AlterneraProxy.Pipelines.GuardsTest do
       )
     end
 
-    # The guard a step of `p` enters, as `Plugins.ExchangeGuard` names it.
+    # The guard a step of `p` enters, as `Plugins.Throttle` and `Plugins.CircuitBreaker` name it.
     defp guard_of(p, step_id) do
       %{opts: opts} = Enum.find(p.flow.request, &(&1.id == step_id))
       %{kind: opts.kind, tenant_id: @tenant, name: opts.name, settings: opts.settings}

@@ -89,9 +89,10 @@ defmodule AlterneraProxy.Application do
     PluginRegistry.check_configured!()
     PluginRegistry.check_build!()
 
-    # The Throttle and Circuit breaker gates the containers reach, from the
-    # alternera_plugin_guards package, whose own application runs their
-    # processes (`Pipelines.Guards`).
+    # The Throttle and Circuit breaker gates the containers reach, one per
+    # kind, from the alternera_plugin_throttle and
+    # alternera_plugin_circuit_breaker packages, whose own applications run
+    # their processes (`Pipelines.Guards`).
     Guards.load!()
 
     # The host suffixes plugins claim, before anything dials: the SSRF guard

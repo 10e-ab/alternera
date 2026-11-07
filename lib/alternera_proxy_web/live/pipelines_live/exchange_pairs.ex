@@ -105,8 +105,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
 
   @doc """
   What an opener does when it refuses, from its settings' `on_refusal`
-  (`Plugins.ExchangeGuard`): `"skip_to_after"` when set so, else
-  `"fail"`, the default (a value the save refuses reads as the default).
+  (`Plugins.Throttle`, `Plugins.CircuitBreaker`): `"skip_to_after"` when
+  set so, else `"fail"`, the default (a value the save refuses reads as the default).
   """
   @spec on_refusal(term()) :: String.t()
   def on_refusal(%{} = settings) do

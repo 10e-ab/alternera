@@ -5,11 +5,12 @@ The SDK is two path dependencies under `packages/`, each a Mix project of
 its own that depends on nothing of the proxy: `alternera_plugin_sdk`, the
 contract and the modules a step builds on, and `alternera_plugin_editor`, the
 contract of a step's editor, apart so that the runtime SDK does not depend on
-LiveView. Four plugin packages are built on those two alone:
-`alternera_plugin_map`, the Map plugin (xref:plugins.adoc#map-plugin[Map]),
-`alternera_plugin_guards`, the Throttle and Circuit breaker steps and the
-gates the proxy's containers share with them
-(xref:plugins.adoc#guards-plugins[Throttle and Circuit breaker]),
+LiveView. Five plugin packages are built on those two alone, and none on
+another: `alternera_plugin_map`, the Map plugin
+(xref:plugins.adoc#map-plugin[Map]), `alternera_plugin_throttle` and
+`alternera_plugin_circuit_breaker`, each a step and the gate the proxy's
+containers of its kind share with it (xref:plugins.adoc#throttle-plugin[Throttle],
+xref:plugins.adoc#circuit-breaker-plugin[Circuit breaker]),
 `alternera_plugin_response_cache`, the Response cache step
 (xref:plugins.adoc#response-cache-plugin[Response cache]), and
 `alternera_plugin_validate`, the Validate JSON step
@@ -128,7 +129,8 @@ calls a phase, the result shapes as predicates, and `plugin_contract/2`,
 the `describe` block of tests the proxy's
 `test/alternera_proxy/plugin_contract_test.exs` runs over its registry
 and `packages/alternera_plugin_map/test`,
-`packages/alternera_plugin_guards/test`,
+`packages/alternera_plugin_throttle/test`,
+`packages/alternera_plugin_circuit_breaker/test`,
 `packages/alternera_plugin_response_cache/test` and
 `packages/alternera_plugin_validate/test` over their own plugins
 alone). The contract's
@@ -387,7 +389,10 @@ Such an editor builds on
 from the SDK so that the runtime SDK does not depend on LiveView: its
 `props/0` names the 26 assigns `StepBodies` passes every step editor,
 `notify_step_settings_changed/2` reports new settings to the pipeline editor,
-and `disclosure/1` is the collapsible field group the proxy's own editors
+`put_text/3` and `put_number/3` put a field as typed into the settings (blank
+left out, a number kept as an integer when it is one and as typed otherwise,
+so the save refuses it by name; the Response cache, Throttle and Circuit
+breaker editors write their fields with them), and `disclosure/1` is the collapsible field group the proxy's own editors
 draw their Advanced and Id & description groups with (`StepFields.disclosure/1`
 wraps it and fills its `heading` slot with the presence chips).
 `callout/1` and `badge/1` are the proxy's status box and pill: the

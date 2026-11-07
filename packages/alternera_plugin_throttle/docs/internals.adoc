@@ -1,0 +1,99 @@
+[[throttle-plugin]]
+== Throttle
+
+`packages/alternera_plugin_throttle` holds the gate that the Throttle
+containers and steps share (`Plugins.Throttle.Gate`, with one
+`Plugins.Throttle.Server` process per tenant and name), the step plugin
+(`Plugins.Throttle`) and its editor (`Plugins.Throttle.Editor`). It
+depends on the SDK and the editor contract alone, and not on the Circuit
+breaker's package (xref:plugins.adoc#circuit-breaker-plugin[Circuit
+breaker]): what the two had in common, the step logic and most of the
+editor, is written out in each package, by decision, so either can change
+or leave without the other. The proxy reaches the gate through
+`Pipelines.Guards`, a behaviour it declares and a facade over the module
+the `:throttle` key of `config :alternera_proxy, :guards` names
+(xref:index.adoc#guard-containers[the containers]); the package
+implements the callbacks without naming the behaviour, and the proxy
+checks them at boot.
+
+The package's application (`Plugins.Throttle.Application`) starts the
+`Registry` `Plugins.Throttle.Registry` and the `DynamicSupervisor`
+`Plugins.Throttle.Supervisor`. It is a dependency of the proxy's
+application, so both are up before the proxy starts.
+
+[[throttle-gate]]
+=== The gate
+
+`Gate.enter/3` waits on every throttle it is given in turn, within one
+deadline, and gives back the turns it took when a later one refuses. It
+sees only throttles: the order across the two kinds, every breaker
+before any throttle, is the proxy's facade's
+(xref:index.adoc#guard-containers[the containers]). The state of each
+throttle is one `Throttle.Server` process per tenant and name, registered
+in `Plugins.Throttle.Registry` under `{tenant_id, name}` and started on
+first use under `Plugins.Throttle.Supervisor` (`restart: :temporary`);
+the settings travel with each call and the latest call's are in force. A
+call that finds the process gone between the lookup and the call (it
+stopped idle) starts it again once. `Gate.list/1` reads every throttle
+state of a tenant on this node.
+
+The throttle keeps the start times of its last `calls` calls, so no
+window of `per_ms` holds more starts than `calls`, whatever window the
+partner counts in, and the passes out, each the monitor of its caller,
+against `max_concurrent`. Waiters queue in arrival order with a deadline
+(the smaller of `max_wait_ms` and the step's time left); one timer wakes
+the process at the next turn or the next deadline, and a waiter past its
+deadline is answered `{:error, reason, retry_in_ms}`: with a full
+window, until the oldest start leaves it, else 1000 ms, since a cap frees
+a turn at no known time (`retry_in/2`). `Gate.refusal/2` makes it the
+error's `retry_after_ms`, beside the status 429; the proxy's
+`Runner.Error` carries it, and its `ErrorAnswer` turns it into a
+`Retry-After` header in whole seconds, rounded up. What a call came back
+with does not change the turns; the `Retry-After` of a 429 or 503 is read
+only by the Request step's own retry (`Pipelines.Guards.retry_after_ms/1`,
+the proxy's). A caller that dies, waiting or out, is dropped on its
+`:DOWN`. Refusals are logged as one warning a second, with the count, and
+sent as `[:alternera_proxy, :pipelines, :throttle, :refused]`. A throttle
+with nothing out, nobody waiting and no start inside the window stops
+after 60 s idle. `Gate.leave/2` gives back a throttle's passes and logs
+and skips anything else.
+
+[[throttle-step]]
+=== The step
+
+A Throttle step in Before holds its turn for the rest of the exchange, on
+`Plugin.Provisional.Hold` (xref:index.adoc#guard-containers[how the runner
+keeps a hold]). `init/1` takes the container's settings and `on_refusal`,
+refusing an unknown key by name, and builds its own guard, named as a
+container's (`"<pipeline id>/<step id>"` when it has no name). It enters
+it with `owner:` the request's `pipeline_owner` (the door's process,
+since the step runs in a decision task that exits; `Hold.owner/1`) and
+`hold?: true`, and holds the passes with `held:` their count; a dry run
+or a pipeline test (`Hold.test_run?/1`) enters none and holds an empty
+list, so its Close closes it as on traffic. Its `release/3` is
+`Gate.leave/2`; giving a turn back twice is a no-op, since the pass is
+kept by ref. A preview of an exchange the step refused refuses it again:
+the proxy hands the recorded refusal to the step as `:recorded_refusal`
+(`Hold.recorded_refusal/1`).
+
+It exports `exchange_opener/0` (`Plugin.Provisional.Analysis`) with rank
+2, after a Circuit breaker's 1, so the proxy's save warns about a breaker
+after a throttle. `on_refusal` (`"fail"` or `"skip_to_after"`) picks
+between failing `throttled` and answering the refusal and skipping to
+After below the Close; `raises/1` lists `throttled` only for the first.
+
+`Plugins.Throttle.Editor` is the step's Configuration section, a
+`Phoenix.LiveComponent` on `Plugin.Editor`: the container's fields, read
+and checked with the gate's vocabulary (`default/1`, `limit/1`,
+`setting_errors/1`) and written with the editor package's
+`put_text/3` and `put_number/3`, and On refusal, whose status comes from
+`exchange_opener/0`. It sends each change with
+`notify_step_settings_changed/2`. The containers' fields in the proxy's
+editor are the proxy's own (`PipelinesLive.GuardText`), read through the
+facade.
+
+The package's own suite (`cd packages/alternera_plugin_throttle && mix
+test`) checks the plugin with the SDK's contract kit and the gate on its
+own; the proxy's `test/alternera_proxy/pipelines/guards_test.exs` runs
+the containers, the facade's order across the kinds and the steps
+through the runner.

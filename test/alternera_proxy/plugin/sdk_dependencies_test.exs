@@ -5,8 +5,8 @@ defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
   SDK needs comes through `Plugin.Host`. A beam's imports list its remote
   calls, whatever alias wrote them. The editor package,
   `packages/alternera_plugin_editor`, holds the same rule, and so do the
-  plugin packages built on the two (Map, the guards, Response cache,
-  Validate JSON).
+  plugin packages built on the two (Map, Throttle, Circuit breaker,
+  Response cache, Validate JSON); none of them depends on another.
   """
   use ExUnit.Case, async: true
 
@@ -97,8 +97,15 @@ defmodule AlterneraProxy.Plugin.SdkDependenciesTest do
            |> Map.filter(fn {_module, calls} -> calls != [] end) == %{}
   end
 
-  test "the guards package calls only itself, the SDK and the editor contract" do
-    own = modules(:alternera_plugin_guards)
+  test "the Throttle package calls only itself, the SDK and the editor contract" do
+    own = modules(:alternera_plugin_throttle)
+
+    assert Map.new(own, &{&1, forbidden_calls(&1, own)})
+           |> Map.filter(fn {_module, calls} -> calls != [] end) == %{}
+  end
+
+  test "the Circuit breaker package calls only itself, the SDK and the editor contract" do
+    own = modules(:alternera_plugin_circuit_breaker)
 
     assert Map.new(own, &{&1, forbidden_calls(&1, own)})
            |> Map.filter(fn {_module, calls} -> calls != [] end) == %{}

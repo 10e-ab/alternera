@@ -25,7 +25,8 @@ defmodule AlterneraProxy.Plugins.ResponseCache.Editor do
   use Phoenix.LiveComponent
   require Logger
 
-  import AlterneraProxy.Plugin.Editor, only: [notify_step_settings_changed: 2, section_toggle: 1]
+  import AlterneraProxy.Plugin.Editor,
+    only: [notify_step_settings_changed: 2, put_number: 3, put_text: 3, section_toggle: 1]
 
   alias AlterneraProxy.Plugin.Editor.Conditions
   alias AlterneraProxy.Plugin.Provisional.ResponseCache, as: Cache
@@ -274,26 +275,6 @@ defmodule AlterneraProxy.Plugins.ResponseCache.Editor do
 
   defp side_types(side),
     do: Enum.reject(Conditions.types(side), &(elem(&1, 1) == "proxy_user"))
-
-  defp put_text(settings, field, value) do
-    case String.trim(value) do
-      "" -> Map.delete(settings, field)
-      text -> Map.put(settings, field, text)
-    end
-  end
-
-  defp put_number(map, field, value) do
-    case String.trim(value) do
-      "" ->
-        Map.delete(map, field)
-
-      typed ->
-        case Integer.parse(typed) do
-          {number, ""} -> Map.put(map, field, number)
-          _not_a_number -> Map.put(map, field, typed)
-        end
-    end
-  end
 
   # Statuses as a list, each a number when it is one (else as typed, for
   # the save to refuse by name); blank, the default.
