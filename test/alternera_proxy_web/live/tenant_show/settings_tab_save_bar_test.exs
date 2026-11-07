@@ -219,6 +219,21 @@ defmodule AlterneraProxyWeb.TenantShow.SettingsTabSaveBarTest do
       assert stored(tenant).streaming_h1_pool_size == nil
     end
 
+    test "leaving by a patch, not the navigation, leaves nothing unsaved behind", %{
+      conn: conn,
+      tenant: tenant
+    } do
+      {:ok, view, _html} = page(conn, tenant, "performance")
+      change(view, %{"streaming_h1_pool_size" => "25"})
+
+      # Back, a patch link or a redirect: the form unmounts without asking.
+      render_patch(view, ~p"/tenants/#{tenant.id}?tenants_tab=certificates")
+
+      view |> element("#tenant-nav-client_certificates") |> render_click()
+
+      assert has_element?(view, "#tenant-nav-client_certificates[aria-current='page']")
+    end
+
     test "without changes another entry opens at once", %{conn: conn, tenant: tenant} do
       {:ok, view, _html} = page(conn, tenant, "performance")
 

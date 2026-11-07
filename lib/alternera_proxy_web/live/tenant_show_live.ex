@@ -660,6 +660,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
       |> take_assistant_fill(assistant_params["assistant_fill"])
       |> scroll_to_group(assistant_params["group"])
       |> follow_resolved_page(active_tab, params)
+      |> forget_dirty_off_settings()
 
     socket =
       if fallback? or assistant_params != %{},
@@ -667,6 +668,17 @@ defmodule AlterneraProxyWeb.TenantShowLive do
         else: socket
 
     {:noreply, socket}
+  end
+
+  # The settings form reports its unsaved count while it is mounted, and
+  # reports nothing when it unmounts. A page without it (reached by Back, a
+  # patch link or a redirect, not the side navigation, which asks first) has
+  # nothing unsaved, or the navigation's leave question would hold every
+  # click while no bar shows it.
+  defp forget_dirty_off_settings(socket) do
+    if socket.assigns.active_tab in SettingsTab.pages(),
+      do: socket,
+      else: assign(socket, :settings_dirty, 0)
   end
 
   # A proposal or `?group=` can open another page than the URL names
