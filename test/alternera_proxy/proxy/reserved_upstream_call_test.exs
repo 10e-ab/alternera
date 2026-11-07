@@ -202,6 +202,24 @@ defmodule AlterneraProxy.Proxy.ReservedUpstreamCallTest do
     refute_received {:upstream_request, _}
   end
 
+  test "an upstream that is not a map is refused, not raised", ctx do
+    for upstream <- [nil, "sdk_test_upstream", []] do
+      assert {:error, "invalid_request", _message} =
+               ForwardCall.request(%{
+                 method: "GET",
+                 url: "http://#{@host}:#{ctx.port}/not-a-map",
+                 headers: [],
+                 tenant_id: ctx.tenant.id,
+                 upstream: upstream,
+                 parent_exchange_id: Uniq.UUID.uuid7(),
+                 depth: 1,
+                 timeout_ms: 5_000
+               })
+    end
+
+    refute_received {:upstream_request, _}
+  end
+
   test "a member the plugin does not dial fails the call, and nothing is sent", ctx do
     assert {:error, _type, _message} =
              Outbound.call(

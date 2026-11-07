@@ -302,9 +302,12 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
         error
 
       _other ->
+        # Not the map itself: its headers may hold a token.
+        plugin = if is_map(upstream), do: Map.get(upstream, :plugin)
+
         Logger.warning(
-          "[ForwardCall] refused a plugin call: #{inspect(Map.get(upstream, :plugin))} " <>
-            "does not claim #{inspect(uri.host)}, or its protocol is not :http1 or :http2"
+          "[ForwardCall] refused a plugin call: #{inspect(plugin)} does not claim " <>
+            "#{inspect(uri.host)}, or its upstream is not a map with :http1 or :http2"
         )
 
         {:error, "invalid_request",
