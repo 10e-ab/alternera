@@ -1820,7 +1820,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   (`outputs` on its entries, `Plugin.StepOutputs`) are shown the same
   way, the `headers` output's entries masked each as its header. A step
   that failed because the tenant has body transformations off links to the
-  tenant's Proxy Settings, where they are turned on, when `settings_tenant_id`
+  tenant's Settings page, where they are turned on, when `settings_tenant_id`
   is given.
 
   The entries are the nodes of the pipeline's tree in walk order: each is
@@ -1871,7 +1871,7 @@ defmodule AlterneraProxyWeb.Components.PipelineExecutionComponents do
   attr :settings_tenant_id, :string,
     default: nil,
     doc:
-      "the tenant whose Proxy Settings a step that failed with body transformations off links to; no link without one"
+      "the tenant whose Settings page a step that failed with body transformations off links to; no link without one"
 
   attr :call_links, :map,
     default: nil,

@@ -571,7 +571,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.StepFields do
         Allow body transformations
       </.link>
       <span :if={!@tenant_id}>Allow body transformations</span>
-      in the tenant's Proxy Settings to apply it.
+      on the tenant's Settings page to apply it.
     </.callout>
     """
   end

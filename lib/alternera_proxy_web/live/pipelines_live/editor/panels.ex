@@ -908,7 +908,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Editor.Panels do
         Allow body matching
       </.link>
       <span :if={!@tenant_id}>Allow body matching</span>
-      in the tenant's Proxy Settings to use body conditions.
+      on the tenant's Settings page to use body conditions.
     </.callout>
     <.callout
       :if={@body? and @enabled}
