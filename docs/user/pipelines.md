@@ -725,7 +725,10 @@ for `pipelines_unavailable`; 502 for every other error. A Validate step's
 
 The tenant's **Pipeline error detail** on the
 [**Proxy Settings**](app:/tenants/{tenant}?tenants_tab=settings) card
-decides what else the answer names ([Protocol](tenant-settings.md#protocol)):
+decides what else the answer names ([Protocol](tenant-settings.md#protocol)),
+unless a [Configuration](#the-configuration-plugin) step that ran before
+the failing step set its **Error answer detail**, which replaces it for
+the exchange:
 
 | Level | Adds |
 |---|---|
@@ -863,7 +866,7 @@ Besides its type, message and status, the error names what failed:
 |---|---|---|
 | `step` | any step's failure | `id`, `plugin`, `description`, `pipeline_id`, `pipeline_name` of the step that failed; a failure inside a [called pipeline](plugin-call.md) names the called pipeline's step |
 | `request` | a [Request](plugin-request.md) step's failure | the call: `method`, `url` (scheme, host, port and path: `https://api.example.com:443/v2/orders`) and `query` (the parameters by name); a [secret](#tenant-variables-and-secrets) in them is its reference, never the value |
-| `answer` | a step's failure, in a catch or On error | the [error answer](#the-error-answer) the client would get if nothing answered, at the tenant's detail level: `status`, `content_type`, `body`; empty for an upstream failure; never recorded |
+| `answer` | a step's failure, in a catch or On error | the [error answer](#the-error-answer) the client would get if nothing answered, at the exchange's [detail level](#the-error-answer): `status`, `content_type`, `body`; empty for an upstream failure; never recorded |
 | `response` | a Request step's `http_status` failure | the response that failed it: `status`, `headers` (lower-case names), `content_type`, `body` (JSON when it parses, else text; at most the tenant's body inspection cap and 1 MiB, `body_truncated` true when it was cut; left out when it is not text, with `body_binary` true) and `exchange_id`, the call's own exchange |
 
 A template reads each whole or at a dot path inside it,
@@ -2091,6 +2094,7 @@ but never applied
 | **Redact query parameters** | `redact_query_params` | parameter names |
 | **Redact request body**   | `redact_request_body` | regular expressions |
 | **Redact response body**  | `redact_response_body` | regular expressions |
+| **Error answer detail**   | `error_detail`        | `none`, `pipeline`, `full` |
 
 **Use Tenant Default**, or an empty timeout, spool threshold or list,
 leaves the tenant setting in force; **Use Site Default** leaves the
@@ -2163,6 +2167,16 @@ and `yes`/`no`, and a string of digits is read as a number.
   and the copy a body step rewrote. A pattern that does not compile is
   refused on save; body redaction's size limit applies as to the
   tenant's patterns.
+- **Error answer detail** replaces the tenant's **Pipeline error detail**
+  for the [error answer](#the-error-answer) the exchange sends when a
+  step that runs after this one fails and nothing handles it, in this
+  pipeline, the pipelines it calls, the pipelines after it and the After
+  sections. It may be lower than the tenant's (a public pipeline on a
+  tenant at **Full** can tell its callers nothing) or higher. A failure
+  before the step ran, or one not raised by a step (the pipelines could
+  not be read, an access block refused the caller), keeps the tenant's
+  level. A catch or On error reading `error.answer` sees the answer at
+  this level.
 
 The four redaction lists apply whether the tenant's own redaction is on
 or off, and cover HTTP exchanges, not WebSocket sessions or messages.

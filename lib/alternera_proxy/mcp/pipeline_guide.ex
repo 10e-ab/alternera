@@ -175,7 +175,8 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
                "send_server_timing": true|false,
                "pipeline_calls_send_traceparent": true|false,
                "redact_headers": [names], "redact_query_params": [names],
-               "redact_request_body": [regexes], "redact_response_body": [regexes]}
+               "redact_request_body": [regexes], "redact_response_body": [regexes],
+               "error_detail": "none|pipeline|full"}
     large_body_recording replaces the tenant's large-payload file domains:
     file records a body over the inline threshold in full, truncate keeps
     its first part only. record_exchange false keeps a served exchange out
@@ -183,9 +184,12 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     record_execution replaces the compile option; response_decompression
     the tenant's; send_server_timing the reverse site's, and does nothing
     on the forward path; pipeline_calls_send_traceparent the tenant's, for
-    Request steps after it. The redact_* lists add to the tenant's redaction, even
-    while it is off, body patterns per side; they are combined across
-    matched steps, every other key is first-wins.
+    Request steps after it; error_detail the tenant's pipeline_error_detail,
+    lower or higher, for the error answer when a step after it fails (a
+    called pipeline's steps included). The redact_* lists add to the
+    tenant's redaction, even while it is off, body patterns per side;
+    they are combined across matched steps, every other key is
+    first-wins.
     On an installation without its licence feature a new or changed
     configuration step is refused, and stored ones are not applied.
     """,
@@ -749,8 +753,10 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     reads it, so never
     put an internal reason there), else a fixed sentence; the innermost
     level carries an upstream's own error code and status. The tenant's
-    pipeline_error_detail (none, pipeline, full) adds the pipeline and step,
-    then the call and the upstream's message; never the upstream's body);
+    pipeline_error_detail (none, pipeline, full), or the error_detail of a
+    Configuration step that ran before the failing step, adds the pipeline
+    and step, then the call and the upstream's message; never the
+    upstream's body);
     "continue" records the failure and goes
     on with the message as it was. The proxy's own error types:
     #{error_types()}.
