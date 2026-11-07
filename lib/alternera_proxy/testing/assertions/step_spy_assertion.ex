@@ -12,7 +12,8 @@ defmodule AlterneraProxy.Testing.Assertions.StepSpyAssertion do
   a test's body assertion takes, through `RequestBodyAssertion`: its
   operators, `normalize_json`, `ignore_fields`, `path` and `schema`. A step
   runs in several phases: one of them holding is enough. A step that did not
-  run, or holds no such part, fails, and says so.
+  run fails and says why (`StepRuns.why_not_run/2`); one that holds no such
+  part fails and says so.
 
   A result carries no `actual`: assertion results are stored, and what a step
   saw is not, nor masked there. The sidebar and the review show what was
@@ -119,7 +120,8 @@ defmodule AlterneraProxy.Testing.Assertions.StepSpyAssertion do
   def evaluate(config, _request, response) do
     case StepRuns.entries(config, response) |> StepRuns.ran() do
       [] ->
-        refused(config, "did not run, so it has no #{word(config)}")
+        why = StepRuns.why_not_run(config, response)
+        refused(config, "did not run (#{why}), so it has no #{word(config)}")
 
       _entries ->
         case views(config, response) do

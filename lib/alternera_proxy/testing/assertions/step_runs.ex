@@ -1,7 +1,8 @@
 defmodule AlterneraProxy.Testing.Assertions.StepRuns do
   @moduledoc """
   What a pipeline test's run recorded of one step, for the step assertions
-  (`StepCalledAssertion`, `StepOutcomeAssertion`, `StepSummaryAssertion`).
+  (`StepCalledAssertion`, `StepOutcomeAssertion`, `StepSummaryAssertion`,
+  `StepSpyAssertion`).
 
   The run puts `:pipeline_steps` on the response (`TestRun.Compare`): each
   applied pipeline's step outcomes, by pipeline id. A Call step's outcome
@@ -149,6 +150,95 @@ defmodule AlterneraProxy.Testing.Assertions.StepRuns do
         %{} = spy <- [field(entry, :spy)],
         do: spy
   end
+
+  @doc """
+  Why the step `config` names did not run in `response`, in words, for an
+  assertion that fails on it; nil when it ran. Its outcomes say it when
+  they are there: disabled, unavailable (with the step's error),
+  unlicensed, or skipped with the reason the runner or the plugin gave
+  (`not_in_phase`: On error ran in a phase the step cannot run in). A
+  step skipped on the head alone runs in a later phase the run did not
+  reach (no body to run on, or an answer before it). With no outcome at
+  all, its pipeline did not run on this request, or the run never reached
+  the step: a step of the same pipeline answered first, the step is not
+  in the pipeline, or it is on a path the run did not take.
+  """
+  @spec why_not_run(map(), map() | nil) :: String.t() | nil
+  def why_not_run(config, response) do
+    case entries(config, response) do
+      [] -> never_reached(config, response)
+      entries -> if ran(entries) == [], do: not_run(entries), else: nil
+    end
+  end
+
+  defp not_run(entries) do
+    outcomes = Enum.map(entries, &outcome/1)
+
+    cond do
+      "disabled" in outcomes -> "it is disabled"
+      "unlicensed" in outcomes -> "its plugin is not licensed"
+      "unavailable" in outcomes -> unavailable(entries)
+      true -> skipped(entries)
+    end
+  end
+
+  defp unavailable(entries) do
+    case Enum.find_value(entries, &present(field(&1, :error))) do
+      nil -> "it is unavailable"
+      error -> "it is unavailable: #{error}"
+    end
+  end
+
+  defp skipped(entries) do
+    reason =
+      Enum.find_value(entries, fn entry ->
+        entry |> field(:summary) |> Kernel.||(%{}) |> field(:reason) |> present()
+      end)
+
+    case reason do
+      nil -> "it runs in a later phase the run did not reach"
+      "not_in_phase" -> "On error ran in a phase it cannot run in"
+      reason -> "it was skipped: #{reason}"
+    end
+  end
+
+  defp never_reached(config, response) do
+    pipeline_id = to_string(config["pipeline_id"])
+
+    cond do
+      pipeline_id not in ran_pipelines(response) ->
+        "its pipeline did not run on this request"
+
+      step = answering_step(pipeline_id, response) ->
+        "the run never reached it: step #{step} answered first"
+
+      true ->
+        "the run never reached it: it is not in the pipeline, " <>
+          "or it is on a path the run did not take"
+    end
+  end
+
+  # Every pipeline the run went through, the called ones included.
+  defp ran_pipelines(response) do
+    response
+    |> steps()
+    |> Enum.flat_map(fn {id, outcomes} -> walk(to_string(id), outcomes) end)
+    |> MapSet.new(fn {id, _outcome} -> id end)
+    |> MapSet.union(MapSet.new(steps(response), fn {id, _outcomes} -> to_string(id) end))
+  end
+
+  defp answering_step(pipeline_id, response) do
+    case response && Map.get(response, :answered_by) do
+      %{kind: :answer, pipeline_id: id, step_id: step} when step not in [nil, ""] ->
+        if to_string(id) == pipeline_id, do: to_string(step)
+
+      _none ->
+        nil
+    end
+  end
+
+  defp present(value) when value in [nil, ""], do: nil
+  defp present(value), do: to_string(value)
 
   @doc "A field of an outcome, whichever way its keys are written."
   @spec field(map(), atom()) :: term()

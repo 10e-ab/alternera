@@ -171,7 +171,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewTest do
       assert stored_outcome(ctx, ctx.pipeline, ctx.saved) == :passed
 
       view |> element("#pipeline-test-review-next") |> render_click()
-      assert has_element?(view, "#pipeline-test-review-done", "All failures handled")
+
+      assert has_element?(
+               view,
+               ~s(#pipeline-test-review-done[data-left="0"]),
+               "All failures handled"
+             )
     end
 
     test "from its address: the flow's Tests mode links here", ctx do
@@ -448,8 +453,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewTest do
 
     view |> element("#pipeline-test-review-next") |> render_click()
     view |> element("#pipeline-test-review-next") |> render_click()
-    assert has_element?(view, "#pipeline-test-review-done")
+    # Nothing was handled: the end says so, not "All failures handled".
+    assert has_element?(
+             view,
+             ~s(#pipeline-test-review-done[data-left="2"]),
+             "2 failures not handled"
+           )
+
+    refute has_element?(view, "#pipeline-test-review-done", "All failures handled")
     refute has_element?(view, "#pipeline-test-review-next")
+
+    view |> element("#pipeline-test-review-previous") |> render_click()
+    assert has_element?(view, "#pipeline-test-review-position", "2 of 2")
+    view |> element("#pipeline-test-review-next") |> render_click()
 
     view |> element("#pipeline-test-review-close") |> render_click()
     refute has_element?(view, "#pipeline-test-review")

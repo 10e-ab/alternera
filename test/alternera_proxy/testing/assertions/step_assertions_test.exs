@@ -135,13 +135,48 @@ defmodule AlterneraProxy.Testing.Assertions.StepAssertionsTest do
       assert evaluate(%{matches | "value" => "("}, spied()) == :failure
     end
 
-    test "a step that did not run fails, in words" do
+    test "a step that did not run fails, and says why" do
       row = spy("step_output", %{"path" => "$.t", "value" => "1"})
+      why = fn response -> reason(row, response) end
+      did_not_run = "Step s: did not run (%s), so it has no output"
 
-      assert reason(row, response([step("s", :skipped)])) ==
-               "Step s: did not run, so it has no output"
+      assert why.(response([step("s", :skipped)])) ==
+               String.replace(did_not_run, "%s", "it runs in a later phase the run did not reach")
 
-      assert reason(row, response([])) == "Step s: did not run, so it has no output"
+      assert why.(response([step("s", :skipped, %{reason: "the body is held"})])) ==
+               String.replace(did_not_run, "%s", "it was skipped: the body is held")
+
+      assert why.(response([step("s", :skipped, %{reason: "not_in_phase"})])) ==
+               String.replace(did_not_run, "%s", "On error ran in a phase it cannot run in")
+
+      assert why.(response([step("s", :disabled)])) ==
+               String.replace(did_not_run, "%s", "it is disabled")
+
+      assert why.(response([%{step("s", :unavailable) | error: "no such plugin"}])) ==
+               String.replace(did_not_run, "%s", "it is unavailable: no such plugin")
+
+      assert why.(response([step("s", :unlicensed)])) ==
+               String.replace(did_not_run, "%s", "its plugin is not licensed")
+
+      assert why.(%{pipeline_steps: %{}}) ==
+               String.replace(did_not_run, "%s", "its pipeline did not run on this request")
+
+      answered = %{answered_by: %{pipeline_id: @pipeline, step_id: "mock-1", kind: :answer}}
+
+      assert why.(response([], answered)) ==
+               String.replace(
+                 did_not_run,
+                 "%s",
+                 "the run never reached it: step mock-1 answered first"
+               )
+
+      assert why.(response([])) ==
+               String.replace(
+                 did_not_run,
+                 "%s",
+                 "the run never reached it: it is not in the pipeline, " <>
+                   "or it is on a path the run did not take"
+               )
     end
 
     test "a step that ran on the other side says so" do
@@ -305,11 +340,15 @@ defmodule AlterneraProxy.Testing.Assertions.StepAssertionsTest do
       assert evaluate(missing, steps) == :failure
     end
 
-    test "a step that did not run fails" do
+    test "a step that did not run fails, and says why" do
       summary =
         assertion("step_summary", %{"step_id" => "s", "field" => "status", "operator" => "exists"})
 
       assert evaluate(summary, response([])) == :failure
+
+      tree = %{"operator" => "AND", "assertions" => [summary], "groups" => []}
+      {:failure, details} = Evaluator.evaluate(tree, %{}, response([step("s", :disabled)]))
+      assert Compare.results(details)["a"].reason == "Step s did not run (it is disabled)"
     end
   end
 

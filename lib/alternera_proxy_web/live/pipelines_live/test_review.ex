@@ -30,7 +30,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
   screen; a test somebody changed in between is refused (`{:stale, by}`),
   said, read again and run again. After a verdict the item runs again and
   shows what it does now ("Passes now"); **Next** goes on, and past the
-  last item the modal says "All failures handled".
+  last item the modal says "All failures handled", or how many of the
+  queue's tests still fail (`outcomes`, each item's latest run here; an
+  item never opened counts as not handled) with **Previous** to go back.
 
   While the modal is open the page is a client of the tenant's shared
   review session (`Review.Session`, item `"pipeline_failure:<test id>"`),
@@ -123,6 +125,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
      |> assign_new(:update_exchange, fn -> nil end)
      |> assign_new(:update_options, fn -> [] end)
      |> assign_new(:complete?, fn -> false end)
+     |> assign_new(:outcomes, fn -> %{} end)
      |> assign_new(:scope, fn -> nil end)
      |> assign_new(:queue, fn -> [] end)
      |> assign_new(:index, fn -> 0 end)
@@ -167,6 +170,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
               open?: true,
               mode: mode,
               complete?: false,
+              outcomes: %{},
               scope: scope,
               queue: tests,
               index: 0,
@@ -260,6 +264,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
        assign(socket,
          running?: false,
          result: result,
+         outcomes: Map.put(socket.assigns.outcomes, item(current), result.outcome),
          failures: failures,
          handling: nil,
          page_index: min(socket.assigns.page_index, max(length(pages(failures)) - 1, 0))
@@ -546,14 +551,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
   defp step_of(%{"upstream" => true, "pipeline_id" => id}, _names),
     do: %{key: {id, :upstream}, label: "Upstream"}
 
+  # A step the saved pipeline no longer has (`gone?`) is named by its id
+  # alone, and its rows say so (`reason_text/1`).
   defp step_of(%{"step_id" => step_id, "pipeline_id" => id}, names) when is_binary(step_id) do
-    label =
-      case names[id] && FlowGraph.find_by_id(names[id], step_id) do
-        %{name: name} -> "#{step_id} · #{name}"
-        _gone -> step_id
-      end
+    flow = names[id]
 
-    %{key: {id, step_id}, label: label}
+    case flow && FlowGraph.find_by_id(flow, step_id) do
+      %{name: name} -> %{key: {id, step_id}, label: "#{step_id} · #{name}", gone?: false}
+      nil when is_map(flow) -> %{key: {id, step_id}, label: step_id, gone?: true}
+      _unknown -> %{key: {id, step_id}, label: step_id, gone?: false}
+    end
   end
 
   defp step_of(_assertion, _names), do: nil
@@ -873,6 +880,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
     |> assign(
       open?: false,
       complete?: false,
+      outcomes: %{},
       update_exchange: nil,
       update_options: [],
       queue: [],
@@ -1186,19 +1194,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
           </div>
         </:title_extra>
         <:body>
-          <div
+          <.review_end
             :if={@complete?}
-            id="pipeline-test-review-done"
-            class="p-6 text-center rounded-lg bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-sky-500"
-          >
-            <.icon name="hero-check-circle" class="w-8 h-8 text-sky-700 dark:text-sky-400" />
-            <p class="mt-2 text-sm font-medium text-sky-700 dark:text-sky-400">
-              {if @mode == :updates, do: "All updates handled", else: "All failures handled"}
-            </p>
-            <p class="mt-1 text-xs text-gray-700 dark:text-gray-300">
-              Nothing left in this review.
-            </p>
-          </div>
+            mode={@mode}
+            left={unhandled(@mode, @queue, @outcomes)}
+            total={length(@queue)}
+          />
 
           <div :if={@test && not @complete?} class="space-y-4">
             <div class={[
@@ -1510,8 +1511,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
       <h3 class="font-semibold text-gray-900 dark:text-gray-100 mb-2 flex items-center gap-2">
         {@title} <.handled_badge :if={handled?([@row])} state={@row.handled} />
       </h3>
-      <p :if={not @masked and @lines == [] and @row.failure[:reason]} class="mb-2">
-        {to_string(@row.failure[:reason])}
+      <p :if={not @masked and @lines == [] and reason_text(@row)} class="mb-2">
+        {reason_text(@row)}
       </p>
       <div :if={@lines != []} class={[handled?([@row]) && "opacity-60"]}>
         <AssertionDiff.assertion_diff
@@ -1628,6 +1629,66 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
     """
   end
 
+  # Past the last item: all handled, or how many are not. A failure is
+  # handled when its latest run here passed; an update when it left the
+  # queue (`refresh_updates/2` reads the pending ones again).
+  defp unhandled(:updates, queue, _outcomes), do: length(queue)
+
+  defp unhandled(:failures, queue, outcomes),
+    do: Enum.count(queue, &(Map.get(outcomes, item(&1)) != :passed))
+
+  attr :mode, :atom, required: true
+  attr :left, :integer, required: true
+  attr :total, :integer, required: true
+
+  defp review_end(%{left: 0} = assigns) do
+    ~H"""
+    <div
+      id="pipeline-test-review-done"
+      data-left="0"
+      class="p-6 text-center rounded-lg bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-sky-500"
+    >
+      <.icon name="hero-check-circle" class="w-8 h-8 text-sky-700 dark:text-sky-400" />
+      <p class="mt-2 text-sm font-medium text-sky-700 dark:text-sky-400">
+        {if @mode == :updates, do: "All updates handled", else: "All failures handled"}
+      </p>
+      <p class="mt-1 text-xs text-gray-700 dark:text-gray-300">
+        Nothing left in this review.
+      </p>
+    </div>
+    """
+  end
+
+  defp review_end(assigns) do
+    assigns = assign(assigns, :them, if(assigns.left == 1, do: "it", else: "them"))
+
+    ~H"""
+    <div
+      id="pipeline-test-review-done"
+      data-left={@left}
+      class="p-6 text-center rounded-lg bg-white dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 border-l-4 border-l-orange-500"
+    >
+      <.icon
+        name="hero-exclamation-triangle"
+        class="w-8 h-8 text-orange-700 dark:text-orange-400"
+      />
+      <p class="mt-2 text-sm font-medium text-orange-700 dark:text-orange-400">
+        {left_text(@mode, @left, @total)}
+      </p>
+      <p class="mt-1 text-xs text-gray-700 dark:text-gray-300">
+        End of the review. Go back with <strong>Previous</strong> to handle {@them}, or close
+        and come back later.
+      </p>
+    </div>
+    """
+  end
+
+  defp left_text(mode, left, total) do
+    what = if mode == :updates, do: "update", else: "failure"
+    count = if left == total, do: "#{left}", else: "#{left} of #{total}"
+    "#{count} #{what}#{if total == 1, do: "", else: "s"} not handled"
+  end
+
   attr :state, :atom, required: true
 
   defp handled_badge(%{state: :ignored} = assigns) do
@@ -1681,6 +1742,24 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReview do
     do: String.capitalize("#{humanize(row.failure[:type])}") <> " of #{label} changed"
 
   defp section_title(row), do: String.capitalize("#{humanize(row.failure[:type])} changed")
+
+  # The assertion's reason, or, for a spy on a step the saved pipeline no
+  # longer has, that: no verdict here makes such a spy pass.
+  defp reason_text(%{step: %{gone?: true}, assertion: %{"type" => type} = assertion})
+       when type in ["step_input", "step_output"] do
+    word = if type == "step_input", do: "input", else: "output"
+
+    "Step #{assertion["step_id"]} is not in the saved pipeline any more, so it has no " <>
+      "#{word}, and the test still spies on it. Edit the test to drop the spy or move it " <>
+      "to another step."
+  end
+
+  defp reason_text(%{failure: failure}) do
+    case failure[:reason] do
+      nil -> nil
+      reason -> to_string(reason)
+    end
+  end
 
   defp spy_part(assertion) do
     case Enum.reject(

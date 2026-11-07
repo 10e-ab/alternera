@@ -168,9 +168,13 @@ that failed and the response last, with **Next** and **Previous** going
 through a test's pages before the next test. A page shows **Headers
 Changed**, **Body Changed** and whatever else failed, a spy under its
 step's name (**Output of transform-1 · Transform changed**), with the
-**Diff** of expected against actual; what you handled stays, greyed and
-marked **Updated** or **Covered by ignore rules**. A test that passes
-now says so. For one that still fails:
+**Diff** of expected against actual; a spy on a step that did not run
+says why instead (the step is disabled, it was skipped and the reason,
+its pipeline did not run on the request, or the run never reached it:
+a step answered first, it is not in the pipeline, or it is on a path
+the run did not take). What you handled stays, greyed and marked
+**Updated** or **Covered by ignore rules**. A test that passes now says
+so. For one that still fails:
 
 - **Accept** on a header, **Update test headers**, **Update test body**
   and a section's **Accept** take the new value for those expectations;
@@ -180,6 +184,10 @@ now says so. For one that still fails:
   now on, in this test or (a body field, by a tenant admin) in every
   test of the tenant, mocks included.
 - **Next** leaves it failing.
+
+Past the last test the review says **All failures handled**, or how
+many of its tests still fail (a test not opened counts), with
+**Previous** to go back to them.
 
 After a verdict the pipeline's tests run again and are stored, so the
 badges follow; a field ignored tenant-wide changes other pipelines'

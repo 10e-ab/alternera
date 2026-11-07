@@ -16,7 +16,8 @@ defmodule AlterneraProxy.Testing.Assertions.StepSummaryAssertion do
   def evaluate(config, _request, response) do
     case config |> StepRuns.entries(response) |> StepRuns.ran() do
       [] ->
-        {:error, %{actual: nil, reason: "Step #{config["step_id"]} did not run"}}
+        why = StepRuns.why_not_run(config, response)
+        {:error, %{actual: nil, reason: "Step #{config["step_id"]} did not run (#{why})"}}
 
       entries ->
         values = Enum.map(entries, &read(&1, config["field"]))
