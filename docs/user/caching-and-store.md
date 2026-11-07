@@ -33,8 +33,8 @@ true and false, null, lists and objects.
 Every entry has a lifetime. Without one it gets the store's default
 (300 seconds unless the tenant or the store says otherwise); a lifetime
 of 0 never expires. An entry is gone the moment its lifetime ends.
-Entries live in memory on the proxy instance that wrote them, and a
-restart empties every store; see
+A local store, the default kind, keeps its entries in memory on the
+proxy instance that wrote them, and a restart empties it; see
 [several proxy instances](#several-proxy-instances),
 [synchronized stores](#synchronized-stores) for one value per key across
 them, and [persistent stores](#persistent-stores) for entries kept in
@@ -232,8 +232,9 @@ entries or bytes:
 - **Refuse** (the default): the step fails with `store_full`. A key that
   is already there can still be written.
 - **Evict**: the entries that expire soonest, then the oldest, are
-  removed to make room. Writing a key that is already there removes
-  nothing.
+  removed to make room, up to ten at a time, so that the next new keys
+  find room too: a store of a few entries can be left with only the one
+  just written. Writing a key that is already there removes nothing.
 
 **Read cache (ms)** lets each instance answer a read from its own copy of
 an entry for that long (1000 by default; 0 always asks the database). A

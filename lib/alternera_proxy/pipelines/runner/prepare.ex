@@ -461,22 +461,40 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
     own = if pivot, do: [], else: implementation
     quiet = quiet(identity)
 
-    before_request = prepare_indexed(before, :before, :request, "request", identity)
-    after_response = prepare_indexed(after_nodes, :after, :response, "response", identity)
+    # One side's sections run as one list, so each starts from what the
+    # ones before it passed: a step of the Implementation that reads what a
+    # Before body step wrote waits for it in the body phase.
+    {before_request, passed} =
+      prepare_indexed(before, :before, :request, "request", identity, nothing_passed())
+
+    {own_answer, _passed} =
+      prepare_indexed(own, :implementation, :request, "answer", identity, passed)
+
+    {own_request, called} =
+      prepare_indexed(own, :implementation, :request, "request", quiet, passed)
+
+    {after_request, _passed} =
+      prepare_indexed(after_nodes, :after, :request, "request", quiet, called)
+
+    {after_response, _passed} =
+      prepare_indexed(after_nodes, :after, :response, "response", identity, nothing_passed())
+
+    {before_response, passed} =
+      prepare_indexed(before, :before, :response, "response", quiet, nothing_passed())
+
+    {own_response, passed} =
+      prepare_indexed(own, :implementation, :response, "response", quiet, passed)
+
+    {called_after, _passed} =
+      prepare_indexed(after_nodes, :after, :response, "response", quiet, passed)
 
     %{
-      request:
-        before_request ++ prepare_indexed(own, :implementation, :request, "answer", identity),
+      request: before_request ++ own_answer,
       pivot: pivot && prepare_pivot(hd(implementation), identity),
       response: after_response,
       call: %{
-        request:
-          before_request ++
-            prepare_indexed(own, :implementation, :request, "request", quiet) ++
-            prepare_indexed(after_nodes, :after, :request, "request", quiet),
-        response:
-          prepare_indexed(before, :before, :response, "response", quiet) ++
-            prepare_indexed(own, :implementation, :response, "response", quiet) ++ after_response
+        request: before_request ++ own_request ++ after_request,
+        response: before_response ++ own_response ++ called_after
       }
     }
   end
@@ -486,18 +504,16 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   # A section's nodes at their stored positions, all on one side. Their
   # `section` is `:flow` (the pipeline's steps, as against On error); the
   # path names the stored section.
-  defp prepare_indexed(nodes, section, side, direction, identity) do
+  # Returns them with what the walk passed, for the section after it.
+  defp prepare_indexed(nodes, section, side, direction, identity, passed) do
     ctx = %{section: :flow, side: side, direction: direction, identity: identity}
     name = Atom.to_string(section)
 
-    {prepared, _passed} =
-      nodes
-      |> Enum.with_index()
-      |> Enum.map_reduce(nothing_passed(), fn {node, index}, passed ->
-        prepare_node(node, Node.child_path(name, nil, index), ctx, passed)
-      end)
-
-    prepared
+    nodes
+    |> Enum.with_index()
+    |> Enum.map_reduce(passed, fn {node, index}, passed ->
+      prepare_node(node, Node.child_path(name, nil, index), ctx, passed)
+    end)
   end
 
   defp prepare_pivot(node, identity) do

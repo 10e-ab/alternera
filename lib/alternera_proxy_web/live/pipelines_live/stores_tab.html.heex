@@ -338,7 +338,7 @@
             phx-click="clear_store"
             phx-target={@myself}
             phx-value-name={store.name}
-            data-confirm={"Remove every entry of #{store.name} on this instance?"}
+            data-confirm={"Remove every entry of #{store.name}#{on_instance(store.config)}?"}
             class="alternera-btn alternera-btn-danger-outline alternera-btn-sm"
           >
             <.icon name="hero-trash" class="w-3.5 h-3.5 mr-1" /> Clear store
@@ -398,7 +398,7 @@
               <% not @lookup.found -> %>
                 <p id="pipelines-store-lookup-miss" class="text-gray-600 dark:text-gray-300">
                   <span class="font-mono">{@lookup.key}</span>
-                  is not in this store on this instance.
+                  is not in this store{on_instance(store.config)}.
                 </p>
               <% @lookup.secret -> %>
                 <p id="pipelines-store-lookup-secret" class="text-gray-700 dark:text-gray-200">
@@ -429,7 +429,7 @@
           <h3 class="text-sm font-medium text-gray-900 dark:text-white mb-2">Keys</h3>
           <%= if @keys == [] do %>
             <p id="pipelines-store-keys-empty" class="text-sm text-gray-500 dark:text-gray-300">
-              No entries on this instance.
+              No entries{on_instance(store.config)}.
             </p>
           <% else %>
             <div class="overflow-x-auto">
@@ -464,7 +464,7 @@
                         phx-click="delete_key"
                         phx-target={@myself}
                         phx-value-key={entry.stored_key}
-                        data-confirm="Delete this key on this instance?"
+                        data-confirm={"Delete this key#{on_instance(store.config)}?"}
                         class="text-red-600 dark:text-red-400 hover:underline text-xs"
                       >
                         Delete

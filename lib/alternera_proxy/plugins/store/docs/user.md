@@ -8,7 +8,7 @@ verified: "0.1.0"
 
 A **Store** step does one operation on one key of one of the tenant's
 [named stores](caching-and-store.md), kept in memory on this proxy
-instance: a counter, a flag, a token kept between requests, or a simple
+instance unless the store is synchronized or persistent: a counter, a flag, a token kept between requests, or a simple
 lock. Add one to a pipeline from [**Pipelines**](app:/pipelines).
 
 ```yaml

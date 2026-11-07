@@ -365,6 +365,28 @@ defmodule AlterneraProxyWeb.TestsLive.EditorFlowTest do
       assert has_element?(view, "#test-flow-executions-horizontal-last-run", "Failed")
     end
 
+    test "a row says the delay it slept and a refusal of the concurrency limit", ctx do
+      [slept, refused] =
+        for matched <- [%{"response_delay_us" => 1_500_000}, %{"over_limit" => "queue_full"}] do
+          TestExecution
+          |> Ash.Changeset.for_create(:create, %{
+            tenant_id: ctx.tenant.id,
+            test_id: ctx.subject.id,
+            match_type: :conditions,
+            execution_type: :mock,
+            execution_result: :success,
+            matched_conditions: matched
+          })
+          |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
+        end
+
+      view = executions(ctx, "horizontal")
+
+      assert has_element?(view, "#test-execution-#{slept.id}", "delay")
+      refute has_element?(view, "#test-execution-#{slept.id}", "Refused")
+      assert has_element?(view, "#test-execution-#{refused.id}", "Refused: queue full")
+    end
+
     test "an execution's Show in Test draws that run, on any range", ctx do
       {:ok, view, _html} =
         live(

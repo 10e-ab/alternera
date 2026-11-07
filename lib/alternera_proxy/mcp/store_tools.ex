@@ -69,7 +69,7 @@ defmodule AlterneraProxy.Mcp.StoreTools do
     end
 
     action :delete_store_entry, :map do
-      description "Delete one key of a named store on this instance."
+      description "Delete one key of a named store: on this instance for a local store, everywhere for a synchronized or persistent one."
 
       argument :store, :string, allow_nil?: false, description: "The store name"
       argument :key, :string, allow_nil?: false, description: "The key"
@@ -77,7 +77,7 @@ defmodule AlterneraProxy.Mcp.StoreTools do
     end
 
     action :clear_store, :map do
-      description "Delete every key of a named store on this instance."
+      description "Delete every key of a named store: on this instance for a local store, everywhere for a synchronized or persistent one."
 
       argument :store, :string, allow_nil?: false, description: "The store name"
       run fn input, context -> clear(input.arguments, context) end
