@@ -1438,7 +1438,13 @@ Export All carries the recipes (format version 8) and an import runs
 `Pipelines.Recipes.for_tenant/1` keeps the tenant's recipes that are not
 stale, by title, in `SettingsCache` under `{:recipes, tenant_id}`,
 dropped by a write and by the cache's full refresh as the conventions'
-entry is. `Workers.RecipeStalenessChecker` re-runs every check nightly
+entry is. Like theirs, the fill reads and then puts: a write that drops
+the entry between the two leaves the rows from before it cached until
+the next full refresh (`Settings.Defaults.settings_refresh_ms/0`). Only
+the model's index reads this list; a save, the check and an export read
+the table. The 200 is counted before the insert, without a lock, so
+creates at the same moment can pass it by a few.
+`Workers.RecipeStalenessChecker` re-runs every check nightly
 (<<background-jobs>>).
 
 `RecipeIndex` takes the tenant: `entries/1`, `fetch/2`, `search/2`
