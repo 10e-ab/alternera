@@ -3,6 +3,14 @@ defmodule AlterneraProxy.Proxy.RecordedBody do
   Reads the request or response body of a recorded exchange in full, as it
   was stored, or says why it cannot.
 
+  An empty body reads as `""`: the recording stores nothing for it, under no
+  storage type, and either no bytes crossed the wire (`*_body_size` 0) or
+  the recorder decoded what crossed to nothing (`*_body_decompressed`, kept
+  on an empty result: a deflate stream of nothing is 8 bytes). Bytes that
+  crossed undecoded and were not kept (a streamed body the proxy did not
+  capture) are `:none`, whatever the head's coding: `:compressed` is for
+  stored bytes.
+
   A body is readable when the recording kept all of it, decoded. It is not
   when:
 
@@ -47,11 +55,30 @@ defmodule AlterneraProxy.Proxy.RecordedBody do
   def read(exchange, side) when side in [:request, :response] do
     storage = exchange |> Map.get(field(side, "storage_type")) |> to_string()
 
-    case unreadable(exchange, side, storage) do
-      nil -> stored(exchange, side, storage)
-      reason -> {:error, reason}
+    cond do
+      empty?(exchange, side, storage) -> {:ok, ""}
+      nothing_kept?(exchange, side, storage) -> {:error, :none}
+      reason = unreadable(exchange, side, storage) -> {:error, reason}
+      true -> stored(exchange, side, storage)
     end
   end
+
+  # Nothing kept, and nothing crossed or what crossed was decoded to
+  # nothing (see the module's doc).
+  defp empty?(exchange, side, storage) do
+    nothing_kept?(exchange, side, storage) and
+      ((Map.get(exchange, field(side, "body_size")) || 0) == 0 or
+         Map.get(exchange, field(side, "body_decompressed")) == true)
+  end
+
+  # Nothing stored under no storage type, and not cut.
+  defp nothing_kept?(exchange, side, "") do
+    Enum.all?(["text_body", "binary_body", "body_file_path"], fn suffix ->
+      is_nil(Map.get(exchange, field(side, suffix)))
+    end) and Map.get(exchange, field(side, "is_truncated")) != true
+  end
+
+  defp nothing_kept?(_exchange, _side, _storage), do: false
 
   @doc """
   As `read/2`, but a body the recording kept only in part is read too:

@@ -59,9 +59,11 @@ defmodule AlterneraProxy.Pipelines.Preview do
     * **passed** — per side whose `bodies` entry is nil because no body
       step runs on it, the body as it goes through, for the editor to show:
       the recorded request body, the recorded response body or that of a
-      call made from the editor, with its content type; the reason when it
-      cannot be shown whole; nil when there is none. Read with the body
-      phase's own input, never a second time. `external/1` leaves it out.
+      call made from the editor, with its content type (`""` for a response
+      the upstream answered with no body); the reason when it cannot be
+      shown whole (not recorded, kept in part, stored compressed); nil for
+      a request without a body. Read with the body phase's own input, never
+      a second time. `external/1` leaves it out.
 
   `step_input/4` answers a narrower question with the same code: the body
   of one side as the pipeline's steps leave it (the pipeline editor's
@@ -465,12 +467,12 @@ defmodule AlterneraProxy.Pipelines.Preview do
       response: response,
       bodies: bodies,
       passed: %{
-        request: passed_body(bodies.request, request_body, request_type),
+        request: passed_body(bodies.request, request_body, request_type, :request),
         response:
           if(response && is_nil(response_answer(response)),
             do:
               bodies.response
-              |> passed_body(response_input, response_type)
+              |> passed_body(response_input, response_type, :response)
               |> sampled_passed(body_opts)
           )
       },
@@ -1130,14 +1132,17 @@ defmodule AlterneraProxy.Pipelines.Preview do
   defp url_host(_url), do: nil
 
   # The body a side carries when no body step ran on it (its result is
-  # nil), so the editor can show it although nothing changed it.
-  defp passed_body(nil, {:ok, body}, content_type) when body != "",
+  # nil), so the editor can show it although nothing changed it. An empty
+  # response is passed as such: the upstream answered with no body, which
+  # the editor says. A request without a body has nothing to show.
+  defp passed_body(nil, {:ok, ""}, _content_type, :request), do: nil
+
+  defp passed_body(nil, {:ok, body}, content_type, _side),
     do: %{body: body, content_type: content_type}
 
-  defp passed_body(nil, {:error, reason}, _content_type) when reason != @no_recorded_body,
-    do: %{unavailable: reason}
+  defp passed_body(nil, {:error, reason}, _content_type, _side), do: %{unavailable: reason}
 
-  defp passed_body(_result, _input, _content_type), do: nil
+  defp passed_body(_result, _input, _content_type, _side), do: nil
 
   # A response body no step runs on is shown as the steps would see it:
   # its sample while sampling.

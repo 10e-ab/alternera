@@ -165,7 +165,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChanges do
   Continue), from the dry run's masked result: the request as the steps
   forward it (method, URL, headers and body) and the body that came back,
   before the After steps (its status and headers are the step's outputs,
-  in its outcome above). A body the preview did not hold says so.
+  in its outcome above). An empty body says the upstream answered with
+  none; a body the preview could not read says why; one it did not hold
+  points to the Response, which says why.
   """
   attr :id, :string, required: true
   attr :result, :map, required: true, doc: "the dry run's masked `Preview` result"
@@ -188,7 +190,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChanges do
             get_in(result, [:bodies, :response]),
             :before,
             get_in(result, [:passed, :response])
-          )
+          ),
+        came_back_reason: get_in(result, [:passed, :response, :unavailable])
       )
 
     ~H"""
@@ -225,7 +228,19 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChanges do
               content_type={header(@response.before.headers, "content-type")}
             />
           <% is_binary(@came_back) -> %>
-            <p class="text-xs text-gray-500 dark:text-gray-400">No body.</p>
+            <p
+              id={"#{@id}-upstream-response-empty"}
+              class="text-xs text-gray-500 dark:text-gray-400"
+            >
+              The upstream answered with an empty body.
+            </p>
+          <% @came_back_reason -> %>
+            <p
+              id={"#{@id}-upstream-response-unavailable"}
+              class="text-xs text-gray-500 dark:text-gray-400"
+            >
+              The body cannot be shown: {@came_back_reason}.
+            </p>
           <% true -> %>
             <p class="text-xs text-gray-500 dark:text-gray-400">
               The body is not held in the preview: Response shows why.

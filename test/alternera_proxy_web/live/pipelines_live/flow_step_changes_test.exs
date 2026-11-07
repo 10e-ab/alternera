@@ -186,6 +186,33 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
     assert has_element?(view, "#pipeline-flow-preview-upstream-response", "P-2")
   end
 
+  test "an upstream that answered with an empty body says so",
+       %{conn: conn, tenant: tenant} = ctx do
+    # Eight bytes of deflate, decoded to nothing: an empty body, not a missing one.
+    exchange =
+      create_http_exchange(tenant, %{
+        url: "https://changes-#{tenant.id}.example.com/empty",
+        status_code: 200,
+        response_headers: %{"content-type" => "application/json", "content-encoding" => "deflate"},
+        response_body_size: 8,
+        response_body_decompressed: true
+      })
+
+    view =
+      open_preview(conn, MaskingFixtures.member(tenant, "tenant_admin"), ctx.pipeline, exchange)
+
+    render_hook(view, "select_node", %{"path" => "implementation/0"})
+
+    assert has_element?(
+             view,
+             "#pipeline-flow-preview-upstream-response-empty",
+             "The upstream answered with an empty body"
+           )
+
+    render_hook(view, "select_node", %{"path" => "response"})
+    assert render(view) =~ "there is nothing to run on: the response has an empty body"
+  end
+
   test "the match shows whether it held and how long matching took",
        %{conn: conn, tenant: tenant} = ctx do
     view =

@@ -3380,7 +3380,10 @@ request and response. One sentence says what the response side runs on:
   refusal), a pipeline's answer, or the response cache. When the
   recording kept only part of its body, an amber box says how much, that
   no body step runs on it, and how to record it whole, with its own
-  **Call upstream now**.
+  **Call upstream now**. The card's **What came back** shows the body
+  before After; when the upstream answered with an empty body it says
+  so, as does the response's body section, and a body the recording did
+  not keep is named with the reason.
 - **The steps below run on the response from your call**, with its
   status and when you called.
 - **No upstream call: a step answered locally**: a Respond step, or On

@@ -1287,10 +1287,18 @@ defmodule AlterneraProxy.Proxy.HttpExchangeRecorder do
   # `Streaming.Recording` codec stashes the real size on
   # `response.private.original_body_size` so we can recover it here
   # rather than recording 0.
+  # An empty response body stores nothing, with the wire size and whether
+  # the streaming path decoded the bytes that crossed (a deflate stream of
+  # nothing is 8 bytes): `Proxy.RecordedBody` reads that as an empty body,
+  # and bytes that crossed undecoded and were not kept as not recorded.
   defp empty_response_storage_with_original_size(storage_context) do
+    decoded? = Map.get(storage_context, :response_body_decompressed) == true
+
     case Map.get(storage_context, :response_original_body_size) do
       size when is_integer(size) and size > 0 ->
-        Map.put(create_empty_storage_result(), :size, size)
+        create_empty_storage_result()
+        |> Map.put(:size, size)
+        |> Map.put(:was_decompressed, decoded?)
 
       _ ->
         create_empty_storage_result()

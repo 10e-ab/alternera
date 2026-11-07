@@ -613,21 +613,49 @@ defmodule AlterneraProxy.Pipelines.PreviewTest do
     assert ran.passed.response == %{body: ~s({"ok":true}), content_type: "application/json"}
   end
 
-  test "no body, no passed body; one that cannot be read is said so" do
+  test "an empty response body is passed as empty; a request without one, not at all" do
+    json = "application/json"
+    empty = exchange(%{response_text_body: nil, response_body_size: 0})
+
+    assert run(pipeline([transform([])]), empty).passed.response == %{
+             body: "",
+             content_type: json
+           }
+
+    # Eight bytes of deflate decoded to nothing: still an empty body.
+    decoded_empty =
+      exchange(%{
+        response_headers: %{"content-type" => json, "content-encoding" => "deflate"},
+        response_text_body: nil,
+        response_body_size: 8,
+        response_body_decompressed: true
+      })
+
+    assert run(pipeline([transform([])]), decoded_empty).passed.response ==
+             %{body: "", content_type: json}
+
+    get = exchange(%{method: "GET", request_text_body: nil, request_body_size: 0})
+    assert run(pipeline([transform([])]), get).passed.request == nil
+
+    assert run(pipeline([transform([])]), exchange(%{status_code: nil})).passed.response == nil
+  end
+
+  test "a body that cannot be read is said so" do
+    # Nine bytes crossed and none were kept.
     none = run(pipeline([transform([])]), exchange(%{request_text_body: nil}))
-    assert none.passed.request == nil
+    assert none.passed.request == %{unavailable: "the exchange has no recorded body"}
 
     compressed =
       exchange(%{
         response_headers: %{"content-encoding" => "gzip"},
         response_text_body: nil,
+        response_binary_body: <<31, 139, 8>>,
+        response_body_size: 3,
         response_body_decompressed: false
       })
 
     assert run(pipeline([transform([])]), compressed).passed.response ==
              %{unavailable: "the body is stored compressed"}
-
-    assert run(pipeline([transform([])]), exchange(%{status_code: nil})).passed.response == nil
   end
 
   test "a passed body is masked by mask/2 and left out of external/1" do
@@ -647,6 +675,8 @@ defmodule AlterneraProxy.Pipelines.PreviewTest do
       exchange(%{
         response_headers: %{"content-encoding" => "gzip"},
         response_text_body: nil,
+        response_binary_body: <<31, 139, 8>>,
+        response_body_size: 3,
         response_body_decompressed: false
       })
 

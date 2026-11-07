@@ -317,10 +317,14 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
 
   # -- bodies ------------------------------------------------------------------
 
-  # The body in full (decoded) or nil when there is none; a body the
-  # recording kept only in part refuses the save (FR-017).
+  # The body in full (decoded) or nil when there is none (empty, or its
+  # bytes not kept); a body the recording kept only in part refuses the
+  # save (FR-017).
   defp body(exchange, side, what) do
     case RecordedBody.read(exchange, side) do
+      {:ok, ""} ->
+        {:ok, nil}
+
       {:ok, body} ->
         {:ok, body}
 

@@ -2255,6 +2255,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
     """
   end
 
+  # Nothing to run on: the side's body is empty (a response the upstream
+  # answered with no body).
+  defp body_preview(%{body: %{passed: %{body: ""}}} = assigns) do
+    ~H"""
+    <div id={@id} class="space-y-1 text-xs">
+      <p id={"#{@id}-empty"} class="text-gray-500 dark:text-gray-300">
+        No body step runs on it, and there is nothing to run on: the {@side} has an empty body.
+      </p>
+    </div>
+    """
+  end
+
   # No body step runs on this body, so there is nothing to compare: it goes
   # through as it is, shown behind a toggle so it does not take the panel
   # over.
@@ -3135,6 +3147,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.PreviewPanel do
   defp body_shown?(%{before: _, after: _}), do: true
   defp body_shown?(_body), do: false
 
+  defp body_status(%{passed: %{body: ""}}), do: "empty · no body step"
   defp body_status(%{passed: %{sampled: _}}), do: "no body step · on a sample"
   defp body_status(%{passed: _passed}), do: "no body step"
   defp body_status({:skipped, _reason}), do: "not previewed"

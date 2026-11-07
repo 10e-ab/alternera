@@ -5978,7 +5978,12 @@ redaction. `Proxy.RewrittenBodies` is the one reader; it reads a file only
 inside the tenant's storage. The body before the pipelines is the
 exchange's own body, which the Changes panel (`Components.ExchangeChanges`)
 reads with `Proxy.RecordedBody`, the reader the pipeline preview uses; a
-side whose `body_size` is 0 is compared against an empty body. When
+side whose `body_size` is 0 is compared against an empty body.
+`RecordedBody` reads an empty body as `{:ok, ""}`: nothing stored under
+no storage type, not cut, and either `body_size` 0 or `body_decompressed`
+set, which the recorder keeps on a body it decoded to nothing (a deflate
+stream of nothing is 8 bytes); bytes that crossed undecoded and were not
+kept are `:none`, not recorded. When
 `RecordedBody` cannot read it (recorded in part, stored compressed, lost
 to a capture failure, not recorded, its file unreadable or outside the
 tenant's storage), the panel shows the rewritten body alone, with the
