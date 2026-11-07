@@ -141,11 +141,28 @@ defmodule AlterneraProxy.Pipelines.ForEachSkipsTest do
         "steps" => [returns()]
       }
 
+    # The sections of a side run as one list: a Respond of the
+    # Implementation waits for a Before step of the body, so only a
+    # Respond ahead of the loop answers before it.
     test "warns that the loop does not run", %{tenant_id: t} do
-      assert [warning] = answered(t, inline(@body), [respond()])
+      assert [warning] =
+               %{
+                 name: "example · loop",
+                 host_pattern: "api.example.com",
+                 before: [respond("done"), inline(@body)],
+                 implementation: [@continue]
+               }
+               |> Validation.validate(tenant_id: t)
+               |> skip_warnings()
+
       assert warning =~ "before step loop"
       assert warning =~ "Respond step answer"
       assert warning =~ "the loop does not run"
+    end
+
+    test "not for a Respond of the Implementation, which waits for the loop", %{tenant_id: t} do
+      assert [] = answered(t, inline(@body), [respond()])
+      assert [] = answered(t, inline(@body), [respond("done")])
     end
 
     test "not for a loop in the head phase", %{tenant_id: t} do

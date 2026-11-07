@@ -259,9 +259,9 @@ inner pipeline, at the upstream, or in their After steps
 Within a section a step runs in the head phase, before any body is read,
 unless it needs the body: a body step (a Transform body action, a Script
 that reads the body) runs once the body is in, after every head step of
-the section. A Respond or Fail step runs where the steps before it are:
-after a body step (or a Call step, which counts as one) it waits for the
-body too. With no body to wait for (a request without one, a `204`) it
+the section. A Respond or Fail step runs where the steps before it are,
+the Before steps counting as before the Implementation's: after a body
+step (or a Call step, which counts as one) it waits for the body too. With no body to wait for (a request without one, a `204`) it
 still answers or fails; only the body steps before it are skipped. A
 request that declares `Content-Length: 0` has a body, an empty one: its
 body steps run on it, and a Script reads `""`. When

@@ -110,9 +110,9 @@ steps that will not run, by name. Saving the called pipeline does not,
 so save the loop again after changing what it calls.
 
 A loop over the request body runs once the body has arrived, and a
-[Respond](plugin-respond.md) answers before that unless it reads the
-body itself. So a Respond in the same pipeline stops the loop from
-running, and saving warns about it. Send the loop's results to the
-upstream instead, or read a list from the head of the request.
+[Respond](plugin-respond.md) after it, in its section or the
+Implementation after Before, waits for it. A Respond ahead of the loop
+answers before the body arrives unless it reads the body itself, so the
+loop does not run, and saving warns about it.
 
 The execution shows the first 20 runs and every failed one.

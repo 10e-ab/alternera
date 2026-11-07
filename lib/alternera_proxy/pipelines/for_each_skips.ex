@@ -13,9 +13,11 @@ defmodule AlterneraProxy.Pipelines.ForEachSkips do
   refuses its settings are left out: neither is skipped by the phase.
   An inline loop's own steps are read the same way.
 
-  A loop over the request body can also not run at all: a Respond answers
-  in the head phase unless it reads the body, so the exchange ends before
-  the body phase and the loop is recorded `skipped`. That warns too.
+  A loop over the request body can also not run at all: a Respond ahead
+  of it on its side answers in the head phase unless it reads the body,
+  so the exchange ends before the body phase and the loop is recorded
+  `skipped`. That warns too. A Respond after it, in a later section too,
+  waits for it (`Prepare.prepare_sections/2`).
 
   A For each in On error is not read: a handler runs where the error
   happened. Only a write of the calling pipeline is checked, so a callee
