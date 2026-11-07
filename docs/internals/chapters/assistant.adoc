@@ -705,6 +705,102 @@ turn, and each passing task with a pipeline save nothing checked. `AssistantEval
 applies each task's reference solution to show its check fails before it
 and passes after.
 
+[[assistant-recording]]
+=== Recording the assistant's model calls
+
+Admin → System → Assistant, **Record the assistant's model calls**, stores
+one tenant id (`installation_settings.assistant_record_tenant_id`,
+`SystemSettings.assistant/0`'s `record_tenant_id`; nil is off). An API
+backend's model call for a conversation in that tenant, a turn's and the
+Text layout's completion alike, then goes through the proxy's forward door
+and is recorded as an exchange of that tenant. A conversation in any other
+tenant calls its model directly, so no tenant's conversations land in
+another tenant's traffic. The coding agent CLI makes its own calls and is
+not routed. `Agent.Sse`'s model list (**Fetch models**) is not either.
+
+`Assistant.Recording.route/2` marks the turn's config with
+`req_options: [alternera_record: tenant_id]`. A tenant's own model server,
+dialed at the address `Backends.api_config/2` checked, goes back to its
+name: the forward door checks it against the same SSRF rules when it
+dials, so a model server on the proxy's own machine (`localhost:11434`)
+needs its host in `SSRF_CONNECT_ALLOWLIST`, or the call fails with the
+door's refusal. An `https` call is routed only when
+`SSL.CertificateVerifier.get_ssl_options/3` gives the tenant
+`verify: :verify_peer` for the model API's host: the proxy's upstream leg
+follows the tenant's TLS settings, and a tenant that skips verification
+there would hand the API key to whoever answers. Such a call goes direct,
+unrecorded, with a warning in the log.
+
+`Agent.Sse.post/6` then sends the call with
+`Proxy.InternalHttpClient.stream/7` instead of Req: Mint through
+`127.0.0.1` at the forward port, attributed by a single-use
+`Proxy-Authorization: Internal <token>` (`Proxy.InternalAuth`), CONNECT
+and the proxy's forced interception for `https`, the absolute-form request
+for `http`, and the body handed to the event parser chunk by chunk as it
+streams back. The connection is waited for 60 seconds, the answer's head
+and each next chunk ten minutes, as on the direct path. A non-2xx answer
+and a failed connection end the turn as on the direct path. Each call
+opens its own loopback connection; the proxy's upstream leg is pooled.
+
+The token is issued with `assistant_traffic: true`, which rides the
+connection's `auth_info` into `Streaming.H1PoolForwarder` and its recording
+ctx. Only the token says a request is the assistant's: a header a client
+sends proves nothing. On such a request the forward door
+
+* skips the tenant's pipelines and mocks (`forward_assistant_traffic/2`),
+  which are written for the tenant's own traffic and would otherwise
+  rewrite or answer the assistant's call, and waits up to ten minutes for
+  the upstream's answer rather than the tenant's `read_timeout_ms`: a local
+  model can think longer than a minute before its first token;
+* records the request headers through `AssistantTraffic.recorded_headers/2`
+  (`Streaming.Recording`), which adds `alternera-assistant-traffic: 1` and
+  redacts `authorization`, `x-api-key`, `api-key` and
+  `proxy-authorization` before the tenant's own lists and whether its
+  redaction is on or not, so the key never reaches the stored row, the
+  pending row or the original-request copy. Every other request loses a
+  marker header its client sent, in any case, so no client can hide its
+  traffic from the assistant or have its keys taken for the assistant's.
+
+The marker is not under the `alternera-proxy-` prefix, which joins the
+control family (test labels and conditions), and it is never sent
+upstream: only the recorded copy carries it. It is what the rest of the
+proxy goes by:
+
+* `DataRedactor.redact_headers/2` redacts the same credential headers of
+  any header map that carries it, so a copy made from the row is masked
+  too.
+* `Proxy.Preparations.HideAssistantTraffic`, in `HttpExchange`'s
+  `preparations` block, filters every read made with a conversation key
+  (`ApiKey` with `conversation_id`) to rows whose `request_headers` lack
+  the key (`jsonb_exists`). Searches, saved searches and the traffic
+  timeline's counts leave them out; a person's key and the system actor
+  read them, so the monitor shows them.
+* `McpNormalizeInput` refuses, before the tool runs, a conversation key's
+  tool call whose arguments name such an exchange: any argument
+  `exchange_id` or ending in `_exchange_id`, at any depth, and
+  `search_http_proxy_logs`'s `request_id`. The answer is a tool error with
+  `AssistantTraffic.refusal/0`, which says why. The check reads the row as
+  the system actor; a failed read lets the call go ahead, and the tool's
+  own read, filtered as above, still leaves the exchange out.
+* A pipeline preview without an `exchange_id` falls back to the pipeline's
+  linked exchange and, once that is gone, to its stored copy
+  (`Pipelines.ApiActions`). For a conversation key a hidden exchange reads
+  as gone, so a copy whose request headers carry the marker is refused
+  with the same text.
+* `ConversationServer` passes the page context through
+  `PageContext.without_assistant_traffic/1`, which drops a selected
+  exchange that is one, and the trace or pipeline executions modal of one.
+
+Otherwise the assistant could read its own calls, whose request bodies hold
+the whole conversation, and each read would be recorded again. No pipeline
+runs on these calls, so no pipeline execution or stored value comes from
+one.
+
+Each request carries the system prompt and the tool definitions, 20 to 180
+KB, and the whole history so far, so the setting adds that much traffic
+per model call. The tenant's recording limits and retention apply to these
+exchanges as to any other.
+
 === The conversation key
 
 `ConversationKey.mint/2` creates an `Accounts.ApiKey` with

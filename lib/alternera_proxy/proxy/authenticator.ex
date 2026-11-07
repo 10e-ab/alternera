@@ -537,6 +537,9 @@ defmodule AlterneraProxy.Proxy.Authenticator do
          # pipeline call that needs that token fails rather than wait for
          # this request (`Plugins.Request`).
          token_fetch: Map.get(payload, :token_fetch),
+         # One of the assistant's own model calls (`AlterneraProxy.AssistantTraffic`):
+         # only its token can say so, never a header.
+         assistant_traffic: Map.get(payload, :assistant_traffic) == true,
          mock_version: nil,
          spy_version: nil,
          compiled_pipelines_version: nil

@@ -45,6 +45,13 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
   `ASSISTANT_OPENAI_API_KEY` are still read) wins over a stored one, and the card says so
   instead of offering the removal.
 
+  **Record the assistant's model calls** (`record_tenant_id`) names the
+  tenant whose conversations' API-backend calls go through the proxy and are
+  recorded as that tenant's exchanges; unticked it saves `nil` (off). The
+  field is always sent, since `put_assistant/1` keeps a stored value whose
+  key is missing. The tenant select lists every tenant (the card is a super
+  admin's) and, on the Free edition's tenant page, starts at that tenant.
+
   A component's own flash is dropped, so every message is a `notify_*`
   toast (its `push_event` half is what arrives).
   """
@@ -57,6 +64,7 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
 
   require Logger
 
+  alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.Assistant.Availability
   alias AlterneraProxy.Assistant.Backends
   alias AlterneraProxy.Assistant.Folders
@@ -284,8 +292,11 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
     shared =
       Map.new(Backends.ids(), &{"#{&1}_shared", to_string(Backends.shared?(&1))})
 
+    default_record_tenant_id = (socket.assigns.tenant && socket.assigns.tenant.id) || ""
+
     socket
     |> assign(:assistant_saved, saved)
+    |> assign(:record_tenant_options, record_tenant_options())
     |> assign(:agent_configured_path, Availability.configured_executable())
     |> assign(:agent_found?, Availability.found?())
     |> assign(:agent_executable, Availability.executable())
@@ -308,6 +319,8 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
         "assistant_data_access" =>
           DataAccess.value(socket.assigns.tenant && socket.assigns.tenant.assistant_data_access),
         "default_backend" => saved.default_backend,
+        "record" => to_string(saved.record_tenant_id != nil),
+        "record_tenant_id" => saved.record_tenant_id || default_record_tenant_id,
         "claude_code_enabled" => to_string(Backends.enabled?("claude_code")),
         "claude_code_executable" => string_value(claude["executable"]),
         "claude_code_working_dir" => string_value(claude["working_dir"]),
@@ -402,6 +415,11 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
       :openai_api_tools,
       "is not a known tool list"
     )
+    |> put_error_if(
+      params["record"] == "true" and blank_to_nil(params["record_tenant_id"]) == nil,
+      :record_tenant_id,
+      "choose the tenant whose conversations are recorded"
+    )
   end
 
   # The switch as the form sends it: the box's "true" or its hidden
@@ -417,6 +435,41 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
   defp context_window(value) do
     {:ok, tokens} = Backends.parse_context_window(value)
     tokens
+  end
+
+  # Every tenant as {id, name}, by name: the card is only rendered for a
+  # super admin, so the read is not authorized per tenant.
+  defp record_tenant_options do
+    case Ash.read(Tenant, authorize?: false) do
+      {:ok, tenants} ->
+        tenants
+        |> Enum.sort_by(&String.downcase(&1.name || ""))
+        |> Enum.map(&{&1.id, &1.name})
+
+      {:error, error} ->
+        Logger.error(
+          "[Admin.AssistantCard] tenants not read for the record select: #{inspect(error)}"
+        )
+
+        []
+    end
+  end
+
+  # The read view's "Record model calls" value.
+  defp record_summary(nil, _options), do: "No"
+
+  defp record_summary(tenant_id, options) do
+    name =
+      Enum.find_value(options, tenant_id, fn {id, name} -> if id == tenant_id, do: name end)
+
+    "Yes, in " <> name
+  end
+
+  defp blank_to_nil(value) do
+    case trimmed(value) do
+      "" -> nil
+      value -> value
+    end
   end
 
   defp put_error_if(errors, true, field, message), do: Map.put(errors, field, message)
@@ -520,6 +573,9 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
       retention_days: days,
       backends: backends,
       default_backend: params["default_backend"] || "claude_code",
+      # Always sent: a missing key would keep the stored tenant.
+      record_tenant_id:
+        if(params["record"] == "true", do: blank_to_nil(params["record_tenant_id"]), else: nil),
       anthropic_api_key: params["anthropic_api_key"] || "",
       clear_anthropic_api_key: params["clear_anthropic_api_key"] == "true",
       openai_api_key: params["openai_api_key"] || "",
@@ -681,6 +737,7 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
   attr :options, :list, required: true
   attr :error, :string, default: nil
   attr :help, :string, default: nil
+  attr :prompt, :string, default: nil
 
   @doc false
   def assistant_select_field(assigns) do
@@ -692,6 +749,7 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
         label={@label}
         value={@field.value}
         options={@options}
+        prompt={@prompt}
         error={@error}
         help={@help}
       />

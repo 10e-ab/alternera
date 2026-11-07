@@ -44,6 +44,7 @@ defmodule AlterneraProxy.Proxy.InternalAuth do
           required(:redact_credentials) => boolean(),
           optional(:trace_id) => String.t(),
           optional(:release_preview) => true,
+          optional(:assistant_traffic) => true,
           optional(:token_fetch) => %{profile_id: String.t(), environment_id: String.t() | nil}
         }
 
@@ -71,6 +72,9 @@ defmodule AlterneraProxy.Proxy.InternalAuth do
       out when nil.
     * `:release_preview` — the token is a replay's pass into the release
       preview (`Pipelines.Releases.replay_pass/1`), not a proxy credential.
+    * `:assistant_traffic` — the request is one of the assistant's own model
+      calls (`AlterneraProxy.AssistantTraffic`): recorded with the marker and
+      its keys masked, and passed by the tenant's pipelines and mocks.
     * `:ttl_ms` — token lifetime (default #{@default_ttl_ms}ms).
 
   Returns the opaque token string to place after `Internal ` in the
@@ -124,6 +128,7 @@ defmodule AlterneraProxy.Proxy.InternalAuth do
       |> put_trace(Keyword.get(opts, :trace_id))
       |> put_token_fetch(Keyword.get(opts, :token_fetch))
       |> put_release_preview(Keyword.get(opts, :release_preview))
+      |> put_assistant_traffic(Keyword.get(opts, :assistant_traffic))
 
     :ets.insert(@table, {token, payload, expires_at})
     {:reply, token, state}
@@ -183,6 +188,9 @@ defmodule AlterneraProxy.Proxy.InternalAuth do
 
   defp put_release_preview(payload, true), do: Map.put(payload, :release_preview, true)
   defp put_release_preview(payload, _release_preview), do: payload
+
+  defp put_assistant_traffic(payload, true), do: Map.put(payload, :assistant_traffic, true)
+  defp put_assistant_traffic(payload, _assistant_traffic), do: payload
 
   defp schedule_sweep do
     Process.send_after(self(), :sweep, @sweep_interval_ms)

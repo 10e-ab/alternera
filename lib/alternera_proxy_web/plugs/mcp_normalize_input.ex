@@ -29,8 +29,10 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
 
   alias AlterneraProxy.Accounts.ApiKey
   alias AlterneraProxy.Assistant.ToolScope
+  alias AlterneraProxy.AssistantTraffic
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.Mcp.SessionStore
+  alias AlterneraProxy.Proxy.Preparations.HideAssistantTraffic
   alias AlterneraProxy.Settings
   alias AshAi.Mcp.Server
 
@@ -56,9 +58,13 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
     log_refused_call(params, conn.assigns.router_opts[:tools])
     log_narrowed_call(params, opts[:tools], key)
 
-    conn
-    |> single_text_block_for_permission_answers(params)
-    |> Server.handle_post(params, session_id, opts)
+    if own_model_call?(params, key) do
+      refuse_own_model_call(conn, params, key)
+    else
+      conn
+      |> single_text_block_for_permission_answers(params)
+      |> Server.handle_post(params, session_id, opts)
+    end
   end
 
   get "/" do
@@ -160,6 +166,72 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
   end
 
   defp log_narrowed_call(_params, _tools, _key), do: :ok
+
+  # The assistant never reads its own model calls
+  # (`AlterneraProxy.AssistantTraffic`). A read leaves them out
+  # (`HideAssistantTraffic`); a tool call that names one by id is refused
+  # here, before the tool runs, with a message that says why: every
+  # argument named `exchange_id` or ending in `_exchange_id`, at any depth
+  # of the arguments, and the search's `request_id`.
+  defp own_model_call?(
+         %{"method" => "tools/call", "params" => %{"name" => name} = call},
+         key
+       )
+       when is_binary(name) do
+    if ToolScope.conversation_key?(key) do
+      call
+      |> Map.get("arguments", %{})
+      |> exchange_ids(name)
+      |> Enum.any?(&HideAssistantTraffic.assistant_exchange?(key.tenant_id, &1))
+    else
+      false
+    end
+  end
+
+  defp own_model_call?(_params, _key), do: false
+
+  defp exchange_ids(arguments, tool, depth \\ 0)
+
+  defp exchange_ids(arguments, tool, depth) when is_map(arguments) and depth < 4 do
+    Enum.flat_map(arguments, fn
+      {name, id} when is_binary(name) and is_binary(id) ->
+        if exchange_id_argument?(name, tool), do: [id], else: []
+
+      {_name, nested} ->
+        exchange_ids(nested, tool, depth + 1)
+    end)
+  end
+
+  defp exchange_ids(arguments, tool, depth) when is_list(arguments) and depth < 4,
+    do: Enum.flat_map(arguments, &exchange_ids(&1, tool, depth + 1))
+
+  defp exchange_ids(_arguments, _tool, _depth), do: []
+
+  defp exchange_id_argument?("exchange_id", _tool), do: true
+  defp exchange_id_argument?("request_id", "search_http_proxy_logs"), do: true
+  defp exchange_id_argument?(name, _tool), do: String.ends_with?(name, "_exchange_id")
+
+  # The answer of a tool that failed: a JSON-RPC result with `isError`, as
+  # AshAi answers a tool's `{:error, message}`.
+  defp refuse_own_model_call(conn, %{"params" => %{"name" => name}} = params, key) do
+    Logger.warning(
+      "[McpNormalizeInput] Refused MCP tool #{name} for the assistant of conversation " <>
+        "#{key.conversation_id}: it names one of the assistant's own model calls"
+    )
+
+    body = %{
+      "jsonrpc" => "2.0",
+      "id" => params["id"],
+      "result" => %{
+        "isError" => true,
+        "content" => [%{"type" => "text", "text" => AssistantTraffic.refusal()}]
+      }
+    }
+
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(200, Jason.encode!(body))
+  end
 
   defp hidden_tools do
     for {_feature, false, tools} <- gates(), tool <- tools, do: tool

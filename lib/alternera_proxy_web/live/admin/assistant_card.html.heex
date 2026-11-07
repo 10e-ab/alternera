@@ -62,6 +62,11 @@
             {Backends.label(@assistant_saved.default_backend)}
           </span>
         </:item>
+        <:item label="Record model calls">
+          <span id="system-assistant-record-value">
+            {record_summary(@assistant_saved.record_tenant_id, @record_tenant_options)}
+          </span>
+        </:item>
       </.alternera_detail_list>
       <ul id="system-assistant-backends-summary" class="space-y-1">
         <li
@@ -415,6 +420,38 @@
             What a new conversation runs on unless the user picks another. When it is not
             ready, the first ready backend is used.
           </p>
+        </div>
+
+        <div>
+          <%!-- As with the switch above: the hidden "false" makes the field
+             arrive unticked, so a save always sends the tenant (or nil). --%>
+          <input type="hidden" name={@assistant_form[:record].name} value="false" />
+          <.alternera_checkbox
+            id="system-assistant-record"
+            name={@assistant_form[:record].name}
+            label="Record the assistant's model calls"
+            checked={@assistant_form[:record].value == "true"}
+          />
+          <p
+            id="system-assistant-record-help"
+            class="text-xs text-gray-500 dark:text-gray-300 mt-1"
+          >
+            Each call to an API backend for a conversation in the chosen tenant goes through the
+            proxy and is recorded there as an exchange of that tenant (20–180 KB each), passed
+            by its pipelines and mocks. API keys are always masked, and a call whose certificate
+            the tenant does not check is not recorded. The assistant cannot read these exchanges.
+            The coding agent's calls are not recorded.
+          </p>
+          <div :if={@assistant_form[:record].value == "true"} class="max-w-xs mt-3">
+            <.assistant_select_field
+              id="system-assistant-record-tenant"
+              field={@assistant_form[:record_tenant_id]}
+              label="Tenant to record"
+              options={@record_tenant_options}
+              prompt="Choose a tenant"
+              error={@assistant_errors[:record_tenant_id]}
+            />
+          </div>
         </div>
       </div>
 

@@ -95,6 +95,21 @@ defmodule AlterneraProxy.Test.StubInternalHttpClient do
     end
   end
 
+  @doc """
+  `stream/7` through the same handler: its `{:ok, %{status:, headers:,
+  body:}}` answer is handed to `handle` as one chunk.
+  """
+  @impl AlterneraProxy.Proxy.InternalHttpClient
+  def stream(method, url, headers, body, acc, handle, opts) do
+    case request(method, url, headers, body, opts) do
+      {:ok, %{status: status, headers: response_headers, body: response_body}} ->
+        {:ok, status, response_headers, handle.(status, response_body, acc)}
+
+      {:error, _reason} = error ->
+        error
+    end
+  end
+
   ## ── helpers for building responses ───────────────────────────────────────
 
   @doc "A 200 JSON response."

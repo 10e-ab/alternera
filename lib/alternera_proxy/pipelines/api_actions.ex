@@ -16,6 +16,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   require Logger
   require Ash.Query
 
+  alias AlterneraProxy.AssistantTraffic
   alias AlterneraProxy.DataRedactor
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Pipelines.ExchangeExecutions
@@ -35,6 +36,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   alias AlterneraProxy.Pipelines.StepVars
   alias AlterneraProxy.Pipelines.Validation
   alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.Proxy.Preparations.HideAssistantTraffic
   alias AlterneraProxy.Proxy.TrafficQuery
   alias AlterneraProxy.Settings.Defaults
   alias Ash.Error.Action.InvalidArgument
@@ -1162,7 +1164,7 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
        when is_binary(id) do
     case Preview.load_exchange(id, actor, tenant_id) do
       {:ok, exchange} -> {:ok, exchange, %{id: id}}
-      :gone -> linked_copy(stored, id, tenant_id)
+      :gone -> linked_copy(stored, id, actor, tenant_id)
       :error -> {:error, "The linked exchange #{id} could not be read"}
     end
   end
@@ -1178,19 +1180,34 @@ defmodule AlterneraProxy.Pipelines.ApiActions do
   end
 
   # The pipeline's copy of its linked exchange, made when it was linked, for
-  # once the exchange itself is gone (`linked_exchange_snapshot`).
-  defp linked_copy(stored, id, tenant_id) do
+  # once the exchange itself is gone (`linked_exchange_snapshot`). The
+  # assistant reads no copy of its own model call (`AssistantTraffic`): the
+  # exchange it cannot read reaches here as gone.
+  defp linked_copy(stored, id, actor, tenant_id) do
     case Map.get(stored, :linked_exchange_snapshot) do
       %{"exchange_id" => ^id} = copy ->
-        Logger.info("Pipeline preview: exchange #{id} is gone; previewing against the copy")
+        if HideAssistantTraffic.conversation_key?(actor) and
+             AssistantTraffic.marked?(copy["request_headers"]) do
+          Logger.warning(
+            "Pipeline preview: refused the assistant a copy of its own model call #{id}"
+          )
 
-        {:ok, ExchangeSnapshot.as_exchange(copy, tenant_id),
-         %{id: id, copy: copy, copy_at: Map.get(stored, :linked_exchange_snapshot_at)}}
+          {:error, AssistantTraffic.refusal()}
+        else
+          copy_of(stored, copy, id, tenant_id)
+        end
 
       _none ->
         Logger.info("Pipeline preview: the linked exchange #{id} is gone and has no copy")
         {:error, NotFound.exception(resource: HttpExchange, primary_key: id)}
     end
+  end
+
+  defp copy_of(stored, copy, id, tenant_id) do
+    Logger.info("Pipeline preview: exchange #{id} is gone; previewing against the copy")
+
+    {:ok, ExchangeSnapshot.as_exchange(copy, tenant_id),
+     %{id: id, copy: copy, copy_at: Map.get(stored, :linked_exchange_snapshot_at)}}
   end
 
   # A raise is a failed request, not a crashed caller. Its message may

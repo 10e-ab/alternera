@@ -791,6 +791,8 @@ defmodule AlterneraProxy.Proxy.HttpExchange do
     # Partitioned traffic table: every read must be able to prune partitions.
     # See AlterneraProxy.Proxy.Errors.TimeRangeRequired.
     prepare AlterneraProxy.Proxy.Preparations.RequireTimeRange
+    # The assistant never reads its own model calls (`AssistantTraffic`).
+    prepare AlterneraProxy.Proxy.Preparations.HideAssistantTraffic
   end
 
   multitenancy do

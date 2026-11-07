@@ -14,13 +14,24 @@ defmodule AlterneraProxy.Assistant.Agent.Sse do
   `req_options` are added to the request's own: a tenant's model server is
   dialed at a checked address and named through
   `connect_options: [hostname: ...]` (`Assistant.Backends.api_config/2`).
+  With `alternera_record: tenant_id` (`Assistant.Recording.route/2`) the
+  call goes through the proxy's forward door instead
+  (`Proxy.InternalHttpClient.stream/7`), attributed to that tenant and
+  marked as the assistant's own (`AlterneraProxy.AssistantTraffic`), and
+  is recorded there as an exchange.
   """
 
   require Logger
 
+  alias AlterneraProxy.Proxy.InternalHttpClient
+
   # A turn's model call streams, so the wait is for the next chunk, not the
   # whole answer.
   @receive_timeout_ms 10 * 60_000
+
+  # Through the proxy (`post/6` with `alternera_record`): the wait for the
+  # connection and the answer's head.
+  @connect_timeout_ms 60_000
 
   @spec post(
           String.t(),
@@ -33,6 +44,16 @@ defmodule AlterneraProxy.Assistant.Agent.Sse do
           {:ok, acc} | {:error, term()}
         when acc: term()
   def post(url, headers, body, acc, handle, req_options \\ []) do
+    case Keyword.pop(req_options, :alternera_record) do
+      {tenant_id, _rest} when is_binary(tenant_id) ->
+        post_through_proxy(url, headers, body, acc, handle, tenant_id)
+
+      {_none, req_options} ->
+        post_direct(url, headers, body, acc, handle, req_options)
+    end
+  end
+
+  defp post_direct(url, headers, body, acc, handle, req_options) do
     into = fn {:data, chunk}, {req, resp} ->
       resp =
         if resp.status in 200..299 do
@@ -76,6 +97,53 @@ defmodule AlterneraProxy.Assistant.Agent.Sse do
 
       {:error, error} ->
         Logger.error("[Assistant] model API not reached: #{inspect(error)}")
+        {:error, {:unreachable, error}}
+    end
+  end
+
+  # The call recorded as an exchange of `tenant_id`
+  # (`Assistant.Recording`): sent through the proxy's forward door on an
+  # internal token that marks it as the assistant's own
+  # (`AlterneraProxy.AssistantTraffic`), read as it streams back. Answers as
+  # `post_direct/6` does.
+  defp post_through_proxy(url, headers, body, acc, handle, tenant_id) do
+    headers = [{"content-type", "application/json"} | headers]
+
+    handle_chunk = fn
+      status, chunk, state when status in 200..299 ->
+        {buffer, acc} = feed(state.buffer, chunk, state.acc, handle)
+        %{state | buffer: buffer, acc: acc}
+
+      _status, chunk, state ->
+        %{state | error_body: cap(state.error_body <> chunk)}
+    end
+
+    state = %{buffer: "", acc: acc, error_body: ""}
+
+    case InternalHttpClient.stream("POST", url, headers, Jason.encode!(body), state, handle_chunk,
+           tenant_id: tenant_id,
+           assistant_traffic: true,
+           timeout: @connect_timeout_ms,
+           receive_timeout: @receive_timeout_ms
+         ) do
+      {:ok, status, _headers, %{buffer: buffer, acc: acc}} when status in 200..299 ->
+        {_rest, acc} = feed(buffer, "\n\n", acc, handle)
+        {:ok, acc}
+
+      {:ok, status, _headers, %{error_body: body}} ->
+        Logger.error(
+          "[Assistant] model API answered HTTP #{status} through the proxy: " <>
+            String.slice(body, 0, 500)
+        )
+
+        {:error, {:http, status, body}}
+
+      {:error, error} ->
+        Logger.error(
+          "[Assistant] model API not reached through the proxy: " <>
+            InternalHttpClient.format_error(error)
+        )
+
         {:error, {:unreachable, error}}
     end
   end

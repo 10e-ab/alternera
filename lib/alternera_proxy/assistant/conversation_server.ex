@@ -101,6 +101,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   alias AlterneraProxy.Assistant.Paths
   alias AlterneraProxy.Assistant.Permissions
   alias AlterneraProxy.Assistant.PipelineSaveCard
+  alias AlterneraProxy.Assistant.Recording
   alias AlterneraProxy.Assistant.Turn
   alias AlterneraProxy.Editing.ClientToken
   alias AlterneraProxy.Editing.Kind
@@ -914,6 +915,8 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
 
   defp spawn_turn(state, turn_id, text, page_context, session_id, resume?) do
     backend = state.conversation.backend
+    # Never a pointer at one of the assistant's own recorded model calls.
+    page_context = PageContext.without_assistant_traffic(page_context)
     tenant_id = state.conversation.tenant_id
 
     case Access.problem(state.user, tenant_id, backend) do
@@ -966,7 +969,10 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
         config
         |> put_model(Backends.effective_model(backend, state.conversation.model, source))
         |> put_effort(Backends.effective_effort(backend, state.conversation.effort))
-        |> Map.merge(state.api_config),
+        |> Map.merge(state.api_config)
+        # Through the proxy, recorded, when the installation records this
+        # tenant's model calls.
+        |> Recording.route(tenant_id),
       mcp_url: Paths.mcp_url(),
       key: state.plaintext,
       conversation_id: state.conversation.id,

@@ -2072,7 +2072,9 @@ defmodule AlterneraProxy.Proxy.HttpProxyServer do
             :trace_id,
             # The token an auth-profile token fetch is fetching: a pipeline
             # call must not wait for it (`Plugins.Request`).
-            :token_fetch
+            :token_fetch,
+            # One of the assistant's own model calls (`AlterneraProxy.AssistantTraffic`).
+            :assistant_traffic
           ])
           |> Map.put(:inbound_connection_id, inbound_connection_id)
 

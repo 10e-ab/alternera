@@ -70,6 +70,9 @@ defmodule AlterneraProxy.Proxy.InternalHttpClient do
     * `:token_fetch` - the request is an auth profile's token fetch,
       `%{profile_id: _, environment_id: _}`; it rides the exchange's
       `auth_info` (see `AlterneraProxy.Proxy.InternalAuth`).
+    * `:assistant_traffic` - the request is one of the assistant's own model
+      calls (`AlterneraProxy.AssistantTraffic`), said by its token (default
+      `false`).
     * `:timeout` - total deadline in ms for connect + response (default
       #{@default_timeout}).
     * `:max_body_bytes` - the response body is read up to this size; a longer
@@ -81,6 +84,18 @@ defmodule AlterneraProxy.Proxy.InternalHttpClient do
   """
   @callback request(String.t(), String.t(), [header()], binary() | nil, keyword()) ::
               {:ok, response()} | {:error, error()}
+
+  @doc "Sends a request and streams its answer: see `stream/7`."
+  @callback stream(
+              String.t(),
+              String.t(),
+              [header()],
+              binary() | nil,
+              acc,
+              (pos_integer(), binary(), acc -> acc),
+              keyword()
+            ) :: {:ok, pos_integer(), [header()], acc} | {:error, error()}
+            when acc: term()
 
   @doc """
   Sends `method` `url` through the local proxy.
@@ -131,6 +146,133 @@ defmodule AlterneraProxy.Proxy.InternalHttpClient do
   end
 
   @doc """
+  Sends `method` `url` through the local proxy as `request/5` does, and
+  hands the response body to `handle` chunk by chunk as it arrives instead
+  of collecting it: `handle.(status, chunk, acc)` returns the new `acc`.
+  For a streamed answer, such as the assistant's model calls
+  (`AlterneraProxy.Assistant.Agent.Sse`).
+
+  Options: `:tenant_id` (required), `:record_exchange`,
+  `:redact_credentials` and `:assistant_traffic` as for `request/5`;
+  `:timeout`, the deadline in ms for the connection (default
+  #{@default_timeout}); `:receive_timeout`, the longest wait in ms for the
+  response head and for each next chunk of the body (default the
+  `:timeout`).
+
+  Returns `{:ok, status, headers, acc}` once the response ends, or
+  `{:error, reason}` (see `format_error/1`).
+  """
+  @spec stream(
+          String.t(),
+          String.t(),
+          [header()],
+          binary() | nil,
+          acc,
+          (pos_integer(), binary(), acc -> acc),
+          keyword()
+        ) :: {:ok, pos_integer(), [header()], acc} | {:error, error()}
+        when acc: term()
+  def stream(method, url, headers, body, acc, handle, opts \\ []) do
+    # The same test seam as `request/5`.
+    case Application.get_env(:alternera_proxy, :internal_http_client) do
+      nil -> stream_through_proxy(method, url, headers, body, acc, handle, opts)
+      module -> module.stream(method, url, headers, body, acc, handle, opts)
+    end
+  end
+
+  defp stream_through_proxy(method, url, headers, body, acc, handle, opts) do
+    timeout = Keyword.get(opts, :timeout, @default_timeout)
+    receive_timeout = Keyword.get(opts, :receive_timeout, timeout)
+    uri = URI.parse(url)
+
+    with {:ok, scheme} <- scheme_atom(uri.scheme),
+         {:ok, host} <- require_host(uri.host),
+         {:ok, proxy_headers} <- proxy_headers(opts) do
+      port = uri.port || URI.default_port(uri.scheme)
+      connect_opts = connect_opts(scheme, proxy_headers, timeout)
+
+      case Mint.HTTP.connect(scheme, host, port, connect_opts) do
+        {:ok, conn} ->
+          try do
+            with {:ok, conn} <- passive(conn),
+                 {:ok, conn, ref} <-
+                   send_request(
+                     conn,
+                     normalize_method(method),
+                     path_with_query(uri),
+                     headers,
+                     normalize_body(body)
+                   ) do
+              state = %{status: nil, headers: [], acc: acc}
+              stream_loop(conn, ref, receive_timeout, handle, state)
+            end
+          after
+            safe_close(conn)
+          end
+
+        {:error, reason} ->
+          {:error, {:unreachable, reason}}
+      end
+    end
+  end
+
+  defp passive(conn) do
+    case Mint.HTTP.set_mode(conn, :passive) do
+      {:ok, conn} -> {:ok, conn}
+      {:error, reason} -> {:error, {:unreachable, reason}}
+    end
+  end
+
+  defp send_request(conn, method, path, headers, body) do
+    case Mint.HTTP.request(conn, method, path, headers, body) do
+      {:ok, conn, ref} -> {:ok, conn, ref}
+      {:error, _conn, reason} -> {:error, {:request_rejected, reason}}
+    end
+  end
+
+  defp stream_loop(conn, ref, receive_timeout, handle, state) do
+    case Mint.HTTP.recv(conn, 0, receive_timeout) do
+      {:ok, conn, responses} ->
+        case stream_responses(responses, ref, handle, state) do
+          {:done, state} -> {:ok, state.status, state.headers, state.acc}
+          {:cont, state} -> stream_loop(conn, ref, receive_timeout, handle, state)
+          {:error, reason} -> {:error, {:response_failed, reason}}
+        end
+
+      {:error, _conn, %Mint.TransportError{reason: :timeout}, _responses} ->
+        {:error, :timeout}
+
+      {:error, _conn, reason, _responses} ->
+        {:error, {:response_failed, reason}}
+    end
+  end
+
+  defp stream_responses([], _ref, _handle, state), do: {:cont, state}
+
+  defp stream_responses([response | rest], ref, handle, state) do
+    case response do
+      {:status, ^ref, status} ->
+        stream_responses(rest, ref, handle, %{state | status: status})
+
+      {:headers, ^ref, headers} ->
+        stream_responses(rest, ref, handle, %{state | headers: state.headers ++ headers})
+
+      {:data, ^ref, data} ->
+        acc = handle.(state.status, data, state.acc)
+        stream_responses(rest, ref, handle, %{state | acc: acc})
+
+      {:done, ^ref} ->
+        {:done, state}
+
+      {:error, ^ref, reason} ->
+        {:error, reason}
+
+      _other ->
+        stream_responses(rest, ref, handle, state)
+    end
+  end
+
+  @doc """
   Renders an error from `request/5` as a human-readable string.
 
   Never contains secret or token material: only the transport-level reason is
@@ -163,7 +305,8 @@ defmodule AlterneraProxy.Proxy.InternalHttpClient do
             record_exchange: Keyword.get(opts, :record_exchange, true),
             redact_credentials: Keyword.get(opts, :redact_credentials, false),
             trace_id: Keyword.get(opts, :trace_id),
-            token_fetch: Keyword.get(opts, :token_fetch)
+            token_fetch: Keyword.get(opts, :token_fetch),
+            assistant_traffic: Keyword.get(opts, :assistant_traffic, false)
           )
 
         {:ok, [{"proxy-authorization", "Internal " <> token}]}

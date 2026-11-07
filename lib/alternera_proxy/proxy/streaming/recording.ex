@@ -68,6 +68,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
 
   require Logger
 
+  alias AlterneraProxy.AssistantTraffic
   alias AlterneraProxy.BodyStorage
   alias AlterneraProxy.Compression
   alias AlterneraProxy.DataRedactor
@@ -944,6 +945,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
       request_headers:
         regular
         |> headers_to_map()
+        |> assistant_traffic_headers(ctx)
         |> DataRedactor.redact_headers(scope)
         |> redact_credential_headers(ctx),
       query_params: DataRedactor.redact_query_params(query_params, scope),
@@ -1440,6 +1442,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
     request_headers_map =
       regular
       |> headers_to_map()
+      |> assistant_traffic_headers(ctx)
       |> DataRedactor.redact_headers(scope)
       |> redact_credential_headers(ctx)
 
@@ -1628,6 +1631,7 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
         meta.original_request
         |> OriginalRequest.for_storage(fn headers ->
           headers
+          |> assistant_traffic_headers(ctx)
           |> DataRedactor.redact_headers(scope)
           |> redact_credential_headers(ctx)
         end)
@@ -2026,6 +2030,13 @@ defmodule AlterneraProxy.Proxy.Streaming.Recording do
     do: CredentialRedaction.redact_headers(headers)
 
   defp redact_credential_headers(headers, _ctx), do: headers
+
+  # The assistant's own model call (`ctx.assistant_traffic`, carried on its
+  # internal token) is recorded with the marker and its keys redacted; any
+  # other request loses a marker its client sent, so no client can hide its
+  # traffic from the assistant or pass as it (`AssistantTraffic`).
+  defp assistant_traffic_headers(headers, ctx),
+    do: AssistantTraffic.recorded_headers(headers, Map.get(ctx, :assistant_traffic) == true)
 
   # An exchange whose bodies carry credentials has them redacted field by
   # field (`CredentialRedaction`); a rewritten copy would carry them in the

@@ -66,6 +66,10 @@ defmodule AlterneraProxy.DataRedactor do
   def redact_headers(headers, tenant_id \\ nil)
 
   def redact_headers(headers, scope) when is_map(headers) do
+    # The assistant's own model call keeps its key out of the recording,
+    # whatever the tenant's lists say (`AlterneraProxy.AssistantTraffic`).
+    headers = AlterneraProxy.AssistantTraffic.redact(headers)
+
     case scope(scope) do
       %Scope{headers: []} -> headers
       %Scope{headers: names} -> redact_map_values(headers, names)
