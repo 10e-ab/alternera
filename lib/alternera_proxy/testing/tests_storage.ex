@@ -226,7 +226,8 @@ defmodule AlterneraProxy.Testing.TestsStorage do
   end
 
   defp read_within(read) do
-    task = Task.async(read)
+    # Unlinked: a read that raises answers like a slow one.
+    task = Task.Supervisor.async_nolink(AlterneraProxy.TaskSupervisor, read)
 
     case Task.yield(task, @fallback_read_ms) || Task.shutdown(task, :brutal_kill) do
       {:ok, outcome} -> outcome

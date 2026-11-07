@@ -680,7 +680,10 @@ defmodule AlterneraProxy.Pipelines.Engine do
   end
 
   defp read_within(tenant_id, ms) do
-    task = Task.async(fn -> read_now(tenant_id) end)
+    # Unlinked: a read that raises falls back like a slow one instead of
+    # taking the request down with it.
+    task =
+      Task.Supervisor.async_nolink(AlterneraProxy.TaskSupervisor, fn -> read_now(tenant_id) end)
 
     case Task.yield(task, ms) || Task.shutdown(task, :brutal_kill) do
       {:ok, result} ->
