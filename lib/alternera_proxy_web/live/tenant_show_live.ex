@@ -780,11 +780,9 @@ defmodule AlterneraProxyWeb.TenantShowLive do
   end
 
   defp tab_hidden?(tab_modes, active_tab) do
-    [{:assistant, ["assistant"], :assistant}, {:rate_limits, ["rate_limits"], :rate_limiting}]
-    |> Enum.concat(@licensed_tabs)
-    |> Enum.any?(fn {key, tabs, _feature} ->
-      active_tab in tabs and Map.get(tab_modes, key) == :hidden
-    end)
+    [{:assistant, ["assistant"]}, {:rate_limits, ["rate_limits"]}]
+    |> Enum.concat(Enum.map(@licensed_tabs, fn {key, tabs, _feature} -> {key, tabs} end))
+    |> Enum.any?(fn {key, tabs} -> active_tab in tabs and Map.get(tab_modes, key) == :hidden end)
   end
 
   # The Assistant tab's sub-tab; an unknown one (a stale link) is Settings.
