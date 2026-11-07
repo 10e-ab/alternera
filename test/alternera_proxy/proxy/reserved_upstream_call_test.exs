@@ -138,26 +138,7 @@ defmodule AlterneraProxy.Proxy.ReservedUpstreamCallTest do
   end
 
   test "a forward pipeline's header of the plugin's name does not leave beside it", ctx do
-    insert_pipeline(%{
-      tenant_id: ctx.tenant.id,
-      name: "sets the member token",
-      host_pattern: @host,
-      enabled: true,
-      priority: 10,
-      continue: true,
-      on_receive: [
-        %{
-          "plugin" => "rewrite",
-          "settings" => %{
-            "rewrites" => [%{"type" => "headers", "set" => %{"Member-Token" => "tenant-value"}}]
-          }
-        }
-      ]
-    })
-
-    Pipelines.Engine.clear_cache(ctx.tenant.id)
-    Pipelines.Evaluator.invalidate_host_pipelines_cache(ctx.tenant.id)
-    Pipelines.Evaluator.invalidate_eval_mode_cache(ctx.tenant.id)
+    forward_pipeline(ctx, @host, [set_member_token("tenant-value")])
 
     assert {:ok, %{status: 200}} = plugin_call(ctx, "/pipelined", [])
     assert_receive {:upstream_request, request}, 5_000
@@ -168,6 +149,102 @@ defmodule AlterneraProxy.Proxy.ReservedUpstreamCallTest do
     # The step ran: the recording keeps the head as it left it.
     [row] = rows(ctx.tenant.id, "/pipelined")
     assert row.headers["member-token"] == "tenant-value"
+  end
+
+  # The plug of the H2 upstream: reports the protocol and headers it got.
+  defmodule H2Report do
+    @behaviour Plug
+
+    def init(opts), do: opts
+
+    def call(conn, _opts) do
+      send(:persistent_term.get({__MODULE__, :test}), {
+        :h2_upstream_request,
+        Plug.Conn.get_http_protocol(conn),
+        conn.request_path,
+        conn.req_headers
+      })
+
+      conn |> Plug.Conn.put_resp_content_type("text/plain") |> Plug.Conn.send_resp(200, "h2")
+    end
+  end
+
+  test "over :http2 the call reaches an h2c upstream, the plugin's headers sent", ctx do
+    forward_pipeline(ctx, "h2.sdktest.internal", [set_member_token("tenant-value")])
+    :persistent_term.put({H2Report, :test}, self())
+    on_exit(fn -> :persistent_term.erase({H2Report, :test}) end)
+
+    {:ok, bandit} =
+      Bandit.start_link(
+        plug: H2Report,
+        scheme: :http,
+        port: 0,
+        ip: {127, 0, 0, 1},
+        thousand_island_options: [num_acceptors: 1]
+      )
+
+    on_exit(fn -> if Process.alive?(bandit), do: Supervisor.stop(bandit, :normal, 1_000) end)
+    {:ok, {_ip, port}} = ThousandIsland.listener_info(bandit)
+    TestPlugin.serve("h2.sdktest.internal", port)
+
+    result =
+      without_ssrf_allowlist(fn ->
+        Outbound.call(
+          context(ctx),
+          %{
+            method: "GET",
+            url: "http://h2.sdktest.internal:#{port}/over-h2",
+            headers: [{"accept", "text/plain"}]
+          },
+          upstream: %{upstream() | protocol: :http2},
+          timeout_ms: 5_000
+        )
+      end)
+
+    assert {:ok, %{status: 200, body: "h2"}} = result
+    assert_receive {:h2_upstream_request, :"HTTP/2", "/over-h2", headers}, 5_000
+    assert {"member-token", @token} in headers
+    assert {"accept", "text/plain"} in headers
+    # The pipeline's header of the same name stays behind on the H2 bridge too.
+    assert Enum.count(headers, &(elem(&1, 0) == "member-token")) == 1
+
+    [row] = rows(ctx.tenant.id, "/over-h2")
+    assert row.status == 200
+    assert row.headers["member-token"] == "tenant-value"
+  end
+
+  # `H1PoolForwarder.reserved_target/2`: a call a forward pipeline moved
+  # elsewhere is an ordinary request again.
+  describe "a forward pipeline that moves the plugin's call" do
+    setup ctx do
+      forward_pipeline(ctx, @host, [
+        %{
+          "plugin" => "rewrite",
+          "settings" => %{
+            "rewrites" => [
+              %{"type" => "rewrite_url", "target_url" => "http://127.0.0.1:#{ctx.port}"}
+            ]
+          }
+        }
+      ])
+
+      :ok
+    end
+
+    test "meets the SSRF guard there like any request", ctx do
+      assert {:error, _type, _message} =
+               without_ssrf_allowlist(fn -> plugin_call(ctx, "/moved-guarded", []) end)
+
+      refute_received {:upstream_request, _}
+    end
+
+    test "goes out without the plugin's headers where the guard allows it", ctx do
+      assert {:ok, %{status: 200, body: "hello"}} = plugin_call(ctx, "/moved", [])
+      assert_receive {:upstream_request, request}, 5_000
+      # `rewrite_url` takes the path from its URL too.
+      assert request =~ "GET / HTTP/1.1\r\nhost: 127.0.0.1:#{ctx.port}\r\n"
+      refute request =~ ~r/member-token/i
+    end
   end
 
   test "a name the plugin does not claim is refused", ctx do
@@ -251,6 +328,32 @@ defmodule AlterneraProxy.Proxy.ReservedUpstreamCallTest do
   end
 
   ## ── fixtures ──────────────────────────────────────────────────────────
+
+  # A forward pipeline for `host` the tenant's requests there meet.
+  defp forward_pipeline(ctx, host, on_receive, extra \\ %{}) do
+    %{
+      tenant_id: ctx.tenant.id,
+      name: "forward #{System.unique_integer([:positive])}",
+      host_pattern: host,
+      enabled: true,
+      priority: 10,
+      continue: true,
+      on_receive: on_receive
+    }
+    |> Map.merge(extra)
+    |> insert_pipeline()
+
+    Pipelines.Engine.clear_cache(ctx.tenant.id)
+    Pipelines.Evaluator.invalidate_host_pipelines_cache(ctx.tenant.id)
+    Pipelines.Evaluator.invalidate_eval_mode_cache(ctx.tenant.id)
+  end
+
+  defp set_member_token(value) do
+    %{
+      "plugin" => "rewrite",
+      "settings" => %{"rewrites" => [%{"type" => "headers", "set" => %{"Member-Token" => value}}]}
+    }
+  end
 
   defp rows(tenant_id, path, attempts \\ 150) do
     result =
