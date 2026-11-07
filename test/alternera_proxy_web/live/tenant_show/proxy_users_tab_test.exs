@@ -527,6 +527,10 @@ defmodule AlterneraProxyWeb.ProxyUsersTabTest do
         assert has_element?(view, "#regenerate-proxy-user-#{user.id}")
       end)
 
+      # Two steps: the browser asks before the event is sent (a test click
+      # skips the dialog, so the attribute is what is checked here).
+      assert has_element?(view, "#regenerate-proxy-user-#{user.id}[data-confirm]")
+
       view |> element("#regenerate-proxy-user-#{user.id}") |> render_click()
 
       assert has_element?(view, "#new-proxy-user-credentials"),
