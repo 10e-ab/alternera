@@ -119,7 +119,8 @@ defmodule AlterneraProxy.Plugin.Test do
 
   # The Throttle, Circuit breaker and Response cache steps' and their
   # Close's (`t:AlterneraProxy.Plugin.exchange_guard_result/0`).
-  def head_result?({:hold, passes}) when is_list(passes), do: true
+  def head_result?({:hold, _held}), do: true
+  def head_result?({:hold, _held, summary}) when is_map(summary), do: true
   def head_result?({:look_up_response, %{}}), do: true
   def head_result?({:release, of}) when is_binary(of), do: true
 

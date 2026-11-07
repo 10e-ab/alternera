@@ -33,6 +33,34 @@ defmodule AlterneraProxy.Plugin.Provisional.Analysis do
           | :response_body
           | :variables
 
+  @typedoc """
+  What a plugin whose step opens the rest of the exchange in Before says
+  about it (`c:exchange_opener/0`); such a step needs an id and a Close in
+  After that names it (`Plugins.Close`), and the proxy keeps the two paired
+  while a pipeline is edited.
+
+    * `:close_does`: what the Close does at its place, completing "Close
+      <id>: ..." (`"gives the turn back"`);
+    * `:refusal_status`: the status a refusal answers with when the step
+      skips to After instead of failing (`"429"`), nil for a step that
+      refuses nothing;
+    * `:holds`: one sentence on what the step holds until its Close
+      (`"Holds until its Close in After."`);
+    * `:lands`: optional, one sentence on what always skips to the Close
+      whatever the step's `on_refusal` (`"Hits skip to here: ..."`);
+    * `:rank`: optional, where the step belongs among the openers in
+      Before: one that stands after an opener of a higher rank is warned
+      about, since what it ends early still goes through the other first.
+      An opener without a rank is not ordered.
+  """
+  @type opener :: %{
+          required(:close_does) => String.t(),
+          required(:refusal_status) => String.t() | nil,
+          required(:holds) => String.t(),
+          optional(:lands) => String.t(),
+          optional(:rank) => non_neg_integer()
+        }
+
   @doc "What a step with these settings reads, or nil when it holds nothing to analyse."
   @callback step_reads(settings :: map()) :: reads() | nil
 
@@ -109,7 +137,15 @@ defmodule AlterneraProxy.Plugin.Provisional.Analysis do
   """
   @callback writes(settings :: map(), direction :: String.t() | nil) :: [part()]
 
+  @doc """
+  Whether the plugin's step opens the rest of the exchange in Before and is
+  closed by a Close in After (`t:opener/0`), or nil. Read without settings:
+  it is the plugin's, not a step's.
+  """
+  @callback exchange_opener() :: opener() | nil
+
   @optional_callbacks produces_response?: 1,
+                      exchange_opener: 0,
                       writes: 2,
                       step_reads: 1,
                       pipelines_called: 1,

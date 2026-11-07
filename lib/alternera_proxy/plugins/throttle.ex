@@ -23,6 +23,9 @@ defmodule AlterneraProxy.Plugins.Throttle do
       "Throttles the rest of the exchange: waits for a turn here and holds it until its Close in After. Before only.",
     feature: nil
 
+  @behaviour AlterneraProxy.Plugin.Provisional.Analysis
+  @behaviour AlterneraProxy.Plugin.Provisional.Hold
+
   alias AlterneraProxy.Plugins.ExchangeGuard
 
   @impl true
@@ -36,6 +39,20 @@ defmodule AlterneraProxy.Plugins.Throttle do
 
   @impl true
   def request(_request, opts, context), do: ExchangeGuard.request(opts, context)
+
+  @impl AlterneraProxy.Plugin.Provisional.Hold
+  def release(passes, outcome, context), do: ExchangeGuard.release(passes, outcome, context)
+
+  # Ranked after a Circuit breaker and a Response cache: what those end at
+  # once should not wait for a turn first.
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def exchange_opener,
+    do: %{
+      close_does: "gives the turn back",
+      refusal_status: "429",
+      holds: "Holds until its Close in After.",
+      rank: 2
+    }
 
   @impl true
   def editor, do: {:builtin, :exchange_guard}

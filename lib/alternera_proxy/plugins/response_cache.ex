@@ -28,6 +28,8 @@ defmodule AlterneraProxy.Plugins.ResponseCache do
       "Caches the response of the rest of the exchange: a hit answers here and skips to After below its Close; a miss runs on and its Close in After keeps the response. Before only.",
     feature: nil
 
+  @behaviour AlterneraProxy.Plugin.Provisional.Analysis
+
   alias AlterneraProxy.Pipelines.Store.CacheKey
 
   @default_statuses [200, 203, 204, 301, 404, 410]
@@ -135,6 +137,18 @@ defmodule AlterneraProxy.Plugins.ResponseCache do
   # `{:look_up_response, cache}`: the runner looks it up (`Pipelines.Runner`).
   @impl true
   def request(_request, opts, _context), do: {:look_up_response, opts}
+
+  # Ranked first: a hit should neither wait for a turn nor be refused by an
+  # open circuit.
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def exchange_opener,
+    do: %{
+      close_does: "keeps the response",
+      refusal_status: nil,
+      holds: "A hit skips to After below its Close.",
+      lands: "Hits skip to here: the steps below it run on the stored response.",
+      rank: 0
+    }
 
   @impl true
   def editor, do: {:builtin, :response_cache}

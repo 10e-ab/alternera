@@ -95,8 +95,6 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   alias AlterneraProxy.Plugin.StepOutputs
   alias AlterneraProxy.Plugin.Template
 
-  # The steps that open the rest of the exchange in Before, each with its Close in After.
-  @openers ~w(throttle circuit_breaker response_cache)
   @match_types ~w(path method header headers query protocol port client_ip proxy_user caller_group
                   caller_scope url boolean)
   @var_operators ~w(equals not_equals exists not_empty contains regex)
@@ -327,13 +325,15 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
         do: "#{section} step #{Node.id(node) || path}: #{warning}"
   end
 
-  # The steps in Before that open the rest of the exchange, in walk order,
-  # and the Closes at After's top level (`Plugins.ExchangeGuard`,
-  # `Plugins.Close`).
+  # The steps in Before that open the rest of the exchange, in walk order
+  # (`StepAnalysis.exchange_opener/1`), and the Closes at After's top level
+  # (`Plugins.Close`).
   defp openers(normalized) do
+    ids = opener_plugins()
+
     for {node, _path} <- Node.flatten(Map.get(normalized, "before", []), "before"),
         is_map(node),
-        Map.get(node, "plugin") in @openers,
+        Map.get(node, "plugin") in ids,
         do: node
   end
 
@@ -346,9 +346,26 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
   defp closed_id(close), do: get_in(close, ["settings", "of"])
 
-  @doc "The plugins whose step in Before opens the rest of the exchange, each closed by a Close in After."
+  @doc """
+  The installed plugins whose step in Before opens the rest of the exchange,
+  each closed by a Close in After
+  (`c:AlterneraProxy.Plugin.Provisional.Analysis.exchange_opener/0`), in the
+  registry's display order.
+  """
   @spec opener_plugins() :: [String.t()]
-  def opener_plugins, do: @openers
+  def opener_plugins, do: Enum.map(StepAnalysis.openers(), &elem(&1, 0))
+
+  @doc "The openers' names as one phrase: `Throttle, Circuit breaker or Response cache`."
+  @spec opener_names() :: String.t()
+  def opener_names do
+    case StepAnalysis.openers()
+         |> Enum.map(fn {_id, module, _opener} -> module.__plugin__().name end)
+         |> Enum.split(-1) do
+      {[], []} -> "opening"
+      {[], [last]} -> last
+      {first, [last]} -> Enum.join(first, ", ") <> " or " <> last
+    end
+  end
 
   # Each opening step has one Close, each Close names one, and the Closes
   # stand in the reverse order of their steps: the scopes nest.
@@ -359,8 +376,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
     unknown =
       for of <- Enum.uniq(closed), of not in opener_ids do
-        {:after,
-         "Close #{of}: no Throttle, Circuit breaker or Response cache step #{of} in Before"}
+        {:after, "Close #{of}: no #{opener_names()} step #{of} in Before"}
       end
 
     twice =
@@ -385,28 +401,26 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     unknown ++ twice ++ missing ++ order
   end
 
-  # A breaker after a throttle refuses only once a turn was waited for; a
-  # response cache after either makes its hits wait or be refused too.
+  # An opener that ends an exchange at once (a refusal, a hit) belongs
+  # before one that holds it up: a step that stands after an opener of a
+  # higher rank (`exchange_opener/0`'s `rank`) is warned about. A breaker
+  # after a throttle refuses only once a turn was waited for; a response
+  # cache after either makes its hits wait or be refused too.
   defp exchange_guard_warnings(normalized) do
-    ids = normalized |> openers() |> Enum.map(&{Map.get(&1, "plugin"), Map.get(&1, "id")})
+    ranked =
+      for node <- openers(normalized),
+          id = Map.get(node, "id"),
+          is_binary(id),
+          %{rank: rank} <- [StepAnalysis.exchange_opener(Map.get(node, "plugin"))],
+          do: {id, opener_name(Map.get(node, "plugin")), rank}
 
-    breakers =
-      for {{"throttle", throttle}, index} <- Enum.with_index(ids),
-          {"circuit_breaker", breaker} <- Enum.drop(ids, index + 1) do
-        "before #{breaker}: this breaker stands after the throttle #{throttle}, so while it is open " <>
-          "a request still waits for a turn before it is refused; put the breaker first"
-      end
-
-    caches =
-      for {{guard, guard_id}, index} <- Enum.with_index(ids),
-          guard in ["throttle", "circuit_breaker"],
-          {"response_cache", cache} <- Enum.drop(ids, index + 1) do
-        "before #{cache}: this response cache stands after the #{opener_name(guard)} #{guard_id}, " <>
-          "so a request it could answer from the cache still #{if guard == "throttle", do: "waits for a turn", else: "is refused while the circuit is open"}; " <>
-          "put the cache first"
-      end
-
-    breakers ++ caches
+    for {{earlier, earlier_name, earlier_rank}, index} <- Enum.with_index(ranked),
+        {later, later_name, later_rank} <- Enum.drop(ranked, index + 1),
+        later_rank < earlier_rank do
+      "before #{later}: this #{later_name} step stands after the #{earlier_name} step #{earlier}, " <>
+        "so a request it would answer or refuse at once still goes through #{earlier} first; " <>
+        "put the #{later_name} step first"
+    end
   end
 
   # A cache key reading a variable no step before the container writes:
@@ -1861,11 +1875,23 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
   defp side_errors(_step, _path, _ctx), do: []
 
-  # A Throttle or Circuit breaker step opens the rest of the exchange from
-  # Before (`Plugins.ExchangeGuard`): once per exchange, so not in a loop,
-  # and not in a cache container, whose hit would skip it. Its Close
-  # stands at After's top level (`pair_errors/1` pairs them).
-  defp exchange_guard_errors(%{"plugin" => id} = step, path, ctx) when id in @openers do
+  # A step whose plugin opens the rest of the exchange from Before
+  # (`StepAnalysis.exchange_opener/1`) does so once per exchange, so not in
+  # a loop, and not in a cache container, whose hit would skip it. Its
+  # Close stands at After's top level (`pair_errors/1` pairs them).
+  defp exchange_guard_errors(%{"plugin" => "close"} = step, path, ctx) do
+    if ctx.section == :after and ctx.slot == :none,
+      do: [],
+      else: [err(ctx, step, path, "a Close stands at the top level of After")]
+  end
+
+  defp exchange_guard_errors(%{"plugin" => id} = step, path, ctx) when is_binary(id) do
+    if StepAnalysis.opener?(id), do: opener_errors(step, id, path, ctx), else: []
+  end
+
+  defp exchange_guard_errors(_step, _path, _ctx), do: []
+
+  defp opener_errors(step, id, path, ctx) do
     name = opener_name(id)
 
     cond do
@@ -1895,6 +1921,9 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
       not is_binary(Map.get(step, "id")) ->
         [err(ctx, step, path, "a #{name} step needs an id: its Close names it")]
 
+      # The Response cache's settings are a cache container's, checked as
+      # one; they move into the plugin's own `init/1` and `warnings/1`
+      # when it leaves `lib/alternera_proxy/plugins/`.
       id == "response_cache" ->
         response_cache_errors(step, path, ctx)
 
@@ -1915,17 +1944,13 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     end
   end
 
-  defp exchange_guard_errors(%{"plugin" => "close"} = step, path, ctx) do
-    if ctx.section == :after and ctx.slot == :none,
-      do: [],
-      else: [err(ctx, step, path, "a Close stands at the top level of After")]
+  # The plugin's own name; an opener is always installed.
+  defp opener_name(id) do
+    case PluginRegistry.fetch(to_string(id)) do
+      {:ok, plugin} -> plugin.__plugin__().name
+      :error -> to_string(id)
+    end
   end
-
-  defp exchange_guard_errors(_step, _path, _ctx), do: []
-
-  defp opener_name("throttle"), do: "Throttle"
-  defp opener_name("circuit_breaker"), do: "Circuit breaker"
-  defp opener_name("response_cache"), do: "Response cache"
 
   # A Response cache step's settings are a container's around Upstream
   # (`check_cache/3`), checked the same way: its key is resolved before

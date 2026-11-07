@@ -178,9 +178,29 @@ callback `Plugin.Host` declares.
   exchange it writes (`writes/2`). `parts/0`, `location_part/1`,
   `target_parts/1` and `rows_write_response?/1` are the helpers a plugin with
   a To list answers the last two with. An answer to `writes/2` that names
-  anything but a part is logged and counts every part.
+  anything but a part is logged and counts every part. `exchange_opener/0`,
+  the one callback without settings, says that the plugin's step opens the
+  rest of the exchange in Before and needs a Close in After: a map of what
+  the Close does, the status a refusal answers with, what the step holds,
+  optionally what always lands below the Close (`lands`) and a `rank` among
+  the openers in Before. The proxy pairs such a step with its Close in the
+  save's check and the editor, and warns about one standing after an opener
+  of a higher rank (xref:index.adoc#guard-containers[Throttle and circuit
+  breaker]); an answer that is not such a map is logged and read as none.
+  The Throttle, Circuit breaker and Response cache steps export it.
 * `Provisional.Editing` is what the pipeline editor asks, through
   `Pipelines.StepEditing` (<<plugin-editor-package>>).
+* `Provisional.Hold` is a step that holds something for the rest of the
+  exchange (`{:hold, held}` or `{:hold, held, summary}` from its request
+  phase) and gets it back through `release/3` exactly once, with how the
+  exchange ended: the response head as it reached its Close in After,
+  `{:error, type}` for an upstream that failed, or `:not_sent`. The Close
+  is `Plugins.Close`, the proxy's, generic for every holding plugin, and the
+  runner keeps the term without reading it
+  (xref:index.adoc#guard-containers[Throttle and circuit breaker]). `owner/1`,
+  `test_run?/1` and `recorded_refusal/1` read the three context keys the
+  host puts there for such a step. The Throttle and Circuit breaker steps
+  are on it.
 * `Provisional.Reads`, `Store` and `Cache` read the proxy beyond templates,
   the tenant's named stores and a per-node cache of compiled values, each
   through the host.

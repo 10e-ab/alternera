@@ -1677,38 +1677,65 @@ a warning on opening. A breaker that cannot be asked lets the call
 through, logged as an error. A closed breaker with no failures counted
 stops after 60 s idle; an open one is kept.
 
-A Throttle or Circuit breaker step in Before (`Plugins.Throttle`,
-`Plugins.CircuitBreaker`, both on `Plugins.ExchangeGuard`) takes the
-container's settings and builds its own guard, named as a container's
-(`"<pipeline id>/<step id>"` when it has no name). It enters it with
-`owner:` the request's `pipeline_owner` (the door's process, since the
-step runs in a decision task that exits) and `hold?: true`, and returns
-`{:hold, passes}`; a dry run or a pipeline test enters none. A
-preview of an exchange the step refused refuses it again:
-`ApiActions.recorded_outputs/4` reads the refusal off the execution as
-`%{"refused" => %{"type" => …, "message" => …}}` under the step's id,
-and `with_recorded_refusal/4` hands it to the step as
-`:recorded_refusal`.
-`held/3` keeps the passes (none in a dry run) in the exchange's `decisions` under `{:hold,
-pipeline id, step id}` (`hold_key/2`), which ride the request between
-pipelines and into the codec's exchange, and the walk goes on. A held
-breaker pass is kept even while closed, with its owner monitored, so
-its first report counts and any later one is a no-op; a throttle pass
-is already kept by ref. `Guards.leave/2` releases the two kinds of pass and
-logs and skips anything else, a pass of a step that is not one of these
-two included, since it runs where the exchange ends.
+A step that holds something for the rest of the exchange is a plugin on
+`Plugin.Provisional.Hold`: its request phase returns `{:hold, held}` or
+`{:hold, held, summary}`, a term of its own that the runner keeps without
+reading, and the plugin's `release/3` gets it back exactly once with how
+the exchange ended: `{:response, status, headers}`, `{:error, type}` or
+`:not_sent`. `held/5` keeps it in the exchange's `decisions` under
+`{:hold, pipeline id, step id}` (`hold_key/2`) as a map of the plugin
+module, the term and the step's context without the exchange (tenant,
+pipeline, step id, path, owner, `dry_run?`, `test_run?`), which rides
+the request between pipelines and into the codec's exchange, and the walk
+goes on with the summary (`held: true` without one) on the step's outcome.
+`release_hold/2` is the one place that calls `release/3`, on every path
+below; a raise there is logged with the step and the plugin and adds
+nothing, since nothing the client gets depends on the release, and the
+plugin's `{:ok, summary}` goes on the Close's outcome.
 
-Each step has a Close in After (`Plugins.Close`, `settings: {of: id}`),
-which returns `{:release, of}` on the response head; `released/3` pops
-the hold and reports the response head as it reached the pipeline's
-After (`arrived`, put by `walk_side/2`), not as the steps above the
-Close left it, or
+A Throttle or Circuit breaker step in Before (`Plugins.Throttle`,
+`Plugins.CircuitBreaker`, both on `Plugins.ExchangeGuard`) is such a
+plugin. It takes the container's settings and builds its own guard,
+named as a container's (`"<pipeline id>/<step id>"` when it has no
+name). It enters it with `owner:` the request's `pipeline_owner` (the
+door's process, since the step runs in a decision task that exits;
+`Hold.owner/1`) and `hold?: true`, and holds the passes with `held:`
+their count; a dry run or a pipeline test (`Hold.test_run?/1`) enters
+none and holds an empty list, so its Close closes it as on traffic. Its
+`release/3` is `Guards.leave/2`. A held breaker pass is kept even while
+closed, with its owner monitored, so its first report counts and any
+later one is a no-op; a throttle pass is already kept by ref.
+`Guards.leave/2` releases the two kinds of pass and logs and skips
+anything else. A preview of an exchange the step refused refuses it
+again: `ApiActions.recorded_outputs/4` reads the refusal off the
+execution as `%{"refused" => %{"type" => …, "message" => …}}` under the
+step's id, and `with_recorded_refusal/4` hands it to the step as
+`:recorded_refusal` (`Hold.recorded_refusal/1`).
+
+Each holding step has a Close in After (`Plugins.Close`, `settings: {of:
+id}`), which returns `{:release, of}` on the response head; `released/3`
+pops the hold and releases it with the response head as it reached the
+pipeline's After (`arrived`, put by `walk_side/2`), not as the steps
+above the Close left it, or
 records the Close as skipped when its step held nothing (another
-branch, disabled). `FlowCheck` keeps the pairs sound: the
-step in Before outside a For each and a cache container, with an id;
-the Close at After's top level; one Close per step; and the Closes in
-the reverse order of their steps (`pair_errors/1`), so the scopes nest.
-It warns about a breaker step after a throttle step.
+branch, disabled). The Close is generic: it is the runner, not the
+Close, that knows whose hold the step `of` took.
+
+Which steps take a Close is the plugin's to say: an opener exports
+`exchange_opener/0` (`Plugin.Provisional.Analysis`), read through
+`StepAnalysis.exchange_opener/1`, and `FlowCheck.opener_plugins/0` is the
+installed plugins that answer it, in the registry's order. `FlowCheck`
+keeps the pairs sound: the step in Before outside a For each and a cache
+container, with an id; the Close at After's top level; one Close per
+step; and the Closes in the reverse order of their steps
+(`pair_errors/1`), so the scopes nest. It warns about an opener that
+stands after one of a higher `rank` (`exchange_guard_warnings/1`): the
+Response cache ranks 0, the Circuit breaker 1, the Throttle 2, so a
+breaker after a throttle, or a cache after either, is named, because what
+it would answer or refuse at once still waits for the other first. An
+opener without a rank is not ordered. The editor's pair cards
+(`ExchangePairs`) take what a Close does, the refusal's status, what the
+step holds and what always lands below the Close from the same map.
 
 A refused step returns `{:error, type, message, refusal}`, failing as any
 step does, unless its `on_refusal` is `"skip_to_after"`: then it returns
@@ -1722,10 +1749,11 @@ Implementation's answer, and `answered_below` carries the Close's path:
 body phase alike. A step with no Close to land below fails instead. The
 pipelines outside it run their response sides as on any answer.
 
-Passes whose Close did not run are given back:
+Holds whose Close did not run are given back (`release_holds/2`,
+through `release_hold/2`), and go as they are, so a second path finds
+nothing:
 
-* in `upstream_failure/5`, reported as `{:error, type}`
-  (`release_holds/2`);
+* in `upstream_failure/5`, reported as `{:error, type}`;
 * in `fail_cascade/3`, for the pipelines whose After will not run on the
   request side's answer: the On error that answered and those inside
   it, or all when none answered, as `:not_sent`;
@@ -4342,10 +4370,12 @@ answers: the upstream, Continue, or an Implementation of own steps. Its
 `on_miss`); `prepare/2`'s `with_response_cache/2` gives it the step's id,
 path and the pipeline's `cache_version`, so its private entries live
 under `{:private, pipeline id, version, step id}` as a container's do.
-`FlowCheck` lists it among `opener_plugins/0`, so the pairing rules,
-the editor's pairs and the canvas brackets cover it, checks its settings
-as a container's (`response_cache_errors/3`: the key may not read the
-body), refuses a step that works on the response body above its Close
+Its `exchange_opener/0` (rank 0, and `lands`: its hits always skip to
+below the Close) puts it among `FlowCheck.opener_plugins/0`, so the
+pairing rules, the editor's pairs and the canvas brackets cover it.
+`FlowCheck` checks its settings as a container's
+(`response_cache_errors/3`: the key may not read the body), refuses a
+step that works on the response body above its Close
 (`cache_close_body_errors/2`, from the prepared steps' `needs`), and
 warns about it standing after a Throttle or Circuit breaker step.
 
