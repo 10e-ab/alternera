@@ -130,8 +130,9 @@ hex-tarball`, so building the proxy needs no Gleam compiler.
   the tenant's stores (`Store`), pipeline calls (`Calls`), a cache for what a
   plugin compiled (`Cache`), HTTP calls out of the proxy (`Outbound`), host
   names a plugin claims (`Upstream`), named inputs (`Inputs`), what a played
-  step saves (`SavedOutput`) and a step's settings checked against the flow on
-  a save (`Checks`). It works and Script and Validate are built on it, but
+  step saves (`SavedOutput`), a step's settings checked against the flow on
+  a save (`Checks`) and a step the proxy's response cache looks up
+  (`ResponseCache`). It works and Script and Validate are built on it, but
   a release can change it with a changelog line.
 - **Everything else:** possible, and unsupported.
 

@@ -55,7 +55,7 @@ The step stands in Before, but not in a For each or a cache container, and
 needs an id, which its Close names. Its Close stands at the top level of
 After. With several such steps (a Throttle, a
 [Circuit breaker](plugin-circuit_breaker.md), a
-[Response cache](caching-and-store.md#the-response-cache-step)), the scopes
+[Response cache](plugin-response_cache.md)), the scopes
 nest: the Closes stand in the reverse order of their steps, the one opened
 last closing first, and the save refuses any other order. Other After steps
 may stand between the Closes.

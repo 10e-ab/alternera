@@ -36,6 +36,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   alias AlterneraProxy.Pipelines.Releases
   alias AlterneraProxy.Pipelines.ResponseCacheStores
   alias AlterneraProxy.Pipelines.Revisions
+  alias AlterneraProxy.Pipelines.StepAnalysis
   alias AlterneraProxy.Proxy.HttpExchange
   alias AlterneraProxyWeb.Components.CacheOutcome
   alias AlterneraProxyWeb.Components.ExchangeChanges
@@ -1543,8 +1544,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     |> Enum.flat_map(fn {name, nodes} -> Node.flatten(nodes, name) end)
     |> Enum.any?(fn {node, _path} ->
       is_map(node) and
-        (Flow.pivot_cache?(node) or
-           Map.get(node, "plugin", Map.get(node, :plugin)) == "response_cache")
+        (Flow.pivot_cache?(node) or StepAnalysis.response_cache_settings(node) != nil)
     end)
   end
 

@@ -47,7 +47,8 @@ defmodule AlterneraProxy.Pipelines.Store.CacheKey do
   alias AlterneraProxy.Plugin.JsonPath
   alias AlterneraProxy.Plugin.StepOutputs
 
-  @default "${method} ${scheme} ${host} ${port} ${path}?${query}"
+  # One default for the proxy's caches and a Response cache step's editor.
+  @default AlterneraProxy.Plugin.Provisional.ResponseCache.default_key()
   @entry_prefix "$cache/"
   @placeholder ~r/\$\{([^}]*)\}/
   @name "[A-Za-z_][A-Za-z0-9_-]*"

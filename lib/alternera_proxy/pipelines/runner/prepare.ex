@@ -206,12 +206,13 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
   defp cache_containers(lists) when is_map(lists) do
     for {node, _path} <- Node.flatten(stored_nodes(lists), ""),
         is_map(node),
-        response_step?(node) or Node.type(node) == :cache,
+        StepAnalysis.response_cache?(node_get(node, "plugin")) or Node.type(node) == :cache,
         id = Node.id(node),
         into: %{} do
       # A Response cache step keeps its key and store in its settings.
-      response_step? = response_step?(node)
-      source = if response_step?, do: node_get(node, "settings") || %{}, else: node
+      response_settings = StepAnalysis.response_cache_settings(node)
+      response_step? = response_settings != nil
+      source = response_settings || node
 
       {id,
        %{
@@ -221,8 +222,6 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
        }}
     end
   end
-
-  defp response_step?(node), do: node_get(node, "plugin") == "response_cache"
 
   # A Store step's invalidate names a container of its own pipeline: it
   # gets the container's key template and store (`Plugins.Store`).
@@ -257,11 +256,12 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
 
   defp with_cache_target(step, _identity), do: step
 
-  # A Response cache step (`Plugins.ResponseCache`): its cache is named
-  # and versioned as a container's is (`response_cache/3`), by the step's
-  # id and the pipeline's version, so a save that changes the steps leaves
-  # the old entries unreachable.
-  # Its prepared settings are a response cache's (`Plugins.ResponseCache.init/1`).
+  # A Response cache step (`Plugin.Provisional.ResponseCache`): its cache
+  # is named and versioned as a container's is (`response_cache/3`), by the
+  # step's id and the pipeline's version, so a save that changes the steps
+  # leaves the old entries unreachable, and a dry run is the run's. Its
+  # prepared settings are a response cache's config (its `init/1`), known
+  # by their shape.
   defp with_response_cache(%{opts: %{type: :cache, on_miss: _on_miss} = cache} = step, identity) do
     cache = %{
       cache

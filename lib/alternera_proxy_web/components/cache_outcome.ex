@@ -9,6 +9,8 @@ defmodule AlterneraProxyWeb.Components.CacheOutcome do
   runner records them (`Pipelines.Runner`). Pure.
   """
 
+  alias AlterneraProxy.Pipelines.StepAnalysis
+
   @reasons %{
     "key_unresolved" => "the key did not resolve",
     "skip_lookup" => "skip_lookup_when held: the entry was refreshed",
@@ -84,15 +86,10 @@ defmodule AlterneraProxyWeb.Components.CacheOutcome do
   def step(plugin, outcome, %{} = summary) when outcome in ["applied", "responded"] do
     with %{} = cache <- get(summary, :cache),
          status when is_binary(status) <- to_status(get(cache, :status)) do
-      case to_string(plugin) do
-        "response_cache" ->
-          %{outcome: status, label: status, note: note(status, cache)}
-
-        "close" ->
-          close(outcome, status, cache)
-
-        _other ->
-          nil
+      cond do
+        to_string(plugin) == "close" -> close(outcome, status, cache)
+        StepAnalysis.response_cache?(to_string(plugin)) -> lookup(status, cache)
+        true -> nil
       end
     else
       _none -> nil
@@ -102,6 +99,8 @@ defmodule AlterneraProxyWeb.Components.CacheOutcome do
   def step(_plugin, _outcome, _summary), do: nil
 
   # A Close kept the response, or did not and says why.
+  defp lookup(status, cache), do: %{outcome: status, label: status, note: note(status, cache)}
+
   defp close(outcome, status, cache) do
     cond do
       get(cache, :kept) == true ->

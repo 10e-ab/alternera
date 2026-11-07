@@ -720,7 +720,6 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
     "close" => @core,
     "configuration" => @core,
     "continue" => @core,
-    "response_cache" => @core,
     "rewrite" => @core,
     "transform" => @core,
     "upstream" => @core

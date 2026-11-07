@@ -457,9 +457,15 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
       {{%{"type" => "cache"} = node, path}, index} ->
         unwritten_key_vars(flat, index, Map.get(node, "key"), "cache #{Node.id(node) || path}")
 
-      {{%{"plugin" => "response_cache"} = node, path}, index} ->
-        key = get_in(node, ["settings", "key"])
-        unwritten_key_vars(flat, index, key, "response cache #{Node.id(node) || path}")
+      {{%{"plugin" => _plugin} = node, path}, index} ->
+        case StepAnalysis.response_cache_settings(node) do
+          nil ->
+            []
+
+          settings ->
+            key = Map.get(settings, "key")
+            unwritten_key_vars(flat, index, key, "response cache #{Node.id(node) || path}")
+        end
 
       _other ->
         []
@@ -495,7 +501,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     caches =
       for node <-
             Map.get(sections, "before", []) |> Node.flatten("before") |> Enum.map(&elem(&1, 0)),
-          is_map(node) and Map.get(node, "plugin") == "response_cache",
+          is_map(node) and StepAnalysis.response_cache?(Map.get(node, "plugin")),
           do: Map.get(node, "id")
 
     closes = closes(sections)
@@ -697,7 +703,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
     caches =
       for {%{} = node, _path} <- flat,
-          Node.type(node) == :cache or Map.get(node, "plugin") == "response_cache",
+          Node.type(node) == :cache or StepAnalysis.response_cache?(Map.get(node, "plugin")),
           id = Node.id(node),
           do: id
 

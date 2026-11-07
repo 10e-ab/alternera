@@ -174,6 +174,53 @@ defmodule AlterneraProxy.Pipelines.StepAnalysis do
 
   def exchange_opener(_plugin), do: nil
 
+  @doc """
+  Whether a step of `plugin` (an id, string or atom, or a module) is a
+  response cache step: its plugin exports `cache_settings/1`
+  (`c:AlterneraProxy.Plugin.Provisional.ResponseCache.cache_settings/1`), and
+  the proxy's response cache looks it up and fills it.
+  """
+  @spec response_cache?(module() | String.t() | nil) :: boolean()
+  def response_cache?(plugin), do: response_cache_module(plugin) != nil
+
+  @doc """
+  The cache of a stored or prepared step (`node`, string or atom keys) whose
+  plugin is a response cache step (`response_cache?/1`), as a cache
+  container's settings with string keys; nil for any other node.
+  """
+  @spec response_cache_settings(term()) :: map() | nil
+  def response_cache_settings(%{} = node) do
+    plugin = Map.get(node, "plugin", Map.get(node, :plugin))
+
+    case is_binary(plugin) and response_cache_module(plugin) do
+      module when is_atom(module) and module not in [nil, false] ->
+        settings = Map.get(node, "settings", Map.get(node, :settings)) || %{}
+        module.cache_settings(Map.new(settings, fn {key, value} -> {to_string(key), value} end))
+
+      _other ->
+        nil
+    end
+  end
+
+  def response_cache_settings(_node), do: nil
+
+  defp response_cache_module(plugin) when is_binary(plugin) do
+    case PluginRegistry.fetch(plugin) do
+      {:ok, module} -> response_cache_module(module)
+      :error -> nil
+    end
+  end
+
+  defp response_cache_module(plugin) when is_atom(plugin) and not is_nil(plugin) do
+    cond do
+      Code.ensure_loaded?(plugin) and function_exported?(plugin, :cache_settings, 1) -> plugin
+      function_exported?(plugin, :__plugin__, 0) -> nil
+      true -> response_cache_module(Atom.to_string(plugin))
+    end
+  end
+
+  defp response_cache_module(_plugin), do: nil
+
   @doc "Whether `plugin` (as `exchange_opener/1` takes it) opens the rest of the exchange."
   @spec opener?(module() | String.t() | nil) :: boolean()
   def opener?(plugin), do: exchange_opener(plugin) != nil
