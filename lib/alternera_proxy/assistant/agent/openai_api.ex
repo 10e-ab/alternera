@@ -159,7 +159,7 @@ defmodule AlterneraProxy.Assistant.Agent.OpenaiApi do
 
   defp stream_error(%{error: nil}) do
     Logger.error("[Assistant] OpenAI-compatible API stream ended without a finish_reason")
-    {:error, {:stream, "the answer ended before it was complete"}}
+    {:error, {:stream, :cut_off}}
   end
 
   defp stream_error(%{error: error}) do

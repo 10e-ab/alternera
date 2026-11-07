@@ -833,6 +833,11 @@ here, and a shared API backend spends the installation's key.
   [files and commands](assistant.md#files-and-commands).
 - **Model provider API** takes a **Model** (a built-in default when blank), a
   default **Effort** (blank leaves the model's default) and an API key.
+  **Prompt caching**, on by default, marks what every step of a task
+  re-sends (the instructions, the tools, the conversation so far) for the
+  provider's cache, which reads it again at a fraction of the price and
+  sooner. Turn it off only for a gateway in front of the API that refuses
+  the cache fields. A tenant's own backend has the same switch.
 - **Chat completions API** takes a **Base URL**
   (the default hosted service when blank; `http://127.0.0.1:11434/v1`
   for a model server on the proxy's machine, or
@@ -847,6 +852,21 @@ here, and a shared API backend spends the installation's key.
   sends it the conversation, so it reaches whatever that machine
   reaches, internal hosts included. Point it only at a model service you
   trust.
+- **Tools**, on both API backends, picks the tool list the model is
+  offered: **All tools**, or **Compact**, the tools most tasks need, with
+  the rest found on demand. Compact makes the prompt about a fifth of the
+  size, which a model on the proxy's own machine answers far sooner.
+  **Default** picks Compact when the address is on the proxy's machine or
+  a private network (a loopback, private, shared or link-local address,
+  `localhost`, `host.docker.internal`, or a name ending in `.local`,
+  `.localhost`, `.internal` or `.lan`), and All tools otherwise.
+- **Context window**, on the chat completions backend, is the model's
+  context in tokens, as its server runs it (the proxy cannot ask it).
+  When set, old tool results are cleared once what the assistant sends
+  passes 60% of it, one tool result is cut at a sixteenth of it (at
+  least 16 KB), and a conversation's **Context** shows a percentage.
+  Empty keeps the defaults: clearing at about 40,000 tokens and results
+  up to 100 KB. A tenant's own backend has the same field.
 
 A key field is never filled in again after a save: the card says a key is
 stored, and **Remove the stored key** removes it; leaving the field blank

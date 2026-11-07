@@ -4,9 +4,23 @@ defmodule AlterneraProxy.Mcp.TestGuide do
   document an agent reads and the operations it may send
   (`AlterneraProxy.Testing.TestDocument`). The loop itself is the
   pipelines' (`PipelineGuide.editing/0`).
+
+  `brief/0` is what `get_test_guide` returns: how to write a mock or a spy
+  (the condition rows, a mock's answer and its `response_script`, a spy's
+  assertions), written for a model to copy from as the Script brief is for
+  a pipeline step. The text is `docs/test_brief.md`; its examples are run
+  by `test/unit/mcp/test_brief_test.exs`, so they do what it says.
   """
 
   alias AlterneraProxy.Testing.TestDocument
+
+  @brief_path Path.join(__DIR__, "docs/test_brief.md")
+  @external_resource @brief_path
+  @brief File.read!(@brief_path)
+
+  @doc "How to write a mock or a spy, as markdown."
+  @spec brief() :: String.t()
+  def brief, do: @brief
 
   @doc "Working together on a test: the document and its operations."
   @spec editing() :: String.t()

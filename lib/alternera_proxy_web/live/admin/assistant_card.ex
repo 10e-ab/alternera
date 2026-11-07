@@ -5,8 +5,8 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
   conversation retention and the backends
   (`AlterneraProxy.Assistant.Backends`): per backend a switch and its status
   (`Backends.problem/1`; for the coding agent what detection found,
-  `AlterneraProxy.Assistant.Availability`), the Anthropic model, effort and
-  key, the OpenAI-compatible base URL, model, reasoning and key, and the
+  `AlterneraProxy.Assistant.Availability`), the Anthropic model, effort, tool list and
+  key, the OpenAI-compatible base URL, model, reasoning, tool list and key, and the
   default backend. All saved with one `SystemSettings.put_assistant/1`
   call, which gets the whole `backends` map (each backend's stored config
   with the form's fields put over it, so a key the form does not show
@@ -73,6 +73,11 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
   @effort_options [{"", "The model's default"} | Backends.efforts("anthropic_api")]
   @reasoning_options [{"", "The model's default"} | Backends.efforts("openai_api")]
 
+  # The tool list each API backend offers its model (`Backends.tool_profiles/1`):
+  # the default (no value: compact on a local server), compact or every tool.
+  @anthropic_tool_options Backends.tool_profiles("anthropic_api")
+  @openai_tool_options Backends.tool_profiles("openai_api")
+
   # Backend id => {key form field, clear form field, its environment variable}
   @api_key_fields %{
     "anthropic_api" =>
@@ -87,7 +92,9 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
      |> assign(:initialized, false)
      |> assign(:assistant_form_version, 0)
      |> assign(:effort_options, @effort_options)
-     |> assign(:reasoning_options, @reasoning_options)}
+     |> assign(:reasoning_options, @reasoning_options)
+     |> assign(:anthropic_tool_options, @anthropic_tool_options)
+     |> assign(:openai_tool_options, @openai_tool_options)}
   end
 
   @impl true
@@ -312,10 +319,14 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
         "anthropic_api_enabled" => to_string(Backends.enabled?("anthropic_api")),
         "anthropic_api_model" => string_value(anthropic["model"]),
         "anthropic_api_effort" => string_value(anthropic["effort"]),
+        "anthropic_api_tools" => string_value(anthropic["tools"]),
+        "anthropic_api_prompt_caching" => to_string(anthropic["prompt_caching"] != false),
         "openai_api_enabled" => to_string(Backends.enabled?("openai_api")),
         "openai_api_base_url" => string_value(openai["base_url"]),
         "openai_api_model" => string_value(openai["model"]),
         "openai_api_effort" => string_value(openai["effort"]),
+        "openai_api_tools" => string_value(openai["tools"]),
+        "openai_api_context_window" => context_window_value(openai["context_window"]),
         "clear_anthropic_api_key" => "false",
         "clear_openai_api_key" => "false"
       }),
@@ -374,6 +385,38 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
       :openai_api_effort,
       "is not a known reasoning setting"
     )
+    |> put_error_if(
+      Backends.parse_context_window(params["openai_api_context_window"]) == :error,
+      :openai_api_context_window,
+      "must be a whole number of tokens from 2,048 to 10,000,000"
+    )
+    |> put_error_if(
+      Map.has_key?(params, "anthropic_api_tools") and
+        params["anthropic_api_tools"] not in Enum.map(@anthropic_tool_options, &elem(&1, 0)),
+      :anthropic_api_tools,
+      "is not a known tool list"
+    )
+    |> put_error_if(
+      Map.has_key?(params, "openai_api_tools") and
+        params["openai_api_tools"] not in Enum.map(@openai_tool_options, &elem(&1, 0)),
+      :openai_api_tools,
+      "is not a known tool list"
+    )
+  end
+
+  # The switch as the form sends it: the box's "true" or its hidden
+  # "false"; a submit without the field keeps what is stored.
+  defp prompt_caching("true"), do: %{"prompt_caching" => true}
+  defp prompt_caching("false"), do: %{"prompt_caching" => false}
+  defp prompt_caching(_value), do: %{}
+
+  # The window as the form shows it, and as it is stored: tokens or nil.
+  defp context_window_value(tokens) when is_integer(tokens), do: Integer.to_string(tokens)
+  defp context_window_value(_tokens), do: ""
+
+  defp context_window(value) do
+    {:ok, tokens} = Backends.parse_context_window(value)
+    tokens
   end
 
   defp put_error_if(errors, true, field, message), do: Map.put(errors, field, message)
@@ -445,12 +488,20 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
       |> put_backend("claude_code", claude_code_config(params))
       |> put_backend(
         "anthropic_api",
-        shared_config(params, "anthropic_api", %{
-          "enabled" => params["anthropic_api_enabled"] == "true",
-          "model" => trimmed(params["anthropic_api_model"]),
-          "effort" => trimmed(params["anthropic_api_effort"]),
-          "models" => model_list(params["anthropic_api_models"])
-        })
+        shared_config(
+          params,
+          "anthropic_api",
+          Map.merge(
+            %{
+              "enabled" => params["anthropic_api_enabled"] == "true",
+              "model" => trimmed(params["anthropic_api_model"]),
+              "effort" => trimmed(params["anthropic_api_effort"]),
+              "tools" => trimmed(params["anthropic_api_tools"]),
+              "models" => model_list(params["anthropic_api_models"])
+            },
+            prompt_caching(params["anthropic_api_prompt_caching"])
+          )
+        )
       )
       |> put_backend(
         "openai_api",
@@ -459,6 +510,8 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
           "base_url" => trimmed(params["openai_api_base_url"]),
           "model" => trimmed(params["openai_api_model"]),
           "effort" => trimmed(params["openai_api_effort"]),
+          "tools" => trimmed(params["openai_api_tools"]),
+          "context_window" => context_window(params["openai_api_context_window"]),
           "models" => model_list(params["openai_api_models"])
         })
       )

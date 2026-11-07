@@ -6,19 +6,34 @@ defmodule AlterneraProxy.DataMasker do
   id: the tenant whose mask lists apply, or `:unmasked` for a viewer who may
   see the recorded values (`AlterneraProxy.MaskingAccess.scope/2` decides).
   Under `:unmasked` the data comes back as it is stored.
+
+  `{:tokens, tenant_id}` masks what the tenant's scope masks, each value as
+  its token (`AlterneraProxy.MaskToken`) in place of `**********`: the scope
+  a pipeline test is shown under, where a viewer must tell two hidden values
+  apart (`tokenized/2`).
   """
 
   require Logger
 
   alias AlterneraProxy.BodyPatterns
   alias AlterneraProxy.BodyStorage
+  alias AlterneraProxy.MaskToken
   alias AlterneraProxy.Settings
   alias AlterneraProxy.Settings.Defaults
 
   @mask_value Defaults.mask_value()
 
   @typedoc "The tenant whose masking applies, or `:unmasked` for none."
-  @type scope :: Ash.UUID.t() | String.t() | nil | :unmasked
+  @type scope :: Ash.UUID.t() | String.t() | nil | :unmasked | {:tokens, String.t() | nil}
+
+  @doc """
+  `scope` with its masked values shown as tokens: `{:tokens, tenant_id}`,
+  or `:unmasked` as it is.
+  """
+  @spec tokenized(scope(), String.t() | nil) :: scope()
+  def tokenized(:unmasked, _tenant_id), do: :unmasked
+  def tokenized({:tokens, _tenant} = scope, _tenant_id), do: scope
+  def tokenized(_scope, tenant_id), do: {:tokens, tenant_id}
 
   @doc """
   Mask headers based on current settings.
@@ -32,6 +47,9 @@ defmodule AlterneraProxy.DataMasker do
   def mask_headers(headers, tenant_id \\ nil)
 
   def mask_headers(headers, :unmasked), do: headers
+
+  def mask_headers(headers, {:tokens, tenant_id}) when is_map(headers),
+    do: mask_map_values(headers, Settings.get_mask_headers(tenant_id), token_fun(tenant_id))
 
   def mask_headers(headers, tenant_id) when is_map(headers) do
     mask_headers_list = Settings.get_mask_headers(tenant_id)
@@ -53,6 +71,14 @@ defmodule AlterneraProxy.DataMasker do
 
   def mask_query_params(query_params, :unmasked), do: query_params
 
+  def mask_query_params(query_params, {:tokens, tenant_id}) when is_map(query_params) do
+    mask_map_values(
+      query_params,
+      Settings.get_mask_query_params(tenant_id),
+      token_fun(tenant_id)
+    )
+  end
+
   def mask_query_params(query_params, tenant_id) when is_map(query_params) do
     mask_query_params_list = Settings.get_mask_query_params(tenant_id)
     mask_map_values(query_params, mask_query_params_list)
@@ -62,7 +88,15 @@ defmodule AlterneraProxy.DataMasker do
 
   # Private helper functions
 
-  defp mask_map_values(data_map, mask_keys) when is_map(data_map) and is_list(mask_keys) do
+  defp token_fun(tenant_id), do: &token_of(tenant_id, &1)
+
+  defp token_of(tenant_id, value) when is_binary(value), do: MaskToken.token(tenant_id, value)
+  defp token_of(_tenant_id, _value), do: @mask_value
+
+  defp mask_map_values(data_map, mask_keys, replace \\ fn _value -> @mask_value end)
+
+  defp mask_map_values(data_map, mask_keys, replace)
+       when is_map(data_map) and is_list(mask_keys) do
     # Normalize mask keys to lowercase for case-insensitive comparison
     normalized_mask_keys = Enum.map(mask_keys, &String.downcase/1)
 
@@ -72,7 +106,7 @@ defmodule AlterneraProxy.DataMasker do
 
       masked_value =
         if normalized_key in normalized_mask_keys do
-          @mask_value
+          replace.(value)
         else
           value
         end
@@ -81,7 +115,7 @@ defmodule AlterneraProxy.DataMasker do
     end)
   end
 
-  defp mask_map_values(data_map, _mask_keys), do: data_map
+  defp mask_map_values(data_map, _mask_keys, _replace), do: data_map
 
   @doc """
   Mask data in request/response bodies based on regex patterns.
@@ -93,6 +127,15 @@ defmodule AlterneraProxy.DataMasker do
       "grant_type=client_credentials&client_secret=**********&scope=read"
   """
   def mask_body(body, tenant_id \\ nil)
+
+  def mask_body(body, {:tokens, tenant_id}) when is_binary(body) do
+    BodyPatterns.substitute(
+      body,
+      body_patterns(tenant_id),
+      token_fun(tenant_id),
+      "[DataMasker] Mask regex failed to compile; body shown UNMASKED."
+    )
+  end
 
   def mask_body(body, tenant_id) when is_binary(body) do
     mask_body_with_patterns(body, body_patterns(tenant_id))
@@ -106,6 +149,7 @@ defmodule AlterneraProxy.DataMasker do
   """
   @spec body_patterns(scope()) :: [String.t()]
   def body_patterns(:unmasked), do: []
+  def body_patterns({:tokens, tenant_id}), do: body_patterns(tenant_id)
   def body_patterns(tenant_id), do: Settings.get_mask_body_patterns(tenant_id)
 
   @doc """
@@ -315,6 +359,10 @@ defmodule AlterneraProxy.DataMasker do
   """
   def mask_url_query(url, :unmasked), do: url
 
+  def mask_url_query(url, {:tokens, tenant_id}) when is_binary(url) do
+    replace_query_values(url, Settings.get_mask_query_params(tenant_id), token_fun(tenant_id))
+  end
+
   def mask_url_query(url, tenant_id) when is_binary(url) do
     replace_query_values(url, Settings.get_mask_query_params(tenant_id), @mask_value)
   end
@@ -328,7 +376,8 @@ defmodule AlterneraProxy.DataMasker do
   and any `#fragment` kept. `AlterneraProxy.DataRedactor.redact_url_query/2`
   shares it.
   """
-  @spec replace_query_values(term(), [String.t()], String.t()) :: term()
+  @spec replace_query_values(term(), [String.t()], String.t() | (String.t() -> String.t())) ::
+          term()
   def replace_query_values(url, [_ | _] = names, replacement) when is_binary(url),
     do: replace_url_query_with(url, MapSet.new(names, &String.downcase/1), replacement)
 
@@ -440,13 +489,73 @@ defmodule AlterneraProxy.DataMasker do
 
   defp replace_query_pair(pair, names, replacement) do
     case :binary.split(pair, "=") do
-      [name, _value] ->
-        if masked_param_name?(name, names), do: name <> "=" <> replacement, else: pair
+      [name, value] ->
+        if masked_param_name?(name, names),
+          do: name <> "=" <> replacement_for(replacement, value),
+          else: pair
 
       [_name_only] ->
         pair
     end
   end
+
+  defp replacement_for(replace, value) when is_function(replace, 1), do: replace.(value)
+  defp replacement_for(replacement, _value), do: replacement
+
+  @doc """
+  The values `scope` hides in `data`, each as it is stored: what a token
+  shown under `{:tokens, tenant_id}` stands for (`MaskToken.dictionary/2`).
+  `data` is `{:headers, map}`, `{:query_params, map}`, `{:url, url}` or
+  `{:body, text}`; anything else hides nothing. A query value is given as
+  the URL holds it, percent-encoded.
+  """
+  @spec hidden_values({atom(), term()}, scope()) :: [String.t()]
+  def hidden_values(_data, :unmasked), do: []
+  def hidden_values(data, {:tokens, tenant_id}), do: hidden_values(data, tenant_id)
+
+  def hidden_values({:headers, headers}, tenant_id) when is_map(headers),
+    do: hidden_map_values(headers, Settings.get_mask_headers(tenant_id))
+
+  def hidden_values({:query_params, params}, tenant_id) when is_map(params),
+    do: hidden_map_values(params, Settings.get_mask_query_params(tenant_id))
+
+  def hidden_values({:url, url}, tenant_id) when is_binary(url) do
+    names = MapSet.new(Settings.get_mask_query_params(tenant_id), &String.downcase/1)
+
+    with [_base, rest] <- :binary.split(url, "?"),
+         [query | _fragment] <- :binary.split(rest, "#") do
+      for pair <- String.split(query, "&"),
+          [name, value] <- [:binary.split(pair, "=")],
+          masked_param_name?(name, names),
+          do: value
+    else
+      _no_query -> []
+    end
+  end
+
+  def hidden_values({:body, body}, tenant_id) when is_binary(body) do
+    if String.valid?(body),
+      do:
+        BodyPatterns.matched_values(
+          body,
+          body_patterns(tenant_id),
+          "[DataMasker] Mask regex failed to compile; its values get no token."
+        ),
+      else: []
+  end
+
+  def hidden_values(_data, _tenant_id), do: []
+
+  defp hidden_map_values(map, mask_keys) when is_list(mask_keys) do
+    keys = MapSet.new(mask_keys, &String.downcase/1)
+
+    for {key, value} <- map,
+        is_binary(value),
+        MapSet.member?(keys, String.downcase(to_string(key))),
+        do: value
+  end
+
+  defp hidden_map_values(_map, _mask_keys), do: []
 
   defp masked_param_name?(name, names) do
     decoded =

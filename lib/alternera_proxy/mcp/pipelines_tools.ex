@@ -21,6 +21,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
   alias AlterneraProxy.Mcp.DraftGuard
   alias AlterneraProxy.Mcp.ErrorLog
   alias AlterneraProxy.Mcp.PipelineGuide
+  alias AlterneraProxy.Mcp.PipelineTextTools
   alias AlterneraProxy.Partition.UUIDv7
   alias AlterneraProxy.Pipelines.ApiActions
   alias AlterneraProxy.Pipelines.Callers
@@ -28,6 +29,17 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
   alias AlterneraProxy.Pipelines.ReleaseApi
   alias AlterneraProxy.Proxy.TrafficQuery
   alias AlterneraProxy.Testing.PipelineTestApi
+
+  @tests_argument """
+  Pipeline tests as YAML, a list:
+  - name: sends X-Env
+    request: {method: GET, url: http://api.example/orders/1}
+    answers: [{kind: upstream, status_code: 200, response_body: '{"id":1}'}]
+    expectations:
+      assertions:
+        - {type: request_header, header_name: X-Env, operator: equals, value: staging}
+  request is what the client sends; answers what the upstream returns (default 200 {}). Or exchange: <id> in place of both, a recorded exchange's. Assertion types: request_header, request_url, request_body, response_header, status_code, response_body; operators equals, contains, exists, not_exists (response_body: not_contains). A value masked:… stands for that masked value.
+  """
 
   @private_argument "true for a pipeline that runs only when another pipeline calls it (a Call step or Lua pipeline.call): it matches no request, whatever its host and conditions. Give it labels host (the host of its callers) and path [private]; do not imitate this with a fake or .invalid host or a condition that can never match"
 
@@ -207,11 +219,11 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       end
 
       argument :parameters, {:array, :map} do
-        description ~s|The pipeline's parameters, like a function signature, in order: [{"name", "required": true or false (default false), "type": "text" (default), "number", "boolean" or "json", "kind": "input" (default) or "inner", "default": what an omitted optional one gets, "description"}], at most 32, each name once; both kinds are read as input (${input.<name>}, {"in": "input", "name": ...}, an input condition, Lua input.<name>), and a step may read only declared names. An input parameter is passed by a caller (a Call step's inputs, Lua pipeline.call): a caller passing another name or an inner parameter is refused at its save, one omitting a required one is warned about; at run time defaults are filled and values converted before any step runs, and a missing required one fails the Call with input_error. An inner parameter (only on a pipeline whose Implementation is a Continue) is filled by the pipelines inside it with a To row to {"in": "outer", "name": ...} and read only once the pipelines inside have answered (in After, On error, or a catch around the Continue), as written or else its default; save refuses an inner pipeline writing a name no wrapper around it declares and warns about an endpoint that matches and does not fill a required one; at run time, when the response comes back from an endpoint that fills any of them, a required one missing or of the wrong type fails the Continue with input_error before the After runs. Omit or [] to declare nothing (any input is passed through)|
+        description ~s|The pipeline's parameters, in order: [{"name", "required": true or false, "type": "text", "number", "boolean" or "json", "kind": "input" or "inner", "default", "description"}]; what each kind means and what a save checks: get_pipeline_guide topic "parameters". Omit or [] to declare nothing|
       end
 
       argument :context, {:array, :map} do
-        description ~s|The context this pipeline owns (spec 063), in order: [{"name", "type": "text" (default), "number", "boolean" or "json", "description"}], at most 32, each name once, none also a parameter. The pipeline writes a name once, with a To row (or a target) to {"in": "context", "name": ...} from a Before step on the request head (not one that reads the request body), converted to its type; a second write of a set name fails the step. Every pipeline entered after it in the cascade, the pipelines they call and its own later steps read it as ${context.<name>}, {"in": "context", "name": ...} (optional path), a context condition and Lua context.<name>; a pipeline entered before it reads missing. Save refuses writing an undeclared name, writing outside Before, two steps writing one name (two branches of one choice may), a read of a name no pipeline of the tenant declares, and a name a pipeline around or inside it declares too; it warns about a read no pipeline around it (or around a caller) declares. Omit or [] to declare none|
+        description ~s|The context this pipeline owns, in order: [{"name", "type": "text", "number", "boolean" or "json", "description"}], written once from Before and read by the pipelines after it; the rules: get_pipeline_guide topic "context". Omit or [] to declare none|
       end
 
       argument :deadline_ms, :integer do
@@ -311,7 +323,8 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       Create a pipeline that matches requests like a recorded HTTP exchange:
       the exchange's host as the host pattern, a method and a path condition
       (no query), and no steps; add them with update_pipeline. The exchange
-      needs no response.
+      needs no response. To write the pipeline with a test of the
+      exchange, use get_pipeline_text with exchange_id instead.
       """
 
       argument :exchange_id, :string do
@@ -424,11 +437,11 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       end
 
       argument :parameters, {:array, :map} do
-        description "Replacement parameters (the whole list, see create_pipeline); omit to keep them, [] to declare none"
+        description "Replacement parameters, the whole list as create_pipeline takes it; omit to keep them, [] to declare none"
       end
 
       argument :context, {:array, :map} do
-        description "Replacement context declarations (the whole list, see create_pipeline); omit to keep them, [] to declare none"
+        description "Replacement context declarations, the whole list as create_pipeline takes it; omit to keep them, [] to declare none"
       end
 
       argument :deadline_ms, :integer do
@@ -507,7 +520,8 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
                          rule.tenant_id,
                          :pipeline,
                          rule.id,
-                         input.arguments[:force] == true
+                         input.arguments[:force] == true,
+                         actor
                        ) do
                   case Ash.update(rule, attrs, update_opts) do
                     {:ok, updated_pipeline} ->
@@ -785,8 +799,13 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
         description "The context the pipelines around this one wrote (spec 063), name to value: every step of the previewed pipeline reads it as context.<name>. Leave out the names the pipeline itself writes, or its write fails as a second write"
       end
 
+      argument :text, :string do
+        description "The pipeline as YAML text (the form get_pipeline_text returns), in place of the fields above: preview a text before save_pipeline_text. The MCP tool's own; the JSON:API route has no text"
+      end
+
       run fn input, context ->
-        ApiActions.preview(input.arguments, context)
+        with {:ok, arguments} <- PipelineTextTools.preview_arguments(input.arguments, context),
+             do: ApiActions.preview(arguments, context)
       end
     end
 
@@ -881,12 +900,89 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
     action :get_pipeline_guide, :string do
       description """
       The pipeline format as text, built from the code that enforces it
-      (`Mcp.PipelineGuide.format/0`): what create_pipeline and
+      (`Mcp.PipelineGuide.guide/1`): what create_pipeline and
       update_pipeline take. Kept out of create_pipeline's description so a
-      client does not carry it in every request.
+      client does not carry it in every request. Without a topic, the core
+      and an index of the topics; with one, that part. "all" (the whole
+      format) is accepted but not named to the model: see `guide/1`.
       """
 
-      run fn _input, _context -> {:ok, PipelineGuide.format()} end
+      argument :topic, :string do
+        description ~s[A topic from the core's index, or a plugin id ("script" adds a Lua brief)]
+      end
+
+      run fn input, _context -> PipelineGuide.guide(input.arguments[:topic]) end
+    end
+
+    action :get_pipeline_text, :map do
+      description """
+      A pipeline as YAML text (`Mcp.PipelineTextTools`), the text the
+      flow's Text layout shows: much smaller than get_pipeline's JSON.
+      Returns text, pipeline_id, updated_at and tests: its pipeline tests as
+      text (name, request, expectations); with none, tests_template, one
+      to fill in and pass as tests. With
+      exchange_id (and no pipeline_id): a new pipeline that matches requests
+      like that exchange, a test drawn from it in tests, and the exchange's
+      request and recorded answers. Start there when the user starts from
+      an exchange.
+      """
+
+      argument :pipeline_id, :uuid
+
+      argument :exchange_id, :uuid do
+        description "A recorded exchange to start from: the test's request and answers"
+      end
+
+      run fn input, context -> PipelineTextTools.get(input.arguments, context) end
+    end
+
+    action :check_pipeline_text, :map do
+      description """
+      Checks a pipeline's YAML text as save_pipeline_text would save it,
+      without saving: each problem on the line it is about. Then runs the
+      pipeline's tests on the text, the stored ones and those in tests, and
+      returns tests_passed and each test's outcome and failures. Write a
+      test of what the user asked for in tests and check until it passes.
+      """
+
+      argument :text, :string do
+        allow_nil? false
+      end
+
+      argument :pipeline_id, :uuid
+
+      argument :tests, :string do
+        description @tests_argument
+      end
+
+      run fn input, context -> PipelineTextTools.check(input.arguments, context) end
+    end
+
+    action :save_pipeline_text, :map do
+      description """
+      Saves a pipeline's whole YAML text, as a new pipeline or over
+      pipeline_id, through create_pipeline or update_pipeline after the
+      same check check_pipeline_text runs. With tests, it runs them and the
+      stored tests first, saves nothing unless all pass, then saves the
+      tests written in tests (a test named like a stored one replaces the
+      fields it gives).
+      """
+
+      argument :text, :string do
+        allow_nil? false
+      end
+
+      argument :pipeline_id, :uuid
+
+      argument :tests, :string do
+        description "The tests as check_pipeline_text takes them, the ones it passed"
+      end
+
+      argument :expected_updated_at, :string
+
+      argument :force, :boolean
+
+      run fn input, context -> PipelineTextTools.save(input.arguments, context) end
     end
 
     action :describe_pipelines, :map do
@@ -899,11 +995,22 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
       values) and vocabulary (location kinds with the sections a step may
       read and write them in, the condition types and operators for
       matches, branches and catches, the error types, the limits). Call it
-      before create_pipeline; validate_pipeline then checks the result. The
-      same as GET /tenants/:tenant_id/pipelines/describe.
+      before create_pipeline; validate_pipeline then checks the result.
+      Without arguments the same as GET /tenants/:tenant_id/pipelines/describe;
+      `plugin` narrows it to that plugin's entry and `vocabulary` to the
+      vocabulary, so a client reads a few kilobytes instead of the whole
+      catalogue.
       """
 
-      run fn _input, _context -> {:ok, Catalogue.describe()} end
+      argument :plugin, :string do
+        description "One plugin's id: only its entry (settings, phases, sections)"
+      end
+
+      argument :vocabulary, :boolean do
+        description "true: only the vocabulary (locations, conditions, error types, limits)"
+      end
+
+      run fn input, _context -> describe(input.arguments) end
     end
 
     action :list_pipeline_plugins, {:array, :map} do
@@ -1585,6 +1692,8 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
              :describe_pipelines,
              :list_pipeline_plugins,
              :get_pipeline_guide,
+             :get_pipeline_text,
+             :check_pipeline_text,
              :list_pipeline_releases,
              :export_pipeline_release
            ]) do
@@ -1602,6 +1711,7 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
              :create_pipeline,
              :create_pipeline_from_exchange,
              :update_pipeline,
+             :save_pipeline_text,
              :delete_pipeline,
              :compile_pipelines,
              :activate_compiled_pipelines,
@@ -1651,6 +1761,25 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
   end
 
   # Private helper functions
+
+  # describe_pipelines: the whole catalogue, one plugin's entry, or the
+  # vocabulary alone.
+  defp describe(%{plugin: id}) when is_binary(id) and id != "" do
+    %{plugins: plugins} = Catalogue.describe()
+
+    case Enum.find(plugins, &(&1.id == id)) do
+      nil ->
+        {:error,
+         "There is no plugin #{inspect(id)}. Plugins: " <>
+           Enum.map_join(plugins, ", ", & &1.id) <> "."}
+
+      plugin ->
+        {:ok, %{plugins: [plugin]}}
+    end
+  end
+
+  defp describe(%{vocabulary: true}), do: {:ok, Map.take(Catalogue.describe(), [:vocabulary])}
+  defp describe(_arguments), do: {:ok, Catalogue.describe()}
 
   # Compiled-pipelines is a licensed feature. MCP actions that activate a compiled
   # version do so via a SystemActor (bypassing authorization), so gate them

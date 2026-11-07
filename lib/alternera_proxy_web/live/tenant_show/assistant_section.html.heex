@@ -208,6 +208,54 @@
                 />
               </div>
 
+              <div class="max-w-xs">
+                <.input
+                  id={"tenant-assistant-#{id}-tools"}
+                  type="select"
+                  field={@form[:"#{id}_tools"]}
+                  label="Tools"
+                  options={@tool_options[id]}
+                />
+              </div>
+              <p class="-mt-2 text-xs text-gray-500 dark:text-gray-300">
+                Compact offers the tools most tasks need and finds the rest on demand: about a
+                fifth of the prompt, for a local model. Default picks Compact when the address is
+                on this machine or a private network, All tools otherwise.
+              </p>
+
+              <div :if={Backends.prompt_caching?(id)}>
+                <.input
+                  id={"tenant-assistant-#{id}-prompt-caching"}
+                  type="checkbox"
+                  field={@form[:"#{id}_prompt_caching"]}
+                  label="Prompt caching"
+                />
+                <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+                  Each step of a task re-sends the instructions, the tools and the conversation so
+                  far; cached, the provider reads them again at a fraction of the price and sooner.
+                  Turn it off only for a gateway in front of the API that refuses the cache fields.
+                </p>
+              </div>
+
+              <div :if={Backends.context_window?(id)} class="max-w-xs">
+                <.input
+                  id={"tenant-assistant-#{id}-context-window"}
+                  field={@form[:"#{id}_context_window"]}
+                  label="Context window"
+                  placeholder="65536"
+                  autocomplete="off"
+                />
+              </div>
+              <p
+                :if={Backends.context_window?(id)}
+                class="-mt-2 text-xs text-gray-500 dark:text-gray-300"
+              >
+                The model's context in tokens, as its server is set to run it. When set, old tool
+                results are cleared at 60% of it, one tool result is cut at a sixteenth of it, and
+                the conversation shows how full it is. Empty keeps the defaults: clearing at about
+                40,000 tokens and results up to 100 KB.
+              </p>
+
               <div>
                 <div id={"tenant-assistant-#{id}-key-wrap-#{@form_version}"} phx-update="ignore">
                   <.input
@@ -382,6 +430,20 @@
                     id,
                     backend_config(@config, id)["effort"]
                   )}
+                </span>
+                <span
+                  :if={(backend_config(@config, id)["tools"] || "") != ""}
+                  id={"tenant-assistant-#{id}-tools-summary"}
+                  class="text-xs text-gray-500 dark:text-gray-300"
+                >
+                  Tools: {tool_profile_label(id, backend_config(@config, id)["tools"])}
+                </span>
+                <span
+                  :if={is_integer(backend_config(@config, id)["context_window"])}
+                  id={"tenant-assistant-#{id}-context-window-summary"}
+                  class="text-xs text-gray-500 dark:text-gray-300"
+                >
+                  Context window: {backend_config(@config, id)["context_window"]} tokens
                 </span>
                 <span
                   :if={key_set?(@config, id)}

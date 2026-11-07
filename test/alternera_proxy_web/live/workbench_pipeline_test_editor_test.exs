@@ -176,6 +176,28 @@ defmodule AlterneraProxyWeb.WorkbenchPipelineTestEditorTest do
     assert PipelineTests.run(saved, ctx.tenant.id).outcome == :passed
   end
 
+  # LiveView sends a select's phx-change only from inside a form; outside
+  # one the browser throws and the row never changes (a test cannot see
+  # that, so it checks the select sits in the form).
+  test "an assertion's type and operator change from inside a form", ctx do
+    view = ctx.conn |> log_in_user(ctx.admin) |> mount_workbench()
+    open(view, "pipeline-test:new?pipeline=#{ctx.pipeline.id}")
+    select_tab(view, "expectations")
+
+    view |> element("#p0-pte-expectations-form button", "+ Add Assertion") |> render_click()
+    type = "#p0-pte-expectations-form select[name='assertion_type__0']"
+    assert has_element?(view, type)
+
+    view |> element(type) |> render_change(%{"assertion_type__0" => "response_body"})
+
+    assert has_element?(
+             view,
+             "#p0-pte-expectations-form select[name='assertion_operator__0'] " <>
+               "option[value='not_contains']",
+             "Does Not Contain"
+           )
+  end
+
   test "a saved test edited: a new answer fails, its result taken passes, and it saves", ctx do
     test = saved_test(ctx)
     [upstream] = Enum.filter(test.stubs, &(&1.kind == :upstream))

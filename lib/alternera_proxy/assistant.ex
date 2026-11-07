@@ -15,7 +15,7 @@ defmodule AlterneraProxy.Assistant do
 
   use AlterneraProxy.DomainBoundary,
     top_level?: true,
-    deps: [AlterneraProxy, AlterneraProxy.{Editing, Observatory, Pipelines, Proxy}],
+    deps: [AlterneraProxy, AlterneraProxy.{Editing, ExportImport, Observatory, Pipelines, Proxy}],
     exports: :all
 
   use Ash.Domain,

@@ -135,10 +135,17 @@ defmodule AlterneraProxy.Pipelines.TestRun do
   # A run never outlives its cap, nor takes its caller down with it: it
   # runs unlinked, and an exception, a throw or an exit in it is its
   # error result. The task may be killed by a step's timeout
-  # (`Pipelines.StepWatchdog`): the run's error then names the step.
+  # (`Pipelines.StepWatchdog`): the run's error then names the step. The
+  # task reads the caller's settings cache: under test that is an isolated
+  # instance named in the caller's process dictionary, and without it the
+  # run read the empty global one (body transformations off, so every body
+  # step failed body_unavailable).
   defp guarded(fun, timeout_ms) do
+    pdict = AlterneraProxy.SettingsCache.instance_pdict_entries()
+
     task =
       Task.Supervisor.async_nolink(AlterneraProxy.TaskSupervisor, fn ->
+        Enum.each(pdict, fn {key, value} -> Process.put(key, value) end)
         StepWatchdog.enable()
         safe(fun)
       end)
@@ -689,7 +696,9 @@ defmodule AlterneraProxy.Pipelines.TestRun do
       _forwarded_or_failed ->
         %{
           outcome: :stopped_matching,
-          detail: %{pipeline_id: owner_id, condition: failing_condition(test, owner_id)},
+          detail:
+            %{pipeline_id: owner_id, condition: failing_condition(test, owner_id)}
+            |> put_ran_first(run.applied),
           observed: observed
         }
     end
@@ -844,6 +853,18 @@ defmodule AlterneraProxy.Pipelines.TestRun do
     do: Enum.find(pipelines, &(to_string(id_of(&1)) == to_string(id)))
 
   defp id_of(pipeline), do: Map.get(pipeline, :id) || Map.get(pipeline, :pipeline_id)
+
+  # When the owner's own conditions hold, the pipelines that ran are why it
+  # did not: one of them forwarded the request before the owner's turn.
+  defp put_ran_first(%{condition: nil} = detail, [_ | _] = applied),
+    do:
+      Map.put(
+        detail,
+        :ran_first,
+        Enum.map(applied, &(Map.get(&1, :name) || to_string(Runner.pipeline_id(&1))))
+      )
+
+  defp put_ran_first(detail, _applied), do: detail
 
   defp name_of(applied, id) do
     Enum.find_value(applied, fn pipeline ->

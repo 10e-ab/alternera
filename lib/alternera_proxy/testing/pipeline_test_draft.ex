@@ -97,6 +97,27 @@ defmodule AlterneraProxy.Testing.PipelineTestDraft do
     }
   end
 
+  @doc """
+  A new test's draft from what `PipelineTestFromExchange.parts/3` takes from
+  an exchange: its name, the request as the client sent it, and an answer
+  for the upstream and each recorded call. It is `from_test/1` of the test
+  those parts make, unsaved, with each answer new (no stored id). A binary
+  answer comes as `binary` without its body, which a draft does not hold.
+  """
+  @spec from_exchange_parts(map()) :: t()
+  def from_exchange_parts(%{name: name, input: input, stubs: stubs}) do
+    %PipelineTest{
+      name: name,
+      enabled: true,
+      input: input,
+      stubs: Enum.map(stubs, &struct(PipelineTestStub, &1))
+    }
+    |> from_test()
+    |> Map.update!("stubs", fn drafts ->
+      Enum.map(drafts, &Map.merge(&1, %{"key" => Ecto.UUID.generate(), "id" => nil}))
+    end)
+  end
+
   defp draft_input(input) do
     %{
       "method" => input["method"] || "GET",

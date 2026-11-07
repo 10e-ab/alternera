@@ -420,6 +420,118 @@ defmodule AlterneraProxyWeb.AdminSystemTabAssistantTest do
       assert has_element?(view, "#system-assistant-anthropic-key[value='']")
     end
 
+    test "each API backend's tool list is saved, loaded back and cleared", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @path)
+      assert has_element?(view, "#system-assistant-anthropic-tools option[value='compact']")
+      assert has_element?(view, "#system-assistant-openai-tools option[value='compact']")
+
+      submit(view, %{"anthropic_api_tools" => "compact", "openai_api_tools" => "compact"})
+
+      assert_push_event(view, "notification", %{type: "success"})
+      saved = SystemSettings.assistant()
+      assert saved.backends["anthropic_api"]["tools"] == "compact"
+      assert saved.backends["openai_api"]["tools"] == "compact"
+      assert Backends.api_config("openai_api").tools == "compact"
+
+      {:ok, view, _html} = live(conn, @path)
+
+      assert has_element?(
+               view,
+               "#system-assistant-openai-tools option[value='compact'][selected]"
+             )
+
+      submit(view, %{
+        "anthropic_api_tools" => "",
+        "openai_api_tools" => "",
+        "openai_api_base_url" => "http://127.0.0.1:11434/v1"
+      })
+
+      saved = SystemSettings.assistant()
+      assert saved.backends["anthropic_api"]["tools"] in [nil, ""]
+      assert saved.backends["openai_api"]["tools"] in [nil, ""]
+      # No pick: the compact list on a local server, every tool elsewhere.
+      assert Backends.api_config("openai_api").tools == "compact"
+      assert Backends.api_config("anthropic_api").tools == nil
+
+      submit(view, %{"anthropic_api_tools" => "", "openai_api_tools" => "all"})
+
+      assert SystemSettings.assistant().backends["openai_api"]["tools"] == "all"
+      assert Backends.api_config("openai_api").tools == nil
+    end
+
+    test "the OpenAI-compatible backend's context window is saved and refused when wrong", %{
+      conn: conn
+    } do
+      {:ok, view, _html} = live(conn, @path)
+      refute has_element?(view, "#system-assistant-anthropic-context-window")
+
+      submit(view, %{"openai_api_context_window" => "65536"})
+
+      assert_push_event(view, "notification", %{type: "success"})
+      assert SystemSettings.assistant().backends["openai_api"]["context_window"] == 65_536
+      assert Backends.api_config("openai_api").context_window == 65_536
+
+      {:ok, view, _html} = live(conn, @path)
+      assert has_element?(view, "#system-assistant-openai-context-window[value='65536']")
+
+      view
+      |> element(@form)
+      |> render_submit(%{
+        "assistant" => %{
+          "enabled" => "true",
+          "retention_days" => "30",
+          "default_backend" => "claude_code",
+          "openai_api_context_window" => "64k"
+        }
+      })
+
+      assert has_element?(
+               view,
+               "#system-assistant-openai-context-window-wrap",
+               "must be a whole number of tokens"
+             )
+
+      assert SystemSettings.assistant().backends["openai_api"]["context_window"] == 65_536
+    end
+
+    test "prompt caching is on by default and can be switched off", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @path)
+      assert has_element?(view, "#system-assistant-anthropic-prompt-caching[checked]")
+
+      submit(view, %{"anthropic_api_prompt_caching" => "false"})
+
+      assert SystemSettings.assistant().backends["anthropic_api"]["prompt_caching"] == false
+      assert Backends.api_config("anthropic_api").prompt_caching == false
+
+      {:ok, view, _html} = live(conn, @path)
+      refute has_element?(view, "#system-assistant-anthropic-prompt-caching[checked]")
+
+      # A save without the field keeps it.
+      submit(view, %{"anthropic_api_tools" => ""})
+      assert SystemSettings.assistant().backends["anthropic_api"]["prompt_caching"] == false
+
+      submit(view, %{"anthropic_api_prompt_caching" => "true"})
+      assert Backends.api_config("anthropic_api").prompt_caching == true
+    end
+
+    test "an unknown tool list is refused on its field", %{conn: conn} do
+      {:ok, view, _html} = live(conn, @path)
+
+      view
+      |> element(@form)
+      |> render_submit(%{
+        "assistant" => %{
+          "enabled" => "true",
+          "retention_days" => "30",
+          "default_backend" => "claude_code",
+          "openai_api_tools" => "everything"
+        }
+      })
+
+      assert has_element?(view, "#system-assistant-openai-tools-wrap", "is not a known tool list")
+      assert SystemSettings.assistant().backends["openai_api"] == nil
+    end
+
     test "the models users may pick are saved per backend, trimmed and without repeats", %{
       conn: conn
     } do

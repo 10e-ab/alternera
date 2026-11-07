@@ -25,6 +25,8 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
   alias AlterneraProxy.Assistant.Permissions
   alias AlterneraProxy.Assistant.TenantConfig
   alias AlterneraProxy.Assistant.Turn.Api
+  alias AlterneraProxy.Assistant.Turn.Compaction
+  alias AlterneraProxy.Assistant.Turn.ToolProfile
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.Sessions
   alias AlterneraProxy.FakeModelApi
@@ -79,7 +81,7 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
     end)
   end
 
-  defp open(ctx, backend, script) do
+  defp open(ctx, backend, script, config \\ %{}) do
     fake = FakeModelApi.start(script)
 
     {:ok, conversation} =
@@ -90,7 +92,7 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
     {:ok, server} =
       Conversations.open(conversation.id,
         turn_opts: [batch_ms: 20],
-        api_config: %{base_url: fake.url}
+        api_config: Map.put(config, :base_url, fake.url)
       )
 
     on_exit(fn ->
@@ -103,6 +105,105 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
     end)
 
     {conversation, server, fake}
+  end
+
+  test "past the size, old large tool results are cleared and the cleared history is kept", ctx do
+    put_env(:assistant_clear_at_bytes, 1)
+    calls = for _i <- 1..5, do: {:tool, "get_pipeline_guide", %{}}
+
+    {conversation, server, fake} = open(ctx, "openai_api", calls ++ [{:text, "Done."}])
+
+    :ok = ConversationServer.send_message(server, "tell me about pipelines", ctx.admin)
+    assert %{outcome: :success} = await_turn()
+
+    requests = FakeModelApi.requests(fake)
+
+    results = fn request ->
+      for %{"role" => "tool", "content" => c} <- request["messages"], do: c
+    end
+
+    # Five results by the last request; the oldest gave way, the last four stay.
+    [first | rest] = results.(List.last(requests))
+    assert first =~ "[Cleared to make room: the result of get_pipeline_guide"
+    assert length(rest) == 4
+    refute Enum.any?(rest, &(&1 =~ "[Cleared"))
+
+    # The sidebar still shows what the tool returned.
+    assert [row | _] = Enum.filter(rows(conversation), &(&1.kind == :tool_call))
+    refute row.result_preview =~ "[Cleared"
+  end
+
+  describe "the compact tool profile" do
+    test "offers the core and two tools of its own; call_tool runs the tool it names", ctx do
+      {conversation, server, fake} =
+        open(
+          ctx,
+          "openai_api",
+          [
+            {:tool, "find_tools", %{"query" => "pipeline plugins"}},
+            {:tool, "call_tool", %{"name" => "list_pipeline_plugins", "arguments" => %{}}},
+            {:text, "Done."}
+          ],
+          %{tools: "compact"}
+        )
+
+      :ok = ConversationServer.send_message(server, "which plugins are there?", ctx.admin)
+      assert %{outcome: :success} = await_turn()
+
+      [first, second, third] = FakeModelApi.requests(fake)
+      offered = Enum.map(first["tools"], & &1["function"]["name"])
+      assert "find_tools" in offered and "call_tool" in offered
+      refute "list_pipeline_plugins" in offered
+      assert (offered -- ["find_tools", "call_tool"]) -- ToolProfile.core() == []
+
+      # The list stays the same from request to request: the prompt cache
+      # keeps serving it.
+      assert second["tools"] == first["tools"] and third["tools"] == first["tools"]
+
+      found = List.last(second["messages"])["content"]
+      assert found =~ "- list_pipeline_plugins:"
+      assert found =~ "input:"
+
+      # The card, the sidebar and the MCP call see the tool call_tool named.
+      assert [tool] =
+               Enum.filter(
+                 rows(conversation),
+                 &(&1.kind == :tool_call and &1.tool_name =~ "plugins")
+               )
+
+      assert tool.tool_name == "mcp__alternera_proxy__list_pipeline_plugins"
+      assert tool.is_error == false
+      assert List.last(third["messages"])["content"] =~ "rewrite"
+    end
+
+    test "a call_tool call that fails gets the tool's schema; an unknown name, a pointer", ctx do
+      {_conversation, server, fake} =
+        open(
+          ctx,
+          "openai_api",
+          [
+            {:tool, "call_tool", %{"name" => "get_pipeline", "arguments" => %{}}},
+            {:tool, "call_tool", %{"name" => "no_such_tool", "arguments" => %{}}},
+            {:text, "Done."}
+          ],
+          %{tools: "compact"}
+        )
+
+      :ok = ConversationServer.send_message(server, "show a pipeline", ctx.admin)
+      assert %{outcome: :success} = await_turn()
+
+      [_first, second, third] = FakeModelApi.requests(fake)
+      assert List.last(second["messages"])["content"] =~ "Its input schema:"
+      assert List.last(third["messages"])["content"] =~ "find_tools lists the tools"
+    end
+
+    test "is not offered without the setting", ctx do
+      {_conversation, server, fake} = open(ctx, "openai_api", [{:text, "Hi."}])
+      :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+      assert %{outcome: :success} = await_turn()
+      [first] = FakeModelApi.requests(fake)
+      refute "find_tools" in Enum.map(first["tools"], & &1["function"]["name"])
+    end
   end
 
   defp await_turn(timeout \\ 10_000) do
@@ -143,7 +244,13 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
     assert %{"context_tokens" => 15, "context_window" => 1_000_000} = result.stats
     assert first["stream"] == true
     assert first["fallbacks"] == "default"
-    assert first["system"] =~ "assistant"
+    # The system prompt is one block marked for caching (it caches the
+    # tools too); the tool loop's history is cached automatically.
+    assert [%{"type" => "text", "text" => system, "cache_control" => %{"type" => "ephemeral"}}] =
+             first["system"]
+
+    assert system =~ "assistant"
+    assert first["cache_control"] == %{"type" => "ephemeral"}
     names = Enum.map(first["tools"], & &1["name"])
     assert "list_pipelines" in names
     refute "assistant_permission" in names
@@ -210,10 +317,75 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
     end
   end
 
+  defp system(%{"system" => [%{"text" => system}]}), do: system
   defp system(%{"system" => system}), do: system
   defp system(%{"messages" => [%{"role" => "system", "content" => system} | _]}), do: system
 
   defp user_messages(request), do: Enum.filter(request["messages"], &(&1["role"] == "user"))
+
+  describe "compaction" do
+    setup do
+      put_env(:assistant_compact_at_bytes, 1)
+    end
+
+    test "a history past the size gives way to the model's note before the next turn", ctx do
+      {conversation, server, fake} =
+        open(ctx, "openai_api", [
+          {:text, "Hello."},
+          {:text, "The user said hi; nothing was changed."},
+          {:text, "Still here."}
+        ])
+
+      # The first turn has no history: nothing to compact.
+      :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+      await_turn()
+      :ok = ConversationServer.send_message(server, "again", ctx.admin)
+      assert %{outcome: :success} = await_turn()
+
+      [first, note, third] = FakeModelApi.requests(fake)
+
+      # The note is asked for with the turn's prompt, tools and history.
+      assert system(note) == system(first)
+      assert note["tools"] == first["tools"]
+      assert List.last(note["messages"])["content"] == Compaction.request()
+      assert Enum.any?(note["messages"], &(&1["content"] == "Hello."))
+
+      # The turn goes on from the note and the new message alone.
+      assert [from_note, again] = third |> user_messages() |> Enum.map(& &1["content"])
+
+      assert from_note =~
+               ~r/\A\[The earlier messages .*\]\n\nThe user said hi; nothing was changed\.\z/s
+
+      assert again =~ ~r/again\z/
+      refute Enum.any?(third["messages"], &(&1["content"] == "Hello."))
+
+      # The transcript keeps every message and says what happened.
+      rows = rows(conversation)
+      assert Enum.any?(rows, &(&1.kind == :assistant and &1.text == "Hello."))
+      assert Enum.any?(rows, &(&1.kind == :system and &1.text =~ "summarised them"))
+      refute Enum.any?(rows, &(&1.text == "The user said hi; nothing was changed."))
+    end
+
+    test "an answer that calls a tool instead keeps the history", ctx do
+      {conversation, server, fake} =
+        open(ctx, "openai_api", [
+          {:text, "Hello."},
+          {:tool, "list_pipelines", %{}},
+          {:text, "Still here."}
+        ])
+
+      :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+      await_turn()
+      :ok = ConversationServer.send_message(server, "again", ctx.admin)
+      assert %{outcome: :success} = await_turn()
+
+      [_first, _note, third] = FakeModelApi.requests(fake)
+      assert Enum.any?(third["messages"], &(&1["content"] == "Hello."))
+      refute Enum.any?(third["messages"], &(&1["content"] == Compaction.request()))
+      refute Enum.any?(rows(conversation), &(&1.kind == :tool_call))
+      refute Enum.any?(rows(conversation), &(&1.kind == :system))
+    end
+  end
 
   test "a tool that needs a card waits for it; a deny keeps it from running", ctx do
     id = Ecto.UUID.generate()
@@ -416,6 +588,62 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
     assert result["tool_call_id"] == call["id"]
   end
 
+  test "a turn reports its prefix, each model call and each tool call as telemetry", ctx do
+    test_pid = self()
+    handler = "api-backend-test-#{System.unique_integer([:positive])}"
+
+    :telemetry.attach_many(
+      handler,
+      for(
+        event <- [[:turn, :start], [:model_request, :stop], [:tool_call, :stop], [:turn, :stop]],
+        do: [:alternera_proxy, :assistant | event]
+      ),
+      fn event, measurements, metadata, _config ->
+        send(test_pid, {:telemetry, Enum.drop(event, 2), measurements, metadata})
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler) end)
+
+    # A proxy tool's arguments come under "input"; the event names those
+    # inside it.
+    {conversation, server, _fake} =
+      open(ctx, "openai_api", [
+        {:tool, "list_pipelines", %{"input" => %{"limit" => 5, "enabled" => true}}},
+        {:text, "None yet."}
+      ])
+
+    :ok = ConversationServer.send_message(server, "list my pipelines", ctx.admin)
+    assert %{outcome: :success} = await_turn()
+
+    assert_received {:telemetry, [:turn, :start], start, %{conversation_id: id}}
+    assert id == conversation.id
+    assert start.tool_count > 100
+    assert start.tools_bytes > start.system_bytes
+
+    assert_received {:telemetry, [:model_request, :stop], first,
+                     %{step: 1, stop: :tool_use, tool_calls: ["list_pipelines"]}}
+
+    assert first.duration > 0
+    # The fake's OpenAI-compatible stream reports no usage: nil, not 0.
+    assert %{input_tokens: nil, output_tokens: nil, first_text: nil} = first
+    assert first.messages_bytes > 0
+
+    assert_received {:telemetry, [:tool_call, :stop], call,
+                     %{
+                       tool: "list_pipelines",
+                       offered?: true,
+                       is_error: false,
+                       cut?: false,
+                       arguments: ["enabled", "limit"]
+                     }}
+
+    assert call.result_bytes > 0
+    assert_received {:telemetry, [:model_request, :stop], _second, %{step: 2, stop: :end_turn}}
+    assert_received {:telemetry, [:turn, :stop], %{steps: 2}, %{result: "success"}}
+  end
+
   test "a member runs on the tenant's own OpenAI-compatible server and model", ctx do
     fake = FakeModelApi.start([{:text, "Hello from the tenant's model."}])
     member = create_user(%{name: "Mia"})
@@ -519,13 +747,34 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
   end
 
   for backend <- ["anthropic_api", "openai_api"] do
-    test "#{backend}: a stream cut off before its finish is an error, not an answer", ctx do
-      {_conversation, server, _fake} = open(ctx, unquote(backend), [{:truncated, "Half an"}])
+    test "#{backend}: a stream cut off twice running is an error, not an answer", ctx do
+      {_conversation, server, fake} =
+        open(ctx, unquote(backend), [{:truncated, "Half an"}, {:truncated, "Half an"}])
 
       :ok = ConversationServer.send_message(server, "hi", ctx.admin)
       row = await_turn()
       assert row.kind == :error
       assert row.text =~ "ended before it was complete"
+      assert length(FakeModelApi.requests(fake)) == 2
+    end
+
+    test "#{backend}: a stream cut off once is asked again, with a note not kept", ctx do
+      {_conversation, server, fake} =
+        open(ctx, unquote(backend), [
+          {:truncated, "Half an"},
+          {:tool, "list_pipelines", %{}},
+          {:text, "Done."}
+        ])
+
+      :ok = ConversationServer.send_message(server, "list my pipelines", ctx.admin)
+      assert %{outcome: :success} = await_turn()
+
+      [first, retry, after_tool] = FakeModelApi.requests(fake)
+      note = List.last(retry["messages"])
+      assert note["role"] == "user"
+      assert inspect(note["content"]) =~ "broke off before it was complete"
+      assert retry["messages"] |> Enum.drop(-1) == first["messages"]
+      refute inspect(after_tool["messages"]) =~ "broke off"
     end
   end
 
@@ -553,6 +802,61 @@ defmodule AlterneraProxy.Assistant.ApiBackendTest do
 
     assert [tool] = Enum.filter(rows(conversation), &(&1.kind == :tool_call))
     assert tool.result_preview =~ "Result cut at 20"
+  end
+
+  test "a backend's context window sets the result cap and the window the turn reports", ctx do
+    {conversation, server, fake} =
+      open(
+        ctx,
+        "openai_api",
+        [{:tool, "get_pipeline_guide", %{"topic" => "all"}}, {:text, "Done."}],
+        %{context_window: 8_192}
+      )
+
+    :ok = ConversationServer.send_message(server, "read the guide", ctx.admin)
+    assert %{outcome: :success} = await_turn()
+
+    # A sixteenth of 8,192 tokens is 2,048 bytes, under the floor of 16,000.
+    [_first, second] = FakeModelApi.requests(fake)
+    %{"content" => result} = List.last(second["messages"])
+    assert result =~ ~r/\n\[Result cut at 16000 of \d+ bytes/
+
+    result_row = Enum.find(rows(conversation), &(&1.kind == :result))
+    assert %{"context_window" => 8_192} = result_row.stats
+  end
+
+  test "Anthropic: prompt caching switched off sends no cache fields", ctx do
+    {_conversation, server, fake} =
+      open(ctx, "anthropic_api", [{:text, "Hi."}], %{prompt_caching: false})
+
+    :ok = ConversationServer.send_message(server, "hi", ctx.admin)
+    assert %{outcome: :success} = await_turn()
+
+    [request] = FakeModelApi.requests(fake)
+    assert is_binary(request["system"])
+    refute Map.has_key?(request, "cache_control")
+  end
+
+  test "Anthropic: a Claude model's window keeps clearing off where the default would fire",
+       ctx do
+    # Five results past the 160,000-byte default with the full tool list,
+    # well under 60% of the model's 1,000,000 tokens.
+    calls = for _i <- 1..5, do: {:tool, "get_pipeline_guide", %{}}
+    {_conversation, server, fake} = open(ctx, "anthropic_api", calls ++ [{:text, "Done."}])
+
+    :ok = ConversationServer.send_message(server, "tell me about pipelines", ctx.admin)
+    assert %{outcome: :success} = await_turn()
+
+    last = List.last(FakeModelApi.requests(fake))
+    refute Jason.encode!(last["messages"]) =~ "Cleared to make room"
+  end
+
+  test "the result cap is a sixteenth of the window, from 16,000 bytes up to 100,000" do
+    assert Api.max_result_bytes(nil) == 100_000
+    assert Api.max_result_bytes(32_768) == 16_000
+    assert Api.max_result_bytes(65_536) == 16_384
+    assert Api.max_result_bytes(131_072) == 32_768
+    assert Api.max_result_bytes(1_000_000) == 100_000
   end
 
   test "a history that cannot be written ends the turn with an error that says so", ctx do

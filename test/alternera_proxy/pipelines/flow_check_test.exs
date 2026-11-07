@@ -192,10 +192,72 @@ defmodule AlterneraProxy.Pipelines.FlowCheckTest do
     end
   end
 
+  describe "a Set step with no values" do
+    test "is accepted with a warning naming it" do
+      empty = step("s", "set", %{"values" => []})
+
+      assert {:ok, _sections, warnings} =
+               FlowCheck.check_with_warnings(
+                 %{"before" => [empty], "implementation" => [continue()]},
+                 %{},
+                 []
+               )
+
+      assert warnings == ["Step s: a Set step with no values changes nothing"]
+
+      assert {:ok, _sections, [_warning]} =
+               FlowCheck.check_with_warnings(
+                 %{"before" => [%{empty | "settings" => %{}}], "implementation" => [continue()]},
+                 %{},
+                 []
+               )
+    end
+
+    test "a switched-off one, or one with values, gets no warning" do
+      off = step("s", "set", %{"values" => []}) |> Map.put("enabled", false)
+
+      set =
+        step("t", "set", %{
+          "values" => [%{"to" => %{"in" => "request_headers", "name" => "x-a"}, "value" => "1"}]
+        })
+
+      assert {:ok, _sections, []} =
+               FlowCheck.check_with_warnings(
+                 %{"before" => [off, set], "implementation" => [continue()]},
+                 %{},
+                 []
+               )
+    end
+  end
+
   describe "the keys" do
     test "on_receive, on_send and continue are refused on a write" do
       assert [message] = messages(check(%{"on_receive" => [step("a")]}))
       assert message =~ "implementation"
+    end
+
+    test "a key a step does not have is refused, not dropped" do
+      # A Set step's values written beside its settings: dropped, the step
+      # would save with nothing to set.
+      set = %{
+        "id" => "tag",
+        "plugin" => "set",
+        "settings" => %{},
+        "values" => [%{"to" => %{"in" => "request_headers", "name" => "X-Env"}, "value" => "a"}]
+      }
+
+      assert [message] =
+               messages(check(%{"before" => [set], "implementation" => [upstream()]}))
+
+      assert message =~ "tag"
+      assert message =~ "values is not part of a step"
+
+      # The keys a step keeps pass.
+      kept =
+        step("kept")
+        |> Map.merge(%{"description" => "d", "enabled" => true, "timeout_ms" => 1000})
+
+      assert {:ok, _} = check(%{"before" => [kept], "implementation" => [upstream()]})
     end
   end
 end

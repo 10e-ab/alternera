@@ -14,14 +14,16 @@ defmodule AlterneraProxy.Assistant.Agent.Api do
 
   @typedoc """
   Settings of the backend: `:api_key` (nil for an OpenAI-compatible server on
-  the loopback, which needs none), `:model`, `:base_url`, and `:effort`
-  (optional).
+  the loopback, which needs none), `:model`, `:base_url`, and optionally
+  `:effort` and `:tools` (`"compact"` for `Turn.ToolProfile`'s compact
+  profile, else every tool).
   """
   @type config :: %{
           required(:api_key) => String.t() | nil,
           required(:model) => String.t(),
           required(:base_url) => String.t(),
-          optional(:effort) => String.t() | nil
+          optional(:effort) => String.t() | nil,
+          optional(:tools) => String.t() | nil
         }
 
   @typedoc "A tool the model may call, as `AlterneraProxy.Assistant.McpClient.list_tools/1` lists it."

@@ -17,6 +17,17 @@ defmodule AlterneraProxy.Mcp.EditingTools do
   the first only when the tenant lets it read traffic, the second always
   (`Assistant.ToolScope`). A test draft has no preview here.
 
+  ## A pipeline draft as text
+
+  `join_editing_session` with `text: true` gives a pipeline draft as its
+  YAML text (`ExportImport.PipelineText`) in place of the document, and
+  `apply_editing_text` takes the whole text back: read and checked as a
+  save would check it (nothing changes when it fails), laid over the
+  draft (`Editing.Document.from_fields/2`) and applied as the operations
+  that lead there (`Editing.Diff`), so the people in the draft see each
+  change as an agent's operation. One call, where operations take a model
+  several: the text is the edit format models get right most often.
+
   ## The token
 
   `join_editing_session` returns a `token`: url-safe Base64 (no padding) of
@@ -35,6 +46,7 @@ defmodule AlterneraProxy.Mcp.EditingTools do
   use Ash.Resource, domain: AlterneraProxy.Mcp, authorizers: [Ash.Policy.Authorizer]
 
   alias AlterneraProxy.Editing.ClientToken
+  alias AlterneraProxy.Editing.Diff
   alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.Editing.Kind
   alias AlterneraProxy.Editing.RenameApply
@@ -42,6 +54,7 @@ defmodule AlterneraProxy.Mcp.EditingTools do
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.Sessions
   alias AlterneraProxy.Mcp.ErrorLog
+  alias AlterneraProxy.Mcp.PipelineTextTools
   alias AlterneraProxy.Pipelines.ApiActions
 
   @body_fields ~w(request_text_body request_binary_body response_text_body response_binary_body)
@@ -71,7 +84,10 @@ defmodule AlterneraProxy.Mcp.EditingTools do
     end
 
     action :join_editing_session, :map do
-      description "Join a pipeline's or a test's shared draft."
+      description "Join a pipeline's or a test's shared draft. Only when the user asks to " <>
+                    "work in the open editor: a pipeline's draft holds no pipeline tests, so to " <>
+                    "change a pipeline and its tests use get_pipeline_text, check_pipeline_text " <>
+                    "and save_pipeline_text with tests."
 
       argument :kind, :string, description: ~s|Document kind; "pipeline" (default) or "test"|
 
@@ -81,6 +97,11 @@ defmodule AlterneraProxy.Mcp.EditingTools do
 
       argument :watch, :boolean do
         description "true to only read (any member); false (default) to edit"
+        default false
+      end
+
+      argument :text, :boolean do
+        description "true to get a pipeline draft as YAML text in place of its document"
         default false
       end
 
@@ -139,6 +160,23 @@ defmodule AlterneraProxy.Mcp.EditingTools do
             {:error, reason} -> session_error("apply editing ops", reason)
           end
         end)
+      end
+    end
+
+    action :apply_editing_text, :map do
+      description "Change a joined pipeline draft to what its YAML text says. The draft " <>
+                    "holds the pipeline, not its tests: a test changes through " <>
+                    "save_pipeline_text with tests."
+
+      argument :token, :string, allow_nil?: false, description: "From join_editing_session"
+
+      argument :text, :string,
+        allow_nil?: false,
+        description:
+          "The whole pipeline as YAML text, as join_editing_session (text: true) gives it"
+
+      run fn input, context ->
+        apply_text(context, input.arguments)
       end
     end
 
@@ -262,6 +300,7 @@ defmodule AlterneraProxy.Mcp.EditingTools do
              :join_editing_session,
              :get_editing_changes,
              :apply_editing_ops,
+             :apply_editing_text,
              :commit_editing_session,
              :leave_editing_session,
              :focus_editing_session,
@@ -306,6 +345,73 @@ defmodule AlterneraProxy.Mcp.EditingTools do
     {:error, "not_a_pipeline: only a pipeline draft has a preview"}
   end
 
+  # ── text ────────────────────────────────────────────────────────────────
+
+  # The text read and checked as a save would check it, then laid over the
+  # draft (`Document.from_fields/2`): the operations from the draft to it
+  # (`Editing.Diff`) are applied as if the agent had made each, so the
+  # people in the draft see what changed, not a new document.
+  defp apply_text(context, %{token: token, text: text}) do
+    operation = "apply editing text"
+
+    with_session(context, token, operation, fn pid, client_id ->
+      snapshot = Session.snapshot(pid)
+
+      with :ok <- pipeline_draft(snapshot, operation),
+           {:ok, fields, warnings} <-
+             PipelineTextTools.read_for_draft(text, stored_id(snapshot.document_id), context) do
+        wanted =
+          fields
+          |> Map.put("source_exchange_id", snapshot.document["source_exchange_id"])
+          |> Document.from_fields(snapshot.document)
+
+        %{ops: ops, refused: refused} = Diff.diff(snapshot.document, wanted)
+
+        case apply_ops(pid, client_id, ops, snapshot.rev) do
+          {:ok, rev, failed} ->
+            {:ok,
+             jsonify(%{
+               changes: length(ops) - length(failed),
+               rev: rev,
+               failed: failed ++ Enum.map(refused, &failure/1),
+               warnings: warnings
+             })}
+
+          {:error, reason} ->
+            session_error(operation, reason)
+        end
+      end
+    end)
+  end
+
+  defp stored_id("new:" <> _), do: nil
+  defp stored_id(id), do: id
+
+  # At most 100 operations a call (`Session.apply_many/4`).
+  defp apply_ops(_pid, _client_id, [], rev), do: {:ok, rev, []}
+
+  defp apply_ops(pid, client_id, ops, rev) do
+    ops
+    |> Enum.chunk_every(100)
+    |> Enum.reduce_while({:ok, rev, []}, fn chunk, {:ok, rev, failed} ->
+      case Session.apply_many(pid, client_id, chunk, rev) do
+        {:ok, %{results: results, rev: rev}} ->
+          more =
+            for {op, result} <- Enum.zip(chunk, results), result != :applied, do: {op, result}
+
+          {:cont, {:ok, rev, failed ++ Enum.map(more, &failure/1)}}
+
+        {:error, reason} ->
+          {:halt, {:error, reason}}
+      end
+    end)
+  end
+
+  defp failure({op, reason}) do
+    ErrorLog.log("apply editing text", {:not_applied, op["type"], reason})
+    %{op: op["type"], node: op["id"] || op["field"], reason: reason}
+  end
+
   # ── join ────────────────────────────────────────────────────────────────
 
   defp join(tenant_id, kind, actor, args) do
@@ -326,6 +432,7 @@ defmodule AlterneraProxy.Mcp.EditingTools do
         snapshot
         |> Map.drop([:key, :kind])
         |> cut_bodies(kind)
+        |> as_text(kind, args[:text] == true, actor, tenant_id)
         |> Map.merge(%{
           token: ClientToken.encode(tenant_id, kind, document_id, client_id),
           mode: mode,
@@ -335,6 +442,19 @@ defmodule AlterneraProxy.Mcp.EditingTools do
       {:ok, jsonify(result)}
     end
   end
+
+  # A pipeline draft's document as text, when asked for: a fraction of its
+  # JSON, and what apply_editing_text takes back.
+  defp as_text(%{document: document} = result, :pipeline, true, actor, tenant_id) do
+    result
+    |> Map.delete(:document)
+    |> Map.put(
+      :text,
+      PipelineTextTools.render_document(document, %{actor: actor, tenant: tenant_id})
+    )
+  end
+
+  defp as_text(result, _kind, _text?, _actor, _tenant_id), do: result
 
   # An existing document's id must be one of the tenant's: a session for a
   # foreign or invented id would otherwise be started and fail to load.

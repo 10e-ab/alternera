@@ -15,7 +15,8 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
       `configuration` under `settings`, a Call step's `pipeline_name`
       resolved to its id where the id is missing or names another. What it
       cannot read (YAML it cannot parse, a field it does not know, a node
-      that is neither a step of a known plugin nor a container) is refused
+      that is neither a step of a known plugin nor a container, a key a
+      step does not have, which a save would drop) is refused
       with the line it is on, and nothing is read.
     * `diagnostics/2` places a save check's errors and warnings
       (`Pipelines.Validation`) on the lines they are about: a node's on the
@@ -35,6 +36,12 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
              access_scopes labels parameters context)
   @collections ~w(conditions access_groups access_proxy_users access_scopes labels parameters context)
   @containers ~w(choice try cache throttle circuit_breaker)
+
+  # The keys a step keeps (`Pipelines.Step.normalize/1`), with the
+  # export's `configuration` for its settings. A save drops any other
+  # without a word, so a setting written beside `configuration` instead of
+  # under it would leave the step empty: the text refuses it.
+  @step_keys ~w(id plugin configuration settings description enabled on_error timeout_ms)
 
   # A Script step's compile error, which names the line of its source.
   @script_line ~r/\A(.*does not compile: )line (\d+): (.*)\z/s
@@ -162,12 +169,26 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
          ]}
 
       {{:ok, _module}, settings} when is_map(settings) ->
-        node =
-          node
-          |> Map.drop(["configuration"])
-          |> Map.put("settings", resolve_names(plugin, settings, names))
+        case unknown_step_keys(node, plugin) do
+          [] ->
+            node =
+              node
+              |> Map.drop(["configuration"])
+              |> Map.put("settings", resolve_names(plugin, settings, names))
 
-        read_inline(node, path, text, names)
+            read_inline(node, path, text, names)
+
+          unknown ->
+            {node,
+             [
+               error(
+                 node_line(text, node, path),
+                 "#{label(node, path)}: #{Enum.join(unknown, ", ")} is not a key of a step " <>
+                   "(#{Enum.join(step_keys(plugin) -- ["settings"], ", ")}); " <>
+                   "the plugin's settings go under configuration."
+               )
+             ]}
+        end
 
       {{:ok, _module}, _settings} ->
         {node,
@@ -199,6 +220,12 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
        )
      ]}
   end
+
+  defp unknown_step_keys(node, plugin),
+    do: node |> Map.keys() |> Enum.reject(&(&1 in step_keys(plugin))) |> Enum.sort()
+
+  defp step_keys("for_each"), do: @step_keys ++ ["steps"]
+  defp step_keys(_plugin), do: @step_keys
 
   # What an inline For each holds is read as any list of nodes. Steps
   # without `inline: true` would not run: a save would drop them, so the
@@ -304,8 +331,19 @@ defmodule AlterneraProxy.ExportImport.PipelineText do
   def diagnostics(text, %{errors: errors, warnings: warnings}) do
     Enum.map(errors, &error_diagnostic(text, &1)) ++
       Enum.map(warnings, fn warning ->
-        %{line: key_line(text, "implementation") || 1, severity: "warning", message: warning}
+        %{line: warning_line(text, warning), severity: "warning", message: warning}
       end)
+  end
+
+  # A warning about one step ("Step <id>: …") on that step's line; any
+  # other on the Implementation key, which most of them are about.
+  defp warning_line(text, warning) do
+    with [_all, id] <- Regex.run(~r/^Step (\S+):/, warning),
+         line when is_integer(line) <- id_line(text, id) do
+      line
+    else
+      _other -> key_line(text, "implementation") || 1
+    end
   end
 
   # A script that does not compile is marked on the line of its source the

@@ -8,7 +8,9 @@ defmodule AlterneraProxy.Mcp.TestingTools do
   alias AlterneraProxy.Compression
   alias AlterneraProxy.DataMasker
   alias AlterneraProxy.MaskingAccess
+  alias AlterneraProxy.Matching.Conditions
   alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.Testing.MockScriptStarter
   alias AlterneraProxy.Testing.Scenario
   alias AlterneraProxy.Testing.ScenarioExecution
   alias AlterneraProxy.Testing.ScenarioExecutor
@@ -16,6 +18,7 @@ defmodule AlterneraProxy.Mcp.TestingTools do
   alias AlterneraProxy.Testing.TestExecution
   alias AlterneraProxy.Testing.TestFromExchange
   alias AlterneraProxy.Testing.TestMasking
+  alias AlterneraProxy.Testing.TestMatcher
   require Ash.Query
   require Logger
 
@@ -32,6 +35,7 @@ defmodule AlterneraProxy.Mcp.TestingTools do
 
   alias AlterneraProxy.Mcp.DraftGuard
   alias AlterneraProxy.Mcp.ErrorLog
+  alias AlterneraProxy.Mcp.TestGuide
 
   actions do
     action :list_tests, :map do
@@ -124,7 +128,8 @@ defmodule AlterneraProxy.Mcp.TestingTools do
 
             {:ok, test} ->
               scope = MaskingAccess.scope(actor, tenant_id)
-              {:ok, test |> TestMasking.mask(scope) |> format_test()}
+              masked = TestMasking.mask(test, scope)
+              {:ok, masked |> format_test() |> with_script_starter(masked, test)}
 
             {:error, error} ->
               ErrorLog.log("get test", error)
@@ -136,6 +141,17 @@ defmodule AlterneraProxy.Mcp.TestingTools do
             {:error, "Error processing request: #{Exception.message(error)}"}
         end
       end
+    end
+
+    action :get_test_guide, :string do
+      description """
+      How to write a mock or a spy (`Mcp.TestGuide.brief/0`): the condition rows,
+      a mock's answer and response_script, a spy's assertions, with
+      examples a test runs. Not for a pipeline test: that goes in tests on
+      check_pipeline_text.
+      """
+
+      run fn _input, _context -> {:ok, TestGuide.brief()} end
     end
 
     action :create_test, :map do
@@ -176,7 +192,16 @@ defmodule AlterneraProxy.Mcp.TestingTools do
       end
 
       argument :conditions, :map do
-        description "Matching conditions (method, url patterns, headers, etc.)"
+        description "What a request must have to match, every row of it; without any, the " <>
+                      "test matches only a request that names it in its test-id header, " <>
+                      "however host_pattern is set. An object of " <>
+                      "numbered rows, such as " <>
+                      ~s({"0": {"type": "method", "operator": "equals", "value": "GET"}, ) <>
+                      ~s("1": {"type": "path", "operator": "equals", "pattern": "/health"}}. ) <>
+                      "method takes a value; path, url and host a pattern with the operator " <>
+                      "equals, starts_with, contains, regex or wildcard (url also " <>
+                      "equals_without_query); header and query a field and a value."
+
         default %{}
       end
 
@@ -186,7 +211,7 @@ defmodule AlterneraProxy.Mcp.TestingTools do
       end
 
       argument :status_code, :integer do
-        description "HTTP status code for mock response: a final status, 200..599 (a 1xx is refused)"
+        description "HTTP status code for mock response: a final status, 200..599 (a 1xx is refused); 200 when omitted. A spy does not need it"
       end
 
       argument :response_headers, :map do
@@ -224,7 +249,7 @@ defmodule AlterneraProxy.Mcp.TestingTools do
       end
 
       argument :response_script, :string do
-        description "Mock only: a Lua script run on every serve. It reads req (method, path, query, headers, body, client_ip, timestamp) and res (the stored status, headers, content_type, body); it returns the body as a string (a second value sets the Content-Type; json.encode sets application/json), or the whole response as a table { status = 201, headers = { Location = \"/x\" }, body = json.encode(...) }, each field optional (a missing one keeps the stored value; body is always a string); fail(type, message, status) answers an error. Returning nothing sends the stored response. Same Lua and helpers as a pipeline Script step (json, xml, obj, arr, map, store.*, tenant.var)"
+        description "Mock only: a Lua script run on every serve. It reads req (method, path, query, headers, body, client_ip, timestamp) and res (the stored status, headers, content_type, body); it returns the body as a string (a second value sets the Content-Type; json.encode sets application/json), or the whole response as a table { status = 201, headers = { Location = \"/x\" }, body = json.encode(...) }, each field optional (a missing one keeps the stored value; body is always a string); fail(type, message, status) answers an error. Returning nothing sends the stored response. Same Lua and helpers as a pipeline Script step (json, xml, obj, arr, map, store.*, tenant.var). get_test has a response_script_starter"
       end
 
       run fn input, context ->
@@ -235,6 +260,9 @@ defmodule AlterneraProxy.Mcp.TestingTools do
           unless tenant_id do
             throw({:error, "Tenant context required for creating tests"})
           end
+
+          with {:error, message} <- check_conditions(input.arguments[:conditions]),
+               do: throw({:error, message})
 
           # Convert type string to atom
           type_atom =
@@ -256,7 +284,9 @@ defmodule AlterneraProxy.Mcp.TestingTools do
             host_pattern: input.arguments[:host_pattern],
             conditions: input.arguments[:conditions],
             assertions: input.arguments[:assertions],
-            status_code: input.arguments[:status_code],
+            # 200 when not given, as the editor's New test starts: every test
+            # stores one, and a spy, which answers nothing, has no reason to name it.
+            status_code: input.arguments[:status_code] || 200,
             response_headers: input.arguments[:response_headers],
             response_text_body: input.arguments[:response_text_body],
             response_delay_ms: input.arguments[:response_delay_ms],
@@ -276,7 +306,7 @@ defmodule AlterneraProxy.Mcp.TestingTools do
           case Ash.create(Test, attrs, create_opts) do
             {:ok, test} ->
               scope = MaskingAccess.scope(actor, tenant_id)
-              {:ok, test |> TestMasking.mask(scope) |> format_test()}
+              {:ok, test |> TestMasking.mask(scope) |> format_test() |> warn_unconditioned(test)}
 
             {:error, error} ->
               ErrorLog.log("create test", error)
@@ -330,7 +360,9 @@ defmodule AlterneraProxy.Mcp.TestingTools do
       end
 
       argument :conditions, :map do
-        description "Updated matching conditions"
+        description "Replaces the conditions, in create_test's shape: " <>
+                      ~s({"0": {"type": "method", "operator": "equals", "value": "GET"}, ) <>
+                      ~s("1": {"type": "path", "operator": "equals", "pattern": "/health"}})
       end
 
       argument :assertions, :map do
@@ -397,7 +429,8 @@ defmodule AlterneraProxy.Mcp.TestingTools do
               [actor: AlterneraProxy.SystemActor.new()]
             end
 
-          with {:ok, expected} <-
+          with :ok <- check_conditions(input.arguments[:conditions]),
+               {:ok, expected} <-
                  DraftGuard.parse_expected_updated_at(
                    input.arguments[:expected_updated_at],
                    "update_test"
@@ -422,7 +455,8 @@ defmodule AlterneraProxy.Mcp.TestingTools do
                          test.tenant_id,
                          :test,
                          test.id,
-                         input.arguments[:force] == true
+                         input.arguments[:force] == true,
+                         actor
                        ) do
                   case Ash.update(test, attrs, update_opts) do
                     {:ok, updated_test} ->
@@ -566,6 +600,9 @@ defmodule AlterneraProxy.Mcp.TestingTools do
       This copies the request and response data from a captured HTTP exchange
       to create a new mock or spy test. The test will be linked to the
       original exchange via created_from_request_id.
+
+      Not a pipeline test: to prove what a pipeline does to this request,
+      call get_pipeline_text with exchange_id.
       """
 
       argument :exchange_id, :string do
@@ -646,8 +683,13 @@ defmodule AlterneraProxy.Mcp.TestingTools do
                 {:ok, test} ->
                   scope = MaskingAccess.scope(actor, tenant_id)
 
+                  masked = TestMasking.mask(test, scope)
+
                   {:ok,
-                   format_test_with_exchange_info(TestMasking.mask(test, scope), exchange, scope)}
+                   masked
+                   |> format_test_with_exchange_info(exchange, scope)
+                   |> with_source_check(test, exchange)
+                   |> with_script_starter(masked, test)}
 
                 {:error, error} ->
                   ErrorLog.log("create test from exchange", error)
@@ -1133,6 +1175,7 @@ defmodule AlterneraProxy.Mcp.TestingTools do
     policy action([
              :list_tests,
              :get_test,
+             :get_test_guide,
              :list_test_executions,
              :list_scenarios,
              :get_scenario,
@@ -1329,6 +1372,92 @@ defmodule AlterneraProxy.Mcp.TestingTools do
     })
   end
 
+  # The check the test editor shows beside each condition of a test linked to
+  # an exchange (its mismatch badge): every condition evaluated against the
+  # exchange's own request with `TestMatcher.evaluate_condition_with_details/2`.
+  # A mock or spy built from an exchange that sent no test-id header gets a
+  # freshly minted one as a condition (`TestIdHeader`), so it answers only a
+  # request that sends that header, not the exchange it came from; the editor
+  # says so on that condition before the operator saves, and an agent reads it
+  # here, after the create, where it can still change the conditions.
+  defp with_source_check(result, %{type: type} = test, exchange) when type in [:mock, :spy] do
+    request = source_request(exchange)
+
+    mismatches =
+      for {key, condition} <- Enum.sort_by(test.conditions || %{}, &elem(&1, 0)),
+          is_map(condition),
+          Map.get(condition, "enabled", true) != false,
+          match?({:no_match, _}, TestMatcher.evaluate_condition_with_details(condition, request)) do
+        %{condition: key, type: condition["type"], field: condition["field"]}
+        |> Map.reject(fn {_k, v} -> is_nil(v) end)
+      end
+
+    if mismatches == [] do
+      Map.put(result, :matches_source_exchange, true)
+    else
+      Map.merge(result, %{
+        matches_source_exchange: false,
+        mismatched_conditions: mismatches,
+        warning:
+          "The exchange this #{type} was made from does not meet these conditions, so the " <>
+            "#{type} does not match requests like it: a test-id header condition matches only " <>
+            "a request that sends that header. To match requests like the exchange, call " <>
+            "update_test with conditions that leave these out (conditions replaces the whole set)."
+      })
+    end
+  end
+
+  defp with_source_check(result, _test, _exchange), do: result
+
+  # A mock without a script gets the mock editor's *Convert to script*
+  # (`MockScriptStarter`): its stored answer written out as the Lua that
+  # sends it, to make it dynamic by replacing a value with an expression.
+  # It writes the body's values, so it is built from the test as the
+  # caller sees it: a body masking changed is left out of the script (which
+  # then sends the stored one, `res.body`), never written with a token in
+  # place of the value it stands for.
+  defp with_script_starter(result, masked, %{type: :mock, response_script: script} = test)
+       when script in [nil, ""] do
+    body = if masked.response_text_body == test.response_text_body, do: test.response_text_body
+
+    Map.merge(result, %{
+      response_script_starter:
+        MockScriptStarter.starter(%{
+          status: test.status_code,
+          headers: masked.response_headers || %{},
+          body: body,
+          content_type: test.response_content_type
+        }),
+      note:
+        "To make this mock's answer depend on the request, save response_script_starter as " <>
+          "response_script with update_test and change only the values that depend on it: it " <>
+          "sends the stored answer as it is until you do. To answer other paths too, give its " <>
+          "path row operator starts_with (a prefix) or regex: equals matches its one path only."
+    })
+  end
+
+  defp with_script_starter(result, _masked, _test), do: result
+
+  defp source_request(exchange) do
+    uri = URI.parse(exchange.url || "")
+    query = uri.query
+
+    %{
+      method: exchange.method || "",
+      url: exchange.url,
+      path: uri.path || "/",
+      host: uri.host || "",
+      scheme: uri.scheme || "http",
+      protocol: uri.scheme || "http",
+      port: uri.port,
+      headers: exchange.request_headers || %{},
+      query_string: query,
+      query_params: if(query, do: URI.decode_query(query), else: %{}),
+      body: "",
+      client_ip: exchange.client_ip || ""
+    }
+  end
+
   # Scenario helper functions
 
   defp build_scenarios_query(arguments) do
@@ -1473,4 +1602,83 @@ defmodule AlterneraProxy.Mcp.TestingTools do
   defp format_atom(nil), do: nil
   defp format_atom(atom) when is_atom(atom), do: to_string(atom)
   defp format_atom(other), do: other
+
+  # A mock or spy without conditions answers only a request that names it
+  # in its test-id header, which a caller rarely means: say so in the
+  # result, where an assistant reads it right after the call.
+  defp warn_unconditioned(result, %{type: type, conditions: conditions})
+       when type in [:mock, :spy] and conditions in [nil, %{}, []] do
+    Map.put(
+      result,
+      :warning,
+      "This #{type} has no conditions, so it matches only a request that names it in its " <>
+        "test-id header, whatever its host_pattern. To match requests by method and path, " <>
+        "set conditions with update_test."
+    )
+  end
+
+  defp warn_unconditioned(result, _test), do: result
+
+  # A condition row with no type, or one no matcher reads, never matches
+  # and is saved without a word; refused here instead, naming the row, so
+  # an assistant that guessed the shape can correct it. The legacy types
+  # the matcher still reads are accepted.
+  @condition_types Conditions.types() ++
+                     ~w(headers scheme header_exists header_equals query_param_exists
+                        user_agent content_type)
+
+  defp check_conditions(conditions) when is_map(conditions) do
+    conditions
+    |> Enum.sort()
+    |> Enum.find_value(:ok, fn
+      {key, %{"type" => type} = row} when type in @condition_types ->
+        missing_part(key, type, row)
+
+      {key, row} ->
+        {:error,
+         "Condition #{inspect(key)} #{inspect(row)} has no known \"type\". Each row is " <>
+           ~s({"type": "path", "operator": "equals", "pattern": "/health"} or ) <>
+           ~s({"type": "method", "operator": "equals", "value": "GET"}; types: ) <>
+           Enum.join(Conditions.types(), ", ") <> "."}
+    end)
+  end
+
+  defp check_conditions(_conditions), do: :ok
+
+  # A row of a known type without what its type compares, read as the
+  # matcher reads it (`Conditions.host_pattern/1`, `field_name/2`): such a
+  # row matches no request, and the test is saved inert. A model wrote
+  # `"path": "/orders/1"` for a path row's pattern, and the spy it saved
+  # never matched.
+  defp missing_part(key, type, row) when type in ["path", "url", "host"] do
+    if Conditions.host_pattern(row) == "",
+      do:
+        {:error,
+         "Condition #{inspect(key)} #{inspect(row)} has no pattern: a #{type} row compares " <>
+           ~s("pattern", such as {"type": "#{type}", "operator": "equals", "pattern": ) <>
+           ~s("#{example_pattern(type)}"}.)}
+  end
+
+  defp missing_part(key, "method", row) do
+    unless is_binary(row["value"]) and row["value"] != "",
+      do:
+        {:error,
+         "Condition #{inspect(key)} #{inspect(row)} has no value: a method row is " <>
+           ~s({"type": "method", "operator": "equals", "value": "GET"}.)}
+  end
+
+  defp missing_part(key, type, row) when type in ["header", "query"] do
+    if is_nil(Conditions.field_name(row, String.to_existing_atom(type))),
+      do:
+        {:error,
+         "Condition #{inspect(key)} #{inspect(row)} names no #{type}: give its name as " <>
+           ~s("field" and the value as "value", such as {"type": "#{type}", "field": ) <>
+           ~s("X-Team", "operator": "equals", "value": "shop"}.)}
+  end
+
+  defp missing_part(_key, _type, _row), do: nil
+
+  defp example_pattern("path"), do: "/health"
+  defp example_pattern("url"), do: "http://api.example.com/health"
+  defp example_pattern("host"), do: "api.example.com"
 end

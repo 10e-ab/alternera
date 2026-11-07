@@ -296,6 +296,31 @@
                   options={@effort_options}
                   error={@assistant_errors[:anthropic_api_effort]}
                 />
+                <.assistant_select_field
+                  id="system-assistant-anthropic-tools"
+                  field={@assistant_form[:anthropic_api_tools]}
+                  label="Tools"
+                  options={@anthropic_tool_options}
+                  error={@assistant_errors[:anthropic_api_tools]}
+                  help="Compact offers the tools most tasks need and finds the rest on demand: about a fifth of the prompt, for a local model. Default picks Compact when the address is on this machine or a private network, All tools otherwise."
+                />
+                <div id="system-assistant-anthropic-prompt-caching-wrap">
+                  <%!-- The hidden "false" is what an unticked box sends. --%>
+                  <input
+                    type="hidden"
+                    name={@assistant_form[:anthropic_api_prompt_caching].name}
+                    value="false"
+                  />
+                  <.alternera_checkbox
+                    id="system-assistant-anthropic-prompt-caching"
+                    name={@assistant_form[:anthropic_api_prompt_caching].name}
+                    label="Prompt caching"
+                    checked={@assistant_form[:anthropic_api_prompt_caching].value != "false"}
+                  />
+                  <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
+                    Each step of a task re-sends the instructions, the tools and the conversation so far; cached, the provider reads them again at a fraction of the price and sooner. Turn it off only for a gateway in front of the API that refuses the cache fields.
+                  </p>
+                </div>
                 <.assistant_key_field
                   backend="anthropic_api"
                   id_prefix="system-assistant-anthropic"
@@ -326,6 +351,22 @@
                   options={@reasoning_options}
                   error={@assistant_errors[:openai_api_effort]}
                   help="Sent as reasoning_effort when set. Off turns a thinking model's thinking off; leave it at the default for a service that does not take the field."
+                />
+                <.assistant_select_field
+                  id="system-assistant-openai-tools"
+                  field={@assistant_form[:openai_api_tools]}
+                  label="Tools"
+                  options={@openai_tool_options}
+                  error={@assistant_errors[:openai_api_tools]}
+                  help="Compact offers the tools most tasks need and finds the rest on demand: about a fifth of the prompt, for a local model. Default picks Compact when the address is on this machine or a private network, All tools otherwise."
+                />
+                <.assistant_text_field
+                  id="system-assistant-openai-context-window"
+                  field={@assistant_form[:openai_api_context_window]}
+                  label="Context window"
+                  placeholder="65536"
+                  error={@assistant_errors[:openai_api_context_window]}
+                  help="The model's context in tokens, as its server is set to run it. When set, old tool results are cleared at 60% of it, one tool result is cut at a sixteenth of it, and the conversation shows how full it is. Empty keeps the defaults: clearing at about 40,000 tokens and results up to 100 KB."
                 />
                 <.assistant_key_field
                   backend="openai_api"

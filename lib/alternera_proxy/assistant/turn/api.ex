@@ -29,8 +29,9 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
      server that writes nested schema keys in no fixed order (Ollama)
      gets the same prompt prefix at every step and can reuse its cache.
   2. It loads the conversation's history for this agent session
-     (`Paths.history_path/2`), appends the user's message and asks the
-     model (`Agent.Api.answer/3`). The server sends where the user is at
+     (`Paths.history_path/2`), compacts it into a working note when it has
+     grown past its size (`Turn.Compaction`), appends the user's message
+     and asks the model (`Agent.Api.answer/3`). The server sends where the user is at
      the start of that message, not in `:system_prompt`
      (`PageContext.api_message/3`), so the system prompt and the tools,
      which open every request, stay the same from turn to turn.
@@ -43,12 +44,47 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
      `@max_steps` (100) answers, or it stops for length or declines.
 
   The history file is rewritten after every step and only ever appended
-  to; a write that fails ends the turn with `{:history_not_written,
+  to, but for clearing and compaction; a write that fails ends the turn with `{:history_not_written,
   reason}`, logged. A call the turn was stopped before answering is answered "stopped"
   when the history is next loaded, so the provider never sees a call
   without its result. A resumed session whose file is gone is
   `:unknown_session`, as for a CLI agent: the server clears it and the next
   turn starts a fresh one.
+
+  ## Telemetry
+
+  The worker measures what a turn costs, for the assistant eval
+  (`mix assistant.eval`) and for anyone who attaches a handler. Every
+  event's metadata has `:conversation_id`, `:adapter`, `:model` and
+  `:step`; durations are in native time units.
+
+    * `[:alternera_proxy, :assistant, :turn, :start]` — `:tool_count`,
+      `:tools_bytes` (the tools as offered, JSON) and `:system_bytes`: the
+      prefix every request opens with.
+    * `[:alternera_proxy, :assistant, :model_request, :stop]` — one model
+      call: `:duration`, `:first_text` (to its first streamed text, nil
+      when it wrote none), `:input_tokens`, `:cached_tokens`,
+      `:output_tokens` (nil where the provider reports none) and
+      `:messages_bytes`; metadata `:stop`, `:tool_calls` (names) and the
+      provider's `:usage`. A failed call is `:exception`, with `:reason`;
+      a cut-off answer, asked once more, adds `retried?: true` (the
+      retry's own event follows, under the same step).
+    * `[:alternera_proxy, :assistant, :tool_call, :stop]` — `:duration`
+      (a card's wait included) and `:result_bytes`; metadata `:tool`,
+      `:offered?`, `:is_error`, `:cut?` (cut at the result cap) and
+      `:arguments`, the names of the arguments the call gave (sorted, no
+      values: the assistant eval tells a check with tests from one
+      without); a call that stayed nameless adds `:input_keys`.
+    * `[:alternera_proxy, :assistant, :context, :cleared]` — `:results`,
+      `:bytes_before` and `:bytes_after` (the messages, JSON): old tool
+      results cleared to make room (`Turn.ContextClearing`).
+    * `[:alternera_proxy, :assistant, :context, :compacted]` — `:messages`,
+      `:bytes_before` and `:bytes_after`: a history past its size replaced
+      by the model's working note before the turn's first step
+      (`Turn.Compaction`). The request for the note is a `:model_request`
+      at step 0.
+    * `[:alternera_proxy, :assistant, :turn, :stop]` — `:duration` and
+      `:steps`; metadata `:result` (the subtype, or the error).
   """
 
   use GenServer, restart: :temporary
@@ -59,15 +95,22 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
   alias AlterneraProxy.Assistant.McpClient
   alias AlterneraProxy.Assistant.Permissions
   alias AlterneraProxy.Assistant.ToolScope
+  alias AlterneraProxy.Assistant.Turn.Compaction
+  alias AlterneraProxy.Assistant.Turn.ContextClearing
+  alias AlterneraProxy.Assistant.Turn.ToolProfile
 
   @batch_ms 150
   @ceiling_ms 30 * 60_000
   @max_steps 100
   # A tool result goes into the history and every later request; past this
   # it is cut, with a note saying so, so one large body cannot fill the
-  # model's context. `config :alternera_proxy, :assistant_max_result_bytes`
-  # replaces it (tests).
+  # model's context. With a context window set on the backend the cap is a
+  # sixteenth of it (four bytes a token), from 16,000 bytes, so the
+  # pipeline guide's core and a page of traffic still fit, up to this.
+  # `config :alternera_proxy, :assistant_max_result_bytes` replaces it
+  # (tests).
   @max_result_bytes 100_000
+  @min_result_bytes 16_000
   @prefix "mcp__alternera_proxy__"
 
   @doc """
@@ -210,21 +253,150 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
   # ── the worker ──────────────────────────────────────────────────────────
 
   defp run(turn, spec) do
-    outcome =
-      with {:ok, client} <- connect(spec),
-           {:ok, tools} <- McpClient.list_tools(client),
-           {:ok, history} <- load(spec),
-           messages = history ++ [spec.adapter.user_message(spec.message)],
-           :ok <- save(spec, messages, []) do
-        {tools, wrapped} =
-          tools |> Enum.reject(&(&1.name == "assistant_permission")) |> flatten_tools()
+    started = System.monotonic_time()
+    outcome = run_turn(turn, spec)
 
-        spec = Map.put(spec, :wrapped_tools, wrapped)
-        send(turn, {:worker, {:init, %{session_id: spec.session_id, model: spec.config[:model]}}})
-        loop(turn, spec, client, tools, messages, 1)
+    {steps, result} =
+      case outcome do
+        {:ok, subtype, _errors, steps} -> {steps, subtype}
+        {:error, reason} -> {nil, inspect(reason)}
       end
 
+    :telemetry.execute(
+      [:alternera_proxy, :assistant, :turn, :stop],
+      %{duration: System.monotonic_time() - started, steps: steps},
+      Map.put(event_metadata(spec, steps), :result, result)
+    )
+
     send(turn, {:worker_done, outcome})
+  end
+
+  defp run_turn(turn, spec) do
+    with {:ok, client} <- connect(spec),
+         {:ok, tools} <- McpClient.list_tools(client),
+         {:ok, history} <- load(spec) do
+      {tools, wrapped} =
+        tools |> Enum.reject(&(&1.name == "assistant_permission")) |> flatten_tools()
+
+      {offered, callable} = ToolProfile.offer(tools, spec.config[:tools], spec[:area])
+
+      spec =
+        spec
+        |> Map.put(:wrapped_tools, wrapped)
+        |> Map.put(:callable, callable)
+        |> Map.put(:all_tools, tools)
+        |> Map.update(:system_prompt, nil, &ToolProfile.prompt(&1, spec.config[:tools]))
+
+      tools = offered
+
+      spec =
+        Map.put(
+          spec,
+          :prefix_bytes,
+          byte_size(Jason.encode!(tools)) + byte_size(spec.system_prompt || "")
+        )
+
+      send(
+        turn,
+        {:worker,
+         {:init,
+          %{
+            session_id: spec.session_id,
+            model: spec.config[:model],
+            context_window: spec.config[:context_window]
+          }}}
+      )
+
+      # What every request opens with, before any message: the prefix a
+      # model reads in full on a cold cache.
+      :telemetry.execute(
+        [:alternera_proxy, :assistant, :turn, :start],
+        %{
+          system_time: System.system_time(),
+          tool_count: length(tools),
+          tools_bytes: byte_size(Jason.encode!(tools)),
+          system_bytes: byte_size(spec.system_prompt || "")
+        },
+        event_metadata(spec, 1)
+      )
+
+      history = compact(turn, spec, tools, history)
+      messages = history ++ [spec.adapter.user_message(spec.message)]
+
+      with :ok <- save(spec, messages, []) do
+        loop(turn, spec, client, tools, messages, 1)
+      end
+    end
+  end
+
+  # The model's context window in tokens: the backend's setting, else what
+  # the model id is known to have (a Claude model's); nil when unknown.
+  defp window(spec),
+    do: spec.config[:context_window] || ContextWindow.size(spec.config[:model])
+
+  # A history past its size (`Turn.Compaction`) gives way to a working
+  # note the model writes of it, asked for at step 0 with the turn's own
+  # system prompt and tools so a server's cache of the history still
+  # serves. An answer that is not a note, or a failed call, keeps the
+  # history: clearing still makes room within the turn.
+  defp compact(turn, spec, tools, history) do
+    at_bytes = Compaction.at_bytes(window(spec))
+    next = history ++ [spec.adapter.user_message(spec.message)]
+
+    if Compaction.due?(history, next, spec.prefix_bytes, at_bytes) do
+      do_compact(turn, spec, tools, history)
+    else
+      history
+    end
+  end
+
+  defp do_compact(turn, spec, tools, history) do
+    messages = history ++ [spec.adapter.user_message(Compaction.request())]
+    request = %{system: spec.system_prompt, messages: messages, tools: tools}
+    started = System.monotonic_time()
+    first_text = :atomics.new(1, signed: true)
+
+    on_text = fn _text ->
+      :atomics.compare_exchange(first_text, 1, 0, System.monotonic_time())
+    end
+
+    with {:ok, answer} <- answer(spec, request, on_text, 0),
+         _ = model_request_event(spec, 0, started, first_text, answer, messages),
+         note when is_binary(note) <- Compaction.note(answer) do
+      compacted = [spec.adapter.user_message(note)]
+      before_bytes = byte_size(Jason.encode!(history))
+      after_bytes = byte_size(Jason.encode!(compacted))
+
+      Logger.info(
+        "[Assistant] conversation #{spec.conversation_id}: compacted #{length(history)} " <>
+          "messages (#{before_bytes} bytes) into a note (#{after_bytes} bytes)"
+      )
+
+      :telemetry.execute(
+        [:alternera_proxy, :assistant, :context, :compacted],
+        %{messages: length(history), bytes_before: before_bytes, bytes_after: after_bytes},
+        event_metadata(spec, 0)
+      )
+
+      send(turn, {:worker, {:compacted, %{messages: length(history)}}})
+      compacted
+    else
+      {:error, reason} ->
+        Logger.warning(
+          "[Assistant] conversation #{spec.conversation_id}: the note to compact the history " <>
+            "failed (#{describe(reason)}); keeping the history"
+        )
+
+        history
+
+      nil ->
+        Logger.warning(
+          "[Assistant] conversation #{spec.conversation_id}: the model answered the request " <>
+            "for a note with no text or a tool call; keeping the history"
+        )
+
+        history
+    end
   end
 
   defp connect(spec) do
@@ -238,15 +410,63 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
     do: {:ok, "error_max_turns", ["The assistant stopped after #{@max_steps} steps."], @max_steps}
 
   defp loop(turn, spec, client, tools, messages, step) do
-    request = %{system: spec.system_prompt, messages: messages, tools: tools}
-    on_text = fn text -> send(turn, {:worker, {:text, text}}) end
+    with {:ok, messages} <- make_room(spec, messages, step) do
+      ask(turn, spec, client, tools, messages, step)
+    end
+  end
 
-    case spec.adapter.answer(spec.config, request, on_text) do
+  # Old large tool results give way to a note once the request passes its
+  # size (`Turn.ContextClearing`); the cleared history is the one kept.
+  defp make_room(spec, messages, step) do
+    at_bytes = ContextClearing.at_bytes(window(spec))
+
+    case ContextClearing.clear(messages, spec.prefix_bytes, at_bytes) do
+      {messages, 0} ->
+        {:ok, messages}
+
+      {cleared_messages, count} ->
+        Logger.info(
+          "[Assistant] conversation #{spec.conversation_id}: cleared #{count} old tool results to make room"
+        )
+
+        :telemetry.execute(
+          [:alternera_proxy, :assistant, :context, :cleared],
+          %{
+            results: count,
+            bytes_before: byte_size(Jason.encode!(messages)),
+            bytes_after: byte_size(Jason.encode!(cleared_messages))
+          },
+          event_metadata(spec, step)
+        )
+
+        with :ok <- save(spec, cleared_messages, []), do: {:ok, cleared_messages}
+    end
+  end
+
+  defp ask(turn, spec, client, tools, messages, step) do
+    request = %{system: spec.system_prompt, messages: messages, tools: tools}
+    started = System.monotonic_time()
+    first_text = :atomics.new(1, signed: true)
+
+    on_text = fn text ->
+      # The first streamed text of this answer: how long the model read
+      # before it wrote (time to first token, for a call that writes text).
+      :atomics.compare_exchange(first_text, 1, 0, System.monotonic_time())
+      send(turn, {:worker, {:text, text}})
+    end
+
+    case answer(spec, request, on_text, step) do
       {:ok, answer} ->
+        model_request_event(spec, step, started, first_text, answer, messages)
         # The history keeps the call as the model made it; everything past
         # this point gets the tool's own `input` shape back.
         messages = messages ++ answer.messages
-        answer = %{answer | tool_uses: Enum.map(answer.tool_uses, &wrap_input(&1, spec))}
+
+        answer = %{
+          answer
+          | tool_uses:
+              Enum.map(answer.tool_uses, &(&1 |> ToolProfile.unwrap() |> wrap_input(spec)))
+        }
 
         with :ok <- save(spec, messages, Enum.map(answer.tool_uses, & &1.id)) do
           uses =
@@ -265,13 +485,106 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
         end
 
       {:error, reason} ->
+        :telemetry.execute(
+          [:alternera_proxy, :assistant, :model_request, :exception],
+          %{duration: System.monotonic_time() - started},
+          Map.put(event_metadata(spec, step), :reason, describe(reason))
+        )
+
         {:error, {:api_failed, describe(reason)}}
     end
   end
 
+  # A stream cut off before its finish is asked again once, with a note
+  # to the model. A local server ends the stream that way when it cannot
+  # parse the tool call the model wrote, and the model, asked again, most
+  # often writes it whole; ending the turn would lose the task for one bad
+  # call. The note goes with the second request only and is not kept: the
+  # history reads as if the model had answered whole the first time.
+  @cut_off_note "Your last answer broke off before it was complete, so nothing in it was run. " <>
+                  "If it was a tool call, make it again, with its arguments as one valid JSON object."
+
+  defp answer(spec, request, on_text, step) do
+    started = System.monotonic_time()
+
+    case spec.adapter.answer(spec.config, request, on_text) do
+      {:error, {:stream, :cut_off} = reason} ->
+        Logger.warning(
+          "[Assistant] the model's answer was cut off at step #{step}; asking once more"
+        )
+
+        :telemetry.execute(
+          [:alternera_proxy, :assistant, :model_request, :exception],
+          %{duration: System.monotonic_time() - started},
+          Map.merge(event_metadata(spec, step), %{reason: describe(reason), retried?: true})
+        )
+
+        note = %{"role" => "user", "content" => @cut_off_note}
+
+        spec.adapter.answer(
+          spec.config,
+          %{request | messages: request.messages ++ [note]},
+          on_text
+        )
+
+      other ->
+        other
+    end
+  end
+
+  # ── telemetry ───────────────────────────────────────────────────────────
+
+  defp event_metadata(spec, step) do
+    %{
+      conversation_id: spec.conversation_id,
+      adapter: spec.adapter,
+      model: spec.config[:model],
+      step: step
+    }
+  end
+
+  defp model_request_event(spec, step, started, first_text, answer, messages) do
+    usage = answer.usage || %{}
+    first = :atomics.get(first_text, 1)
+
+    :telemetry.execute(
+      [:alternera_proxy, :assistant, :model_request, :stop],
+      %{
+        duration: System.monotonic_time() - started,
+        first_text: if(first == 0, do: nil, else: first - started),
+        input_tokens: input_tokens(usage),
+        cached_tokens: cached_tokens(usage),
+        output_tokens: usage["output_tokens"] || usage["completion_tokens"],
+        messages_bytes: byte_size(Jason.encode!(messages))
+      },
+      Map.merge(event_metadata(spec, step), %{
+        stop: answer.stop,
+        tool_calls: Enum.map(answer.tool_uses, & &1.name),
+        usage: usage
+      })
+    )
+  end
+
+  # Every token the model read: Anthropic counts cache reads and writes
+  # apart from `input_tokens`; an OpenAI-compatible API counts them in.
+  defp input_tokens(%{"prompt_tokens" => tokens}), do: tokens
+
+  defp input_tokens(usage) do
+    case Enum.map(
+           ~w(input_tokens cache_creation_input_tokens cache_read_input_tokens),
+           &(usage[&1] || 0)
+         ) do
+      [0, 0, 0] -> nil
+      counts -> Enum.sum(counts)
+    end
+  end
+
+  defp cached_tokens(%{"cache_read_input_tokens" => tokens}), do: tokens
+  defp cached_tokens(%{"prompt_tokens_details" => %{"cached_tokens" => tokens}}), do: tokens
+  defp cached_tokens(_usage), do: nil
+
   defp after_answer(turn, spec, client, tools, messages, %{stop: :tool_use} = answer, step) do
-    names = MapSet.new(tools, & &1.name)
-    results = Enum.map(answer.tool_uses, &run_tool(spec, client, names, &1))
+    results = Enum.map(answer.tool_uses, &timed_tool(spec, client, spec.callable, &1, step))
     send(turn, {:worker, {:tool_results, results}})
     messages = messages ++ spec.adapter.tool_results_messages(results)
 
@@ -311,23 +624,86 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
     save(spec, messages ++ spec.adapter.tool_results_messages(results), [])
   end
 
+  # The time includes waiting for a card: what the turn spent on the call.
+  defp timed_tool(spec, client, names, use, step) do
+    started = System.monotonic_time()
+    result = run_tool(spec, client, names, use)
+
+    :telemetry.execute(
+      [:alternera_proxy, :assistant, :tool_call, :stop],
+      %{duration: System.monotonic_time() - started, result_bytes: byte_size(result.content)},
+      Map.merge(event_metadata(spec, step), %{
+        tool: use.name,
+        offered?: MapSet.member?(names, use.name),
+        is_error: result.is_error,
+        cut?: String.contains?(result.content, "\n[Result cut at "),
+        arguments: argument_names(use)
+      })
+      |> nameless_keys(use)
+    )
+
+    result
+  end
+
+  # A proxy tool takes its arguments under "input" (`card_details/3` reads
+  # them there too): the names are those inside it.
+  defp argument_names(%{input: %{"input" => %{} = args} = input}) when map_size(input) == 1,
+    do: args |> Map.keys() |> Enum.sort()
+
+  defp argument_names(%{input: %{} = input}), do: input |> Map.keys() |> Enum.sort()
+  defp argument_names(_use), do: []
+
+  # A call that stays nameless carries the keys of its input (not the
+  # values), so that the assistant eval can record what shape a local
+  # server's parser left.
+  defp nameless_keys(metadata, %{name: "", input: %{} = input}),
+    do: Map.put(metadata, :input_keys, input |> Map.keys() |> Enum.sort())
+
+  defp nameless_keys(metadata, _use), do: metadata
+
   defp run_tool(_spec, _client, _names, %{input: nil} = use),
     do: tool_result(use, "The tool input was not a valid JSON object; call the tool again.", true)
 
-  defp run_tool(_spec, _client, _names, %{name: ""} = use),
-    do: tool_result(use, "The tool call had no tool name; call the tool again by its name.", true)
+  defp run_tool(_spec, _client, _names, %{name: ""} = use) do
+    # The keys and the kind of a `name` only: the values may be anything.
+    Logger.warning(
+      "[Assistant] a tool call came without a name; its input has the keys " <>
+        "#{inspect(Map.keys(use.input))}, name #{inspect(kind(use.input["name"]))}"
+    )
+
+    tool_result(use, "The tool call had no tool name; call the tool again by its name.", true)
+  end
 
   defp run_tool(spec, client, names, use) do
+    case ToolProfile.refusal(spec.config[:tools], use) do
+      nil ->
+        run_offered(spec, client, names, use)
+
+      text ->
+        Logger.info("[Assistant] refused #{use.name} under the #{spec.config[:tools]} profile")
+        tool_result(use, text, true)
+    end
+  end
+
+  defp run_offered(spec, client, names, use) do
     cond do
       not MapSet.member?(names, use.name) ->
         Logger.warning(
           "[Assistant] the model called #{inspect(use.name)}, which it was not offered"
         )
 
-        tool_result(use, "There is no tool named #{use.name}.", true)
+        hint = if use[:via_call], do: " find_tools lists the tools there are.", else: ""
+        tool_result(use, "There is no tool named #{use.name}." <> hint, true)
+
+      ToolProfile.find?(use.name) ->
+        tool_result(
+          use,
+          cap_result(spec, ToolProfile.find(spec.all_tools, use.input["query"])),
+          false
+        )
 
       pre_approved?(use.name) ->
-        call(client, use)
+        call(spec, client, use)
 
       true ->
         request = %{
@@ -339,7 +715,7 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
 
         case Permissions.ask(spec.conversation_id, request) do
           {:ok, :allowed} ->
-            call(client, use)
+            call(spec, client, use)
 
           {:ok, :denied} ->
             tool_result(use, "Denied in the assistant sidebar", true)
@@ -365,13 +741,21 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
     end
   end
 
-  defp call(client, use) do
+  # A call made through call_tool that failed gets the tool's schema, so
+  # the model, which never had the definition, can call it right.
+  defp call(spec, client, use) do
     {text, error?} = McpClient.call_tool(client, use.name, use.input)
-    tool_result(use, cap_result(text), error?)
+
+    hint =
+      if error? and use[:via_call],
+        do: ToolProfile.schema_hint(spec.all_tools, use.name),
+        else: nil
+
+    tool_result(use, cap_result(spec, if(hint, do: text <> "\n" <> hint, else: text)), error?)
   end
 
-  defp cap_result(text) do
-    max = Application.get_env(:alternera_proxy, :assistant_max_result_bytes, @max_result_bytes)
+  defp cap_result(spec, text) do
+    max = max_result_bytes(spec.config[:context_window])
 
     if byte_size(text) <= max do
       text
@@ -385,6 +769,27 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
   end
 
   @doc false
+  # The largest tool result a turn keeps whole, for a backend with
+  # `context_window` tokens (nil when none is set).
+  @spec max_result_bytes(pos_integer() | nil) :: pos_integer()
+  def max_result_bytes(context_window) do
+    case Application.fetch_env(:alternera_proxy, :assistant_max_result_bytes) do
+      {:ok, bytes} ->
+        bytes
+
+      :error when is_integer(context_window) ->
+        context_window
+        |> Kernel.*(4)
+        |> div(16)
+        |> max(@min_result_bytes)
+        |> min(@max_result_bytes)
+
+      :error ->
+        @max_result_bytes
+    end
+  end
+
+  @doc false
   # `{tools, wrapped}`: each tool whose schema has exactly one property,
   # an object named `input` (required or not), gets that object's schema
   # as its own. `wrapped` maps its name to `:own_input` when that object
@@ -392,7 +797,9 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
   # offered as listed.
   @spec flatten_tools([map()]) :: {[map()], %{String.t() => :plain | :own_input}}
   def flatten_tools(tools) do
-    Enum.map_reduce(tools, %{}, fn tool, wrapped ->
+    tools
+    |> Enum.map(&%{&1 | input_schema: dedupe_items(&1.input_schema)})
+    |> Enum.map_reduce(%{}, fn tool, wrapped ->
       case tool.input_schema do
         %{"type" => "object", "properties" => %{"input" => %{"type" => "object"} = inner} = props}
         when map_size(props) == 1 ->
@@ -413,6 +820,20 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
   # flattening shows the model calls in that shape), unless the tool takes
   # an argument named `input` of its own: then that is its argument, and
   # the call is wrapped like any other.
+  # AshAi gives an array argument's items the argument's own description
+  # again, so a long one (a pipeline's parameters, 1.5 KB) is read twice.
+  # The copy says nothing the array's does not; dropped wherever it repeats.
+  defp dedupe_items(
+         %{"items" => %{"description" => same} = items, "description" => same} = schema
+       ),
+       do: dedupe_items(%{schema | "items" => Map.delete(items, "description")})
+
+  defp dedupe_items(%{} = schema),
+    do: Map.new(schema, fn {key, value} -> {key, dedupe_items(value)} end)
+
+  defp dedupe_items(list) when is_list(list), do: Enum.map(list, &dedupe_items/1)
+  defp dedupe_items(other), do: other
+
   defp wrap_input(%{input: input} = use, spec) when is_map(input) do
     case {Map.get(spec.wrapped_tools, use.name), input} do
       {nil, _input} -> use
@@ -422,6 +843,11 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
   end
 
   defp wrap_input(use, _spec), do: use
+
+  defp kind(value) when is_binary(value), do: {:string, byte_size(value)}
+  defp kind(value) when is_map(value), do: :map
+  defp kind(value) when is_list(value), do: :list
+  defp kind(value), do: value
 
   defp tool_result(use, content, error?),
     do: %{tool_use_id: use.id, content: content, is_error: error?}
@@ -435,6 +861,10 @@ defmodule AlterneraProxy.Assistant.Turn.Api do
     do: "the model API sent nothing for 10 minutes, so the turn was ended"
 
   defp describe({:unreachable, _error}), do: "the model API could not be reached"
+
+  defp describe({:stream, :cut_off}),
+    do: "the model API reported an error: the answer ended before it was complete"
+
   defp describe({:stream, error}), do: "the model API reported an error: #{api_message(error)}"
   defp describe(:no_key), do: "no API key is set for this backend"
   defp describe(other), do: inspect(other)

@@ -188,6 +188,12 @@ defmodule AlterneraProxy.Assistant.PageContext do
       context.review_item &&
         " Read the open review item with get_review_item (item = that value)."
 
+    # A bare id makes get_pipeline the obvious first call; the text is the
+    # same pipeline in a quarter of the bytes, in the form a save takes.
+    pipeline =
+      context.pipeline_id &&
+        " Read that pipeline with get_pipeline_text, not get_pipeline."
+
     case lines do
       [] ->
         ""
@@ -195,9 +201,30 @@ defmodule AlterneraProxy.Assistant.PageContext do
       lines ->
         "Where the user is in the proxy's web UI: " <>
           Enum.join(lines, ", ") <>
-          "." <> (review || "") <> (modal_hint(context, opts[:data_access]) || "")
+          "." <>
+          (pipeline || "") <>
+          (review || "") <>
+          (exchange_hint(context, opts[:data_access]) || "") <>
+          (modal_hint(context, opts[:data_access]) || "")
     end
   end
+
+  # Without a hint a model read the selected exchange with the log and body
+  # tools, then built the pipeline and its test by hand; the one call that
+  # returns all three is the way in. A mock goes through
+  # create_test_from_exchange, whose result holds the recorded answer as a
+  # script to change: told only of get_pipeline_text, a model asked for a
+  # dynamic mock wrote the answer from scratch and invented its values.
+  # Only where the agent may read traffic.
+  defp exchange_hint(%{exchange_id: id}, data_access)
+       when is_binary(id) and data_access in [:masked, :unmasked],
+       do:
+         " To change what the proxy does to requests like the selected exchange, call " <>
+           "get_pipeline_text with exchange_id (that value) first: it returns the pipeline, " <>
+           "a test of that request and the exchange itself. For a mock or a spy of it, call " <>
+           "create_test_from_exchange with that exchange_id instead."
+
+  defp exchange_hint(_context, _data_access), do: nil
 
   # The open viewer modal and what it shows (spec 066). Ids only: the agent
   # reads what is in the modal through its tools, at the tenant's level.
@@ -282,20 +309,31 @@ defmodule AlterneraProxy.Assistant.PageContext do
       "When the user asks how the proxy or one of its screens works, or how to do something in it, " <>
         "read the user guide first (search_user_docs, then get_user_doc for the section), answer " <>
         "from it rather than from memory, and link the section you used.",
-      "Join a draft only to change one pipeline: the one the user's page names, or one whose draft " <>
-        "the user agreed to join after being asked. To create a pipeline, or to change one the user " <>
-        "is not on, use create_pipeline or update_pipeline, with validate_pipeline and " <>
-        "preview_pipeline first; the sidebar asks the user to confirm each save. A refactor across " <>
-        "several pipelines uses these tools too, never a draft per pipeline.",
-      "Before update_pipeline, check list_editing_sessions. If that pipeline has a draft open, or " <>
-        "update_pipeline answers editing_session_open, do not retry the save: tell the user who has " <>
-        "it open and ask whether to join the draft. If they agree, join it and work as in any other " <>
-        "draft. If the pipeline is part of a refactor across several, ask what to do with it instead " <>
-        "of offering to join. Pass force only if the user asks for it in a message.",
+      "Before you write or change a pipeline, read get_pipeline_guide without a topic (the core and " <>
+        "an index), then only the topics the change needs, such as a plugin's id for its step's " <>
+        "settings. Call describe_pipelines only with plugin set: without it, it " <>
+        "returns the whole catalogue.",
+      "Before you create a mock or a spy, read get_test_guide.",
+      "To create a pipeline or change one, read it with get_pipeline_text (not get_pipeline); " <>
+        "it returns its tests too. From an exchange, call it with exchange_id: a test of its " <>
+        "real request and answer. " <>
+        "Write a test of what the user asked for (a request and what " <>
+        "must then be true) as tests on check_pipeline_text, change the text until tests_passed, " <>
+        "then save_pipeline_text with the same tests to keep it; the sidebar asks the user to " <>
+        "confirm each save. Do this on a pipeline's own page too: the user's open editor takes " <>
+        "the saved pipeline. A refactor across several pipelines too, never a draft per pipeline.",
+      "Join a pipeline's shared draft only when the user asks for it in a message (to edit " <>
+        "together, or to review before saving), or agreed to join after being asked. An id that " <>
+        "starts with new: is a pipeline not saved yet, only a draft: join it to change it.",
+      "If a save answers editing_session_open (unsaved changes or other people in the draft), " <>
+        "do not retry the save: say who has it open and ask whether to join the " <>
+        "draft (keeping those changes) or save over it. If the pipeline is part of a refactor " <>
+        "across several, ask what to do with it instead of offering to join. Pass force only if " <>
+        "the user asks for it in a message.",
       "To change a pipeline in its draft, join it with join_editing_session " <>
-        "(document_id = the pipeline id; " <>
-        "an id that starts with new: is a pipeline the user is creating and has not saved yet, " <>
-        "join it with that id) and apply operations with apply_editing_ops. Then check that it works: " <>
+        "(document_id = the pipeline id) with text: true, change the text and apply it whole " <>
+        "with apply_editing_text in one call (apply_editing_ops only when the " <>
+        "text cannot say it). Then check that it works: " <>
         "preview the draft once with preview_editing_draft (or preview_editing_draft_outcomes when you " <>
         "may not read traffic) and read each step's outcome. If a step you changed did not apply or " <>
         "failed, fix it and preview again; when it works, stop previewing. " <>

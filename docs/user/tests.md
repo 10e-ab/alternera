@@ -710,7 +710,7 @@ and the operators the editor offers:
 | `status_code` | equals, not_equals, one_of (comma-separated), in_range |
 | `response_time` | less_than, less_than_or_equal, in milliseconds |
 | `response_header`, `request_header` | exists, not_exists, equals, contains, matches_regex |
-| `response_body` | equals, contains, json_path_equals, json_schema |
+| `response_body` | equals, contains, not_contains, json_path_equals, json_schema |
 | `request_body` | is_empty, not_empty, equals, contains, matches_regex, json_path_equals, json_schema |
 | `request_method` | equals, one_of |
 | `request_query` | exists, not_exists, equals, contains |
@@ -846,12 +846,12 @@ cursor, as in a pipeline's [Text layout](pipelines.md): it shows dimmed
 until **Tab** takes it.
 
 A change goes into the draft as you type, as a change in the form does.
-Text that cannot be read (broken YAML, a field a test does not have, a
-priority that is not a number) changes nothing: a red dot in the margin
-marks its line, and the reason is written at the line's end; a bracket
-or quote left open is marked where it opened. Such text is not in the
-draft yet, so the browser asks before you reload or leave the page while
-it stands. What **Save** would refuse (a status outside 200–599, a host
+Text that cannot be read (broken YAML, a field written twice, a field a
+test does not have, a priority that is not a number) changes nothing: a
+red dot in the margin marks its line, and the reason is written at the
+line's end; a bracket or quote left open is marked where it opened.
+Such text is not in the draft yet, so the browser asks before you reload
+or leave the page while it stands. What **Save** would refuse (a status outside 200–599, a host
 that is not a host) is marked on its line too, but does not hold the
 change back. Values the tenant masks read masked, as they do in Parallel
 until you reveal them: left as they are they keep the stored value.

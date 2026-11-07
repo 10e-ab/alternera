@@ -194,6 +194,13 @@ defmodule AlterneraProxy.Testing.Assertions.ResponseHeaderAssertionTest do
       assert reason =~ "Response headers not available"
     end
 
+    test "not_exists holds on an empty set of headers" do
+      config = %{"operator" => "not_exists", "header_name" => "server"}
+
+      assert {:ok, %{passed: true}} =
+               ResponseHeaderAssertion.evaluate(config, %{}, %{headers: %{}})
+    end
+
     test "fails when header_name is missing from config" do
       config = %{"operator" => "exists"}
       response = %{headers: %{}}

@@ -732,21 +732,32 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
       >
         No expectations yet. Run the test and take its result as expectations, or add assertions here.
       </p>
-      <fieldset
-        id={@dom_prefix <> "pte-expectations-fields"}
-        disabled={@read_only}
-        class="min-w-0"
+      <%!-- A form because LiveView sends a select's phx-change only from
+           inside one ("form events require the input to be inside a
+           form"); each field names its row itself, so the form adds no
+           values of its own. --%>
+      <.form
+        for={%{}}
+        id={@dom_prefix <> "pte-expectations-form"}
+        phx-submit="noop"
+        phx-target={@target}
       >
-        <AssertionBuilder.assertion_builder
-          assertions={@draft["expectations"]}
-          target={@target}
-          assertion_types={assertion_types()}
-          results={@results}
-          exchange_data={@completions}
-          dom_prefix={@dom_prefix <> "pte-"}
-          compact={@compact}
-        />
-      </fieldset>
+        <fieldset
+          id={@dom_prefix <> "pte-expectations-fields"}
+          disabled={@read_only}
+          class="min-w-0"
+        >
+          <AssertionBuilder.assertion_builder
+            assertions={@draft["expectations"]}
+            target={@target}
+            assertion_types={assertion_types()}
+            results={@results}
+            exchange_data={@completions}
+            dom_prefix={@dom_prefix <> "pte-"}
+            compact={@compact}
+          />
+        </fieldset>
+      </.form>
     </div>
     """
   end
@@ -875,6 +886,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
   attr :draft, :map, required: true
   attr :read_only, :boolean, required: true
   attr :masked, :boolean, required: true
+  attr :tenant_id, :string, default: nil, doc: "for a masked value's token"
   attr :target, :any, required: true
   attr :dom_prefix, :string, required: true
 
@@ -936,6 +948,7 @@ defmodule AlterneraProxyWeb.Workbench.PipelineTestEditorView do
           dom_id={@dom_prefix <> "pte-result"}
           result={@result}
           masked={@masked}
+          tenant_id={@tenant_id}
         >
           <:failure_actions :let={failure}>
             <div :if={not @read_only and not @masked} class="flex flex-col items-start gap-1">

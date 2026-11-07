@@ -823,7 +823,11 @@ of the step's identity and not prepared, run or recorded. A disabled step
 carries `"enabled" => false`; `Step.normalize/1` drops `"enabled" => true`,
 so an enabled step stores no key and steps stored before the key existed
 are enabled without a migration (`Step.enabled?/1`); a disabled choice or
-try disables everything in it. A pipeline may answer the exchange itself
+try disables everything in it. A step keeps `id`, `plugin`, `settings`,
+`description`, `enabled`, `on_error`, `timeout_ms` and, for a For each,
+`steps`; a save refuses any other key (`FlowCheck`, "… is not part of a
+step"), since `Step.normalize/1` would drop it and a setting written
+beside `settings` would leave the step without it. A pipeline may answer the exchange itself
 (`Plugins.Respond`, or On error answering an error): <<local-answers>>.
 
 `labels` is a map of string keys to string values for organizing
@@ -1307,13 +1311,16 @@ or path (`"after step rewrite-2: …"`), carries the plugin's message, and
 lands on the section's field; accepted lists are stored in normalised
 form. An accepted Implementation of own steps in which no step can make
 a response (`Runner.produces_response?/1`) is accepted
-with a warning, logged and put in the changeset context
-(`ValidateSections.warnings_key/0`) for `Pipelines.Validation`, and so
-is what a step's plugin finds questionable in its settings
+with a warning, and so is a switched-on Set step with no values
+(`"Step <id>: a Set step with no values changes nothing"`; the editor
+adds a Set step empty, so a half-built pipeline still saves, and the
+Text layout puts the warning on that step's line), and so is what a
+step's plugin finds questionable in its settings
 (`Plugin.Provisional.Analysis.warnings/1`, asked through
 `StepAnalysis.warnings/1` for every step at every depth), each named by
 its section and step (`"before step calc: declared output total is
-assigned nowhere"`). A step whose plugin is
+assigned nowhere"`); each is logged and put in the changeset context
+(`ValidateSections.warnings_key/0`) for `Pipelines.Validation`. A step whose plugin is
 licence-gated is refused while the feature is off unless an identical
 step is already stored on the pipeline, anywhere in it, so after a lapse
 a stored gated step can stay, move or be removed but not be added or
@@ -2907,7 +2914,9 @@ The outcome is one of these:
   never its caller's. `run/3` drops the private store itself afterwards,
   whether the run ended or was killed;
 * `:stopped_matching` when the owner is not among the applied pipelines,
-  naming the host pattern or the first condition that fails;
+  naming the host pattern or the first condition that fails, or, when
+  they all hold, the pipelines that ran (`ran_first`): one of them
+  forwarded the request before the owner's turn;
 * `:answered_by_another` when another pipeline's answer came before the
   owner's;
 * otherwise `:passed` or `:failed` from `TestRun.Compare`.
@@ -3011,9 +3020,19 @@ and the MCP tools in `Mcp.PipelinesTools`, one tool per route, so both
 answer the same. The routes are generic actions on `PipelineTest` and
 `PipelineTestRun` returning a map: a resource route would serialise the
 stored input, stubs and expectations, which must reach a masked caller
-masked. Recorded values go out under `MaskingAccess.scope/2`
-(`PipelineTests.shown_test/3`, the export's view; a failure's expected
-and actual value become the mask). Reads need membership, as reading
+masked. Recorded values go out under `MaskingAccess.scope/2` made a
+token scope (`DataMasker.tokenized/2`, see <<recording>>): a test read
+through `PipelineTests.shown_test/3` shows each masked value as its
+token. A failure of a run with the test at hand is shown with the
+values `PipelineTests.hidden_values/2` finds in the test (input, answers,
+seed, expectations) replaced by their tokens in its reason, expected and
+actual value, and so is either side of a header assertion on a header
+the tenant masks; the rest reads as it is, as the preview shows a
+request after the pipeline, and a failing body's `paths` are kept. A
+stored run's failure, whose test is not read, gets the mask value and
+the masked note, as before. The Tests panel and the test tab show a
+masked viewer each expected and actual value whole as its token
+(`TestsPanel.result_detail/1` with `tenant_id`). Reads need membership, as reading
 tests does; a write, a run or a verdict asks `PipelineTest`'s create
 policy first (`Ash.can?/2` on a changeset carrying the tenant), so a
 key's role is capped as everywhere. A run on the saved pipelines is

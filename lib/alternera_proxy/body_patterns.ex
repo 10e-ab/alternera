@@ -40,10 +40,16 @@ defmodule AlterneraProxy.BodyPatterns do
   written when a pattern fails to compile; it says what happened to the body
   ("stored UNREDACTED", "left unmasked for search") so the line is
   actionable on its own.
+
+  `token` may be a function of the value a match replaces (the part after
+  `=` or `:`, unquoted, or the whole match): masking by tokens
+  (`AlterneraProxy.MaskToken`) gives each value its own. A body given up
+  for a pattern that did not finish is then the token of the whole body.
   """
-  @spec substitute(binary(), [binary()], binary(), String.t()) :: binary()
+  @spec substitute(binary(), [binary()], binary() | (binary() -> binary()), String.t()) ::
+          binary()
   def substitute(body, patterns, token, invalid_pattern_warning)
-      when is_binary(body) and is_list(patterns) and is_binary(token) do
+      when is_binary(body) and is_list(patterns) and (is_binary(token) or is_function(token, 1)) do
     Enum.reduce(patterns, body, fn pattern, acc ->
       substitute_one(acc, pattern, token, invalid_pattern_warning)
     end)
@@ -185,7 +191,7 @@ defmodule AlterneraProxy.BodyPatterns do
 
           {:error, reason} ->
             warn_withheld(pattern, reason, byte_size(body))
-            token
+            token_for(token, body)
         end
 
       {:error, reason} ->
@@ -199,19 +205,67 @@ defmodule AlterneraProxy.BodyPatterns do
   # Keep the key and swap only the value for the two shapes the patterns
   # are written for (`key=value`, `"key": "value"`); anything else goes whole.
   defp replace_match(match, token) do
+    case split_match(match) do
+      {:pair, key, value} -> "#{key}=#{token_for(token, value)}"
+      {:json, key, value} -> "#{key}: \"#{token_for(token, value)}\""
+      {:whole, value} -> token_for(token, value)
+    end
+  end
+
+  defp split_match(match) do
     cond do
       String.contains?(match, "=") ->
-        [key, _value] = String.split(match, "=", parts: 2)
-        "#{key}=#{token}"
+        [key, value] = String.split(match, "=", parts: 2)
+        {:pair, key, value}
 
       String.contains?(match, ":") ->
-        case String.split(match, ":", parts: 2) do
-          [key, _value] -> "#{String.trim(key)}: \"#{token}\""
-          _ -> token
-        end
+        [key, value] = String.split(match, ":", parts: 2)
+        {:json, String.trim(key), value |> String.trim() |> unquote_value()}
 
       true ->
-        token
+        {:whole, match}
+    end
+  end
+
+  defp unquote_value("\"" <> rest = value) do
+    if String.ends_with?(rest, "\""), do: String.slice(rest, 0..-2//1), else: value
+  end
+
+  defp unquote_value(value), do: value
+
+  defp token_for(token, value) when is_function(token, 1), do: token.(value)
+  defp token_for(token, _value), do: token
+
+  @doc """
+  The values every match of `patterns` in `body` hides, as `substitute/4`
+  with a function token passes them, each once: the whole body when a
+  pattern did not finish on it. `invalid_pattern_warning` is as in
+  `substitute/4`.
+  """
+  @spec matched_values(binary(), [binary()], String.t()) :: [binary()]
+  def matched_values(body, patterns, invalid_pattern_warning)
+      when is_binary(body) and is_list(patterns) do
+    regexes = compile_all(patterns, invalid_pattern_warning)
+
+    case spans(body, regexes) do
+      {:ok, found} ->
+        found
+        |> Enum.map(fn {start, length} -> binary_part(body, start, length) end)
+        |> Enum.map(&match_value/1)
+        |> Enum.uniq()
+
+      {:error, :match_limit} ->
+        [body]
+    end
+  end
+
+  def matched_values(_body, _patterns, _warning), do: []
+
+  defp match_value(match) do
+    case split_match(match) do
+      {:pair, _key, value} -> value
+      {:json, _key, value} -> value
+      {:whole, value} -> value
     end
   end
 

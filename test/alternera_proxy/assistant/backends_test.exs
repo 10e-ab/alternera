@@ -141,6 +141,87 @@ defmodule AlterneraProxy.Assistant.BackendsTest do
     end
   end
 
+  describe "the tool list" do
+    defp tools(base_url, pick) do
+      SystemSettings.put_test_override(:assistant, %{
+        backends: %{"openai_api" => %{"base_url" => base_url, "tools" => pick}}
+      })
+
+      Backends.api_config("openai_api").tools
+    end
+
+    test "with none picked, compact on a local server and every tool elsewhere" do
+      for url <- [
+            "http://127.0.0.1:11434/v1",
+            "http://localhost:11434/v1",
+            "http://[::1]:11434/v1",
+            "http://host.docker.internal:11434/v1",
+            "http://192.168.1.20:11434/v1",
+            "http://10.0.0.5/v1",
+            "http://172.20.0.3/v1",
+            "http://100.101.102.103/v1",
+            "http://mac-mini.local:11434/v1"
+          ] do
+        assert tools(url, nil) == "compact", url
+        assert tools(url, "") == "compact", url
+      end
+
+      for url <- ["https://api.example.com/v1", "http://8.8.8.8/v1", "http://172.32.0.1/v1", nil] do
+        assert tools(url, nil) == nil, inspect(url)
+      end
+    end
+
+    test "a pick holds whatever the address" do
+      assert tools("http://127.0.0.1:11434/v1", "all") == nil
+      assert tools("https://api.example.com/v1", "compact") == "compact"
+    end
+  end
+
+  describe "prompt caching" do
+    test "on unless switched off" do
+      SystemSettings.put_test_override(:assistant, %{backends: %{}})
+      assert Backends.api_config("anthropic_api").prompt_caching == true
+
+      SystemSettings.put_test_override(:assistant, %{
+        backends: %{"anthropic_api" => %{"prompt_caching" => false}}
+      })
+
+      assert Backends.api_config("anthropic_api").prompt_caching == false
+    end
+  end
+
+  describe "the context window" do
+    test "reads a whole number of tokens in range, empty for none" do
+      assert Backends.parse_context_window("65536") == {:ok, 65_536}
+      assert Backends.parse_context_window(" 65,536 ") == {:ok, 65_536}
+      assert Backends.parse_context_window("131_072") == {:ok, 131_072}
+      assert Backends.parse_context_window("") == {:ok, nil}
+      assert Backends.parse_context_window(nil) == {:ok, nil}
+
+      for bad <- ["64k", "1.5", "-1", "100", "20000000", 3.0] do
+        assert Backends.parse_context_window(bad) == :error, inspect(bad)
+      end
+    end
+
+    test "reaches the OpenAI-compatible backend's config, not the Anthropic one's" do
+      SystemSettings.put_test_override(:assistant, %{
+        backends: %{
+          "openai_api" => %{"context_window" => 65_536},
+          "anthropic_api" => %{"context_window" => 65_536}
+        }
+      })
+
+      assert Backends.api_config("openai_api").context_window == 65_536
+      assert Backends.api_config("anthropic_api").context_window == nil
+
+      SystemSettings.put_test_override(:assistant, %{
+        backends: %{"openai_api" => %{"context_window" => "nonsense"}}
+      })
+
+      assert Backends.api_config("openai_api").context_window == nil
+    end
+  end
+
   describe "Access.for_user/2" do
     setup do
       detection(true)

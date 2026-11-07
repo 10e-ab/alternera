@@ -37,6 +37,28 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     pivot: "Implementation, as its pivot"
   }
 
+  # Whole pipelines with a test each, for a model to copy rather than
+  # assemble from the topics; `test/unit/mcp/pipeline_recipes_test.exs`
+  # checks each and runs its test.
+  @recipes_path Path.join(__DIR__, "docs/pipeline_recipes.md")
+  @external_resource @recipes_path
+  @recipes File.read!(@recipes_path)
+
+  @doc "The recipes topic: whole pipelines for common changes, each with a passing test."
+  @spec recipes() :: String.t()
+  def recipes, do: @recipes
+
+  # When a body is too large for a Full body script, and the Stream recipe:
+  # its own topic, named only for a large body (`get_pipeline_text`'s note),
+  # so that the recipes most tasks read stay small.
+  @large_bodies_path Path.join(__DIR__, "docs/pipeline_large_bodies.md")
+  @external_resource @large_bodies_path
+  @large_bodies File.read!(@large_bodies_path)
+
+  @doc "The large-bodies topic: when to stream a body, with a recipe and its passing test."
+  @spec large_bodies() :: String.t()
+  def large_bodies, do: @large_bodies
+
   # What each shipped plugin's settings mean, beyond the catalogue's keys.
   @plugin_notes %{
     "rewrite" => """
@@ -478,9 +500,11 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
 
     1. list_editing_sessions shows the drafts people are in.
     2. join_editing_session (pipeline_id, or none for a new pipeline;
-       watch: true to only read) returns a token and the draft: document,
-       rev, errors, changes (what the draft changes against the saved
-       pipeline, and who changed it), activity, clients.
+       watch: true to only read; text: true for YAML text in place of
+       the document) returns a token and the draft: document, rev, errors,
+       changes (against the saved pipeline, with who), activity, clients.
+       Change the text and pass it whole to apply_editing_text; the
+       operations below are for what the text cannot say.
     3. Before a change that takes you a while, focus_editing_session
        (token, node, field, note: "translating the output") tells the
        people where you are and what you are doing; they see it until your
@@ -555,14 +579,154 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     """
   end
 
+  @doc """
+  The guide as `get_pipeline_guide` returns it for `topic`:
+
+    * nil — the core: the opening, "The sections" (what a pipeline and a
+      node are) and an index of the other topics, so a model reads a few
+      thousand tokens first and fetches only the part it needs;
+    * `"all"` — the whole format (`format/0`), about 75 KB. Accepted
+      but named nowhere a model reads (the index, the tool's description,
+      the list of topics in an error): a model told of it read the whole
+      of it for a one-step change, five times the core;
+    * `"recipes"` — whole pipelines with a passing test (`recipes/0`);
+    * `"large-bodies"` — when a script streams a body, with a recipe
+      (`large_bodies/0`);
+    * a topic's slug (`topics/0`) — that part;
+    * a plugin's id — that plugin's entry, and for `script` the Lua brief
+      (`brief/0` on the Script plugin).
+
+  Answers `{:error, message}` naming the topics for any other.
+  """
+  @spec guide(String.t() | nil) :: {:ok, String.t()} | {:error, String.t()}
+  def guide(topic) when topic in [nil, ""], do: {:ok, core()}
+  def guide("all"), do: {:ok, format()}
+
+  def guide(topic) when is_binary(topic) do
+    slug = topic |> String.trim() |> String.downcase()
+
+    cond do
+      slug == "plugins" ->
+        {:ok, plugin_index()}
+
+      slug == "recipes" ->
+        {:ok, recipes()}
+
+      slug in ["large-bodies", "large_bodies"] ->
+        {:ok, large_bodies()}
+
+      found = Enum.find(topics(), &(elem(&1, 0) == slug)) ->
+        {:ok, elem(found, 2)}
+
+      plugin = shipped_plugin(slug) ->
+        {:ok, plugin_topic(plugin, slug)}
+
+      true ->
+        {:error,
+         "There is no topic #{inspect(topic)}. Topics: " <>
+           Enum.map_join(topics(), ", ", &elem(&1, 0)) <>
+           ", or a plugin id: " <>
+           Enum.join(plugin_ids(), ", ") <>
+           ". An installed plugin outside these has no notes here: call " <>
+           "describe_pipelines with plugin set to its id."}
+    end
+  end
+
+  @doc """
+  The guide's topics after its opening, in order: `{slug, title, text}`,
+  one per `####` heading of `format/0`, the slug from the title (`The
+  sections` is `sections`, `Conditions (array of objects)` is `conditions`).
+  """
+  @spec topics() :: [{String.t(), String.t(), String.t()}]
+  def topics do
+    format()
+    |> String.split(~r/^(?=#### )/m)
+    |> tl()
+    |> Enum.map(fn text ->
+      title = text |> String.split("\n", parts: 2) |> hd() |> String.trim_leading("#### ")
+      {slug(title), title, text}
+    end)
+  end
+
+  defp slug(title) do
+    title
+    |> String.split(" (", parts: 2)
+    |> hd()
+    |> String.downcase()
+    |> String.replace_prefix("the ", "")
+    |> String.replace(~r/[^a-z0-9]+/, "_")
+  end
+
+  defp core do
+    [opening, sections | _rest] = String.split(format(), ~r/^(?=#### )/m)
+
+    index =
+      Enum.map_join(tl(topics()), "\n", fn {slug, title, text} ->
+        "- #{slug}: #{title} (#{div(byte_size(text), 1024) + 1} KB)"
+      end)
+
+    opening <>
+      sections <>
+      """
+
+      #### Which step for which change
+      First read topic recipes: whole pipelines with a passing test for setting a
+      request header, removing a response header or a JSON body field, and
+      answering without the upstream. Copy the one that fits.
+      Otherwise take the first that fits; a script is for what none of the others can do.
+      - set a header, query parameter, variable, body field or status to a
+        value, or copy one place to another: set, as in
+        {"plugin": "set", "settings": {"values": [{"to": {"in": "request_headers",
+        "name": "X-Env"}, "value": "staging"}]}}
+      - rename or remove a header, change the path, host or protocol: rewrite
+      - change a JSON or XML body with fixed actions: transform
+      - answer without the upstream: respond; fail with an error: fail
+      - anything else (a value computed from several places, a body
+        rebuilt): script
+      Read the chosen plugin's topic before you write its step.
+
+      #### More topics
+      This is the core of the format. Call get_pipeline_guide with topic set
+      to one of these for its part; ask only for what the change needs:
+      - recipes: whole pipelines with their tests, to copy (#{div(byte_size(@recipes), 1024) + 1} KB)
+      - large-bodies: when a script streams a body, with a recipe
+      #{index}
+      - a plugin id, for that plugin's settings and notes: #{Enum.join(plugin_ids(), ", ")}
+        (topic "script" adds a brief of the Lua its steps run)
+      """
+  end
+
+  defp plugin_ids, do: Enum.map(PluginRegistry.shipped(), & &1.__plugin__().id)
+
+  defp shipped_plugin(id), do: Enum.find(PluginRegistry.shipped(), &(&1.__plugin__().id == id))
+
+  defp plugin_index do
+    "#### Plugins\n" <>
+      Enum.map_join(PluginRegistry.shipped(), "\n", fn plugin ->
+        meta = plugin.__plugin__()
+        "- #{meta.id}: #{meta.description}"
+      end) <>
+      "\nCall get_pipeline_guide with a plugin's id as the topic for its settings and notes.\n"
+  end
+
+  # A plugin may carry a brief for a model writing its steps (`brief/0`,
+  # optional): the Script plugin's is the Lua it runs.
+  defp plugin_topic(plugin, _id) do
+    Code.ensure_loaded(plugin)
+
+    if function_exported?(plugin, :brief, 0),
+      do: plugin(plugin) <> "\n" <> plugin.brief(),
+      else: plugin(plugin)
+  end
+
   @doc "The pipeline format, as the MCP tool `get_pipeline_guide` returns it."
   @spec format() :: String.t()
   def format do
     """
     A pipeline matches requests by host pattern and conditions, then runs
     its steps. Matched pipelines nest by priority (lower first, outermost).
-    Call describe_pipelines for the plugins and the vocabulary as data, and
-    validate_pipeline to check a pipeline before saving it.
+    Call describe_pipelines with a plugin's id for its settings as data,
+    and validate_pipeline to check a pipeline before saving it.
 
     #### The sections
     A pipeline's steps are in three lists of nodes, "before",
@@ -943,6 +1107,49 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     it, and would read nothing"). A call step's body output is the called
     pipeline's result; the called pipeline's own step outputs stay in it.
 
+    #### Parameters
+    A pipeline's parameters, like a function signature, are declared in
+    its "parameters", in order: [{"name", "required": true or false
+    (default false), "type": "text" (default), "number", "boolean" or
+    "json", "kind": "input" (default) or "inner", "default": what an
+    omitted optional one gets, "description"}], at most 32, each name
+    once; both kinds are read as input (${input.<name>}, {"in": "input",
+    "name": ...}, an input condition, Lua input.<name>), and a step may
+    read only declared names. An input parameter is passed by a caller (a
+    Call step's inputs, Lua pipeline.call): a caller passing another name
+    or an inner parameter is refused at its save, one omitting a required
+    one is warned about; at run time defaults are filled and values
+    converted before any step runs, and a missing required one fails the
+    Call with input_error. An inner parameter (only on a pipeline whose
+    Implementation is a Continue) is filled by the pipelines inside it
+    with a To row to {"in": "outer", "name": ...} and read only once the
+    pipelines inside have answered (in After, On error, or a catch around
+    the Continue), as written or else its default; save refuses an inner
+    pipeline writing a name no wrapper around it declares and warns about
+    an endpoint that matches and does not fill a required one; at run
+    time, when the response comes back from an endpoint that fills any of
+    them, a required one missing or of the wrong type fails the Continue
+    with input_error before the After runs. Omit or [] to declare nothing
+    (any input is passed through).
+
+    #### Context
+    The context a pipeline owns is declared in its "context", in order:
+    [{"name", "type": "text" (default), "number", "boolean" or "json",
+    "description"}], at most 32, each name once, none also a parameter.
+    The pipeline writes a name once, with a To row (or a target) to {"in":
+    "context", "name": ...} from a Before step on the request head (not
+    one that reads the request body), converted to its type; a second
+    write of a set name fails the step. Every pipeline entered after it in
+    the cascade, the pipelines they call and its own later steps read it
+    as ${context.<name>}, {"in": "context", "name": ...} (optional path),
+    a context condition and Lua context.<name>; a pipeline entered before
+    it reads missing. Save refuses writing an undeclared name, writing
+    outside Before, two steps writing one name (two branches of one choice
+    may), a read of a name no pipeline of the tenant declares, and a name
+    a pipeline around or inside it declares too; it warns about a read no
+    pipeline around it (or around a caller) declares. Omit or [] to
+    declare none.
+
     #### Plugins
     #{plugins()}
     This list is the same on every installation.
@@ -1024,6 +1231,16 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
     the upstream and the calls, and sends nothing, records nothing and
     leaves the stores alone. Outcomes: passed, failed, stopped_matching
     (the owner no longer applies), answered_by_another, disabled, error.
+    - To write a test by hand, with or without a recorded exchange, put it
+      in tests on check_pipeline_text (its description shows the YAML): a
+      request, the upstream's answer (default 200 {}), and expectations.
+      The check runs it on the unsaved text; save_pipeline_text with the
+      same tests saves them with the pipeline once they pass. A mock or a
+      spy (create_test) is not a pipeline test and never stands in for
+      the upstream here.
+    - Write the upstream's answer as the real upstream sends it: read a
+      recorded exchange (preview_pipeline shows the linked one) before
+      you guess a body's shape, or the test proves only your guess.
     - create_pipeline_test (exchange_id, pipeline_id optional) saves an
       exchange as a test; the expectations come from a run on the saved
       pipelines.

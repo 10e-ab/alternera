@@ -47,7 +47,8 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   Implementation of own steps that cannot produce a response (not on a
   private pipeline, `private?: true`, which no request reaches), and a cache
   key that reads a variable no step before the container writes (Q1: when
-  it is not set, the container bypasses).
+  it is not set, the container bypasses), and a Set step with no values,
+  which changes nothing (the editor adds one empty).
 
   The sections (`Pipelines.Flow`):
 
@@ -127,6 +128,10 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   @max_ttl_seconds 31_536_000
   @max_wait_ms 60_000
   @guard_keys ~w(id type description enabled steps)
+  # The keys a step keeps (`Step.normalize/1`). Any other is refused rather
+  # than dropped: a setting written beside "settings" instead of under it
+  # would otherwise save a step without it, and nothing would say so.
+  @step_keys ~w(id plugin settings description enabled on_error timeout_ms)
   @branch_keys ~w(id description when steps)
   @catch_keys ~w(errors when steps then)
 
@@ -220,7 +225,8 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
         {:ok, assigned,
          response_warnings ++
            cache_key_warnings(assigned) ++
-           exchange_guard_warnings(assigned) ++ step_warnings(assigned)}
+           exchange_guard_warnings(assigned) ++
+           step_warnings(assigned) ++ empty_set_warnings(assigned)}
 
       errors ->
         {:error, errors}
@@ -323,6 +329,20 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
         Node.type(node) == :step,
         warning <- StepAnalysis.warnings(node),
         do: "#{section} step #{Node.id(node) || path}: #{warning}"
+  end
+
+  # A Set step with no rows writes nothing. The editor adds one empty, so
+  # a half-built pipeline still saves; the warning says the step does
+  # nothing yet. Named "Step <id>:" so the Text layout puts it on that
+  # step's line (`ExportImport.PipelineText.diagnostics/2`).
+  defp empty_set_warnings(normalized) do
+    for key <- Flow.keys(),
+        {%{"plugin" => "set"} = node, _path} <-
+          Node.flatten(Map.get(normalized, Atom.to_string(key), []), key),
+        Map.get(node, "enabled", true) != false,
+        List.wrap(get_in(node, ["settings", "values"])) == [] do
+      "Step #{node["id"]}: a Set step with no values changes nothing"
+    end
   end
 
   # The steps in Before that open the rest of the exchange, in walk order
@@ -1742,13 +1762,14 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
 
   # ── steps ──────────────────────────────────────────────────────────────
 
-  defp check_step(step, path, ctx) do
-    case Step.normalize(step) do
+  defp check_step(raw, path, ctx) do
+    case Step.normalize(raw) do
       {:ok, step} ->
         {step, inline_errors} = check_inline(step, path, ctx)
 
         errors =
-          inline_errors ++
+          step_key_errors(raw, step, path, ctx) ++
+            inline_errors ++
             identity_errors(step, path, ctx) ++
             policy_errors(step, path, ctx) ++
             direction_errors(step, path, ctx) ++
@@ -1762,15 +1783,35 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
         end
 
       :error ->
-        {step,
+        {raw,
          [
            err(
              ctx,
-             step,
+             raw,
              path,
              ~s(must be an object with a "plugin", optional "settings", "id", "description", "enabled", "on_error" and "timeout_ms")
            )
          ]}
+    end
+  end
+
+  defp step_key_errors(raw, step, path, ctx) do
+    allowed = if step["plugin"] == "for_each", do: ["steps" | @step_keys], else: @step_keys
+
+    case raw |> Map.keys() |> Enum.map(&to_string/1) |> Enum.reject(&(&1 in allowed)) do
+      [] ->
+        []
+
+      extra ->
+        [
+          err(
+            ctx,
+            step,
+            path,
+            "#{Enum.join(Enum.sort(extra), ", ")} is not part of a step; " <>
+              "a plugin's settings go under settings"
+          )
+        ]
     end
   end
 

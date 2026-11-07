@@ -264,6 +264,7 @@ defmodule AlterneraProxyWeb.Router do
         # Testing tools
         :list_tests,
         :get_test,
+        :get_test_guide,
         :create_test,
         :update_test,
         :delete_test,
@@ -294,6 +295,9 @@ defmodule AlterneraProxyWeb.Router do
         :describe_pipelines,
         :list_pipeline_plugins,
         :get_pipeline_guide,
+        :get_pipeline_text,
+        :check_pipeline_text,
+        :save_pipeline_text,
         # Pipeline releases tools
         :list_pipeline_releases,
         :create_pipeline_release,
@@ -329,6 +333,7 @@ defmodule AlterneraProxyWeb.Router do
         :join_editing_session,
         :get_editing_changes,
         :apply_editing_ops,
+        :apply_editing_text,
         :commit_editing_session,
         :leave_editing_session,
         :focus_editing_session,

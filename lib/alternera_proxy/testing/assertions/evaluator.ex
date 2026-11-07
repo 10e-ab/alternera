@@ -67,6 +67,19 @@ defmodule AlterneraProxy.Testing.Assertions.Evaluator do
     "step_output" => Assertions.StepSpyAssertion
   }
 
+  @doc "The assertion types an expectation may have."
+  @spec types() :: [String.t()]
+  def types, do: Map.keys(@evaluators)
+
+  @doc "The operators an assertion of `type` takes, or nil for a type it does not know."
+  @spec operators(String.t()) :: [String.t()] | nil
+  def operators(type) do
+    case Map.get(@evaluators, type) do
+      nil -> nil
+      module -> module.supported_operators()
+    end
+  end
+
   @doc """
   Evaluates all assertions in a test against the request and response.
 

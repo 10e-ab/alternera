@@ -2978,7 +2978,9 @@ node's under that node (a branch's or catch's under its container),
 anything else above the form. A save can also succeed with
 **warnings**, for what is allowed but likely a mistake: a parameter no
 step reads, a Call that omits a required parameter, an endpoint that
-does not fill a required inner parameter of a wrapper around it. **Save**
+does not fill a required inner parameter of a wrapper around it, a
+[Set](plugin-set.md) step with no values yet, which changes nothing.
+**Save**
 lists them in a "Saved with … warnings" box above the Save buttons until
 the next save; **Save and close** shows them on the page it returns to;
 the MCP tools return them with the pipeline. A successful save clears
@@ -3985,7 +3987,9 @@ step too, and on a For each step the inputs its iterations share.
   dimmed until **Tab** takes it (**Esc** or another key drops it).
   Changes go into the draft as you type and the preview reruns; steps
   added without an `id` get one. Text that cannot be read (broken YAML,
-  an unknown field or plugin) changes nothing: a red dot marks its line
+  an unknown field or plugin, a top-level key such as `before:` written
+  twice, a key a step does not have, such as a setting written beside
+  `configuration:` instead of under it) changes nothing: a red dot marks its line
   with the reason at the line's end, an open bracket or quote is marked
   where it opened, a banner repeats the problem (or counts the lines to
   fix), and the browser asks before you leave while it stands. The

@@ -58,7 +58,24 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
   @spec build(map(), String.t(), term(), String.t()) :: {:ok, map()} | {:error, String.t()}
   def build(exchange, owner_id, actor, tenant_id) do
     with :ok <- owned(exchange, owner_id),
-         :ok <- completed(exchange),
+         {:ok, parts} <- parts(exchange, actor, tenant_id) do
+      {:ok,
+       Map.merge(parts, %{
+         input_digest: digest(parts.input),
+         source_exchange_id: Map.get(exchange, :id)
+       })}
+    end
+  end
+
+  @doc """
+  What `build/4` takes from `exchange` for a test of any pipeline, one that
+  did not run on it included (a pipeline written from the exchange):
+  `{:ok, %{name, input, stubs}}` or `{:error, message}`, refused as `build/4`
+  refuses. Nothing is saved.
+  """
+  @spec parts(map(), term(), String.t()) :: {:ok, map()} | {:error, String.t()}
+  def parts(exchange, actor, tenant_id) do
+    with :ok <- completed(exchange),
          {:ok, input} <- input(exchange),
          {:ok, upstream} <- upstream_stub(exchange),
          {:ok, calls} <- call_stubs(exchange, actor, tenant_id) do
@@ -66,9 +83,7 @@ defmodule AlterneraProxy.Testing.PipelineTestFromExchange do
        %{
          name: "#{input["method"]} #{path_of(input["url"])}",
          input: input,
-         input_digest: digest(input),
-         stubs: List.wrap(upstream) ++ calls,
-         source_exchange_id: Map.get(exchange, :id)
+         stubs: List.wrap(upstream) ++ calls
        }}
     end
   end

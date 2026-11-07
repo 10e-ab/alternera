@@ -57,6 +57,17 @@ defmodule AlterneraProxy.Assistant.PageContextModalTest do
       refute prompt(trace_context(), :config_only) =~ "Read that exchange"
     end
 
+    test "a selected exchange names get_pipeline_text as the way in, where traffic may be read" do
+      context = PageContext.new(tenant_id: "t", page: :monitor, exchange_id: @uuid)
+
+      for level <- [:masked, :unmasked] do
+        assert prompt(context, level) =~
+                 "call get_pipeline_text with exchange_id (that value) first"
+      end
+
+      refute prompt(context, :config_only) =~ "get_pipeline_text with exchange_id"
+    end
+
     test "without an open modal nothing is said about one" do
       refute prompt(PageContext.new(tenant_id: "t", page: :monitor), :masked) =~ "open modal"
     end

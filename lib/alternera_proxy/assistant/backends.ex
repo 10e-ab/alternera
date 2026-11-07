@@ -153,6 +153,71 @@ defmodule AlterneraProxy.Assistant.Backends do
     if is_binary(mode) and List.keymember?(permission_modes(id), mode, 0), do: mode, else: nil
   end
 
+  # The tool lists an API backend may offer its model
+  # (`Assistant.Turn.ToolProfile`): every tool, or the compact list, about a
+  # fifth of the size, for a local model that reads its whole prompt on a
+  # cold cache. No value picks by the backend's address (`tool_profile/2`).
+  # Empty for the coding agent, which lists its own tools.
+  @tool_profiles [
+    {"", "Default (Compact on a local server)"},
+    {"compact", "Compact"},
+    {"all", "All tools"}
+  ]
+
+  @doc """
+  The tool lists an API backend may offer, as `{value, label}`; `""` is
+  the default: the compact list when the backend's address is a local
+  server, every tool otherwise. Empty for the coding agent.
+  """
+  @spec tool_profiles(String.t()) :: [{String.t(), String.t()}]
+  def tool_profiles(id) when id in ["anthropic_api", "openai_api"], do: @tool_profiles
+  def tool_profiles(_id), do: []
+
+  @doc """
+  Whether `id` takes a context window setting: the OpenAI-compatible
+  backend, whose model's window the proxy cannot know (a local server sets
+  its own). The Anthropic models' windows are known by id
+  (`Assistant.ContextWindow.size/1`).
+  """
+  @spec context_window?(String.t()) :: boolean()
+  def context_window?(id), do: id == "openai_api"
+
+  @doc """
+  Whether `id` takes the prompt caching switch: the Anthropic backend,
+  whose requests mark their prefix for the provider's cache
+  (`Agent.AnthropicApi`). On unless switched off (`"prompt_caching" =>
+  false`), for a gateway in front of the API that refuses the field.
+  """
+  @spec prompt_caching?(String.t()) :: boolean()
+  def prompt_caching?(id), do: id == "anthropic_api"
+
+  @context_window_range 2_048..10_000_000
+
+  @doc """
+  Reads a context window as a form has it: `{:ok, nil}` for none, `{:ok,
+  tokens}` for a whole number from #{Enum.min(@context_window_range)} to
+  #{Enum.max(@context_window_range)}, `:error` otherwise.
+  """
+  @spec parse_context_window(term()) :: {:ok, pos_integer() | nil} | :error
+  def parse_context_window(value) when is_integer(value) and value in @context_window_range,
+    do: {:ok, value}
+
+  def parse_context_window(value) when is_binary(value) do
+    case value |> String.trim() |> String.replace(["_", ",", " "], "") do
+      "" ->
+        {:ok, nil}
+
+      digits ->
+        case Integer.parse(digits) do
+          {tokens, ""} -> parse_context_window(tokens)
+          _ -> :error
+        end
+    end
+  end
+
+  def parse_context_window(nil), do: {:ok, nil}
+  def parse_context_window(_value), do: :error
+
   @doc """
   The reasoning levels a conversation on `id` may pick, as `{value, label}`
   in order: what the System tab offers as the installation's default and
@@ -276,11 +341,16 @@ defmodule AlterneraProxy.Assistant.Backends do
     config = config(id)
     adapter = adapter(id)
 
+    base_url = present(config["base_url"]) || adapter.default_base_url()
+
     %{
       api_key: SystemSettings.assistant_api_key(id),
       model: present(config["model"]) || default_model(id),
-      base_url: present(config["base_url"]) || adapter.default_base_url(),
-      effort: present(config["effort"])
+      base_url: base_url,
+      effort: present(config["effort"]),
+      tools: tool_profile(config["tools"], [base_url_host(base_url)]),
+      context_window: context_window(id, config),
+      prompt_caching: config["prompt_caching"] != false
     }
   end
 
@@ -315,6 +385,10 @@ defmodule AlterneraProxy.Assistant.Backends do
            model: present(config["model"]) || default_model(id),
            base_url: pinned_url,
            effort: present(config["effort"]),
+           tools:
+             tool_profile(config["tools"], [base_url_host(base_url), base_url_host(pinned_url)]),
+           context_window: context_window(id, config),
+           prompt_caching: config["prompt_caching"] != false,
            req_options: req_options
          }}
 
@@ -384,4 +458,58 @@ defmodule AlterneraProxy.Assistant.Backends do
   end
 
   defp present(_value), do: nil
+
+  # The context window set for `id`, in tokens; nil when none is (or the
+  # backend takes none), and the turn keeps its defaults.
+  defp context_window(id, config) do
+    with true <- context_window?(id),
+         {:ok, tokens} <- parse_context_window(config["context_window"]) do
+      tokens
+    else
+      _ -> nil
+    end
+  end
+
+  # The tool list a turn offers: the one picked, or with none picked the
+  # compact list when any of `hosts` (the address as written and, for a
+  # tenant, the address it resolved to) is a local server, where a model
+  # reads its whole prompt on a cold cache, and every tool otherwise.
+  defp tool_profile("compact", _hosts), do: "compact"
+  defp tool_profile("all", _hosts), do: nil
+
+  defp tool_profile(_value, hosts),
+    do: if(Enum.any?(hosts, &local_host?/1), do: "compact", else: nil)
+
+  defp base_url_host(url) when is_binary(url) do
+    case URI.new(url) do
+      {:ok, %URI{host: host}} when is_binary(host) -> host
+      _ -> nil
+    end
+  end
+
+  defp base_url_host(_url), do: nil
+
+  # A server on this machine, its container host or the private network:
+  # a loopback, private, shared (carrier-grade, as a mesh VPN hands out) or
+  # link-local address, or a name only a local network resolves.
+  defp local_host?(host) when is_binary(host) do
+    name = host |> String.trim_leading("[") |> String.trim_trailing("]") |> String.downcase()
+
+    name in ["localhost", "host.docker.internal"] or
+      String.ends_with?(name, [".localhost", ".local", ".internal", ".lan"]) or
+      local_address?(:inet.parse_address(String.to_charlist(name)))
+  end
+
+  defp local_host?(_host), do: false
+
+  defp local_address?({:ok, {127, _, _, _}}), do: true
+  defp local_address?({:ok, {10, _, _, _}}), do: true
+  defp local_address?({:ok, {172, b, _, _}}) when b in 16..31, do: true
+  defp local_address?({:ok, {192, 168, _, _}}), do: true
+  defp local_address?({:ok, {169, 254, _, _}}), do: true
+  defp local_address?({:ok, {100, b, _, _}}) when b in 64..127, do: true
+  defp local_address?({:ok, {0, 0, 0, 0, 0, 0, 0, 1}}), do: true
+  defp local_address?({:ok, {a, _, _, _, _, _, _, _}}) when a in 0xFC00..0xFDFF, do: true
+  defp local_address?({:ok, {a, _, _, _, _, _, _, _}}) when a in 0xFE80..0xFEBF, do: true
+  defp local_address?(_address), do: false
 end

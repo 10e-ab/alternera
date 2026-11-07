@@ -100,6 +100,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   alias AlterneraProxy.Assistant.PageContext
   alias AlterneraProxy.Assistant.Paths
   alias AlterneraProxy.Assistant.Permissions
+  alias AlterneraProxy.Assistant.PipelineSaveCard
   alias AlterneraProxy.Assistant.Turn
   alias AlterneraProxy.Editing.ClientToken
   alias AlterneraProxy.Editing.Kind
@@ -777,6 +778,7 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
             tools: %{},
             draft_calls: %{},
             model: nil,
+            context_window: nil,
             context_tokens: nil,
             result: nil,
             stopping?: false
@@ -955,8 +957,8 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
 
     # Where the user is rides on the message, not the system prompt, so the
     # prompt prefix (system prompt, then tools) is the same on every turn.
-    message =
-      PageContext.api_message(page_context || PageContext.new(tenant_id: tenant_id), text, opts)
+    page_context = page_context || PageContext.new(tenant_id: tenant_id)
+    message = PageContext.api_message(page_context, text, opts)
 
     spec = %{
       adapter: Backends.adapter(backend),
@@ -973,7 +975,9 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
       resume?: resume?,
       history_path: Paths.history_path(state.conversation.id, session_id),
       system_prompt: PageContext.api_system_prompt(opts),
-      message: message
+      message: message,
+      # The page's area adds its tools to the compact profile's core.
+      area: Turn.ToolProfile.area(page_context)
     }
 
     Turn.Api.start(
@@ -1055,7 +1059,10 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
   end
 
   defp handle_turn_event({:init, info}, state) do
-    state = put_in(state.turn.model, info[:model])
+    state = %{
+      state
+      | turn: %{state.turn | model: info[:model], context_window: info[:context_window]}
+    }
 
     # The agent confirmed the session: store the id we minted, so the next
     # turn resumes it.
@@ -1140,6 +1147,22 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
 
   defp handle_turn_event({:result, result}, state), do: put_in(state.turn.result, result)
 
+  # The API turn replaced a long history with the model's working note
+  # (`Turn.Compaction`): the messages stay on screen, as after Clear
+  # context, and a line says the agent now works from a summary.
+  defp handle_turn_event({:compacted, _info}, state) do
+    row =
+      append(state, %{
+        turn_id: state.turn.id,
+        kind: :system,
+        text:
+          "The earlier messages no longer fitted, so the agent summarised them and works from the summary."
+      })
+
+    broadcast(state, {:message, state.turn.id, row})
+    state
+  end
+
   defp handle_turn_event(_event, state), do: state
 
   defp finish_turn(state, outcome) do
@@ -1168,7 +1191,8 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
                 num_turns: info.result.num_turns,
                 total_cost_usd: info.result.total_cost_usd,
                 context_tokens: turn.context_tokens,
-                context_window: ContextWindow.size(turn.model)
+                # The backend's setting when it has one, else known by model.
+                context_window: turn.context_window || ContextWindow.size(turn.model)
               }
             })
 
@@ -1388,6 +1412,11 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
     {title, target, nil}
   end
 
+  # A pipeline's text: the pipeline by name and the lines the save changes.
+  defp card_details(state, @proxy_tool_prefix <> "save_pipeline_text", %{"input" => args})
+       when is_map(args),
+       do: PipelineSaveCard.details(state.conversation.tenant_id, args)
+
   # A proxy tool (a delete, a settings update): its own arguments, which it
   # takes under "input", as "key: value" pairs. A draft's token says nothing
   # to the user and is left out.
@@ -1436,12 +1465,13 @@ defmodule AlterneraProxy.Assistant.ConversationServer do
 
   defp pipeline_named(_state, _tool, _args), do: ""
 
-  # The transcript row of a card: a save or a pipeline's delete says which;
+  # The transcript row of a card: a save, a pipeline's text or its delete says which;
   # anything else shows its target, or its arguments without one.
   defp row_summary(%{tool_name: tool}, title, target)
        when tool in [
               @proxy_tool_prefix <> "commit_editing_session",
-              @proxy_tool_prefix <> "delete_pipeline"
+              @proxy_tool_prefix <> "delete_pipeline",
+              @proxy_tool_prefix <> "save_pipeline_text"
             ],
        do: Enum.join(Enum.reject([title, target], &is_nil/1), " ")
 

@@ -41,15 +41,20 @@ defmodule AlterneraProxy.Plugin.ScriptBoundaryTest do
 
   # `"script"` as a literal, per file, outside Script itself. The export format's
   # three in `exporter.ex` and `importer.ex` name a test's response script, and
-  # `pipeline_guide.ex` and `pipeline_profiles.ex` hold content. `format.ex`
-  # binds a Script's stored source on import, `runner.ex` and `secret_parts.ex`
-  # read how a step runs: sites of the core, no web side, that a second scripting
-  # plugin does not get yet.
+  # `pipeline_guide.ex` and `pipeline_profiles.ex` hold content, as do the
+  # guide topic's argument in `pipelines_tools.ex` and the guide's index,
+  # which tell a model that topic "script" adds the Lua brief.
+  # `pipeline_text_tools.ex` asks the Script plugin for its starter by id
+  # (`StepEditing.starter/4`). `format.ex` binds a Script's stored source on
+  # import, `runner.ex` and `secret_parts.ex` read how a step runs: sites of the
+  # core, no web side, that a second scripting plugin does not get yet.
   @script_literals %{
     "lib/alternera_proxy/export_import/exporter.ex" => 1,
     "lib/alternera_proxy/export_import/format.ex" => 1,
     "lib/alternera_proxy/export_import/importer.ex" => 2,
-    "lib/alternera_proxy/mcp/pipeline_guide.ex" => 2,
+    "lib/alternera_proxy/mcp/pipeline_guide.ex" => 3,
+    "lib/alternera_proxy/mcp/pipeline_text_tools.ex" => 1,
+    "lib/alternera_proxy/mcp/pipelines_tools.ex" => 1,
     "lib/alternera_proxy/pipelines/secret_parts.ex" => 3,
     "lib/alternera_proxy/testing/pipeline_profiles.ex" => 1
   }

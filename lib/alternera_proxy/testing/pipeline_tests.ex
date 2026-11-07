@@ -524,6 +524,67 @@ defmodule AlterneraProxy.Testing.PipelineTests do
     |> then(&if(scope == :unmasked, do: &1, else: Map.put(&1, "masked", true)))
   end
 
+  @doc """
+  The values of `test` (its stubs loaded, or a draft's stubs as maps) that
+  `scope` hides, each as stored: the values a token in `shown_test/3` under
+  `DataMasker.tokenized/2` stands for. `MaskToken.dictionary/2` turns them
+  into what resolves a token a test's text holds and what hides one in a
+  failure. None under `:unmasked`.
+  """
+  @spec hidden_values(map(), DataMasker.scope()) :: [String.t()]
+  def hidden_values(_test, :unmasked), do: []
+
+  def hidden_values(test, scope) do
+    input = Map.get(test, :input) || %{}
+    stubs = Map.get(test, :stubs)
+    stubs = if is_list(stubs), do: stubs, else: []
+
+    [
+      {:url, input["url"]},
+      {:headers, input["headers"]},
+      {:body, input["body"]}
+    ]
+    |> Kernel.++(Enum.flat_map(stubs, &stub_parts/1))
+    |> Kernel.++(Enum.flat_map(List.wrap(Map.get(test, :store_seed)), &seed_parts/1))
+    |> Kernel.++(expectation_parts(Map.get(test, :expectations)))
+    |> Enum.flat_map(&DataMasker.hidden_values(&1, scope))
+    |> Enum.uniq()
+  end
+
+  defp stub_parts(stub) do
+    get = fn key -> Map.get(stub, key) || Map.get(stub, to_string(key)) end
+
+    [
+      {:url, get.(:url)},
+      {:headers, get.(:request_headers)},
+      {:query_params, get.(:query_params)},
+      {:body, get.(:request_text_body)},
+      {:headers, get.(:response_headers)},
+      {:body, get.(:response_text_body)}
+    ]
+  end
+
+  defp seed_parts(%{"value" => value}) when is_binary(value), do: [{:body, value}]
+  defp seed_parts(_entry), do: []
+
+  defp expectation_parts(%{} = group) do
+    Enum.flat_map(List.wrap(group["assertions"]), &assertion_parts/1) ++
+      Enum.flat_map(List.wrap(group["groups"]), &expectation_parts/1)
+  end
+
+  defp expectation_parts(_other), do: []
+
+  defp assertion_parts(%{"header_name" => name, "value" => value}) when is_binary(value),
+    do: [{:headers, %{name => value}}]
+
+  defp assertion_parts(%{"type" => "request_url", "value" => value}), do: [{:url, value}]
+
+  defp assertion_parts(%{"type" => "store_writes", "value" => writes}) when is_list(writes),
+    do: Enum.flat_map(writes, &seed_parts/1)
+
+  defp assertion_parts(%{"value" => value}) when is_binary(value), do: [{:body, value}]
+  defp assertion_parts(_assertion), do: []
+
   # The expectations hold the recorded values a run saw (`Compare.snapshot/1`
   # writes them as `equals` assertions): each is shown as the value it
   # checks would be.

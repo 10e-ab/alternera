@@ -96,10 +96,10 @@ The full list, with every argument, is generated from the code on
 |---------------------------|----------------------------------------------------------------------------------|----------------------------------------------|
 | Proxy traffic             | `search_http_proxy_logs`, `get_http_traffic_timeline`, `get_http_exchange_body`  | Any tenant role                              |
 | Saved searches            | `describe_search_fields`, `list_saved_searches`, `create_saved_search`, `run_saved_search` | Any tenant role; changes only your own searches |
-| Tests                     | `list_tests`, `create_test`, `create_test_from_exchange`                         | Writes need `test_admin` or above            |
+| Tests                     | `list_tests`, `get_test_guide`, `create_test`, `create_test_from_exchange`       | Writes need `test_admin` or above            |
 | Pipeline tests            | `list_pipeline_tests`, `create_pipeline_test`, `run_pipeline_tests`, `set_pipeline_test_schedule` | Reads any role; writes and runs `test_admin` or above |
 | Pipeline releases         | `list_pipeline_releases`, `create_pipeline_release`, `activate_pipeline_release`, `export_pipeline_release`, `discard_pipeline_release`, `new_release_preview_token`, `revoke_release_preview_token` | Reads any role; writes `tenant_admin`   |
-| Pipelines                 | `list_pipelines`, `get_pipeline_guide`, `describe_pipelines`, `list_pipeline_plugins`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `run_pipeline_step`, `compile_pipelines` | Reads any role; writes and `run_pipeline_step` `tenant_admin` |
+| Pipelines                 | `list_pipelines`, `get_pipeline_guide`, `describe_pipelines`, `list_pipeline_plugins`, `get_pipeline_text`, `check_pipeline_text`, `validate_pipeline`, `preview_pipeline`, `match_test_pipelines`, `create_pipeline`, `save_pipeline_text`, `run_pipeline_step`, `compile_pipelines` | Reads any role; writes and `run_pipeline_step` `tenant_admin` |
 | Stores                    | `list_stores`, `list_store_keys`, `get_store_entry`, `clear_store`, `update_store_config` | Reads any role; writes `tenant_admin`        |
 | Tenant settings           | `get_tenant_settings`, one `update_tenant_<group>` tool per settings group       | Reads any role; writes `tenant_admin`        |
 | Certificates              | `list_tenant_certificates`, `create_upstream_client_cert`, `generate_proxy_client_cert` | Reads any role; writes `tenant_admin`   |
@@ -217,20 +217,57 @@ range, so `run_saved_search` needs one (`hours`, or `date_from` and
 `date_to`) and returns the same rows, masked the same way, as the traffic
 type's own search tool.
 
+### Creating a mock or spy
+
+`create_test` and `update_test` take the conditions a request must meet
+as numbered rows, each with a `type`: for example `{"0": {"type":
+"method", "operator": "equals", "value": "GET"}, "1": {"type": "path",
+"operator": "equals", "pattern": "/health"}}`. A row without a known
+type is refused, naming the row. A mock or spy saved without conditions
+matches only a request that names it in its test-id header, whatever its
+host, and the result of `create_test` carries a `warning` saying so. A
+spy needs no `status_code`; `create_test` stores 200 when none is given,
+as **New** in the editor does.
+
+`create_test_from_exchange` builds the test the monitor's **Create Mock**
+and **Create Spy** open in the editor, and checks each of its conditions
+against the exchange as the editor's mismatch badge does. Its result says
+`matches_source_exchange`; when that is false it names the conditions the
+exchange does not meet in `mismatched_conditions`, with a `warning`. The
+usual one is the test-id header: a request that sent none gets a new id,
+so the test matches only a request that sends that header, until
+`update_test` gives it conditions without it.
+
+A mock without a response script comes back from `get_test` and
+`create_test_from_exchange` with `response_script_starter`: what the mock
+editor's **Convert to script** writes, the stored answer as a Lua script
+that sends it as it is. To make the answer depend on the request, an
+assistant saves it as `response_script` with `update_test` and changes it
+from there. A body that is masked for you is left out of the script,
+which then sends the stored body.
+
+`get_test_guide` returns a short guide to writing one, with examples:
+the condition rows, a mock's answer and its response script, and a spy's
+assertions.
+
 ### Building a pipeline from a program
 
 The tools give an assistant what the [pipeline editor](pipelines.md)
 gives a person, from the same code, so a pipeline that passes them
 passes a save:
 
-1. `get_pipeline_guide` returns the pipeline format as text: the
-   sections, the steps, try and choice nodes, conditions, the places a
-   step reads and writes, parameters, context, errors and limits, built
-   from the code a save runs. `describe_pipelines` returns the plugins
-   (their settings, the sections each may sit in, whether a timeout stops
-   it) and the vocabulary (the places a step may read and write in each
-   section, the condition types and operators, the error types, the
-   limits) as data.
+1. `get_pipeline_guide` returns the pipeline format as text, built from
+   the code a save runs. Without a `topic` it returns the core (what a
+   pipeline is and its sections) and an index of the other topics:
+   conditions, the places a step reads and writes, step outputs, errors,
+   limits and the rest. Ask for one with `topic`, for a plugin's settings
+   with its id (`script` adds a short guide to writing Lua for a Script
+   step), or for the whole text with `all`. `describe_pipelines` returns
+   the same facts as data: with `plugin` one plugin's entry (its settings,
+   the sections it may sit in, whether a timeout stops it), with
+   `vocabulary` the places a step may read and write in each section, the
+   condition types and operators, the error types and the limits, and
+   with neither the whole catalogue.
 2. `validate_pipeline` checks a pipeline as `create_pipeline` would save
    it, or with `pipeline_id` as `update_pipeline` would change that one,
    and saves nothing. Each error names its field, its section
@@ -251,11 +288,92 @@ passes a save:
    tenant's saved pipelines, as the editor's Test tab does, and lists
    every pipeline that matched with what its steps did.
 
+A pipeline can also be read and written as YAML text, the form the
+editor's **Text** layout shows. `get_pipeline_text` returns it with its
+`updated_at`; `check_pipeline_text` checks a text without saving; and
+`save_pipeline_text` saves a whole text, over `pipeline_id` or as a new
+pipeline, through the same checks as `create_pipeline` and
+`update_pipeline`, including `expected_updated_at`. A text that does not
+read, or that the save check refuses, is refused with the line of each
+problem, and nothing is saved. A list the text leaves out is saved
+empty; a field it leaves out keeps its value. A top-level key written
+twice is refused, here and in the Text layout, because only one of the
+two would be read, and so is a key a step does not have, such as a
+setting written beside `configuration:` instead of under it, because a
+save would drop it. `preview_pipeline` takes a text as `text`, to
+preview a change before it is saved.
+
+The text tools carry the pipeline's tests as well. `get_pipeline_text`
+returns them as `tests`, a YAML list with each test's name, request and
+expectations. `check_pipeline_text` runs the pipeline's stored tests on
+the text you check, and with `tests` the tests you write too, without
+saving anything, and answers `tests_passed` with each test's outcome and
+failing expectations. Write a test of the change you want first, then
+change the text until it passes:
+
+```yaml
+- name: sends X-Env
+  request: {method: GET, url: http://api.example/orders/1}
+  answers: [{kind: upstream, status_code: 200, response_body: '{"id":1}'}]
+  expectations:
+    assertions:
+      - {type: request_header, header_name: X-Env, operator: equals, value: staging}
+```
+
+`request` is what the client sends, `answers` what the upstream
+returns (200 with `{}` when left out), and `expectations` what must then
+be true. `save_pipeline_text` with the same `tests` runs them again,
+saves nothing unless every test, stored ones included, passes, and then
+saves the tests with the pipeline. A test named like a stored one
+changes only the fields it gives, so write its name and the
+expectations that change. An operator its assertion type does not take
+is refused on its line, naming the ones it does.
+
+Most pipelines start from a recorded exchange. `get_pipeline_text` with
+`exchange_id` (and no `pipeline_id`) returns a new pipeline that matches
+requests like it, a test of it in `tests`, and the exchange's request
+and recorded answers as `exchange`. The test names the exchange instead
+of copying it:
+
+```yaml
+- name: GET /orders/1
+  exchange: 0f0e4c1a-3b7d-4c55-9a51-2f6c3e1d8b90
+  expectations:
+    assertions:
+      - {type: response_body, operator: not_contains, value: internal_id}
+```
+
+`exchange:` gives the test the request the client sent and the answers
+the upstream and every call gave, so the test checks the change against
+what the upstream really answers. With `pipeline_id` as well, the text
+is that pipeline's instead. A test cannot run on a pipeline that does
+not get the request: when a pipeline of yours forwards it first, the
+result names that pipeline.
+
+When the exchange has a JSON or XML body, the result also carries
+`script_starters`: for the request body, the response body or both, the
+Lua script the Script step editor's **Generate from step input** writes,
+which rebuilds the body as it is, with the mode it runs in: Stream for
+a body with a list of objects (each element changed as it arrives, the
+body never held whole), Full body for any other. It holds the body's key
+names, never its values, so an assistant changing a body starts from
+the body's real shape.
+
+A value masked for you reads as `masked:` and eight characters, the
+same for the same value wherever it appears, here and in the
+[Tests panel](pipeline-tests.md#masked-values-in-a-run). Written in an
+expectation, it stands for that value, so a test can say that the
+Authorization header reaches the upstream unchanged without anyone
+reading it. A test accepts only the values its exchange or the
+pipeline's stored tests hold, and not in a regex.
+
 `get_pipeline` also lists the pipeline's callers: the pipelines that
-call it, which keep it from being deleted. The whole pipeline format is
+call it, which keep it from being deleted. The pipeline format is
 `get_pipeline_guide`'s result rather than part of the `create_pipeline`
 description, because a client sends every tool's description with every
-request to its model, and most requests never need the guide.
+request to its model, and most requests never need the guide. It comes in
+topics for the same reason: a change to one step needs the core and that
+step's plugin, a small part of the whole.
 
 ### Working in a shared draft
 
@@ -275,6 +393,12 @@ see its changes as they happen, under the name of its API key:
 3. `apply_editing_ops` applies a list of changes, each on its own:
    applied, gone (removed in the meantime) or refused with a reason. It
    also returns what the others did since the revision you name.
+   For a pipeline, `join_editing_session` with `text: true` returns the
+   draft as YAML text instead (the text of the editor's Text layout),
+   and `apply_editing_text` takes the whole text back: it is checked as
+   a save would check it, and nothing changes when it fails; otherwise
+   what differs lands as the assistant's changes, which the people in
+   the draft see as usual. One call does the whole change.
 4. `get_editing_changes` returns what changed since a revision; call it
    before each decision. A call every five minutes keeps the assistant in
    the draft; after that it leaves.
@@ -296,7 +420,9 @@ but an assistant joins as well: the limit counts people.
 While people are in a draft, `update_pipeline` (or `update_test`) is
 refused with an error starting `editing_session_open` that names them:
 join the draft instead, or pass `force: true` to write over it (the
-people in the editor are told it was saved elsewhere).
+people in the editor are told it was saved elsewhere). A draft the API
+key's own user is alone in, with no unsaved changes, does not refuse:
+their editor takes the saved version.
 
 ### Working through the test review with the people in it
 
