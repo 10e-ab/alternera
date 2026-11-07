@@ -114,9 +114,9 @@ have a page each under **Pipeline plugins** in this guide.
 | Call pipeline | `call`          | [Runs another pipeline](plugin-call.md) on the exchange, with inputs, and gives its result | none |
 | For each      | `for_each`      | [Runs a pipeline](plugin-for_each.md) once for every element of a JSON array | none |
 | Return        | `return`        | [Ends](plugin-return.md) a called pipeline with the result its Call step gets | none |
-| Throttle      | `throttle`      | Throttles the rest of the exchange from its place in Before, until its Close in After ([below](#around-the-rest-of-the-exchange)) | none |
-| Circuit breaker | `circuit_breaker` | Guards the rest of the exchange with a circuit breaker, from its place in Before until its Close in After ([below](#around-the-rest-of-the-exchange)) | none |
-| Close         | `close`         | Ends what a Throttle or Circuit breaker step opened; added and removed with it ([below](#around-the-rest-of-the-exchange)) | none |
+| Throttle      | `throttle`      | Throttles the rest of the exchange from its place in Before, until its Close in After ([Throttle](plugin-throttle.md)) | none |
+| Circuit breaker | `circuit_breaker` | Guards the rest of the exchange with a circuit breaker, from its place in Before until its Close in After ([Circuit breaker](plugin-circuit_breaker.md)) | none |
+| Close         | `close`         | Ends what a Throttle, Circuit breaker or Response cache step opened; added and removed with it ([the step and its Close](plugin-throttle.md#the-step-and-its-close)) | none |
 | Store         | `store`         | Does one [operation](plugin-store.md) on a key of a store | none |
 | Continue      | `continue`      | An Implementation: the next matched pipeline runs, then the upstream; After runs on what comes back | none |
 | Upstream      | `upstream`      | An Implementation that calls the site's upstream now, skipping inner pipelines | none |
@@ -531,83 +531,17 @@ a second when a cap at once is full and no turn frees at a known time.
 
 The containers above guard the calls of the steps inside them. To guard
 a whole exchange instead, the partner behind the Implementation, add a
-**Throttle** or **Circuit breaker** step to Before ("Throttle: the rest
-of the exchange" in the Add step menu). It takes the same settings as
-the container, and the editor adds its **Close** to After with it.
-Everything between the two runs inside the turn: the steps after it in
-Before, the Implementation (the next pipeline, the upstream, or the
-pipeline's own steps), and the After steps above the Close.
-
-- The request waits for its turn at the Throttle step, or is refused
-  there; a Circuit breaker step refuses it while the circuit is open.
-  Steps before it in Before run outside the turn.
-- **On refusal** says what a refused request does. **Fail**, the
-  default, fails `throttled` or `circuit_open`: a try around the step or
-  On error can answer, and with nothing catching it the client gets 429
-  or 503 with `Retry-After`. **Skip to After** answers that 429 or 503
-  itself and skips to After: the Implementation and the After steps
-  above the Close are skipped, and the steps below the Close run on the
-  answer, as they run on any other. Use it when those steps shape every
-  answer the pipeline gives (headers, a log line, your own error format);
-  they can tell a refusal by its status.
-- The Close gives the turn back, and a breaker's Close counts the status
-  the Implementation answered, as it reached After: an After step that
-  rewrites the status does not hide a partner's failure, wherever it
-  stands. An upstream that fails counts as a failure.
-- An exchange that ends before the Close, such as a client that hangs
-  up or a step that answers, gives the turn back and counts as neither.
-- In a choice, only the branch that holds the step takes a turn; on
-  the other paths its Close does nothing.
-
-The step stands in Before, but not in a For each or a cache container,
-and its Close stands at the top level of After. With several of them,
-the scopes nest: the Closes stand in the reverse order of their steps,
-the one opened last closing first, and the save refuses any other
-order. Other After steps may stand between the Closes.
-
-The editor keeps each pair together: a new step's Close goes into After
-at the place that order asks for, removing the step or its Close
-removes both, renaming the step renames what its Close closes, and
-moving the step in Before reorders the Closes with it. A Close moves
-among the After steps but never past another Close, nor into a
-container. Both carry the step's id as a badge, and each card links to
-the other. The Text layout leaves the steps as typed; the save says
-what is wrong there. Put a Circuit
-breaker before a Throttle, so an open circuit refuses at once instead of
-after a wait for a turn; the save warns about the other order.
-
-Steps with the same **name** share their count with each other and with
-containers of that name, so a partner reached through a whole exchange
-and through a Request step elsewhere sees one limit.
+[Throttle](plugin-throttle.md) or
+[Circuit breaker](plugin-circuit_breaker.md) step to Before. It takes
+the same settings as the container, and the editor adds its **Close**
+to After with it: everything between the two runs inside the turn.
+Steps and containers with the same name share their count, so a partner
+reached through a whole exchange and through a Request step elsewhere
+sees one limit.
 
 A third step pairs with a Close the same way: the
 [Response cache step](caching-and-store.md#the-response-cache-step),
 whose hit answers and skips to After below its Close.
-
-```yaml
-before:
-  - plugin: circuit_breaker
-    id: erp-breaker
-    configuration:
-      name: erp
-      failures: 5
-  - plugin: throttle
-    id: erp-turn
-    configuration:
-      name: erp
-      max_concurrent: 5
-implementation:
-  - plugin: upstream
-after:
-  - plugin: close
-    id: erp-turn-close
-    configuration:
-      of: erp-turn
-  - plugin: close
-    id: erp-breaker-close
-    configuration:
-      of: erp-breaker
-```
 
 ## When a step fails
 

@@ -37,6 +37,7 @@ defmodule AlterneraProxy.Application do
   alias AlterneraProxy.Observatory.LiveOutput
   alias AlterneraProxy.Observatory.LocalTargetSeeder
   alias AlterneraProxy.Observatory.TestRun, as: ObservatoryTestRun
+  alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.PluginRegistry
   alias AlterneraProxy.Pipelines.Store.Flight, as: StoreFlight
   alias AlterneraProxy.Pipelines.Store.Limits, as: StoreLimits
@@ -87,6 +88,11 @@ defmodule AlterneraProxy.Application do
     # uninstalled step in the first pipeline that names it.
     PluginRegistry.check_configured!()
     PluginRegistry.check_build!()
+
+    # The Throttle and Circuit breaker gates the containers reach, from the
+    # alternera_plugin_guards package, whose own application runs their
+    # processes (`Pipelines.Guards`).
+    Guards.load!()
 
     # The host suffixes plugins claim, before anything dials: the SSRF guard
     # refuses those names to everyone but the plugin's own calls. Two claims
@@ -300,12 +306,6 @@ defmodule AlterneraProxy.Application do
       # Kills the process running a pipeline step that ran past its time
       # left (`docs/STEP_TIMEOUT_ENFORCEMENT.md`).
       AlterneraProxy.Pipelines.StepWatchdog,
-
-      # The Throttle and Circuit breaker containers' state, one process per
-      # tenant and name, started on first use (`Pipelines.Guards`).
-      {Registry, keys: :unique, name: AlterneraProxy.Pipelines.Guards.Registry},
-      {DynamicSupervisor,
-       name: AlterneraProxy.Pipelines.Guards.Supervisor, strategy: :one_for_one},
 
       # Failed web sign-in counters (per address, per account); read by the
       # sign-in action, so it must be up before the Endpoint.

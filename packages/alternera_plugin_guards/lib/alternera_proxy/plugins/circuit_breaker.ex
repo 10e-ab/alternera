@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.Plugins.CircuitBreaker do
   @moduledoc """
   Guards the rest of the exchange with a circuit breaker: in Before, the
-  step asks the named breaker (`Pipelines.Guards`) for a pass, refused
+  step asks the named breaker (`Plugins.Guards.Gate`) for a pass, refused
   `circuit_open` (503) while it is open, and its Close in After
   (`Plugins.Close`) reports the status the Implementation answered, as
   it reached After, whatever an After step above the Close made of it.
@@ -14,7 +14,7 @@ defmodule AlterneraProxy.Plugins.CircuitBreaker do
   of the steps inside it instead. An exchange that fails before the Close
   reports its error; one that ends without a response counts as neither.
   It stands in Before only, with its Close in After
-  (`Pipelines.FlowCheck`).
+  (`exchange_opener/0`).
   """
 
   use AlterneraProxy.Plugin,
@@ -22,9 +22,11 @@ defmodule AlterneraProxy.Plugins.CircuitBreaker do
     name: "Circuit breaker",
     description:
       "Guards the rest of the exchange: refuses while the breaker is open, and its Close in After counts the response's status. Before only.",
-    feature: nil
+    feature: nil,
+    docs: "../../../docs/circuit_breaker.md"
 
   @behaviour AlterneraProxy.Plugin.Provisional.Analysis
+  @behaviour AlterneraProxy.Plugin.Provisional.Editing
   @behaviour AlterneraProxy.Plugin.Provisional.Hold
 
   alias AlterneraProxy.Plugins.ExchangeGuard
@@ -56,7 +58,10 @@ defmodule AlterneraProxy.Plugins.CircuitBreaker do
     }
 
   @impl true
-  def editor, do: {:builtin, :exchange_guard}
+  def editor, do: AlterneraProxy.Plugins.Guards.Editor
+
+  @impl AlterneraProxy.Plugin.Provisional.Editing
+  def configuration_toggle?, do: true
 
   @impl true
   def describe(settings) do

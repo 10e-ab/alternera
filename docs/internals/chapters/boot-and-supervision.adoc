@@ -24,6 +24,10 @@ Tables and state created here, in order:
   in `:persistent_term` (<<interception-seam>>). The proxy's supervisors ask
   those hooks for their children, so this comes before the tree, and a
   missing implementation stops the boot here.
+* `Pipelines.Guards.load!/0` puts the module that implements the Throttle
+  and Circuit breaker gates (`config :alternera_proxy, :guards`) in
+  `:persistent_term`, after checking that it exports every callback
+  (<<guard-containers>>); a build without it stops the boot here.
 * `InstanceIdentity.init/0` resolves this instance's stable id from
   `INSTANCE_ID`, falling back to `node()`. Anything that stamps rows with an
   instance id or scopes a sweep to one instance depends on it.
@@ -181,11 +185,12 @@ timer, and kills the process running a step that ran past its time left
 (<<pipeline-time>>). The table is the watchdog's own, so a restart loses
 the steps armed at the time to the decision bound.
 
-`Pipelines.Guards.Registry` and the `DynamicSupervisor`
-`Pipelines.Guards.Supervisor` hold the Throttle and Circuit breaker
-containers' state, one temporary process per tenant and name, started on
-the first call that needs it (<<guard-containers>>). They come before
-the proxy tree, whose Request steps reach them.
+The Throttle and Circuit breaker gates' state, one temporary process per
+tenant and name started on the first call that needs it, is not in this
+tree: the `alternera_plugin_guards` package's own application starts its
+`Registry` and `DynamicSupervisor`, and, being a dependency, starts
+before the proxy's (xref:plugins.adoc#guards-plugins[the guards'
+chapter]).
 
 `Accounts.SignInThrottle` is the last of the group. It owns
 `:sign_in_throttle`, the failed web sign-in counters the sign-in action

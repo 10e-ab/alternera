@@ -1,40 +1,28 @@
 defmodule AlterneraProxy.Pipelines.Guards do
   @moduledoc """
-  The Throttle and Circuit breaker containers' gates (Alternera Store
-  findings F15 and F33).
+  What the proxy needs of the Throttle and Circuit breaker gates, which live
+  in the `alternera_plugin_guards` package with the two step plugins
+  (`AlterneraProxy.Plugins.Guards.Gate`): a behaviour the proxy declares,
+  and the facade through which the containers reach the implementation.
 
-  A container does not gate its body: it is a scope. The runner hands the
-  guards of every container around a step to the step (`context.guards`,
-  innermost first, `Pipelines.Runner`), across Call and For each, and a
-  step that calls out (`Plugins.Request`) passes each outbound attempt
-  through them: `enter/3` before the call, `leave/2` with what came back.
-  A retry and a redirect hop are attempts of their own, so they wait their
-  turn and count as calls; a step inside the container that does not call
-  out holds nothing.
+  A Throttle or Circuit breaker container (`type: throttle |
+  circuit_breaker`) does not gate its body: it is a scope. The runner hands
+  the guards of every container around a step to the step
+  (`context.guards`, innermost first, `Pipelines.Runner`), across Call and
+  For each, and a step that calls out (`Plugins.Request`) passes each
+  outbound attempt through them: `enter/3` before the call, `leave/2` with
+  what came back. `Pipelines.FlowCheck` checks a container's settings with
+  the vocabulary (`setting_keys/1`, `setting_errors/2`), and
+  `Runner.Prepare` prepares them (`settings/2`).
 
-  A Throttle or Circuit breaker step in Before uses the same gates for the
-  rest of the exchange (`Plugins.ExchangeGuard`): it enters its own guard,
-  holds the passes, and its Close in After leaves them.
-
-  `enter/3` asks every breaker first, so an open circuit refuses before a
-  throttle spends a turn on the call, then waits on every throttle in
-  turn. A refusal gives back what was taken. A call the guards refuse
-  fails `circuit_open` or `throttled` and never reaches the partner.
-
-  Each guard's state is one process per tenant and name on this node
-  (`Guards.Throttle`, `Guards.CircuitBreaker`), started on first use under
-  `Guards.Supervisor` and found through `Guards.Registry`: every
-  container of the tenant with the same name shares it, and two nodes
-  count apart. A container without a name gets one of its own, its
-  pipeline and node id. The settings come with each call, so the latest
-  call's settings are the ones in force.
+  The implementation is named by `config :alternera_proxy, :guards`, which
+  `config/config.exs` sets: the package is shipped, and a build without it
+  is not a supported one, because the containers need its gates. The
+  package depends on the SDK alone, so it implements these callbacks
+  without naming the behaviour; `load!/0`, at boot, refuses a module that
+  is missing one. `retry_after_ms/1` is the proxy's own: the Request
+  step's reading of a partner's Retry-After.
   """
-
-  require Logger
-
-  alias AlterneraProxy.Pipelines.Guards.CircuitBreaker
-  alias AlterneraProxy.Pipelines.Guards.Throttle
-
   @type kind :: :throttle | :circuit_breaker
   @type guard :: %{
           required(:kind) => kind(),
@@ -49,226 +37,145 @@ defmodule AlterneraProxy.Pipelines.Guards do
           | {:error, String.t()}
           | :not_sent
 
-  @throttle_keys ~w(name calls per_ms max_concurrent max_wait_ms)
-  @breaker_keys ~w(name failures open_ms trial_calls on)
-  @atoms Map.new(@throttle_keys ++ @breaker_keys, &{&1, String.to_atom(&1)})
+  @typedoc "A refused attempt: `{:error, type, message, retry_in_ms}`."
+  @type refused :: {:error, String.t(), String.t(), pos_integer() | nil}
 
-  @limits %{
-    "calls" => 1..10_000,
-    "per_ms" => 1..3_600_000,
-    "max_concurrent" => 1..10_000,
-    "max_wait_ms" => 0..300_000,
-    "failures" => 1..1_000,
-    "open_ms" => 100..3_600_000,
-    "trial_calls" => 1..100
-  }
-
-  @defaults %{
-    "max_wait_ms" => 10_000,
-    "failures" => 5,
-    "open_ms" => 30_000,
-    "trial_calls" => 1
-  }
-
+  # The settings vocabulary, at save time and for the editors.
   @doc "The settings a container of `kind` takes, beside `id`, `type`, `description`, `enabled` and `steps`."
-  @spec setting_keys(kind()) :: [String.t()]
-  def setting_keys(:throttle), do: @throttle_keys
-  def setting_keys(:circuit_breaker), do: @breaker_keys
-
-  @doc "A setting's default, nil when it has none."
-  def default(key), do: Map.get(@defaults, key)
-
-  @doc "A numeric setting's allowed range."
-  def limit(key), do: Map.fetch!(@limits, key)
+  @callback setting_keys(kind()) :: [String.t()]
 
   @doc """
   What is wrong with a stored container's settings (string keys), as
   messages; `[]` when nothing is.
   """
-  @spec setting_errors(kind(), map()) :: [String.t()]
-  def setting_errors(kind, node) do
-    numbers =
-      for key <- setting_keys(kind),
-          Map.has_key?(@limits, key),
-          value = Map.get(node, key),
-          not is_nil(value),
-          not (is_integer(value) and value in @limits[key]) do
-        range = @limits[key]
-        "#{key} is a whole number from #{range.first} to #{range.last}"
-      end
+  @callback setting_errors(kind(), map()) :: [String.t()]
 
-    numbers ++ name_errors(node) ++ own_errors(kind, node)
-  end
+  @doc "A setting's default, nil when it has none."
+  @callback default(String.t()) :: term()
 
-  defp name_errors(node) do
-    case Map.get(node, "name") do
-      nil -> []
-      name when is_binary(name) and byte_size(name) in 1..100 -> []
-      _other -> ["name is text of 1 to 100 characters"]
-    end
-  end
-
-  defp own_errors(:throttle, node) do
-    calls? = not is_nil(Map.get(node, "calls"))
-    per? = not is_nil(Map.get(node, "per_ms"))
-
-    [
-      if(calls? != per?, do: "calls and per_ms go together"),
-      if(not calls? and not per? and is_nil(Map.get(node, "max_concurrent")),
-        do: "a throttle needs calls with per_ms, max_concurrent or both"
-      )
-    ]
-    |> Enum.reject(&is_nil/1)
-  end
-
-  defp own_errors(:circuit_breaker, node) do
-    case Map.get(node, "on") do
-      nil ->
-        []
-
-      [_ | _] = on when is_list(on) ->
-        if Enum.all?(on, &(&1 in failure_kinds())),
-          do: [],
-          else: ["on lists outcomes of #{Enum.join(failure_kinds(), ", ")}"]
-
-      _other ->
-        ["on lists outcomes of #{Enum.join(failure_kinds(), ", ")}"]
-    end
-  end
-
-  @doc """
-  A container's settings as the gates read them (atom keys, defaults
-  filled in), from a stored node. Call only on a node `setting_errors/2`
-  passed.
-  """
-  @spec settings(kind(), map()) :: map()
-  def settings(kind, node) do
-    get = fn key -> Map.get(node, key, Map.get(node, Map.fetch!(@atoms, key))) end
-
-    kind
-    |> setting_keys()
-    |> List.delete("name")
-    |> Map.new(fn key -> {Map.fetch!(@atoms, key), with_default(key, get.(key))} end)
-    |> then(fn settings ->
-      if kind == :circuit_breaker and is_nil(settings.on),
-        do: %{settings | on: default_failures()},
-        else: settings
-    end)
-  end
-
-  defp with_default(key, nil), do: default(key)
-  defp with_default(_key, value), do: value
+  @doc "A numeric setting's allowed range."
+  @callback limit(String.t()) :: Range.t()
 
   @doc "The breaker settings' outcome vocabulary (`on`), as the Request step's retry names them."
-  def failure_kinds, do: ~w(5xx 4xx connection timeout unavailable tls)
+  @callback failure_kinds() :: [String.t()]
 
   @doc "The outcomes a breaker counts as failures when its `on` is not set."
-  def default_failures, do: ~w(5xx connection timeout)
+  @callback default_failures() :: [String.t()]
 
+  # The prepared settings.
+  @doc """
+  A container's settings as the gates read them, from a stored node that
+  `setting_errors/2` passed.
+  """
+  @callback settings(kind(), map()) :: map()
+
+  # The gates.
   @doc """
   Passes one outbound attempt through `guards`, waiting at most
-  `timeout_ms` in all. `{:ok, passes}` lets the call go, and `leave/2`
-  must follow with its outcome; `{:error, type, message, retry_in_ms}`
-  refuses it, with when to try again (nil when the guard cannot tell).
-
-  Options, for a Throttle or Circuit breaker step's hold on the rest of
-  the exchange (`Plugins.ExchangeGuard`):
-
-    * `owner`: the process the passes belong to, whose exit gives them
-      back (default the caller);
-    * `hold?`: the passes may be reported more than once, from more than
-      one place, and only the first report counts (a breaker keeps even a
-      closed pass, `CircuitBreaker`).
+  `timeout_ms` in all: `{:ok, passes}`, which `leave/2` must follow, or a
+  refusal with when to try again. Options: `owner`, the process whose exit
+  gives the passes back, and `hold?`, for a pass reported from more than one
+  place.
   """
-  @spec enter([guard()], non_neg_integer(), keyword()) ::
-          {:ok, list()} | {:error, String.t(), String.t(), pos_integer() | nil}
-  def enter(guards, timeout_ms, opts \\ [])
-  def enter([], _timeout_ms, _opts), do: {:ok, []}
-
-  def enter(guards, timeout_ms, opts) do
-    {breakers, throttles} = Enum.split_with(guards, &(&1.kind == :circuit_breaker))
-    deadline = System.monotonic_time(:millisecond) + timeout_ms
-    owner = Keyword.get(opts, :owner, self())
-    hold? = Keyword.get(opts, :hold?, false)
-
-    with {:ok, passes} <- permit(breakers, owner, hold?, []) do
-      acquire(throttles, deadline, owner, passes)
-    end
-  end
-
-  defp permit([], _owner, _hold?, passes), do: {:ok, passes}
-
-  defp permit([guard | rest], owner, hold?, passes) do
-    case CircuitBreaker.permit(guard, owner, hold?) do
-      {:ok, pass} ->
-        permit(rest, owner, hold?, [pass | passes])
-
-      {:error, retry_in_ms} ->
-        leave(passes, :not_sent)
-
-        {:error, "circuit_open",
-         "circuit breaker #{guard.name} is open; calls are refused for #{seconds(retry_in_ms)} more",
-         retry_in_ms}
-    end
-  end
-
-  defp acquire([], _deadline, _owner, passes), do: {:ok, passes}
-
-  defp acquire([guard | rest], deadline, owner, passes) do
-    left = max(deadline - System.monotonic_time(:millisecond), 0)
-
-    case Throttle.acquire(guard, left, owner) do
-      {:ok, pass} ->
-        acquire(rest, deadline, owner, [pass | passes])
-
-      {:error, reason, retry_in_ms} ->
-        leave(passes, :not_sent)
-        {:error, "throttled", "throttle #{guard.name}: #{reason}", retry_in_ms}
-    end
-  end
-
-  @doc """
-  What a step that the guards refused fails with besides its type: the
-  status, 429 for a throttle (its limit is a rate) and 503 for an open
-  circuit (its partner is down), and when to try again, which the answer
-  sends as `Retry-After` (`Runner.Error`'s `retry_after_ms`).
-  """
-  @spec refusal(String.t(), pos_integer() | nil) :: %{
-          status: 429 | 503,
-          retry_after_ms: pos_integer() | nil
-        }
-  def refusal(type, retry_in_ms),
-    do: %{status: if(type == "throttled", do: 429, else: 503), retry_after_ms: retry_in_ms}
+  @callback enter([guard()], non_neg_integer(), keyword()) :: {:ok, list()} | refused()
 
   @doc "Reports an attempt's outcome to every guard it passed, and gives back its turn."
-  @spec leave(list(), outcome()) :: :ok
-  def leave(passes, outcome) do
-    Enum.each(passes, fn
-      {:throttle, _pid, _ref} = pass ->
-        Throttle.release(pass, outcome)
-
-      {:circuit_breaker, _pid, _ref} = pass ->
-        CircuitBreaker.report(pass, outcome)
-
-      # A hold the runner took from another plugin's step: skipped, not
-      # raised, because it runs where the exchange ends.
-      other ->
-        Logger.error("[Guards] leave/2 skipped a pass it does not know: #{inspect(other)}")
-    end)
-  end
+  @callback leave(list(), outcome()) :: :ok
 
   @doc """
-  Whether `outcome` is a failure by a breaker's `on` list: a response by
-  its status class, an error by its type. A call that was not sent is
-  neither (`nil`).
+  What a refused step fails with besides its type: the status (429 for
+  `throttled`, 503 for `circuit_open`) and when to try again
+  (`Runner.Error`'s `retry_after_ms`).
   """
-  @spec failure?(outcome(), [String.t()]) :: boolean() | nil
-  def failure?(:not_sent, _on), do: nil
+  @callback refusal(String.t(), pos_integer() | nil) :: %{
+              status: 100..599,
+              retry_after_ms: pos_integer() | nil
+            }
 
-  def failure?({:response, status, _headers}, on),
-    do: (status in 500..599 and "5xx" in on) or (status in 400..499 and "4xx" in on)
+  @doc """
+  Reads the implementation from `config :alternera_proxy, :guards` and
+  checks it exports every callback; raises otherwise, so a build without the
+  gates stops at boot instead of failing the first container.
+  """
+  @spec load!() :: :ok
+  def load! do
+    module = Application.get_env(:alternera_proxy, :guards)
 
-  def failure?({:error, type}, on), do: type in on
+    unless is_atom(module) and module != nil and Code.ensure_loaded?(module) do
+      raise ArgumentError,
+            "config :alternera_proxy, :guards names #{inspect(module)}, which is not a " <>
+              "loaded module: the Throttle and Circuit breaker containers need the " <>
+              "alternera_plugin_guards package"
+    end
+
+    case Enum.reject(__MODULE__.behaviour_info(:callbacks), fn {name, arity} ->
+           function_exported?(module, name, arity)
+         end) do
+      [] ->
+        :persistent_term.put(__MODULE__, module)
+
+      missing ->
+        raise ArgumentError,
+              "#{inspect(module)} under :alternera_proxy, :guards lacks " <>
+                Enum.map_join(missing, ", ", fn {name, arity} -> "#{name}/#{arity}" end)
+    end
+  end
+
+  # Before `load!/0` has run, at compile time (the MCP tool descriptions
+  # list the container fields) or in a task that does not start the
+  # application, the configured module answers unchecked.
+  defp impl do
+    case :persistent_term.get(__MODULE__, nil) do
+      nil -> Application.fetch_env!(:alternera_proxy, :guards)
+      module -> module
+    end
+  end
+
+  @doc "See `c:setting_keys/1`."
+  @spec setting_keys(kind()) :: [String.t()]
+  def setting_keys(kind), do: impl().setting_keys(kind)
+
+  @doc "See `c:setting_errors/2`."
+  @spec setting_errors(kind(), map()) :: [String.t()]
+  def setting_errors(kind, node), do: impl().setting_errors(kind, node)
+
+  @doc "See `c:default/1`."
+  @spec default(String.t()) :: term()
+  def default(key), do: impl().default(key)
+
+  @doc "See `c:limit/1`."
+  @spec limit(String.t()) :: Range.t()
+  def limit(key), do: impl().limit(key)
+
+  @doc "See `c:failure_kinds/0`."
+  @spec failure_kinds() :: [String.t()]
+  def failure_kinds, do: impl().failure_kinds()
+
+  @doc "See `c:default_failures/0`."
+  @spec default_failures() :: [String.t()]
+  def default_failures, do: impl().default_failures()
+
+  @doc "See `c:settings/2`."
+  @spec settings(kind(), map()) :: map()
+  def settings(kind, node), do: impl().settings(kind, node)
+
+  @doc "See `c:enter/3`."
+  @spec enter([guard()], non_neg_integer(), keyword()) :: {:ok, list()} | refused()
+  def enter(guards, timeout_ms, opts \\ [])
+  def enter([], _timeout_ms, _opts), do: {:ok, []}
+  def enter(guards, timeout_ms, opts), do: impl().enter(guards, timeout_ms, opts)
+
+  @doc "See `c:leave/2`."
+  @spec leave(list(), outcome()) :: :ok
+  def leave([], _outcome), do: :ok
+  def leave(passes, outcome), do: impl().leave(passes, outcome)
+
+  @doc "See `c:refusal/2`."
+  @spec refusal(String.t(), pos_integer() | nil) :: %{
+          status: 100..599,
+          retry_after_ms: pos_integer() | nil
+        }
+  def refusal(type, retry_in_ms), do: impl().refusal(type, retry_in_ms)
 
   @doc """
   The pause a 429 or 503 asks for in its Retry-After, in milliseconds
@@ -308,47 +215,4 @@ defmodule AlterneraProxy.Pipelines.Guards do
   rescue
     _error -> nil
   end
-
-  @doc "The process of a guard's state, started on first use."
-  @spec whereis(module(), {String.t() | nil, String.t()}) :: pid()
-  def whereis(module, key) do
-    case Registry.lookup(__MODULE__.Registry, {module, key}) do
-      [{pid, _value}] ->
-        pid
-
-      [] ->
-        spec = {module, key}
-
-        case DynamicSupervisor.start_child(__MODULE__.Supervisor, spec) do
-          {:ok, pid} -> pid
-          {:error, {:already_started, pid}} -> pid
-        end
-    end
-  end
-
-  @doc "The registered name of a guard's process."
-  def via(module, key), do: {:via, Registry, {__MODULE__.Registry, {module, key}}}
-
-  @doc """
-  Every guard state on this node, for the screens that show them:
-  `%{kind, tenant_id, name, state}` with the state each kind reports.
-  """
-  @spec list(String.t() | nil) :: [map()]
-  def list(tenant_id) do
-    __MODULE__.Registry
-    |> Registry.select([
-      {{{:"$1", {:"$2", :"$3"}}, :"$4", :_}, [], [{{:"$1", :"$2", :"$3", :"$4"}}]}
-    ])
-    |> Enum.filter(fn {_module, tenant, _name, _pid} -> tenant == tenant_id end)
-    |> Enum.flat_map(fn {module, tenant, name, pid} ->
-      case module.info(pid) do
-        {:ok, state} -> [%{kind: module.kind(), tenant_id: tenant, name: name, state: state}]
-        :gone -> []
-      end
-    end)
-    |> Enum.sort_by(&{&1.kind, &1.name})
-  end
-
-  defp seconds(ms) when ms < 1000, do: "#{ms} ms"
-  defp seconds(ms), do: "#{Float.round(ms / 1000, 1)} s"
 end

@@ -1,7 +1,7 @@
 defmodule AlterneraProxy.Plugins.Throttle do
   @moduledoc """
   Throttles the rest of the exchange: in Before, the step waits for a
-  turn of the named throttle (`Pipelines.Guards`) and holds it until its
+  turn of the named throttle (`Plugins.Guards.Gate`) and holds it until its
   Close in After gives it back (`Plugins.Close`), so the steps after it
   in Before, the Implementation and the After steps above the Close run
   inside the turn.
@@ -12,8 +12,8 @@ defmodule AlterneraProxy.Plugins.Throttle do
   The settings are a Throttle container's (`calls` per `per_ms`,
   `max_concurrent`, `max_wait_ms`, `name`); the container throttles the
   outbound calls of the steps inside it instead. No turn in time fails
-  the step `throttled` (503), which a Try or On error takes. It stands in
-  Before only, with its Close in After (`Pipelines.FlowCheck`).
+  the step `throttled` (429), which a Try or On error takes. It stands in
+  Before only, with its Close in After (`exchange_opener/0`).
   """
 
   use AlterneraProxy.Plugin,
@@ -21,9 +21,11 @@ defmodule AlterneraProxy.Plugins.Throttle do
     name: "Throttle",
     description:
       "Throttles the rest of the exchange: waits for a turn here and holds it until its Close in After. Before only.",
-    feature: nil
+    feature: nil,
+    docs: "../../../docs/throttle.md"
 
   @behaviour AlterneraProxy.Plugin.Provisional.Analysis
+  @behaviour AlterneraProxy.Plugin.Provisional.Editing
   @behaviour AlterneraProxy.Plugin.Provisional.Hold
 
   alias AlterneraProxy.Plugins.ExchangeGuard
@@ -55,7 +57,10 @@ defmodule AlterneraProxy.Plugins.Throttle do
     }
 
   @impl true
-  def editor, do: {:builtin, :exchange_guard}
+  def editor, do: AlterneraProxy.Plugins.Guards.Editor
+
+  @impl AlterneraProxy.Plugin.Provisional.Editing
+  def configuration_toggle?, do: true
 
   @impl true
   def describe(settings) do
