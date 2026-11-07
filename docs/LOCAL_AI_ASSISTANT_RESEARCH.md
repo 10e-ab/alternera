@@ -1604,6 +1604,23 @@ same way. The preview holds the whole body even for a Stream step, so the
 body the step writes must fit under the cap as well: at a 4,096-byte cap
 the 2.6 KB list with its currencies added was refused (`body_too_large`).
 
+## 24. The whole eval after §21–23, rebased on main (2026-11-07)
+
+31 tasks ×1, compact tools, on the branch rebased onto main:
+
+| Model | Passed | Calls | Wall time |
+|---|---|---|---|
+| qwen3.6:35b-a3b (local, thinking off) | 30/31 | 201 | 580 s |
+| claude-haiku-5-5 | 30/31 | 167 | 322 s |
+
+§20 had 23/27 local and 26/27 Haiku. The local failure,
+remove_response_header, saved a pipeline whose response still had
+`Server`; Haiku's, find_pipeline_for_host, named a second pipeline in
+its answer. Neither touches the starters. pipeline_with_test took the
+local model 28 calls and 16 tool errors before it passed: the longest
+run left. The time gap to Haiku is still the call count (201 against
+167) more than the time per call.
+
 ## Sources
 
 **Tool and agent design**

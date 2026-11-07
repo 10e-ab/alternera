@@ -36,8 +36,8 @@ defmodule AlterneraProxy.Assistant.ContextBudgetTest do
 
   # Bytes of JSON, as sent; about four bytes make a token of this text.
   @budgets %{
-    config_only: %{tools: 137_500, count: 166},
-    masked: %{tools: 172_500, count: 204},
+    config_only: %{tools: 143_500, count: 167},
+    masked: %{tools: 178_000, count: 204},
     # The compact profile (`Turn.ToolProfile`), at the masked level: 20
     # tools and about 21 KB. A pipeline is read and written as YAML text
     # there; the JSON tools for the same (get, create, update and

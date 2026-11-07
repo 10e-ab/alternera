@@ -33,6 +33,8 @@ defmodule AlterneraProxy.RegexCallSitesTest do
       "~r literals around an escaped name, built by a helper",
     "lib/alternera_proxy/pipelines/store/cache_key.ex" => "module attributes, passed to a helper",
     "lib/alternera_proxy/plugins/script/reads.ex" => "module attributes, passed to a helper",
+    "lib/alternera_proxy/mask_token.ex" =>
+      "a module attribute, and a pattern around an escaped value",
     "lib/alternera_proxy/observatory/" => "parses the output of the project's own test runs",
     "lib/alternera_proxy/conformance/" => "parses the output of the conformance suites",
     "lib/mix/" => "build tooling"

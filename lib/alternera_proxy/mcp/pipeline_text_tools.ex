@@ -41,6 +41,9 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
 
   require Logger
 
+  # The plugin whose starter `get_pipeline_text` offers for a body.
+  @script "script"
+
   # Every read of a pipeline names the recipes: a model editing a stored
   # pipeline read its text and went on without the guide, and wrote a Lua
   # script for a header change a Rewrite step makes.
@@ -195,7 +198,7 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
 
   defp script_starter(body, side, large_at) when is_binary(body) and body != "" do
     with :error <- large_starter(body, side, large_at),
-         {:ok, %{source: source}} <- StepEditing.starter("script", body, side, :full_body),
+         {:ok, %{source: source}} <- StepEditing.starter(@script, body, side, :full_body),
          false <- String.trim(source) in ["return req.body", "return res.body"] do
       %{mode: "full_body", source: source}
     else
@@ -210,8 +213,8 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   # stream. For a body without one, the plugin answers the bare Stream
   # template, the one it gives a body with no array at all (`{}`).
   defp large_starter(body, side, large_at) when byte_size(body) >= large_at do
-    with {:ok, %{source: source}} <- StepEditing.starter("script", body, side, :stream),
-         {:ok, %{source: template}} <- StepEditing.starter("script", "{}", side, :stream),
+    with {:ok, %{source: source}} <- StepEditing.starter(@script, body, side, :stream),
+         {:ok, %{source: template}} <- StepEditing.starter(@script, "{}", side, :stream),
          false <- source == template do
       {:ok, %{mode: "stream", source: source, bytes: byte_size(body)}}
     else
