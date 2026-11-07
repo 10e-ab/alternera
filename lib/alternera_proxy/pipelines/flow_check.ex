@@ -1386,12 +1386,12 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
       for {list, nodes} <- outer,
           is_list(nodes),
           {id, read} <- Node.walk(nodes, list, &node_var_reads/2),
-          name <- read,
+          {name, row} <- read,
           name not in written do
         section = list |> to_string() |> String.to_existing_atom()
 
         {section,
-         "#{section_label(section)} step #{id}: reads variable #{name}, which no step of this " <>
+         "#{section_label(section)} step #{id}: #{row}reads variable #{name}, which no step of this " <>
            "pipeline writes: use context or a parameter to share a value between pipelines"}
       end
 
@@ -1404,12 +1404,12 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     for {list, loop, steps} <- inline_bodies(lists),
         written = VarRefs.writes([Node.without_inline(steps)]),
         {id, read} <- Node.walk(Node.without_inline(steps), list, &node_var_reads/2),
-        name <- read,
+        {name, row} <- read,
         name not in written do
       section = list |> to_string() |> String.to_existing_atom()
 
       {section,
-       "#{section_label(section)} step #{id}: reads variable #{name}, which no step inside " <>
+       "#{section_label(section)} step #{id}: #{row}reads variable #{name}, which no step inside " <>
          "For each #{Node.id(loop)} writes: pass it to the loop as an input and read " <>
          "input.<name>"}
     end
@@ -1435,7 +1435,7 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   # A node and what it reads itself. An element that is not a node (a
   # section the shape checks have not yet refused) reads nothing.
   defp node_var_reads(node, path) when is_map(node),
-    do: {Node.id(node) || path, own_var_reads(node)}
+    do: {Node.id(node) || path, at_rows(node, own_var_reads(node))}
 
   defp node_var_reads(_other, path), do: {path, []}
 
@@ -1468,6 +1468,38 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
       end
 
     VarRefs.reads(own)
+  end
+
+  # Each name with the row of the step's list that reads it, as its editor
+  # reads a row's save error back (`Plugin.RowError`, "Set value 2: "), so
+  # the error shows at that row; "" for a read outside the rows. A name
+  # read by several rows is reported at each.
+  @read_rows %{"set" => {"values", "Set value"}, "call" => {"inputs", "input"}}
+
+  defp at_rows(node, names) do
+    rows = read_rows(node)
+
+    Enum.flat_map(names, fn name ->
+      case for({label, reads} <- rows, name in reads, do: {name, label <> ": "}) do
+        [] -> [{name, ""}]
+        at -> at
+      end
+    end)
+  end
+
+  defp read_rows(node) do
+    plugin = if Node.type(node) == :step, do: Map.get(node, "plugin") || Map.get(node, :plugin)
+    plugin = if plugin == "for_each", do: "call", else: plugin
+
+    with {key, label} <- Map.get(@read_rows, plugin),
+         settings when is_map(settings) <- Map.get(node, "settings") || Map.get(node, :settings),
+         rows when is_list(rows) <- Map.get(settings, key) do
+      rows
+      |> Enum.with_index(1)
+      |> Enum.map(fn {row, at} -> {"#{label} #{at}", VarRefs.reads(row)} end)
+    else
+      _no_rows -> []
+    end
   end
 
   # A stored node has string keys, one built in code atom keys: both.

@@ -332,7 +332,12 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
         %{"edit_proxy_user_form" => form_params},
         socket
       ) do
-    {:noreply, assign(socket, :edit_proxy_user_form, form_params)}
+    {:noreply,
+     assign(
+       socket,
+       :edit_proxy_user_form,
+       keep_cert_ids(form_params, socket.assigns.edit_proxy_user_form)
+     )}
   end
 
   def handle_event(
@@ -1641,11 +1646,23 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
 
   defp selected_cert_ids(form_params) do
     case form_params["cert_ids"] do
-      ids when is_list(ids) -> ids
+      ids when is_list(ids) -> Enum.reject(ids, &(&1 == ""))
+      "" -> []
       id when is_binary(id) -> [id]
       _ -> []
     end
   end
+
+  # The certificate picker is drawn only while Client certificate is ticked,
+  # and posts an empty `cert_ids` entry whenever it is. A change sent while it
+  # was not drawn (ticking the method itself) has no `cert_ids`: the ticks
+  # the form had stand, so a certificate already bound to the user is not
+  # shown unticked and released on save.
+  defp keep_cert_ids(form_params, _previous) when is_map_key(form_params, "cert_ids"),
+    do: form_params
+
+  defp keep_cert_ids(form_params, previous),
+    do: Map.put(form_params, "cert_ids", Map.get(previous || %{}, "cert_ids", []))
 
   defp count_client_certificates(proxy_user_id, tenant_id, current_user) do
     ProxyClientCertificate
@@ -2148,6 +2165,8 @@ defmodule AlterneraProxyWeb.TenantShow.ProxyUsersTab do
           </p>
         <% else %>
           <div class="mt-2 space-y-2">
+            <%!-- Says the picker was drawn, so none ticked releases them all. --%>
+            <input type="hidden" name={"#{@name}[cert_ids][]"} value="" />
             <label :for={cert <- @assignable_certificates} class="flex items-center gap-2">
               <input
                 type="checkbox"

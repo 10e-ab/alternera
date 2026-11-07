@@ -382,6 +382,36 @@ defmodule AlterneraProxyWeb.ProxyUsersTabTest do
              "the certificate selected at create time must be bound to the new user"
     end
 
+    test "ticking Client certificate keeps the user's own certificate ticked and bound", %{
+      conn: conn,
+      admin: admin,
+      tenant: tenant
+    } do
+      # A certificate bound to a user who does not sign in by certificate
+      # yet: registered for them, the method ticked later.
+      user = create_proxy_user(tenant, %{auth_methods: [:password], auth_match: :any})
+      cert = register_unassigned_cert!(tenant, "waiting-cert", user.id)
+
+      conn = log_in_user(conn, admin)
+      {:ok, view, _html} = live(conn, tab_path(tenant))
+      open_edit_modal(view, user)
+
+      # The change that ticks the method comes from a form with no picker
+      # yet, so it posts no cert_ids.
+      view
+      |> form("form#edit-proxy-user-form", %{
+        "edit_proxy_user_form" => %{"method_client_cert" => "true"}
+      })
+      |> render_change()
+
+      assert has_element?(view, "#edit_proxy_user_cert_#{cert.id}[checked]")
+
+      view |> form("form#edit-proxy-user-form") |> render_submit()
+
+      assert :client_cert in reload_user(user, tenant).auth_methods
+      assert reload_cert(cert).proxy_user_id == user.id
+    end
+
     test "unchecking a certificate in the edit modal releases it without deleting it", %{
       conn: conn,
       admin: admin,
