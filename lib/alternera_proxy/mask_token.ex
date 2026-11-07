@@ -53,11 +53,27 @@ defmodule AlterneraProxy.MaskToken do
   @doc """
   The tokens of `values` in `tenant_id`, each to the value it stands for:
   what `resolve/2` and `hide/2` take. A value that is not text is left out.
+
+  Two values with one token (32 bits, so rare) keep the first and log a
+  warning: that token then resolves to the first value.
   """
   @spec dictionary(String.t() | nil, [term()]) :: %{String.t() => String.t()}
   def dictionary(tenant_id, values) do
-    for value <- values, is_binary(value), value != "", into: %{} do
-      {token(tenant_id, value), value}
+    for value <- values, is_binary(value), value != "", reduce: %{} do
+      acc ->
+        token = token(tenant_id, value)
+
+        case acc do
+          %{^token => ^value} ->
+            acc
+
+          %{^token => _other} ->
+            Logger.warning("Two masked values share the token #{token}; it resolves to the first")
+            acc
+
+          _new ->
+            Map.put(acc, token, value)
+        end
     end
   end
 
@@ -111,20 +127,22 @@ defmodule AlterneraProxy.MaskToken do
   def hide(term, dictionary) when map_size(dictionary) == 0, do: term
 
   def hide(term, dictionary) do
+    # Each value's pattern is compiled once here, not once per string.
     by_value =
       dictionary
-      |> Enum.map(fn {token, value} -> {value, token} end)
-      |> Enum.sort_by(fn {value, _token} -> -byte_size(value) end)
+      |> Enum.sort_by(fn {_token, value} -> -byte_size(value) end)
+      |> Enum.map(fn {token, value} ->
+        regex =
+          Regex.compile!("(?<![[:alnum:]])" <> Regex.escape(value) <> "(?![[:alnum:]])", "u")
+
+        {regex, token}
+      end)
 
     hide_with(term, by_value)
   end
 
   defp hide_with(text, by_value) when is_binary(text) do
-    Enum.reduce(by_value, text, fn {value, token}, acc ->
-      ("(?<![[:alnum:]])" <> Regex.escape(value) <> "(?![[:alnum:]])")
-      |> Regex.compile!("u")
-      |> Regex.replace(acc, token)
-    end)
+    Enum.reduce(by_value, text, fn {regex, token}, acc -> Regex.replace(regex, acc, token) end)
   end
 
   defp hide_with(%{} = map, by_value) when not is_struct(map),
