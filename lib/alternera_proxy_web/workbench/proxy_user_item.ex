@@ -1698,7 +1698,7 @@ defmodule AlterneraProxyWeb.Workbench.ProxyUserItem do
             class="alternera-input-sm w-full font-mono"
           />
           <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-            Addresses or CIDR blocks; a request from elsewhere gets 403.
+            Addresses or CIDR blocks; a request from elsewhere is refused: 403 at a reverse site, 407 on the forward proxy port.
           </p>
         </div>
 
@@ -2007,7 +2007,7 @@ defmodule AlterneraProxyWeb.Workbench.ProxyUserItem do
           <option value="" selected={@state.form["usage_plan_id"] in [nil, ""]}>No plan</option>
           <option
             :for={
-              {label, id} <-
+              {id, label} <-
                 AlterneraProxyWeb.TenantShow.UsagePlansTab.plan_options(@state.usage_plans)
             }
             value={id}
