@@ -161,8 +161,8 @@ defmodule AlterneraProxy.SsrfProtection do
   What `resolve_reverse_upstream/3` would answer for an upstream written as
   an address, without a lookup: the check a site's upstream gets when it is
   saved. A name passes here and is checked when it is dialed, since what it
-  resolves to can change after the save; a name a plugin claims is refused. The address is read the way the
-  dial reads it, so `127.1` is `127.0.0.1`.
+  resolves to can change after the save; a name a plugin claims is refused.
+  The address is read the way the dial reads it, so `127.1` is `127.0.0.1`.
   """
   @spec check_reverse_upstream_literal(String.t(), keyword()) :: :ok | {:error, atom()}
   def check_reverse_upstream_literal(host, opts \\ []) when is_binary(host) do

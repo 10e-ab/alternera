@@ -168,10 +168,25 @@ defmodule AlterneraProxy.ReservedUpstreams do
 
   defp malformed(claim, function, answer) do
     Logger.error(
-      "[ReservedUpstreams] #{inspect(claim.module)}.#{function} answered #{inspect(answer)}, " <>
+      "[ReservedUpstreams] #{inspect(claim.module)}.#{function} answered #{shape(answer)}, " <>
         "not what `Plugin.Provisional.Upstream` asks for"
     )
 
     {:error, :plugin_failed}
   end
+
+  # The answer's shape, never its content: a `tls/1` answer may hold key
+  # material.
+  defp shape({tag, value}) when is_atom(tag), do: "{#{inspect(tag)}, #{type_of(value)}}"
+  defp shape(answer), do: type_of(answer)
+
+  defp type_of(value) when is_list(value) do
+    if Enum.all?(value, &ip_address?/1), do: "a list", else: "a list holding a non-address"
+  end
+
+  defp type_of(value) when is_atom(value), do: inspect(value)
+  defp type_of(value) when is_tuple(value), do: "a tuple of #{tuple_size(value)}"
+  defp type_of(value) when is_map(value), do: "a map"
+  defp type_of(value) when is_binary(value), do: "a binary"
+  defp type_of(_value), do: "another term"
 end

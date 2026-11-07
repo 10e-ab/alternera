@@ -38,6 +38,13 @@ defmodule AlterneraProxy.ReservedUpstreamsTest do
     def dial(_host, _port), do: {:ok, ["127.0.0.1"]}
   end
 
+  defmodule BadTls do
+    def __plugin__, do: %{id: "bad_tls"}
+    def upstream_suffix, do: ".badtls.internal"
+    def dial(_host, _port), do: {:ok, [{127, 0, 0, 1}]}
+    def tls(_host), do: {:ok, %{key: "secret-key-material"}}
+  end
+
   setup do
     previous = Enum.map(ReservedUpstreams.claims(), & &1.module)
     :ok = ReservedUpstreams.install([TestPlugin])
@@ -130,7 +137,18 @@ defmodule AlterneraProxy.ReservedUpstreamsTest do
       assert capture_log(fn ->
                assert {:error, :plugin_failed} =
                         ReservedUpstreams.dial("x.malformed.internal", 80)
-             end) =~ "not what `Plugin.Provisional.Upstream` asks for"
+             end) =~ "answered {:ok, a list holding a non-address}, not what"
+
+      # The shape, never the content: a TLS answer may hold key material.
+      ReservedUpstreams.install([BadTls])
+
+      log =
+        capture_log(fn ->
+          assert {:error, :plugin_failed} = ReservedUpstreams.tls("x.badtls.internal")
+        end)
+
+      assert log =~ "answered {:ok, a map}"
+      refute log =~ "secret-key-material"
     end
 
     test "takes its owner's TLS options, or none" do

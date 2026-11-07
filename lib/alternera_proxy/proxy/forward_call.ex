@@ -325,8 +325,12 @@ defmodule AlterneraProxy.Proxy.ForwardCall do
     end
   end
 
-  defp upstream_headers(headers) do
-    Logger.warning("[ForwardCall] refused a plugin call's upstream headers: #{inspect(headers)}")
+  # Not the headers themselves: they may hold a token.
+  defp upstream_headers(_headers) do
+    Logger.warning(
+      "[ForwardCall] refused a plugin call's upstream headers: not a list of {name, value} strings"
+    )
+
     {:error, "invalid_request", "a plugin's upstream headers are a list of {name, value} strings"}
   end
 
