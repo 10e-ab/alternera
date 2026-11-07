@@ -21,7 +21,20 @@ defmodule AlterneraProxy.Pipelines.RecipeIndex.Source do
 
   @doc "A file's text with each recipe's `category:` and `labels:` lines left out."
   @spec strip(String.t()) :: String.t()
-  def strip(text), do: String.replace(text, ~r/^(?:category|labels): .*\n/m, "")
+  def strip(text) do
+    # Only outside the code fences: a pipeline's YAML may have a `labels:`
+    # key of its own at the start of a line.
+    text
+    |> String.split(~r/^```/m)
+    |> Enum.with_index()
+    |> Enum.map_join("```", fn
+      {prose, index} when rem(index, 2) == 0 ->
+        String.replace(prose, ~r/^(?:category|labels): .*\n/m, "")
+
+      {fenced, _index} ->
+        fenced
+    end)
+  end
 
   @doc "The recipes of a file's `text`, served under the guide topic `topic`."
   @spec parse(String.t(), String.t()) :: [entry()]

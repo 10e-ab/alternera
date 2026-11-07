@@ -41,10 +41,27 @@ defmodule AlterneraProxy.Mcp.PipelineRecipesTest do
     for entry <- entries do
       assert entry.description != "", entry.slug
       assert entry.category in ~w(headers body routing answering auth caching testing other)
-      refute entry.text =~ ~r/^(category|labels): /m, entry.slug
+      # No category or labels line is left outside the YAML blocks.
+      assert RecipeIndex.Source.strip(entry.text) == entry.text, entry.slug
     end
 
     assert entries |> Enum.map(& &1.slug) |> Enum.uniq() |> length() == 10
+  end
+
+  test "a recipe's category and labels lines go, and a YAML key of the same name stays" do
+    text = """
+    ##### Tag a request
+    category: headers
+    labels: plugin=set
+
+    ```yaml
+    labels: kept
+    category: kept
+    ```
+    """
+
+    assert RecipeIndex.Source.strip(text) ==
+             "##### Tag a request\n\n```yaml\nlabels: kept\ncategory: kept\n```\n"
   end
 
   test "the recipes topic holds the first ones in full and an index of the rest" do
