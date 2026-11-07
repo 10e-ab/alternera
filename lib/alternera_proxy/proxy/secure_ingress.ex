@@ -1390,7 +1390,7 @@ defmodule AlterneraProxy.Proxy.SecureIngress do
               "(#{inspect(other)})"
           )
 
-          refuse_unauthenticated_connect(ssl_socket, client_ip, recorded_id)
+          refuse_unauthenticated_connect(ssl_socket, client_ip, recorded_id, other)
       end
     else
       # Row already recorded fully attributed at handshake — nothing owed.
@@ -1407,10 +1407,10 @@ defmodule AlterneraProxy.Proxy.SecureIngress do
            auth_info: auth_info
          }}
 
-      _ ->
+      other ->
         Logger.debug("[SecureIngress] unauthenticated CONNECT over TLS from #{client_ip}")
 
-        refuse_unauthenticated_connect(ssl_socket, client_ip, recorded_id)
+        refuse_unauthenticated_connect(ssl_socket, client_ip, recorded_id, other)
     end
   end
 
@@ -1448,8 +1448,11 @@ defmodule AlterneraProxy.Proxy.SecureIngress do
 
   defp record_or_stamp_inbound(inbound_id, _tenant_id, _stamp), do: inbound_id
 
-  defp refuse_unauthenticated_connect(ssl_socket, client_ip, recorded_id) do
-    AuthRateLimiter.record_failure(client_ip)
+  # A credential the proxy could not check is not counted against the
+  # address (`AuthRateLimiter.record_failure/2`).
+  defp refuse_unauthenticated_connect(ssl_socket, client_ip, recorded_id, result) do
+    reason = with {:error, reason} <- result, do: reason
+    AuthRateLimiter.record_failure(client_ip, reason)
 
     _ = :ssl.send(ssl_socket, Authenticator.build_auth_required_response())
     ProxyHelpers.close_connection(ssl_socket, recorded_id, :unauthenticated)

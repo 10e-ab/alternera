@@ -81,6 +81,18 @@ defmodule AlterneraProxy.Proxy.AuthRateLimiter do
   end
 
   @doc """
+  Records the refusal of `client_ip` for `reason` as `record_failure/1`
+  does, unless the proxy could not check the credential
+  (`:authentication_unavailable`: a lookup the database did not answer).
+  That is not the caller's failure, as `Proxy.ReverseSignIn` does not count
+  it at the reverse door, and counting it would block a client for an
+  outage of the proxy's own.
+  """
+  @spec record_failure(tuple() | binary(), term()) :: :ok | {:blocked, non_neg_integer()}
+  def record_failure(_client_ip, :authentication_unavailable), do: :ok
+  def record_failure(client_ip, _reason), do: record_failure(client_ip)
+
+  @doc """
   Record a failed authentication attempt for an IP.
   Returns :ok, or {:blocked, remaining_ms} if the IP is now blocked.
   """

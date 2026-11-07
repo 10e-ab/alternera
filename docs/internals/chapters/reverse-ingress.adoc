@@ -748,7 +748,9 @@ forward door, where `Authenticator.authenticate/2` turns a refusal into
 `{:error, :source_not_allowed}` and `SecureIngress.resolve_identity/3`
 refuses the certificate handshake with reason `:source_not_allowed`; the
 forward door answers both as it answers any failed authentication, 407 or
-a closed handshake, counted.
+a closed handshake, counted. An unreadable list is
+`{:error, :authentication_unavailable}` there, answered 407 and not
+counted, as here.
 
 [[reverse-client-address]]
 ==== Client address
