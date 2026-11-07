@@ -243,6 +243,64 @@ defmodule AlterneraProxyWeb.AdminSystemTabAssistantTest do
     end
   end
 
+  describe "recording the assistant's model calls" do
+    setup do
+      features(%{super_admin_bypass: true, multi_user: true, assistant: true})
+      on_exit(fn -> SystemSettings.clear_assistant_cache() end)
+      :ok
+    end
+
+    test "ticked with a tenant saves it, unticked turns recording off", %{conn: conn} do
+      tenant = create_tenant()
+      {:ok, view, _html} = live(conn, @path)
+
+      assert has_element?(view, "#system-assistant-record-help")
+      refute has_element?(view, "#system-assistant-record-tenant")
+
+      view
+      |> form(@form, %{"assistant" => %{"record" => "true"}})
+      |> render_change()
+
+      assert has_element?(view, "#system-assistant-record-tenant option[value='#{tenant.id}']")
+
+      view
+      |> form(@form, %{"assistant" => %{"record" => "true", "record_tenant_id" => tenant.id}})
+      |> render_submit()
+
+      assert_push_event(view, "notification", %{type: "success"})
+      assert SystemSettings.assistant().record_tenant_id == tenant.id
+      assert has_element?(view, "#system-assistant-record[checked]")
+
+      view
+      |> form(@form, %{"assistant" => %{"record" => "false"}})
+      |> render_submit()
+
+      assert SystemSettings.assistant().record_tenant_id == nil
+      refute has_element?(view, "#system-assistant-record-tenant")
+    end
+
+    test "ticked with no tenant is refused on the select", %{conn: conn} do
+      _tenant = create_tenant()
+      {:ok, view, _html} = live(conn, @path)
+
+      view
+      |> form(@form, %{"assistant" => %{"record" => "true"}})
+      |> render_change()
+
+      view
+      |> form(@form, %{"assistant" => %{"record" => "true", "record_tenant_id" => ""}})
+      |> render_submit()
+
+      assert has_element?(
+               view,
+               "#system-assistant-record-tenant-wrap",
+               "choose the tenant whose conversations are recorded"
+             )
+
+      assert SystemSettings.assistant().record_tenant_id == nil
+    end
+  end
+
   describe "the coding agent folders" do
     @describetag :tmp_dir
 

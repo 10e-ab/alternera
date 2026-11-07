@@ -128,6 +128,7 @@ defmodule AlterneraProxy.SystemSettings do
           retention_days: pos_integer(),
           backends: %{String.t() => map()},
           default_backend: String.t(),
+          record_tenant_id: String.t() | nil,
           anthropic_api_key_set?: boolean(),
           openai_api_key_set?: boolean()
         }
@@ -137,6 +138,7 @@ defmodule AlterneraProxy.SystemSettings do
     retention_days: 30,
     backends: %{},
     default_backend: "claude_code",
+    record_tenant_id: nil,
     anthropic_api_key_set?: false,
     openai_api_key_set?: false
   }
@@ -241,9 +243,10 @@ defmodule AlterneraProxy.SystemSettings do
 
   @doc """
   The assistant's installation settings: `%{enabled: boolean, retention_days:
-  pos_integer, backends, default_backend, anthropic_api_key_set?,
-  openai_api_key_set?}`: the config of each backend (string keys), the
-  default backend, and whether each API key is set, from the environment or
+  pos_integer, backends, default_backend, record_tenant_id,
+  anthropic_api_key_set?, openai_api_key_set?}`: the config of each backend
+  (string keys), the default backend, the tenant whose conversations' model
+  calls are recorded (nil: none; `AlterneraProxy.AssistantTraffic`), and whether each API key is set, from the environment or
   stored. The keys themselves are never in it (`assistant_api_key/1`). No
   stored row means the defaults (`enabled: true`, `retention_days: 30`, no
   backend config, `default_backend: "claude_code"`). Served from the `:persistent_term` cache when it is
@@ -312,7 +315,8 @@ defmodule AlterneraProxy.SystemSettings do
   @doc """
   Update the assistant's installation settings. `params` takes `:enabled`
   (boolean), `:retention_days` (1..3650), `:backends` (backend id => its
-  config, replacing the stored map), `:default_backend`, and per API backend
+  config, replacing the stored map), `:default_backend`, `:record_tenant_id`
+  (a tenant id, or nil or blank to record no model calls), and per API backend
   a new key (`:anthropic_api_key`, `:openai_api_key`; blank keeps the stored
   one) or a clear (`:clear_anthropic_api_key`, `:clear_openai_api_key`), as
   atoms or strings; a key left out keeps its stored value. Not gated on
@@ -339,7 +343,14 @@ defmodule AlterneraProxy.SystemSettings do
             params,
             [:default_backend, "default_backend"],
             current.default_backend
+          ),
+        assistant_record_tenant_id:
+          params
+          |> fetch_present_value(
+            [:record_tenant_id, "record_tenant_id"],
+            current.record_tenant_id
           )
+          |> blank_to_nil()
       }
       |> Map.merge(key_params(params))
 
@@ -348,7 +359,8 @@ defmodule AlterneraProxy.SystemSettings do
         :assistant_enabled,
         :assistant_retention_days,
         :assistant_backends,
-        :assistant_default_backend
+        :assistant_default_backend,
+        :assistant_record_tenant_id
       ] ++ key_columns_touched(action_params)
 
     case InstallationSettings.set_assistant_settings(action_params,
@@ -531,6 +543,12 @@ defmodule AlterneraProxy.SystemSettings do
         do: column
   end
 
+  defp blank_to_nil(value) when is_binary(value) do
+    if String.trim(value) == "", do: nil, else: value
+  end
+
+  defp blank_to_nil(value), do: value
+
   defp present_secret?(value) when is_binary(value), do: String.trim(value) != ""
   defp present_secret?(_value), do: false
 
@@ -540,6 +558,7 @@ defmodule AlterneraProxy.SystemSettings do
       retention_days: row.assistant_retention_days,
       backends: row.assistant_backends || %{},
       default_backend: row.assistant_default_backend || "claude_code",
+      record_tenant_id: row.assistant_record_tenant_id,
       anthropic_api_key_set?:
         not is_nil(row.assistant_anthropic_api_key_encrypted) or
           assistant_api_key_from_env?("anthropic_api"),

@@ -334,6 +334,52 @@ chat completions one) under that provider's terms. That is why a tenant
 sends nothing of its traffic until a tenant administrator raises the
 setting. The setting applies whichever backend a user picks.
 
+## Recording the assistant's model calls
+
+To see exactly what the assistant sends its model and what comes back, a
+super admin can have the proxy record it: tick **Record the assistant's
+model calls** on the **Assistant** card of the
+[**System**](app:/admin?admin_tab=system) tab and choose the **Tenant to
+record**. From then on each model call of the **Model provider API** and
+the **Chat completions API**, for a conversation in that tenant, goes
+through the proxy and appears in that tenant's
+[**HTTP**](app:/monitor?monitor_tab=http) monitor like any other exchange:
+the request with the system prompt, the tool definitions and the
+conversation so far, and the streamed answer. Conversations in other
+tenants still call their model directly, so no tenant's conversations
+end up in another tenant's traffic. The **Coding agent (local CLI)**
+makes its own calls and is not recorded.
+
+- **The keys are always masked.** The `Authorization`, `x-api-key` and
+  `api-key` headers of these exchanges are stored masked, whatever the
+  tenant's masking and redaction settings say.
+- **The assistant does not read them.** Its searches and counts leave
+  these exchanges out, it refuses to open one by id and says why, and
+  selecting one in the monitor does not point the assistant at it.
+  Otherwise each of its reads would be recorded again. You still see them
+  in the monitor, and so does every member of the tenant who may read its
+  traffic: they hold the whole conversation, so choose a tenant whose
+  members may see what is asked of the assistant there.
+- **The tenant's pipelines and mocks leave them alone.** These calls are
+  recorded, not acted on: no pipeline, mock or read timeout of the tenant
+  applies to them, so ticking the box does not change what the assistant
+  gets back.
+- **The model API's certificate must be checked.** If the tenant skips
+  certificate checks for the model API's host (its
+  [SSL verification](certificates.md#ssl-verification) settings), those calls are not recorded: they go to the model directly,
+  as with the setting off, so the key is never sent to a server the
+  proxy has not verified.
+- **It adds traffic.** Each call carries 20 to 180 KB of tool
+  definitions plus the conversation so far. The tenant's limits on
+  recorded body size and its retention apply to these exchanges as to
+  any other.
+- **A model server on the proxy's own machine** (`http://127.0.0.1:11434/v1`)
+  is reached through the proxy, which refuses
+  [addresses on its own machine](blocked-upstream-addresses.md) unless
+  they are allow-listed. Add the host (`127.0.0.1` or `localhost`, as the
+  base URL names it) to the allowlist, or the calls fail while the
+  setting is on.
+
 ## Files and commands
 
 Only the coding agent has file or command tools; on an API backend the

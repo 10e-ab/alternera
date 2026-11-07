@@ -29,6 +29,7 @@ defmodule AlterneraProxy.Assistant.Completion do
   alias AlterneraProxy.Accounts.User
   alias AlterneraProxy.Assistant.Access
   alias AlterneraProxy.Assistant.Backends
+  alias AlterneraProxy.Assistant.Recording
   alias AlterneraProxy.Assistant.TenantConfig
   alias AlterneraProxy.Pipelines.Catalogue
   alias AlterneraProxy.SystemActor
@@ -112,6 +113,7 @@ defmodule AlterneraProxy.Assistant.Completion do
          {:backend, id} when is_binary(id) <-
            {:backend, switched_on?(user, tenant_id) && backend(user, tenant_id)},
          {:ok, config} <- Backends.api_config(id, Access.settings_source(user, tenant_id, id)),
+         config = Recording.route(config, tenant_id),
          adapter = Backends.adapter(id),
          request = %{
            system: system(kind),

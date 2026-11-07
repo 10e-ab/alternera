@@ -29,6 +29,7 @@ defmodule AlterneraProxy.Assistant.PageContext do
   """
 
   alias AlterneraProxy.Pipelines.Private
+  alias AlterneraProxy.Proxy.Preparations.HideAssistantTraffic
 
   defstruct tenant_id: nil,
             page: nil,
@@ -95,6 +96,31 @@ defmodule AlterneraProxy.Assistant.PageContext do
 
     struct(__MODULE__, attrs)
   end
+
+  @doc """
+  `context` without what would point the assistant at one of its own
+  model calls (`AlterneraProxy.AssistantTraffic`): a selected exchange
+  that is one, and the trace or pipeline executions modal of one. The
+  assistant could not read it anyway; the context does not name it.
+  """
+  @spec without_assistant_traffic(t() | nil) :: t() | nil
+  def without_assistant_traffic(%__MODULE__{tenant_id: tenant_id} = context) do
+    context =
+      if own_call?(tenant_id, context.exchange_id),
+        do: %{context | exchange_id: nil},
+        else: context
+
+    if context.modal in [:trace, :pipeline_executions] and own_call?(tenant_id, context.modal_id),
+      do: %{context | modal: nil, modal_id: nil},
+      else: context
+  end
+
+  def without_assistant_traffic(context), do: context
+
+  defp own_call?(tenant_id, id) when is_binary(tenant_id) and is_binary(id),
+    do: HideAssistantTraffic.assistant_exchange?(tenant_id, id)
+
+  defp own_call?(_tenant_id, _id), do: false
 
   defp valid?(:path, value), do: path_like?(value)
   defp valid?(_key, value), do: id_like?(value)

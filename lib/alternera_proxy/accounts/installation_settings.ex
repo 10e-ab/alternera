@@ -178,14 +178,16 @@ defmodule AlterneraProxy.Accounts.InstallationSettings do
         :assistant_enabled,
         :assistant_retention_days,
         :assistant_backends,
-        :assistant_default_backend
+        :assistant_default_backend,
+        :assistant_record_tenant_id
       ]
 
       accept [
         :assistant_enabled,
         :assistant_retention_days,
         :assistant_backends,
-        :assistant_default_backend
+        :assistant_default_backend,
+        :assistant_record_tenant_id
       ]
 
       argument :anthropic_api_key, :string do
@@ -676,6 +678,18 @@ defmodule AlterneraProxy.Accounts.InstallationSettings do
       default "claude_code"
       public? true
       description "The backend a user's new conversations use unless they chose another."
+    end
+
+    attribute :assistant_record_tenant_id, :uuid do
+      allow_nil? true
+      public? true
+
+      description """
+      The tenant whose conversations' model calls go through the proxy and are
+      recorded as exchanges (`AlterneraProxy.AssistantTraffic`); nil records
+      none. Only an API backend's calls for a conversation in this tenant are
+      recorded, into this tenant.
+      """
     end
 
     attribute :assistant_anthropic_api_key_encrypted, :binary do

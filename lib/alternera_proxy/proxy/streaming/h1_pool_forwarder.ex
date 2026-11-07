@@ -758,6 +758,24 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
     # forwarding so the upstream sees a plain request.
     parsed = maybe_handle_100_continue(state, parsed)
 
+    if assistant_traffic?(state),
+      do: forward_assistant_traffic(state, parsed),
+      else: pipelines_then_dispatch(state, parsed)
+  end
+
+  # The assistant's own model call is recorded, not acted on: the tenant's
+  # pipelines, mocks and spies are written for its own traffic, and one that
+  # matched would change or answer the assistant's call. The upstream gets
+  # the assistant's ten-minute wait rather than the tenant's read timeout: a
+  # local model can think longer than a minute before its first token.
+  @assistant_traffic_read_timeout_ms 600_000
+
+  defp forward_assistant_traffic(state, parsed) do
+    timeout_ms = max(state.read_timeout_ms, @assistant_traffic_read_timeout_ms)
+    forward_after_mock_check(%{state | effective_read_timeout_ms: timeout_ms}, parsed)
+  end
+
+  defp pipelines_then_dispatch(state, parsed) do
     # T102 (Phase G): pipeline engine. Runs BEFORE T101
     # URL/header-only mock dispatch so that header-mutation rules
     # apply to the *pre-TestExecutor* headers — matching H2's
@@ -1694,7 +1712,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       auth_method: get_in(state.auth_info || %{}, [:method]),
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
       record_exchange: record_exchange?(state),
-      redact_credentials: redact_credentials?(state)
+      redact_credentials: redact_credentials?(state),
+      assistant_traffic: assistant_traffic?(state)
     }
 
     ctx =
@@ -3394,7 +3413,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       # exchange says so instead of reporting a clean mock hit.
       test_assertion_failed: Map.get(parsed, :mock_test_assertion_failed, false),
       record_exchange: record_exchange?(state),
-      redact_credentials: redact_credentials?(state)
+      redact_credentials: redact_credentials?(state),
+      assistant_traffic: assistant_traffic?(state)
     }
 
     ctx = put_reverse_recording_ctx(ctx, state, parsed)
@@ -7973,7 +7993,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       auth_method: get_in(state.auth_info || %{}, [:method]),
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
       record_exchange: record_exchange?(state),
-      redact_credentials: redact_credentials?(state)
+      redact_credentials: redact_credentials?(state),
+      assistant_traffic: assistant_traffic?(state)
     }
     |> put_reverse_recording_ctx(state, parsed)
   end
@@ -11175,7 +11196,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
         client_ip: state.client_ip,
         client_protocol: parsed.version,
         record_exchange: record_exchange?(state),
-        redact_credentials: redact_credentials?(state)
+        redact_credentials: redact_credentials?(state),
+        assistant_traffic: assistant_traffic?(state)
       },
       state,
       parsed
@@ -11404,6 +11426,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
       record_exchange: record_exchange?(state),
       redact_credentials: redact_credentials?(state),
+      assistant_traffic: assistant_traffic?(state),
       # Recording.emit reads this to label the row AND to bypass the
       # rate-limit gate, so aborted/failed rows always reach the monitor and
       # never deduct from the tenant's rate-limit budget.
@@ -11430,6 +11453,14 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
   # in `auth_info` like `record_exchange` and tells `Recording` to redact them.
   defp redact_credentials?(state) do
     get_in(state.auth_info || %{}, [:redact_credentials]) == true
+  end
+
+  # One of the assistant's own model calls (`AlterneraProxy.AssistantTraffic`),
+  # said by its internal token, never by a header the client could send:
+  # `Recording` marks the row and masks its keys, and the request skips the
+  # tenant's pipelines and mocks (`admitted_request/2`).
+  defp assistant_traffic?(state) do
+    get_in(state.auth_info || %{}, [:assistant_traffic]) == true
   end
 
   # Feature 026 (T022): reverse-proxy recording attribution. Stamped on
@@ -11549,7 +11580,8 @@ defmodule AlterneraProxy.Proxy.Streaming.H1PoolForwarder do
       auth_method: get_in(state.auth_info || %{}, [:method]),
       proxy_user_id: get_in(state.auth_info || %{}, [:proxy_user_id]),
       record_exchange: record_exchange?(state),
-      redact_credentials: redact_credentials?(state)
+      redact_credentials: redact_credentials?(state),
+      assistant_traffic: assistant_traffic?(state)
     }
 
     ctx = put_reverse_recording_ctx(ctx, state, parsed)

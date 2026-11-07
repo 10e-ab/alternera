@@ -884,3 +884,11 @@ ids the proxy knows); remove the ones not to offer, then **Save**. A model
 removed from the list falls back to the default on the next message.
 **Effort** and **Reasoning** are defaults too: each conversation can pick
 its own level in the sidebar.
+
+**Record the assistant's model calls**, with **Tenant to record**, sends
+each model call of the two API backends, for a conversation in that
+tenant, through the proxy itself, which records it as one of that
+tenant's exchanges. A conversation in any other tenant is not recorded,
+and neither is the coding agent. See
+[recording the assistant's model calls](assistant.md#recording-the-assistants-model-calls).
+
