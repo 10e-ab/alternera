@@ -1311,7 +1311,10 @@ defmodule AlterneraProxy.StreamBuffer do
   # rolling deploy (`multi-instance.adoc`, Rolling deploys). A crash here
   # would lose what the sender broadcast next.
   def handle_info(message, state) do
-    Logger.warning("StreamBuffer ignored an unknown message: #{inspect(message)}")
+    Logger.warning(
+      "StreamBuffer ignored an unknown message: #{inspect(message, limit: 5, printable_limit: 200)}"
+    )
+
     {:noreply, state}
   end
 
