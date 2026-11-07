@@ -493,17 +493,24 @@ defmodule AlterneraProxy.Plugin do
              }}
 
   @typedoc """
-  The results only the Throttle, Circuit breaker and Response cache steps
-  and their Close return (`Plugins.ExchangeGuard`, `Plugins.ResponseCache`,
-  `Plugins.Close`): a step in Before holds the passes it took, or refused
-  with `on_refusal: skip_to_after` answers with its refusal and skips to
-  After below its Close; a Response cache step asks the runner to look its
-  response up; a Close in After gives back what the step `of` holds. The
-  runner owns what they mean (`Pipelines.Runner`'s `held/3`,
-  `skipped_to_after/5`, `looked_up/3`, `released/3`).
+  The results of a step that opens the rest of the exchange and of its
+  Close. `{:hold, held}`, in Before: the step holds `held`, a term of its
+  own, until its Close in After or the end of the exchange gives it back
+  through `c:AlterneraProxy.Plugin.Provisional.Hold.release/3`; the
+  three-element form adds a summary to the step's outcome (`held: true`
+  without one). `{:skip_to_after, type, message, refusal}`, in Before: the
+  step refused, the exchange is answered with the refusal's error answer
+  (`refusal` carries `status` and `retry_after_ms`) and After runs from
+  below the step's Close. `{:release, of}`, in After, is the Close's
+  (`Plugins.Close`): give back what step `of` holds. `{:look_up_response,
+  cache}` is the Response cache step's (`Plugins.ResponseCache`), whose
+  lookup and fill the runner owns. The runner carries them out
+  (`Pipelines.Runner`'s `held/3`, `skipped_to_after/5`, `looked_up/3`,
+  `released/3`).
   """
   @type exchange_guard_result ::
-          {:hold, list()}
+          {:hold, term()}
+          | {:hold, term(), map()}
           | {:release, String.t()}
           | {:skip_to_after, atom() | String.t(), String.t(), map()}
           | {:look_up_response, map()}

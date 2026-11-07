@@ -142,6 +142,76 @@ defmodule AlterneraProxy.Pipelines.StepAnalysis do
     nil
   end
 
+  @doc """
+  What `plugin` (an id, string or atom, or a module) says about its step
+  opening the rest of the exchange
+  (`c:AlterneraProxy.Plugin.Provisional.Analysis.exchange_opener/0`), nil
+  for a plugin that opens nothing or is not installed. An answer that is
+  not an opener map is logged and read as nil.
+  """
+  @spec exchange_opener(module() | String.t() | nil) :: Analysis.opener() | nil
+  def exchange_opener(nil), do: nil
+
+  def exchange_opener(plugin) when is_binary(plugin) do
+    case PluginRegistry.fetch(plugin) do
+      {:ok, module} -> exchange_opener(module)
+      :error -> nil
+    end
+  end
+
+  def exchange_opener(plugin) when is_atom(plugin) do
+    cond do
+      Code.ensure_loaded?(plugin) and function_exported?(plugin, :exchange_opener, 0) ->
+        plugin.exchange_opener() |> checked_opener(plugin)
+
+      function_exported?(plugin, :__plugin__, 0) ->
+        nil
+
+      true ->
+        exchange_opener(Atom.to_string(plugin))
+    end
+  end
+
+  def exchange_opener(_plugin), do: nil
+
+  @doc "Whether `plugin` (as `exchange_opener/1` takes it) opens the rest of the exchange."
+  @spec opener?(module() | String.t() | nil) :: boolean()
+  def opener?(plugin), do: exchange_opener(plugin) != nil
+
+  @doc """
+  The installed plugins whose step opens the rest of the exchange, in the
+  registry's display order, as `{id, module, opener}`.
+  """
+  @spec openers() :: [{String.t(), module(), Analysis.opener()}]
+  def openers do
+    for module <- PluginRegistry.all(),
+        opener = exchange_opener(module),
+        opener != nil,
+        do: {module.__plugin__().id, module, opener}
+  end
+
+  defp checked_opener(nil, _plugin), do: nil
+
+  defp checked_opener(%{close_does: does, holds: holds} = opener, plugin)
+       when is_binary(does) and is_binary(holds) do
+    status? = match?(%{refusal_status: status} when is_binary(status) or is_nil(status), opener)
+    lands? = not Map.has_key?(opener, :lands) or is_binary(opener.lands)
+    rank? = not Map.has_key?(opener, :rank) or (is_integer(opener.rank) and opener.rank >= 0)
+
+    if status? and lands? and rank?, do: opener, else: bad_opener(plugin, opener)
+  end
+
+  defp checked_opener(other, plugin), do: bad_opener(plugin, other)
+
+  defp bad_opener(plugin, answer) do
+    Logger.warning(
+      "#{inspect(plugin)} answered exchange_opener/0 with #{inspect(answer)}, not an opener " <>
+        "map: its step is not paired with a Close"
+    )
+
+    nil
+  end
+
   @doc "Whether `module` limits its own heap."
   @spec own_heap?(module()) :: boolean()
   def own_heap?(module) do

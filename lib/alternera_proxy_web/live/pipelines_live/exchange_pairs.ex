@@ -2,7 +2,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
   @moduledoc """
   Keeps a step that opens the rest of the exchange in Before and its
   Close in After paired while a pipeline is edited
-  (`Pipelines.FlowCheck.opener_plugins/0`, `Plugins.Close`). Every layout
+  (`Pipelines.FlowCheck.opener_plugins/0`, `Plugins.Close`); what each
+  pair's cards say comes from the opener's plugin
+  (`Plugin.Provisional.Analysis.exchange_opener/0`). Every layout
   edits through this module: the Parallel cards on the editor's tree
   (`pair_sections/2`), the flow's canvas on the draft's document
   (`pair_ops/2`); Text is left as typed, and the save's check says what
@@ -32,6 +34,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
   alias AlterneraProxy.Pipelines.FlowCheck
   alias AlterneraProxy.Pipelines.Node
   alias AlterneraProxy.Pipelines.PluginRegistry
+  alias AlterneraProxy.Pipelines.StepAnalysis
   alias AlterneraProxyWeb.PipelinesLive.EditorTree
 
   @close "close"
@@ -62,7 +65,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
 
   @doc "Whether a plugin id opens the rest of the exchange."
   @spec opener?(term()) :: boolean()
-  def opener?(plugin), do: to_string(plugin) in opener_plugins()
+  def opener?(nil), do: false
+  def opener?(plugin), do: StepAnalysis.opener?(to_string(plugin))
 
   @doc "Whether a plugin id is Close."
   @spec close?(term()) :: boolean()
@@ -74,10 +78,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
 
   @doc "What a Close of a step of `kind` (its plugin id) does at its place."
   @spec close_does(String.t() | nil) :: String.t()
-  def close_does("throttle"), do: "gives the turn back"
-  def close_does("circuit_breaker"), do: "counts the response status"
-  def close_does("response_cache"), do: "keeps the response"
-  def close_does(_other), do: "closes what it opened"
+  def close_does(kind) do
+    case opener(kind) do
+      %{close_does: does} -> does
+      nil -> "closes what it opened"
+    end
+  end
 
   @doc """
   The name of an opener's plugin (`"Throttle"`, `"Response cache"`), or
@@ -95,14 +101,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
 
   @doc "The openers' names as one phrase: `Throttle, Circuit breaker or Response cache`."
   @spec opener_names() :: String.t()
-  def opener_names do
-    names = Enum.map(opener_plugins(), &(opener_name(&1) || &1))
-
-    case Enum.split(names, -1) do
-      {[], [last]} -> last
-      {first, [last]} -> Enum.join(first, ", ") <> " or " <> last
-    end
-  end
+  def opener_names, do: FlowCheck.opener_names()
 
   @doc """
   What an opener does when it refuses, from its settings' `on_refusal`
@@ -121,27 +120,36 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
 
   @doc """
   What the Close of a step of `kind` adds about the exchanges that skip
-  to it: a Response cache's hits always do (`Plugins.ResponseCache`); a
-  Throttle's or Circuit breaker's refusals when that step skips to After
-  (`on_refusal/1`). Nil when the step fails instead.
+  to it: what always does, as its opener says (a Response cache's hits);
+  else its refusals when that step skips to After (`on_refusal/1`). Nil
+  when the step fails instead.
   """
   @spec close_lands(String.t() | nil, String.t()) :: String.t() | nil
-  def close_lands("response_cache", _on_refusal),
-    do: "Hits skip to here: the steps below it run on the stored response."
+  def close_lands(kind, on_refusal) do
+    case {opener(kind), on_refusal} do
+      {%{lands: lands}, _on_refusal} ->
+        lands
 
-  def close_lands(kind, "skip_to_after"),
-    do: "Refused exchanges skip to here: the steps below it run on the #{refusal_status(kind)}."
+      {_opener, "skip_to_after"} ->
+        "Refused exchanges skip to here: the steps below it run on the #{refusal_status(kind)}."
 
-  def close_lands(_kind, _on_refusal), do: nil
+      _fails ->
+        nil
+    end
+  end
 
   @doc """
-  What a step of `kind` that opens the rest of the exchange says about it:
-  a Response cache's hits skip to After below its Close; the others hold
-  until their Close.
+  What a step of `kind` that opens the rest of the exchange says about
+  what it holds, as its plugin says: a Response cache's hits skip to After
+  below its Close; the others hold until their Close.
   """
   @spec opener_holds(String.t() | nil) :: String.t()
-  def opener_holds("response_cache"), do: "A hit skips to After below its Close."
-  def opener_holds(_kind), do: "Holds until its Close in After."
+  def opener_holds(kind) do
+    case opener(kind) do
+      %{holds: holds} -> holds
+      nil -> "Holds until its Close in After."
+    end
+  end
 
   @doc """
   Whether a step's On failure select is offered: not on a step that opens
@@ -155,11 +163,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.ExchangePairs do
   def on_error_offered?(plugin, on_error),
     do: not (opener?(plugin) and on_error in [nil, "fail"])
 
-  @doc "The status a refusal of a step of `kind` answers with: 429 for a Throttle, 503 for a Circuit breaker."
+  @doc """
+  The status a refusal of a step of `kind` answers with, as its plugin
+  says: 429 for a Throttle, 503 for a Circuit breaker; `"refusal"` for a
+  plugin that says none.
+  """
   @spec refusal_status(String.t() | nil) :: String.t()
-  def refusal_status("circuit_breaker"), do: "503"
-  def refusal_status("throttle"), do: "429"
-  def refusal_status(_other), do: "429 or 503"
+  def refusal_status(kind) do
+    case opener(kind) do
+      %{refusal_status: status} when is_binary(status) -> status
+      _none -> "refusal"
+    end
+  end
+
+  defp opener(nil), do: nil
+  defp opener(kind), do: StepAnalysis.exchange_opener(to_string(kind))
 
   @doc "The label the add pickers give an opener in Before."
   @spec opener_label(module()) :: String.t()

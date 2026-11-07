@@ -140,7 +140,6 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.CallTargets
   alias AlterneraProxy.Pipelines.Declarations
   alias AlterneraProxy.Pipelines.ErrorAnswer
-  alias AlterneraProxy.Pipelines.Guards
   alias AlterneraProxy.Pipelines.Matcher
   alias AlterneraProxy.Pipelines.Nesting
   alias AlterneraProxy.Pipelines.Node
@@ -163,6 +162,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Pipelines.WireSecrets
   alias AlterneraProxy.Plugin.Body
   alias AlterneraProxy.Plugin.Location
+  alias AlterneraProxy.Plugin.Provisional.Hold
   alias AlterneraProxy.Plugin.Provisional.Reductions
   alias AlterneraProxy.Plugin.Provisional.StepHeap
   alias AlterneraProxy.Plugin.StepOutputs
@@ -2599,23 +2599,48 @@ defmodule AlterneraProxy.Pipelines.Runner do
   defp hold_key(pipeline_id, step_id), do: {:hold, pipeline_id, step_id}
 
   @doc """
-  Gives back every pass a Throttle or Circuit breaker step of the exchange
-  still holds (`Plugins.ExchangeGuard`) because its Close did not run,
-  reporting `outcome` to its guards: `{:error, type}` for an upstream that
-  failed, `:not_sent` for an exchange that ended before its response came
-  back. Safe to call more than once: a held pass counts its first report
-  only (`Pipelines.Guards`).
+  Gives back what every step of the exchange still holds
+  (`Plugin.Provisional.Hold`) because its Close did not run, with
+  `outcome`: `{:error, type}` for an upstream that failed, `:not_sent` for
+  an exchange that ended before its response came back. The entry goes as
+  its plugin's `release/3` is called, so a second call finds nothing; a
+  guard pass counts its first report only besides (`Pipelines.Guards`).
   """
-  @spec release_holds(map() | nil, Guards.outcome()) :: map() | nil
+  @spec release_holds(map() | nil, Hold.outcome()) :: map() | nil
   def release_holds(%{decisions: decisions} = exchange, outcome) when is_map(decisions) do
     {held, kept} =
-      Map.split_with(decisions, &match?({{:hold, _pipeline, _step}, {:hold, _passes}}, &1))
+      Map.split_with(decisions, &match?({{:hold, _pipeline, _step}, {:hold, _hold}}, &1))
 
-    Enum.each(held, fn {_key, {:hold, passes}} -> Guards.leave(passes, outcome) end)
+    Enum.each(held, fn {_key, {:hold, hold}} -> release_hold(hold, outcome) end)
     %{exchange | decisions: kept}
   end
 
   def release_holds(exchange, _outcome), do: exchange
+
+  # Gives `hold` (`held/4`) back to the plugin that took it, once, where
+  # the exchange ends: the Close (`released/3`), an upstream failure or
+  # the door's last cleanup (`release_holds/2`, `release_unwound_holds/3`).
+  # The plugin's summary, for the Close's outcome; a release that raised
+  # is logged and adds nothing, since nothing the client gets depends on
+  # it.
+  @spec release_hold(map(), Hold.outcome()) :: map()
+  defp release_hold(%{plugin: module, held: held, context: context}, outcome) do
+    case module.release(held, outcome, context) do
+      :ok -> %{}
+      {:ok, %{} = summary} -> summary
+      other -> raise ArgumentError, "release/3 returned #{inspect(other, limit: 5)}"
+    end
+  catch
+    kind, reason ->
+      Logger.error(
+        "Pipeline #{inspect(Map.get(context, :pipeline_name))} (#{Map.get(context, :pipeline_id)}) " <>
+          "step #{Map.get(context, :step)} (#{inspect(module)}) failed to release its hold " <>
+          "on #{inspect(outcome, limit: 5)}:\n" <>
+          Exception.format(kind, reason, __STACKTRACE__)
+      )
+
+      %{}
+  end
 
   # The holds of the pipelines whose After will not run on the answer a
   # failed request side gave: the On error that answered and those inside
@@ -2635,11 +2660,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
         {held, kept} =
           Map.split_with(decisions, fn
-            {{:hold, pipeline, _step}, {:hold, _passes}} -> pipeline in dropped
+            {{:hold, pipeline, _step}, {:hold, _hold}} -> pipeline in dropped
             _decision -> false
           end)
 
-        Enum.each(held, fn {_key, {:hold, passes}} -> Guards.leave(passes, :not_sent) end)
+        Enum.each(held, fn {_key, {:hold, hold}} -> release_hold(hold, :not_sent) end)
         Map.put(request, :pipeline_state, %{state | decisions: kept})
 
       _none ->
@@ -4371,7 +4396,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
     for {_key, {:response_fill, %{flight: {flight_key, leader}}}} <- decisions,
         do: Flight.abandon(flight_key, leader)
 
-    # A Throttle or Circuit breaker step whose Close never ran gives its hold back too.
+    # A step whose Close never ran gives what it holds back too.
     release_holds(exchange, :not_sent)
     :ok
   end
@@ -5221,8 +5246,11 @@ defmodule AlterneraProxy.Pipelines.Runner do
       {:return, value} ->
         returned(step, frame, value)
 
-      {:hold, passes} when is_list(passes) and frame.phase == :request ->
-        held(step, frame, passes)
+      {:hold, held} when frame.phase == :request ->
+        held(step, context, frame, held, %{held: true})
+
+      {:hold, held, %{} = summary} when frame.phase == :request ->
+        held(step, context, frame, held, summary)
 
       {:skip_to_after, type, message, %{} = refusal} when frame.phase == :request ->
         skipped_to_after(step, frame, type, message, refusal)
@@ -5263,15 +5291,20 @@ defmodule AlterneraProxy.Pipelines.Runner do
      outcome(step, frame, :applied, %{returned: true}, nil)}
   end
 
-  # A Throttle or Circuit breaker step in Before (`Plugins.ExchangeGuard`):
-  # the passes it took are held for the rest of the exchange under its
-  # pipeline and id (`hold_key/2`), until its Close (`released/3`) or the
-  # exchange ends some other way (`release_holds/2`). A dry run holds no
-  # passes, and keeps the hold all the same: its Close closes it, as on
-  # traffic.
-  defp held(step, frame, passes) do
-    frame = put_in(frame.ex.decisions[hold_key(frame.position, step.id)], {:hold, passes})
-    {:applied, frame, outcome(step, frame, :applied, %{held: length(passes)}, nil)}
+  # A step in Before that holds something for the rest of the exchange
+  # (`Plugin.Provisional.Hold`; a Throttle or Circuit breaker step's passes,
+  # `Plugins.ExchangeGuard`): what it holds is kept, opaque, under its
+  # pipeline and id (`hold_key/2`) with its plugin and enough of its
+  # context to give it back (`release_hold/2`), until its Close
+  # (`released/3`) or the exchange ends some other way (`release_holds/2`).
+  # A dry run holds nothing real, and keeps the hold all the same: its
+  # Close closes it, as on traffic.
+  @hold_context ~w(tenant_id pipeline_id pipeline_name step path owner dry_run? test_run?)a
+
+  defp held(step, context, frame, held, summary) do
+    hold = %{plugin: step.module, held: held, context: Map.take(context, @hold_context)}
+    frame = put_in(frame.ex.decisions[hold_key(frame.position, step.id)], {:hold, hold})
+    {:applied, frame, outcome(step, frame, :applied, summary, nil)}
   end
 
   # A Throttle or Circuit breaker step that refused with `on_refusal:
@@ -5375,11 +5408,12 @@ defmodule AlterneraProxy.Pipelines.Runner do
   end
 
   # A Close step in After (`Plugins.Close`): what its step holds is given
-  # back, reported with the response head as it reached After (`arrived`,
-  # `walk_side/2`): a breaker counts what the Implementation answered, not
-  # what an After step above the Close made of it. A step that did not run
-  # holds nothing, and the Close is skipped. A Response cache step's fill
-  # is kept with the response as it reached the Close (`closed_fill/4`).
+  # back to its plugin (`release_hold/2`) with the response head as it
+  # reached After (`arrived`, `walk_side/2`): a breaker counts what the
+  # Implementation answered, not what an After step above the Close made
+  # of it. A step that did not run holds nothing, and the Close is skipped.
+  # A Response cache step's fill is the runner's own, kept with the
+  # response as it reached the Close (`closed_fill/4`).
   defp released(step, frame, of) do
     case Map.pop(frame.ex.decisions, hold_key(frame.position, of)) do
       {{:response_fill, fill}, decisions} ->
@@ -5392,12 +5426,14 @@ defmodule AlterneraProxy.Pipelines.Runner do
         {:applied, frame,
          outcome(step, frame, :applied, %{released: of, cache: %{status: "bypass"}}, nil)}
 
-      {{:hold, passes}, decisions} ->
+      {{:hold, hold}, decisions} ->
         response = Map.get(frame, :arrived) || frame.msg || %{}
         status = Map.get(response, :status)
-        Guards.leave(passes, {:response, status, Map.get(response, :headers, %{})})
+        summary = release_hold(hold, {:response, status, Map.get(response, :headers, %{})})
         frame = %{frame | ex: %{frame.ex | decisions: decisions}}
-        {:applied, frame, outcome(step, frame, :applied, %{released: of, status: status}, nil)}
+
+        {:applied, frame,
+         outcome(step, frame, :applied, Map.merge(summary, %{released: of, status: status}), nil)}
 
       {nil, _decisions} ->
         {:skip, frame, outcome(step, frame, :skipped, %{reason: "#{of} holds nothing"}, nil)}

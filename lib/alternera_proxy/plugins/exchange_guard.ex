@@ -11,15 +11,17 @@ defmodule AlterneraProxy.Plugins.ExchangeGuard do
   or 503, `Retry-After`) and skips to After below its Close
   (`{:skip_to_after, …}`, `Pipelines.Runner`). Its
   turn belongs to the exchange, so the process that holds it is the
-  door's (`context.owner`, the request's `pipeline_owner`), not the task
-  the step runs in; `{:hold, passes}` asks the runner to keep the passes
-  until the Close (`Pipelines.Runner`). A dry run or a pipeline test takes
-  no turn: its traffic is not the partner's. A preview of an exchange the
-  step refused refuses it again (`:recorded_refusal`), so the preview shows
-  what the exchange went through.
+  door's (`Hold.owner/1`, the request's `pipeline_owner`), not the task
+  the step runs in; `{:hold, passes, summary}` asks the runner to keep the
+  passes until the Close, which gives them back through `release/3`
+  (`Plugin.Provisional.Hold`). A dry run or a pipeline test takes no turn:
+  its traffic is not the partner's. A preview of an exchange the step
+  refused refuses it again (`Hold.recorded_refusal/1`), so the preview
+  shows what the exchange went through.
   """
 
   alias AlterneraProxy.Pipelines.Guards
+  alias AlterneraProxy.Plugin.Provisional.Hold
 
   @on_refusal ~w(fail skip_to_after)
 
@@ -72,18 +74,24 @@ defmodule AlterneraProxy.Plugins.ExchangeGuard do
 
   @doc "Enters the step's guard, waiting at most the time the pipeline has left."
   @spec request(map(), map()) ::
-          {:hold, list()}
+          {:hold, list(), map()}
           | {:error, String.t(), String.t(), map()}
           | {:skip_to_after, String.t(), String.t(), map()}
-  def request(opts, %{dry_run?: true, recorded_refusal: %{"type" => type} = refusal}) do
-    message = Map.get(refusal, "message") || "#{type} when the exchange was recorded"
-    refused(opts, type, message, Map.get(refusal, "retry_after_ms"))
+  def request(opts, context) do
+    case {Map.get(context, :dry_run?) == true, Hold.recorded_refusal(context)} do
+      {true, %{"type" => type} = refusal} ->
+        message = Map.get(refusal, "message") || "#{type} when the exchange was recorded"
+        refused(opts, type, message, Map.get(refusal, "retry_after_ms"))
+
+      {true, _none} ->
+        hold([])
+
+      {false, _none} ->
+        if Hold.test_run?(context), do: hold([]), else: enter(opts, context)
+    end
   end
 
-  def request(_opts, %{dry_run?: true}), do: {:hold, []}
-  def request(_opts, %{test_run?: true}), do: {:hold, []}
-
-  def request(opts, context) do
+  defp enter(opts, context) do
     guard = %{
       kind: opts.kind,
       tenant_id: Map.get(context, :tenant_id),
@@ -91,13 +99,22 @@ defmodule AlterneraProxy.Plugins.ExchangeGuard do
       settings: opts.settings
     }
 
-    owner = Map.get(context, :owner) || self()
+    owner = Hold.owner(context)
 
     case Guards.enter([guard], Map.get(context, :time_left_ms, 10_000), owner: owner, hold?: true) do
-      {:ok, passes} -> {:hold, passes}
+      {:ok, passes} -> hold(passes)
       {:error, type, message, retry_in_ms} -> refused(opts, type, message, retry_in_ms)
     end
   end
+
+  defp hold(passes), do: {:hold, passes, %{held: length(passes)}}
+
+  @doc """
+  Gives the passes back (`c:AlterneraProxy.Plugin.Provisional.Hold.release/3`):
+  a throttle frees its turn, a breaker counts the outcome, once.
+  """
+  @spec release(list(), Hold.outcome(), map()) :: :ok
+  def release(passes, outcome, _context), do: Guards.leave(passes, outcome)
 
   defp refused(%{on_refusal: "skip_to_after"}, type, message, retry_in_ms),
     do: {:skip_to_after, type, message, Guards.refusal(type, retry_in_ms)}

@@ -12,6 +12,7 @@ defmodule AlterneraProxy.Pipelines.GuardsTest do
   """
   use ExUnit.Case, async: false
 
+  alias AlterneraProxy.HoldTestPlugin
   alias AlterneraProxy.Pipelines.ErrorAnswer
   alias AlterneraProxy.Pipelines.FlowCheck
   alias AlterneraProxy.Pipelines.Guards
@@ -917,7 +918,97 @@ defmodule AlterneraProxy.Pipelines.GuardsTest do
       }
 
       assert {:ok, _sections, warnings} = FlowCheck.check_with_warnings(sections, %{})
-      assert Enum.any?(warnings, &(&1 =~ "before b: this breaker stands after the throttle t"))
+
+      assert Enum.any?(
+               warnings,
+               &(&1 =~ "before b: this Circuit breaker step stands after the Throttle step t")
+             )
+    end
+  end
+
+  # ── A hold of any plugin (`Plugin.Provisional.Hold`) ──────────────────
+
+  describe "a step of any plugin that holds for the rest of the exchange" do
+    # A prepared Throttle step with the test plugin in its place: what the
+    # runner does with a hold is the same for every plugin.
+    defp holder(id, after_nodes) do
+      p = sections([opener("throttle", id, %{"max_concurrent" => 1})], after_nodes)
+
+      steps =
+        Enum.map(p.flow.request, &if(&1.id == id, do: %{&1 | module: HoldTestPlugin}, else: &1))
+
+      put_in(p.flow.request, steps)
+    end
+
+    test "the Close gives the hold back to its plugin with the response, and the plugin's summary" do
+      p = holder("summed", [close("summed")])
+
+      assert %Result{status: :cont} = first = request_side(p)
+      assert [%{id: "summed", outcome: :applied, summary: %{held: "one"}}] = first.outcomes
+
+      back = response_back(p, first, 503)
+      owner = self()
+
+      assert_received {:released, "summed", {:response, 503, %{}},
+                       %{owner: ^owner, step: "summed"}}
+
+      assert %{
+               outcome: :applied,
+               summary: %{released: "summed", status: 503, release: "done"}
+             } = close_outcome(back, "summed")
+
+      # The hold went with the release: the door's last cleanup finds nothing.
+      Runner.abandon_response_fills(back.exchange)
+      refute_received {:released, _step, _outcome, _context}
+    end
+
+    test "a hold with no summary of its own is recorded as held" do
+      p = holder("plain", [close("plain")])
+
+      assert %Result{status: :cont} = first = request_side(p)
+      assert [%{id: "plain", outcome: :applied, summary: %{held: true}}] = first.outcomes
+
+      back = response_back(p, first, 200)
+      assert_received {:released, "plain", {:response, 200, _headers}, _context}
+      assert %{summary: %{released: "plain", status: 200}} = close_outcome(back, "plain")
+    end
+
+    test "an upstream that failed releases with its error, and the exchange's end with not_sent" do
+      p = holder("plain", [close("plain")])
+
+      first = request_side(p)
+
+      Runner.upstream_failure(
+        [Runner.applied(p, first)],
+        "connection",
+        "refused",
+        502,
+        Runner.exchange(first.message)
+      )
+
+      assert_received {:released, "plain", {:error, "connection"}, _context}
+
+      second = request_side(p)
+      Runner.abandon_response_fills(Runner.exchange(second.message))
+      assert_received {:released, "plain", :not_sent, _context}
+    end
+
+    test "a release that raises is logged, and the Close is applied all the same" do
+      p = holder("raising", [close("raising")])
+      first = request_side(p)
+      Logger.put_module_level(Runner, :error)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          back = response_back(p, first, 200)
+
+          assert %{outcome: :applied, summary: %{released: "raising"}} =
+                   close_outcome(back, "raising")
+        end)
+
+      Logger.delete_module_level(Runner)
+      assert log =~ "step raising (AlterneraProxy.HoldTestPlugin) failed to release its hold"
+      assert log =~ "the release broke"
     end
   end
 end

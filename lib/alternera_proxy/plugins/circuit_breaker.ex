@@ -24,6 +24,9 @@ defmodule AlterneraProxy.Plugins.CircuitBreaker do
       "Guards the rest of the exchange: refuses while the breaker is open, and its Close in After counts the response's status. Before only.",
     feature: nil
 
+  @behaviour AlterneraProxy.Plugin.Provisional.Analysis
+  @behaviour AlterneraProxy.Plugin.Provisional.Hold
+
   alias AlterneraProxy.Plugins.ExchangeGuard
 
   @impl true
@@ -37,6 +40,20 @@ defmodule AlterneraProxy.Plugins.CircuitBreaker do
 
   @impl true
   def request(_request, opts, context), do: ExchangeGuard.request(opts, context)
+
+  @impl AlterneraProxy.Plugin.Provisional.Hold
+  def release(passes, outcome, context), do: ExchangeGuard.release(passes, outcome, context)
+
+  # Ranked before a Throttle, so an open circuit refuses without waiting
+  # for a turn, and after a Response cache.
+  @impl AlterneraProxy.Plugin.Provisional.Analysis
+  def exchange_opener,
+    do: %{
+      close_does: "counts the response status",
+      refusal_status: "503",
+      holds: "Holds until its Close in After.",
+      rank: 1
+    }
 
   @impl true
   def editor, do: {:builtin, :exchange_guard}

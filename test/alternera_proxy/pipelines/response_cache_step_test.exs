@@ -377,7 +377,7 @@ defmodule AlterneraProxy.Pipelines.ResponseCacheStepTest do
                  %{}
                )
 
-      assert Enum.any?(warnings, &(&1 =~ "put the cache first"))
+      assert Enum.any?(warnings, &(&1 =~ "put the Response cache step first"))
     end
   end
 end
