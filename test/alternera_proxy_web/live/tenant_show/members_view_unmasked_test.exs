@@ -306,7 +306,7 @@ defmodule AlterneraProxyWeb.TenantShow.MembersViewUnmaskedTest do
       log =
         ExUnit.CaptureLog.capture_log(fn ->
           view
-          |> with_target("[data-palette-section='Tenant Members']")
+          |> with_target("#members-tab")
           |> render_submit("update_member_role", %{
             "member-id" => membership.id,
             "role" => "log_viewer",
