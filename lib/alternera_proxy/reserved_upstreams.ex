@@ -151,15 +151,16 @@ defmodule AlterneraProxy.ReservedUpstreams do
 
   defp ip_address?(address), do: :inet.is_ip_address(address)
 
-  # A plugin's callback runs in the dialing process: a crash there would take
-  # the client's connection with it, so it is logged and fails the call.
+  # A plugin's callback runs in the dialing process: a raise, throw or exit
+  # there would take the client's connection with it, so it is logged and
+  # fails the call.
   defp call(claim, function, args) do
     apply(claim.module, function, args)
-  rescue
-    error ->
+  catch
+    kind, reason ->
       Logger.error(
-        "[ReservedUpstreams] #{inspect(claim.module)}.#{function} raised: " <>
-          Exception.format(:error, error, __STACKTRACE__)
+        "[ReservedUpstreams] #{inspect(claim.module)}.#{function} failed: " <>
+          Exception.format(kind, reason, __STACKTRACE__)
       )
 
       {:error, :plugin_failed}

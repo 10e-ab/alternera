@@ -111,13 +111,19 @@ defmodule AlterneraProxy.ReservedUpstreamsTest do
       assert :not_reserved = ReservedUpstreams.dial("example.com", 80)
     end
 
-    test "a dial/2 that raises or answers out of shape fails the call, logged" do
-      TestPlugin.serve("m1.sdktest.internal", :raise)
+    test "a dial/2 that raises, throws, exits or answers out of shape fails the call, logged" do
+      for {member, logged} <- [
+            raise: "the member broke",
+            throw: "the_member_threw",
+            exit: "the_member_exited"
+          ] do
+        TestPlugin.serve("m1.sdktest.internal", member)
 
-      assert capture_log(fn ->
-               assert {:error, :plugin_failed} =
-                        ReservedUpstreams.dial("m1.sdktest.internal", 80)
-             end) =~ "the member broke"
+        assert capture_log(fn ->
+                 assert {:error, :plugin_failed} =
+                          ReservedUpstreams.dial("m1.sdktest.internal", 80)
+               end) =~ logged
+      end
 
       ReservedUpstreams.install([Malformed])
 

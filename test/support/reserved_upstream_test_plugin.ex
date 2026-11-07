@@ -21,6 +21,8 @@ defmodule AlterneraProxy.ReservedUpstreamTestPlugin do
     case Map.get(members(), host) do
       ^port -> {:ok, [{127, 0, 0, 1}]}
       :raise -> raise "the member broke"
+      :throw -> throw(:the_member_threw)
+      :exit -> exit(:the_member_exited)
       _other -> {:error, :not_listening}
     end
   end
@@ -28,7 +30,7 @@ defmodule AlterneraProxy.ReservedUpstreamTestPlugin do
   @impl true
   def tls(_host), do: {:error, :no_certificate}
 
-  @doc "Says `host` listens on loopback `port` (`:raise` makes `dial/2` raise)."
+  @doc "Says `host` listens on loopback `port` (`:raise`, `:throw` or `:exit` makes `dial/2` do so)."
   def serve(host, port), do: :persistent_term.put(@key, Map.put(members(), host, port))
 
   @doc "Forgets every member."

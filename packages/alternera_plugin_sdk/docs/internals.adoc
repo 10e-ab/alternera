@@ -276,9 +276,9 @@ key, so such a connection is pooled apart. For TLS,
 `SSL.CertificateVerifier.get_ssl_options_with_identity/3` asks
 `ReservedUpstreams.tls/1` first: a claimed name takes the plugin's options and
 no client identity, and without `tls/1` the dial fails `:no_tls`. A plugin
-callback that raises or answers out of shape is logged and fails the call
-with `:plugin_failed`; it runs in the dialing process, so it reads what it
-needs from memory.
+callback that raises, throws, exits or answers out of shape is logged and
+fails the call with `:plugin_failed`; it runs in the dialing process, so it
+reads what it needs from memory.
 
 The exemption belongs to the call, not to the name, and it keeps tenants and
 their clients away from a plugin's processes, not the plugin away from the
