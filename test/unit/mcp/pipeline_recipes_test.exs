@@ -11,9 +11,9 @@ defmodule AlterneraProxy.Mcp.PipelineRecipesTest do
   alias AlterneraProxy.Mcp.PipelinesTools
   alias AlterneraProxy.TestHelpers
 
-  defp recipes do
+  defp recipes(text \\ PipelineGuide.recipes()) do
     ~r/^##### (.+?)\n.*?```yaml\n(.*?)```.*?```yaml\n(.*?)```/ms
-    |> Regex.scan(PipelineGuide.recipes(), capture: :all_but_first)
+    |> Regex.scan(text, capture: :all_but_first)
   end
 
   setup do
@@ -33,8 +33,17 @@ defmodule AlterneraProxy.Mcp.PipelineRecipesTest do
     assert length(recipes()) == 4
   end
 
+  test "the large-bodies topic is served, and named in the core's index" do
+    assert {:ok, text} = PipelineGuide.guide("large-bodies")
+    assert text == PipelineGuide.large_bodies()
+    assert length(recipes(text)) == 1
+
+    {:ok, core} = PipelineGuide.guide(nil)
+    assert core =~ "- large-bodies:"
+  end
+
   test "each recipe passes the save check and its test passes on it", ctx do
-    for [title, pipeline, tests] <- recipes() do
+    for [title, pipeline, tests] <- recipes() ++ recipes(PipelineGuide.large_bodies()) do
       result =
         PipelinesTools
         |> Ash.ActionInput.for_action(:check_pipeline_text, %{text: pipeline, tests: tests},

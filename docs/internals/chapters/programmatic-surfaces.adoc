@@ -288,6 +288,15 @@ the text of the pipeline `PipelineFromExchange.seed/2` suggests (or of
 recorded upstream status, and `exchange`, the request and each answer
 shown under the token scope with every body cut at 4,000 bytes
 (`PipelineTestApi.exchange_test/2`), with a `note` on how to use them.
+For a request body and the upstream answer's body it also returns
+`script_starters` (`request`, `response`), each `%{mode, source}`: the
+Script plugin's starter (`Pipelines.StepEditing.starter/4`, the editor's
+"Generate from step input"), key names only. A body with an array of
+objects to stream (the body itself, or the one array of objects in an
+object) gets the Stream one, any other the Full body one; the Stream
+starter counts as found when it differs from the bare template the
+plugin gives `{}`. A body whose starter only passes it on
+(`return res.body`) gives none, and with none the key is left out.
 `get_pipeline_text` returns them as `tests`, a YAML list of the pipeline
 test editor's Text layout items (`Testing.PipelineTestText`) with the
 name, the request's method and URL and the expectations, as
@@ -306,6 +315,8 @@ Each `note` of `get_pipeline_text` names the guide's `recipes` topic.
 `save_pipeline_text` without `pipeline_id` refuses a text named as a
 stored pipeline and gives that pipeline's id: a change that lost its id
 would otherwise save a second pipeline the first one shadows.
+`check_pipeline_text` refuses such a text the same way: checked as a new
+pipeline, every test of the change would be taken by the stored one.
 `check_pipeline_text`
 runs the pipeline's enabled stored tests on the checked text, and with a
 `tests` argument the tests it writes too: each is read on its own lines
@@ -346,6 +357,12 @@ the text of `lib/alternera_proxy/mcp/docs/test_brief.md` (the condition
 rows, a mock's answer and its `response_script`, a spy's assertions),
 whose examples `TestBriefTest` saves through `create_test`, matches,
 serves and evaluates.
+`get_test` and `create_test_from_exchange` return a mock without a
+`response_script` with `response_script_starter`, the mock editor's
+*Convert to script* (`Testing.MockScriptStarter.starter/1`), and a `note`
+on saving it with `update_test`. It writes the body's values, so it is
+built from the test as `TestMasking.mask/2` shows it to the caller: a body
+masking changed is left out, and the script then sends the stored one.
 
 The allowlist is also narrowed per request. `McpNormalizeInput`, the plug
 the router forwards to, drops the seven scenario tools from it while

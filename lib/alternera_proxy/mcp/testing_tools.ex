@@ -10,6 +10,7 @@ defmodule AlterneraProxy.Mcp.TestingTools do
   alias AlterneraProxy.MaskingAccess
   alias AlterneraProxy.Matching.Conditions
   alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.Testing.MockScriptStarter
   alias AlterneraProxy.Testing.Scenario
   alias AlterneraProxy.Testing.ScenarioExecution
   alias AlterneraProxy.Testing.ScenarioExecutor
@@ -127,7 +128,8 @@ defmodule AlterneraProxy.Mcp.TestingTools do
 
             {:ok, test} ->
               scope = MaskingAccess.scope(actor, tenant_id)
-              {:ok, test |> TestMasking.mask(scope) |> format_test()}
+              masked = TestMasking.mask(test, scope)
+              {:ok, masked |> format_test() |> with_script_starter(masked, test)}
 
             {:error, error} ->
               ErrorLog.log("get test", error)
@@ -247,7 +249,7 @@ defmodule AlterneraProxy.Mcp.TestingTools do
       end
 
       argument :response_script, :string do
-        description "Mock only: a Lua script run on every serve. It reads req (method, path, query, headers, body, client_ip, timestamp) and res (the stored status, headers, content_type, body); it returns the body as a string (a second value sets the Content-Type; json.encode sets application/json), or the whole response as a table { status = 201, headers = { Location = \"/x\" }, body = json.encode(...) }, each field optional (a missing one keeps the stored value; body is always a string); fail(type, message, status) answers an error. Returning nothing sends the stored response. Same Lua and helpers as a pipeline Script step (json, xml, obj, arr, map, store.*, tenant.var)"
+        description "Mock only: a Lua script run on every serve. It reads req (method, path, query, headers, body, client_ip, timestamp) and res (the stored status, headers, content_type, body); it returns the body as a string (a second value sets the Content-Type; json.encode sets application/json), or the whole response as a table { status = 201, headers = { Location = \"/x\" }, body = json.encode(...) }, each field optional (a missing one keeps the stored value; body is always a string); fail(type, message, status) answers an error. Returning nothing sends the stored response. Same Lua and helpers as a pipeline Script step (json, xml, obj, arr, map, store.*, tenant.var). get_test has a response_script_starter"
       end
 
       run fn input, context ->
@@ -681,11 +683,13 @@ defmodule AlterneraProxy.Mcp.TestingTools do
                 {:ok, test} ->
                   scope = MaskingAccess.scope(actor, tenant_id)
 
+                  masked = TestMasking.mask(test, scope)
+
                   {:ok,
-                   test
-                   |> TestMasking.mask(scope)
+                   masked
                    |> format_test_with_exchange_info(exchange, scope)
-                   |> with_source_check(test, exchange)}
+                   |> with_source_check(test, exchange)
+                   |> with_script_starter(masked, test)}
 
                 {:error, error} ->
                   ErrorLog.log("create test from exchange", error)
@@ -1404,6 +1408,35 @@ defmodule AlterneraProxy.Mcp.TestingTools do
   end
 
   defp with_source_check(result, _test, _exchange), do: result
+
+  # A mock without a script gets the mock editor's *Convert to script*
+  # (`MockScriptStarter`): its stored answer written out as the Lua that
+  # sends it, to make it dynamic by replacing a value with an expression.
+  # It writes the body's values, so it is built from the test as the
+  # caller sees it: a body masking changed is left out of the script (which
+  # then sends the stored one, `res.body`), never written with a token in
+  # place of the value it stands for.
+  defp with_script_starter(result, masked, %{type: :mock, response_script: script} = test)
+       when script in [nil, ""] do
+    body = if masked.response_text_body == test.response_text_body, do: test.response_text_body
+
+    Map.merge(result, %{
+      response_script_starter:
+        MockScriptStarter.starter(%{
+          status: test.status_code,
+          headers: masked.response_headers || %{},
+          body: body,
+          content_type: test.response_content_type
+        }),
+      note:
+        "To make this mock's answer depend on the request, save response_script_starter as " <>
+          "response_script with update_test and change only the values that depend on it: it " <>
+          "sends the stored answer as it is until you do. To answer other paths too, give its " <>
+          "path row operator starts_with (a prefix) or regex: equals matches its one path only."
+    })
+  end
+
+  defp with_script_starter(result, _masked, _test), do: result
 
   defp source_request(exchange) do
     uri = URI.parse(exchange.url || "")

@@ -175,11 +175,18 @@ defmodule AlterneraProxy.Mcp.PipelineTextToolsTest do
     assert note =~ "topic recipes"
   end
 
-  test "a save without pipeline_id of a stored pipeline's name names its id", ctx do
+  test "a save or check without pipeline_id of a stored pipeline's name names its id", ctx do
     {:ok, %{pipeline_id: id}} = run(ctx, :save_pipeline_text, %{text: @orders})
 
     result = run(ctx, :save_pipeline_text, %{text: @orders})
     assert message(result) =~ "save again with pipeline_id #{id}"
+
+    result = run(ctx, :check_pipeline_text, %{text: @orders})
+    assert message(result) =~ "Nothing was checked"
+    assert message(result) =~ "call again with pipeline_id #{id}"
+
+    assert {:ok, %{valid: true}} =
+             run(ctx, :check_pipeline_text, %{text: @orders, pipeline_id: id})
 
     copy = String.replace(@orders, "name: orders api", "name: orders api copy")
     assert {:ok, %{saved: true}} = run(ctx, :save_pipeline_text, %{text: copy})

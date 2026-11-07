@@ -60,6 +60,15 @@ return {status = 200, body = json.encode(obj("id", id, "status", "open"))}
 Return `nil` to send the stored answer. A table's missing fields keep the
 stored ones; `body` is always a string.
 
+For a mock of a recorded exchange, call create_test_from_exchange first
+(type mock): its result has `response_script_starter`, the recorded
+answer written out as such a script. Change only the values that depend
+on the request, keep the rest as recorded, and save it as
+`response_script` with update_test, with conditions that leave out the
+test-id header the result's warning names. Its path row is `equals` the
+recorded path: to answer other paths too, make it `starts_with` (or
+`regex`), since `equals` matches that one path only.
+
 ##### A spy
 
 A spy has conditions like a mock and, instead of an answer, `assertions`:

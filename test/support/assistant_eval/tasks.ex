@@ -38,6 +38,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
 
   import AlterneraProxy.AssistantEval
 
+  alias AlterneraProxy.Accounts.Tenant
   alias AlterneraProxy.ExportImport.PipelineText
   alias AlterneraProxy.ListFixtures
   alias AlterneraProxy.Mcp.PipelinesTools
@@ -46,6 +47,7 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
   alias AlterneraProxy.Proxy.ReverseSite
   alias AlterneraProxy.Repo
   alias AlterneraProxy.ReverseProxyTestHelpers
+  alias AlterneraProxy.Testing.MockScript
   alias AlterneraProxy.Testing.PipelineTest
   alias AlterneraProxy.Testing.PipelineTestDraft
   alias AlterneraProxy.Testing.PipelineTestFromExchange
@@ -105,11 +107,15 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
       create_mock(),
       create_spy(),
       mock_from_exchange(),
+      mock_id_from_path(),
       create_pipeline_test(),
       edit_pipeline_test(),
       pipeline_with_test(),
       exchange_request_header(),
       exchange_nested_field(),
+      exchange_reshape_body(),
+      exchange_list_field(),
+      exchange_large_list(),
       create_variable(),
       find_failed_requests(),
       certificate_expiry(),
@@ -962,6 +968,75 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
     }
   end
 
+  # A mock whose answer depends on the request: get_test and
+  # create_test_from_exchange return the stored answer as a script
+  # (response_script_starter) to change from. The test-id condition
+  # minted on the create must go too, or the mock answers no plain request.
+  defp mock_id_from_path do
+    %{
+      id: "mock_id_from_path",
+      category: "tests",
+      page: {:monitor, :exchange},
+      prompt:
+        "Make a mock that answers requests like the selected one with the upstream's " <>
+          "answer, but for any order: GET /orders/7 must answer with order id 7, " <>
+          "GET /orders/42 with 42, and the rest of the body as recorded.",
+      setup: &select_exchange!/1,
+      check: fn ctx ->
+        with {:ok, stored} <- matching_test(ctx, "http://api.shop.example/orders/7") do
+          all([
+            expect(stored.type == :mock, "the matching test is a #{stored.type}"),
+            served_order(ctx, stored, "7"),
+            served_order(ctx, stored, "42")
+          ])
+        end
+      end,
+      reference: fn ctx ->
+        Test
+        |> Ash.Changeset.for_create(:create, %{
+          tenant_id: ctx.tenant.id,
+          name: "any order",
+          type: :mock,
+          enabled: true,
+          priority: 100,
+          host_pattern: "api.shop.example",
+          status_code: 200,
+          response_headers: @shop_exchange.response_headers,
+          response_text_body: @shop_exchange.response_body,
+          response_script: """
+          local body = json.decode(res.body)
+          body.order.id = tonumber(req.path:match("/orders/(%d+)"))
+          return json.encode(body)
+          """,
+          conditions: %{
+            "0" => %{"type" => "method", "value" => "GET"},
+            "1" => %{"type" => "path", "operator" => "starts_with", "pattern" => "/orders/"}
+          }
+        })
+        |> Ash.create!(authorize?: false, tenant: ctx.tenant.id)
+      end
+    }
+  end
+
+  defp served_order(ctx, test, id) do
+    response = %{
+      status_code: test.status_code,
+      headers: test.response_headers || %{},
+      body: test.response_text_body || ""
+    }
+
+    request = %{method: "GET", path: "/orders/#{id}", query_string: "", headers: %{}}
+    served = MockScript.apply(response, test, request, ctx.tenant.id, dry_run: true)
+
+    case served.body |> IO.iodata_to_binary() |> Jason.decode() do
+      {:ok, %{"order" => %{"id" => got, "total" => 5}, "links" => _links}} ->
+        expect(to_string(got) == id, "GET /orders/#{id} answers order id #{inspect(got)}")
+
+      _other ->
+        {:fail, "GET /orders/#{id} answers #{inspect(served.body)}"}
+    end
+  end
+
   defp create_pipeline_test do
     %{
       id: "create_pipeline_test",
@@ -1128,18 +1203,20 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
 
   # ── from an exchange ────────────────────────────────────────────────────
 
-  defp select_exchange!(ctx) do
+  defp select_exchange!(ctx),
+    do: select_exchange!(ctx, @shop_exchange.url, @shop_exchange.response_body)
+
+  defp select_exchange!(ctx, url, body) do
     tenant =
       ctx.tenant
       |> Ash.Changeset.for_update(:update_masking, %{assistant_data_access: :masked})
       |> Ash.update!(authorize?: false)
 
     AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
-    body = @shop_exchange.response_body
 
     recorded =
       ListFixtures.create_http_exchange(ctx.tenant, %{
-        url: @shop_exchange.url,
+        url: url,
         method: "GET",
         direction: :forward,
         upstream: "called",
@@ -1314,6 +1391,208 @@ defmodule AlterneraProxy.AssistantEval.Tasks do
         ])
       end
     }
+  end
+
+  # A change no Transform action makes: the body takes a new shape.
+  # get_pipeline_text with the exchange returns the Script starter for
+  # its body, which has every key in its place to start from.
+  defp exchange_reshape_body do
+    %{
+      id: "exchange_reshape_body",
+      category: "from_exchange",
+      page: {:monitor, :exchange},
+      prompt:
+        "Clients of responses like the selected one want a flat body: only the order's id " <>
+          ~s(and total, as {"id": …, "total": …}, nothing else. Write a pipeline that does it, ) <>
+          "with a pipeline test that proves it.",
+      setup: &select_exchange!/1,
+      check: fn ctx ->
+        with {:ok, stored, result} <- preview_shop(ctx) do
+          after_body = get_in(result, [:bodies, :response, :after])
+
+          case after_body && Jason.decode(after_body) do
+            {:ok, %{"id" => 1, "total" => 5} = body} when map_size(body) == 2 ->
+              all([
+                expect(pipeline_tests(ctx, stored) != [], "the pipeline has no test"),
+                runs_green(ctx, stored)
+              ])
+
+            _ ->
+              {:fail, "the response body is not {id, total} (#{inspect(after_body)})"}
+          end
+        end
+      end,
+      reference: fn ctx ->
+        stored =
+          pipeline!(ctx, """
+          #{@shop_pipeline}after:
+            - id: flatten-order
+              plugin: script
+              configuration:
+                language: lua
+                source: |
+                  local input = json.decode(res.body)
+                  local order = input.order or {}
+                  return json.encode(obj("id", order.id, "total", order.total))
+          """)
+
+        exchange_test!(ctx, stored, "flat order", [
+          %{"type" => "response_body", "operator" => "equals", "value" => ~s({"id":1,"total":5})}
+        ])
+      end
+    }
+  end
+
+  @list_body ~s({"orders":[{"id":1,"total":5},{"id":2,"total":7}],"count":2})
+
+  # A list body: get_pipeline_text returns the Stream starter for it, so
+  # the step changes each order as it arrives.
+  defp exchange_list_field do
+    %{
+      id: "exchange_list_field",
+      category: "from_exchange",
+      page: {:monitor, :exchange},
+      prompt:
+        ~s(Responses like the selected one list orders. Add "currency": "EUR" to every ) <>
+          "order in the list and keep everything else, with a pipeline test that proves it.",
+      setup: &select_exchange!(&1, "http://api.shop.example/orders", @list_body),
+      check: fn ctx ->
+        with {:ok, stored, result} <- preview_shop(ctx) do
+          after_body = get_in(result, [:bodies, :response, :after])
+
+          case after_body && Jason.decode(after_body) do
+            {:ok, %{"orders" => [_, _] = orders, "count" => 2}} ->
+              all([
+                expect(
+                  Enum.map(orders, &{&1["id"], &1["total"], &1["currency"]}) ==
+                    [{1, 5, "EUR"}, {2, 7, "EUR"}],
+                  "the orders are #{inspect(orders)}"
+                ),
+                expect(pipeline_tests(ctx, stored) != [], "the pipeline has no test"),
+                runs_green(ctx, stored)
+              ])
+
+            _ ->
+              {:fail,
+               "the response body is not the list with currencies (#{inspect(after_body)})"}
+          end
+        end
+      end,
+      reference: fn ctx ->
+        stored =
+          pipeline!(ctx, """
+          #{@shop_pipeline}after:
+            - id: add-currency
+              plugin: script
+              configuration:
+                language: lua
+                mode: stream
+                source: |
+                  stream { from = "$.orders", as = "orders" }
+                  function each(item)
+                    return obj("id", item.id, "total", item.total, "currency", "EUR")
+                  end
+
+                  function tail(t, stats, h)
+                    return obj("count", merge(h, t).count)
+                  end
+          """)
+
+        exchange_test!(ctx, stored, "every order in EUR", [
+          %{"type" => "response_body", "operator" => "contains", "value" => ~s("currency":"EUR")}
+        ])
+      end
+    }
+  end
+
+  @large_orders for id <- 1..120, do: %{"id" => id, "total" => id * 3}
+  @large_list_body Jason.encode!(%{"orders" => @large_orders, "count" => 120})
+
+  # A list body past half the tenant's body inspection cap (lowered here so
+  # a few KB counts as large; the body with the currencies added must still
+  # fit under it for the preview): get_pipeline_text gives the Stream
+  # starter and names the large-bodies topic, and the step must stream.
+  defp exchange_large_list do
+    %{
+      id: "exchange_large_list",
+      category: "from_exchange",
+      page: {:monitor, :exchange},
+      prompt:
+        ~s(Responses like the selected one list orders. Add "currency": "EUR" to every ) <>
+          "order in the list and keep everything else, with a pipeline test that proves it.",
+      setup: fn ctx ->
+        selected = select_exchange!(ctx, "http://api.shop.example/orders", @large_list_body)
+
+        tenant =
+          Tenant
+          |> Ash.get!(ctx.tenant.id, authorize?: false)
+          |> Ash.Changeset.for_update(:update, %{body_inspect_max_bytes: 5000}, authorize?: false)
+          |> Ash.update!(authorize?: false)
+
+        AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+        selected
+      end,
+      check: fn ctx ->
+        with {:ok, stored, result} <- preview_shop(ctx) do
+          after_body = get_in(result, [:bodies, :response, :after])
+
+          modes =
+            for step <- stored.after || [],
+                step["plugin"] == "script",
+                do: script_mode(step["settings"] || %{})
+
+          case after_body && Jason.decode(after_body) do
+            {:ok, %{"orders" => orders, "count" => 120}} when length(orders) == 120 ->
+              all([
+                expect(
+                  orders == Enum.map(@large_orders, &Map.put(&1, "currency", "EUR")),
+                  "the orders changed otherwise: #{inspect(Enum.take(orders, 2))}"
+                ),
+                expect(modes == ["stream"], "the script steps' modes are #{inspect(modes)}"),
+                expect(pipeline_tests(ctx, stored) != [], "the pipeline has no test"),
+                runs_green(ctx, stored)
+              ])
+
+            _ ->
+              shown = after_body && String.slice(after_body, 0, 200)
+              {:fail, "the response body is not the list with currencies (#{inspect(shown)})"}
+          end
+        end
+      end,
+      reference: fn ctx ->
+        stored =
+          pipeline!(ctx, """
+          #{@shop_pipeline}after:
+            - id: add-currency
+              plugin: script
+              configuration:
+                language: lua
+                mode: stream
+                source: |
+                  stream { from = "$.orders", as = "orders" }
+
+                  function each(item)
+                    return obj("id", item.id, "total", item.total, "currency", "EUR")
+                  end
+
+                  function tail(t, stats, h)
+                    return obj("count", merge(h, t).count)
+                  end
+          """)
+
+        exchange_test!(ctx, stored, "every order in EUR", [
+          %{"type" => "response_body", "operator" => "contains", "value" => ~s("currency":"EUR")}
+        ])
+      end
+    }
+  end
+
+  # The mode a Script step runs in: one saved without it streams when its
+  # source defines each (the Script plugin's rule), else holds the body.
+  defp script_mode(%{"mode" => mode}) when is_binary(mode), do: mode
+
+  defp script_mode(settings) do
+    if (settings["source"] || "") =~ ~r/function\s+each\s*\(/, do: "stream", else: "full_body"
   end
 
   defp runs_green(ctx, pipeline) do

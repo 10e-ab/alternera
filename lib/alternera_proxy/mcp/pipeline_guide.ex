@@ -48,6 +48,17 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
   @spec recipes() :: String.t()
   def recipes, do: @recipes
 
+  # When a body is too large for a Full body script, and the Stream recipe:
+  # its own topic, named only for a large body (`get_pipeline_text`'s note),
+  # so that the recipes most tasks read stay small.
+  @large_bodies_path Path.join(__DIR__, "docs/pipeline_large_bodies.md")
+  @external_resource @large_bodies_path
+  @large_bodies File.read!(@large_bodies_path)
+
+  @doc "The large-bodies topic: when to stream a body, with a recipe and its passing test."
+  @spec large_bodies() :: String.t()
+  def large_bodies, do: @large_bodies
+
   # What each shipped plugin's settings mean, beyond the catalogue's keys.
   @plugin_notes %{
     "rewrite" => """
@@ -578,6 +589,9 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
       but named nowhere a model reads (the index, the tool's description,
       the list of topics in an error): a model told of it read the whole
       of it for a one-step change, five times the core;
+    * `"recipes"` — whole pipelines with a passing test (`recipes/0`);
+    * `"large-bodies"` — when a script streams a body, with a recipe
+      (`large_bodies/0`);
     * a topic's slug (`topics/0`) — that part;
     * a plugin's id — that plugin's entry, and for `script` the Lua brief
       (`brief/0` on the Script plugin).
@@ -597,6 +611,9 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
 
       slug == "recipes" ->
         {:ok, recipes()}
+
+      slug in ["large-bodies", "large_bodies"] ->
+        {:ok, large_bodies()}
 
       found = Enum.find(topics(), &(elem(&1, 0) == slug)) ->
         {:ok, elem(found, 2)}
@@ -672,6 +689,7 @@ defmodule AlterneraProxy.Mcp.PipelineGuide do
       This is the core of the format. Call get_pipeline_guide with topic set
       to one of these for its part; ask only for what the change needs:
       - recipes: whole pipelines with their tests, to copy (#{div(byte_size(@recipes), 1024) + 1} KB)
+      - large-bodies: when a script streams a body, with a recipe
       #{index}
       - a plugin id, for that plugin's settings and notes: #{Enum.join(plugin_ids(), ", ")}
         (topic "script" adds a brief of the Lua its steps run)

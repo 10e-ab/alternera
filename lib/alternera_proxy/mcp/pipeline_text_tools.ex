@@ -34,6 +34,9 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   `exchange`, a masked value as its token (`AlterneraProxy.MaskToken`), so
   the agent writes what must be true against what the upstream really
   answers, not against an answer it made up.
+  For a JSON or XML body of the request or the upstream answer, it also
+  returns `script_starters`: the Script step's starter in Full body mode,
+  the body rebuilt as it is, to start a body change from.
   """
 
   require Logger
@@ -52,8 +55,10 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   alias AlterneraProxy.Mcp.PipelineTestsText
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineFromExchange
+  alias AlterneraProxy.Pipelines.StepEditing
   alias AlterneraProxy.Pipelines.Validation
   alias AlterneraProxy.Proxy.HttpExchange
+  alias AlterneraProxy.Settings
   alias AlterneraProxy.Testing.PipelineTestApi
   alias AlterneraProxy.Testing.PipelineTests
 
@@ -82,7 +87,8 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
              "check_pipeline_text with the text and these tests until tests_passed. A value " <>
              "masked for you shows as masked:…; in an expectation it stands for that value. " <>
              @recipes_hint
-       }}
+       }
+       |> with_script_starters(drawn.draft, context.tenant)}
     end
   end
 
@@ -136,6 +142,84 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   end
 
   defp linked_exchange_test(_tests, _pipeline, _context), do: nil
+
+  # The Script step's starter (`Pipelines.StepEditing.starter/4`, the
+  # editor's "Generate from step input") for each recorded body it can
+  # rebuild, key names only, never values, as `%{mode, source}`. A local
+  # model asked to change a nested field wrote its Lua from scratch, and
+  # read the field at the top of the body where the exchange had it inside
+  # an object; the starter has every key in its place.
+  #
+  # Full body, the simpler mode that can change anything at once, unless
+  # the body is large: at half the tenant's body inspection size or more
+  # (`Settings.get_body_inspect_max_bytes/1`, what a Full body step holds),
+  # a body with an array of objects to stream gets the Stream starter, and
+  # the note names the large-bodies topic. Offered for every list, the
+  # Stream starter went unused: a model wrote a Full body loop each time,
+  # which is right for a small body. A body the starter can only pass on
+  # (`return res.body`) gives none.
+  defp with_script_starters(result, draft, tenant_id) do
+    upstream = Enum.find(draft["stubs"] || [], &(&1["kind"] == "upstream"))
+    large_at = div(Settings.get_body_inspect_max_bytes(tenant_id), 2)
+
+    starters =
+      [
+        request: script_starter(draft["input"]["body"], :request, large_at),
+        response: script_starter(upstream && upstream["response_text_body"], :response, large_at)
+      ]
+      |> Enum.reject(fn {_side, starter} -> is_nil(starter) end)
+      |> Map.new()
+
+    if starters == %{} do
+      result
+    else
+      result
+      |> Map.put(:script_starters, starters)
+      |> Map.update!(:note, &(&1 <> starters_note(starters)))
+    end
+  end
+
+  defp starters_note(starters) do
+    " To change a body that no transform action changes, add a script step on that side " <>
+      "with configuration {mode: <its mode>, source: <its source>} from script_starters: it " <>
+      "rebuilds the body as it is, every key in its place; change only what the user asked." <>
+      Enum.map_join(starters, fn
+        {side, %{mode: "stream", bytes: bytes}} ->
+          " The #{side} body is #{div(bytes, 1024)} KB, near what a full_body script can " <>
+            "hold, so its starter streams: read get_pipeline_guide topic large-bodies first."
+
+        _full_body ->
+          ""
+      end)
+  end
+
+  defp script_starter(body, side, large_at) when is_binary(body) and body != "" do
+    with :error <- large_starter(body, side, large_at),
+         {:ok, %{source: source}} <- StepEditing.starter("script", body, side, :full_body),
+         false <- String.trim(source) in ["return req.body", "return res.body"] do
+      %{mode: "full_body", source: source}
+    else
+      {:ok, starter} -> starter
+      _none -> nil
+    end
+  end
+
+  defp script_starter(_body, _side, _large_at), do: nil
+
+  # The Stream starter for a large body with an array of objects to
+  # stream. For a body without one, the plugin answers the bare Stream
+  # template, the one it gives a body with no array at all (`{}`).
+  defp large_starter(body, side, large_at) when byte_size(body) >= large_at do
+    with {:ok, %{source: source}} <- StepEditing.starter("script", body, side, :stream),
+         {:ok, %{source: template}} <- StepEditing.starter("script", "{}", side, :stream),
+         false <- source == template do
+      {:ok, %{mode: "stream", source: source, bytes: byte_size(body)}}
+    else
+      _no_list -> :error
+    end
+  end
+
+  defp large_starter(_body, _side, _large_at), do: :error
 
   # A pipeline with no tests gets one to fill in, shaped from it, so that a
   # model copies the shape instead of reading a guide for it.
@@ -243,6 +327,7 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   @spec check(map(), map()) :: {:ok, map()} | {:error, String.t()}
   def check(arguments, context) do
     with {:ok, fields, warnings} <- read_and_check(arguments, context),
+         :ok <- not_a_copy(fields, arguments, context, :check),
          {:ok, tested} <- tested(fields, arguments, context, "run") do
       {:ok, Map.merge(%{valid: true, warnings: warnings}, verdict(tested))}
     end
@@ -275,19 +360,30 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   # checked with pipeline_id and saved without it, so the save made a
   # second pipeline whose test the first one shadowed ("orders api ran
   # first"), and it tried again eleven times. A copy is still made by
-  # giving it another name.
-  defp not_a_copy(fields, arguments, context) do
+  # giving it another name. A check is refused the same way: checked as
+  # a new pipeline, every test of the change was taken by the stored one,
+  # and a model spent thirty calls blaming the tests.
+  defp not_a_copy(fields, arguments, context, action \\ :save) do
     name = Map.get(fields, :name) || Map.get(fields, "name")
 
     with true <- arguments[:pipeline_id] in [nil, ""] and is_binary(name),
          %{id: id} <- Enum.find(pipelines(context), &(&1.name == name)) do
-      {:error,
-       "Nothing was saved: a pipeline named #{inspect(name)} exists (#{id}). To change it, " <>
-         "save again with pipeline_id #{id}. To make a second pipeline, give it another name."}
+      {:error, copy_refusal(action, name, id)}
     else
       _new -> :ok
     end
   end
+
+  defp copy_refusal(:save, name, id),
+    do:
+      "Nothing was saved: a pipeline named #{inspect(name)} exists (#{id}). To change it, " <>
+        "save again with pipeline_id #{id}. To make a second pipeline, give it another name."
+
+  defp copy_refusal(:check, name, id),
+    do:
+      "Nothing was checked: a pipeline named #{inspect(name)} exists (#{id}), and checked as " <>
+        "a new pipeline it would take every request first. To check a change of it, call " <>
+        "again with pipeline_id #{id}. To check a second pipeline, give it another name."
 
   # The pipeline's tests run on `fields`: the stored ones, and those
   # `arguments[:tests]` writes. `{:ok, nil}` when there are none.

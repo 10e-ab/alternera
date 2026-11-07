@@ -34,11 +34,14 @@ defmodule AlterneraProxy.AssistantEval do
 
   import ExUnit.Callbacks, only: [on_exit: 1, start_supervised: 1]
 
+  require Logger
+
   alias AlterneraProxy.Assistant.Conversation
   alias AlterneraProxy.Assistant.Conversations
   alias AlterneraProxy.Assistant.ConversationServer
   alias AlterneraProxy.Assistant.Message
   alias AlterneraProxy.Assistant.PageContext
+  alias AlterneraProxy.Assistant.Paths
   alias AlterneraProxy.Assistant.Permissions
   alias AlterneraProxy.ExportImport.PipelineText
   alias AlterneraProxy.ListFixtures
@@ -166,10 +169,14 @@ defmodule AlterneraProxy.AssistantEval do
     restore_compact.()
     :telemetry.detach(handler)
 
+    history = keep_history(config, task, conversation)
+
     result =
       %{
         run_id: config.run_id,
         task: task.id,
+        conversation_id: conversation.id,
+        history: history,
         category: task.category,
         backend: config.backend,
         model: config.model,
@@ -189,6 +196,35 @@ defmodule AlterneraProxy.AssistantEval do
 
     write(config.results, result)
     result
+  end
+
+  # The conversation's history as the model read it, every tool call's
+  # whole input and result, copied beside the results file before the
+  # eval's folder is removed: the rows keep only argument names, and a
+  # failure is read from what the model actually wrote.
+  defp keep_history(config, task, conversation) do
+    from = Paths.history_dir(conversation.id)
+    to = Path.join(Path.rootname(config.results), "#{task.id}-#{conversation.id}")
+
+    with true <- File.dir?(from),
+         :ok <- File.mkdir_p(to),
+         {:ok, _files} <- File.cp_r(from, to) do
+      to
+    else
+      false ->
+        nil
+
+      {:error, reason} ->
+        Logger.warning(
+          "[assistant eval] history of #{conversation.id} not kept: #{inspect(reason)}"
+        )
+
+        nil
+
+      {:error, reason, file} ->
+        Logger.warning("[assistant eval] history file #{file} not kept: #{inspect(reason)}")
+        nil
+    end
   end
 
   # The task's clearing or compaction size for the length of its run; the

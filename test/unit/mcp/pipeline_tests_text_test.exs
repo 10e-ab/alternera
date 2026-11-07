@@ -335,6 +335,15 @@ defmodule AlterneraProxy.Mcp.PipelineTestsTextTest do
       assert answer.body =~ ~s("partNo":"1")
       assert answer.body =~ AlterneraProxy.MaskToken.token(ctx.tenant.id, "t0p-secret")
 
+      # The Script step's starter for the recorded JSON body: its keys,
+      # never its values; a request without a body gives none.
+      assert %{mode: "full_body", source: source} = result.script_starters.response
+      assert source =~ "json.decode(res.body)"
+      assert source =~ ~s("partNo", input.partNo)
+      refute Map.has_key?(result.script_starters, :request)
+      assert result.note =~ "{mode: <its mode>, source: <its source>} from script_starters"
+      refute result.note =~ "large-bodies"
+
       shown = inspect(result)
       refute shown =~ "s3cret"
       refute shown =~ "t0p-secret"
@@ -353,6 +362,41 @@ defmodule AlterneraProxy.Mcp.PipelineTestsTextTest do
 
       assert {:ok, %{tests_passed: true}} =
                as_tester(ctx, :check_pipeline_text, %{text: result.text, tests: result.tests})
+    end
+
+    test "a list body gets the Full body starter, and the Stream one when it is large", ctx do
+      exchange =
+        AlterneraProxy.ListFixtures.create_http_exchange(ctx.tenant, %{
+          url: "http://parts.example/parts",
+          direction: :reverse,
+          request_headers: %{"accept" => "application/json"},
+          status_code: 200,
+          upstream: "called",
+          response_headers: %{"content-type" => "application/json"},
+          original_response: %{"headers" => %{"content-type" => "application/json"}},
+          response_storage_type: :inline_text,
+          response_text_body: ~s({"parts":[{"partNo":"1","price":3},{"partNo":"2","price":4}]}),
+          response_body_size: 60
+        })
+
+      assert {:ok, result} = as_tester(ctx, :get_pipeline_text, %{exchange_id: exchange.id})
+      assert %{mode: "full_body"} = result.script_starters.response
+      refute result.note =~ "large-bodies"
+
+      # 60 bytes is past half of a 64-byte cap: large for this tenant.
+      tenant =
+        ctx.tenant
+        |> Ash.Changeset.for_update(:update, %{body_inspect_max_bytes: 64}, authorize?: false)
+        |> Ash.update!(authorize?: false)
+
+      AlterneraProxy.SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+
+      assert {:ok, result} = as_tester(ctx, :get_pipeline_text, %{exchange_id: exchange.id})
+      assert %{mode: "stream", source: source} = result.script_starters.response
+      assert source =~ ~s(from = "$.parts")
+      assert source =~ "function each(item)"
+      refute source =~ ~s("1")
+      assert result.note =~ "read get_pipeline_guide topic large-bodies first"
     end
 
     test "a token in an expectation stands for its value, and a failure shows tokens", ctx do

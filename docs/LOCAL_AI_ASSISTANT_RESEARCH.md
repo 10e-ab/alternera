@@ -1517,6 +1517,93 @@ is now refused with that pipeline's id.
 | `edit_pipeline_test` | fail | 3/3, 11–12 s |
 | `nested_body_field` | fail | 3/3, 13–19 s, 5 calls, no errors |
 
+## 21. The Script starter through MCP (2026-11-07)
+
+The Script step editor's "Generate from step input"
+(`Plugins.Script.Starter`, reached through `Pipelines.StepEditing.starter/4`)
+writes a Lua script that decodes a sample body and rebuilds it as it is,
+key names only. No MCP tool offered it, so a model changing a body wrote
+its Lua from scratch. `get_pipeline_text` with an exchange (given, or the
+pipeline's linked one) now returns `script_starters` (`request`,
+`response`) for a JSON or XML body, and its note says to start a body
+change that no Transform action makes from it.
+
+Measured on the local model, thinking off, compact tools:
+
+- nested_body_field, exchange_nested_field, script_response_body ×3:
+  8/9 on the first run, but one run took 45 calls and one failed after
+  86. Neither was about the script. The 45-call run checked the edited
+  text without `pipeline_id`, so the stored pipeline of that name took
+  every test (`stopped_matching`) and the model blamed the test runner
+  for thirty calls. `check_pipeline_text` now refuses such a text with
+  the stored pipeline's id, as `save_pipeline_text` already did.
+- The same three ×3 after that: 7/9, at most 13 calls. The two failures
+  saved a script that left the body unchanged; the eval kept only
+  argument names, so it now copies each conversation's history (every
+  tool call's whole input and result) beside its results file.
+  Rerun of the two tasks ×3: 6/6.
+- None of those tasks reaches the starter: the nested field is removed
+  with the Transform recipe, and script_response_body has no exchange.
+  A new task, exchange_reshape_body (flatten the order to
+  `{"id", "total"}`, which no Transform action does), ran 5/5 at 32–97 s,
+  and every run's script is written in the starter's `obj(…)` form.
+
+## 22. Two more starters: Stream, and a mock's answer (2026-11-07)
+
+**Stream.** `script_starters` now gives each starter as `{mode, source}`
+and picks the Stream starter for a body with an array of objects
+(`each(item)`, plus `head`/`tail` for the keys around it), the Full body
+one for any other. New task exchange_list_field (add `currency: EUR` to
+each order of `{"orders": [...], "count": 2}`): 5/5, but **no run used
+the Stream starter**. Every one wrote its own Full body loop
+(`json.decode`, `ipairs`, `json.encode`), though the result carried the
+starter and a note saying to keep it for a change to every element. A
+small model picks the Lua it knows over a mode it has to learn; the
+result is right for a sample, and only a body past the step's size
+would show the difference.
+
+**Mock answer.** `get_test` and `create_test_from_exchange` return a
+mock without a script with `response_script_starter`, the mock editor's
+*Convert to script*, built from the test as masking shows it (a masked
+body is left out). New task mock_id_from_path (a mock of the selected
+exchange that answers any order with its id from the path):
+
+| Change | Result | Starter seen |
+|---|---|---|
+| starter in get_test / create_test_from_exchange only | 3/5 | 0/5: every run called create_test with a script written from scratch; two invented values (`total = id * 5`) or decoded a placeholder |
+| exchange hint names create_test_from_exchange for a mock; test brief says to start from the starter | 3/5 | 5/5; both failures kept the path row `equals` with a prefix |
+| the brief also names `starts_with` for other paths | 2/5 | runs that failed read no guide |
+| the create's note says it instead | 4/5 | the failure built a pipeline, not a mock |
+
+The hint has to sit in the result the model acts on: the guide is read
+in some runs and skipped in others, the create's result in every one.
+mock_from_exchange stayed 5/5 throughout.
+
+## 23. Stream only for a large body, and its own topic (2026-11-07)
+
+A small body should not stream: Full body is simpler and can change
+anything at once, so the model's Full body loops in §22 were right.
+`script_starters` now gives the Full body starter for every body, and
+the Stream starter only for a body of half the tenant's body inspection
+cap or more (`Settings.get_body_inspect_max_bytes/1`) that has an array
+of objects to stream. Then the note gives the body's size and names a
+guide topic of its own, `large-bodies` (`mcp/docs/pipeline_large_bodies.md`):
+when a Full body script stops holding the body, what a Stream script
+is, and one recipe with a test, which `PipelineRecipesTest` runs. Kept
+out of `recipes`, it costs nothing for the tasks that never meet a large
+body.
+
+| Task | Result |
+|---|---|
+| exchange_list_field ×3 (small list) | 3/3, Full body |
+| exchange_large_list ×5 (2.6 KB list, cap lowered to 5,000 bytes) | 4/5 stream; one wrote a Full body script |
+
+A Script step saved without `mode` streams when its source defines
+`each`; one run did that, and the eval's check now reads the mode the
+same way. The preview holds the whole body even for a Stream step, so the
+body the step writes must fit under the cap as well: at a 4,096-byte cap
+the 2.6 KB list with its currencies added was refused (`body_too_large`).
+
 ## Sources
 
 **Tool and agent design**

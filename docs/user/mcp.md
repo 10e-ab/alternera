@@ -238,6 +238,14 @@ usual one is the test-id header: a request that sent none gets a new id,
 so the test matches only a request that sends that header, until
 `update_test` gives it conditions without it.
 
+A mock without a response script comes back from `get_test` and
+`create_test_from_exchange` with `response_script_starter`: what the mock
+editor's **Convert to script** writes, the stored answer as a Lua script
+that sends it as it is. To make the answer depend on the request, an
+assistant saves it as `response_script` with `update_test` and changes it
+from there. A body that is masked for you is left out of the script,
+which then sends the stored body.
+
 `get_test_guide` returns a short guide to writing one, with examples:
 the condition rows, a mock's answer and its response script, and a spy's
 assertions.
@@ -341,6 +349,15 @@ what the upstream really answers. With `pipeline_id` as well, the text
 is that pipeline's instead. A test cannot run on a pipeline that does
 not get the request: when a pipeline of yours forwards it first, the
 result names that pipeline.
+
+When the exchange has a JSON or XML body, the result also carries
+`script_starters`: for the request body, the response body or both, the
+Lua script the Script step editor's **Generate from step input** writes,
+which rebuilds the body as it is, with the mode it runs in: Stream for
+a body with a list of objects (each element changed as it arrives, the
+body never held whole), Full body for any other. It holds the body's key
+names, never its values, so an assistant changing a body starts from
+the body's real shape.
 
 A value masked for you reads as `masked:` and eight characters, the
 same for the same value wherever it appears, here and in the

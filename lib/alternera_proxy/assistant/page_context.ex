@@ -211,13 +211,18 @@ defmodule AlterneraProxy.Assistant.PageContext do
 
   # Without a hint a model read the selected exchange with the log and body
   # tools, then built the pipeline and its test by hand; the one call that
-  # returns all three is the way in. Only where the agent may read traffic.
+  # returns all three is the way in. A mock goes through
+  # create_test_from_exchange, whose result holds the recorded answer as a
+  # script to change: told only of get_pipeline_text, a model asked for a
+  # dynamic mock wrote the answer from scratch and invented its values.
+  # Only where the agent may read traffic.
   defp exchange_hint(%{exchange_id: id}, data_access)
        when is_binary(id) and data_access in [:masked, :unmasked],
        do:
          " To change what the proxy does to requests like the selected exchange, call " <>
            "get_pipeline_text with exchange_id (that value) first: it returns the pipeline, " <>
-           "a test of that request and the exchange itself."
+           "a test of that request and the exchange itself. For a mock or a spy of it, call " <>
+           "create_test_from_exchange with that exchange_id instead."
 
   defp exchange_hint(_context, _data_access), do: nil
 
