@@ -680,12 +680,16 @@ defmodule AlterneraProxy.Pipelines.Engine do
   end
 
   defp read_within(tenant_id, ms) do
-    # Unlinked: a read that raises falls back like a slow one instead of
-    # taking the request down with it.
-    task =
-      Task.Supervisor.async_nolink(AlterneraProxy.TaskSupervisor, fn -> read_now(tenant_id) end)
+    # The task catches what the read raises, so that a raising read falls
+    # back like a slow one instead of taking the linked request down with it
+    # (no task supervisor: the engine also runs on nodes without the app's).
+    task = Task.async(fn -> caught(fn -> read_now(tenant_id) end) end)
 
     case Task.yield(task, ms) || Task.shutdown(task, :brutal_kill) do
+      {:ok, {:caught, reason}} ->
+        Logger.error("Reading the pipelines of tenant #{tenant_id} failed: #{inspect(reason)}")
+        :error
+
       {:ok, result} ->
         result
 
@@ -701,6 +705,12 @@ defmodule AlterneraProxy.Pipelines.Engine do
 
         :error
     end
+  end
+
+  defp caught(fun) do
+    fun.()
+  catch
+    kind, reason -> {:caught, {kind, reason}}
   end
 
   defp unread_marked?(tenant_id) do
