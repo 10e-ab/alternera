@@ -7,7 +7,8 @@ defmodule AlterneraProxy.Assistant do
   This domain holds what is persisted: `Assistant.Conversation` (one per chat,
   personal to its user), `Assistant.Message` (one row per transcript event)
   and `Assistant.TenantSettings` (a tenant's switch, who may use it, and its
-  own API backends). Detection of the agent and the licensing gate are
+  own API backends and notes; every save is kept as a
+  `TenantSettings.Version`). Detection of the agent and the licensing gate are
   `Assistant.Availability`; who may use it where, on which backend, is
   `Assistant.Access`; the conversation's API key is
   `Assistant.ConversationKey`.
@@ -22,7 +23,12 @@ defmodule AlterneraProxy.Assistant do
     exports: :all
 
   use Ash.Domain,
-    validate_config_inclusion?: false
+    validate_config_inclusion?: false,
+    extensions: [AshPaperTrail.Domain]
+
+  paper_trail do
+    include_versions?(true)
+  end
 
   resources do
     resource AlterneraProxy.Assistant.Conversation

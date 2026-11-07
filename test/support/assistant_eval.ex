@@ -43,6 +43,7 @@ defmodule AlterneraProxy.AssistantEval do
   alias AlterneraProxy.Assistant.PageContext
   alias AlterneraProxy.Assistant.Paths
   alias AlterneraProxy.Assistant.Permissions
+  alias AlterneraProxy.Assistant.TenantConfig
   alias AlterneraProxy.ExportImport.PipelineText
   alias AlterneraProxy.ListFixtures
   alias AlterneraProxy.Mcp.PipelinesTools
@@ -72,9 +73,13 @@ defmodule AlterneraProxy.AssistantEval do
       tools: env("ASSISTANT_EVAL_TOOLS", nil),
       results: env("ASSISTANT_EVAL_RESULTS", "tmp/assistant_eval/results.jsonl"),
       run_id: env("ASSISTANT_EVAL_RUN_ID", "manual"),
-      turn_timeout_ms: String.to_integer(env("ASSISTANT_EVAL_TURN_TIMEOUT_MS", "900000"))
+      turn_timeout_ms: String.to_integer(env("ASSISTANT_EVAL_TURN_TIMEOUT_MS", "900000")),
+      notes: notes(env("ASSISTANT_EVAL_NOTES", nil))
     }
   end
+
+  defp notes(nil), do: nil
+  defp notes(path), do: File.read!(path)
 
   defp env(name, default) do
     case System.get_env(name) do
@@ -129,6 +134,11 @@ defmodule AlterneraProxy.AssistantEval do
     TestHelpers.create_membership(member, tenant, "tenant_admin")
 
     tenant_conventions!(tenant)
+
+    if config.notes do
+      {:ok, _settings} = TenantConfig.put(tenant.id, %{notes: config.notes}, admin)
+    end
+
     %{tenant: tenant, admin: admin, actor: TestHelpers.with_api_key(member, :tenant_admin)}
   end
 
@@ -193,6 +203,7 @@ defmodule AlterneraProxy.AssistantEval do
         model: config.model,
         effort: config.effort,
         tools: config.tools || "full",
+        notes_bytes: byte_size(config.notes || ""),
         passed: check == :ok,
         reason: if(check == :ok, do: nil, else: elem(check, 1)),
         # A call that never came back sends no telemetry; its row says

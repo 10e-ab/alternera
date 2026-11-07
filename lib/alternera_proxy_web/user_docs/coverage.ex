@@ -511,6 +511,14 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       "tenant_show/conventions_section.html.heex"
     ),
     tab.(
+      :tenant_assistant_context,
+      @tenant_assistant_bar,
+      "context",
+      "/tenants/:id?tenants_tab=assistant&assistant_tab=context",
+      :assistant_context,
+      "tenant_show/context_section.html.heex"
+    ),
+    tab.(
       :tenant_notifications,
       @tenant_bar,
       "notifications",

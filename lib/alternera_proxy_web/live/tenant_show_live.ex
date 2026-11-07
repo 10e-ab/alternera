@@ -82,7 +82,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
   # (`Availability.licensed?/0`); it is not one of `@licensed_tabs`, whose
   # features gate stored rows, but `tab_modes/0` reports it beside them.
   # The ids are the `<:tab>`s of `tenant_show/assistant_tab.html.heex`.
-  @assistant_tabs ~w(settings conventions)
+  @assistant_tabs ~w(settings conventions context)
   @default_assistant_tab "settings"
 
   @doc """
@@ -846,6 +846,10 @@ defmodule AlterneraProxyWeb.TenantShowLive do
   end
 
   def handle_info({:conventions_section_notify, msg}, socket) do
+    handle_component_notification(socket, msg)
+  end
+
+  def handle_info({:context_section_notify, msg}, socket) do
     handle_component_notification(socket, msg)
   end
 

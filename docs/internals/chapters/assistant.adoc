@@ -431,12 +431,18 @@ an `:error` row that names the backend and what it lacks.
 whose `UserTenantMembership.assistant_allowed` is set), the tenant's own
 API backends (`backends`: `enabled`, `model`, `models`, `effort`, and
 `base_url` for the OpenAI-compatible one; `TenantConfig.put/3` drops any
-other key, so a program path never lands there), `default_backend`, and
-the two API keys, Vault-encrypted like the installation's and written the
+other key, so a program path never lands there), `default_backend`,
+`notes` (the tenant admins' notes for the assistant: trimmed, blank stored
+as nil, refused over `TenantSettings.notes_max_bytes/0`, 2048, counted in
+bytes), and the two API keys, Vault-encrypted like the installation's and written the
 same way (`Changes.SetEncryptedSecret`: blank keeps, a clear removes, and
 only the touched key columns go into the upsert). Its own table rather than
 `tenants` columns, so the keys stay out of the tenant's version history,
-export and settings cache; attribute multitenancy on `tenant_id`, as every
+export and settings cache. Its own history is `TenantSettings.Version`
+(AshPaperTrail, a snapshot of every save with the acting user, `tenant_id`
+as a column, purged with the tenant by `TenantDeletion`); its
+`ignore_attributes` leaves out both key columns, so a key never enters a
+version, not even encrypted. Attribute multitenancy on `tenant_id`, as every
 tenant-owned resource has, with the one-row identity `all_tenants?`. Its policies let a tenant admin of the tenant
 (and a super admin) write it, and `Validations.NotByAssistant` refuses
 every field to a conversation key: the agent may not choose who uses it,
@@ -561,7 +567,16 @@ kind ran. A worker process runs the loop:
 . The history is loaded, the user's message appended, and the model asked
   (`Agent.Api.answer/3`), streaming. The system prompt is
   `PageContext.api_system_prompt/1`, the guidance the CLI gets, which
-  depends only on the user and the tenant's data-access level. Where the user is goes at the start of the message
+  depends only on the user, the tenant's data-access level and the
+  tenant's notes. The notes (`TenantSettings.notes`, at most 2048 bytes)
+  end it as "Notes from the tenant's administrators:" and their text
+  (`PageContext.notes_block/1`): last, so the guidance before them is the
+  same prefix in every tenant, and inside the system prompt, so the
+  Anthropic adapter's `cache_control` on the system block caches them
+  with it. `ConversationServer` reads them through `TenantConfig.get/1`
+  on every message, on both backends; the CLI gets them through
+  `--append-system-prompt`. The compact profile's line about `find_tools`
+  (`ToolProfile.prompt/2`) follows them. Where the user is goes at the start of the message
   instead, as one bracketed line before the text they typed
   (`PageContext.api_message/3`), and the history keeps the message as
   sent, so a resumed session still knows where each message came from.
@@ -584,7 +599,28 @@ kind ran. A worker process runs the loop:
   again: some 45,000 tokens at the Configuration only level and 55,000 at
   the traffic levels, the tool definitions nearly all of it (measured
   2026-11-05; `ContextBudgetTest` holds it to a budget), which a local
-  model on a cold cache reads for a minute or more.
+  model on a cold cache reads for a minute or more. The budgets are
+  `Assistant.ContextBudget`, a ratchet: today's size and a little room,
+  lowered in the change that makes a part smaller. The system prompt has
+  two, without notes and with notes at their cap
+  (`system_prompt_with_notes`, 2,100 more).
+  `Mcp.ContextReport` measures the same parts for the tenant page's
+  Context sub-tab without a request: the system prompt, the compact core,
+  each area's list, the full list, the guide's core and topics, each
+  recipe, and the conventions line of `get_pipeline_text`'s note, each in
+  bytes beside its budget, with tokens estimated at four bytes. It builds
+  the tool definitions as the MCP endpoint's `tools/list` does
+  (`AshAi.exposed_tools/1` over the application's domains, then
+  `AshAi.Tools.description/1` and `parameter_schema/2` with `strict:
+  false`), for the viewing user with a stand-in for the conversation key
+  they would get (its role from `ConversationKey.role/2`, which the
+  policies' `Checks.ApiKeyRole` reads), narrowed by `ToolScope.narrow/3`
+  and the endpoint's feature gates (the caller passes
+  `McpNormalizeInput.available_tools/1`, a web module), flattened by
+  `Turn.Api.flatten_tools/1` and offered by `ToolProfile.offer/3`. It
+  lives in `Mcp` because it reads the guide there and `Mcp` depends on
+  `Assistant`, not the other way. `ContextBudgetTest` asserts that its
+  sizes equal those of the first request a conversation sends.
 . Each tool call in `ToolScope.pre_approved/0` runs at once; any other
   waits for the card (`Permissions.ask/2`), as the CLI's call of
   `assistant_permission` does. No mode of the agent can skip a card here,

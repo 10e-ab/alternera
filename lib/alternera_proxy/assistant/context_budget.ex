@@ -1,0 +1,54 @@
+defmodule AlterneraProxy.Assistant.ContextBudget do
+  @moduledoc """
+  What the assistant makes a model read before the user's first word, as
+  budgets in bytes of JSON as an API backend sends it (about four bytes
+  make a token of this text; `docs/LOCAL_AI_ASSISTANT_RESEARCH.md`).
+
+  `test/alternera_proxy/assistant/context_budget_test.exs` holds the
+  assistant to them, and the tenant page's Context view
+  (`Mcp.ContextReport`) shows each beside the part it limits. They
+  are a ratchet: today's size and a little room. When a change makes
+  something smaller, lower its budget in the same change so the saving
+  stays. Raise one only on purpose, saying why in the commit.
+  """
+
+  @budgets %{
+    config_only: %{tools: 143_500, count: 167},
+    masked: %{tools: 178_000, count: 204},
+    # The compact profile (`Turn.ToolProfile`), at the masked level: 20
+    # tools and about 21 KB. A pipeline is read and written as YAML text
+    # there; the JSON tools for the same (get, create, update and
+    # validate_pipeline, 14 KB) are left to find_tools.
+    compact: %{tools: 22_000, count: 20},
+    # The core plus the tools of the page's area (`ToolProfile.area/1`).
+    compact_page: %{tools: 34_000},
+    # It names the small pieces below, so a model reads those and not
+    # the whole guide and catalogue.
+    system_prompt: 5_300,
+    # The same with the tenant's notes at their cap
+    # (`Assistant.TenantSettings`, #{2_048} bytes) and the line that
+    # introduces them.
+    system_prompt_with_notes: 5_300 + 2_100,
+    largest_tool: 8_800,
+    # get_pipeline_guide without a topic: the core, which step for which
+    # change, and an index.
+    guide_core: 14_800,
+    # Any one topic of it: a section, or a plugin's notes (script's
+    # carries the Lua brief).
+    guide_topic: 12_500,
+    # The recipes topic: the first recipes in full and one index line for
+    # each of the rest (`Pipelines.RecipeIndex`), so it keeps its size as
+    # recipes are added; a recipe:<slug> topic is any one topic.
+    recipes_topic: 6_000,
+    # describe_pipelines with one plugin set.
+    plugin_entry: 9_500
+  }
+
+  @doc "Every budget, by name."
+  @spec all() :: map()
+  def all, do: @budgets
+
+  @doc "The budget `name`; a level's (`:config_only`, `:masked`) is a map of `tools` and `count`."
+  @spec get(atom()) :: pos_integer() | map()
+  def get(name), do: Map.fetch!(@budgets, name)
+end
