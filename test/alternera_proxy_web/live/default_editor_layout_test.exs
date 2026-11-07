@@ -190,7 +190,7 @@ defmodule AlterneraProxyWeb.DefaultEditorLayoutTest do
   end
 
   describe "Settings" do
-    @path "/settings?settings_tab=user"
+    @path "/settings?settings_tab=preferences"
 
     defp save(view, layout) do
       view

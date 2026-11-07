@@ -63,11 +63,8 @@ defmodule AlterneraProxyWeb.UserDocsCoverageTest do
             [_, id] <- Regex.scan(~r/<:tab\b[^>]*?\bid="([a-z_]+)"/s, source),
             do: {Path.relative_to(file, Path.expand("../..", @web_root)), id}
 
-      settings_bar = "lib/alternera_proxy_web/live/settings_live.html.heex"
-      from_assign = for tab <- AlterneraProxyWeb.SettingsLive.tabs(), do: {settings_bar, tab.id}
-
       assert_same(
-        (literal ++ from_assign) -- undocumented_tabs(),
+        literal -- undocumented_tabs(),
         Enum.map(registry(:tab), &{&1.tab_bar, &1.tab}),
         "tabs"
       )

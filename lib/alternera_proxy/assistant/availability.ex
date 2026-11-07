@@ -8,11 +8,11 @@ defmodule AlterneraProxy.Assistant.Availability do
       agent installed on the proxy's machine? A fact about the machine and
       licence-free. Detected at boot by `init/0` and kept in
       `:persistent_term`; `redetect/0` detects again without a restart (the
-      System tab's **Detect again**, and a saved path). The executable is
+      Admin Assistant page's **Detect again**, and a saved path). The executable is
       `config :alternera_proxy, :assistant_executable` when set (operators may
       pin a path; the test suite points it at
       `test/support/fake_agent/fake_agent.sh`), else the path a super admin
-      stored on the System tab (`stored_executable/0`, applied once the
+      stored on the Admin Assistant page (`stored_executable/0`, applied once the
       database is up by `apply_stored_path/0`), else `claude` on the `PATH`.
       It counts as found only when it is an executable file that prints a
       version for `--version` within a few seconds.
@@ -21,7 +21,7 @@ defmodule AlterneraProxy.Assistant.Availability do
       leaves at the root (`/.dockerenv`, `/run/.containerenv`). The coding
       agent then runs inside the container, not on the computer that hosts
       it, so `Assistant.Backends` keeps that backend off by default there
-      and the System tab says why.
+      and the Admin Assistant page says why.
     * `licensed?/0` — the `:assistant` licensing gate, read live on every
       call. It is one of `AlterneraProxy.Licensing`'s free features, so it is
       on without a licence; only a `config :alternera_proxy, :features`
@@ -31,7 +31,7 @@ defmodule AlterneraProxy.Assistant.Availability do
       (`AlterneraProxy.SystemSettings.assistant_enabled?/0`), and at least one
       backend usable (`Assistant.Backends.usable/0`: the CLI found, or an API
       backend switched on with its key): the installation's own answer, as
-      the System tab shows it. The sidebar, `Assistant.Conversation.start`
+      the Admin Assistant page shows it. The sidebar, `Assistant.Conversation.start`
       and each turn ask `Assistant.Access` instead, which adds the tenant's
       rule and the tenant's own backends.
 
@@ -82,7 +82,7 @@ defmodule AlterneraProxy.Assistant.Availability do
   end
 
   @doc """
-  The program path a super admin set on Admin → System → Assistant
+  The program path a super admin set on Admin → Assistant
   (`backends["claude_code"]["executable"]`), or nil. Unused while
   `config :alternera_proxy, :assistant_executable` is set, which wins.
   """
@@ -101,7 +101,7 @@ defmodule AlterneraProxy.Assistant.Availability do
   @doc """
   Detects the coding agent again, without a restart, with the path in force:
   the configuration's, else the stored one, else a search of the `PATH`; the
-  result replaces the cached one and is returned. The System tab's **Detect
+  result replaces the cached one and is returned. The Admin Assistant page's **Detect
   again** and a saved path call it.
   """
   @spec redetect() :: detection()

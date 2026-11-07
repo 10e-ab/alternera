@@ -4011,7 +4011,7 @@ step too, and on a For each step the inputs its iterations share.
   and under a Workbench tab; both go along to a reload, a shared link and
   the next pipeline you open. Without a layout the flow opens in your
   **Default editor layout**
-  ([your account](your-account.md#timezone-and-monitor-pausing)). A tab
+  ([your account](your-account.md#display-and-live-updates)). A tab
   the pipeline does not offer opens Configuration, as does a flow opened
   on an exchange or an earlier revision.
 - Drag a side panel's inner edge to resize it (or focus it and use the

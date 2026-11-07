@@ -143,7 +143,7 @@ pause; **Refresh** re-runs the current query and returns to page 1.
 
 A hidden browser tab always pauses, silently, and refreshes page 1 when
 it comes back. Two personal preferences on
-[your account page](your-account.md#personal-settings) add to this:
+[your account page](your-account.md#preferences) add to this:
 **Auto-pause live updates when expanding rows** pauses when you expand a
 row on the HTTP or WebSocket Messages tab and resumes once the last
 expanded row is collapsed; **Pause live updates when window loses

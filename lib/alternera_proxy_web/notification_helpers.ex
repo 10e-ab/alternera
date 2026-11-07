@@ -107,5 +107,5 @@ defmodule AlterneraProxyWeb.NotificationHelpers do
   @doc "The same, for a page only a super admin reaches; names the remedy."
   @spec email_off_message_for_admin(String.t()) :: String.t()
   def email_off_message_for_admin(subject \\ "nothing"),
-    do: email_off_message(subject) <> " Turn it on under Admin → System to send mail."
+    do: email_off_message(subject) <> " Turn it on under Admin → Email to send mail."
 end

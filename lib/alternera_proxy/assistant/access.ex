@@ -5,7 +5,7 @@ defmodule AlterneraProxy.Assistant.Access do
   Three layers decide it, and all must allow:
 
     * **The installation** (`installation_on?/0`): the `:assistant` licensing
-      gate and the switch on Admin → System.
+      gate and the switch on Admin → Assistant.
     * **The tenant** (`may_use?/2`): its switch (with `:multi_user` only; the
       Free edition has the installation's alone), and its `users` rule
       (`AlterneraProxy.Assistant.TenantConfig`) against the user's enabled

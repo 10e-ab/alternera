@@ -1,8 +1,8 @@
 <div>
-  <.alternera_section title="Personal Preferences">
+  <.alternera_section :if={@page == "preferences"} title="Preferences">
     <:action>
       <.saved_note :if={@saved == :preferences} id="settings-preferences-saved" />
-      <.help_link topic={:settings_user} />
+      <.help_link topic={:settings_preferences} />
     </:action>
     <.form
       for={@user_form}
@@ -10,99 +10,113 @@
       phx-change="save_user_settings"
       phx-submit="save_user_settings"
       phx-target={@myself}
-      class="space-y-5 max-w-xl"
+      class="space-y-8 max-w-xl"
     >
-      <.setting_row field="timezone" changed={[]} label="Display timezone" for="settings-timezone">
-        <select
-          id="settings-timezone"
-          name="form[timezone]"
-          class="alternera-input w-full max-w-sm"
+      <fieldset id="settings-display" class="space-y-5">
+        <legend class="mb-3 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+          Display
+        </legend>
+        <.setting_row
+          field="timezone"
+          changed={[]}
+          label="Display timezone"
+          for="settings-timezone"
         >
-          <option
-            :for={{value, label} <- @timezone_options}
-            value={value}
-            selected={value == @user_form[:timezone].value}
+          <select
+            id="settings-timezone"
+            name="form[timezone]"
+            class="alternera-input w-full max-w-sm"
           >
-            {label}
-          </option>
-        </select>
-        <:help>Timestamps in tables and lists are shown in this timezone.</:help>
-      </.setting_row>
+            <option
+              :for={{value, label} <- @timezone_options}
+              value={value}
+              selected={value == @user_form[:timezone].value}
+            >
+              {label}
+            </option>
+          </select>
+          <:help>Timestamps in tables and lists are shown in this timezone.</:help>
+        </.setting_row>
 
-      <.setting_row
-        field="default_editor_layout"
-        changed={[]}
-        label="Default editor layout"
-        for="settings-default-editor-layout"
-      >
-        <select
-          id="settings-default-editor-layout"
-          name="form[default_editor_layout]"
-          class="alternera-input w-full max-w-sm"
+        <.setting_row
+          field="default_editor_layout"
+          changed={[]}
+          label="Default editor layout"
+          for="settings-default-editor-layout"
         >
-          <option
-            :for={{value, label} <- @editor_layout_options}
-            value={value}
-            selected={value == @user_form[:default_editor_layout].value}
+          <select
+            id="settings-default-editor-layout"
+            name="form[default_editor_layout]"
+            class="alternera-input w-full max-w-sm"
           >
-            {label}
-          </option>
-        </select>
-        <:help>The layout pipelines and tests open in.</:help>
-        <:more>
-          Not set: pipelines open on the canvas, tests in Parallel. A layout you pick while
-          working still goes along with you.
-        </:more>
-      </.setting_row>
+            <option
+              :for={{value, label} <- @editor_layout_options}
+              value={value}
+              selected={value == @user_form[:default_editor_layout].value}
+            >
+              {label}
+            </option>
+          </select>
+          <:help>The layout pipelines and tests open in.</:help>
+          <:more>
+            Not set: pipelines open on the canvas, tests in Parallel. A layout you pick while
+            working still goes along with you.
+          </:more>
+        </.setting_row>
 
-      <.setting_check
-        id="settings-auto-pause-on-expand"
-        field="auto_pause_on_expand"
-        changed={[]}
-        form_data={@user_form.params}
-        label="Pause live updates when expanding rows"
-      >
-        <:help>Live updates stop while you look at an expanded request.</:help>
-      </.setting_check>
+        <div class="alternera-setting">
+          <span class="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300">
+            Theme
+          </span>
+          <div class="w-fit" data-palette-section="Actions">
+            <Layouts.theme_toggle />
+          </div>
+          <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
+            Light, dark, or the system theme (follows your OS setting).
+          </p>
+        </div>
+      </fieldset>
 
-      <.setting_check
-        id="settings-pause-on-focus-lost"
-        field="pause_on_focus_lost"
-        changed={[]}
-        form_data={@user_form.params}
-        label="Pause live updates when the window loses focus"
-      >
-        <:help>Streaming stops while you are in another application.</:help>
-        <:more>
-          This may not work reliably on multi-monitor setups, where the browser stays visible
-          while another window has the focus.
-        </:more>
-      </.setting_check>
+      <fieldset id="settings-live-updates" class="space-y-5">
+        <legend class="mb-3 text-xs font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400">
+          Live updates
+        </legend>
+        <.setting_check
+          id="settings-auto-pause-on-expand"
+          field="auto_pause_on_expand"
+          changed={[]}
+          form_data={@user_form.params}
+          label="Pause live updates when expanding rows"
+        >
+          <:help>Live updates stop while you look at an expanded request.</:help>
+        </.setting_check>
+
+        <.setting_check
+          id="settings-pause-on-focus-lost"
+          field="pause_on_focus_lost"
+          changed={[]}
+          form_data={@user_form.params}
+          label="Pause live updates when the window loses focus"
+        >
+          <:help>Streaming stops while you are in another application.</:help>
+          <:more>
+            This may not work reliably on multi-monitor setups, where the browser stays visible
+            while another window has the focus.
+          </:more>
+        </.setting_check>
+      </fieldset>
     </.form>
-
-    <div class="mt-6 pt-6 border-t border-gray-200 dark:border-gray-700">
-      <span class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">
-        Theme
-      </span>
-      <div class="w-fit" data-palette-section="Actions">
-        <Layouts.theme_toggle />
-      </div>
-      <p class="text-xs text-gray-500 dark:text-gray-300 mt-1">
-        Light, dark, or the system theme (follows your OS setting).
-      </p>
-    </div>
   </.alternera_section>
 
   <div
-    :if={@assistant_card?}
+    :if={@page == "assistant" and @assistant_card?}
     id="settings-assistant-card"
-    class="mt-6"
     data-palette-section="Assistant"
   >
     <.alternera_section title="Assistant">
       <:action>
         <.saved_note :if={@saved == :assistant} id="settings-assistant-saved" />
-        <.help_link topic={:assistant} />
+        <.help_link topic={:settings_assistant_personal} />
       </:action>
       <p class="text-sm text-gray-600 dark:text-gray-300 mb-4">
         The assistant works through the proxy's own tools, with your role in the tenant it works in.
@@ -113,33 +127,58 @@
         phx-change="save_assistant_settings"
         phx-submit="save_assistant_settings"
         phx-target={@myself}
-        class="space-y-4 max-w-2xl"
+        class="space-y-5 max-w-2xl"
       >
-        <div id="settings-assistant-backend-wrap" class="max-w-md">
-          <.alternera_select
+        <.setting_row
+          id="settings-assistant-backend-wrap"
+          field="backend"
+          changed={[]}
+          label="Backend"
+          for="settings-assistant-backend"
+          class="max-w-md"
+        >
+          <select
             id="settings-assistant-backend"
             name={@assistant_form[:backend].name}
-            label="Backend"
-            value={@assistant_form[:backend].value}
-            options={
-              Enum.map(@assistant_backend_options, fn {label, value} -> {value, label} end)
-            }
-            error={@assistant_errors[:backend]}
-            help="New conversations run on it; a conversation keeps the backend it started on."
-          />
-        </div>
-        <div id="settings-assistant-pipeline-suggestions-wrap">
+            class={[
+              "alternera-input w-full",
+              @assistant_errors[:backend] && "alternera-input-error"
+            ]}
+          >
+            <option
+              :for={{label, value} <- @assistant_backend_options}
+              value={value}
+              selected={value == @assistant_form[:backend].value}
+            >
+              {label}
+            </option>
+          </select>
+          <p
+            :if={@assistant_errors[:backend]}
+            id="settings-assistant-backend-error"
+            class="mt-1 text-sm text-red-600 dark:text-red-400"
+          >
+            {@assistant_errors[:backend]}
+          </p>
+          <:help>
+            New conversations run on it; a conversation keeps the backend it started on.
+          </:help>
+        </.setting_row>
+
+        <.setting_row
+          id="settings-assistant-pipeline-suggestions-wrap"
+          field="pipeline_suggestions"
+          changed={[]}
+        >
           <.input
             id="settings-assistant-pipeline-suggestions"
             type="checkbox"
             field={@assistant_form[:pipeline_suggestions]}
             label="Suggest in the Text layouts of pipelines and tests"
           />
-          <p class="mt-1 text-xs text-gray-500 dark:text-gray-300">
-            Sends the text around the cursor to your API backend. The tenant can turn it off for
-            everyone.
-          </p>
-        </div>
+          <:help>Sends the text around the cursor to your API backend.</:help>
+          <:more>The tenant can turn it off for everyone.</:more>
+        </.setting_row>
       </.form>
     </.alternera_section>
   </div>

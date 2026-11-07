@@ -93,7 +93,7 @@
     >
       <%!-- The fields keep a readable width; the buttons below span the card. --%>
       <div class="space-y-4 max-w-2xl">
-        <div>
+        <.setting_row field="enabled" changed={@assistant_changed}>
           <%!-- The hidden field sends "false" when the box is unticked: a
              missing value would keep the stored switch. --%>
           <input type="hidden" name={@assistant_form[:enabled].name} value="false" />
@@ -123,9 +123,14 @@
             This switch allows the assistant on the installation. Each tenant switches it on,
             chooses who may use it and can add API keys of its own, on its Assistant tab.
           </p>
-        </div>
+        </.setting_row>
 
-        <div id="system-assistant-retention-days-wrap" class="max-w-xs">
+        <.setting_row
+          id="system-assistant-retention-days-wrap"
+          field="retention_days"
+          changed={@assistant_changed}
+          class="max-w-xs"
+        >
           <%!-- type="text", not "number": a number input swallows phx-change --%>
           <.alternera_input
             id="system-assistant-retention-days"
@@ -138,11 +143,16 @@
             help="Days. Conversations unused for this long are removed with their messages."
             autocomplete="off"
           />
-        </div>
+        </.setting_row>
 
         <%!-- The Free edition's one Assistant card holds the tenant's data
            access too (AlterneraProxyWeb.Assistant.DataAccess). --%>
-        <div :if={@tenant} class="max-w-sm">
+        <.setting_row
+          :if={@tenant}
+          field="assistant_data_access"
+          changed={@assistant_changed}
+          class="max-w-sm"
+        >
           <.assistant_select_field
             id="system-assistant-data-access"
             field={@assistant_form[:assistant_data_access]}
@@ -151,14 +161,16 @@
             error={@assistant_errors[:assistant_data_access]}
             help="Configuration only: pipelines, tests and settings, no traffic. Traffic, masked: traffic with masked values kept masked. Traffic, unmasked: traffic as you may see it. Whatever it reads goes to the model provider of the conversation's backend."
           />
-        </div>
+        </.setting_row>
 
         <div id="system-assistant-backends" class="space-y-3">
           <h3 class="text-sm font-semibold text-gray-900 dark:text-white">Backends</h3>
 
-          <div
+          <.setting_row
             :for={id <- @backend_ids}
             id={"system-assistant-backend-#{id}"}
+            field={backend_fields(id, @assistant_saved_params)}
+            changed={@assistant_changed}
             class="border border-gray-200 dark:border-gray-700 rounded-md p-4 space-y-3"
           >
             <div class="flex items-center justify-between gap-4">
@@ -405,10 +417,10 @@
                 Fetch models
               </.alternera_button>
             </div>
-          </div>
+          </.setting_row>
         </div>
 
-        <div class="max-w-xs">
+        <.setting_row field="default_backend" changed={@assistant_changed} class="max-w-xs">
           <.assistant_select_field
             id="system-assistant-default-backend"
             field={@assistant_form[:default_backend]}
@@ -420,9 +432,9 @@
             What a new conversation runs on unless the user picks another. When it is not
             ready, the first ready backend is used.
           </p>
-        </div>
+        </.setting_row>
 
-        <div>
+        <.setting_row field={["record", "record_tenant_id"]} changed={@assistant_changed}>
           <%!-- As with the switch above: the hidden "false" makes the field
              arrive unticked, so a save always sends the tenant (or nil). --%>
           <input type="hidden" name={@assistant_form[:record].name} value="false" />
@@ -452,20 +464,31 @@
               error={@assistant_errors[:record_tenant_id]}
             />
           </div>
-        </div>
+        </.setting_row>
       </div>
 
-      <%!-- The form runs for several screens, so this is the page's bottom bar,
-           as in Pipelines (`overflow-clip` on the card lets it stick). The
-           buttons sit where the other settings forms put them: bottom right,
-           Cancel first (alternera_inline_form's actions). --%>
+      <%!-- On the Admin page: the save bar of the edit-in-place pages, which
+           sticks while there are changes (`overflow-clip` on the card lets it). --%>
+      <.save_bar
+        :if={not @collapsible?}
+        prefix="system-assistant"
+        changed={length(@assistant_changed)}
+        leave_to={@leave_to}
+        discard="discard_assistant"
+        target={@myself}
+        guard_message="The assistant settings have unsaved changes. Leave anyway?"
+      />
+
+      <%!-- On the tenant page the form is opened by Edit, so it closes with
+           Cancel or Save: bottom right, Cancel first (alternera_inline_form's
+           actions), sticky as the form runs for several screens. --%>
       <div
+        :if={@collapsible?}
         id="system-assistant-actions"
         class="alternera-card sticky bottom-0 z-10 flex justify-end space-x-3 px-3 py-2"
         data-palette-section="Actions"
       >
         <.alternera_button
-          :if={@collapsible?}
           type="button"
           id="system-assistant-cancel"
           variant="secondary"

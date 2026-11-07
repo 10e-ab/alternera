@@ -16,7 +16,7 @@ defmodule AlterneraProxyWeb.SettingsUserTabAssistantTest do
   alias AlterneraProxy.Assistant.Backends
   alias AlterneraProxy.SystemSettings
 
-  @path "/settings?settings_tab=user"
+  @path "/settings?settings_tab=assistant"
   @card "#settings-assistant-card"
   @form "#settings-assistant-form"
 
@@ -48,7 +48,11 @@ defmodule AlterneraProxyWeb.SettingsUserTabAssistantTest do
 
     test "does not see it while the assistant is switched off", %{conn: conn} do
       SystemSettings.put_test_override(:assistant, %{enabled: false})
-      {:ok, view, _html} = live(conn, @path)
+      # The page is not offered: the link opens Preferences.
+      {:ok, view, _html} =
+        conn |> live(@path) |> follow_redirect(conn, "/settings?settings_tab=preferences")
+
+      refute has_element?(view, "#settings-nav-assistant")
       refute has_element?(view, @card)
     end
 
@@ -122,7 +126,11 @@ defmodule AlterneraProxyWeb.SettingsUserTabAssistantTest do
     end
 
     test "does not see the card while no backend is offered to them", %{conn: conn} do
-      {:ok, view, _html} = live(conn, @path)
+      # The page is not offered: the link opens Preferences.
+      {:ok, view, _html} =
+        conn |> live(@path) |> follow_redirect(conn, "/settings?settings_tab=preferences")
+
+      refute has_element?(view, "#settings-nav-assistant")
       refute has_element?(view, @card)
     end
 

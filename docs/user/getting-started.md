@@ -36,7 +36,7 @@ form is described in full under
 
 After that, `/sign-in` asks for the username or email and the password,
 and you land on your account's default tenant. Changing your password
-from [**Settings → Security**](app:/settings?settings_tab=security)
+from [**Settings → Password**](app:/settings?settings_tab=password)
 signs you out of every session, including the current one. With the
 `multi_user` gate and email enabled, **Forgot your password?** emails a
 reset link ([resetting a forgotten password](admin-users-and-tenants.md#resetting-a-forgotten-password)).
@@ -133,7 +133,7 @@ and the links [**Live**](app:/monitor) (the monitor),
 labels collapse to icons; hover for the name.
 
 **Admin** opens your current [tenant's page](app:/tenants/{tenant}) (its
-pages need a tenant admin), or the [Admin Panel](app:/admin) for a super
+pages need a tenant admin), or the [Admin page](app:/admin) for a super
 admin on an installation with the `super_admin_bypass` gate; without a
 current tenant the link is not shown. The links keep the current page's
 query string, which is how a tenant chosen for one browser tab follows

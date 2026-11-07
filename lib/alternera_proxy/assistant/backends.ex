@@ -24,7 +24,7 @@ defmodule AlterneraProxy.Assistant.Backends do
   ## Sources
 
   The functions that read a backend's settings come in two forms: the
-  one-argument form reads the installation's (Admin → System), the form
+  one-argument form reads the installation's (Admin → Assistant), the form
   that takes a `t:source/0` reads `:installation` or `{:tenant, tenant_id}`,
   a tenant's own API backend (`AlterneraProxy.Assistant.TenantConfig`). A
   tenant has no coding agent of its own.
@@ -220,7 +220,7 @@ defmodule AlterneraProxy.Assistant.Backends do
 
   @doc """
   The reasoning levels a conversation on `id` may pick, as `{value, label}`
-  in order: what the System tab offers as the installation's default and
+  in order: what the Admin Assistant page offers as the installation's default and
   the sidebar as the conversation's. Empty for the coding agent.
   """
   @spec efforts(String.t()) :: [{String.t(), String.t()}]
@@ -252,7 +252,7 @@ defmodule AlterneraProxy.Assistant.Backends do
   end
 
   @doc """
-  The models the provider of `id` offers, for the System tab's **Fetch
+  The models the provider of `id` offers, for the Admin Assistant page's **Fetch
   models**, read with the saved settings: an API backend asks its own API;
   the coding agent, which has no list of its own but takes any full model
   id, asks the Anthropic API when an Anthropic key is set, and otherwise

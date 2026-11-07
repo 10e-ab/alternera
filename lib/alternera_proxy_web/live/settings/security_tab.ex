@@ -1,7 +1,9 @@
 defmodule AlterneraProxyWeb.Settings.SecurityTab do
   @moduledoc """
-  Security settings tab for Settings.
-  Handles password change, email change and SSL certificate download.
+  The Settings page's sign-in pages (`page`): **Password** (`password`) and
+  **Email address** (`email`, with `:multi_user` only, as the
+  `:change_email` action is gated). Both are explicit forms with a button:
+  each asks for the current password, so neither saves on change.
 
   ## Email change with email disabled
 
@@ -31,6 +33,7 @@ defmodule AlterneraProxyWeb.Settings.SecurityTab do
     socket =
       socket
       |> assign(:current_user, assigns.current_user)
+      |> assign(:page, Map.get(assigns, :page, "password"))
       |> maybe_initialize()
 
     {:ok, socket}

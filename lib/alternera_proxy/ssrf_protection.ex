@@ -49,7 +49,7 @@ defmodule AlterneraProxy.SsrfProtection do
   @doc """
   The hosts exempt from the address check: the configured list
   (`:ssrf_connect_allowlist`, `SSRF_CONNECT_ALLOWLIST`) and, while the
-  `:multi_user` licensing gate is on, the list saved on Admin → System
+  `:multi_user` licensing gate is on, the list saved on Admin → Allowed addresses
   (`AlterneraProxy.SsrfAllowlist.effective/0`). No database read: the
   saved list is a `:persistent_term` snapshot. Every caller that dials or
   checks a target passes this as `:allowlist`.
@@ -307,7 +307,7 @@ defmodule AlterneraProxy.SsrfProtection do
 
   # Whether the host is on the allowlist, compared as written but without
   # case: DNS names are case-insensitive, so `Mule.local` is the name a
-  # `mule.local` entry allows (the Admin → System card saves entries in
+  # `mule.local` entry allows (the Admin → Allowed addresses page saves entries in
   # lowercase), and an IP literal has no case to differ in.
   defp allowed_by_config?(host, opts) do
     host = String.downcase(host)

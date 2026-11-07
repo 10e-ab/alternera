@@ -1,12 +1,13 @@
 defmodule AlterneraProxyWeb.Settings.UserTab do
   @moduledoc """
-  User personal preferences tab for Settings.
-  Handles timezone selection, auto-pause preference, the layout pipelines
-  and tests open in (`default_editor_layout`), and theme toggle.
+  The Settings page's Preferences and Assistant pages (`page`). Preferences
+  holds the timezone and the layout pipelines and tests open in
+  (`default_editor_layout`) under **Display**, with the theme toggle, and
+  the two pauses of live updates under **Live updates**.
 
   A user the assistant is offered to in their current tenant
-  (`AlterneraProxy.Assistant.Access.offered?/2`) also gets the **Assistant**
-  card. It picks the user's backend (spec 059, `assistant_backend`): the
+  (`AlterneraProxy.Assistant.Access.offered?/2`, `assistant_page?/1`) also
+  has the **Assistant** page. It picks the user's backend (spec 059, `assistant_backend`): the
   default (nil: the tenant's, else the installation's) or one of the
   backends offered to them there (`Access.usable/2`); a stored choice that
   is not offered stays listed, marked, so a save does not silently drop it.
@@ -15,7 +16,7 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
   the pipeline editor's Suggest (`pipeline_suggestions`,
   `Assistant.Completion`), which the tenant's switch overrides.
 
-  Both cards save on change, as the theme does: every change writes the
+  Both pages save on change, as the theme does: every change writes the
   card's fields at once and shows **Saved** in its header (an error is a
   toast and is logged). The fields are `AlterneraProxyWeb.Components.SettingRow`
   rows with nothing marked changed, since nothing waits to be saved.
@@ -51,6 +52,7 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
     socket =
       socket
       |> assign(:current_user, assigns.current_user)
+      |> assign(:page, Map.get(assigns, :page, "preferences"))
       |> maybe_initialize(assigns)
 
     {:ok, socket}
@@ -80,8 +82,11 @@ defmodule AlterneraProxyWeb.Settings.UserTab do
     end
   end
 
-  # Whoever the assistant is offered to in their current tenant.
-  defp assistant_card?(user), do: Access.offered?(user, user.current_tenant_id)
+  @doc "Whether `user` has the Assistant page: the assistant is offered to them in their current tenant."
+  @spec assistant_page?(map()) :: boolean()
+  def assistant_page?(user), do: Access.offered?(user, user.current_tenant_id)
+
+  defp assistant_card?(user), do: assistant_page?(user)
 
   defp assistant_params(user) do
     %{

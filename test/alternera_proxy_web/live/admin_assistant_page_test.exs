@@ -1,12 +1,12 @@
-defmodule AlterneraProxyWeb.AdminSystemTabAssistantTest do
+defmodule AlterneraProxyWeb.AdminAssistantPageTest do
   @moduledoc """
-  The "Assistant" card on Admin → System (spec 057, C2, C6 narrowed by D5):
+  The "Assistant" card on Admin → Assistant (spec 057, C2, C6 narrowed by D5):
   what detection found, the installation switch, the retention and (spec
-  059) the backends with their keys and the default backend. The tab shows
+  059) the backends with their keys and the default backend. The page shows
   when `:multi_user` is licensed, or when the `:assistant` gate is licensed
   (no coding agent needed: an API backend can run without it); in the second
-  case a super admin without `:super_admin_bypass` is admitted to that tab
-  only. The Email card stays on `:multi_user`.
+  case a super admin without `:super_admin_bypass` is admitted to the System pages
+  only. The Email page stays on `:multi_user`.
   """
 
   # async: false — the save test writes the singleton installation_settings
@@ -23,7 +23,7 @@ defmodule AlterneraProxyWeb.AdminSystemTabAssistantTest do
   alias AlterneraProxy.Licensing
   alias AlterneraProxy.SystemSettings
 
-  @path "/admin?admin_tab=system"
+  @path "/admin?admin_tab=assistant"
   @card "#system-assistant-card"
   @form "#system-assistant-form"
 
@@ -50,7 +50,7 @@ defmodule AlterneraProxyWeb.AdminSystemTabAssistantTest do
       {:ok, view, _html} = live(conn, @path)
 
       assert has_element?(view, @card)
-      assert has_element?(view, "#system-email-card")
+      assert has_element?(view, "#admin-nav-assistant[aria-current='page']")
       assert has_element?(view, "#system-assistant-detection", Availability.executable())
       assert has_element?(view, "#system-assistant-enabled:not([disabled])")
       assert has_element?(view, "#system-assistant-retention-days")
@@ -128,14 +128,16 @@ defmodule AlterneraProxyWeb.AdminSystemTabAssistantTest do
   end
 
   describe "C6: a super admin without the bypass" do
-    test "gets the System tab alone with multi_user", %{conn: conn} do
+    test "gets the System pages alone with multi_user", %{conn: conn} do
       features(%{super_admin_bypass: false, multi_user: true, assistant: true})
 
       {:ok, view, _html} = live(conn, @path)
 
-      assert has_element?(view, "#system-tab")
       assert has_element?(view, @card)
-      refute has_element?(view, "#admin-tabs [data-tab-item][phx-value-tab='tenants']")
+      assert has_element?(view, "#admin-nav-email")
+      assert has_element?(view, "#admin-nav-allowed_addresses")
+      refute has_element?(view, "#admin-nav-tenants")
+      refute has_element?(view, "#admin-nav-license")
       assert {:error, {:redirect, %{to: "/"}}} = live(conn, "/admin?admin_tab=tenants")
     end
 

@@ -147,7 +147,7 @@ defmodule AlterneraProxy.Mcp.AdminTools do
       Create a new user account. Requires super_admin role.
 
       The user receives an email confirmation link when email is enabled
-      under Admin → System; with email off no mail is sent.
+      under Admin → Email; with email off no mail is sent.
       Returns the created user's ID, email, and admin status.
       """
 

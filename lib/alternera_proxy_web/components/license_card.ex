@@ -350,13 +350,15 @@ defmodule AlterneraProxyWeb.Components.LicenseCard do
     """
   end
 
-  defp state_label(:none), do: "Free mode"
-  defp state_label(:configured), do: "Licensed by configuration"
-  defp state_label(:valid), do: "Licensed"
-  defp state_label(:expiring), do: "Expiring"
-  defp state_label(:grace), do: "In grace period"
-  defp state_label(:expired), do: "Expired"
-  defp state_label(:invalid), do: "Key rejected"
+  @doc "The licence state in a few words, as the card's badge says it."
+  @spec state_label(atom()) :: String.t()
+  def state_label(:none), do: "Free mode"
+  def state_label(:configured), do: "Licensed by configuration"
+  def state_label(:valid), do: "Licensed"
+  def state_label(:expiring), do: "Expiring"
+  def state_label(:grace), do: "In grace period"
+  def state_label(:expired), do: "Expired"
+  def state_label(:invalid), do: "Key rejected"
 
   defp state_color(:none), do: "gray"
   defp state_color(:configured), do: "green"

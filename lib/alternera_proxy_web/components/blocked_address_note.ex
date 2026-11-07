@@ -13,11 +13,11 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNote do
 
   Whether the host is already allowed is read from the effective list
   (`SsrfProtection.allowlist/0`: the configured hosts plus, while the
-  `:multi_user` gate counts it, the list saved on Admin → System). How to
+  `:multi_user` gate counts it, the list saved on Admin → Allowed addresses). How to
   add it depends on that gate (`SsrfAllowlist.saved_counts?/0`):
 
     * counted: the first fix is the **Allowed upstream addresses** card on
-      Admin → System, linked, which applies at once; the
+      Admin → Allowed addresses, linked, which applies at once; the
       `SSRF_CONNECT_ALLOWLIST` line follows as the alternative that needs
       a restart;
     * not counted: the `SSRF_CONNECT_ALLOWLIST` line and a restart only.
@@ -75,7 +75,7 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNote do
   alone, without a licensing check, as `AlterneraProxyWeb.Plugs.RequireOperator`
   reads it. Allowing a host means editing the proxy's environment and
   restarting it, or, while the `:multi_user` gate is on, the card on
-  Admin → System; either is the operator's job on every tier.
+  Admin → Allowed addresses; either is the operator's job on every tier.
   """
   @spec operator?(map() | nil) :: boolean()
   def operator?(%{is_super_admin: true}), do: true
@@ -286,13 +286,13 @@ defmodule AlterneraProxyWeb.Components.BlockedAddressNote do
                 Add the host it was going to under
               <% end %>
               <.link
-                navigate="/admin?admin_tab=system#system-ssrf-allowlist-card"
+                navigate="/admin?admin_tab=allowed_addresses"
                 id={"#{@id}-card-link"}
                 class="font-medium text-blue-600 dark:text-blue-400 hover:underline"
               >
-                Allowed upstream addresses
+                Allowed addresses
               </.link>
-              on Admin → System; it applies at once.
+              on Admin → Allowed addresses; it applies at once.
             </p>
             <%= if @env_line do %>
               <p>

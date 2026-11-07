@@ -32,7 +32,7 @@ account can reach.
   a warning. The X acknowledges the row for every super admin. It updates
   live: a notification raised or cleared by a monitor appears without a
   reload.
-- [**Admin Panel → Notifications**](app:/admin?admin_tab=notifications) —
+- [**Admin → Notifications**](app:/admin?admin_tab=notifications) —
   the **Installation-wide** list holds all of them, including acknowledged
   and recovered ones, with the message, when it was created, recovered and
   acknowledged (and by whom), and a link where the producer offered one;

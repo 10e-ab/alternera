@@ -165,8 +165,8 @@ button is **Add/Invite Member**:
 - An address that belongs to an existing account is added at once, with
   no email. If that account never confirmed its address it shows as
   **Unverified**, and **Resend invitation email** sends it a link.
-- When email is enabled (the Admin Panel's
-  [**System**](app:/admin?admin_tab=system) tab), an unknown address
+- When email is enabled (the Admin page's
+  [**Email**](app:/admin?admin_tab=email) page), an unknown address
   creates the account with a random password and sends two emails: the
   ordinary **Confirm your email address** message that every new account
   gets, and **You've been invited to Alternera Proxy** with a **Set Up

@@ -73,13 +73,13 @@ defmodule AlterneraProxy.Proxy.ReverseSiteUpstreamHostTest do
       assert upstream_host_messages(error) == [@private]
     end
 
-    test "names Admin → System while the multi_user gate is on", %{tenant: tenant} do
+    test "names Admin → Allowed addresses while the multi_user gate is on", %{tenant: tenant} do
       Licensing.put_test_override(:features, %{reverse_proxy: true, multi_user: true})
       assert {:error, error} = create_site(tenant, "10.0.0.5")
 
       assert upstream_host_messages(error) == [
                "is a loopback, private or reserved address; the operator of this " <>
-                 "installation has to allow it (Admin → System, or SSRF_CONNECT_ALLOWLIST)"
+                 "installation has to allow it (Admin → Allowed addresses, or SSRF_CONNECT_ALLOWLIST)"
              ]
     end
 

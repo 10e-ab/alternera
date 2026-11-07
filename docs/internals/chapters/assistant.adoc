@@ -29,14 +29,14 @@ for their current tenant. Three layers must all allow:
   offered to this user in this tenant.
 
 `Availability.enabled?/0` is the installation's own answer (licensed,
-switched on, a backend usable on the installation), which the System tab
+switched on, a backend usable on the installation), which the Admin Assistant page
 shows; nothing that decides for a user asks it.
 
 [cols="1,2"]
 |===
 | Module | Role
 
-| `Assistant.Availability` | Detection of the coding agent: `init/0` (called from `Application.start/2` beside `InstanceIdentity.init/0`) looks for the executable (`config :alternera_proxy, :assistant_executable`, else `claude` on `PATH`), runs it with `--version` and stores the outcome in `persistent_term`, with whether the proxy runs in a container (`in_container?/0`: `/.dockerenv` or `/run/.containerenv` exists). A path a super admin stored on the System tab (`backends["claude_code"]["executable"]`) cannot be read before the Repo starts, so a one-shot task right after the Repo (`apply_stored_path/0`) detects again with it; the configuration's path wins over it. `redetect/0` detects again on demand (the System tab's **Detect again**, and a saved path, which the tab first checks with `detect/1`: it must be absolute and answer `--version`).
+| `Assistant.Availability` | Detection of the coding agent: `init/0` (called from `Application.start/2` beside `InstanceIdentity.init/0`) looks for the executable (`config :alternera_proxy, :assistant_executable`, else `claude` on `PATH`), runs it with `--version` and stores the outcome in `persistent_term`, with whether the proxy runs in a container (`in_container?/0`: `/.dockerenv` or `/run/.containerenv` exists). A path a super admin stored on the Admin Assistant page (`backends["claude_code"]["executable"]`) cannot be read before the Repo starts, so a one-shot task right after the Repo (`apply_stored_path/0`) detects again with it; the configuration's path wins over it. `redetect/0` detects again on demand (the Admin Assistant page's **Detect again**, and a saved path, which the page first checks with `detect/1`: it must be absolute and answer `--version`).
 | `Assistant.Conversation`, `Assistant.Message` | Ash resources of the `AlterneraProxy.Assistant` domain, tables `assistant_conversations` and `assistant_messages`. A conversation belongs to a user and works in one tenant; its messages are the transcript, one row per event, ordered by a per-conversation `seq` that `Changes.AssignSeq` assigns as the highest stored plus one (a unique index backs it).
 | `Assistant.Conversations` | Start, list, delete; lookup-or-start of a conversation's server; the retention sweep.
 | `Assistant.ConversationServer` | One process per active conversation: runs its turns one at a time, writes the rows, holds the open permission card, broadcasts to the sidebars.
@@ -357,8 +357,8 @@ warning.
 | `openai_api` | API | switched on, a model set, and a key set, or a base URL on the loopback (a local Ollama needs none), or at `host.docker.internal` in a container
 |===
 
-The installation's settings (`SystemSettings.assistant/0`, Admin → System
-→ Assistant) hold each backend's switch and config (`backends`, a map of
+The installation's settings (`SystemSettings.assistant/0`, Admin →
+Assistant) hold each backend's switch and config (`backends`, a map of
 id to config: `model`, `effort`, `base_url`), the `default_backend`, and
 the two API keys, Vault-encrypted in the `installation_settings` row like
 the SMTP password. `ASSISTANT_PROVIDER_API_KEY` and
@@ -376,7 +376,7 @@ for its backend (`backends[id]["models"]`, `Backends.models/1`), stored as
 sidebar's picker; allowed during a turn, applied from the next one).
 `Backends.effective_model/2` uses it while the list still has it, else
 the backend's default: the CLI gets `--model <name>`, an API backend's
-request names it. The System tab's **Fetch models** fills the list from
+request names it. The Admin Assistant page's **Fetch models** fills the list from
 the provider (`Backends.fetch_models/1`: `Agent.Api.list_models/1`, a
 `GET` of the Anthropic API's `/v1/models` or an OpenAI-compatible
 `/models`, with no redirect followed; the coding agent uses the Anthropic
@@ -387,7 +387,7 @@ A conversation's reasoning level works the same way: `Conversation.effort`,
 set through `ConversationServer.set_effort/3` from the sidebar's
 **Reasoning** select, among `Backends.efforts/1` for its backend (Anthropic
 `low` to `max`, sent as `output_config.effort`; OpenAI-compatible `none` to
-`high`, sent as `reasoning_effort`; none for the CLI). The System tab's
+`high`, sent as `reasoning_effort`; none for the CLI). The Admin Assistant page's
 **Effort** and **Reasoning** selects offer the same lists as the
 installation's default (`backends[id]["effort"]`), and
 `Backends.effective_effort/2` replaces that default with the
@@ -757,7 +757,7 @@ and passes after.
 [[assistant-recording]]
 === Recording the assistant's model calls
 
-Admin → System → Assistant, **Record the assistant's model calls**, stores
+Admin → Assistant, **Record the assistant's model calls**, stores
 one tenant id (`installation_settings.assistant_record_tenant_id`,
 `SystemSettings.assistant/0`'s `record_tenant_id`; nil is off). An API
 backend's model call for a conversation in that tenant, a turn's and the

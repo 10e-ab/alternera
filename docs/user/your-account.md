@@ -2,36 +2,48 @@
 title: Your account
 section: Basics
 order: 8
-summary: Personal preferences, your password, your API keys and the certificates to install, all on the Settings page.
+summary: Your preferences, your sign-in and API keys, and the certificates to install, all on the Settings page.
 verified: "0.1.0"
 ---
 
 The [**Settings**](app:/settings) page holds what belongs to you rather
-than to a tenant: display preferences, your password and email address,
-the API keys you own and the CA to install on your machines, on four
-tabs: [**Personal Settings**](app:/settings?settings_tab=user),
-[**Security**](app:/settings?settings_tab=security),
-[**Your API keys**](app:/settings?settings_tab=api) and
-[**Certificates to install**](app:/settings?settings_tab=certificates). Your
-name is not editable here: an installation administrator changes it on
-[the user's page](admin-users-and-tenants.md#a-users-page). Tenant-wide
-settings are on the tenant's own page; see
-[tenant settings](tenant-settings.md).
+than to a tenant, and follows you across tenants. A list down the left
+side, a menu above the page on a phone, groups its pages:
 
-## Personal settings
+- **You:** [**Preferences**](app:/settings?settings_tab=preferences) and,
+  when the assistant is offered to you,
+  [**Assistant**](app:/settings?settings_tab=assistant).
+- **Sign-in:** [**Email address**](app:/settings?settings_tab=email),
+  [**Password**](app:/settings?settings_tab=password) and
+  [**Your API keys**](app:/settings?settings_tab=api).
+- **Your machines:**
+  [**Certificates to install**](app:/settings?settings_tab=certificates).
 
-### Timezone and monitor pausing
+The line under the page title shows your email address, how many API
+keys you have and how many tenants you belong to; each opens where
+those are. The tenant count opens the current tenant's page when you
+administer it.
 
-The [**Personal Preferences**](app:/settings?settings_tab=user) card has
-four settings. Each is saved the moment you change it, and **Saved**
-shows in the card's header; there is no Save button. A failed save says
-so in a message and leaves the stored value as it was. Each setting has
-one line of help under it, and **More** opens the rest where there is
-more to say.
+Your name is not editable here: an installation administrator changes
+it on [the user's page](admin-users-and-tenants.md#a-users-page).
+Tenant-wide settings are on the tenant's own page; see
+[tenant settings](tenant-settings.md). A link to the page's old tabs
+still works: **Personal Settings** opens Preferences and **Security**
+opens Password.
+
+## Preferences
+
+[**Preferences**](app:/settings?settings_tab=preferences) has four
+settings and the theme, under **Display** (timezone, editor layout and
+theme) and **Live updates** (the two pauses). Each setting is saved the
+moment you change it, and **Saved** shows in the card's header; there is
+no Save button. A failed save says so in a message and leaves the stored
+value as it was. Each setting has one line of help under it, and
+**More** opens the rest where there is more to say.
 
 | Setting | Effect |
 |---|---|
-| **Display timezone** | Timestamps in tables — monitor rows, search results, connections, executions, your API keys' expiry — are shown in this timezone, and column headers name its abbreviation. The list is a fixed set of about eighty zones. Dates on the Certificates to install tab and a key's creation date stay in UTC. |
+| **Display timezone** | Timestamps in tables — monitor rows, search results, connections, executions, your API keys' expiry — are shown in this timezone, and column headers name its abbreviation. The list is a fixed set of about eighty zones. Dates on the Certificates to install page and a key's creation date stay in UTC. |
 | **Default editor layout** | The layout pipelines and tests open in: **Horizontal**, **Vertical**, **Parallel** or **Text**. Not set by default: pipelines open on the canvas, in the orientation last used in this browser, and tests in Parallel. It applies when the address names no layout, so the layout you pick while working still goes with you; saving a new default clears that pick. Where an item does not offer the layout, as for a new pipeline or an earlier revision, it opens on the canvas. |
 | **Pause live updates when expanding rows** | Off by default. On the monitor, expanding a row pauses the live stream and collapsing the last expanded row resumes it, so the row you are reading does not scroll away. |
 | **Pause live updates when the window loses focus** | On by default. A hidden browser tab always pauses the monitor; this also pauses it when the window loses focus while it stays visible, as on a second monitor, and resumes when focus returns. On a multi-monitor setup, where the browser stays visible while another window has the focus, it may not catch every change of focus. |
@@ -41,30 +53,72 @@ Both pause preferences are described from the monitor's side under
 
 ### Light and dark theme
 
-**Theme** below the settings has three buttons: light, dark and
+**Theme** under Display has three buttons: light, dark and
 system (follows the OS setting). The choice is stored in the browser,
-not in your account, and this card is the only place to change it.
+not in your account, and this page is the only place to change it.
 
-### Assistant
+## Assistant
 
 When the [assistant](assistant.md) is offered to you in your current
-tenant, the [**Personal Settings**](app:/settings?settings_tab=user) tab
-also has an **Assistant** card. **Backend** is the [backend](assistant.md#backends)
-your new conversations run on, among those offered to you; a
+tenant, Settings also has an
+[**Assistant**](app:/settings?settings_tab=assistant) page. **Backend** is
+the [backend](assistant.md#backends) your new conversations run on, among those offered to you; a
 conversation keeps the backend it started on. **Suggest in the Text
 layouts of pipelines and tests** lets you turn off, for yourself, the
 suggestions at the cursor that send the text around it to your API
 backend; the tenant can turn them off for everyone. Like the
 preferences, each change is saved at once and **Saved** shows in the
 card's header. The folders the assistant's coding agent may work in are the
-installation's, set on the Admin Panel's System tab; see
+installation's, set on the Admin page's
+[Assistant](admin-users-and-tenants.md#assistant) page; see
 [files and commands](assistant.md#files-and-commands).
 
-## Security
+## Email address [pro]
 
-### Changing your password
+Changing your email needs the `multi_user` gate: without it the
+installation has one user, who signs in with the username `admin`, and
+the page is not shown. Your email address is your login, so
+[**Email address**](app:/settings?settings_tab=email) asks for
+the **New Email Address** and your **Current Password** ("Current
+password is incorrect" otherwise), and changes nothing until you press
+its button. A blank address or one without `@`
+is refused, and you can ask once a minute ("Wait a minute before
+requesting another email change"), since what you type here decides
+where the application sends mail.
 
-[**Change Password**](app:/settings?settings_tab=security) takes your
+What happens next depends on whether the installation sends email (the
+Admin page's [**Email**](app:/admin?admin_tab=email) page; see
+[what turning email off changes](admin-users-and-tenants.md#what-turning-email-off-changes)):
+
+- **Email off.** The button reads **Change Email Address** and the
+  change applies at once: the new address is your login as soon as the
+  password is accepted, the page toasts "Email address changed to …" and
+  shows the new address, and you stay signed in. Check the address before
+  you submit: a typo becomes your login, and only a super admin can
+  correct it from your user page.
+- **Email enabled.** The button reads **Send Confirmation Link** and
+  nothing changes yet. A confirmation link goes to the new address, and
+  only clicking it moves your login; until then you sign in with the old
+  address, so a typo costs nothing. The page says which address the link
+  went to. Your current address gets a notice too: the change needs
+  your password, so a notice you did not ask for means someone else
+  knows it. Change your password and tell an administrator.
+
+An installation licensed after running without a key still has the
+seeded address `admin@example.com` on its admin, which is nobody's
+mailbox, so replace it here. The username `admin` keeps working until
+the address has changed (confirmed, when email is enabled); see
+[licensing an installation](admin-users-and-tenants.md#licensing-an-installation).
+
+Where the installation's mail server does not deliver, the link never
+arrives and this page cannot finish the change. A super admin on a
+licensed installation can instead use **Edit** under **User Details** on
+[their own page under Admin](admin-users-and-tenants.md#a-users-page),
+which writes the new address at once, unconfirmed.
+
+## Password
+
+[**Password**](app:/settings?settings_tab=password) takes your
 **Current Password**, a **New Password** of at least 8 characters and
 **Confirm New Password**. A wrong current password answers "Current
 password is incorrect". The change applies to the web application login
@@ -80,49 +134,6 @@ link is absent: ask a super admin to set a new password for you
 ([setting a user's password](admin-users-and-tenants.md#setting-a-users-password)).
 You sign in with the one they give you and are asked to replace it at
 once.
-
-### Changing your email [pro]
-
-Changing your email needs the `multi_user` gate: without it the
-installation has one user, who signs in with the username `admin`, and
-the card is not shown. Your email address is your login, so
-[**Change Email Address**](app:/settings?settings_tab=security) asks for
-the **New Email Address** and your **Current Password** ("Current
-password is incorrect" otherwise). A blank address or one without `@`
-is refused, and you can ask once a minute ("Wait a minute before
-requesting another email change"), since what you type here decides
-where the application sends mail.
-
-What happens next depends on whether the installation sends email (the
-**Email** card of the Admin Panel's
-[**System**](app:/admin?admin_tab=system) tab; see
-[what turning email off changes](admin-users-and-tenants.md#what-turning-email-off-changes)):
-
-- **Email off.** The button reads **Change Email Address** and the
-  change applies at once: the new address is your login as soon as the
-  password is accepted, the card toasts "Email address changed to …" and
-  shows the new address, and you stay signed in. Check the address before
-  you submit: a typo becomes your login, and only a super admin can
-  correct it from your user page.
-- **Email enabled.** The button reads **Send Confirmation Link** and
-  nothing changes yet. A confirmation link goes to the new address, and
-  only clicking it moves your login; until then you sign in with the old
-  address, so a typo costs nothing. The card says which address the link
-  went to. Your current address gets a notice too: the change needs
-  your password, so a notice you did not ask for means someone else
-  knows it. Change your password and tell an administrator.
-
-An installation licensed after running without a key still has the
-seeded address `admin@example.com` on its admin, which is nobody's
-mailbox, so replace it here. The username `admin` keeps working until
-the address has changed (confirmed, when email is enabled); see
-[licensing an installation](admin-users-and-tenants.md#licensing-an-installation).
-
-Where the installation's mail server does not deliver, the link never
-arrives and this card cannot finish the change. A super admin on a
-licensed installation can instead use **Edit** under **User Details** on
-[their own page in the Admin Panel](admin-users-and-tenants.md#a-users-page),
-which writes the new address at once, unconfirmed.
 
 ## Your API keys
 
@@ -140,12 +151,12 @@ the rules and a recipe for a CI job are under
 
 ## Certificates to install
 
-The [**Certificates to install**](app:/settings?settings_tab=certificates) tab
+The [**Certificates to install**](app:/settings?settings_tab=certificates) page
 gives you the current tenant's certificate authority, which your clients
 must trust for intercepted HTTPS; how to install it is under
 [trusting the tenant CA](connecting-clients.md#trusting-the-tenant-ca).
 
-The tab shows the tenant's active CA with its **Valid Until** date, the
+The page shows the tenant's active CA with its **Valid Until** date, the
 first 32 characters of its fingerprint, and a **Download CA** button that
 serves it as `<name>-CA.pem`. If the tenant has no active CA, a card says
 **No active CA — HTTPS interception disabled** and links to the tenant's
@@ -169,7 +180,7 @@ button that downloads them as one `domain-certificates-<id>.pem`. In
 **Domain Certificate Bundle** card's **Download Bundle**
 (`domain-certificates-bundle.pem`) holds only the certificates of the
 recorded hosts. Bundles cover hosts already reached through the proxy
-and are counted when the tab opens, so download again after visiting new
+and are counted when the page opens, so download again after visiting new
 hosts. The downloads follow the tenant the page is showing, so they work
 on a Settings page opened for any tenant you are a member of; one you
 cannot reach is refused and returns you to the page.

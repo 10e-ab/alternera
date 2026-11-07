@@ -190,7 +190,7 @@ the proxy for them as `localhost`, and every upstream dial goes through
 `SsrfProtection.resolve_connection/3`, which refuses loopback,
 private and link-local addresses unless the requested host name is in
 `:ssrf_connect_allowlist` or, with the `multi_user` gate, on the list saved
-on Admin → System. The match is on the name as written, ignoring case,
+on Admin → Allowed addresses. The match is on the name as written, ignoring case,
 before any resolution. `config/dev.exs` and `config/test.exs` list `localhost` and
 `127.0.0.1`; `config/config.exs` leaves the list empty, so a release
 target, the local target of a release included, needs

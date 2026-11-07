@@ -233,7 +233,7 @@ senders deliver through `AlterneraProxy.Email.deliver/1`, which hands the
 stored SMTP settings to Swoosh per call and returns
 `{:error, :email_disabled}` when email is off.
 
-The same row holds the SSRF allowlist entered on the System tab
+The same row holds the SSRF allowlist entered on Admin → Allowed addresses
 (`ssrf_allowlist`, written by `SystemSettings.put_ssrf_allowlist/1`, which
 refuses without the `multi_user` gate). Unlike email it is read on every
 upstream dial, so the dial never reads the row:
@@ -1064,9 +1064,9 @@ off — the Free edition — `pro?()` is `false`, `license/0` is `nil` and
 refuses every key with `:free_edition`, and the loader never reads the
 store beyond one boot-time check that logs a warning if a key is stored
 there. The web layer follows the same predicate: the tenant page's
-Overview renders no licence card, the admin panel has no
-License tab (a direct `?admin_tab=license` lands on the default tab, as
-`?admin_tab=system` does without `:multi_user`), the first-run setup page
+Overview renders no licence card, the Admin page has no
+License page (a direct `?admin_tab=license` lands on the first page shown,
+as `?admin_tab=email` does without `:multi_user`), the first-run setup page
 asks for no key, and the user guide is shown without its gated sections
 (<<web-application>>). The free features and an explicit `:features`
 override apply in both editions.

@@ -396,7 +396,7 @@ tenant has no active [tenant CA](#tenant-ca).
 A change applies at once, and connections the proxy already holds open
 under the trust it takes away are retired as for a change of mode. Only
 a tenant admin can change either list; other members see them read-only.
-On an installation without the Admin Panel (the Free edition) a super
+On an installation without the Admin page (the Free edition) a super
 admin sees the installation's own list here instead.
 
 A program reads and changes the same through the

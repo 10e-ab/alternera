@@ -66,7 +66,7 @@ defmodule AlterneraProxy.Assistant.Agent.Api do
 
   @doc """
   The ids of the models the provider offers with these settings, for the
-  System tab's **Fetch models**. Only `:api_key` and `:base_url` are read.
+  Admin Assistant page's **Fetch models**. Only `:api_key` and `:base_url` are read.
   """
   @callback list_models(config()) :: {:ok, [String.t()]} | {:error, term()}
 end

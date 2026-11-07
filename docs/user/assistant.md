@@ -25,8 +25,8 @@ The agent runs on one of three backends:
 | **Model provider API** | the proxy calls the model API of the coding agent's provider itself, with a built-in default model unless another is set | an API key from that provider |
 | **Chat completions API** | the proxy calls a chat completions API: a hosted service, a company gateway, or a model server on the proxy's own machine (`http://127.0.0.1:11434/v1`) | the service's key; a server on the proxy's own machine needs none, nor does one on the host of a proxy in a container (`http://host.docker.internal:11434/v1`) |
 
-A super admin sets up the installation's backends on the **Assistant**
-card of the [**System**](app:/admin?admin_tab=system) tab (on an
+A super admin sets up the installation's backends on the Admin page's
+[**Assistant**](app:/admin?admin_tab=assistant) page (on an
 installation with a single user, that card is on the tenant's
 [**Assistant**](app:/tenants/{tenant}?tenants_tab=assistant) page
 instead): the model, the default reasoning level (**Effort** for the
@@ -55,7 +55,7 @@ installation's key. A tenant can also bring API backends of its own,
 with its own keys; see [Tenant settings](#tenant-settings).
 
 Each user picks a backend in their own
-[**Settings**](app:/settings?settings_tab=user), among those offered to
+[**Settings**](app:/settings?settings_tab=assistant), among those offered to
 them in their current tenant; with none picked, the tenant's default is
 used, else the installation's. A conversation stays on the backend it
 started on, so a change applies to your next new conversation.
@@ -64,7 +64,7 @@ When the proxy runs in a container (Docker or Podman), the coding agent
 backend would start the program inside the container, not on the
 computer that hosts it, so the program, login and files on that computer
 are out of its reach. The backend is then off by default, unless the
-image ships the coding agent, and the System tab says why. Use an API
+image ships the coding agent, and the Admin Assistant page says why. Use an API
 backend instead, such as a model server on the host at
 `http://host.docker.internal:11434/v1`, or install the coding agent in
 the image and give it a login through the container's environment.
@@ -106,18 +106,18 @@ a line saying the agent now works from a summary.
 You see the sidebar in a tenant when all of these hold:
 
 - the assistant is on for the installation (the switch on the
-  [**System**](app:/admin?admin_tab=system) tab of the Admin Panel);
+  Admin page's [**Assistant**](app:/admin?admin_tab=assistant) page);
 - the tenant offers it, and to you: see
   [Tenant settings](#tenant-settings);
 - at least one backend is offered to you there: one of the tenant's own,
   or one of the installation's that it shares with tenants. For a super
   admin, every backend that is switched on and ready counts. For the
   coding agent, ready means the program was found on the machine (on the
-  proxy's `PATH`, or at the path set on the System tab) and is signed in
+  proxy's `PATH`, or at the path set on the Admin Assistant page) and is signed in
   as the operating-system user the proxy runs as; for an API backend,
   its key is set (and, for the chat completions one, a model).
 
-The System tab's **Assistant** card says, per backend, whether it is
+The Admin Assistant page says, per backend, whether it is
 ready and what it lacks. A newly installed coding agent is found with
 **Detect again** there, or at the next start of the proxy.
 
@@ -126,7 +126,7 @@ switched off, so an installation whose machine has the coding agent
 installed offers the sidebar to its super admins as soon as the proxy
 starts, including after an upgrade. Other users get it only once a
 backend is shared with them or their tenant adds its own. Turn the
-switch off on the System tab to keep the assistant away everywhere.
+switch off on the Admin Assistant page to keep the assistant away everywhere.
 
 ## Tenant settings
 
@@ -151,7 +151,7 @@ licence. Its **Settings** sub-tab holds the assistant's card:
 - **This tenant's own API backends**: the **Model provider API** and the
   **Chat completions API**, each with its own switch, API key, model,
   **Models members may pick**, default reasoning level and **Tools**
-  list, as on the System tab. A tenant's own backend is used instead of the
+  list, as on the Admin Assistant page. A tenant's own backend is used instead of the
   installation's of the same kind, and its usage is billed to the
   tenant's key. A key is stored encrypted and never shown again;
   **Remove the stored key** removes it. **Fetch models** reads the
@@ -170,7 +170,8 @@ A tenant's chat completions **Base URL** is an address the proxy
 connects to, so it is checked like a reverse site's upstream: a loopback
 or private address (a model server on the proxy's own machine or
 network) is allowed only once a super admin lists it under **Allowed
-upstream addresses** on the System tab, and a link-local or cloud
+upstream addresses** on the Admin
+[**Allowed addresses**](app:/admin?admin_tab=allowed_addresses) page, and a link-local or cloud
 metadata address never is. A stored key is sent only to the address it
 was entered for: moving the base URL to another host asks for the key
 again, or for **Remove the stored key**. The proxy reaches the server
@@ -334,7 +335,7 @@ Each conversation keeps its history, and the agent continues where it
 left off. The list in the sidebar starts a new conversation, switches to
 an earlier one, or deletes one; deleting removes its messages.
 Conversations unused for 30 days are removed by the hourly cleanup; the
-period is set on the [**System**](app:/admin?admin_tab=system) tab. The
+period is set on the Admin [**Assistant**](app:/admin?admin_tab=assistant) page. The
 coding agent also keeps its own copy of each conversation on the
 machine, which the proxy does not manage.
 
@@ -377,8 +378,8 @@ setting. The setting applies whichever backend a user picks.
 
 To see exactly what the assistant sends its model and what comes back, a
 super admin can have the proxy record it: tick **Record the assistant's
-model calls** on the **Assistant** card of the
-[**System**](app:/admin?admin_tab=system) tab and choose the **Tenant to
+model calls** on the Admin
+[**Assistant**](app:/admin?admin_tab=assistant) page and choose the **Tenant to
 record**. From then on each model call of the **Model provider API** and
 the **Chat completions API**, for a conversation in that tenant, goes
 through the proxy and appears in that tenant's
@@ -427,7 +428,7 @@ agent has the proxy's tools alone.
 By default the coding agent has no file or command tools either. A
 super admin can let it work on a project on the machine with **Works
 in** and **Extra folders** under the coding agent on the
-[**System**](app:/admin?admin_tab=system) tab's **Assistant** card (on
+Admin [**Assistant**](app:/admin?admin_tab=assistant) page (on
 an installation with a single user, the same card on the tenant's
 Assistant page). They are the installation's, not a user's, and are
 used in super admins' conversations only. The folder must exist and be
@@ -616,5 +617,5 @@ pipeline or test goes to that backend too (a value the tenant masks
 reads masked in a test's text, and goes masked). A tenant admin can turn
 Suggest off for the whole tenant (**Suggest in the Text layouts of
 pipelines and tests** on the tenant's Assistant card), and you can turn
-it off for yourself on the Assistant card of your own
-[**Settings**](app:/settings?settings_tab=user).
+it off for yourself on the Assistant page of your own
+[**Settings**](app:/settings?settings_tab=assistant).

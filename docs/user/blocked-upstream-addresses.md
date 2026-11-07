@@ -93,8 +93,8 @@ SSRF_CONNECT_ALLOWLIST=localhost,127.0.0.1,app.internal.example.com
 ```
 
 On an installation licensed for `multi_user`, a super admin can also add
-hosts without a restart on the **Allowed upstream addresses** card of the
-Admin Panel's [**System**](app:/admin?admin_tab=system) tab. The card
+hosts without a restart on the Admin page's
+[**Allowed addresses**](app:/admin?admin_tab=allowed_addresses) page. The page
 applies them at once on every instance and lists the environment's hosts
 beside them; see
 [allowed upstream addresses](admin-users-and-tenants.md#allowed-upstream-addresses).

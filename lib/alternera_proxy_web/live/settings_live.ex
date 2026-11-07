@@ -1,19 +1,33 @@
 defmodule AlterneraProxyWeb.SettingsLive do
   @moduledoc """
   The user's own Settings page: what belongs to the user rather than to a
-  tenant. Tenant-wide settings are on the tenant's page
-  (`AlterneraProxyWeb.TenantShowLive`).
+  tenant, and follows them across tenants. Tenant-wide settings are on the
+  tenant's page (`AlterneraProxyWeb.TenantShowLive`), installation-wide ones
+  on Admin (`AlterneraProxyWeb.AdminLive`).
 
-  The tab ids (`settings_tab=user|security|api|certificates`) are kept
-  as they were when the last two tabs were renamed, so links and
-  notifications that carry them still open the same tab.
+  A grouped side navigation (`AlterneraProxyWeb.Components.SideNav`, a select
+  on phones) picks the page, kept in `?settings_tab=`. `pages/0` lists them:
 
-  Tab components handle their own state and events:
-  - UserTab: personal preferences (timezone, auto-pause, theme), saved on change
-  - SecurityTab: password and email address
-  - UserApiTab ("Your API keys"): the user's own API keys
-  - CertificatesTab ("Certificates to install"): the tenant CA and the
-    certificates to install on the user's clients
+    * **You:** Preferences (`UserTab`, page `preferences`: time zone, editor
+      layout, theme and the two live-update pauses, saved on change) and
+      Assistant (`UserTab`, page `assistant`: the user's backend and
+      Suggest, saved on change; shown while the assistant is offered to the
+      user in their current tenant, `UserTab.assistant_page?/1`)
+    * **Sign-in:** Email address (`SecurityTab`, page `email`; shown with
+      `:multi_user`, as the `:change_email` action is gated), Password
+      (`SecurityTab`, page `password`) and Your API keys (`UserApiTab`)
+    * **Your machines:** Certificates to install (`CertificatesTab`)
+
+  The header's stat line shows the user's email, how many API keys they
+  have and how many tenants they belong to, each a way to its page.
+
+  ## Old links
+
+  The ids of the old tab bar still open where their content now is
+  (`legacy_page/1`): `user` opens Preferences and `security` opens Password.
+  `api` and `certificates` are still the ids of their pages. A page that
+  does not show, or an unknown id, opens Preferences. Every resolved id
+  replaces the URL's, so the address bar names the page shown.
   """
   use AlterneraProxyWeb, :live_view
   use AlterneraProxyWeb.PaletteAction
@@ -22,23 +36,42 @@ defmodule AlterneraProxyWeb.SettingsLive do
 
   import AlterneraProxyWeb.NotificationHelpers
 
+  import AlterneraProxyWeb.Components.SideNav, only: [side_nav: 1]
+  import AlterneraProxyWeb.Components.StatLine, only: [stat_line: 1]
+
+  alias AlterneraProxy.Accounts.ApiKey
+  alias AlterneraProxy.Accounts.TenantRole
+  alias AlterneraProxy.Policies.SuperAdminCheck
   alias AlterneraProxyWeb.Live.Hooks.VisibilityHook
+  alias AlterneraProxyWeb.Settings.UserTab
 
   on_mount {AlterneraProxyWeb.LiveUserAuth, :live_user_required}
 
   # Memory check interval
   @memory_check_interval 30_000
 
-  @doc "The settings tabs, in display order."
-  @spec tabs() :: [%{id: String.t(), label: String.t()}]
-  def tabs do
-    [
-      %{id: "user", label: "Personal Settings"},
-      %{id: "security", label: "Security"},
-      %{id: "api", label: "Your API keys"},
-      %{id: "certificates", label: "Certificates to install"}
-    ]
-  end
+  @default_page "preferences"
+
+  # {id, label, group}, in the side navigation's order.
+  @pages [
+    {"preferences", "Preferences", "You"},
+    {"assistant", "Assistant", "You"},
+    {"email", "Email address", "Sign-in"},
+    {"password", "Password", "Sign-in"},
+    {"api", "Your API keys", "Sign-in"},
+    {"certificates", "Certificates to install", "Your machines"}
+  ]
+
+  # The old tab bar's ids that are not page ids any more.
+  @legacy_pages %{"user" => "preferences", "security" => "password"}
+
+  @doc "The pages as `{id, label, group}`, in the side navigation's order."
+  @spec pages() :: [{String.t(), String.t(), String.t()}]
+  def pages, do: @pages
+
+  @doc "The page an old tab id opens: `user` is Preferences, `security` Password."
+  @spec legacy_page(String.t()) :: String.t()
+  def legacy_page(id), do: Map.get(@legacy_pages, id, id)
 
   @impl true
   def mount(params, _session, socket) do
@@ -48,14 +81,12 @@ defmodule AlterneraProxyWeb.SettingsLive do
     # read below is the fallback for a mount it left without one.
     tenant = socket.assigns[:current_tenant] || get_current_tenant(current_user)
 
-    # Read active tab from URL params, default to "user"
-    active_tab = Map.get(params, "settings_tab", "user")
+    shown = shown_pages(current_user)
+    active_tab = resolve_page(params["settings_tab"], shown)
 
     # Build current_uri from params to preserve query params from other pages
     url_params = Map.put(params, "settings_tab", active_tab)
     current_uri = build_settings_uri(url_params)
-
-    tabs = tabs()
 
     # Attach visibility hook for hibernation support
     socket =
@@ -84,9 +115,10 @@ defmodule AlterneraProxyWeb.SettingsLive do
       |> assign(:url_params, url_params)
       |> assign(:current_uri, current_uri)
       |> assign(:current_tenant, tenant)
-      |> assign(:tabs, tabs)
+      |> assign(:shown_pages, shown)
       |> assign(:active_tab, active_tab)
       |> assign(:is_super_admin, current_user.is_super_admin || false)
+      |> assign_header_counts()
 
     {:ok, socket}
   end
@@ -96,13 +128,16 @@ defmodule AlterneraProxyWeb.SettingsLive do
     # Check for tenant change from URL param (per-tab tenant support)
     socket = maybe_handle_tenant_change(socket, params)
 
-    # Handle URL parameter changes from push_patch
-    new_tab = Map.get(params, "settings_tab", "user")
+    # Which pages show follows the tenant (the assistant is offered per
+    # tenant), so it is read again per navigation.
+    shown = shown_pages(socket.assigns.current_user)
+    new_tab = resolve_page(params["settings_tab"], shown)
     url_params = Map.put(params, "settings_tab", new_tab)
     current_uri = build_settings_uri(url_params)
 
     socket =
       socket
+      |> assign(:shown_pages, shown)
       |> assign(:url_params, url_params)
       |> assign(:current_uri, current_uri)
 
@@ -110,9 +145,17 @@ defmodule AlterneraProxyWeb.SettingsLive do
       if new_tab != socket.assigns.active_tab do
         socket
         |> assign(:active_tab, new_tab)
+        |> assign_header_counts()
       else
         socket
       end
+
+    # An old id (`user`, `security`), a hidden page or an unknown one opened
+    # another page: the URL names the page shown.
+    socket =
+      if params["settings_tab"] && params["settings_tab"] != new_tab,
+        do: push_patch(socket, to: current_uri, replace: true),
+        else: socket
 
     {:noreply, socket}
   end
@@ -155,8 +198,9 @@ defmodule AlterneraProxyWeb.SettingsLive do
   end
 
   # Handle notifications from UserApiTab component
+  # A key created, regenerated or deleted changes the header's count.
   def handle_info({:user_api_tab_notify, {:success, message}}, socket) do
-    {:noreply, notify_success(socket, message)}
+    {:noreply, socket |> assign_header_counts() |> notify_success(message)}
   end
 
   def handle_info({:user_api_tab_notify, {:error, message}}, socket) do
@@ -184,6 +228,68 @@ defmodule AlterneraProxyWeb.SettingsLive do
   end
 
   # Private helper functions
+
+  # The ids of the pages this user has, in order.
+  defp shown_pages(user) do
+    shown? = fn
+      "assistant" -> UserTab.assistant_page?(user)
+      "email" -> AlterneraProxy.Licensing.feature_enabled?(:multi_user)
+      _always -> true
+    end
+
+    for {id, _label, _group} <- @pages, shown?.(id), do: id
+  end
+
+  defp resolve_page(nil, _shown), do: @default_page
+
+  defp resolve_page(id, shown) do
+    page = legacy_page(id)
+    if page in shown, do: page, else: @default_page
+  end
+
+  # The stat line's counts: the user's API keys and the tenants they belong
+  # to. Read on mount and on every page change, and after a key changes.
+  defp assign_header_counts(socket) do
+    user = socket.assigns.current_user
+    tenant = socket.assigns[:current_tenant]
+
+    socket
+    |> assign(:api_key_count, api_key_count(user))
+    |> assign(:tenant_count, tenant_count(socket.assigns[:user_tenants]))
+    |> assign(
+      :tenant_page_id,
+      if(tenant && tenant_admin?(user, tenant.id, socket.assigns[:mount_memberships]),
+        do: tenant.id
+      )
+    )
+  end
+
+  # The keys of the Your API keys list: the user's own, not a conversation's.
+  defp api_key_count(user) do
+    query = Ash.Query.filter(ApiKey, user_id == ^user.id and is_nil(conversation_id))
+
+    case Ash.count(query, actor: user) do
+      {:ok, count} ->
+        count
+
+      {:error, error} ->
+        Logger.warning("[SettingsLive] could not count API keys of #{user.id}: #{inspect(error)}")
+        nil
+    end
+  end
+
+  defp tenant_count(tenants) when is_list(tenants), do: length(tenants)
+  defp tenant_count(_not_loaded), do: nil
+
+  # The tenants count links to the current tenant's page for someone who
+  # may open it.
+  defp tenant_admin?(user, tenant_id, memberships) do
+    SuperAdminCheck.match?(user, %{}, []) or
+      TenantRole.tenant_admin?(user, tenant_id, memberships)
+  end
+
+  defp count_label(1, singular, _plural), do: "1 " <> singular
+  defp count_label(count, _singular, plural), do: "#{count} " <> plural
 
   # Handle tenant change from URL parameter (per-tab tenant support)
   defp maybe_handle_tenant_change(socket, params) do

@@ -29,7 +29,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
 
   ## The API keys
 
-  The rules of Admin → System (`AlterneraProxyWeb.Admin.AssistantCard`): a
+  The rules of Admin → Assistant (`AlterneraProxyWeb.Admin.AssistantCard`): a
   key is never in an assign; each key input sits in a `phx-update="ignore"`
   wrapper whose id carries `@form_version`, which a save bumps for an empty
   input; a blank key keeps the stored one, and **Remove the stored key** is
@@ -44,7 +44,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
 
   ## The installation's card in the Free edition
 
-  Without `:multi_user` the one user is the super admin, and Admin → System
+  Without `:multi_user` the one user is the super admin, and Admin → Assistant
   would hold nothing for them but the assistant's card
   (`AdminLive.system_only_offered?/1` no longer sends them there). For a
   super admin this section therefore renders
@@ -664,7 +664,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
           </li>
         </ul>
         <p class="text-xs text-gray-500 dark:text-gray-300">
-          Set up by a super admin on Admin → System; every member who may use the assistant
+          Set up by a super admin on Admin → Assistant; every member who may use the assistant
           here may run on these.
         </p>
       <% end %>

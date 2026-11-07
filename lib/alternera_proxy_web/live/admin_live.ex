@@ -1,52 +1,86 @@
 defmodule AlterneraProxyWeb.AdminLive do
   @moduledoc """
-  Admin section for super administrators to manage users and tenants.
+  The installation's Admin page, for super administrators: what belongs to
+  the whole installation rather than to one tenant (each tenant has its own
+  page, `AlterneraProxyWeb.TenantShowLive`).
 
-  Tab components handle their own state and events:
-  - UsersTab: User search, creation, and sorting
-  - TenantsTab: Tenant search, creation, and sorting
-  - NotificationsTab: Installation-scoped notifications (`Notification` rows
-    with a `nil` tenant_id), which belong to no tenant and so never appear on
-    a tenant's own Notifications tab
-  - License: `AlterneraProxyWeb.Components.LicenseCard`, the standing of the
-    licence key (`AlterneraProxy.Licensing.status/0`, recomputed on every
-    `handle_params/3` so a mid-run expiry shows on the next navigation) and
-    the form that verifies, saves and removes one. Plain function components
-    whose `license_*` events this LiveView delegates back to the card; the
-    tab id `license` is what `Workers.LicenseExpiryChecker` links to
-  - TrustedRootsTab: the roots upstream TLS dials trust and the certificates
-    they refuse (`AlterneraProxy.SSL.TrustStore`), marked by Mozilla's list of
-    removed roots, its update check and the scheduled check
-  - SystemTab: installation-wide settings over `AlterneraProxy.SystemSettings`:
-    the outbound email (SMTP) card, gated on `:multi_user` (which is also what
-    the settings facade checks), and the assistant's card (spec 057). The tab
-    is offered with `:multi_user`, or while the `:assistant` gate is on (C6;
-    spec 059 dropped D5's "and a coding agent was found", since an
-    installation without the CLI can still run the assistant on an API
-    backend); `?admin_tab=system` without either falls back to the default tab
+  A grouped side navigation (`AlterneraProxyWeb.Components.SideNav`, a select
+  on phones) picks the page, kept in `?admin_tab=`. `pages/0` lists them in
+  order with their group:
 
-  `mount/3` is the authorization boundary for every tab: only a super admin on
-  an installation with the `:super_admin_bypass` feature gets past it, with
-  one exception (C6): a super admin without that feature is admitted to
-  `?admin_tab=system` alone while the assistant's System tab is offered
-  (`assistant_tab?/0`) on an installation with `:multi_user`. That page is
-  `@system_only?`: no other tab is shown, every navigation lands on System,
-  and the licence-card and palette events are refused. The top bar's Admin
-  link does not lead there (it goes to the tenant page without the bypass),
-  so the tenant page's "System settings" button is the way in, shown by
-  `system_only_offered?/1`.
+    * **People:** Tenants (`TenantsTab`), Users (`UsersTab`)
+    * **Security:** Trusted roots (`TrustedRootsTab`: the roots upstream TLS
+      dials trust and the certificates they refuse,
+      `AlterneraProxy.SSL.TrustStore`), Allowed addresses
+      (`AllowedAddressesPage`: the hosts the SSRF guard lets through)
+    * **Services:** Email (`EmailPage`, the outbound SMTP relay) and
+      Assistant (`AlterneraProxyWeb.Admin.AssistantCard`)
+    * **Installation:** Notifications (`NotificationsTab`: `Notification`
+      rows with a `nil` tenant_id, which belong to no tenant and so never
+      appear on a tenant's own Notifications page; the side navigation counts
+      the pending ones) and License
+      (`AlterneraProxyWeb.Components.LicenseCard`, the standing of the
+      licence key, `AlterneraProxy.Licensing.status/0`, recomputed on every
+      `handle_params/3` so a mid-run expiry shows on the next navigation; its
+      `license_*` events this LiveView delegates back to the card; the page id
+      `license` is what `Workers.LicenseExpiryChecker` links to)
+
+  The header's stat line counts tenants, users and pending installation
+  notifications and names the licence state, each a way to its page.
+
+  ## Gating
+
+  License exists in the Pro edition only. Email and Allowed addresses need
+  `:multi_user` (which is also what the settings facade checks before
+  writing), the Assistant its gate (`assistant_page?/0`; spec 059 dropped D5's
+  "and a coding agent was found", since an installation without the CLI can
+  still run the assistant on an API backend). Those three are the System
+  pages (`system_pages/0`), the old System tab split in three; `@system_tab?`
+  is whether any of them shows. A page id that does not show, or one this
+  page does not know, lands on the first page that does.
+
+  ## Old links
+
+  `?admin_tab=system`, the old System tab's id, opens the first System page
+  the installation shows (Email, else Allowed addresses, else Assistant).
+  Every resolved id replaces the URL's, so the address bar names the page
+  shown.
+
+  ## Authorization
+
+  `mount/3` is the authorization boundary for every page: only a super admin
+  on an installation with the `:super_admin_bypass` feature gets past it,
+  with one exception (C6): a super admin without that feature is admitted to
+  the System pages alone (`?admin_tab=system` or one of their own ids) while
+  the Assistant page is offered (`assistant_page?/0`) on an installation with
+  `:multi_user`. That visit is `@system_only?`: no other page shows, every
+  navigation lands on a System page, and the licence-card and palette events
+  are refused. The top bar's Admin link does not lead there (it goes to the
+  tenant page without the bypass), so the tenant page's "System settings"
+  entry is the way in, shown by `system_only_offered?/1`.
 
   Without `:multi_user` (the Free edition: one user, the super admin) the
-  assistant's card is the only thing the System tab would hold for them, so
-  they are not sent here at all: the tenant page's Assistant section renders
-  the same card (`AlterneraProxyWeb.Admin.AssistantCard`) instead.
+  assistant's card is the only System page they would have, so they are not
+  sent here at all: the tenant page's Assistant section renders the same card
+  instead.
+
+  ## Unsaved changes
+
+  Email, Allowed addresses and Assistant edit in place with a save bar
+  (`AlterneraProxyWeb.Components.SaveBar`). Each reports its count of unsaved
+  changes with `{:admin_page_dirty, count}`; picking another entry in the side
+  navigation while it is above zero asks first in that bar (`@leave_to`), and
+  **Discard and leave** goes on.
   """
 
   use AlterneraProxyWeb, :live_view
   use AlterneraProxyWeb.PaletteAction
   import AlterneraProxyWeb.NotificationHelpers
+  import AlterneraProxyWeb.Components.SideNav, only: [side_nav: 1]
+  import AlterneraProxyWeb.Components.StatLine, only: [stat_line: 1]
   require Logger
 
+  alias AlterneraProxy.Accounts.{Tenant, User}
   alias AlterneraProxy.Assistant.Availability
   alias AlterneraProxyWeb.Admin.{TenantsTab, UsersTab}
   alias AlterneraProxyWeb.Components.LicenseCard
@@ -61,10 +95,35 @@ defmodule AlterneraProxyWeb.AdminLive do
 
   @default_tab "tenants"
 
+  # {id, label, group}, in the side navigation's order.
+  @pages [
+    {"tenants", "Tenants", "People"},
+    {"users", "Users", "People"},
+    {"trusted_roots", "Trusted roots", "Security"},
+    {"allowed_addresses", "Allowed addresses", "Security"},
+    {"email", "Email", "Services"},
+    {"assistant", "Assistant", "Services"},
+    {"notifications", "Notifications", "Installation"},
+    {"license", "License", "Installation"}
+  ]
+
+  @page_labels Map.new(@pages, fn {id, label, _group} -> {id, label} end)
+
+  # The old System tab's three cards, each a page of its own now.
+  @system_pages ~w(email allowed_addresses assistant)
+
+  @doc "The pages as `{id, label, group}`, in the side navigation's order."
+  @spec pages() :: [{String.t(), String.t(), String.t()}]
+  def pages, do: @pages
+
+  @doc "The pages the old System tab held; `?admin_tab=system` opens the first one shown."
+  @spec system_pages() :: [String.t()]
+  def system_pages, do: @system_pages
+
   @doc """
-  Whether `user` is admitted to `?admin_tab=system` alone (C6): a super admin
+  Whether `user` is admitted to the System pages alone (C6): a super admin
   on an installation with `:multi_user` but without `:super_admin_bypass`,
-  while the assistant's System tab is offered. The tenant page shows its
+  while the Assistant page is offered. The tenant page shows its
   "System settings" link on the same rule. Without `:multi_user` the tenant
   page carries the assistant's card itself (see the moduledoc).
   """
@@ -73,7 +132,7 @@ defmodule AlterneraProxyWeb.AdminLive do
     user.is_super_admin == true and
       AlterneraProxy.Licensing.feature_enabled?(:multi_user) and
       not AlterneraProxy.Licensing.feature_enabled?(:super_admin_bypass) and
-      assistant_tab?()
+      assistant_page?()
   end
 
   @impl true
@@ -81,7 +140,9 @@ defmodule AlterneraProxyWeb.AdminLive do
     current_user = socket.assigns.current_user
     bypass? = AlterneraProxy.Licensing.feature_enabled?(:super_admin_bypass)
 
-    system_only? = params["admin_tab"] == "system" and system_only_offered?(current_user)
+    system_only? =
+      params["admin_tab"] in ["system" | @system_pages] and
+        system_only_offered?(current_user)
 
     if current_user.is_super_admin and (bypass? or system_only?) do
       # Attach visibility hook for hibernation support
@@ -106,10 +167,13 @@ defmodule AlterneraProxyWeb.AdminLive do
         socket
         |> assign(:memory_usage, format_memory(get_memory()))
         |> assign(:page_title, "Admin")
-        |> assign(:active_tab, @default_tab)
-        |> assign(:system_tab?, system_tab?())
+        |> assign(:active_tab, nil)
         |> assign(:system_only?, system_only?)
-        |> assign(:multi_user?, AlterneraProxy.Licensing.feature_enabled?(:multi_user))
+        |> assign_shown_pages()
+        |> assign(:page_dirty, 0)
+        |> assign(:pending_tab, nil)
+        |> assign(:leave_to, nil)
+        |> assign_counts()
         |> assign(:current_scope, :admin)
         |> assign(:current_uri, "/admin")
         |> assign(:query_string, "")
@@ -147,17 +211,11 @@ defmodule AlterneraProxyWeb.AdminLive do
       current_uri = build_admin_uri(params)
       query_string = get_query_string(current_uri)
 
-      # Read tab and filter params from URL
-      # Re-read per navigation, like the licence status: a key saved or
-      # removed on this page changes it without a remount.
-      system_tab? = system_tab?()
-
-      tab =
-        params
-        |> Map.get("admin_tab", socket.assigns.active_tab)
-        |> permitted_tab(system_tab?)
-        |> permitted_edition_tab(AlterneraProxy.Licensing.pro_edition?())
-        |> system_only_tab(socket.assigns.system_only?)
+      # Which pages show is re-read per navigation, like the licence status:
+      # a key saved or removed on this page changes it without a remount.
+      socket = assign_shown_pages(socket)
+      requested = params["admin_tab"] || socket.assigns.active_tab || @default_tab
+      tab = resolve_tab(requested, socket.assigns.shown_pages)
 
       user_search = Map.get(params, "user", "")
       tenant_search = Map.get(params, "tenant", "")
@@ -176,11 +234,13 @@ defmodule AlterneraProxyWeb.AdminLive do
       user_filters_collapsed = params["user_collapsed"] == "1"
       tenant_filters_collapsed = params["tenant_collapsed"] == "1"
 
+      previous_tab = socket.assigns.active_tab
+
       socket =
         socket
         |> assign(:active_tab, tab)
-        |> assign(:system_tab?, system_tab?)
-        |> assign(:multi_user?, AlterneraProxy.Licensing.feature_enabled?(:multi_user))
+        |> forget_dirty_on_page_change(previous_tab)
+        |> refresh_counts(previous_tab)
         |> assign(:current_uri, current_uri)
         |> assign(:query_string, query_string)
         |> assign(:user_search, user_search)
@@ -194,6 +254,13 @@ defmodule AlterneraProxyWeb.AdminLive do
         |> assign(:user_filters_collapsed, user_filters_collapsed)
         |> assign(:tenant_filters_collapsed, tenant_filters_collapsed)
         |> LicenseCard.refresh_license_status()
+
+      # An old id (`system`), a hidden page or an unknown one opened another
+      # page: the URL names the page shown.
+      socket =
+        if params["admin_tab"] && params["admin_tab"] != tab,
+          do: patch_params(socket, %{"admin_tab" => tab}, replace: true),
+          else: socket
 
       {:noreply, socket}
     else
@@ -226,7 +293,51 @@ defmodule AlterneraProxyWeb.AdminLive do
     {:noreply, socket}
   end
 
+  # Leaving a settings page with unsaved changes asks first, in the page's
+  # own save bar (`leave_to`); its two buttons answer below.
+  def handle_event("switch_tab", %{"tab" => tab}, socket)
+      when tab != socket.assigns.active_tab and socket.assigns.page_dirty > 0 do
+    {:noreply,
+     socket
+     |> assign(:pending_tab, tab)
+     |> assign(:leave_to, Map.get(@page_labels, tab, "another page"))}
+  end
+
   def handle_event("switch_tab", %{"tab" => tab}, socket) do
+    patch_to_tab(socket, tab)
+  end
+
+  def handle_event("keep_editing", _params, socket) do
+    {:noreply, clear_pending_tab(socket)}
+  end
+
+  def handle_event("discard_and_leave", _params, socket) do
+    case socket.assigns.pending_tab do
+      nil ->
+        {:noreply, socket}
+
+      tab ->
+        socket
+        |> assign(:page_dirty, 0)
+        |> clear_pending_tab()
+        |> patch_to_tab(tab)
+    end
+  end
+
+  def handle_event("run_gc", _params, socket) do
+    :erlang.garbage_collect(self())
+    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
+  end
+
+  # The licence card's form: mount/3 already admitted a super admin. A key
+  # installed or removed here changes which pages show.
+  def handle_event("license_" <> _ = event, params, socket) do
+    with {:noreply, socket} <- LicenseCard.handle_event(event, params, socket) do
+      {:noreply, assign_shown_pages(socket)}
+    end
+  end
+
+  defp patch_to_tab(socket, tab) do
     uri = URI.parse(socket.assigns[:current_uri] || "/admin")
 
     existing_params =
@@ -244,20 +355,7 @@ defmodule AlterneraProxyWeb.AdminLive do
         "/admin?admin_tab=#{tab}"
       end
 
-    {:noreply,
-     socket
-     |> assign(:active_tab, tab)
-     |> push_patch(to: new_uri)}
-  end
-
-  def handle_event("run_gc", _params, socket) do
-    :erlang.garbage_collect(self())
-    {:noreply, assign(socket, :memory_usage, format_memory(get_memory()))}
-  end
-
-  # The licence card's form: mount/3 already admitted a super admin.
-  def handle_event("license_" <> _ = event, params, socket) do
-    LicenseCard.handle_event(event, params, socket)
+    {:noreply, push_patch(socket, to: new_uri)}
   end
 
   # Handle child component messages for URL updates
@@ -352,6 +450,13 @@ defmodule AlterneraProxyWeb.AdminLive do
     {:noreply, patch_params(socket, changes, replace: false)}
   end
 
+  # The open settings page's count of unsaved changes: picking another entry
+  # asks first while it is above zero.
+  def handle_info({:admin_page_dirty, count}, socket) when is_integer(count) do
+    socket = assign(socket, :page_dirty, count)
+    {:noreply, if(count == 0, do: clear_pending_tab(socket), else: socket)}
+  end
+
   # Memory monitoring - don't reschedule if tab is hidden (allows hibernation)
   def handle_info(:update_memory, socket) do
     unless socket.assigns.tab_hidden do
@@ -392,6 +497,11 @@ defmodule AlterneraProxyWeb.AdminLive do
     push_patch(socket, to: new_uri, replace: Keyword.fetch!(opts, :replace))
   end
 
+  # "1 tenant", "12 tenants"; nil when the count could not be read.
+  defp count_label(nil, _singular, _plural), do: nil
+  defp count_label(1, singular, _plural), do: "1 " <> singular
+  defp count_label(count, _singular, plural), do: "#{count} " <> plural
+
   defp blank_to_nil(""), do: nil
   defp blank_to_nil(value), do: value
 
@@ -399,34 +509,97 @@ defmodule AlterneraProxyWeb.AdminLive do
   defp page_param(page) when page > 1, do: Integer.to_string(page)
   defp page_param(_page), do: nil
 
-  # The System tab exists with the :multi_user gate (outbound email), or
-  # for the assistant's card alone (C6).
-  defp system_tab?, do: AlterneraProxy.Licensing.feature_enabled?(:multi_user) or assistant_tab?()
-
-  # The assistant's System card: its gate licensed. No CLI is needed, since
-  # the card also configures the API backends (spec 059).
-  defp assistant_tab?, do: Availability.licensed?()
+  # The assistant's page: its gate licensed. No CLI is needed, since the
+  # card also configures the API backends (spec 059).
+  defp assistant_page?, do: Availability.licensed?()
 
   defp refuse_system_only(event, socket) do
     Logger.warning(
       "[AdminLive] #{event} refused for user #{socket.assigns.current_user.id}: " <>
-        "admitted to the System tab only"
+        "admitted to the System pages only"
     )
 
     {:noreply, socket}
   end
 
-  defp system_only_tab(_tab, true), do: "system"
-  defp system_only_tab(tab, false), do: tab
+  # The ids of the pages this installation shows this visitor, in order.
+  defp assign_shown_pages(socket) do
+    multi_user? = AlterneraProxy.Licensing.feature_enabled?(:multi_user)
+    system_only? = socket.assigns.system_only?
 
-  # A direct ?admin_tab=system without the gate lands on the default tab
-  # rather than on an empty page.
-  defp permitted_tab("system", false), do: @default_tab
-  defp permitted_tab(tab, _system_tab?), do: tab
+    shown? = fn
+      "email" -> multi_user?
+      "allowed_addresses" -> multi_user?
+      "assistant" -> assistant_page?()
+      "license" -> AlterneraProxy.Licensing.pro_edition?() and not system_only?
+      _list_page -> not system_only?
+    end
 
-  # Likewise ?admin_tab=license in the Free edition, which has no key to show.
-  defp permitted_edition_tab("license", false), do: @default_tab
-  defp permitted_edition_tab(tab, _pro_edition?), do: tab
+    shown = for {id, _label, _group} <- @pages, shown?.(id), do: id
+
+    socket
+    |> assign(:shown_pages, shown)
+    |> assign(:multi_user?, multi_user?)
+    |> assign(:system_tab?, Enum.any?(@system_pages, &(&1 in shown)))
+  end
+
+  # `system` is the old System tab: the first System page shown. A page that
+  # does not show, or an id this page does not know, lands on the first page
+  # that does (Tenants, or the first System page on a System-only visit).
+  defp resolve_tab("system", shown) do
+    Enum.find(@system_pages, &(&1 in shown)) || first_page(shown)
+  end
+
+  defp resolve_tab(tab, shown) do
+    if tab in shown, do: tab, else: first_page(shown)
+  end
+
+  defp first_page(shown), do: if(@default_tab in shown, do: @default_tab, else: hd(shown))
+
+  # A settings page reports its unsaved count while it is mounted, and
+  # nothing when it unmounts: another page has nothing unsaved.
+  defp forget_dirty_on_page_change(socket, previous_tab) do
+    if socket.assigns.active_tab == previous_tab,
+      do: socket,
+      else: socket |> assign(:page_dirty, 0) |> clear_pending_tab()
+  end
+
+  defp clear_pending_tab(socket) do
+    socket
+    |> assign(:pending_tab, nil)
+    |> assign(:leave_to, nil)
+  end
+
+  # The header's counts: read on mount and again whenever the page changes,
+  # not on every search keystroke or sort.
+  defp refresh_counts(socket, previous_tab) do
+    if socket.assigns.active_tab == previous_tab, do: socket, else: assign_counts(socket)
+  end
+
+  defp assign_counts(%{assigns: %{system_only?: true}} = socket) do
+    socket
+    |> assign(:tenant_count, nil)
+    |> assign(:user_count, nil)
+  end
+
+  defp assign_counts(socket) do
+    actor = socket.assigns.current_user
+
+    socket
+    |> assign(:tenant_count, count(Tenant, actor))
+    |> assign(:user_count, count(User, actor))
+  end
+
+  defp count(resource, actor) do
+    case Ash.count(resource, actor: actor) do
+      {:ok, count} ->
+        count
+
+      {:error, error} ->
+        Logger.warning("[AdminLive] could not count #{inspect(resource)}: #{inspect(error)}")
+        nil
+    end
+  end
 
   defp build_admin_uri(params) do
     # This page IS the list, so landing here forgets the remembered detail page

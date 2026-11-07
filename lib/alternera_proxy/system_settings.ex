@@ -2,13 +2,13 @@ defmodule AlterneraProxy.SystemSettings do
   @moduledoc """
   Persistence facade for installation-wide settings that are NOT the licence
   key — outbound email (SMTP), the assistant's switch and retention, and the
-  SSRF allowlist saved on Admin → System (`put_ssrf_allowlist/1`; the dial
+  SSRF allowlist saved on Admin → Allowed addresses (`put_ssrf_allowlist/1`; the dial
   path reads its snapshot, `AlterneraProxy.SsrfAllowlist`). Mirrors
   `AlterneraProxy.Licensing.Store`: wraps the singleton
   `AlterneraProxy.Accounts.InstallationSettings` row so callers never touch
   that resource, its actor, or its policy bypass directly. Every read and
   write goes through as `AlterneraProxy.SystemActor`, `authorize?: false` —
-  the web layer (the Admin → System page) is responsible for authorizing the
+  the web layer (the Admin page) is responsible for authorizing the
   operator action before calling here.
 
   There is no environment-variable fallback for email configuration: a fresh
@@ -380,7 +380,7 @@ defmodule AlterneraProxy.SystemSettings do
   end
 
   @doc """
-  The SSRF allowlist saved on Admin → System, as stored, whether or not the
+  The SSRF allowlist saved on Admin → Allowed addresses, as stored, whether or not the
   `:multi_user` gate counts it. Reads the database: the dial path reads the
   snapshot instead (`AlterneraProxy.SsrfAllowlist`), which
   `SsrfAllowlist.Loader` fills from here. `:error` (logged) when the row
@@ -402,7 +402,7 @@ defmodule AlterneraProxy.SystemSettings do
   end
 
   @doc """
-  Saves the SSRF allowlist entered on Admin → System, replacing the saved
+  Saves the SSRF allowlist entered on Admin → Allowed addresses, replacing the saved
   one. `hosts` is a list or a string separated by commas, whitespace or
   newlines; it is normalised and checked by
   `AlterneraProxy.SsrfAllowlist.normalize/1`. Gated on `:multi_user`
@@ -768,7 +768,7 @@ defmodule AlterneraProxy.SystemSettings do
       {:error, reason} ->
         Logger.error("[SystemSettings] failed to decrypt stored #{label}: #{inspect(reason)}")
 
-        # Unset, not "stored": the System tab shows its "sending will fail"
+        # Unset, not "stored": the Email page shows its "sending will fail"
         # warning off this flag, and a secret nobody can decrypt sends nothing.
         {nil, false}
     end

@@ -847,7 +847,7 @@ defmodule AlterneraProxy.Accounts.User do
       applies AT ONCE, unconfirmed: this is the out-of-band path for an
       installation whose mail does not arrive, where `:change_email`'s
       confirmation link is never delivered (with email switched off under
-      Admin → System, `:change_email` itself applies at once). `:change_email` remains the self-service
+      Admin → Email, `:change_email` itself applies at once). `:change_email` remains the self-service
       flow (current password + a link to the new address); this one is gated
       on super admin + `super_admin_bypass` instead.
       """

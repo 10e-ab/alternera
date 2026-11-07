@@ -28,7 +28,7 @@ defmodule AlterneraProxyWeb.AdminNotificationsTabTest do
   alias AlterneraProxy.Monitoring.SystemNotifications
 
   @path "/admin?admin_tab=notifications"
-  @tab_button "#admin-tabs [data-tab-item][phx-value-tab='notifications']"
+  @tab_button "#admin-nav-notifications"
 
   defp system, do: AlterneraProxy.SystemActor.new()
 

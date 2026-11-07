@@ -68,17 +68,19 @@ defmodule AlterneraProxyWeb.UserDocs.Help do
     # tests tabs
     mocks_spies: {"tests", "the-tests-list"},
     tests_executions: {"tests", "executions"},
-    # personal settings tabs
-    settings_user: {"your-account", "personal-settings"},
-    settings_security: {"your-account", "security"},
+    # personal settings pages
+    settings_preferences: {"your-account", "preferences"},
+    settings_assistant_personal: {"your-account", "assistant"},
+    settings_email: {"your-account", "email-address"},
+    settings_password: {"your-account", "password"},
     settings_api: {"your-account", "your-api-keys"},
     settings_certificates: {"your-account", "certificates-to-install"},
-    # admin tabs
+    # admin pages
     admin_users: {"admin-users-and-tenants", "users"},
     admin_tenants: {"admin-users-and-tenants", "tenants"},
     admin_notifications: {"system-notifications", "installation-notifications"},
     admin_license: {"admin-users-and-tenants", "the-licence-key"},
-    admin_system: {"admin-users-and-tenants", "system"},
+    admin_email: {"admin-users-and-tenants", "email"},
     # tenant tabs
     tenant_settings: {"tenant-settings", "settings-groups"},
     # The tenant page's sidebar entries that are not one settings group.
