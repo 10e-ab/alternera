@@ -146,7 +146,8 @@ defmodule AlterneraProxy.ExportImport.MaskedImportTest do
       yaml = masked_yaml(existing, tenant.id)
 
       assert {:ok, results} = Importer.apply_import(yaml, tenant.id, :update_existing)
-      assert results.tests.updated == 1
+      # The token keeps the stored value, so the test is written unchanged.
+      assert results.tests.unchanged == 1
       assert results.tests.failed == 0
 
       reloaded = Ash.get!(TestResource, existing.id, authorize?: false, tenant: tenant.id)
@@ -212,7 +213,7 @@ defmodule AlterneraProxy.ExportImport.MaskedImportTest do
       assert {:ok, results} =
                Importer.apply_import(yaml, tenant.id, :update_existing, actor: admin)
 
-      assert results.tests.updated == 1
+      assert results.tests.unchanged == 1
       assert results.tests.failed == 0
 
       reloaded = Ash.get!(TestResource, existing.id, authorize?: false, tenant: tenant.id)

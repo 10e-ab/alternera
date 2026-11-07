@@ -215,7 +215,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
   `:file`. `:keys` lists the keys of the pipelines the import writes; `:names` holds
   each key's name; `:calls` each key with the keys of the file pipelines it
   calls; `:drafts` (a release only) each key with the revision saved here
-  when that save is not what is live, which the import writes over.
+  when that save is neither what is live nor what the file holds, which
+  the import writes over.
   `{:error, errors}` for a file that does not read.
 
   `keep_access: true` shows the access a pipeline keeps here.
@@ -249,7 +250,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
        %{
          kind: kind,
          mode: mode,
-         drafts: if(kind == :release, do: drafts(written), else: %{}),
+         drafts: if(kind == :release, do: drafts(written, pick_targets(keyed, rows)), else: %{}),
          base: base,
          file: file,
          base_all: base_all,
@@ -283,9 +284,12 @@ defmodule AlterneraProxy.ExportImport.Importer do
   defp skipped?({_key, _data, existing}, :create_only), do: existing != nil
   defp skipped?(_keyed, _mode), do: false
 
-  defp drafts(keyed) do
-    for {key, _data, %{} = existing} <- keyed,
+  # A saved pipeline that is not what is live and that the file's version
+  # differs from: one the file holds as it is saved loses nothing.
+  defp drafts(keyed, targets) do
+    for {key, data, %{} = existing} <- keyed,
         existing.revision != existing.released_revision,
+        compute_pipeline_diff(remap_calls(data, targets), existing, :overwrite_all) != %{},
         into: %{},
         do: {key, existing.revision}
   end
@@ -742,8 +746,8 @@ defmodule AlterneraProxy.ExportImport.Importer do
       parsed = drop_settings(parsed, opts)
 
       results = %{
-        tests: %{created: 0, updated: 0, skipped: 0, failed: 0, errors: []},
-        pipelines: %{created: 0, updated: 0, skipped: 0, failed: 0, errors: []},
+        tests: %{created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0, errors: []},
+        pipelines: %{created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0, errors: []},
         settings: %{updated: 0, unchanged: 0, failed: 0, errors: []}
       }
 
@@ -1182,11 +1186,17 @@ defmodule AlterneraProxy.ExportImport.Importer do
 
       {:error, reason} ->
         Logger.warning("Import: could not parse the uploaded file: #{inspect(reason)}")
-        {:error, ["Failed to parse input: #{inspect(reason)}"]}
+        {:error, [yaml_error(reason)]}
     end
   end
 
   defp parse_input(_), do: {:error, ["Invalid input: expected binary data"]}
+
+  defp yaml_error(%YamlElixir.ParsingError{line: line, column: column, message: message})
+       when is_integer(line) and is_binary(message),
+       do: "The file is not valid YAML: line #{line}, column #{column}: #{message}"
+
+  defp yaml_error(_reason), do: "The file is not valid YAML."
 
   # `Archive.extract_archive/1` logs its own refusals.
   defp parse_archive(data) do
@@ -2041,7 +2051,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
     ]
 
     unstated = unstated_for(mode, pipeline_defaults(imported_data, Map.get(existing, :tenant_id)))
-    imported_data = with_step_ids(imported_data, existing)
+    imported_data = imported_data |> with_step_ids(existing) |> with_clean_steps()
 
     Enum.reduce(field_mappings, %{}, fn {import_key, existing_key}, acc ->
       compare_field(
@@ -2068,6 +2078,22 @@ defmodule AlterneraProxy.ExportImport.Importer do
     else
       data
     end
+  end
+
+  # The flow and On error as Apply writes them (`import_section/2`): a
+  # step's settings without the names the export gave beside its ids
+  # (`pipeline_name`, `proxy_user_name`) and without a `direction`, so a
+  # pipeline exported and imported again does not read as changed.
+  defp with_clean_steps(data) do
+    Enum.reduce(Flow.names(), data, fn name, acc ->
+      case Map.get(acc, name) do
+        nodes when is_list(nodes) ->
+          Map.put(acc, name, Node.map_tree(nodes, name, fn node, _path -> clean_step(node) end))
+
+        _ ->
+          acc
+      end
+    end)
   end
 
   # Match an imported entry to an existing record: by exported id when present
@@ -2164,12 +2190,12 @@ defmodule AlterneraProxy.ExportImport.Importer do
       {existing, :update_existing} ->
         existing
         |> update_test_from_import(test_data, tenant_id, actor)
-        |> count_write(acc, :tests, name)
+        |> count_write(existing, acc, :tests, name)
 
       {existing, :overwrite_all} ->
         existing
         |> overwrite_test_from_import(test_data, tenant_id, actor)
-        |> count_write(acc, :tests, name)
+        |> count_write(existing, acc, :tests, name)
     end
   end
 
@@ -2228,7 +2254,7 @@ defmodule AlterneraProxy.ExportImport.Importer do
           {existing, mode} ->
             result = import_pipeline(existing, data, tenant_id, actor, mode)
 
-            {count_write(result, acc, :pipelines, name),
+            {count_write(result, existing, acc, :pipelines, name),
              written_after(written, result, pipeline_data), targets}
         end
       end)
@@ -2370,10 +2396,15 @@ defmodule AlterneraProxy.ExportImport.Importer do
     end)
   end
 
-  defp count_write({:ok, _}, acc, group, _name),
+  # A write that changed nothing leaves `updated_at` as it was (Ash writes
+  # no row then), and counts as unchanged, as the preview said it would.
+  defp count_write({:ok, %{updated_at: same}}, %{updated_at: same}, acc, group, _name),
+    do: update_in(acc, [group, :unchanged], &(&1 + 1))
+
+  defp count_write({:ok, _}, _existing, acc, group, _name),
     do: update_in(acc, [group, :updated], &(&1 + 1))
 
-  defp count_write({:error, error}, acc, group, name) do
+  defp count_write({:error, error}, _existing, acc, group, name) do
     Logger.error("Failed to update #{group} entry '#{name}': #{inspect(error)}")
     count_failure(acc, group, name, one_line(error))
   end

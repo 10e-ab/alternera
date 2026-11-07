@@ -111,9 +111,12 @@ in one environment is what goes live in the next.
    except that the pipelines are compared with what is live on the
    target, as a release comparison does. A card left out stays out of
    the release too, and a ticked change stays as it is live. The preview
-   also notes a pipeline whose saved version on the target is not what
-   is live, which the import writes over, and a pipeline that calls one
-   you left out. If what is left would be refused on save, nothing is
+   also notes a pipeline whose saved version on the target is neither
+   what is live nor what the file holds, which the import writes over,
+   and a pipeline that calls one you left out. The four tiles of a
+   [plain file's preview](#the-preview) are not shown: the comparison's
+   own counts, against what is live, say what activating the release
+   changes. If what is left would be refused on save, nothing is
    written and the page says why. An import over the API takes the
    whole file.
 5. The release appears on the target as **Ready**, marked **imported**.
@@ -365,9 +368,11 @@ only in the server log, not under **Results**.
 
 ### The results
 
-**Results** shows **Created**, **Updated**, **Skipped** and **Failed**
-for tests and for pipelines, and **Updated** and **Failed** settings
-groups. Under each card every failure is listed by name with its reason:
+**Results** shows **Created**, **Updated**, **Unchanged**, **Skipped**
+and **Failed** for tests and for pipelines, and **Updated**,
+**Unchanged** and **Failed** settings groups. A test or pipeline the
+import writes without changing anything counts as **Unchanged**, as the
+preview said it would. Under each card every failure is listed by name with its reason:
 a test or pipeline as `<name>: <reason>`, a refused settings group as,
 say, "connection quota: … must be greater than or equal to 1". A
 resource that fails is listed without stopping the rest. **Go to

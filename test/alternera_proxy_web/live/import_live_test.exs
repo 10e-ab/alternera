@@ -265,6 +265,54 @@ defmodule AlterneraProxyWeb.ImportLiveTest do
       refute has_element?(view, "#import-results-go-to-tests")
     end
 
+    test "a test written again as it is counts as unchanged, not updated", %{
+      conn: conn,
+      user: user
+    } do
+      yaml =
+        Exporter.to_yaml(%{
+          "format_version" => 1,
+          "resource_type" => "test",
+          "name" => "Unchanged Count Test",
+          "type" => "mock",
+          "response" => %{"status_code" => 200}
+        })
+
+      conn = log_in_user(conn, user)
+      apply_upload(conn, "test.yaml", yaml)
+
+      {:ok, view, _html} = live(conn, "/import")
+
+      view
+      |> file_input("#import-upload-form", :import_file, [
+        %{name: "test.yaml", content: yaml, type: "application/x-yaml"}
+      ])
+      |> render_upload("test.yaml")
+
+      view |> element("#import-upload-form") |> render_submit()
+      view |> form("#import-mode-form", %{"mode" => "update_existing"}) |> render_change()
+      view |> element("button[phx-click='apply_import']") |> render_click()
+
+      assert has_element?(view, "#import-results-tests-unchanged", "Unchanged: 1")
+      assert render(view) =~ "Updated: 0"
+    end
+
+    test "a file that is not YAML says where, in words", %{conn: conn, user: user} do
+      {:ok, view, _html} = live(log_in_user(conn, user), "/import")
+
+      view
+      |> file_input("#import-upload-form", :import_file, [
+        %{name: "broken.yaml", content: "name: a\n  b: c\n", type: "application/x-yaml"}
+      ])
+      |> render_upload("broken.yaml")
+
+      view |> element("#import-upload-form") |> render_submit()
+
+      html = render(view)
+      assert html =~ "The file is not valid YAML: line 2"
+      refute html =~ "ParsingError"
+    end
+
     test "a tests-only import links to Tests, not Pipelines", %{conn: conn, user: user} do
       yaml =
         Exporter.to_yaml(%{

@@ -77,6 +77,24 @@ defmodule AlterneraProxy.ExportImport.ProxyUserNameTest do
            }
   end
 
+  test "a pipeline imported over itself reads as unchanged, the name stored nowhere",
+       %{source: s} do
+    pipeline = create_pipeline(s, granted(s, "erp-sapi pipelines"))
+    yaml = pipeline |> Exporter.export_pipeline() |> Exporter.to_yaml()
+
+    for mode <- [:update_existing, :overwrite_all] do
+      assert {:ok, preview} = Importer.validate(yaml, s.id, mode: mode)
+      assert preview.summary.pipelines == %{create: 0, update: 0, skip: 1}
+      assert preview.changes == []
+
+      assert {:ok, %{pipelines: %{unchanged: 1, updated: 0}}} =
+               Importer.apply_import(yaml, s.id, mode)
+    end
+
+    assert [%{implementation: [step]}] = read_all(s)
+    refute Map.has_key?(step["settings"], "proxy_user_name")
+  end
+
   test "a name two users share finds neither: the exported id is kept",
        %{source: s, target: t} do
     exported = granted(s, "shared")

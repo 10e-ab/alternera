@@ -47,8 +47,9 @@ defmodule AlterneraProxy.ExportImport.DisabledStepRoundTripTest do
     assert [%{"enabled" => false, "id" => "rewrite-1"}, second] = imported.before
     refute Map.has_key?(second, "enabled")
 
-    # An update by import keeps it disabled too.
-    assert {:ok, %{pipelines: %{updated: 1}}} =
+    # An update by import keeps it disabled too: the same document
+    # changes nothing.
+    assert {:ok, %{pipelines: %{unchanged: 1, updated: 0}}} =
              Importer.apply_import(document, target.id, :overwrite_all)
 
     assert [%{before: [%{"enabled" => false} | _]}] =
