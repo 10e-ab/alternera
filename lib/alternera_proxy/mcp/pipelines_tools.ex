@@ -305,8 +305,9 @@ defmodule AlterneraProxy.Mcp.PipelinesTools do
           # The tenant's rule that a new pipeline comes with its tests
           # (`Pipelines.Conventions.needs_test/1`). save_pipeline_text with
           # tests saves them right after this create, and says so.
+          # A private pipeline takes no request of its own to test.
           needs_test =
-            if input.context[:tests_follow] == true,
+            if input.context[:tests_follow] == true or attrs[:private] == true,
               do: nil,
               else: PipelineTextTools.needs_test(tenant_id, :create_pipeline)
 

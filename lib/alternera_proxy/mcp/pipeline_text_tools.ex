@@ -59,6 +59,7 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   alias AlterneraProxy.Pipelines.Conventions
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineFromExchange
+  alias AlterneraProxy.Pipelines.Private
   alias AlterneraProxy.Pipelines.StepEditing
   alias AlterneraProxy.Pipelines.Validation
   alias AlterneraProxy.Proxy.HttpExchange
@@ -387,16 +388,20 @@ defmodule AlterneraProxy.Mcp.PipelineTextTools do
   end
 
   def save(arguments, context) do
-    needs_test =
-      if arguments[:pipeline_id] in [nil, ""],
-        do: needs_test(context.tenant, :save_pipeline_text)
-
     with {:ok, fields, _warnings} <- read_and_check(arguments, context),
          :ok <- not_a_copy(fields, arguments, context),
+         needs_test = untested_new(fields, arguments, context),
          :ok <- refused(needs_test),
          {:ok, saved} <- write(fields, arguments, context, tests_follow: true) do
       {:ok, Map.update(saved, :warnings, warning(needs_test), &(&1 ++ warning(needs_test)))}
     end
+  end
+
+  # A private pipeline takes no request of its own, so no test can prove
+  # it: the rule asks for tests of the pipelines that call it instead.
+  defp untested_new(fields, arguments, context) do
+    if arguments[:pipeline_id] in [nil, ""] and not Private.private?(fields),
+      do: needs_test(context.tenant, :save_pipeline_text)
   end
 
   defp refused({:refuse, message}), do: {:error, message}

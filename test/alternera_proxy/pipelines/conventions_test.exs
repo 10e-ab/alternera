@@ -469,6 +469,20 @@ defmodule AlterneraProxy.Pipelines.ConventionsTest do
       assert message(result) =~ "get_pipeline_text with exchange_id"
     end
 
+    test "a private pipeline, which takes no request of its own, saves without tests", ctx do
+      rule!(ctx, @needs)
+      private = "private: true\n" <> @pipeline
+
+      assert {:ok, %{saved: true}} = run(ctx, :save_pipeline_text, %{text: private})
+
+      assert {:ok, _} =
+               run(ctx, :create_pipeline, %{
+                 name: "shop-helper",
+                 host_pattern: "*",
+                 private: true
+               })
+    end
+
     test "as a warning the pipeline is saved and the result says so", ctx do
       rule!(ctx, %{@needs | severity: :warn})
 

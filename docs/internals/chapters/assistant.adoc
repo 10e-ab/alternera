@@ -211,13 +211,16 @@ with `scripts/assistant_spike.sh`:
   (`PageContext.where/2`): a local model left to find that way read the
   guide four to sixteen times and took it in one run of six. A tenant
   whose conventions hold a `pipeline_needs_test` rule (<<pipeline-conventions>>),
-  as every tenant does until an admin changes it, has a new pipeline saved through `save_pipeline_text` without `tests`,
+  as every tenant does until an admin changes it, has a new pipeline
+  that is not private saved through `save_pipeline_text` without `tests`,
   `create_pipeline` or `create_pipeline_from_exchange` answered with
   "Nothing was saved: <message>." and the way on (the same text with the
   tests that passed the check) before any write, or, as a `warn` rule,
   saved with that message among the result's warnings
   (`PipelineTextTools.needs_test/2`); a save with `tests` checks it
-  itself, so `create_pipeline` behind it is not asked again. It was
+  itself, so `create_pipeline` behind it is not asked again. A private
+  pipeline takes no request of its own, so no test can pass on it; the
+  rule leaves it out. It was
   the compact profile's own refusal (`ToolProfile.refusal/2`) until it
   became the tenant's rule, for every client of the MCP endpoint: a local
   model that had checked its tests saved the text alone, and the pipeline

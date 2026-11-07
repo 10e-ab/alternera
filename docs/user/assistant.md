@@ -222,8 +222,10 @@ what a save would answer, before anyone runs into it.
 until an administrator changes or deletes it. It applies to a new
 pipeline the assistant or another program saves over MCP: saved without
 the tests that prove it, it is refused (or, set to Warn, saved with a warning) with a message
-saying how to pass them. The pipeline editor and the API are not
-affected: there a pipeline test is added after the pipeline exists.
+saying how to pass them. A private pipeline is exempt: it takes no
+request of its own, so the tests of the pipelines that call it prove
+it. The pipeline editor and the API are not affected: there a pipeline
+test is added after the pipeline exists.
 
 The assistant reads the rules that apply to what it is about to write
 in the result it writes from: when it opens a pipeline as text it is

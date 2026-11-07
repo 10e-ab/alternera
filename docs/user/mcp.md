@@ -383,7 +383,8 @@ add-env."), and its `tests` start with a comment line for the test-name
 rule, so a first try can keep them. With **New pipelines need tests**
 set (every tenant starts with it, refusing), `save_pipeline_text`
 without `tests`, `create_pipeline` and
-`create_pipeline_from_exchange` refuse a new pipeline with "Nothing was
+`create_pipeline_from_exchange` refuse a new pipeline (a private one
+excepted) with "Nothing was
 saved:", the rule's message and the way on: send the text again to
 `save_pipeline_text` with the tests that passed in
 `check_pipeline_text`. Changing a stored pipeline is not affected.
