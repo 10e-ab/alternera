@@ -13,8 +13,9 @@ defmodule AlterneraProxy.SystemTest.PipelineSetTest do
 
     1. Head rows in order: a hard-coded header, a variable from a header
        with a default, a header from that variable, and the query from a
-       header; without the header the default is written and the query
-       row is skipped.
+       header. Without the header the query row has nothing to read and no
+       If missing, so the step fails `missing_value` with none of its rows
+       written, and a step stored without an On failure fails the request.
     2. A body row and a header row in one step: the step runs in the body
        phase and both reach the upstream.
     3. On send: a response header from a request header and a JSON value
@@ -96,15 +97,18 @@ defmodule AlterneraProxy.SystemTest.PipelineSetTest do
     {response, Jason.decode!(response.body)}
   end
 
-  test "1. head rows run in order, a missing source takes its default or is skipped", ctx do
+  test "1. head rows run in order; a row with nothing to read and no If missing fails the step", ctx do
     {_response, echo} = echo!(ctx, path: "/set-head/echo", headers: [{"x-user-id", "u-42"}])
     assert echo["headers"]["x-env"] == ["staging"]
     assert echo["headers"]["x-id"] == ["id-u-42"]
     assert URI.decode_query(echo["query"] || "")["user"] == "u-42"
 
-    {_response, echo} = echo!(ctx, path: "/set-head/echo")
-    assert echo["headers"]["x-id"] == ["id-anonymous"]
-    refute Map.has_key?(URI.decode_query(echo["query"] || ""), "user")
+    # The query row reads the header with no If missing (the variable row has
+    # one): the step fails `missing_value`, none of its rows take effect, and
+    # the step is stored without an On failure, so the request fails.
+    response = PipelineMatrix.send!(ctx, path: "/set-head/echo")
+    assert response.status == 502, "#{ctx.label} /set-head/echo: #{response.status} #{inspect(response.error)} #{response.body}"
+    assert response.body =~ "missing_value"
   end
 
   test "2. a body row and a header row in one step both reach the upstream", ctx do

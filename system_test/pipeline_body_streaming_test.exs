@@ -60,7 +60,7 @@ defmodule AlterneraProxy.SystemTest.PipelineBodyStreamingTest do
   # Map is installed only with the proxy's `:experimental_plugins` on.
   @map_skip (case ProxyProbe.available?() do
                :ok ->
-                 if ProxyProbe.call!(AlterneraProxy.Plugins, :fetch, ["map"]) == :error,
+                 if ProxyProbe.call!(AlterneraProxy.Pipelines.PluginRegistry, :fetch, ["map"]) == :error,
                    do: "the Map plugin is not installed on the proxy (experimental_plugins off)"
 
                {:skip, reason} ->
