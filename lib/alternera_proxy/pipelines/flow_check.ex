@@ -1470,17 +1470,16 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
     VarRefs.reads(own)
   end
 
-  # Each name with the row of the step's list that reads it, as its editor
-  # reads a row's save error back (`Plugin.RowError`, "Set value 2: "), so
-  # the error shows at that row; "" for a read outside the rows. A name
-  # read by several rows is reported at each.
-  @read_rows %{"set" => {"values", "Set value"}, "call" => {"inputs", "input"}}
-
+  # Each name with the row of the step that reads it, labelled as the
+  # plugin's `exchange_templates/1` labels its texts ("Set value 2",
+  # "input 1") and as its editor reads a row's save error back
+  # (`Plugin.RowError`), so the error shows at that row; "" for a read in
+  # no labelled text. A name read by several rows is reported at each.
   defp at_rows(node, names) do
     rows = read_rows(node)
 
     Enum.flat_map(names, fn name ->
-      case for({label, reads} <- rows, name in reads, do: {name, label <> ": "}) do
+      case for({label, reads} <- rows, name in reads, uniq: true, do: {name, label <> ": "}) do
         [] -> [{name, ""}]
         at -> at
       end
@@ -1488,15 +1487,12 @@ defmodule AlterneraProxy.Pipelines.FlowCheck do
   end
 
   defp read_rows(node) do
-    plugin = if Node.type(node) == :step, do: Map.get(node, "plugin") || Map.get(node, :plugin)
-    plugin = if plugin == "for_each", do: "call", else: plugin
-
-    with {key, label} <- Map.get(@read_rows, plugin),
-         settings when is_map(settings) <- Map.get(node, "settings") || Map.get(node, :settings),
-         rows when is_list(rows) <- Map.get(settings, key) do
-      rows
-      |> Enum.with_index(1)
-      |> Enum.map(fn {row, at} -> {"#{label} #{at}", VarRefs.reads(row)} end)
+    with :step <- Node.type(node),
+         {:ok, plugin} <-
+           PluginRegistry.fetch(to_string(Map.get(node, "plugin", Map.get(node, :plugin)))),
+         true <- function_exported?(plugin, :exchange_templates, 1),
+         settings when is_map(settings) <- Map.get(node, "settings", Map.get(node, :settings)) do
+      for {label, text} <- plugin.exchange_templates(settings), do: {label, VarRefs.reads(text)}
     else
       _no_rows -> []
     end
