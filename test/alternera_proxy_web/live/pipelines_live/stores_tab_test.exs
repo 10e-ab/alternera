@@ -183,11 +183,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTabTest do
     refute has_element?(view, "#pipelines-store-keys [data-key=k1]")
     assert has_element?(view, "#pipelines-store-keys [data-key=k2]")
 
-    assert has_element?(view, "#pipelines-store-clear[data-confirm]")
+    # A local store's entries are this instance's.
+    assert has_element?(
+             view,
+             ~s(#pipelines-store-clear[data-confirm="Remove every entry of seen on this instance?"])
+           )
+
     view |> element("#pipelines-store-clear") |> render_click()
 
     assert Store.lookup(ctx.tenant.id, {:named, "seen"}, "k2") == :miss
-    assert has_element?(view, "#pipelines-store-keys-empty")
+    assert has_element?(view, "#pipelines-store-keys-empty", "No entries on this instance.")
   end
 
   test "an admin saves a store's settings; blank fields are nil", ctx do
@@ -466,6 +471,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTabTest do
 
       assert has_element?(view, "#pipelines-store-config-error", "Read cache")
       assert persisted(ctx.tenant, "bounded").read_cache_ms == 1_000
+    end
+
+    test "does not say its entries are this instance's", ctx do
+      Licensing.put_test_override(:features, %{persistent_store: true})
+
+      {:ok, _} =
+        StoreConfig.upsert(ctx.tenant.id, "durable", %{kind: :persistent},
+          authorize?: false,
+          tenant: ctx.tenant.id
+        )
+
+      {:ok, view, _html} = live(ctx.conn, @tab_path)
+      open(view, "durable")
+
+      assert has_element?(
+               view,
+               ~s(#pipelines-store-clear[data-confirm="Remove every entry of durable?"])
+             )
+
+      assert view |> element("#pipelines-store-keys-empty") |> render() =~ ~r/No entries\.\s*</
     end
   end
 

@@ -1,9 +1,11 @@
 defmodule AlterneraProxy.Plugins.Store do
   @moduledoc """
   Reads and writes the tenant's pipeline store (spec 062,
-  `Pipelines.Store`): named key-value stores kept in memory on this proxy
-  instance, shared by every pipeline and script of the tenant, empty after
-  a restart.
+  `Pipelines.Store`): named key-value stores shared by every pipeline and script of the
+  tenant. A local store, the default kind, is kept in memory on this proxy
+  instance and is empty after a restart; a synchronized store keeps one
+  value per key across the cluster, a persistent one keeps its entries in
+  the database.
 
       %{"operation" => "get", "store" => "tokens", "key" => "partner", "default" => ""}
       %{"operation" => "put", "store" => "seen", "key" => "${path}", "value" => "${method}", "ttl" => 60}
@@ -69,7 +71,7 @@ defmodule AlterneraProxy.Plugins.Store do
     directional: true,
     name: "Store",
     description:
-      "Reads, writes, updates (replace, increment, merge, atomically) or deletes a key in one of the tenant's named stores, kept in memory on this proxy instance, or invalidates a cache container's entry; a missing key on get fails with store_key_not_found unless a default is given.",
+      "Reads, writes, updates (replace, increment, merge, atomically) or deletes a key in one of the tenant's named stores (a local store's entries are kept in memory on this proxy instance; a synchronized or persistent store's are shared by every instance), or invalidates a cache container's entry; a missing key on get fails with store_key_not_found unless a default is given.",
     feature: nil
 
   alias AlterneraProxy.Pipelines.StepVars
@@ -764,7 +766,7 @@ defmodule AlterneraProxy.Plugins.Store do
         type: :string,
         required: false,
         description:
-          "The store's name, 1 to 64 of A-Z a-z 0-9 _ . -. Stores are the tenant's, shared by its pipelines and scripts, in memory on this proxy instance; the first write creates one. Every operation but invalidate needs one."
+          "The store's name, 1 to 64 of A-Z a-z 0-9 _ . -. Stores are the tenant's, shared by its pipelines and scripts; a local store is kept in memory on this proxy instance. The first write creates one. Every operation but invalidate needs one."
       },
       %{
         key: "cache",

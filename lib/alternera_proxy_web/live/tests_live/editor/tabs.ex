@@ -357,10 +357,39 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
               </td>
               <td class="font-mono">{at(execution.inserted_at, @user)}</td>
               <td :if={not @beside?}>{trigger(execution)}</td>
+              <%!-- The Executions tab's lines: a refused request is a
+                   success, so its line is what tells the two apart. --%>
               <td class="text-right font-mono">
-                {FormatHelpers.format_duration_us(
-                  TestExecutionComponents.total_duration_us(execution)
-                )}
+                <div>
+                  {FormatHelpers.format_duration_us(
+                    TestExecutionComponents.total_duration_us(execution)
+                  )}
+                </div>
+                <div
+                  :if={TestExecutionComponents.response_delay_us(execution)}
+                  class="text-xs text-amber-600 dark:text-amber-400"
+                  title="Configured mock response delay — deliberate waiting, not included in the total"
+                >
+                  + {FormatHelpers.format_duration_us(
+                    TestExecutionComponents.response_delay_us(execution)
+                  )} delay
+                </div>
+                <div
+                  :if={TestExecutionComponents.queue_wait_us(execution)}
+                  class="text-xs text-amber-600 dark:text-amber-400"
+                  title="Waiting for the mock's concurrency limit, not included in the total"
+                >
+                  + {FormatHelpers.format_duration_us(
+                    TestExecutionComponents.queue_wait_us(execution)
+                  )} queued
+                </div>
+                <div
+                  :if={TestExecutionComponents.over_limit_text(execution)}
+                  class="text-xs font-sans text-orange-700 dark:text-orange-400"
+                  title="The mock's concurrency limit answered this request with its over-limit status"
+                >
+                  {TestExecutionComponents.over_limit_text(execution)}
+                </div>
               </td>
               <td :if={@doc} class="w-8">
                 <button

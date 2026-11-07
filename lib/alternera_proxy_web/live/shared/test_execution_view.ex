@@ -88,7 +88,9 @@ defmodule AlterneraProxyWeb.Live.Shared.TestExecutionView do
       :matching_duration_us,
       :execution_duration_us,
       :assertion_results,
-      :failure_reason
+      :failure_reason,
+      # The response delay, queue wait and over-limit refusal a row shows.
+      :matched_conditions
     ])
     |> Ash.Query.offset(Keyword.fetch!(opts, :offset))
     |> Ash.Query.limit(limit)

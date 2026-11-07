@@ -259,7 +259,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
         case Store.clear(tenant_id, {:named, name}) do
           {:ok, count} ->
             socket
-            |> put_flash(:info, "Cleared #{name}: #{count} entries removed on this instance")
+            |> put_flash(
+              :info,
+              "Cleared #{name}: #{count} entries removed#{on_instance(store_config(socket, name))}"
+            )
             |> assign(:lookup, nil)
             |> assign(:keys_after, 0)
             |> load()
@@ -1043,4 +1046,18 @@ defmodule AlterneraProxyWeb.PipelinesLive.StoresTab do
 
   defp persistent?(%{kind: :persistent}), do: true
   defp persistent?(_config), do: false
+
+  # Where a store's entries are, said after what is done to them: a local
+  # store's are this instance's; a synchronized or persistent store has one
+  # value per key for every instance, and clearing it reaches them all.
+  defp on_instance(config) do
+    if synchronized?(config) or persistent?(config), do: "", else: " on this instance"
+  end
+
+  defp store_config(socket, name) do
+    case Enum.find(socket.assigns.stores, &(&1.name == name)) do
+      %{config: config} -> config
+      nil -> nil
+    end
+  end
 end
