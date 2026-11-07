@@ -464,6 +464,12 @@ defmodule AlterneraProxy.Pipelines.Engine do
   # builds a list of its own, and how often it looks.
   @fill_wait_ms 2_000
   @fill_poll_ms 2
+  # After a read of the tenant's pipelines failed, how long a request that
+  # misses takes the list last served without reading again (`{tenant_id,
+  # :pipelines_unread}`), and how long a read may take while there is
+  # something to answer with (`read_pipelines/1`).
+  @unread_retry_ms 5_000
+  @fallback_read_ms @fill_wait_ms
 
   # Get pipelines directly from ETS cache without GenServer
   # Returns {pipelines, cache_hit?}
@@ -474,8 +480,33 @@ defmodule AlterneraProxy.Pipelines.Engine do
         {pipelines, true}
 
       :miss ->
-        {fill_pipelines(tenant_id, System.monotonic_time(:millisecond) + @fill_wait_ms), false}
+        case recently_unread(tenant_id) do
+          {:served, pipelines} ->
+            {pipelines, false}
+
+          :read ->
+            {fill_pipelines(tenant_id, System.monotonic_time(:millisecond) + @fill_wait_ms),
+             false}
+        end
     end
+  end
+
+  # A read that failed a moment ago is not tried again by every request
+  # that misses: with the database away, each read waits out the pool's
+  # queue (seconds), and a request looks its tenant's list up more than
+  # once, so a request on a cold cache took 24-30 s before it ran on the
+  # list last served. Until the retry, the list last served answers at
+  # once; `Cache.clear/2` drops the mark (a save reached the database).
+  defp recently_unread(tenant_id) do
+    with [{_key, retry_at}] <- :ets.lookup(:pipelines_cache, {tenant_id, :pipelines_unread}),
+         true <- System.monotonic_time(:millisecond) < retry_at,
+         pipelines when is_list(pipelines) <- served_list(tenant_id) do
+      {:served, pipelines}
+    else
+      _read -> :read
+    end
+  rescue
+    ArgumentError -> :read
   end
 
   @doc """
@@ -627,9 +658,79 @@ defmodule AlterneraProxy.Pipelines.Engine do
     ArgumentError -> :none
   end
 
+  # A read with something to answer with besides (a list served before, or
+  # a read that just failed and will refuse) gets `@fallback_read_ms`, the
+  # time a request waits for another's build: past it the database is
+  # taken for away, the read is given up and the list last served answers.
+  # With neither, the request has nothing else to run on and waits for the
+  # read. The outcome marks the tenant read or unread.
   defp read_pipelines(tenant_id) do
+    result =
+      if served_list(tenant_id) == :none and not unread_marked?(tenant_id),
+        do: read_now(tenant_id),
+        else: read_within(tenant_id, @fallback_read_ms)
+
+    mark_read(tenant_id, result)
+    result
+  end
+
+  defp read_now(tenant_id) do
     with {:ok, pipelines} <- fetch_pipelines_inline(tenant_id),
          do: {:ok, Enum.map(pipelines, &compile_pipeline/1)}
+  end
+
+  defp read_within(tenant_id, ms) do
+    # The task catches what the read raises, so that a raising read falls
+    # back like a slow one instead of taking the linked request down with it
+    # (no task supervisor: the engine also runs on nodes without the app's).
+    task = Task.async(fn -> caught(fn -> read_now(tenant_id) end) end)
+
+    case Task.yield(task, ms) || Task.shutdown(task, :brutal_kill) do
+      {:ok, {:caught, reason}} ->
+        Logger.error("Reading the pipelines of tenant #{tenant_id} failed: #{inspect(reason)}")
+        :error
+
+      {:ok, result} ->
+        result
+
+      {:exit, reason} ->
+        Logger.error("Reading the pipelines of tenant #{tenant_id} failed: #{inspect(reason)}")
+        :error
+
+      nil ->
+        Logger.error(
+          "Pipelines of tenant #{tenant_id} not read within #{ms}ms: given up, " <>
+            "taking the database for unavailable"
+        )
+
+        :error
+    end
+  end
+
+  defp caught(fun) do
+    fun.()
+  catch
+    kind, reason -> {:caught, {kind, reason}}
+  end
+
+  defp unread_marked?(tenant_id) do
+    :ets.member(:pipelines_cache, {tenant_id, :pipelines_unread})
+  rescue
+    ArgumentError -> false
+  end
+
+  # Without the table (`fill_pipelines/2`'s `:no_table`) there is nothing to mark.
+  defp mark_read(tenant_id, result) do
+    case result do
+      {:ok, _pipelines} ->
+        :ets.delete(:pipelines_cache, {tenant_id, :pipelines_unread})
+
+      :error ->
+        retry_at = System.monotonic_time(:millisecond) + @unread_retry_ms
+        :ets.insert(:pipelines_cache, {{tenant_id, :pipelines_unread}, retry_at})
+    end
+  rescue
+    ArgumentError -> true
   end
 
   defp take_store_lock(lock, token, now) do

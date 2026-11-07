@@ -124,5 +124,45 @@ defmodule AlterneraProxy.Testing.TestsStorageTest do
       assert expiry > System.monotonic_time(:millisecond)
       assert expiry - System.monotonic_time(:millisecond) <= 5_000
     end
+
+    # With the database away a read waits out the pool's queue (seconds):
+    # with a stale status to answer with, the read is given up after two.
+    test "behind a stale status, a slow read is given up after two seconds", %{
+      tenant_id: tenant_id
+    } do
+      stale = {:error, :not_found}
+      expired = System.monotonic_time(:millisecond) - 1
+      :ets.insert(:test_compilation_status_cache, {tenant_id, stale, expired})
+
+      handler = {__MODULE__, make_ref()}
+      test_pid = self()
+
+      :telemetry.attach(
+        handler,
+        [:alternera_proxy, :repo, :query],
+        fn _event, _measurements, _metadata, _config ->
+          if self() == test_pid or test_pid in Process.get(:"$callers", []),
+            do: Process.sleep(3_000)
+        end,
+        nil
+      )
+
+      on_exit(fn -> :telemetry.detach(handler) end)
+
+      {micros, answer} =
+        :timer.tc(fn ->
+          ExUnit.CaptureLog.with_log(fn -> TestsStorage.get_compilation_status(tenant_id) end)
+        end)
+
+      :telemetry.detach(handler)
+
+      assert {^stale, _log} = answer
+      assert micros < 2_900_000
+
+      assert [{^tenant_id, ^stale, expiry}] =
+               :ets.lookup(:test_compilation_status_cache, tenant_id)
+
+      assert expiry > System.monotonic_time(:millisecond)
+    end
   end
 end

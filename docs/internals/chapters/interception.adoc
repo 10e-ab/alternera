@@ -4590,8 +4590,23 @@ nothing (every waiter reading at once was the herd a slow build made); a
 lock a builder left behind is taken over after 5,000 ms. A read that
 fails is logged and not cached, so a database blip during a fill cannot
 stand as "no pipelines" until the tenant's next write; the lock is freed,
-and the next waiter tries. `Pipelines.Cache.clear/2` deletes the lock, then the
-row, then erases the tenant's keys. A builder checks its lock after it
+and the next waiter tries.
+
+With the database away a read waits out the pool's queue, seconds each
+time, and a request looks its tenant's list up more than once, so a
+request on a cold cache took 24-30 s before it ran on the list last
+served. Two bounds keep that to milliseconds (`Engine.read_pipelines/1`).
+A read with something to answer with besides, a list last served or a
+`{tenant_id, :pipelines_unread}` row from a read that failed, runs in a
+task given `@fallback_read_ms` (2,000 ms, the wait for another's build)
+and is then killed and taken for failed, logged; with neither, the
+request has nothing else to run on and waits for the read. A failed read
+writes that row with a retry time `@unread_retry_ms` (5,000 ms) ahead,
+and until then a miss takes the list last served at once without reading
+(`Engine.recently_unread/1`); a read that succeeds deletes it. During an
+outage one request per tenant every five seconds pays at most the two
+seconds. `Pipelines.Cache.clear/2` deletes the lock, the unread row (a save
+reached the database), then the row, then erases the tenant's keys. A builder checks its lock after it
 has stored, and a lock gone means a clear came while it read: it deletes
 its row and erases its key, so a list read before a save never outlives
 the save's clear. A put of a new persistent term costs nothing more; an

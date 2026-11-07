@@ -55,6 +55,9 @@ defmodule AlterneraProxy.Pipelines.Cache do
     :ets.delete(@pipelines_cache_table, {tenant_id, :pipelines_storing})
     :ets.delete(@pipelines_cache_table, {tenant_id, :pipelines})
     :ets.delete(@pipelines_cache_table, tenant_id)
+    # A save reached the database: the next miss reads it, whatever the
+    # last read did (`Engine.recently_unread/1`).
+    :ets.delete(@pipelines_cache_table, {tenant_id, :pipelines_unread})
     # The list the row named lives in `:persistent_term`: it goes too, unless
     # it is the one the engine falls back on (`{tenant_id, :pipelines_served}`).
     Engine.erase_pipelines(tenant_id)
