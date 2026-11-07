@@ -219,9 +219,9 @@ defmodule AlterneraProxy.Mcp.VersionTools do
         with {:ok, tenant} <-
                Ash.get(AlterneraProxy.Accounts.Tenant, tenant_id, authorize?: false),
              {:ok, tests} <- Ash.read(Test, authorize?: false, tenant: tenant_id),
-             {:ok, rules} <- Ash.read(Pipeline, authorize?: false, tenant: tenant_id) do
+             {:ok, rules} <- Ash.read(Pipeline, authorize?: false, tenant: tenant_id),
+             {:ok, recipes} <- Recipes.list(tenant_id) do
           scope = MaskingAccess.scope(Map.get(context, :actor), tenant_id)
-          recipes = Recipes.list(tenant_id)
 
           case Archive.create_archive(tests, rules, tenant, scope: scope, recipes: recipes) do
             {:ok, zip_binary} ->

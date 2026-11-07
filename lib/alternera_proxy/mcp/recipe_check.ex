@@ -174,15 +174,17 @@ defmodule AlterneraProxy.Mcp.RecipeCheck do
   written is logged and left as it was.
   """
   @spec recheck_tenant(String.t()) ::
-          {:ok, %{checked: non_neg_integer(), stale: non_neg_integer()}}
+          {:ok, %{checked: non_neg_integer(), stale: non_neg_integer()}} | {:error, term()}
   def recheck_tenant(tenant_id) do
-    results = tenant_id |> Recipes.list() |> Enum.map(&recheck/1)
+    with {:ok, recipes} <- Recipes.list(tenant_id) do
+      results = Enum.map(recipes, &recheck/1)
 
-    {:ok,
-     %{
-       checked: Enum.count(results, &match?({:ok, _}, &1)),
-       stale: Enum.count(results, &match?({:ok, %{stale: true}}, &1))
-     }}
+      {:ok,
+       %{
+         checked: Enum.count(results, &match?({:ok, _}, &1)),
+         stale: Enum.count(results, &match?({:ok, %{stale: true}}, &1))
+       }}
+    end
   end
 
   defp create_changeset(attrs, tenant_id, actor, stale_reason) do

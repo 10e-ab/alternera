@@ -68,7 +68,7 @@ defmodule AlterneraProxyWeb.ImportRecipesTest do
 
     assert has_element?(view, "#import-results-recipes", "Created: 1")
     assert has_element?(view, "#import-results-recipes-stale", "Archived recipe")
-    assert [%{slug: "archived_recipe", stale: true}] = Recipes.list(tenant.id)
+    assert {:ok, [%{slug: "archived_recipe", stale: true}]} = Recipes.list(tenant.id)
   end
 
   test "unticking Recipes imports none", %{conn: conn, tenant: tenant, zip: zip} do
@@ -81,7 +81,7 @@ defmodule AlterneraProxyWeb.ImportRecipesTest do
     view |> element("button[phx-click='apply_import']") |> render_click()
 
     assert has_element?(view, "#import-results-recipes", "Created: 0")
-    assert Recipes.list(tenant.id) == []
+    assert Recipes.list(tenant.id) == {:ok, []}
   end
 
   test "a test admin gets Recipes unticked and disabled", %{conn: conn, tenant: tenant, zip: zip} do
@@ -92,6 +92,6 @@ defmodule AlterneraProxyWeb.ImportRecipesTest do
     assert has_element?(view, "#import-recipes-read-only-note")
 
     view |> element("button[phx-click='apply_import']") |> render_click()
-    assert Recipes.list(tenant.id) == []
+    assert Recipes.list(tenant.id) == {:ok, []}
   end
 end

@@ -55,17 +55,18 @@ defmodule AlterneraProxy.Pipelines.Recipes do
   @doc """
   Every recipe of the tenant, stale ones included, sorted by title, read
   without authorization: for internal callers (the staleness worker, an
-  export). A read that fails is logged and gives none.
+  export). A read that fails is logged and returned, so an export fails
+  rather than leaving the recipes out.
   """
-  @spec list(String.t()) :: [Recipe.t()]
+  @spec list(String.t()) :: {:ok, [Recipe.t()]} | {:error, term()}
   def list(tenant_id) do
     case read(tenant_id, Recipe) do
       {:ok, recipes} ->
-        recipes
+        {:ok, recipes}
 
       {:error, error} ->
         Logger.error("Could not read the recipes of tenant #{tenant_id}: #{inspect(error)}")
-        []
+        {:error, error}
     end
   end
 

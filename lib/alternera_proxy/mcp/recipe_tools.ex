@@ -27,27 +27,30 @@ defmodule AlterneraProxy.Mcp.RecipeTools do
   ones: slug (as `get_pipeline_guide` takes it after `recipe:`), title,
   description and category.
   """
-  @spec list(map()) :: {:ok, map()}
+  @spec list(map()) :: {:ok, map()} | {:error, String.t()}
   def list(context) do
-    tenant =
-      for recipe <- Recipes.list(context.tenant) do
-        %{
-          id: recipe.id,
-          slug: "tenant/" <> recipe.slug,
-          title: recipe.title,
-          description: recipe.description,
-          category: recipe.category,
-          stale: recipe.stale,
-          stale_reason: recipe.stale_reason
-        }
-      end
+    case Recipes.list(context.tenant) do
+      {:ok, recipes} -> {:ok, %{tenant: Enum.map(recipes, &listed/1), shipped: shipped()}}
+      # Logged by Recipes.list/1.
+      {:error, _error} -> {:error, "could not read this tenant's recipes; try again"}
+    end
+  end
 
-    shipped =
-      for entry <- RecipeIndex.entries() do
-        Map.take(entry, [:slug, :title, :description, :category])
-      end
+  defp listed(recipe) do
+    %{
+      id: recipe.id,
+      slug: "tenant/" <> recipe.slug,
+      title: recipe.title,
+      description: recipe.description,
+      category: recipe.category,
+      stale: recipe.stale,
+      stale_reason: recipe.stale_reason
+    }
+  end
 
-    {:ok, %{tenant: tenant, shipped: shipped}}
+  defp shipped do
+    for entry <- RecipeIndex.entries(),
+        do: Map.take(entry, [:slug, :title, :description, :category])
   end
 
   @doc """

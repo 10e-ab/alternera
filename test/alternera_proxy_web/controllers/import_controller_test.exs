@@ -162,7 +162,7 @@ defmodule AlterneraProxyWeb.ImportControllerTest do
     assert %{"data" => %{"results" => %{"recipes" => %{"created" => 0}}}} =
              json_response(left_out, 200)
 
-    assert Recipes.list(target.id) == []
+    assert Recipes.list(target.id) == {:ok, []}
 
     conn = apply_archive(conn, target, zip)
 
@@ -171,7 +171,7 @@ defmodule AlterneraProxyWeb.ImportControllerTest do
     assert recipes["failed"] == 0
     assert [stale] = recipes["landed_stale"]
     assert stale =~ "Archived recipe"
-    assert [%{slug: "archived_recipe", stale: true}] = Recipes.list(target.id)
+    assert {:ok, [%{slug: "archived_recipe", stale: true}]} = Recipes.list(target.id)
   end
 
   test "include_recipes that is not a boolean is a 400", %{
@@ -183,6 +183,6 @@ defmodule AlterneraProxyWeb.ImportControllerTest do
 
     assert %{"error" => error} = json_response(conn, 400)
     assert error =~ "include_recipes"
-    assert Recipes.list(target.id) == []
+    assert Recipes.list(target.id) == {:ok, []}
   end
 end

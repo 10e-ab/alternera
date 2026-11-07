@@ -96,7 +96,7 @@ defmodule AlterneraProxy.Pipelines.RecipeTest do
       result = save(ctx, %{tests_text: @failing_tests})
       assert message(result) =~ "Not every test of the recipe passes"
       assert message(result) =~ "sends X-Team shop upstream"
-      assert Recipes.list(ctx.tenant.id) == []
+      assert Recipes.list(ctx.tenant.id) == {:ok, []}
     end
 
     test "a text that does not read refuses the save", ctx do
@@ -317,7 +317,7 @@ defmodule AlterneraProxy.Pipelines.RecipeTest do
     |> Ash.update!()
 
     assert [%{id: ^id}] = Recipes.for_tenant(ctx.tenant.id)
-    assert length(Recipes.list(ctx.tenant.id)) == 2
+    assert {:ok, [_, _]} = Recipes.list(ctx.tenant.id)
 
     # The record_check write keeps no version.
     assert Enum.all?(versions(ctx.tenant.id), &(&1.version_action_name != :record_check))
@@ -341,7 +341,7 @@ defmodule AlterneraProxy.Pipelines.RecipeTest do
       assert :ok =
                RecipeStalenessChecker.perform(%Oban.Job{args: %{"tenant_id" => ctx.tenant.id}})
 
-      [broken, good] = Recipes.list(ctx.tenant.id)
+      {:ok, [broken, good]} = Recipes.list(ctx.tenant.id)
       assert broken.stale
       assert broken.stale_reason =~ "sends X-Team shop upstream"
       refute good.stale
@@ -356,7 +356,7 @@ defmodule AlterneraProxy.Pipelines.RecipeTest do
 
       # Oban runs inline in the tests, so the per-tenant job runs here.
       assert :ok = RecipeStalenessChecker.perform(%Oban.Job{args: %{}})
-      assert [%{stale: true}] = Recipes.list(ctx.tenant.id)
+      assert {:ok, [%{stale: true}]} = Recipes.list(ctx.tenant.id)
     end
   end
 end

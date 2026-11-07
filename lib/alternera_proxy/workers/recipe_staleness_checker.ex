@@ -37,13 +37,18 @@ defmodule AlterneraProxy.Workers.RecipeStalenessChecker do
 
   @impl Oban.Worker
   def perform(%Oban.Job{args: %{"tenant_id" => tenant_id}}) when is_binary(tenant_id) do
-    {:ok, counts} = RecipeCheck.recheck_tenant(tenant_id)
+    case RecipeCheck.recheck_tenant(tenant_id) do
+      {:ok, counts} ->
+        Logger.info(
+          "Checked #{counts.checked} recipes of tenant #{tenant_id}; #{counts.stale} are stale"
+        )
 
-    Logger.info(
-      "Checked #{counts.checked} recipes of tenant #{tenant_id}; #{counts.stale} are stale"
-    )
+        :ok
 
-    :ok
+      # Logged where the read failed; the job is retried.
+      {:error, error} ->
+        {:error, error}
+    end
   end
 
   def perform(%Oban.Job{}) do

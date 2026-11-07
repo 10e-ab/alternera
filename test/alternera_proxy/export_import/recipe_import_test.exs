@@ -78,7 +78,8 @@ defmodule AlterneraProxy.ExportImport.RecipeImportTest do
   end
 
   defp export!(tenant) do
-    {:ok, zip} = Archive.create_archive([], [], tenant, recipes: Recipes.list(tenant.id))
+    {:ok, recipes} = Recipes.list(tenant.id)
+    {:ok, zip} = Archive.create_archive([], [], tenant, recipes: recipes)
     zip
   end
 
@@ -90,7 +91,8 @@ defmodule AlterneraProxy.ExportImport.RecipeImportTest do
   end
 
   defp recipe_here(ctx) do
-    ctx.target.id |> Recipes.list() |> Enum.find(&(&1.slug == @slug))
+    {:ok, recipes} = Recipes.list(ctx.target.id)
+    Enum.find(recipes, &(&1.slug == @slug))
   end
 
   test "an export round trip creates, then replaces by slug, then skips", ctx do
@@ -146,7 +148,7 @@ defmodule AlterneraProxy.ExportImport.RecipeImportTest do
     assert %{updated: 1, failed: 0} = import!(zip, ctx, :update_existing)
     assert recipe_here(ctx).description == "Now with a reason."
     assert recipe_here(ctx).id == landed.id
-    assert length(Recipes.list(ctx.target.id)) == 1
+    assert {:ok, [_]} = Recipes.list(ctx.target.id)
   end
 
   test "a recipe whose test fails where it lands is kept stale with the reason", ctx do
@@ -171,7 +173,7 @@ defmodule AlterneraProxy.ExportImport.RecipeImportTest do
     assert %{created: 0, failed: 0} =
              import!(export!(ctx.source), ctx, :create_only, include_recipes: false)
 
-    assert Recipes.list(ctx.target.id) == []
+    assert Recipes.list(ctx.target.id) == {:ok, []}
   end
 
   test "a recipe past the tenant's cap fails, the preview warns, the rest import", ctx do
@@ -206,6 +208,6 @@ defmodule AlterneraProxy.ExportImport.RecipeImportTest do
     {:ok, {_name, zip}} = :zip.create(~c"export.zip", entries, [:memory])
 
     assert %{created: 0} = import!(zip, ctx, :create_only)
-    assert Recipes.list(ctx.target.id) == []
+    assert Recipes.list(ctx.target.id) == {:ok, []}
   end
 end

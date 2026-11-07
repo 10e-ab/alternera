@@ -118,10 +118,9 @@ defmodule AlterneraProxyWeb.ExportController do
 
     with {:ok, tests} <- Ash.read(TestResource, actor: actor, tenant: tenant_id),
          {:ok, pipelines} <- Ash.read(Pipeline, actor: actor, tenant: tenant_id),
-         {:ok, tenant} <- Ash.get(AlterneraProxy.Accounts.Tenant, tenant_id, actor: actor) do
+         {:ok, tenant} <- Ash.get(AlterneraProxy.Accounts.Tenant, tenant_id, actor: actor),
+         {:ok, recipes} <- Recipes.list(tenant_id) do
       scope = MaskingAccess.scope(actor, tenant_id)
-
-      recipes = Recipes.list(tenant_id)
 
       case Archive.create_archive(tests, pipelines, tenant, scope: scope, recipes: recipes) do
         {:ok, zip} -> send_zip(conn, zip, "export-#{sanitize(tenant.name)}.zip")
