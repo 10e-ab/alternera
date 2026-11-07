@@ -52,7 +52,9 @@ ENV MIX_ENV="prod"
 # the brackets let the copy match nothing.
 COPY mix.exs mix.lock plugins.loc[k] ./
 COPY packages packages
-COPY config/config.exs config/plugins.ex[s] config/
+# `mix deps.get` loads config.exs, which imports the environment's file, so
+# that file comes along here too.
+COPY config/config.exs config/${MIX_ENV}.exs config/plugins.ex[s] config/
 RUN mix deps.get --only $MIX_ENV
 
 # copy compile-time config files before we compile dependencies
