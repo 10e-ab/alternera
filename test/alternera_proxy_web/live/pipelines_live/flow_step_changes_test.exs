@@ -472,19 +472,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
       |> element("[id$='-generate-source']")
       |> render_change(%{"generate_source" => "response"})
 
-      view |> element("[id$='-generate']") |> render_click()
+      # The recorded response comes from a preview task that can still be
+      # running after the `render_async/1` calls above (it waits only for
+      # tasks already started): until it lands, Generate finds no body and
+      # leaves the source alone. Generating again is harmless, so click
+      # until it has.
+      assert_eventually(
+        fn ->
+          render_async(view)
+          view |> element("[id$='-generate']") |> render_click()
 
-      source =
-        key
-        |> Sessions.lookup()
-        |> Session.snapshot()
-        |> Map.fetch!(:document)
-        |> Map.fetch!("before")
-        |> hd()
-        |> get_in(["settings", "source"])
+          source =
+            key
+            |> Sessions.lookup()
+            |> Session.snapshot()
+            |> Map.fetch!(:document)
+            |> Map.fetch!("before")
+            |> hd()
+            |> get_in(["settings", "source"])
 
-      assert source =~ "json.decode(req.body)"
-      assert source =~ "count"
+          assert source =~ "json.decode(req.body)"
+          assert source =~ "count"
+        end,
+        timeout: 5_000
+      )
     end
   end
 

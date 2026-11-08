@@ -115,6 +115,37 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ResponseCacheStreamingTest do
     end
   end
 
+  # The bodies of `sids`, whichever order their frames arrive in. Header
+  # blocks are decoded as they come: HPACK state follows arrival order.
+  defp read_bodies(conn, sids, bodies \\ %{}) do
+    if Enum.all?(sids, &match?({:done, _}, bodies[&1])) do
+      Map.new(bodies, fn {sid, {:done, body}} -> {sid, body} end)
+    else
+      {conn, bodies} = read_body_frame(conn, bodies)
+      read_bodies(conn, sids, bodies)
+    end
+  end
+
+  defp read_body_frame(conn, bodies) do
+    case recv_content_frame(conn) do
+      {{:headers, sid, end_stream?, true, block}, conn} ->
+        {:ok, _decoded, hpack} = H2HpackCodecPair.decode(conn.hpack, block)
+        acc = body_so_far(bodies[sid])
+        state = if end_stream?, do: {:done, acc}, else: acc
+        {%{conn | hpack: hpack}, Map.put(bodies, sid, state)}
+
+      {{:data, sid, end_stream?, payload, _}, conn} ->
+        acc = body_so_far(bodies[sid]) <> payload
+        {conn, Map.put(bodies, sid, if(end_stream?, do: {:done, acc}, else: acc))}
+
+      {_other, conn} ->
+        {conn, bodies}
+    end
+  end
+
+  defp body_so_far(nil), do: ""
+  defp body_so_far(acc) when is_binary(acc), do: acc
+
   defp header(headers, name), do: Enum.find_value(headers, fn {k, v} -> if k == name, do: v end)
 
   defp entries(tenant), do: Store.list_keys(tenant.id, {:named, @store}).keys
@@ -306,10 +337,9 @@ defmodule AlterneraProxy.Proxy.Streaming.H2ResponseCacheStreamingTest do
     Process.sleep(100)
     send(up, :go)
 
-    {conn, _head, body1, _} = read_with_trailers(conn, 1)
-    {_conn, _head3, body3, _} = read_with_trailers(conn, 3)
-    assert body1 == "shared"
-    assert body3 == "shared"
+    # Either stream may answer first (stream 3 not waiting on stream 1 is
+    # the point), so the frames are read as they come.
+    assert %{1 => "shared", 3 => "shared"} = read_bodies(conn, [1, 3])
     assert_received {:upstream_called, _request}
     assert_received {:upstream_called, _request}
     settle()

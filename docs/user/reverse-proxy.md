@@ -72,6 +72,26 @@ a reload. Below it, **Reverse Sites** lists the sites with **Name**,
 **Enable**, **Edit** and **Delete**, which asks for confirmation. Writes
 need the `tenant_admin` role on the tenant you are switched to.
 
+### The site editor
+
+**New Site** and **Edit** open the site in a
+[Workbench](getting-started.md#the-workbench) tab, beside whatever else
+is open there. The top line holds the name and, for a saved site, a
+**Served** switch that takes it on or off the air at once. Below it the
+sections, listed on the left for jumping to one: **Hostnames**,
+**Upstream**, **TLS**, **Headers**, **Sign-in** (where licensing covers
+it, or read-only when a stored policy is in force without it) and
+**Delete**. The fields are the ones in the table below, under shorter
+labels (**Scheme**, **Host**, **Port**, **Host header**); a new site's
+**Serve it once created** is the table's **Enabled**. **Save** in the
+footer writes them together and **Discard** puts them back; **Close**
+with unsaved changes asks "Discard your unsaved changes?" first. The
+notes that point to server certificates, trusted issuers and usage plans
+link to the page that holds them.
+
+With the Workbench switched off, **New Site** and **Edit** open a dialog
+with the same fields, under the labels the table uses.
+
 ### Creating a site
 
 **New Site** takes:
@@ -539,8 +559,9 @@ The plans themselves are kept on the
 
 ### Editing, disabling and deleting a site
 
-**Edit** opens the same form; **Disable** takes one site off the air
-without touching the others, and **Delete** asks for confirmation.
+**Edit** opens the same form, in the [site editor](#the-site-editor);
+**Disable** takes one site off the air without touching the others, and
+**Delete** asks for confirmation.
 
 A change to a site is live on the node that made it before the save
 returns and on the other nodes within 30 seconds. An edit applies to new

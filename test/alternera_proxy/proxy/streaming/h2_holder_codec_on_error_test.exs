@@ -44,7 +44,7 @@ defmodule AlterneraProxy.Proxy.Streaming.H2HolderCodecOnErrorTest do
       end
     end)
 
-    Process.register(self(), @gate)
+    AlterneraProxy.TestHelpers.register_gate!(@gate)
     :ok
   end
 

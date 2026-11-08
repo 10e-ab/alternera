@@ -38,6 +38,7 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     NotificationsTab,
     ProxyUserForm,
     ProxyUsersTab,
+    ReverseSiteForm,
     ReverseSitesTab,
     ServerCertificatesTab,
     SettingsTab,
@@ -217,6 +218,9 @@ defmodule AlterneraProxyWeb.TenantShowLive do
         # A proxy user edited in the Workbench (`Workbench.ProxyUserItem`),
         # a LiveView of its own, refreshes the Proxy Users tab.
         Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, ProxyUserForm.topic(tenant.id))
+        # And a reverse site edited there (`Workbench.ReverseSiteItem`) the
+        # Sites page.
+        Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, ReverseSiteForm.topic(tenant.id))
 
         socket
         |> VisibilityHook.attach(restart_timer: {:update_memory, @memory_check_interval})
@@ -945,6 +949,15 @@ defmodule AlterneraProxyWeb.TenantShowLive do
     end
 
     handle_component_notification(socket, msg)
+  end
+
+  # A reverse site changed in the Workbench: an open Sites page reads its
+  # list again (another page reads it when it next mounts).
+  def handle_info({:reverse_sites_changed, _tenant_id}, socket) do
+    if socket.assigns.active_tab == "reverse_sites",
+      do: send_update(ReverseSitesTab, id: "reverse-sites-tab", reload_sites: true)
+
+    {:noreply, socket}
   end
 
   # A proxy user changed in the Workbench: its row, and the certificates it

@@ -37,7 +37,7 @@ defmodule AlterneraProxy.Proxy.Streaming.AnyPhaseWithoutBodyTest do
       end
     end)
 
-    Process.register(self(), @gate)
+    AlterneraProxy.TestHelpers.register_gate!(@gate)
     :ok
   end
 
