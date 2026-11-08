@@ -1370,7 +1370,7 @@ defmodule AlterneraProxy.Testing.Review do
              do: existing,
              else: existing ++ [%{"path" => path, "reason" => reason}]
            ),
-         {:ok, _tenant} <-
+         {:ok, updated} <-
            tenant
            |> Ash.Changeset.for_update(:update_testing, %{
              assertion_ignored_field_patterns: merged
@@ -1378,7 +1378,11 @@ defmodule AlterneraProxy.Testing.Review do
            |> Ash.update(ash_opts(opts)) do
       # The runs read the tenant's paths from the settings cache; the rerun
       # that follows must see this one, so without a refresh there is none.
-      case SettingsCache.refresh_sync() do
+      # The update's own `RefreshSettingsCache` change writes the entry too,
+      # but only logs a failure; this one answers. One tenant, not
+      # `refresh_sync/0`: that reloads every tenant, which this write does
+      # not need and which keeps every other caller of the cache waiting.
+      case refresh_tenant_settings(updated) do
         :ok ->
           :ok
 
@@ -1398,6 +1402,12 @@ defmodule AlterneraProxy.Testing.Review do
 
         failed
     end
+  end
+
+  defp refresh_tenant_settings(tenant) do
+    SettingsCache.update_tenant_settings_sync(tenant.id, tenant)
+  catch
+    :exit, reason -> {:error, reason}
   end
 
   defp pipeline_written({:ok, test}, base, verdict, opts) do
