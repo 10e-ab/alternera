@@ -243,15 +243,20 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
     end
   end
 
-  @doc "Restores every part of the tenant: `{:ok, how_many}`."
+  @doc """
+  Restores every part of the tenant: `{:ok, how_many}`, in one
+  transaction, so a refusal restores none.
+  """
   @spec restore_all(String.t(), term()) :: {:ok, non_neg_integer()} | {:error, term()}
   def restore_all(tenant_id, actor) do
     with {:ok, rows} <- ContextOverride.list(actor: actor, tenant: tenant_id) do
-      Enum.reduce_while(rows, {:ok, 0}, fn row, {:ok, count} ->
-        case ContextOverride.restore(row, actor: actor) do
-          :ok -> {:cont, {:ok, count + 1}}
-          {:error, error} -> {:halt, {:error, error}}
-        end
+      AlterneraProxy.Repo.transaction(fn ->
+        Enum.reduce(rows, 0, fn row, count ->
+          case ContextOverride.restore(row, actor: actor) do
+            :ok -> count + 1
+            {:error, error} -> AlterneraProxy.Repo.rollback(error)
+          end
+        end)
       end)
     end
   end
@@ -294,7 +299,7 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
                  tenant: tenant_id
                ) do
             {:ok, _row} -> count + 1
-            {:error, error} -> AlterneraProxy.Repo.rollback({to_string(part), error})
+            {:error, error} -> AlterneraProxy.Repo.rollback({part_name(part), error})
           end
 
         other, _count ->
@@ -304,10 +309,21 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
       end)
     end)
     |> case do
-      {:ok, count} -> {:ok, count}
-      {:error, {part, error}} -> {:error, part, error}
+      {:ok, count} ->
+        # Each row's after-transaction hook drops the cache once the
+        # transaction commits; dropped here as well, so a caller need not
+        # rely on the hook's timing.
+        refresh(tenant_id)
+        {:ok, count}
+
+      {:error, {part, error}} ->
+        {:error, part, error}
     end
   end
+
+  # A part key from a file may be anything; it is named, never raised on.
+  defp part_name(part) when is_binary(part), do: part
+  defp part_name(part), do: inspect(part)
 
   @doc "Drops the tenant's cached overrides on this node; the next read loads them again."
   @spec refresh(String.t() | nil) :: :ok
