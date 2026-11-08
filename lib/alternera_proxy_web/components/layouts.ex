@@ -444,10 +444,13 @@ defmodule AlterneraProxyWeb.Layouts do
     <.docs_palette_entries />
 
     <main class={[
-      "px-4 py-6 sm:px-6",
+      "px-4 pt-4 pb-6 sm:px-6",
       if(assistant_sidebar_open?(@current_user), do: "lg:pl-8 lg:pr-[30rem]", else: "lg:px-8")
     ]}>
-      <div class="mx-auto max-w-none space-y-4">
+      <%!-- Most pages open with a childless hook div (`PageVisibility`,
+            `Download`); its `space-y-4` bottom margin collapsed up through
+            the zero-height box and pushed every page 16px lower. --%>
+      <div class="mx-auto max-w-none space-y-4 [&>[phx-hook]:not(:has(*))]:mb-0">
         {render_slot(@inner_block)}
       </div>
     </main>
