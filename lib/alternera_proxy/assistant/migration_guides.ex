@@ -448,13 +448,17 @@ defmodule AlterneraProxy.Assistant.MigrationGuides do
   "title" => _, "source_platform" => _, "text" => _, "enabled" => _}`, as
   `actor`: one of the same slug is replaced, a new slug added. `{:ok,
   written}`, or the first refusal as `{:error, slug, error}` with nothing
-  written: one transaction (the importer logs the refusal). The tenant's
-  topics the file does not name stay as they are.
+  written: one transaction (the importer logs the refusal). New slugs past
+  `GuideTopic.max_per_tenant/0` beside the tenant's are refused, as a
+  create past it is. The tenant's topics the file does not name stay as
+  they are.
   """
   @spec import(String.t(), [map()], term()) ::
           {:ok, non_neg_integer()} | {:error, String.t(), term()}
   def import(tenant_id, topics, actor) do
     AlterneraProxy.Repo.transaction(fn ->
+      check_room!(tenant_id, topics)
+
       Enum.reduce(topics, 0, fn
         %{"slug" => slug, "title" => title, "text" => text} = topic, count
         when is_binary(slug) and is_binary(title) and is_binary(text) ->
@@ -486,6 +490,35 @@ defmodule AlterneraProxy.Assistant.MigrationGuides do
 
       {:error, {slug, error}} ->
         {:error, slug, error}
+    end
+  end
+
+  # The import's upsert (`GuideTopic.put`) skips the create action's room
+  # check, so the cap is held here: the slugs the tenant does not have yet
+  # must fit beside the ones it has. Past it, the first slug over the cap
+  # refuses the section.
+  defp check_room!(tenant_id, topics) do
+    existing =
+      case list(tenant_id) do
+        {:ok, rows} -> MapSet.new(rows, & &1.slug)
+        # Logged by list/1.
+        {:error, error} -> AlterneraProxy.Repo.rollback({"assistant_guides", error})
+      end
+
+    max = GuideTopic.max_per_tenant()
+
+    new =
+      for %{"slug" => slug} when is_binary(slug) <- topics,
+          not MapSet.member?(existing, slug),
+          uniq: true,
+          do: slug
+
+    case Enum.drop(new, max - MapSet.size(existing)) do
+      [] ->
+        :ok
+
+      [over | _] ->
+        AlterneraProxy.Repo.rollback({over, "a tenant has at most #{max} guide topics"})
     end
   end
 

@@ -169,4 +169,39 @@ defmodule AlterneraProxy.ExportImport.GuideTopicImportTest do
     assert rest =~ "none of the section was written"
     assert topics(target) == %{}
   end
+
+  test "new topics past the tenant's cap are refused; replacing one is not", %{
+    target: target,
+    target_admin: admin
+  } do
+    alias AlterneraProxy.Assistant.GuideTopic
+
+    max = GuideTopic.max_per_tenant()
+
+    topic = fn n, text ->
+      {"t#{n}", %{"title" => "T#{n}", "source_platform" => "P", "text" => text}}
+    end
+
+    import = fn numbers, text ->
+      Exporter.to_yaml(%{
+        "format_version" => 11,
+        "resource_type" => "tenant_settings",
+        "assistant_guides" => Map.new(numbers, &topic.(&1, text))
+      })
+      |> Importer.apply_import(target.id, :update_existing, actor: admin)
+    end
+
+    assert {:ok, %{settings: %{failed: 0}}} = import.(1..max, "x")
+    assert map_size(topics(target)) == max
+
+    # One more new slug is past the cap: none of the section is written.
+    assert {:ok, %{settings: %{failed: 1, errors: [error]}}} = import.([1, max + 1], "y")
+    assert error =~ "assistant_guides t#{max + 1}: a tenant has at most #{max} guide topics"
+    refute Map.has_key?(topics(target), "t#{max + 1}")
+    assert %{"t1" => %{text: "x"}} = topics(target)
+
+    # Slugs it has already are replaced at the cap.
+    assert {:ok, %{settings: %{failed: 0, updated: 1}}} = import.([1, 2], "z")
+    assert %{"t1" => %{text: "z"}, "t2" => %{text: "z"}} = topics(target)
+  end
 end

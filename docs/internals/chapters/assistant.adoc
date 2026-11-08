@@ -813,7 +813,10 @@ through `ExportImport.Hooks.guide_topics/1` and
 `import_guide_topics/3`): the preview shows each topic that differs as a
 field, and the import writes them in one transaction by slug
 (`MigrationGuides.import/3`, the `put` upsert), leaving the tenant's
-other topics as they are.
+other topics as they are. The upsert skips the create action's room
+check, so `import/3` holds the cap itself: the slugs the tenant does not
+have yet must fit beside the ones it has, or the first one past the cap
+refuses the section.
 . Each tool call in `ToolScope.pre_approved/0` runs at once; any other
   waits for the card (`Permissions.ask/2`), as the CLI's call of
   `assistant_permission` does. No mode of the agent can skip a card here,
