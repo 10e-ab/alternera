@@ -34,11 +34,8 @@ defmodule AlterneraProxy.Assistant.ContextOverride do
 
   alias AlterneraProxy.Assistant.ContextOverrides
 
-  @part ~r/\A(system_prompt|guide:[a-z0-9_\-]{1,80}|tool:[a-z0-9_]{1,80})\z/
-
-  @doc "The pattern a part's key matches."
-  @spec part_pattern() :: Regex.t()
-  def part_pattern, do: @part
+  # The key's pattern lives with the resolver (`ContextOverrides.part_pattern/0`).
+  @part ContextOverrides.part_pattern()
 
   postgres do
     table "assistant_context_overrides"

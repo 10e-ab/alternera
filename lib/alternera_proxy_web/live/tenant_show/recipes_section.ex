@@ -355,10 +355,8 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSection do
   # private helper (three blocks) copies the caller and the tests; the
   # helper is named, to save first.
   defp copy_params(entry) do
-    blocks =
-      ~r/```yaml\n(.*?)```/s
-      |> Regex.scan(entry.text, capture: :all_but_first)
-      |> List.flatten()
+    blocks = Regex.scan(~r/```yaml\n(.*?)```/s, entry.text, capture: :all_but_first)
+    blocks = List.flatten(blocks)
 
     {pipeline, tests, note} =
       case blocks do

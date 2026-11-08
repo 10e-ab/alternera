@@ -51,6 +51,14 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
   @system_prompt "system_prompt"
   @guide_core "guide:core"
 
+  # The one pattern a part key matches; the resource's constraint reads it
+  # from here (a literal, as the regex call-site test asks).
+  @part_pattern ~r/\A(system_prompt|guide:[a-z0-9_\-]{1,80}|tool:[a-z0-9_]{1,80})\z/
+
+  @doc "The pattern a part's key matches."
+  @spec part_pattern() :: Regex.t()
+  def part_pattern, do: @part_pattern
+
   @doc "The part key of the system prompt."
   @spec system_prompt_part() :: String.t()
   def system_prompt_part, do: @system_prompt
@@ -59,9 +67,9 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
   @spec tool_part(String.t()) :: String.t()
   def tool_part(name), do: "tool:" <> name
 
-  @doc "Whether `part` is a key an override may have (`ContextOverride.part_pattern/0`)."
+  @doc "Whether `part` is a key an override may have (`part_pattern/0`)."
   @spec part?(term()) :: boolean()
-  def part?(part) when is_binary(part), do: Regex.match?(ContextOverride.part_pattern(), part)
+  def part?(part) when is_binary(part), do: Regex.match?(@part_pattern, part)
   def part?(_part), do: false
 
   @doc """
