@@ -341,6 +341,17 @@ defmodule AlterneraProxyWeb.Workbench.PipelineFlowItem do
     end
   end
 
+  # A pipeline saved, by anyone (the Workbench's tenant topic): a shown
+  # tab drawing it, as itself, a wrapper or a callee, reads it again
+  # (`FlowState.follow_saved/4`). Not drawn, it is read again when shown.
+  def handle_info({:pipeline_changed, _tenant_id, id, meta}, %{state: state}, ctx) do
+    cond do
+      to_string(id) not in FlowState.pipeline_ids(state) -> :unhandled
+      ctx.shown? -> {:ok, FlowState.follow_saved(state, id, meta, ctx.current_user), []}
+      true -> {:ok, state, []}
+    end
+  end
+
   # A new pipeline's draft ended, by someone else or by this tab: looked at
   # again once what is already in the mailbox has run, by when this tab's
   # own Create has re-keyed it (`{:flow_created, state}`) or its Discard

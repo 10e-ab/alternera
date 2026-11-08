@@ -170,50 +170,50 @@
          `contents` on the form there; the cursors' overlay then measures
          from the `relative` editor around it. Its bottom edge turns amber
          while the Enabled switch in it is off. --%>
-      <div class={[
-        "sticky top-[calc(var(--alternera-editor-top,0px)-1rem)] z-20 -mt-4 pt-4 mb-2 pb-2 min-w-0 xl:pr-36 bg-white dark:bg-gray-800",
-        EnabledSwitch.heading_class()
-      ]}>
-        <%!-- 40px, the floating controls' line, so the title sits level
+      <div class="sticky top-[calc(var(--alternera-editor-top,0px)-1rem)] z-20 -mt-4 pt-4 mb-2 pb-2 min-w-0 xl:pr-36 bg-white dark:bg-gray-800">
+        <%!-- The title's rows alone carry the amber edge of a disabled
+           test, not the tab bar under them. --%>
+        <div class={["pb-2", EnabledSwitch.heading_class()]}>
+          <%!-- 40px, the floating controls' line, so the title sits level
            with them. --%>
-        <div class="flex h-10 min-w-0 items-center gap-3">
-          <h2 class="shrink-0 text-lg font-bold text-gray-900 dark:text-white">
-            <%= if Map.get(@test, :id) do %>
-              {case to_string(Map.get(@test, :type)) do
-                "probe" -> "Edit Probe"
-                "spy" -> "Edit Spy"
-                "assert" -> "Edit Assert"
-                _ -> "Edit Mock"
-              end}
-            <% else %>
-              {case to_string(Map.get(@test, :type)) do
-                "probe" -> "Create New Probe"
-                "spy" -> "Create New Spy"
-                "assert" -> "Create New Assert"
-                _ -> "Create New Mock"
-              end}
-            <% end %>
-            <.help_link topic={:test_editor} />
-          </h2>
-          <%!-- Outside the fieldset below, so it takes `read_only` itself. --%>
-          <.enabled_switch
-            test={@test}
-            read_only={@read_only}
-            collab={
-              EditingFeedback.collab(
-                @editing,
-                @editing_clients,
-                @editing_changes,
-                @editing_feedback,
-                @myself,
-                @editing_mark_open,
-                @dom_prefix <> "test-editing"
-              )
-            }
-            dom_prefix={@dom_prefix}
-          />
-        </div>
-        <%!-- The draft's note (its placeholder until the draft has
+          <div class="flex h-10 min-w-0 items-center gap-3">
+            <h2 class="shrink-0 text-lg font-bold text-gray-900 dark:text-white">
+              <%= if Map.get(@test, :id) do %>
+                {case to_string(Map.get(@test, :type)) do
+                  "probe" -> "Edit Probe"
+                  "spy" -> "Edit Spy"
+                  "assert" -> "Edit Assert"
+                  _ -> "Edit Mock"
+                end}
+              <% else %>
+                {case to_string(Map.get(@test, :type)) do
+                  "probe" -> "Create New Probe"
+                  "spy" -> "Create New Spy"
+                  "assert" -> "Create New Assert"
+                  _ -> "Create New Mock"
+                end}
+              <% end %>
+              <.help_link topic={:test_editor} />
+            </h2>
+            <%!-- Outside the fieldset below, so it takes `read_only` itself. --%>
+            <.enabled_switch
+              test={@test}
+              read_only={@read_only}
+              collab={
+                EditingFeedback.collab(
+                  @editing,
+                  @editing_clients,
+                  @editing_changes,
+                  @editing_feedback,
+                  @myself,
+                  @editing_mark_open,
+                  @dom_prefix <> "test-editing"
+                )
+              }
+              dom_prefix={@dom_prefix}
+            />
+          </div>
+          <%!-- The draft's note (its placeholder until the draft has
            changes, so another client's first change never moves the
            editor; the discard question replaces the note in place) and
            who else is in this test's editing session, on a line of
@@ -222,103 +222,107 @@
            its placeholder sit in one element: as siblings of the columns,
            their swap (the first change, a save) made morphdom move the
            columns, and a moved element loses its scroll position. --%>
-        <div :if={@editing} class="mt-1 flex h-5 min-w-0 items-center gap-3">
-          <div id={@dom_prefix <> "test-editing-draft-line"} class="min-w-0 flex-1">
-            <p
-              :if={
-                @editing_dirty and is_nil(@editing_diverged) and
-                  not @read_only
-              }
-              id={@dom_prefix <> "test-editing-draft-note"}
-              class="flex items-center gap-2 min-w-0 text-xs leading-4 text-gray-500 dark:text-gray-400"
+          <div :if={@editing} class="mt-1 flex h-5 min-w-0 items-center gap-3">
+            <div id={@dom_prefix <> "test-editing-draft-line"} class="min-w-0 flex-1">
+              <p
+                :if={
+                  @editing_dirty and is_nil(@editing_diverged) and
+                    not @read_only
+                }
+                id={@dom_prefix <> "test-editing-draft-note"}
+                class="flex items-center gap-2 min-w-0 text-xs leading-4 text-gray-500 dark:text-gray-400"
+              >
+                <%= if @editing_discard_confirm do %>
+                  <span
+                    id={@dom_prefix <> "test-editing-discard-question"}
+                    class="min-w-0 truncate text-gray-800 dark:text-gray-200"
+                  >
+                    Your unsaved changes will be lost for everyone in this draft.
+                  </span>
+                  <button
+                    type="button"
+                    id={@dom_prefix <> "test-editing-discard-confirm"}
+                    phx-click="editing_discard"
+                    phx-target={@myself}
+                    class="shrink-0 leading-4 font-medium underline text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                  >
+                    Yes, discard
+                  </button>
+                  <button
+                    type="button"
+                    id={@dom_prefix <> "test-editing-discard-cancel"}
+                    phx-click="editing_discard_cancel"
+                    phx-target={@myself}
+                    class="shrink-0 leading-4 underline text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100"
+                  >
+                    Cancel
+                  </button>
+                <% else %>
+                  <span :if={is_nil(Map.get(@test, :id))} class="min-w-0 truncate">
+                    Not saved yet: Save creates the test.
+                  </span>
+                  <span :if={not is_nil(Map.get(@test, :id))} class="min-w-0 truncate">
+                    Unsaved changes are kept as a draft until you save or discard them.
+                  </span>
+                  <button
+                    type="button"
+                    id={@dom_prefix <> "test-editing-discard"}
+                    phx-click="editing_discard_ask"
+                    phx-target={@myself}
+                    class="shrink-0 leading-4 underline text-gray-600 hover:text-red-600 dark:text-gray-300 dark:hover:text-red-400"
+                  >
+                    Discard draft
+                  </button>
+                <% end %>
+              </p>
+              <p
+                :if={
+                  not (@editing_dirty and is_nil(@editing_diverged)) and
+                    not @read_only
+                }
+                id={@dom_prefix <> "test-editing-draft-note-space"}
+                aria-hidden="true"
+                class="invisible text-xs leading-4"
+              >
+                &nbsp;
+              </p>
+            </div>
+            <div
+              id={@dom_prefix <> "test-editing-presence-row"}
+              class="flex h-6 min-w-0 shrink items-center gap-2 overflow-hidden"
             >
-              <%= if @editing_discard_confirm do %>
-                <span
-                  id={@dom_prefix <> "test-editing-discard-question"}
-                  class="min-w-0 truncate text-gray-800 dark:text-gray-200"
-                >
-                  Your unsaved changes will be lost for everyone in this draft.
-                </span>
-                <button
-                  type="button"
-                  id={@dom_prefix <> "test-editing-discard-confirm"}
-                  phx-click="editing_discard"
-                  phx-target={@myself}
-                  class="shrink-0 leading-4 font-medium underline text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
-                >
-                  Yes, discard
-                </button>
-                <button
-                  type="button"
-                  id={@dom_prefix <> "test-editing-discard-cancel"}
-                  phx-click="editing_discard_cancel"
-                  phx-target={@myself}
-                  class="shrink-0 leading-4 underline text-gray-600 hover:text-gray-800 dark:text-gray-300 dark:hover:text-gray-100"
-                >
-                  Cancel
-                </button>
-              <% else %>
-                <span :if={is_nil(Map.get(@test, :id))} class="min-w-0 truncate">
-                  Not saved yet: Save creates the test.
-                </span>
-                <span :if={not is_nil(Map.get(@test, :id))} class="min-w-0 truncate">
-                  Unsaved changes are kept as a draft until you save or discard them.
-                </span>
-                <button
-                  type="button"
-                  id={@dom_prefix <> "test-editing-discard"}
-                  phx-click="editing_discard_ask"
-                  phx-target={@myself}
-                  class="shrink-0 leading-4 underline text-gray-600 hover:text-red-600 dark:text-gray-300 dark:hover:text-red-400"
-                >
-                  Discard draft
-                </button>
-              <% end %>
-            </p>
-            <p
-              :if={
-                not (@editing_dirty and is_nil(@editing_diverged)) and
-                  not @read_only
-              }
-              id={@dom_prefix <> "test-editing-draft-note-space"}
-              aria-hidden="true"
-              class="invisible text-xs leading-4"
-            >
-              &nbsp;
-            </p>
-          </div>
-          <div
-            id={@dom_prefix <> "test-editing-presence-row"}
-            class="flex h-6 min-w-0 shrink items-center gap-2 overflow-hidden"
-          >
-            <EditingPresence.header
-              id_prefix={@dom_prefix <> "test-editing"}
-              clients={@editing_clients}
-              me={@editing.client_id}
-              noun="test"
-            />
+              <EditingPresence.header
+                id_prefix={@dom_prefix <> "test-editing"}
+                clients={@editing_clients}
+                me={@editing.client_id}
+                noun="test"
+              />
+            </div>
           </div>
         </div>
-      </div>
-
-      <Tabs.bar
-        active={@editor_tab}
-        for={Map.get(@test, :id)}
-        read_address={is_nil(assigns[:execution_asked])}
-        saved={Tabs.saved?(@test)}
-        history={Tabs.history?(@test)}
-        myself={@myself}
-        dom_prefix={@dom_prefix}
-      >
-        <TextMode.layout_switch
-          :if={@editor_tab == :configuration or FlowMode.offered?(@test)}
-          layout={@editor_layout}
+        <%!-- The tabs stay with the title as the body scrolls under them;
+           `-mr-36` takes back the room the title leaves the floating
+           controls, which sit on the title's line only. --%>
+        <Tabs.bar
+          class="mt-3 xl:-mr-36"
+          active={@editor_tab}
           for={Map.get(@test, :id)}
-          flow={FlowMode.offered?(@test)}
+          read_address={is_nil(assigns[:execution_asked])}
+          saved={Tabs.saved?(@test)}
+          history={Tabs.history?(@test)}
           myself={@myself}
           dom_prefix={@dom_prefix}
-        />
-      </Tabs.bar>
+        >
+          <TextMode.layout_switch
+            :if={@editor_tab == :configuration or FlowMode.offered?(@test)}
+            layout={@editor_layout}
+            for={Map.get(@test, :id)}
+            flow={FlowMode.offered?(@test)}
+            myself={@myself}
+            dom_prefix={@dom_prefix}
+          />
+        </Tabs.bar>
+      </div>
 
       <%!-- The columns' headings, in the columns' widths. --%>
       <div

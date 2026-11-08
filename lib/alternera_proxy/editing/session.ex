@@ -613,7 +613,7 @@ defmodule AlterneraProxy.Editing.Session do
     end
 
     clean? =
-      user != nil and client_ids != [] and not state.dirty and state.remote == %{} and
+      user != nil and client_ids != [] and not unsaved?(state) and state.remote == %{} and
         Enum.all?(client_ids, own?) and
         Enum.all?(Map.values(state.clients), &(actor_id(&1.actor) == user))
 
@@ -838,6 +838,8 @@ defmodule AlterneraProxy.Editing.Session do
   defp check_base(state, stored) do
     cond do
       same_time?(stored.updated_at, state.base_updated_at) -> state
+      # Its changes are not known yet: they are read against the stored
+      # document, which has moved.
       state.dirty -> mark_diverged(state)
       true -> rebase_quietly(state, stored)
     end
@@ -1403,8 +1405,8 @@ defmodule AlterneraProxy.Editing.Session do
 
       nil ->
         cond do
-          state.dirty and state.diverged == nil -> mark_diverged(%{state | stored: stored})
-          state.dirty -> rechange(%{state | stored: stored})
+          unsaved?(state) and state.diverged == nil -> mark_diverged(%{state | stored: stored})
+          unsaved?(state) -> rechange(%{state | stored: stored})
           true -> rebase_quietly(state, stored)
         end
     end
@@ -1426,6 +1428,18 @@ defmodule AlterneraProxy.Editing.Session do
       end
     end
   end
+
+  # Whether the draft holds something a save of the stored document
+  # elsewhere would lose. `dirty` stays set once anyone wrote, even when the
+  # writes put the draft back as it was saved; what it changes
+  # (`Editing.DraftDiff`, `rechange/1`) says whether anything is left. The
+  # pipeline editors say "No unsaved changes" by the same measure. The test
+  # editor judges by `dirty` alone, so a test draft keeps that measure here
+  # too: once written, it stays unsaved until it is saved or discarded.
+  defp unsaved?(%{kind: kind} = state) when kind in [:pipeline, "pipeline"],
+    do: state.dirty and state.changes not in [nil, []]
+
+  defp unsaved?(state), do: state.dirty
 
   defp rebase_quietly(state, stored) do
     state = %{state | stored: stored}
@@ -1610,12 +1624,15 @@ defmodule AlterneraProxy.Editing.Session do
 
   # What changes the draft an observer draws. A new broadcast that changes
   # it belongs here too, or the flow view (`PipelinesLive.FlowState`) keeps
-  # drawing the draft as it was. Who has it open changes on a join and a
-  # leave, which tell the observers themselves (`notify_observers/1`); the
+  # drawing the draft as it was. A divergence leaves the document as it is,
+  # but the flow's edit bar says so (its diverged row) and the editor asks
+  # about it (`PipelinesLive.Editor.Heading.notices/1`). Who has it open
+  # changes on a join and a leave, which tell the observers themselves
+  # (`notify_observers/1`); the
   # rest of `:presence` (a focus, typing, another instance's clients) does
   # not change the draft, and goes as `around_draft?/1`.
   defp observed?({:ops, _rev, _ops}), do: true
-  defp observed?({tag, _detail}) when tag in [:resync, :committed], do: true
+  defp observed?({tag, _detail}) when tag in [:resync, :committed, :diverged], do: true
   defp observed?(:discarded), do: true
   defp observed?(_other), do: false
 

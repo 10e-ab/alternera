@@ -19,6 +19,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   require Logger
 
   alias AlterneraProxy.Accounts.EffectiveRole
+  alias AlterneraProxy.Changes.Meta
   alias AlterneraProxy.Editing.Document
   alias AlterneraProxy.Editing.Session
   alias AlterneraProxy.Editing.Sessions
@@ -663,6 +664,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
         # branches, catches and conditions keep their editing ids, which the
         # flow's container editor names (`FlowContainerPanel`).
         containers: containers(snapshot.document),
+        # Who saved the pipeline outside the draft while it held unsaved
+        # changes, nil while nobody did: the edit bar says so.
+        diverged: snapshot.diverged,
         document: Document.to_stored(snapshot.document)
       }
     else
@@ -2118,6 +2122,52 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
   defp draw_draft(state, user) do
     read = open_draft(state.pipeline, user)
+
+    draw_read_draft(state, read, user)
+  end
+
+  @doc """
+  The flow read again after pipeline `id`, one it draws, was saved
+  (`{:pipeline_changed, tenant_id, id, meta}`), observing the editing
+  session opened since. A save of this pipeline that another page made
+  (`meta.origin`), an agent's or another user's, is told on the edit
+  bar when the flow drawn is now the saved version: no unsaved changes
+  of the user's stand in front of it, which the edit bar asks about
+  instead (`diverged`).
+  """
+  @spec follow_saved(t(), term(), Meta.t(), term()) :: t()
+  def follow_saved(state, id, meta, user) do
+    observe_draft(state)
+    fresh = refresh(state, user)
+
+    if saved_elsewhere?(state, fresh, id, meta),
+      do: %{
+        fresh
+        | edit_notice: {:info, "#{saver(meta)} saved this pipeline: this is the saved version."}
+      },
+      else: fresh
+  end
+
+  defp saved_elsewhere?(state, fresh, id, meta) do
+    to_string(id) == to_string(state.pipeline.id) and meta.origin != self() and
+      later?(fresh.pipeline, state.pipeline) and not (fresh.draft && fresh.draft.dirty?)
+  end
+
+  defp later?(%{updated_at: %DateTime{} = fresh}, %{updated_at: %DateTime{} = drawn}),
+    do: DateTime.compare(fresh, drawn) == :gt
+
+  defp later?(_fresh, _drawn), do: false
+
+  defp saver(%Meta{via: :assistant}), do: "The assistant"
+
+  defp saver(%Meta{actor_name: name}) when is_binary(name) and name != "" do
+    {first, rest} = String.split_at(name, 1)
+    String.upcase(first) <> rest
+  end
+
+  defp saver(_meta), do: "Someone"
+
+  defp draw_read_draft(state, read, user) do
     draft = draft_of(read)
 
     drawn_from = if draft, do: draft.document, else: state.pipeline

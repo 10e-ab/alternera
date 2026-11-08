@@ -158,12 +158,13 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
   attr :history, :boolean, required: true
   attr :myself, :any, required: true
   attr :dom_prefix, :string, required: true
+  attr :class, :any, default: "mb-4", doc: "the bar's margins"
   slot :inner_block, doc: "the controls at the row's right end"
 
   @doc "The toolbar, as the pipeline flow's: the tabs, the layout at its right end."
   def bar(assigns) do
     ~H"""
-    <div class="alternera-card mb-4 flex flex-wrap items-center gap-2 px-3 py-2">
+    <div class={["alternera-card flex flex-wrap items-center gap-2 px-3 py-2", @class]}>
       <div
         id={@dom_prefix <> "test-mode"}
         phx-hook="LayoutAddress"

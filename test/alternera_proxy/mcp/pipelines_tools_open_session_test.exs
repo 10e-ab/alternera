@@ -118,6 +118,17 @@ defmodule AlterneraProxy.Mcp.PipelinesToolsOpenSessionTest do
       assert stored_name(ctx) == ctx.pipeline.name
     end
 
+    test "with its edits undone, the save goes through and the draft takes it" do
+      ctx = setup_session()
+      {_pid, b, _snap} = join_as(ctx.session, ctx.bob, :b)
+      {:ok, 1} = Session.apply(ctx.session, b, set_tag("description", "unsaved"))
+      {:ok, 2} = Session.apply(ctx.session, b, set_tag("description", ctx.pipeline.description))
+
+      assert {:ok, %{name: "Renamed"}} = save(ctx)
+      assert stored_name(ctx) == "Renamed"
+      assert_receive {:b, {:editing, _, {:resync, %{document: %{"name" => "Renamed"}}}}}, 2_000
+    end
+
     test "with someone else in it too, it is refused" do
       ctx = setup_session()
       {_pid, _b, _snap} = join_as(ctx.session, ctx.bob, :b)

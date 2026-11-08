@@ -528,11 +528,10 @@ defmodule AlterneraProxyWeb.PipelinesLive.Flow do
   end
 
   @impl true
-  def handle_info({:pipeline_changed, _tenant_id, id, _meta}, socket) do
+  def handle_info({:pipeline_changed, _tenant_id, id, meta}, socket) do
     if to_string(id) in FlowState.pipeline_ids(socket.assigns.flow) do
-      # An editing session opened since is observed from now on.
-      FlowState.observe_draft(socket.assigns.flow)
-      flow = FlowState.refresh(socket.assigns.flow, socket.assigns.current_user)
+      user = socket.assigns.current_user
+      flow = FlowState.follow_saved(socket.assigns.flow, id, meta, user)
       {:noreply, socket |> assign(:flow, flow) |> run_background()}
     else
       {:noreply, socket}

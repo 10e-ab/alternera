@@ -285,6 +285,26 @@ export default {
       this.sizedFrame = requestAnimationFrame(() => this.sizeChanged());
     });
     this.observeSizes();
+
+    // The rows that stick at the top (`.alternera-flow-top`) grow and
+    // shrink with the tab (the Preview bar, the edit bar, the test bar):
+    // the editor's sticky headers in Parallel and Text stack under their
+    // height.
+    this.topSized = new ResizeObserver(() => {
+      if (this.top) {
+        this.widthsEl.style.setProperty("--alternera-flow-top-height", `${this.top.offsetHeight}px`);
+      }
+    });
+    this.observeTop();
+  },
+
+  // The top rows observed, again when a patch replaced their element.
+  observeTop() {
+    const top = this.el.querySelector("[data-flow-top]");
+    if (top === this.top) return;
+    if (this.top) this.topSized.unobserve(this.top);
+    this.top = top;
+    if (top) this.topSized.observe(top);
   },
 
   updated() {
@@ -294,6 +314,7 @@ export default {
     this.applyOrientation();
     this.apply();
     this.observeSizes();
+    this.observeTop();
     if (this.selected && this.selected !== selectedBefore) requestAnimationFrame(() => this.reveal());
     // Editing a test opens the right column, which narrows the canvas.
     const testEditing = this.el.dataset.testEditing || null;
@@ -318,6 +339,7 @@ export default {
     this.keepView();
     this.sized.disconnect();
     cancelAnimationFrame(this.sizedFrame);
+    if (this.topSized) this.topSized.disconnect();
     this.endMove(false);
     this.resizeUp();
     window.removeEventListener("pointerup", this.onResultResized);

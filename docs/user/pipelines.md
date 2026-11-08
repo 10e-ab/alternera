@@ -2675,6 +2675,13 @@ to save until you choose, each asked once more:
 - **Overwrite** saves your version over it. The other version stays in
   the pipeline's history.
 
+With no unsaved changes in your draft there is nothing to choose: the
+editor shows the saved pipeline, marking what changed as it marks another
+editor's changes, and the flow shows it too and, in edit mode, says who
+saved it. In the flow's canvas, unsaved changes under such a save
+show in the editing row with **Take theirs or overwrite**, which opens
+the Parallel layout, where the editor asks.
+
 A step id the save would refuse, one that is not a slug or that another
 step already has, is flagged under the field as you type and keeps the
 pipeline from saving until you correct it.

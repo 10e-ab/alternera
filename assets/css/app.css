@@ -539,7 +539,39 @@
    * row, so the orientation is one attribute. The hook pans and zooms
    * `.alternera-flow-world` with a transform. */
   .alternera-flow {
-    @apply overflow-hidden;
+    --alternera-flow-head-top: 3.5rem;
+    display: flow-root;
+    overflow: clip;
+    container: alternera-flow / inline-size;
+  }
+  /* The rows above the tab's content (mode, controls, Preview bar, edit
+   * bar, test bar) stick: under the app header (h-14) on the page, at the
+   * top edge of the Workbench's scroller there (minus its top padding, pt-4
+   * in the modal, pt-3 in a split pane, which sticky would otherwise leave
+   * as a gap that content scrolls through; a split pane is inside the
+   * modal body too, hence its longer selector). `clip` above keeps the
+   * card's rounded corners without making the card a scroll container, as
+   * `hidden` does, which would hold the rows in place; `flow-root` keeps
+   * the block formatting context `hidden` gave. z-30 covers the editor's
+   * sticky heading and the canvas's popovers under it. Only where there is
+   * room: on a short screen or in a narrow card (a phone, a split pane) the
+   * rows wrap and would cover most of what scrolls, so they scroll away. */
+  #workbench-modal-body .alternera-flow {
+    --alternera-flow-head-top: -1rem;
+  }
+  #workbench-modal-body [data-workbench-scroll] .alternera-flow {
+    --alternera-flow-head-top: -0.75rem;
+  }
+  @media (min-height: 600px) {
+    @container alternera-flow (min-width: 40rem) {
+      .alternera-flow > .alternera-flow-top {
+        @apply sticky z-30 bg-white dark:bg-gray-800;
+        top: var(--alternera-flow-head-top);
+      }
+    }
+  }
+  .alternera-flow:fullscreen > .alternera-flow-top {
+    position: static;
   }
   .alternera-flow-viewport {
     @apply relative h-[70vh] min-h-[24rem] cursor-grab overflow-hidden bg-gray-50 outline-none dark:bg-gray-900;
@@ -707,22 +739,24 @@
   .alternera-test-text-side > :last-child {
     @apply lg:w-[30rem] lg:flex-none;
   }
-  /* Parallel and Text scroll with the page, so its mode row sticks: under the
-   * app header (h-14) on the page, at the top edge of the Workbench's
-   * scroller there (minus its top padding, pt-4 in the modal, pt-3 in a
-   * split pane, which sticky would otherwise leave as a gap that content
-   * scrolls through). `clip` keeps the card's rounded corners without
-   * making the card a scroll container, as `hidden` does, which would
-   * hold the row in place. The editor's sticky heading, column and
-   * section headers stack under the row (`--alternera-editor-top`, 0 elsewhere);
-   * the row is z-30 so it covers the heading's top padding. */
-  .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) {
-    --alternera-flow-head-top: 3.5rem;
-    --alternera-editor-top: calc(var(--alternera-flow-head-top) + 2.75rem);
-    overflow: clip;
+  /* Parallel and Text scroll with the page: the editor's sticky heading,
+   * column and section headers stack under the flow's top rows
+   * (`--alternera-editor-top`, 0 elsewhere), whose height the `FlowCanvas`
+   * hook measures (`--alternera-flow-top-height`; the mode row's alone
+   * until it has). Where the rows scroll away (above), they stack at the
+   * top edge itself. Set on the main part, which the card's container
+   * query reaches. */
+  .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) > .alternera-flow-main {
+    --alternera-editor-top: var(--alternera-flow-head-top);
   }
-  #workbench-modal-body .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) {
-    --alternera-flow-head-top: -1rem;
+  @media (min-height: 600px) {
+    @container alternera-flow (min-width: 40rem) {
+      .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) > .alternera-flow-main {
+        --alternera-editor-top: calc(
+          var(--alternera-flow-head-top) + var(--alternera-flow-top-height, 2.75rem)
+        );
+      }
+    }
   }
   /* The Workbench's Close and Create float over the body's bottom-right
    * corner, which is the side panel's: its last line scrolls clear of them.
@@ -730,12 +764,8 @@
   #workbench-modal-body .alternera-flow-details > .overflow-y-auto {
     padding-bottom: 4.5rem !important;
   }
-  [data-workbench-scroll] .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) {
-    --alternera-flow-head-top: -0.75rem;
-  }
-  .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) > .alternera-flow-header {
-    @apply sticky z-30 min-h-11 bg-white dark:bg-gray-800;
-    top: var(--alternera-flow-head-top);
+  .alternera-flow:is([data-layout="parallel"], [data-layout="text"]) .alternera-flow-header {
+    @apply min-h-11;
   }
   /* Parallel and Text (`FlowParallel`): no canvas; the tab's list
    * (Tests, History) is the first column, the editor beside it. */

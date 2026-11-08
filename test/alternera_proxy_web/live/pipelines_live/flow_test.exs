@@ -13,6 +13,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
   import AlterneraProxy.LogLevelHelpers, only: [raise_module_level: 2]
   import AlterneraProxy.ListFixtures, only: [create_http_exchange: 2]
 
+  alias AlterneraProxy.Changes.Meta
   alias AlterneraProxy.Pipelines.Pipeline
   alias AlterneraProxy.Pipelines.PipelineExecution
   alias AlterneraProxyWeb.Workbench
@@ -645,7 +646,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowTest do
       )
       |> Ash.update!(tenant: tenant.id)
 
-      send(view.pid, {:pipeline_changed, tenant.id, pipeline.id, %{}})
+      meta = %Meta{action: :updated, via: :system, at: DateTime.utc_now()}
+      send(view.pid, {:pipeline_changed, tenant.id, pipeline.id, meta})
       assert has_element?(view, "[id='pipeline-flow-node-on_error/0']", "answer")
     end
 

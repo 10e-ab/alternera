@@ -537,7 +537,13 @@ tenant; `Editing.Kind.outside/3` compares the event's id with the
 session's own record, so only `{:pipeline_changed, _, id, _}` for its
 own pipeline makes it re-read it, and a moved `updated_at` either marks the draft
 diverged and sends `{:diverged, info}` (unsaved edits) or rebases the
-draft quietly (none). `info.by` names the latest version's saver: the
+draft quietly (none). For a pipeline, unsaved means `dirty` and a
+non-empty `changes` (`unsaved?/1`): `dirty` stays set once anyone wrote,
+also when the writes put the draft back as it was saved, which the
+pipeline editors call "No unsaved changes". A test draft is unsaved while
+`dirty`, the measure its editor uses. A draft found at load whose base
+moved while no session ran has no `changes` read yet, and `dirty` alone
+decides there (`check_base/2`). `info.by` names the latest version's saver: the
 API key's name when the version row has one, else its user. The
 pipeline and test resources record that name with a paper-trail
 `metadata :api_key_name` column, which `PaperTrail.ApiKeyMetadata` fills
@@ -1101,6 +1107,23 @@ so that the tests run on it and follow its changes. Closing a Workbench tab with
 (`FlowEditing.request_close/1`, `FlowComponents.close_question/1`, the state's
 `close_warning`), on any tab while the draft is dirty, and in the pipeline's
 Parallel and Text. On the page the edit bar's `UnsavedGuard` asks the browser.
+
+The rows above the tab's content (the mode and layout row, the Preview
+bar, the edit bar, the test bar) are one `.alternera-flow-top`, sticky in
+every layout: under the app header on the page, at the top of the
+Workbench's scroller there (`--alternera-flow-head-top`). The flow root is
+`overflow: clip` rather than `hidden`, which would make it the scroll
+container and hold the rows in place. The rows stick only where there is
+room for them, a viewport at least 600px high and a flow card at least
+40rem wide (the card is the `alternera-flow` size container); in a phone
+or a narrow split pane they wrap and would cover most of what scrolls,
+so they scroll away. The `FlowCanvas` hook measures the rows
+(`--alternera-flow-top-height`, observed again when a patch replaces
+their element), and in Parallel and Text the editor's own sticky heading
+and headers stack under them (`--alternera-editor-top`), or at the top
+edge itself where the rows scroll away. In fullscreen nothing scrolls
+them, and they are static.
+
 The
 layout
 switch's third choice, Parallel (`PipelinesLive.FlowParallel`, the
@@ -1305,13 +1328,26 @@ also reads the exchanges' `metadata`, for the `replay_of` a row shows. To redraw
 session (`Session.observe/2`, a cast, so a busy session never holds up
 a mount): an observer is sent
 `{:editing_observed, key}` on every operation, resync, commit, discard,
-join and leave (not on a focus or typing), is no participant (no presence, no lease, no hold
+divergence, join and leave (not on a focus or typing), is no participant (no presence, no lease, no hold
 on the idle stop) and is dropped when it goes down or calls
 `Session.unobserve/2`. The flow draws a burst of those once, when it
 stops: the first message sets a timer (`FlowState.schedule_follow/1`,
 `flow_follow_draft_ms`, 300 ms by default) and the draft is read and
 dry-run again when it fires; the callees inside the Call steps are
-found again only when the draft's Call steps moved or changed. A flow
+found again only when the draft's Call steps moved or changed. A save
+of a pipeline the flow draws (itself, a wrapper, a callee) comes on
+`"pipelines:<tenant_id>"`, which the page subscribes to and the
+Workbench too, for its page tenant (`route_to_items/2` offers it to every
+tab, and a shown flow tab takes it; a hidden one reads itself again when
+shown). `FlowState.follow_saved/4` observes the editing session opened
+since and reads the flow again (`refresh/2`). When the save is of this
+pipeline, made from another page than this one (the meta's `origin`),
+and the flow now draws the saved version, with no unsaved changes in
+front of it, an `edit_notice` says who saved it: "The assistant" for
+`via: :assistant`, else the actor's name. A draft with unsaved changes
+stays on its base; the edit bar names who saved and offers *Take theirs
+or overwrite*, which turns to Parallel, where the editor asks
+(`Editor.Heading.notices/1`). A flow
 opened at an earlier revision (`?revision=` on the page,
 `"pipeline-flow:<id>?revision=<n>"` in the Workbench, a tab of its own;
 `FlowState.read_revision/5`) draws the version that holds it and
@@ -1408,7 +1444,9 @@ the Workbench off. The form stays drawn under every tab, without its
 fields, because the modal's Save submits it by id.
 
 The heading is sticky in the modal body, so the body scrolls under it and
-not under the modal's floating controls. A sticky element stays inside
+not under the modal's floating controls. The tab bar (`Tabs.bar/1`) sits
+inside the heading and sticks with it; `xl:-mr-36` takes back the room
+the heading leaves those controls on its first line. A sticky element stays inside
 its parent, and the form holds the heading while Text, Executions and
 History are drawn after the form, so with no fields
 (`Tabs.fields?/1` false) the form is `display: contents` and the heading's

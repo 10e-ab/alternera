@@ -170,6 +170,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
         if connected?(socket) do
           _ = Workbench.register(transport_pid(socket))
           Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, "user_status:#{user.id}")
+          follow_pipelines(nil, user.current_tenant_id)
         end
 
         socket
@@ -981,6 +982,27 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
     end
   end
 
+  # A pipeline saved: every tab hears of it, since several can draw the
+  # same pipeline, or call it, and none of them stops the others.
+  defp route_to_items(socket, {:pipeline_changed, _tenant_id, _id, _meta} = message) do
+    socket =
+      Enum.reduce(socket.assigns.tabs.tabs, socket, fn %{key: key}, socket ->
+        # A tab an earlier one's effects closed is not offered it.
+        case Tabs.get(socket.assigns.tabs, key) do
+          nil ->
+            socket
+
+          tab ->
+            case offer(socket, tab, message) do
+              {:ok, socket} -> socket
+              :unhandled -> socket
+            end
+        end
+      end)
+
+    {:ok, socket}
+  end
+
   # Anything else: the drawn tabs first (the focused pane's, then the other
   # panes' in tree order), then the rest.
   defp route_to_items(socket, message) do
@@ -1288,8 +1310,20 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
           change(socket, &Tabs.close_all/1)
         end
 
+      if connected?(socket) and socket.assigns.active?,
+        do: follow_pipelines(socket.assigns.page_tenant_id, tenant_id)
+
       assign(socket, :page_tenant_id, tenant_id)
     end
+  end
+
+  # The page tenant's pipeline saves (`Changes.Meta`), whoever made them:
+  # a flow tab draws a save made outside its draft, an agent's or another
+  # user's, which no editing session tells it of (`route_to_items/2`).
+  defp follow_pipelines(old, new) do
+    if old, do: Phoenix.PubSub.unsubscribe(AlterneraProxy.PubSub, "pipelines:#{old}")
+    if new, do: Phoenix.PubSub.subscribe(AlterneraProxy.PubSub, "pipelines:#{new}")
+    :ok
   end
 
   defp resolve_tenant(user, param) when param in [nil, ""], do: user.current_tenant_id

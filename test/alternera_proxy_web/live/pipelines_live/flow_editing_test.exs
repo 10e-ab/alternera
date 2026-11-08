@@ -299,6 +299,91 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowEditingTest do
     end
   end
 
+  # An agent's or another editor's save while the flow is open in the
+  # Workbench, which hears of it on the tenant's topic (and, in edit mode,
+  # through the draft too).
+  describe "a save made elsewhere" do
+    setup ctx do
+      set_feature_flag(:workbench_enabled, true)
+      {:ok, view, _html} = live_isolated(ctx.conn, AlterneraProxyWeb.WorkbenchLive, session: %{})
+      render_hook(view, "init", %{"url" => "http://localhost/pipelines", "stored" => nil})
+
+      key = "pipeline-flow:#{ctx.pipeline.id}"
+      flow = "#" <> AlterneraProxyWeb.Workbench.item_dom_id(key) <> "-flow"
+
+      {:ok, wb: view, flow: flow, item: key}
+    end
+
+    defp open_tab(%{wb: view, item: item}, query \\ "?edit=true"),
+      do: render_hook(view, "open", %{"item" => item <> query})
+
+    defp rename(view, flow, name) do
+      view
+      |> element("#{flow}-pipeline-form")
+      |> render_change(%{"_target" => ["pipeline", "name"], "pipeline" => %{"name" => name}})
+    end
+
+    defp save_elsewhere(ctx, description) do
+      ctx.pipeline
+      |> Ash.Changeset.for_update(:update, %{description: description})
+      |> Ash.update!(actor: ctx.user)
+    end
+
+    # The draft's follow, then the flow's own (`schedule_follow/1`).
+    defp settle(view) do
+      Process.sleep(Application.get_env(:alternera_proxy, :flow_follow_draft_ms) + 100)
+      render(view)
+    end
+
+    test "with nothing unsaved, the flow shows the saved pipeline and says so", ctx do
+      %{wb: view, flow: flow} = ctx
+      open_tab(ctx)
+      view |> element(flow) |> render_hook("select_node", %{"path" => "pipeline"})
+
+      # Changed and put back: the draft has written, and holds nothing.
+      rename(view, flow, "Renamed")
+      rename(view, flow, ctx.pipeline.name)
+      assert has_element?(view, "#{flow}-edit-changes", "No unsaved changes")
+
+      save_elsewhere(ctx, "Saved by an agent")
+      settle(view)
+
+      assert has_element?(view, "#{flow}-edit-notice", "saved this pipeline: this is the saved")
+      assert has_element?(view, "#{flow}-edit-changes", "No unsaved changes")
+      refute has_element?(view, "#{flow}-edit-diverged")
+      assert draft_document(ctx.key)["description"] == "Saved by an agent"
+
+      assert view |> element("#{flow}-pipeline-form textarea") |> render() =~
+               "Saved by an agent"
+    end
+
+    test "with unsaved changes, the edit bar says so and leads to the question", ctx do
+      %{wb: view, flow: flow} = ctx
+      open_tab(ctx)
+      view |> element(flow) |> render_hook("select_node", %{"path" => "pipeline"})
+      rename(view, flow, "Renamed")
+
+      save_elsewhere(ctx, "Saved by an agent")
+      settle(view)
+
+      assert has_element?(view, "#{flow}-edit-diverged", "saved this pipeline")
+      assert has_element?(view, "#{flow}-edit-diverged-resolve")
+      assert draft_document(ctx.key)["name"] == "Renamed"
+      refute has_element?(view, "#{flow}-edit-notice")
+    end
+
+    test "out of edit mode, with no draft, the flow reads the saved pipeline", ctx do
+      %{wb: view, flow: flow} = ctx
+      open_tab(ctx, "")
+      view |> element(flow) |> render_hook("select_node", %{"path" => "pipeline"})
+      refute render(view) =~ "Saved by an agent"
+
+      save_elsewhere(ctx, "Saved by an agent")
+
+      assert render(view) =~ "Saved by an agent"
+    end
+  end
+
   describe "the Pipeline and Match boxes" do
     test "the canvas draws the pipeline's settings and its match", %{
       conn: conn,

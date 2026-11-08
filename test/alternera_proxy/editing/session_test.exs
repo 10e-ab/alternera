@@ -264,7 +264,9 @@ defmodule AlterneraProxy.Editing.SessionTest do
   # changes what an observer (the flow view) draws, and `observed?/1` and
   # this list are updated together.
   test "every broadcast is classified for the observers" do
-    told = ~w(ops resync committed discarded)
+    # A divergence leaves the draft as it was, but the flow asks about it,
+    # and a Workbench tab hears of no save on the tenant's topic.
+    told = ~w(ops resync committed discarded diverged)
 
     not_told = %{
       # A join and a leave tell the observers themselves (`notify_observers/1`);
@@ -273,10 +275,7 @@ defmodule AlterneraProxy.Editing.SessionTest do
       # Each follows an operation, which is told.
       "changes" => :follows_ops,
       "errors" => :follows_ops,
-      "activity" => :follows_ops,
-      # The saved pipeline moved under the draft: the draft itself did not
-      # change, and the save reaches the flow on the tenant's topic.
-      "diverged" => :saved_on_topic
+      "activity" => :follows_ops
     }
 
     tags =
@@ -552,6 +551,37 @@ defmodule AlterneraProxy.Editing.SessionTest do
                    2_000
 
     refute_received {:editing, ^key, {:diverged, _}}
+  end
+
+  # `dirty` stays set once anyone wrote; what the draft changes says
+  # whether a save elsewhere would lose anything. The editors call such a
+  # draft one with no unsaved changes.
+  test "an outside write on a draft whose edits were undone is followed quietly", ctx do
+    {:ok, client, _} = Session.join(ctx.session, ctx.admin)
+    original = ctx.pipeline.description
+
+    for value <- ["mine", original] do
+      Session.apply(ctx.session, client, %{
+        "type" => "set_meta",
+        "field" => "description",
+        "value" => value
+      })
+    end
+
+    assert %{dirty: true, changes: []} = Session.snapshot(ctx.session)
+
+    ctx.pipeline
+    |> Ash.Changeset.for_update(:update, %{description: "theirs"})
+    |> Ash.update!(actor: ctx.admin)
+
+    key = ctx.key
+
+    assert_receive {:editing, ^key,
+                    {:resync, %{document: %{"description" => "theirs"}, diverged: nil}}},
+                   2_000
+
+    refute_received {:editing, ^key, {:diverged, _}}
+    assert %{dirty: false, diverged: nil} = Session.snapshot(ctx.session)
   end
 
   test "a save the action refuses returns its error and keeps the draft", ctx do
