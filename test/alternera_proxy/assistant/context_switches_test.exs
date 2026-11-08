@@ -68,7 +68,16 @@ defmodule AlterneraProxy.Assistant.ContextSwitchesTest do
         assert {:ok, _} = ContextOverrides.disable(tenant.id, item, admin), item
       end
 
-      for item <- ["guide:core", "system_prompt", "area:", "tool:Bad Name", "recipe:a/b/c", "x"] do
+      for item <- [
+            "guide:core",
+            "tool:assistant_permission",
+            "tool:propose_form_values",
+            "system_prompt",
+            "area:",
+            "tool:Bad Name",
+            "recipe:a/b/c",
+            "x"
+          ] do
         assert {:error, _} = ContextOverrides.disable(tenant.id, item, admin), item
       end
     end
@@ -238,6 +247,13 @@ defmodule AlterneraProxy.Assistant.ContextSwitchesTest do
 
       # The core has no switch.
       assert hd(report.guide).item == nil
+
+      # Nor has the tool the assistant proposes form values with
+      # (assistant_permission is not in the table at all).
+      assert Enum.find(report.tools, &(&1.id == "tool:propose_form_values")).item == nil
+      refute Enum.find(report.tools, &(&1.id == "tool:assistant_permission"))
+      # A longer name that starts with one of them is a tool like any other.
+      assert ContextSwitch.Item.valid?("tool:assistant_permission_x")
     end
   end
 end

@@ -722,7 +722,8 @@ policies and `NotByAssistant`. The readers: `McpNormalizeInput` drops a
 tenant's turned-off tools from the router's `:tools` allowlist after the
 feature gates and `ToolScope`, so AshAi neither lists nor runs them for
 any key (`assistant_permission` and `propose_form_values` are never
-dropped); `ConversationServer` passes no area to the API turn when the
+dropped, and `ContextSwitch.Item` refuses a key naming them, so the
+Tools table shows them no switch); `ConversationServer` passes no area to the API turn when the
 page's area is off; `PipelineGuide.guide/3` answers an error for a
 turned-off topic and, for a core the tenant did not edit, builds the
 core's index without the turned-off topics (the shipped core, the hash

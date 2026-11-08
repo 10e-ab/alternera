@@ -44,6 +44,7 @@ defmodule AlterneraProxy.Mcp.ContextReport do
 
   alias AlterneraProxy.Assistant.ContextBudget
   alias AlterneraProxy.Assistant.ContextOverrides
+  alias AlterneraProxy.Assistant.ContextSwitch
   alias AlterneraProxy.Assistant.ConversationKey
   alias AlterneraProxy.Assistant.PageContext
   alias AlterneraProxy.Assistant.ToolScope
@@ -305,7 +306,7 @@ defmodule AlterneraProxy.Mcp.ContextReport do
         ContextOverrides.tool_part(tool.name),
         Map.fetch!(shipped, tool.name)
       )
-      |> switchable(tenant_id, "tool:#{tool.name}")
+      |> switchable(tenant_id, switch_item("tool:#{tool.name}"))
     end
   end
 
@@ -410,6 +411,9 @@ defmodule AlterneraProxy.Mcp.ContextReport do
   end
 
   # A part the tenant may turn off carries its `item` and whether it is on.
+  # A tool that is always on (`ContextSwitch.Item`) has no switch.
+  defp switch_item(item), do: if(ContextSwitch.Item.valid?(item), do: item)
+
   defp switchable(row, _tenant_id, nil), do: row
 
   defp switchable(row, tenant_id, item),

@@ -58,15 +58,16 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
     key = ApiKey.from_actor(Ash.PlugHelpers.get_actor(conn))
 
     tenant_id = Ash.PlugHelpers.get_tenant(conn)
+    off = disabled_tools(tenant_id)
 
     opts =
       Keyword.update(conn.assigns.router_opts, :tools, [], fn tools ->
-        tools |> available_tools() |> narrow_for_key(key) |> without_disabled(tenant_id)
+        tools |> available_tools() |> narrow_for_key(key) |> without_disabled(off)
       end)
 
     log_refused_call(params, conn.assigns.router_opts[:tools])
     log_narrowed_call(params, opts[:tools], key)
-    log_disabled_call(params, tenant_id)
+    log_disabled_call(params, off, tenant_id)
 
     if own_model_call?(params, key) do
       refuse_own_model_call(conn, params, key)
@@ -261,25 +262,35 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
   # items `tool:<name>`), for every key alike, as a tool's edited
   # description reaches every client. The assistant's own two are never
   # taken away: the cards and the form proposals depend on them.
-  @never_disabled [:assistant_permission, :propose_form_values]
+  # The tools the tenant turned off, read once per request. The two the
+  # assistant asks and proposes with are never among them: a switch's key
+  # cannot name them (`Assistant.ContextSwitch.Item`), and they are taken
+  # out here too.
+  @never_disabled ["assistant_permission", "propose_form_values"]
 
-  defp without_disabled(tools, tenant_id) when is_list(tools) and is_binary(tenant_id) do
-    off = ContextOverrides.disabled_names(tenant_id, "tool:")
-
-    if MapSet.size(off) == 0,
-      do: tools,
-      else:
-        Enum.reject(
-          tools,
-          &(&1 not in @never_disabled and MapSet.member?(off, Atom.to_string(&1)))
-        )
+  defp disabled_tools(tenant_id) when is_binary(tenant_id) do
+    tenant_id
+    |> ContextOverrides.disabled_names("tool:")
+    |> MapSet.difference(MapSet.new(@never_disabled))
   end
 
-  defp without_disabled(tools, _tenant_id), do: tools
+  defp disabled_tools(_tenant_id), do: MapSet.new()
 
-  defp log_disabled_call(%{"method" => "tools/call", "params" => %{"name" => name}}, tenant_id)
-       when is_binary(name) and is_binary(tenant_id) do
-    if MapSet.member?(ContextOverrides.disabled_names(tenant_id, "tool:"), name) do
+  defp without_disabled(tools, off) when is_list(tools) do
+    if MapSet.size(off) == 0,
+      do: tools,
+      else: Enum.reject(tools, &MapSet.member?(off, Atom.to_string(&1)))
+  end
+
+  defp without_disabled(tools, _off), do: tools
+
+  defp log_disabled_call(
+         %{"method" => "tools/call", "params" => %{"name" => name}},
+         off,
+         tenant_id
+       )
+       when is_binary(name) do
+    if MapSet.member?(off, name) do
       Logger.warning(
         "[McpNormalizeInput] Refused MCP tool #{name} in tenant #{tenant_id}: the tenant " <>
           "turned it off on its Assistant context page"
@@ -289,7 +300,7 @@ defmodule AlterneraProxyWeb.Plugs.McpNormalizeInput do
     :ok
   end
 
-  defp log_disabled_call(_params, _tenant_id), do: :ok
+  defp log_disabled_call(_params, _off, _tenant_id), do: :ok
 
   defp log_narrowed_call(%{"method" => "tools/call", "params" => %{"name" => name}}, tools, key)
        when is_binary(name) and is_list(tools) do

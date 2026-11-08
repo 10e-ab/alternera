@@ -8,7 +8,9 @@ defmodule AlterneraProxy.Assistant.ContextSwitch.Item do
       `large-bodies` (never `guide:core`: the core is the guide's index);
     * `conventions` — the line about the tenant's conventions in
       `get_pipeline_text`'s and the tests' notes;
-    * `tool:<name>` — an MCP tool;
+    * `tool:<name>` — an MCP tool, never `assistant_permission` or
+      `propose_form_values`: the assistant asks the user and proposes form
+      values with them, so `McpNormalizeInput` keeps them for every key;
     * `recipe:<slug>` — a recipe: shipped (`<slug>`), a plugin's
       (`<plugin id>/<slug>`) or the tenant's own (`tenant/<slug>`).
 
@@ -18,7 +20,7 @@ defmodule AlterneraProxy.Assistant.ContextSwitch.Item do
   """
 
   # A literal, as the regex call-site test asks.
-  @pattern ~r/\A(area:[a-z_]{1,40}|guide:(?!core\z)[a-z0-9_\-]{1,80}|conventions|tool:[a-z0-9_]{1,80}|recipe:[a-z0-9_\-]{1,80}(\/[a-z0-9_\-]{1,80})?)\z/
+  @pattern ~r/\A(area:[a-z_]{1,40}|guide:(?!core\z)[a-z0-9_\-]{1,80}|conventions|tool:(?!(assistant_permission|propose_form_values)\z)[a-z0-9_]{1,80}|recipe:[a-z0-9_\-]{1,80}(\/[a-z0-9_\-]{1,80})?)\z/
 
   @doc "The pattern an item's key matches."
   @spec pattern() :: Regex.t()

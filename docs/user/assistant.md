@@ -298,7 +298,9 @@ the **On** column: each tool in the Tools table, each page area under
 turned off carries an **Off** badge and is no longer given to the model:
 
 - a tool leaves the tool list and its calls are refused, for every MCP
-  client in the tenant, as an edited description reaches them all;
+  client in the tenant, as an edited description reaches them all (the
+  two the assistant asks you and proposes form values with have no
+  switch);
 - a page area adds no tools on its pages; they stay a `find_tools` away;
 - a guide topic is not served, and leaves the guide core's list of
   topics (unless you edited the core, which is served as you wrote it);
