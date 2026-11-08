@@ -160,6 +160,7 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
       |> assign(:page_tenant_param, nil)
       |> assign(:page_tenant_id, nil)
       |> assign(:called_drafts_timer, nil)
+      |> assign(:published_on_screen, nil)
       |> assign(:mounted_at, System.system_time(:millisecond))
 
     socket =
@@ -1068,8 +1069,29 @@ defmodule AlterneraProxyWeb.WorkbenchLive do
     end
   end
 
+  # Every change of the tabs comes through here, so it also tells the page's
+  # assistant what is on screen (`Workbench.publish_on_screen/2`).
   defp persist(socket) do
-    push_event(socket, "workbench:persist", Tabs.to_storage(socket.assigns.tabs))
+    socket
+    |> publish_on_screen()
+    |> push_event("workbench:persist", Tabs.to_storage(socket.assigns.tabs))
+  end
+
+  # Only when what is on screen changed: a resize or an item's own
+  # `:persist` keeps the same tabs drawn.
+  defp publish_on_screen(socket) do
+    on_screen =
+      case Tabs.drawn(socket.assigns.tabs) do
+        [] -> %{focused: nil, shown: []}
+        [focused | shown] -> %{focused: focused, shown: shown}
+      end
+
+    if connected?(socket) and on_screen != socket.assigns.published_on_screen do
+      Workbench.publish_on_screen(transport_pid(socket), on_screen)
+      assign(socket, :published_on_screen, on_screen)
+    else
+      socket
+    end
   end
 
   # A link's tab, opened or brought forward, pulses once on the client

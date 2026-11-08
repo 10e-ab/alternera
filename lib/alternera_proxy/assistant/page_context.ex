@@ -16,6 +16,15 @@ defmodule AlterneraProxy.Assistant.PageContext do
   which can hold recorded traffic; it tells apart the screens one LiveView
   serves, which `page` names alike.
 
+  The Workbench (`AlterneraProxyWeb.Workbench`) is a LiveView of its own
+  above the page, with tabs in up to four panes. `workbench_tab` is the key
+  of the tab in front, the focused pane's selected tab
+  (`"pipeline-flow:<pipeline id>"`), and `workbench_shown` the keys of the
+  other panes' selected tabs; both are empty while the Workbench is
+  minimised or empty, the page in front. Several editors can be open in the
+  Workbench at once, each in an editing session of its own, and only these
+  say which one the user is looking at.
+
   Every backend gets the guidance alone as its system prompt
   (`api_system_prompt/1`, the CLI agent's `--append-system-prompt`) and
   the "where" line at the start of each user message (`api_message/3`).
@@ -41,7 +50,9 @@ defmodule AlterneraProxy.Assistant.PageContext do
             session_id: nil,
             review_item: nil,
             modal: nil,
-            modal_id: nil
+            modal_id: nil,
+            workbench_tab: nil,
+            workbench_shown: []
 
   @type t :: %__MODULE__{
           tenant_id: String.t() | nil,
@@ -54,7 +65,9 @@ defmodule AlterneraProxy.Assistant.PageContext do
           session_id: String.t() | nil,
           review_item: String.t() | nil,
           modal: atom() | nil,
-          modal_id: String.t() | nil
+          modal_id: String.t() | nil,
+          workbench_tab: String.t() | nil,
+          workbench_shown: [String.t()]
         }
 
   @fields [
@@ -68,7 +81,9 @@ defmodule AlterneraProxy.Assistant.PageContext do
     :session_id,
     :review_item,
     :modal,
-    :modal_id
+    :modal_id,
+    :workbench_tab,
+    :workbench_shown
   ]
 
   @doc """
@@ -77,6 +92,9 @@ defmodule AlterneraProxy.Assistant.PageContext do
   rendered content can ride along. A `path` is kept when it is an absolute
   path of id-like segments. `modal` and `modal_id` are kept only
   together: a modal without its id, or an id without its modal, is dropped.
+  A `workbench_tab` is kept when it is a Workbench key (`"<type>:<id>"` of
+  id-like characters), and `workbench_shown` keeps the keys of its list
+  that are.
   """
   @spec new(keyword() | map()) :: t()
   def new(fields) do
@@ -94,6 +112,15 @@ defmodule AlterneraProxy.Assistant.PageContext do
         do: attrs,
         else: Map.drop(attrs, [:modal, :modal_id])
 
+    attrs =
+      case attrs do
+        %{workbench_shown: keys} ->
+          %{attrs | workbench_shown: keys |> Enum.filter(&workbench_key?/1) |> Enum.take(3)}
+
+        attrs ->
+          attrs
+      end
+
     struct(__MODULE__, attrs)
   end
 
@@ -110,9 +137,18 @@ defmodule AlterneraProxy.Assistant.PageContext do
         do: %{context | exchange_id: nil},
         else: context
 
-    if context.modal in [:trace, :pipeline_executions] and own_call?(tenant_id, context.modal_id),
-      do: %{context | modal: nil, modal_id: nil},
-      else: context
+    context =
+      if context.modal in [:trace, :pipeline_executions] and
+           own_call?(tenant_id, context.modal_id),
+         do: %{context | modal: nil, modal_id: nil},
+         else: context
+
+    context =
+      if own_tab?(tenant_id, context.workbench_tab),
+        do: %{context | workbench_tab: nil},
+        else: context
+
+    %{context | workbench_shown: Enum.reject(context.workbench_shown, &own_tab?(tenant_id, &1))}
   end
 
   def without_assistant_traffic(context), do: context
@@ -122,7 +158,21 @@ defmodule AlterneraProxy.Assistant.PageContext do
 
   defp own_call?(_tenant_id, _id), do: false
 
+  # A Workbench tab of one exchange (its trace, its pipeline executions,
+  # the exchange itself, Replay of it) that is one of the assistant's calls.
+  defp own_tab?(_tenant_id, nil), do: false
+
+  defp own_tab?(tenant_id, key) do
+    case workbench_tab(key) do
+      {_type, _line, {:exchange, id}} -> own_call?(tenant_id, id)
+      _other -> false
+    end
+  end
+
   defp valid?(:path, value), do: path_like?(value)
+  defp valid?(:workbench_tab, value), do: workbench_key?(value)
+
+  defp valid?(:workbench_shown, value), do: is_list(value)
   defp valid?(_key, value), do: id_like?(value)
 
   # The routes' paths are fixed words and ids (`AlterneraProxyWeb.Router`).
@@ -136,6 +186,14 @@ defmodule AlterneraProxy.Assistant.PageContext do
   defp id_like?(value) when is_atom(value), do: not is_nil(value)
   defp id_like?(value) when is_binary(value), do: Regex.match?(~r/\A[\w:.\-]{1,80}\z/u, value)
   defp id_like?(_value), do: false
+
+  # `AlterneraProxyWeb.Workbench`'s keys: a type, then ids joined by `:`
+  # (`"proxy-user:<tenant id>:<user id>"`) or `..`, and Replay's
+  # `?pipeline=<id>` (`"replay:copy:<exchange id>?pipeline=<pipeline id>"`).
+  defp workbench_key?(value) when is_binary(value),
+    do: Regex.match?(~r/\A[a-z][a-z\-]{0,30}:[\w:.\-]{1,120}(\?pipeline=[\w\-]{1,80})?\z/u, value)
+
+  defp workbench_key?(_value), do: false
 
   @doc """
   Where the user is and how to work with the proxy (research R11), as one
@@ -243,7 +301,7 @@ defmodule AlterneraProxy.Assistant.PageContext do
       ]
       |> Enum.reject(&is_nil/1)
 
-    lines = lines ++ List.wrap(modal_line(context))
+    lines = lines ++ List.wrap(modal_line(context)) ++ workbench_lines(context)
 
     review =
       context.review_item &&
@@ -255,20 +313,128 @@ defmodule AlterneraProxy.Assistant.PageContext do
       context.pipeline_id &&
         " Read that pipeline with get_pipeline_text, not get_pipeline."
 
+    # A Workbench tab in front covers the page: the hints say how to read
+    # what the user is looking at, so the page's own give way to the tab's,
+    # or one line would point at two pipelines.
+    hints =
+      if is_binary(context.workbench_tab),
+        do: workbench_hint(context, opts[:data_access]),
+        else:
+          (pipeline || "") <>
+            (review || "") <>
+            (exchange_hint(context, opts[:data_access]) || "") <>
+            (modal_hint(context, opts[:data_access]) || "")
+
     case lines do
       [] ->
         ""
 
       lines ->
-        "Where the user is in the proxy's web UI: " <>
-          Enum.join(lines, ", ") <>
-          "." <>
-          (pipeline || "") <>
-          (review || "") <>
-          (exchange_hint(context, opts[:data_access]) || "") <>
-          (modal_hint(context, opts[:data_access]) || "")
+        "Where the user is in the proxy's web UI: " <> Enum.join(lines, ", ") <> "." <> hints
     end
   end
+
+  # The Workbench's tabs (`AlterneraProxyWeb.Workbench`), by the type in
+  # their keys: how the line names each, and what its id is.
+  @workbench_tabs %{
+    "pipeline" => {"the pipeline editor of pipeline ~s", :pipeline},
+    "pipeline-flow" => {"the flow view of pipeline ~s", :pipeline},
+    "pipeline-history" => {"the version history of pipeline ~s", :pipeline},
+    "pipeline-test" => {"the editor of pipeline test ~s", nil},
+    "test" => {"the test editor of test ~s", :test},
+    "trace" => {"the trace of exchange ~s", :exchange},
+    "exchange" => {"exchange ~s", :exchange},
+    "pipeline-executions" => {"the pipeline executions of exchange ~s", :exchange},
+    "test-execution" => {"test execution ~s", nil},
+    "release-compare" => {"a comparison of pipeline sets (~s)", nil},
+    "proxy-user" => {"a proxy user's editor (~s)", nil}
+  }
+
+  # A Workbench key read once: `{type, line, what the id names}`, the line
+  # naming the tab and the last `{:pipeline | :test | :exchange, id}` or nil.
+  defp workbench_tab(key) do
+    [type, id] = String.split(key, ":", parts: 2)
+
+    case {type, Map.get(@workbench_tabs, type)} do
+      {"replay", nil} -> replay_tab(id)
+      {_type, {line, nil}} -> {type, String.replace(line, "~s", id), nil}
+      {_type, {line, kind}} -> {type, String.replace(line, "~s", id), {kind, id}}
+      {_type, nil} -> {type, "a #{type} tab", nil}
+    end
+  end
+
+  # Replay's ids (`Workbench.ReplayItem`): `<exchange id>`, `copy:<exchange
+  # id>` or `new`, then `?pipeline=<pipeline id>` when it sends through one.
+  defp replay_tab(id) do
+    {base, pipeline} =
+      case String.split(id, "?pipeline=", parts: 2) do
+        [base, pipeline] -> {base, " through pipeline #{pipeline}"}
+        [base] -> {base, ""}
+      end
+
+    case base do
+      "new" ->
+        {"replay", "Replay of a new request" <> pipeline, nil}
+
+      "copy:" <> exchange ->
+        {"replay", "Replay of a copy of exchange #{exchange}" <> pipeline, {:exchange, exchange}}
+
+      exchange ->
+        {"replay", "Replay of exchange #{exchange}" <> pipeline, {:exchange, exchange}}
+    end
+  end
+
+  # The Workbench covers the page: the tab in front is what the user looks
+  # at, and the line says so before the page's own fields are taken for it.
+  defp workbench_lines(%{workbench_tab: key, workbench_shown: shown}) when is_binary(key) do
+    [
+      "Workbench in front of the page, its tab in focus: #{tab_line(key)} (key #{key})"
+      | Enum.map(shown, &"also shown in another Workbench pane: #{tab_line(&1)}")
+    ]
+  end
+
+  defp workbench_lines(_context), do: []
+
+  defp tab_line(key), do: key |> workbench_tab() |> elem(1)
+
+  # How to read what the tab in focus shows, as `modal_hint/2` does for a
+  # modal. A pipeline or test editor's unsaved changes are in its editing
+  # session, under the same document id.
+  defp workbench_hint(%{workbench_tab: key}, data_access) do
+    case workbench_tab(key) do
+      {_type, _line, {:pipeline, "new:" <> _ = id}} ->
+        " The pipeline in focus is not saved yet: its draft is the editing session of kind " <>
+          "pipeline with document_id #{id}."
+
+      {_type, _line, {:pipeline, id}} ->
+        " When the user says this pipeline, they mean pipeline #{id}, the one in focus: read it " <>
+          "with get_pipeline_text (pipeline_id = #{id}); its editing session, if any, has " <>
+          "document_id #{id}."
+
+      {_type, _line, {:test, id}} ->
+        " The test in focus has its draft, if any, in the editing session of kind test with " <>
+          "document_id #{id}."
+
+      {"trace", _line, {:exchange, id}} when data_access in [:masked, :unmasked] ->
+        exchange_tools_hint(:trace, id)
+
+      {_type, _line, {:exchange, id}} when data_access in [:masked, :unmasked] ->
+        exchange_tools_hint(:exchange, id)
+
+      _other ->
+        ""
+    end
+  end
+
+  # The traffic tools that read an exchange, or its trace too, named by
+  # `ref`: the id itself, or "that value" after a line that gave it.
+  defp exchange_tools_hint(:trace, ref),
+    do:
+      " Read that exchange with search_http_proxy_logs (id = #{ref}), " <>
+        "then the trace with search_http_proxy_logs (trace_id = its trace_id)."
+
+  defp exchange_tools_hint(:exchange, ref),
+    do: " Read that exchange with search_http_proxy_logs (id = #{ref})."
 
   # Without a hint a model read the selected exchange with the log and body
   # tools, then built the pipeline and its test by hand; the one call that
@@ -316,12 +482,8 @@ defmodule AlterneraProxy.Assistant.PageContext do
        when modal in [:trace, :pipeline_executions] and is_binary(id) and
               data_access in [:masked, :unmasked] do
     case modal do
-      :trace ->
-        " Read that exchange with search_http_proxy_logs (id = that value), " <>
-          "then the trace with search_http_proxy_logs (trace_id = its trace_id)."
-
-      :pipeline_executions ->
-        " Read that exchange with search_http_proxy_logs (id = that value)."
+      :trace -> exchange_tools_hint(:trace, "that value")
+      :pipeline_executions -> exchange_tools_hint(:exchange, "that value")
     end
   end
 

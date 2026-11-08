@@ -194,6 +194,56 @@ defmodule AlterneraProxyWeb.Workbench do
   end
 
   @doc """
+  Publishes what the calling Workbench shows (`on_screen/1`) as its value
+  in the registry. A Workbench that is not registered (refused, or the
+  registry missing) publishes nothing.
+  """
+  @spec publish_on_screen(pid(), on_screen()) :: :ok
+  def publish_on_screen(transport_pid, %{focused: _, shown: _} = on_screen) do
+    _ = Registry.update_value(@registry, transport_pid, fn _old -> on_screen end)
+    :ok
+  rescue
+    error in ArgumentError ->
+      Logger.error("[Workbench] Could not publish its tabs: #{Exception.message(error)}")
+      :ok
+  end
+
+  @typedoc """
+  The tabs the Workbench draws: `focused` is the focused pane's selected
+  tab, the one in front, and `shown` the other panes' selected tabs, in
+  tree order. Minimised or empty, it shows none (`focused` nil, `shown`
+  `[]`): the page is in front.
+  """
+  @type on_screen :: %{focused: String.t() | nil, shown: [String.t()]}
+
+  @doc """
+  What the Workbench of the page that owns `socket` shows (`t:on_screen/0`),
+  or nil without a Workbench (the feature off, not mounted yet, or a socket
+  that is not connected). Read by the assistant at send time
+  (`AlterneraProxyWeb.Live.Hooks.AssistantHook.page_context/1`): the
+  Workbench is a LiveView of its own, so the page's assigns do not hold its
+  tabs.
+  """
+  @spec on_screen(Phoenix.LiveView.Socket.t()) :: on_screen() | nil
+  def on_screen(%Phoenix.LiveView.Socket{transport_pid: transport_pid}) do
+    # The socket's own field, not `Phoenix.LiveView.transport_pid/1`, which
+    # works only in the LiveView's process (a test reads a page's socket
+    # from its own); nil until the socket is connected.
+    with true <- enabled?(),
+         true <- is_pid(transport_pid),
+         [{_pid, %{focused: _, shown: _} = on_screen}] <-
+           Registry.lookup(@registry, transport_pid) do
+      on_screen
+    else
+      _no_workbench -> nil
+    end
+  rescue
+    error in ArgumentError ->
+      Logger.error("[Workbench] Could not read its tabs: #{Exception.message(error)}")
+      nil
+  end
+
+  @doc """
   Moves the page behind the Workbench to `href` (a live navigation, done
   by the `Workbench` hook: a non-sticky LiveView that navigates stops), and
   minimises the Workbench when `minimise?`, so a dialog the page opens

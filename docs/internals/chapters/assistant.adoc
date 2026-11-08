@@ -1149,6 +1149,30 @@ traffic levels get the `app:/monitor?monitor_tab=http&trace=<exchange id>`
 link form, and `AppLinks` accepts every route's viewer-modal parameters
 from the same list, plus the test version history's route.
 
+The Workbench's tabs come from the Workbench itself. It is a LiveView of
+its own above the page, so the page's assigns and URL do not hold them,
+and with several editors open in it, each in an editing session of its
+own, `list_editing_sessions` cannot tell the agent which one the user is
+looking at. The Workbench publishes the keys it draws in its registry
+entry, and `page_context/1` reads them with `Workbench.on_screen/1` as
+`PageContext` `workbench_tab` (the focused pane's selected tab) and
+`workbench_shown` (the other panes', at most three).
+`PageContext.new/1` keeps only Workbench keys, a type and ids, with
+Replay's `?pipeline=<id>` the one query a key may carry. The prompt
+says the Workbench is in front of the page and names the tab in focus,
+for example `the flow view of pipeline <id> (key pipeline-flow:<id>)`,
+then how to read it: for a pipeline tab, that "this pipeline" means that
+one, `get_pipeline_text` with its id, and the editing session's document
+id; for a new pipeline or a test, the draft's document id; for a trace,
+exchange, pipeline-executions or Replay tab of an exchange,
+`search_http_proxy_logs`, at the traffic levels only. With a tab in
+focus the page's own hints (the selected pipeline, exchange, review
+item, modal) are left out, so one line never points at two pipelines;
+the page's fields are still named. `without_assistant_traffic/1` drops a
+tab of one of the assistant's own calls, Replay's included, as it drops
+the modal. Minimised, the
+Workbench names nothing and the page is what the user sees.
+
 The sidebar is a fixed panel under the header at `z-30`, below the
 modals' `z-50`. Every `alternera_modal` carries its own **Assistant**
 button beside the close button, since the navbar's is under the modal's

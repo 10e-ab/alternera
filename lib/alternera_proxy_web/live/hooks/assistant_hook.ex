@@ -44,7 +44,10 @@ defmodule AlterneraProxyWeb.Live.Hooks.AssistantHook do
   `page_context/1` builds the context sent with a message: the default
   (tenant and the page, from the LiveView module), the tenant the tab is
   viewing now, the URL's path (`path`, without the query string), the open
-  viewer modal from the URL (`modal`, `modal_id`),
+  viewer modal from the URL (`modal`, `modal_id`), the Workbench's tab in
+  focus and its other drawn tabs (`workbench_tab`, `workbench_shown`, from
+  `AlterneraProxyWeb.Workbench.on_screen/1`: the Workbench is a LiveView of
+  its own on the same websocket, so it publishes them in its registry),
   and, when the LiveView defines `assistant_page_context/1` (taking its
   assigns, returning a keyword list of `PageContext` fields), what it says
   is selected. Computed at send time, so a selection never has to be kept
@@ -64,6 +67,7 @@ defmodule AlterneraProxyWeb.Live.Hooks.AssistantHook do
   alias AlterneraProxyWeb.Assistant.Markdown
   alias AlterneraProxyWeb.Components.AssistantSidebar
   alias AlterneraProxyWeb.ViewerModals
+  alias AlterneraProxyWeb.Workbench
 
   @component_id "assistant-sidebar"
 
@@ -128,12 +132,19 @@ defmodule AlterneraProxyWeb.Live.Hooks.AssistantHook do
         nil -> %{}
       end
 
+    workbench =
+      case Workbench.on_screen(socket) do
+        %{focused: focused, shown: shown} -> %{workbench_tab: focused, workbench_shown: shown}
+        nil -> %{}
+      end
+
     base
     |> Map.from_struct()
     |> Map.put(:tenant_id, tenant_id(socket) || base.tenant_id)
     |> Map.put(:path, socket.assigns[:assistant_path])
     |> Map.merge(modal)
     |> Map.merge(selected)
+    |> Map.merge(workbench)
     |> PageContext.new()
   end
 

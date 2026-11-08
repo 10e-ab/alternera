@@ -572,6 +572,44 @@ defmodule AlterneraProxyWeb.WorkbenchLiveTest do
     end
   end
 
+  describe "Workbench.on_screen/1" do
+    # What a page on the same websocket reads (the assistant, at send time).
+    defp on_screen(view) do
+      # The page's socket, read from this process as the page's own is not.
+      [transport] = Registry.keys(Workbench.registry(), view.pid)
+      Workbench.on_screen(%Phoenix.LiveView.Socket{transport_pid: transport})
+    end
+
+    test "names the tab in focus, and follows selecting, splitting and minimising",
+         %{conn: conn} = ctx do
+      view = mount_workbench(conn)
+      render_hook(view, "init", %{"url" => "http://localhost/monitor", "stored" => nil})
+      assert on_screen(view) == %{focused: nil, shown: []}
+
+      open(view, ctx.root)
+      open(view, ctx.child)
+      assert on_screen(view) == %{focused: key(ctx.child), shown: []}
+
+      render_hook(view, "select", %{"key" => key(ctx.root)})
+      assert on_screen(view) == %{focused: key(ctx.root), shown: []}
+
+      # The focused pane's tab moves into the new pane, which takes the focus.
+      render_hook(view, "split", %{"orientation" => "right"})
+      %{focused: focused, shown: [other]} = on_screen(view)
+      assert Enum.sort([focused, other]) == Enum.sort([key(ctx.root), key(ctx.child)])
+
+      render_hook(view, "focus_pane", %{"pane" => if(focused == key(ctx.root), do: 0, else: 1)})
+      assert %{focused: ^other, shown: [^focused]} = on_screen(view)
+
+      view |> element("#workbench-minimise") |> render_click()
+      assert on_screen(view) == %{focused: nil, shown: []}
+    end
+
+    test "is nil for a socket that is not connected" do
+      assert Workbench.on_screen(%Phoenix.LiveView.Socket{}) == nil
+    end
+  end
+
   describe "Back and Forward" do
     test "opening the first tab adds an entry from the page", %{conn: conn} = ctx do
       view = mount_workbench(conn)

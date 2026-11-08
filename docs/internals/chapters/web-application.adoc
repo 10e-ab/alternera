@@ -2171,6 +2171,16 @@ Workbench mounts. The viewer parameters (`trace`, `execution_id`,
 `pipeline_executions`) and the editor routes open their tab and leave the
 page at its list.
 
+The registry also carries what the Workbench shows, for the assistant: on
+every change of its tabs (`persist/1`) the Workbench sets its registry
+value to `%{focused: key, shown: keys}`, the focused pane's selected tab
+and the other panes' (`Tabs.drawn/1`), both empty while it is minimised
+or empty, and writes it again only when it differs from the last one
+(a resize keeps the same tabs drawn). `Workbench.on_screen/1` reads that
+value at send time under the page socket's `transport_pid` field, which,
+unlike `Phoenix.LiveView.transport_pid/1`, any process can read; the
+assistant chapter says what the prompt makes of it.
+
 The Workbench is in no URL. A move to a tab is a history entry:
 selecting a tab, or opening one (`WorkbenchLive.with_history/2`), pushes
 `workbench:history` {from, to}, and the hook marks the current entry's

@@ -350,8 +350,10 @@ error it got.
 - The agent knows which page you are on, down to the screen's address
   without its filters, and what is selected there (the tenant, the
   pipeline, the test, the exchange, the item open in a test review), by
-  id only. It reads the thing itself through a tool, under the rules
-  below.
+  id only. With the Workbench open, it also knows which of its tabs is
+  in focus and which others are shown in its panes, so "this pipeline"
+  means the one you are looking at even when several editors are open.
+  It reads the thing itself through a tool, under the rules below.
 
 The conversation's heading names its backend and carries these controls:
 

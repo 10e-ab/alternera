@@ -276,6 +276,24 @@ defmodule AlterneraProxyWeb.Plugs.McpAssistantTrafficTest do
 
       assert PageContext.without_assistant_traffic(context) == context
     end
+
+    test "drops a Workbench tab of one, Replay's included, and keeps the others", ctx do
+      own_replay = "replay:copy:#{ctx.own.id}?pipeline=#{Ecto.UUID.generate()}"
+      other_trace = "trace:#{ctx.other.id}"
+
+      context =
+        PageContext.new(
+          tenant_id: ctx.tenant.id,
+          page: :monitor,
+          workbench_tab: "replay:#{ctx.own.id}",
+          workbench_shown: [own_replay, other_trace, "trace:#{ctx.own.id}"]
+        )
+
+      cleaned = PageContext.without_assistant_traffic(context)
+      assert cleaned.workbench_tab == nil
+      assert cleaned.workbench_shown == [other_trace]
+      refute PageContext.system_prompt(cleaned) =~ ctx.own.id
+    end
   end
 
   # The names of a tool's arguments that hold an exchange id, under the
