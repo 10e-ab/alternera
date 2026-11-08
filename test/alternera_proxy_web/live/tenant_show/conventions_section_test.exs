@@ -45,7 +45,7 @@ defmodule AlterneraProxyWeb.TenantShow.ConventionsSectionTest do
     {:ok, conn: log_in_user(conn, owner), owner: owner, tenant: tenant}
   end
 
-  defp open(conn, tenant, query \\ "tenants_tab=assistant&assistant_tab=conventions") do
+  defp open(conn, tenant, query \\ "tenants_tab=assistant_conventions") do
     {:ok, view, _html} = live(conn, "/tenants/#{tenant.id}?#{query}")
     view
   end
@@ -59,49 +59,54 @@ defmodule AlterneraProxyWeb.TenantShow.ConventionsSectionTest do
 
   defp rules(tenant), do: Convention.list_conventions!(tenant: tenant.id, authorize?: false)
 
-  test "the Assistant tab opens on Settings, and its sub-tab follows the URL", %{
+  test "the Assistant group's entries open its pages, and an old sub-tab link still works", %{
     conn: conn,
     tenant: tenant
   } do
     view = open(conn, tenant, "tenants_tab=assistant")
 
-    assert has_element?(view, "#tenant-nav button[phx-value-tab=assistant]")
-    assert has_element?(view, "#tenant-assistant-tabs")
-    assert has_element?(view, "a[data-help-topic=tenant_assistant]")
+    for page <- ~w(assistant assistant_conventions assistant_context assistant_recipes) do
+      assert has_element?(view, "#tenant-nav-#{page}")
+    end
+
+    assert has_element?(view, "a[data-help-topic=settings_assistant]")
     assert has_element?(view, "#tenant-assistant-section")
     refute has_element?(view, "#tenant-conventions-section")
 
-    view
-    |> element("#tenant-assistant-tabs button[phx-value-tab=conventions]")
-    |> render_click()
+    view |> element("#tenant-nav-assistant_conventions") |> render_click()
 
     path = assert_patch(view)
-    assert path =~ "tenants_tab=assistant"
-    assert path =~ "assistant_tab=conventions"
+    assert path =~ "tenants_tab=assistant_conventions"
 
     assert has_element?(view, "#tenant-conventions-section")
     assert has_element?(view, "a[data-help-topic=conventions]")
     assert has_element?(view, "#conventions-empty")
     refute has_element?(view, "#tenant-assistant-section")
 
-    # A link opens the sub-tab directly; the Configuration tab has no
+    # A link opens the page directly; the Configuration page has no
     # Assistant card any more.
     assert has_element?(open(conn, tenant), "#tenant-conventions-section")
     refute has_element?(open(conn, tenant, "tenants_tab=settings"), "#tenant-settings-assistant")
+
+    # The old sub-tab bar's link opens the page that took its place.
+    old = "/tenants/#{tenant.id}?tenants_tab=assistant&assistant_tab=conventions"
+    assert {:error, {:live_redirect, %{to: to}}} = live(conn, old)
+    assert to =~ "tenants_tab=assistant_conventions"
+    refute to =~ "assistant_tab"
   end
 
   test "without the assistant's licence the tab is gone and its link lands on Configuration",
        %{conn: conn, tenant: tenant} do
     features(%{multi_user: true, multi_tenant: true, assistant: false})
-    path = "/tenants/#{tenant.id}?tenants_tab=assistant&assistant_tab=conventions"
+    path = "/tenants/#{tenant.id}?tenants_tab=assistant_conventions"
     assert {:error, {:live_redirect, %{to: to}}} = live(conn, path)
     assert to =~ "tenants_tab=overview"
     refute to =~ "assistant_tab"
 
     {:ok, view, _html} = live(conn, to)
 
-    refute has_element?(view, "#tenant-nav button[phx-value-tab=assistant]")
-    refute has_element?(view, "#tenant-assistant-tabs")
+    refute has_element?(view, "#tenant-nav-assistant")
+    refute has_element?(view, "#tenant-nav-assistant_conventions")
     assert has_element?(view, "#settings-tab")
   end
 

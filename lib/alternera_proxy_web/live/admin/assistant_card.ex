@@ -24,11 +24,13 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
       and `AdminLive` is told the count (`{:admin_page_dirty, count}`) so its
       side navigation asks before leaving. A typed key is not counted: the
       server never sees it before a save.
-    * The tenant page's Assistant card, the Settings sub-tab of its
-      Assistant tab (`AlterneraProxyWeb.TenantShow.AssistantSection`), on
-      an installation without `:multi_user` (the Free edition), where that
+    * The tenant page's Assistant card, its Assistant group's Settings
+      entry (`AlterneraProxyWeb.TenantShow.AssistantSection`), on an
+      installation without `:multi_user` (the Free edition), where that
       page is the only one its one user reaches; the section renders it
-      only for a super admin.
+      only for a super admin. It edits in place there too, and reports its
+      count to the tenant page (`{:settings_tab_notify, {:dirty, count}}`),
+      whose side navigation asks the same question.
 
   `multi_user?` decides what the card says. With it, the switch is an
   installation-wide permission ("Allow the assistant on this
@@ -45,7 +47,7 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
 
   Never in an assign: each input sits in a `phx-update="ignore"` wrapper
   whose id carries `@assistant_form_version` (bumped by a save and by
-  **Cancel**), a blank
+  **Discard**), a blank
   key keeps the stored one, and **Remove the stored key** is the only way
   to clear it. A key set by the environment (`ASSISTANT_PROVIDER_API_KEY`,
   `ASSISTANT_CHAT_API_KEY`; the older `ASSISTANT_ANTHROPIC_API_KEY` and
@@ -67,7 +69,6 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
 
   import AlterneraProxyWeb.NotificationHelpers
 
-  import AlterneraProxyWeb.AlterneraActionLink
   import AlterneraProxyWeb.Components.SettingRow, only: [setting_row: 1]
   import AlterneraProxyWeb.Components.SaveBar, only: [save_bar: 1]
 
@@ -125,10 +126,8 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
       # The Free edition's tenant page passes its tenant: this card is then
       # the one Assistant card and holds that tenant's data access too.
       |> assign(:tenant, Map.get(assigns, :tenant))
-      # On the tenant page the card works like the page's other sections: a
-      # read view, Edit, and a form that Save and Cancel close. On Admin →
-      # System it is an always-open form, like that tab's other cards.
-      |> assign(:collapsible?, Map.has_key?(assigns, :tenant))
+      # Where the unsaved count goes: the tenant page or Admin.
+      |> assign(:tenant_page?, Map.has_key?(assigns, :tenant))
       |> assign(:leave_to, assigns[:leave_to])
 
     socket =
@@ -137,7 +136,6 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
       else
         socket
         |> assign(:initialized, true)
-        |> assign(:editing?, not socket.assigns.collapsible?)
         |> load_assistant()
       end
 
@@ -208,21 +206,14 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
      )}
   end
 
-  # Puts back the saved settings: the form, its errors, and the key inputs,
-  # which keep what was typed themselves until the version bump replaces
-  # them.
-  def handle_event("edit_assistant", _params, socket) do
-    {:noreply, socket |> load_assistant() |> assign(:editing?, true)}
-  end
-
-  # Cancel on the tenant page, Discard in the Admin page's save bar.
-  def handle_event(event, _params, socket)
-      when event in ["cancel_assistant", "discard_assistant"] do
+  # Discard in the save bar puts back the saved settings: the form, its
+  # errors, and the key inputs, which keep what was typed themselves until
+  # the version bump replaces them.
+  def handle_event("discard_assistant", _params, socket) do
     {:noreply,
      socket
      |> load_assistant()
      |> update(:assistant_form_version, &(&1 + 1))
-     |> assign(:editing?, not socket.assigns.collapsible?)
      |> report_dirty()}
   end
 
@@ -256,7 +247,6 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
              socket
              |> load_assistant()
              |> update(:assistant_form_version, &(&1 + 1))
-             |> assign(:editing?, not socket.assigns.collapsible?)
              |> report_dirty()
              |> notify_success("Assistant settings saved")}
 
@@ -406,15 +396,18 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
     ]
   end
 
-  # On the Admin page `AdminLive` asks before leaving while this is above
-  # zero. The tenant page's card is Edit/Cancel/Save and reports nothing.
-  defp report_dirty(%{assigns: %{collapsible?: true}} = socket), do: socket
-
+  # The page asks before leaving while this is above zero: `AdminLive`, or
+  # on the Free edition's tenant page `TenantShowLive`.
   defp report_dirty(socket) do
     count = length(socket.assigns.assistant_changed)
 
     if count != socket.assigns.reported_dirty do
-      send(self(), {:admin_page_dirty, count})
+      message =
+        if socket.assigns.tenant_page?,
+          do: {:settings_tab_notify, {:dirty, count}},
+          else: {:admin_page_dirty, count}
+
+      send(self(), message)
       assign(socket, :reported_dirty, count)
     else
       socket
@@ -517,16 +510,6 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
 
         []
     end
-  end
-
-  # The read view's "Record model calls" value.
-  defp record_summary(nil, _options), do: "No"
-
-  defp record_summary(tenant_id, options) do
-    name =
-      Enum.find_value(options, tenant_id, fn {id, name} -> if id == tenant_id, do: name end)
-
-    "Yes, in " <> name
   end
 
   defp blank_to_nil(value) do
@@ -876,10 +859,7 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
     """
   end
 
-  # The read view's status pills (the tenant page only).
-  defp backend_status_color(nil), do: "green"
-  defp backend_status_color(_problem), do: "gray"
-
+  # A backend's status, in words.
   defp backend_status_text(:disabled), do: "Switched off"
   defp backend_status_text(:not_found), do: "Not found on this machine"
   defp backend_status_text(:no_key), do: "Needs an API key"

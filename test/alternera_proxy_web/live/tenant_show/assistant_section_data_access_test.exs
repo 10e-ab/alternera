@@ -27,7 +27,6 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionDataAccessTest do
 
   defp open_form(conn, tenant) do
     {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=assistant")
-    view |> element("#tenant-assistant-edit") |> render_click()
     view
   end
 
@@ -35,9 +34,9 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionDataAccessTest do
     conn: conn,
     tenant: tenant
   } do
-    {:ok, view, _html} = live(conn, ~p"/tenants/#{tenant.id}?tenants_tab=assistant")
+    view = open_form(conn, tenant)
 
-    assert has_element?(view, "#tenant-assistant-data-access-value", "Configuration only")
+    assert has_element?(view, @select <> " option[value='config_only'][selected]")
     refute has_element?(view, "#tenant-settings-assistant-data-access-value")
   end
 
@@ -64,9 +63,9 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionDataAccessTest do
     |> form(@form, %{"tenant_assistant" => %{"assistant_data_access" => "masked"}})
     |> render_submit()
 
-    refute has_element?(view, @form)
+    assert has_element?(view, "#tenant-assistant-unsaved", "No unsaved changes")
     assert reload(tenant).assistant_data_access == :masked
-    assert has_element?(view, "#tenant-assistant-data-access-value", "Traffic, masked")
+    assert has_element?(view, @select <> " option[value='masked'][selected]")
   end
 
   test "an unknown level is not stored", %{conn: conn, tenant: tenant} do

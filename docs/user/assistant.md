@@ -130,10 +130,13 @@ switch off on the Admin Assistant page to keep the assistant away everywhere.
 
 ## Tenant settings
 
-A tenant administrator sets up the assistant for the tenant on the
-tenant's [**Assistant**](app:/tenants/{tenant}?tenants_tab=assistant)
-page, which shows while the assistant is part of the installation's
-licence. Its **Settings** sub-tab holds the assistant's card:
+A tenant administrator sets up the assistant for the tenant in the
+**Assistant** group of the tenant page's side navigation, which shows
+while the assistant is part of the installation's licence. Its
+[**Settings**](app:/tenants/{tenant}?tenants_tab=assistant) page holds
+the assistant's card. It edits in place, like the tenant's other settings
+pages: a changed field is marked, and the bar at the foot of the card
+counts the changes, with **Save** and **Discard**.
 
 - **Offer the assistant in this tenant** turns it on or off for everyone
   in the tenant, super admins included. It is on by default.
@@ -162,7 +165,7 @@ licence. Its **Settings** sub-tab holds the assistant's card:
   [What the agent may read](#what-the-agent-may-read).
 
 On an installation with a single user there is one **Assistant** card
-on the Assistant page's Settings: the installation's, with its switch, the
+on the Assistant group's Settings page: the installation's, with its switch, the
 backends, the retention and what the assistant may read. The tenant has
 no switch, backends or default of its own there.
 
@@ -184,8 +187,8 @@ A convention is a rule of the tenant's for how its pipelines, tests and
 variables are named and described: "pipeline names are the team, a dash
 and the service", "every pipeline has an `owner` label", "test names say
 what they prove in lower case". Tenant administrators write them on the
-Assistant page's [**Conventions**](app:/tenants/{tenant}?tenants_tab=assistant&assistant_tab=conventions)
-sub-tab, where each rule also shows how many bytes the assistant reads
+Assistant group's [**Conventions**](app:/tenants/{tenant}?tenants_tab=assistant_conventions)
+page, where each rule also shows how many bytes the assistant reads
 for it when it writes a value the rule is about.
 
 A convention is checked whenever something is saved, whoever saves it:
@@ -239,9 +242,9 @@ A tenant has at most 50 rules. Each change is kept with who made it.
 
 ## Context and notes
 
-The Assistant tab's
-[**Context**](app:/tenants/{tenant}?tenants_tab=assistant&assistant_tab=context)
-sub-tab shows what the assistant gives a model to read in this tenant,
+The Assistant group's
+[**Context**](app:/tenants/{tenant}?tenants_tab=assistant_context)
+page shows what the assistant gives a model to read in this tenant,
 part by part, with the size of each in bytes and an estimate in tokens
 (about four bytes a token). It is measured as a model API backend sends
 it, with the compact tool list, for you and the tenant's data-access
@@ -281,9 +284,9 @@ change is kept with who made it.
 A recipe is a whole pipeline with the tests that prove it, written as an
 example for the assistant to copy: "how we add the tracing header", "how
 our maintenance page answers". The assistant ships with recipes for the
-common changes; a tenant adds its own on the Assistant tab's
-[**Recipes**](app:/tenants/{tenant}?tenants_tab=assistant&assistant_tab=recipes)
-sub-tab, with **New**, or from a pipeline with tests with **Save as
+common changes; a tenant adds its own on the Assistant group's
+[**Recipes**](app:/tenants/{tenant}?tenants_tab=assistant_recipes)
+page, with **New**, or from a pipeline with tests with **Save as
 recipe** in its row's **Actions** menu on the
 [**Pipelines**](app:/pipelines) page, which opens the editor filled in
 from it.

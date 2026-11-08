@@ -87,7 +87,6 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
   @settings_bar "settings_live.html.heex"
   @admin_bar "admin_live.html.heex"
   @tenant_bar "tenant_show_live.html.heex"
-  @tenant_assistant_bar "tenant_show/assistant_tab.html.heex"
   @observatory_bar "observatory_live.ex"
 
   @surfaces [
@@ -579,46 +578,38 @@ defmodule AlterneraProxyWeb.UserDocs.Coverage do
       :auth_profiles,
       "tenant_show/authorization_tab.html.heex"
     ),
+    # The Assistant group. Settings is the tenant's Assistant card, whose
+    # fields belong to `Assistant.TenantSettings`, not a Tenant settings
+    # group.
     tab.(
-      :tenant_assistant,
+      :tenant_assistant_settings,
       @tenant_bar,
       "assistant",
       "/tenants/:id?tenants_tab=assistant",
-      :tenant_assistant,
-      "tenant_show/assistant_tab.html.heex"
-    ),
-    # The Assistant tab's sub-tabs. Settings is the tenant's Assistant card,
-    # whose fields belong to `Assistant.TenantSettings`, not a Tenant
-    # settings group.
-    tab.(
-      :tenant_assistant_settings,
-      @tenant_assistant_bar,
-      "settings",
-      "/tenants/:id?tenants_tab=assistant&assistant_tab=settings",
       :settings_assistant,
       "tenant_show/assistant_section.html.heex"
     ),
     tab.(
       :tenant_assistant_conventions,
-      @tenant_assistant_bar,
-      "conventions",
-      "/tenants/:id?tenants_tab=assistant&assistant_tab=conventions",
+      @tenant_bar,
+      "assistant_conventions",
+      "/tenants/:id?tenants_tab=assistant_conventions",
       :conventions,
       "tenant_show/conventions_section.html.heex"
     ),
     tab.(
       :tenant_assistant_context,
-      @tenant_assistant_bar,
-      "context",
-      "/tenants/:id?tenants_tab=assistant&assistant_tab=context",
+      @tenant_bar,
+      "assistant_context",
+      "/tenants/:id?tenants_tab=assistant_context",
       :assistant_context,
       "tenant_show/context_section.html.heex"
     ),
     tab.(
       :tenant_assistant_recipes,
-      @tenant_assistant_bar,
-      "recipes",
-      "/tenants/:id?tenants_tab=assistant&assistant_tab=recipes",
+      @tenant_bar,
+      "assistant_recipes",
+      "/tenants/:id?tenants_tab=assistant_recipes",
       :assistant_recipes,
       "tenant_show/recipes_section.html.heex"
     ),

@@ -1,6 +1,6 @@
 defmodule AlterneraProxyWeb.TenantShow.ContextSection do
   @moduledoc """
-  The Assistant tab's **Context** sub-tab: what the assistant gives a model
+  The tenant page's **Context** page, in its Assistant group: what the assistant gives a model
   to read in this tenant, part by part, with the bytes of each and an
   estimate in tokens (`AlterneraProxy.Mcp.ContextReport`), and the
   tenant's notes for the assistant.

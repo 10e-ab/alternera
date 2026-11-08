@@ -1,10 +1,11 @@
 defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
   @moduledoc """
   The tenant page's **Assistant** card: this tenant's assistant settings
-  (`AlterneraProxy.Assistant.TenantConfig`), the Settings sub-tab of the
-  Assistant tab (`AlterneraProxyWeb.TenantShow.AssistantTab`), which the
-  page shows while the `:assistant` licensing gate is on
-  (`Assistant.Availability.licensed?/0`).
+  (`AlterneraProxy.Assistant.TenantConfig`), the Settings entry of the
+  page's Assistant group, which the page shows while the `:assistant`
+  licensing gate is on (`Assistant.Availability.licensed?/0`). The group's
+  other entries are `ConventionsSection`, `ContextSection` and
+  `RecipesSection`.
 
   It holds the tenant's switch, whether the Text layouts (pipelines and tests)
   offer Suggest (`pipeline_suggestions`, `Assistant.Completion`), who may
@@ -19,13 +20,21 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
   `Accounts.Tenant`, saved through `:update_masking`, which refuses it to a
   conversation key); the rest are `TenantConfig`'s.
 
-  The card shows the saved values with an **Edit** button, like the
-  tenant page's other cards, and its form saves the data access level (when it
-  changed) and then one `TenantConfig.put/3` call, both acting as the
-  current user, whose policies are the authorization: a tenant
-  admin of this tenant, or a super admin with `:super_admin_bypass`. Anyone
-  else gets the card read-only. `put/3` drops the cached settings, so the
-  sidebar sees the change on the next render.
+  For whoever may edit it the card is an always-open form that edits in
+  place, like the tenant page's settings pages (`TenantShow.SettingsTab`):
+  a field that differs from what is stored carries the blue edge
+  (`AlterneraProxyWeb.Components.SettingRow`; a backend's box takes it for
+  any of its fields), the save bar (`AlterneraProxyWeb.Components.SaveBar`)
+  counts, saves and discards, and the page is told the count
+  (`{:dirty, count}`) so its side navigation asks before leaving. A typed
+  key is not counted: the server never sees it before a save.
+
+  A save stores the data access level (when it changed) and then one
+  `TenantConfig.put/3` call, both acting as the current user, whose
+  policies are the authorization: a tenant admin of this tenant, or a
+  super admin with `:super_admin_bypass`. Anyone else reads the saved
+  values. `put/3` drops the cached settings, so the sidebar sees the change
+  on the next render.
 
   ## The API keys
 
@@ -58,7 +67,8 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
 
   use AlterneraProxyWeb, :live_component
 
-  import AlterneraProxyWeb.AlterneraActionLink
+  import AlterneraProxyWeb.Components.SettingRow, only: [setting_row: 1]
+  import AlterneraProxyWeb.Components.SaveBar, only: [save_bar: 1]
 
   require Logger
 
@@ -110,8 +120,11 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
   def mount(socket) do
     {:ok,
      socket
-     |> assign(:editing?, false)
      |> assign(:form_version, 0)
+     |> assign(:changed, [])
+     |> assign(:saved_params, %{})
+     |> assign(:reported_dirty, 0)
+     |> assign(:leave_to, nil)
      |> assign(:tenant_id, nil)
      |> assign(:users_options, @users_options)
      |> assign(:data_access_options, DataAccess.options())
@@ -128,6 +141,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
       |> assign(:id, assigns.id)
       |> assign(:tenant, tenant)
       |> assign(:current_user, current_user)
+      |> assign(:leave_to, assigns[:leave_to])
 
     socket =
       if socket.assigns.tenant_id == tenant.id do
@@ -136,40 +150,24 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
         socket
         |> assign(:tenant_id, tenant.id)
         |> assign(:can_edit?, can_edit?(current_user, assigns[:is_tenant_admin] == true))
-        |> assign(:editing?, false)
         |> load()
+        |> report_dirty()
       end
 
     {:ok, socket}
   end
 
   @impl true
-  def handle_event("edit", _params, socket) do
-    if socket.assigns.can_edit? do
-      {:noreply,
-       socket
-       |> load()
-       |> assign(:editing?, true)}
-    else
-      Logger.warning(
-        "[TenantShow.AssistantSection] edit refused for user #{socket.assigns.current_user.id} " <>
-          "in tenant #{socket.assigns.tenant_id}: not a tenant admin"
-      )
-
-      {:noreply, socket}
-    end
-  end
-
-  def handle_event("cancel", _params, socket) do
+  def handle_event("discard", _params, socket) do
     {:noreply,
      socket
-     |> assign(:editing?, false)
      |> update(:form_version, &(&1 + 1))
-     |> load()}
+     |> load()
+     |> report_dirty()}
   end
 
   def handle_event("validate", %{"tenant_assistant" => params}, socket) do
-    {:noreply, assign_form(socket, params, field_errors(params, socket))}
+    {:noreply, socket |> assign_form(params, field_errors(params, socket)) |> report_dirty()}
   end
 
   # Fills a backend's model list from its provider, with the SAVED settings
@@ -199,7 +197,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
            "#{length(models)} models filled in. Remove the ones not to offer, then Save."}
         )
 
-        {:noreply, assign_form(socket, params, socket.assigns.errors)}
+        {:noreply, socket |> assign_form(params, socket.assigns.errors) |> report_dirty()}
 
       {:error, reason} ->
         Logger.warning(
@@ -226,9 +224,9 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
 
             {:noreply,
              socket
-             |> assign(:editing?, false)
              |> update(:form_version, &(&1 + 1))
-             |> load()}
+             |> load()
+             |> report_dirty()}
 
           {:error, {:openai_api_key, :reenter}} ->
             # `TenantConfig.put/3` logged it.
@@ -297,7 +295,8 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
       Map.new(TenantConfig.api_backends(), &{&1, Access.tenant_problem(tenant_id, &1)})
     )
     |> assign(:default_options, default_options(tenant_id, user, multi_user?))
-    |> assign_form(form_params(config, socket.assigns.tenant), %{})
+    |> assign(:saved_params, form_params(config, socket.assigns.tenant))
+    |> then(&assign_form(&1, &1.assigns.saved_params, %{}))
   end
 
   # The typed keys never reach an assign: their inputs keep what was typed
@@ -310,6 +309,36 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
     socket
     |> assign(:form, to_form(params, as: :tenant_assistant, errors: form_errors))
     |> assign(:errors, errors)
+    |> assign(:changed, changed_fields(params, socket.assigns.saved_params))
+  end
+
+  # The form fields that differ from the stored settings. A field the form
+  # does not post (the users rule and the backends without `:multi_user`) is
+  # not on screen and not compared.
+  defp changed_fields(params, saved) do
+    for {key, stored} <- saved,
+        value = params[key],
+        is_binary(value) and String.trim(value) != String.trim(stored),
+        do: key
+  end
+
+  # The fields of one backend's box, which carries the blue edge for any of them.
+  defp backend_fields(id, saved) do
+    for key <- Map.keys(saved),
+        String.starts_with?(key, id <> "_") or key == "clear_#{id}_key",
+        do: key
+  end
+
+  # The page asks before leaving while this is above zero.
+  defp report_dirty(socket) do
+    count = length(socket.assigns.changed)
+
+    if count != socket.assigns.reported_dirty do
+      notify_parent({:dirty, count})
+      assign(socket, :reported_dirty, count)
+    else
+      socket
+    end
   end
 
   defp form_params(config, tenant) do

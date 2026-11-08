@@ -1,6 +1,6 @@
 defmodule AlterneraProxyWeb.TenantShow.ConventionsSection do
   @moduledoc """
-  The Assistant tab's **Conventions** sub-tab: the tenant's rules for names
+  The tenant page's **Conventions** page, in its Assistant group: the tenant's rules for names
   and descriptions (`AlterneraProxy.Pipelines.Convention`), which
   `AlterneraProxy.Pipelines.Conventions` checks on every save, whoever
   saves.

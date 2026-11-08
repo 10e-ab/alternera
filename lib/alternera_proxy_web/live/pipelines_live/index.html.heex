@@ -747,7 +747,7 @@
                         }
                         id={"pipeline-menu-save-recipe-#{pipeline.id}"}
                         navigate={
-                          ~p"/tenants/#{@tenant_id}?#{[tenants_tab: "assistant", assistant_tab: "recipes", recipe_from: pipeline.id]}"
+                          ~p"/tenants/#{@tenant_id}?#{[tenants_tab: "assistant_recipes", recipe_from: pipeline.id]}"
                         }
                         data-no-expand
                         class="alternera-menu-item"

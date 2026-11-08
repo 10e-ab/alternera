@@ -232,13 +232,31 @@
         <:tab id="storage" label="Storage" group="Operations" />
         <:tab id="performance" label="Performance" group="Operations" />
         <:tab id="notifications" label="Notifications" group="Operations" />
+        <:tab id="display" label="Display" group="Operations" />
         <:tab
           :if={@tab_modes.assistant != :hidden}
           id="assistant"
-          label="Assistant"
-          group="Operations"
+          label="Settings"
+          group="Assistant"
         />
-        <:tab id="display" label="Display" group="Operations" />
+        <:tab
+          :if={@tab_modes.assistant != :hidden}
+          id="assistant_conventions"
+          label="Conventions"
+          group="Assistant"
+        />
+        <:tab
+          :if={@tab_modes.assistant != :hidden}
+          id="assistant_context"
+          label="Context"
+          group="Assistant"
+        />
+        <:tab
+          :if={@tab_modes.assistant != :hidden}
+          id="assistant_recipes"
+          label="Recipes"
+          group="Assistant"
+        />
       </.side_nav>
     </div>
 
@@ -416,17 +434,46 @@
             />
           <% end %>
         <% "assistant" -> %>
-          <%= if @tab_modes.assistant != :hidden do %>
-            <.live_component
-              module={AssistantTab}
-              id="assistant-tab"
-              tenant={@tenant}
-              current_user={@current_user}
-              is_tenant_admin={@is_tenant_admin}
-              active={@assistant_tab}
-              recipe_from={@recipe_from}
-            />
-          <% end %>
+          <%!-- The assistant's own settings (Assistant.TenantSettings), a
+                component of its own: they are not Tenant attributes and save
+                through TenantConfig.put/3. --%>
+          <.live_component
+            :if={@tab_modes.assistant != :hidden}
+            module={AssistantSection}
+            id="tenant-assistant-section"
+            tenant={@tenant}
+            current_user={@current_user}
+            is_tenant_admin={@is_tenant_admin}
+            leave_to={@leave_to}
+          />
+        <% "assistant_conventions" -> %>
+          <.live_component
+            :if={@tab_modes.assistant != :hidden}
+            module={AlterneraProxyWeb.TenantShow.ConventionsSection}
+            id="tenant-conventions-section"
+            tenant={@tenant}
+            current_user={@current_user}
+            is_tenant_admin={@is_tenant_admin}
+          />
+        <% "assistant_context" -> %>
+          <.live_component
+            :if={@tab_modes.assistant != :hidden}
+            module={AlterneraProxyWeb.TenantShow.ContextSection}
+            id="tenant-context-section"
+            tenant={@tenant}
+            current_user={@current_user}
+            is_tenant_admin={@is_tenant_admin}
+          />
+        <% "assistant_recipes" -> %>
+          <.live_component
+            :if={@tab_modes.assistant != :hidden}
+            module={AlterneraProxyWeb.TenantShow.RecipesSection}
+            id="tenant-recipes-section"
+            tenant={@tenant}
+            current_user={@current_user}
+            is_tenant_admin={@is_tenant_admin}
+            recipe_from={@recipe_from}
+          />
         <% "notifications" -> %>
           <.live_component
             module={NotificationsTab}

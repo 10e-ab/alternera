@@ -1,11 +1,12 @@
 defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
   @moduledoc """
-  The tenant's Assistant card (`TenantShow.AssistantSection`, the Assistant
-  tab's Settings sub-tab) and the Members tab's per-member Assistant
-  toggle: a tenant admin switches the assistant on, chooses who may use it
-  and adds the tenant's own API backends; a key is never rendered; a
-  refused model-server address keeps the form open; a member who is not a
-  tenant admin only reads the card.
+  The tenant's Assistant card (`TenantShow.AssistantSection`, the
+  Assistant group's Settings page) and the Members tab's per-member
+  Assistant toggle: a tenant admin edits in place, with the save bar,
+  switches the assistant on, chooses who may use it and adds the tenant's
+  own API backends; a key is never rendered; a refused model-server
+  address keeps what was typed; a member who is not a tenant admin only
+  reads the card.
   """
 
   use AlterneraProxyWeb.ConnCase, async: true
@@ -41,10 +42,8 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
     view
   end
 
-  defp edit(view) do
-    view |> element("#tenant-assistant-edit") |> render_click()
-    view
-  end
+  defp unsaved?(view),
+    do: not has_element?(view, "#tenant-assistant-unsaved", "No unsaved changes")
 
   test "a tenant admin chooses who may use it and adds a key that is never shown", %{
     conn: conn,
@@ -56,8 +55,6 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
     assert has_element?(view, "a[data-help-topic=settings_assistant]")
     assert has_element?(view, "#tenant-assistant-installation-none")
     assert has_element?(view, "#tenant-assistant-backend-anthropic_api-status", "Switched off")
-
-    edit(view)
 
     view
     |> form(@form, %{"tenant_assistant" => %{"users" => "chosen"}})
@@ -83,7 +80,8 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
     assert config.backends["anthropic_api"]["models"] == ["a", "b"]
     assert TenantConfig.api_key(tenant.id, "anthropic_api") == "sk-test-123"
 
-    refute has_element?(view, @form)
+    assert has_element?(view, @form)
+    refute unsaved?(view)
     assert has_element?(view, "#tenant-assistant-backend-anthropic_api-status", "Ready")
     assert has_element?(view, "#tenant-assistant-anthropic_api-key-stored")
     refute render(view) =~ "sk-test-123"
@@ -95,9 +93,6 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
     tenant: tenant
   } do
     view = open(conn, owner, tenant)
-    assert has_element?(view, "#tenant-assistant-pipeline-suggestions-value", "Yes")
-
-    edit(view)
     assert has_element?(view, "#tenant-assistant-pipeline-suggestions[checked]")
 
     view
@@ -105,15 +100,15 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
     |> render_submit()
 
     refute TenantConfig.get(tenant.id).pipeline_suggestions
-    assert has_element?(view, "#tenant-assistant-pipeline-suggestions-value", "No")
+    refute has_element?(view, "#tenant-assistant-pipeline-suggestions[checked]")
   end
 
-  test "a tenant admin picks an API backend's tool list, shown on the card", %{
+  test "a tenant admin picks an API backend's tool list", %{
     conn: conn,
     owner: owner,
     tenant: tenant
   } do
-    view = open(conn, owner, tenant) |> edit()
+    view = open(conn, owner, tenant)
     assert has_element?(view, "#tenant-assistant-openai_api-tools option[value='compact']")
 
     view
@@ -121,10 +116,6 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
     |> render_submit()
 
     assert TenantConfig.get(tenant.id).backends["openai_api"]["tools"] == "compact"
-    assert has_element?(view, "#tenant-assistant-openai_api-tools-summary", "Tools: Compact")
-    refute has_element?(view, "#tenant-assistant-anthropic_api-tools-summary")
-
-    edit(view)
 
     assert has_element?(
              view,
@@ -136,15 +127,14 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
     |> render_submit()
 
     assert TenantConfig.get(tenant.id).backends["openai_api"]["tools"] in [nil, ""]
-    refute has_element?(view, "#tenant-assistant-openai_api-tools-summary")
   end
 
-  test "a tenant admin sets the model server's context window, shown on the card", %{
+  test "a tenant admin sets the model server's context window", %{
     conn: conn,
     owner: owner,
     tenant: tenant
   } do
-    view = open(conn, owner, tenant) |> edit()
+    view = open(conn, owner, tenant)
     refute has_element?(view, "#tenant-assistant-anthropic_api-context-window")
 
     view
@@ -159,14 +149,6 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
     |> render_submit()
 
     assert TenantConfig.get(tenant.id).backends["openai_api"]["context_window"] == 65_536
-
-    assert has_element?(
-             view,
-             "#tenant-assistant-openai_api-context-window-summary",
-             "Context window: 65536 tokens"
-           )
-
-    edit(view)
     assert has_element?(view, "#tenant-assistant-openai_api-context-window[value='65536']")
   end
 
@@ -175,7 +157,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
     owner: owner,
     tenant: tenant
   } do
-    view = open(conn, owner, tenant) |> edit()
+    view = open(conn, owner, tenant)
     assert has_element?(view, "#tenant-assistant-anthropic_api-prompt-caching[checked]")
     refute has_element?(view, "#tenant-assistant-openai_api-prompt-caching")
 
@@ -191,7 +173,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
     owner: owner,
     tenant: tenant
   } do
-    view = open(conn, owner, tenant) |> edit()
+    view = open(conn, owner, tenant)
 
     view
     |> element(@form)
@@ -201,13 +183,13 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
     assert TenantConfig.get(tenant.id).backends == %{}
   end
 
-  test "a refused model-server address keeps the form open and the key", %{
+  test "a refused model-server address keeps what was typed and the key", %{
     conn: conn,
     owner: owner,
     tenant: tenant
   } do
     {:ok, _} = TenantConfig.put(tenant.id, %{anthropic_api_key: "sk-kept"}, owner)
-    view = open(conn, owner, tenant) |> edit()
+    view = open(conn, owner, tenant)
 
     view
     |> form(@form, %{
@@ -252,7 +234,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
         owner
       )
 
-    view = open(conn, owner, tenant) |> edit()
+    view = open(conn, owner, tenant)
 
     view
     |> form(@form, %{"tenant_assistant" => %{"openai_api_base_url" => "https://8.8.4.4/v1"}})
@@ -261,6 +243,40 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
     assert has_element?(view, @form)
     assert has_element?(view, "#tenant-assistant-openai_api-key-error", "enter the key again")
     assert TenantConfig.get(tenant.id).backends["openai_api"]["base_url"] == "https://8.8.8.8/v1"
+  end
+
+  test "a change marks its field and the save bar, and Discard puts the stored value back", %{
+    conn: conn,
+    owner: owner,
+    tenant: tenant
+  } do
+    view = open(conn, owner, tenant)
+    refute unsaved?(view)
+    refute has_element?(view, "[data-setting=pipeline_suggestions][data-changed]")
+
+    view
+    |> form(@form, %{"tenant_assistant" => %{"pipeline_suggestions" => "false"}})
+    |> render_change()
+
+    assert has_element?(view, "[data-setting=pipeline_suggestions][data-changed]")
+    assert has_element?(view, "#tenant-assistant-unsaved", "1 unsaved change")
+
+    view
+    |> form(@form, %{"tenant_assistant" => %{"openai_api_model" => "local-model"}})
+    |> render_change()
+
+    assert has_element?(view, "#tenant-assistant-backend-openai_api[data-changed]")
+
+    # Leaving asks first, in the bar.
+    view |> element("#tenant-nav-assistant_recipes") |> render_click()
+    assert has_element?(view, "#tenant-assistant-leave-question", "open Recipes")
+    view |> element("#tenant-assistant-keep-editing") |> render_click()
+
+    view |> element("#tenant-assistant-discard") |> render_click()
+
+    refute unsaved?(view)
+    assert has_element?(view, "#tenant-assistant-pipeline-suggestions[checked]")
+    assert TenantConfig.get(tenant.id).pipeline_suggestions
   end
 
   test "a member who is not a tenant admin may not change the settings", %{tenant: tenant} do

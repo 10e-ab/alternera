@@ -75,7 +75,7 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSectionTest do
 
   defp open(conn, tenant) do
     {:ok, view, _html} =
-      live(conn, "/tenants/#{tenant.id}?tenants_tab=assistant&assistant_tab=recipes")
+      live(conn, "/tenants/#{tenant.id}?tenants_tab=assistant_recipes")
 
     view
   end
@@ -129,7 +129,7 @@ defmodule AlterneraProxyWeb.TenantShow.RecipesSectionTest do
 
     view = open(conn, tenant)
 
-    assert has_element?(view, "#tenant-assistant-tabs button[phx-value-tab=recipes]")
+    assert has_element?(view, "#tenant-nav-assistant_recipes[aria-current='page']")
     assert has_element?(view, "#tenant-recipes-section")
     assert has_element?(view, "a[data-help-topic=assistant_recipes]")
     assert has_element?(view, "#recipes-table #recipe-#{passing.id}", passing.title)

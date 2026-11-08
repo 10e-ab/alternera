@@ -66,7 +66,6 @@ defmodule AlterneraProxyWeb.Assistant.AppLinks do
     proxy_monitor_live.html.heex
     admin_live.html.heex
     tenant_show_live.html.heex
-    tenant_show/assistant_tab.html.heex
     tests_live.html.heex
     pipelines_live/index.html.heex
     search_live.html.heex
@@ -124,18 +123,14 @@ defmodule AlterneraProxyWeb.Assistant.AppLinks do
   @doc """
   The tab-selecting parameter(s) of each LiveView, as `{param, source}`. A
   page with more than one selector (Search: the traffic type strip and the
-  Simple/Advanced mode; the tenant page: its tabs and the Assistant tab's
-  sub-tabs) lists them all.
+  Simple/Advanced mode) lists them all.
   """
   @spec tab_params() :: %{module() => {String.t(), term()} | [{String.t(), term()}]}
   def tab_params do
     %{
       ProxyMonitorLive => {"monitor_tab", {:template, "proxy_monitor_live.html.heex"}},
       AlterneraProxyWeb.AdminLive => {"admin_tab", {:template, "admin_live.html.heex"}},
-      TenantShowLive => [
-        {"tenants_tab", {:template, "tenant_show_live.html.heex"}},
-        {"assistant_tab", {:template, "tenant_show/assistant_tab.html.heex"}}
-      ],
+      TenantShowLive => {"tenants_tab", {:template, "tenant_show_live.html.heex"}},
       TestsLive => {"tests_tab", {:template, "tests_live.html.heex"}},
       PipelinesLive.Index => {"pipelines_tab", {:template, "pipelines_live/index.html.heex"}},
       SettingsLive => {"settings_tab", {:template, "settings_live.html.heex"}},
