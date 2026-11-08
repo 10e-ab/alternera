@@ -396,11 +396,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.TestReviewTest do
     view =
       open_page(
         log_in_user(ctx.conn, ctx.admin),
-        "/pipelines?test_review=failures&test_review_from=workbench&test_review_pipeline=#{pipeline.id}"
+        "/pipelines?test_review=failures&test_review_from=workbench&test_review_pipeline=#{pipeline.id}" <>
+          "&pipeline_layout=horizontal"
       )
 
     view |> element("#pipeline-test-review-close-x") |> render_click()
     refute has_element?(view, "#pipeline-test-review")
+    # The URL forgets the review, so a reload does not open it again.
+    assert_patch(view, "/pipelines?pipeline_layout=horizontal")
   end
 
   test "the review finds a failure the stored result does not know of", ctx do

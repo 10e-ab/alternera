@@ -2132,9 +2132,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
         {:pipeline_test_review_closed},
         %{assigns: %{review_return: {"workbench", id, _tab}}} = socket
       ),
-      do: {:noreply, Workbench.open_or_queue(socket, "pipeline-flow:#{id}")}
+      do:
+        {:noreply,
+         socket |> drop_review_params() |> Workbench.open_or_queue("pipeline-flow:#{id}")}
 
-  def handle_info({:pipeline_test_review_closed}, socket), do: {:noreply, socket}
+  def handle_info({:pipeline_test_review_closed}, socket),
+    do: {:noreply, drop_review_params(socket)}
 
   def handle_info({:pipeline_test_review_updates, scope}, socket),
     do: {:noreply, open_test_review(socket, scope, "pipeline_test_review_updates", :updates)}
@@ -4474,6 +4477,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.Index do
   end
 
   defp maybe_open_url_review(socket, _params), do: socket
+
+  @review_params ~w(test_review test_review_from test_review_pipeline test_review_tab test_review_tests)
+
+  # A review a link opened is gone once closed: without its params in the
+  # URL, a reload does not open it again.
+  defp drop_review_params(socket) do
+    params = current_query_params(socket)
+
+    if Enum.any?(@review_params, &Map.has_key?(params, &1)) do
+      socket
+      |> assign(:url_review_opened, nil)
+      |> assign(:review_return, nil)
+      |> push_patch(
+        to: pipelines_path_with_params(Map.drop(params, @review_params)),
+        replace: true
+      )
+    else
+      socket
+    end
+  end
 
   # Tests the flow saw fail in a run nothing stored, beside the stored failures.
   defp url_review_scope(id, %{"test_review_tests" => tests}) when is_binary(tests) do
