@@ -227,12 +227,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           link_exchange: FlowState.link_exchange(assigns.state),
           view: assigns.state.details_tab,
           calls: FlowState.open_calls(assigns.state),
+          # The steps whose callees are drawn closed, by the step's path
+          # (a Script's callees share its toggle).
           closed_calls:
             for(
-              path <- Map.keys(assigns.state.calls),
-              not FlowState.call_open?(assigns.state, path),
+              key <- Map.keys(assigns.state.calls),
+              not FlowState.call_open?(assigns.state, key),
               into: MapSet.new(),
-              do: path
+              do: FlowGraph.callee_owner(key)
             ),
           edit?: assigns.state.editing?,
           # A refused save's check, by step id: the steps it names are
@@ -598,7 +600,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             checked={FlowState.all_calls_open?(@state)}
             phx-click="toggle_calls"
             phx-target={@target}
-            aria-label="Show the called pipelines inside their Call steps"
+            aria-label="Show the called pipelines inside the steps that call them"
           /> Called pipelines ({map_size(@state.calls)})
         </label>
         <%!-- The selected step's result on the preview's exchange, as a
@@ -2018,6 +2020,123 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
     """
   end
 
+  # A Script step that calls pipelines from its source: each callee's name
+  # is a link to its flow, as a Call step's is, so the node is a box with a
+  # pick button rather than a button (which may hold no link). A target no
+  # pipeline answers to stays plain text. With its callees drawn in it (the
+  # Called pipelines switch, or its own toggle), the step heads a box
+  # holding each callee's flow, in the order the script names them.
+  defp flow_node(%{node: %{kind: :step, lanes: [], script_calls: [_ | _]}} = assigns) do
+    frames =
+      for index <- 0..(length(assigns.node.script_calls) - 1),
+          frame = Map.get(assigns.ctx.calls, FlowGraph.script_call_key(assigns.node.path, index)),
+          frame != nil,
+          do: Map.merge(frame, %{class: :call, target?: false})
+
+    assigns = assign(assigns, frames: frames, call_open: @call_open)
+
+    ~H"""
+    <div
+      :if={@frames != []}
+      id={"#{@ctx.id}-node-#{@node.path}"}
+      class={[
+        "alternera-flow-container alternera-flow-call",
+        @node.note && "alternera-flow-node-inactive",
+        idle?(@node, @ctx) && "alternera-flow-node-idle",
+        editing_accent(@node, @ctx),
+        unsaveable?(@node, @ctx) && "alternera-flow-node-unsaveable"
+      ]}
+    >
+      <.editing_badges node={@node} ctx={@ctx} />
+      <.save_errors_pill node={@node} ctx={@ctx} />
+      <div class="flex items-stretch border-b border-gray-200 dark:border-gray-700">
+        <.call_toggle node={@node} ctx={@ctx} open />
+        <div
+          data-flow-node={@node.path}
+          data-flow-draggable={draggable?(@node, @ctx) && "true"}
+          class="alternera-flow-container-head flex-1 border-b-0 pl-1"
+          title={@node.description || summary(@node, @ctx.called, @ctx.script_called)}
+        >
+          <button
+            type="button"
+            data-flow-node-pick
+            class="flex max-w-full cursor-pointer flex-col items-start gap-0.5 rounded text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
+          >
+            <span class="alternera-flow-node-name">{@node.name}</span>
+            <span class="alternera-flow-node-id">{@node.id}</span>
+          </button>
+          <.outcome_pill outcome={outcome(@node, @ctx)} />
+          <.script_callees node={@node} ctx={@ctx} />
+          <.context_chips node={@node} ctx={@ctx} />
+          <.node_inputs node={@node} ctx={@ctx} />
+        </div>
+      </div>
+      <%!-- Fades in when the callees are opened (`@call_open`). --%>
+      <div
+        id={"#{@ctx.id}-call-body-#{@node.path}"}
+        class="origin-top-left flex flex-col gap-2 p-2"
+        phx-mounted={@call_open}
+      >
+        <.flow_frame :for={frame <- @frames} frame={frame} inner={[]} ctx={@ctx} />
+      </div>
+    </div>
+    <div
+      :if={@frames == []}
+      id={"#{@ctx.id}-node-#{@node.path}"}
+      data-flow-node={@node.path}
+      data-flow-draggable={draggable?(@node, @ctx) && "true"}
+      class={[
+        "alternera-flow-node relative",
+        @node.pivot? && "alternera-flow-node-pivot",
+        @node.note && "alternera-flow-node-inactive",
+        idle?(@node, @ctx) && "alternera-flow-node-idle",
+        editing_accent(@node, @ctx),
+        unsaveable?(@node, @ctx) && "alternera-flow-node-unsaveable"
+      ]}
+      data-diff={diff_mark(@node, @ctx)}
+      title={@node.description || summary(@node, @ctx.called, @ctx.script_called)}
+    >
+      <.editing_badges node={@node} ctx={@ctx} />
+      <.save_errors_pill node={@node} ctx={@ctx} />
+      <FlowHistoryPanel.diff_badge
+        :if={diff_mark(@node, @ctx)}
+        mark={diff_mark(@node, @ctx)}
+        class="self-start"
+      />
+      <.outcome_pill
+        outcome={outcome(@node, @ctx)}
+        call_us={call_us(@node, @ctx)}
+        call_title={call_title(@node)}
+      />
+      <.call_toggle
+        :if={MapSet.member?(@ctx.closed_calls, @node.path)}
+        node={@node}
+        ctx={@ctx}
+        open={false}
+        class="absolute right-1 top-1"
+      />
+      <button
+        type="button"
+        data-flow-node-pick
+        class="flex max-w-full cursor-pointer flex-col items-start gap-0.5 rounded text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-500"
+      >
+        <span class="alternera-flow-node-name">{@node.name}</span>
+        <span class="alternera-flow-node-id">{@node.id}</span>
+      </button>
+      <.script_callees node={@node} ctx={@ctx} />
+      <span :if={@node.note} class="alternera-pill alternera-pill-gray mt-1 self-start">{@node.note}</span>
+      <.context_chips node={@node} ctx={@ctx} />
+      <.output_chips node={@node} ctx={@ctx} />
+      <.node_inputs node={@node} ctx={@ctx} />
+      <.test_facts path={@node.path} ctx={@ctx} />
+    </div>
+    <%= if @node.continue? and @inner != [] do %>
+      <div class="alternera-flow-arrow" aria-hidden="true"></div>
+      <.flow_frame frame={hd(@inner)} inner={tl(@inner)} ctx={@ctx} />
+    <% end %>
+    """
+  end
+
   # A step with lanes, a For each that holds its own steps, is drawn as a
   # container is, below.
   defp flow_node(%{node: %{kind: :step, lanes: []}} = assigns) do
@@ -2401,6 +2520,36 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
       ^value -> value
       _longer -> String.slice(value, 0, @context_value_graphemes) <> "…"
     end
+  end
+
+  attr :node, :map, required: true
+  attr :ctx, :map, required: true
+
+  # A Script's summary and the pipelines it calls, each a link to its flow
+  # while it exists.
+  defp script_callees(assigns) do
+    ~H"""
+    <span class="alternera-flow-node-summary">
+      <span :if={@node.summary}>{@node.summary},</span>
+      calls
+      <%= for {target, index} <- Enum.with_index(@node.script_calls) do %>
+        <%= if callee = @ctx.script_called[target] do %>
+          <.link
+            id={"#{@ctx.id}-script-callee-#{@node.path}-#{index}"}
+            navigate={flow_path(callee.id, @ctx.link_exchange, @ctx.view)}
+            data-workbench-open={workbench_key(callee.id, @ctx.link_exchange, @ctx.view)}
+            class="font-medium text-blue-600 hover:underline dark:text-blue-400"
+            title={"Open the flow of " <> callee.name}
+          >
+            {callee.name}
+          </.link>
+        <% else %>
+          <span class="font-mono">{target}</span>
+        <% end %>
+        <span :if={index < length(@node.script_calls) - 1}>,</span>
+      <% end %>
+    </span>
+    """
   end
 
   attr :node, :map, required: true

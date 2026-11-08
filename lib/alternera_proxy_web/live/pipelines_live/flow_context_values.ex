@@ -15,6 +15,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContextValues do
   masked for the viewer, so they never come here.
   """
 
+  alias AlterneraProxyWeb.PipelinesLive.FlowGraph
   alias AlterneraProxyWeb.PipelinesLive.PreviewSetup
 
   @typedoc "Flow path (scoped) => the names the step wrote and those it could read."
@@ -60,8 +61,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowContextValues do
         {_visible, values} = replay(steps, scope <> ":", visible, {calls, values})
         values
 
+      # A Script's: the callees drawn in it, each from its last call.
       nil ->
-        values
+        calls
+        |> FlowGraph.script_callee_runs(path, steps)
+        |> Enum.reduce(values, fn {scope, run}, values ->
+          {_visible, values} = replay(run, scope <> ":", visible, {calls, values})
+          values
+        end)
     end
   end
 

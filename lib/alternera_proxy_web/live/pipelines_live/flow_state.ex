@@ -526,8 +526,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     end
   end
 
-  # The callees drawn inside the Call steps (`callee_frames/2`) and the
-  # names of every pipeline a drawn Call step calls, id => name.
+  # The callees drawn inside the Call and Script steps (`callee_frames/2`)
+  # and the names of every pipeline a drawn Call step calls, id => name.
   defp calls_and_called(pipeline, flow, wrappers, others, user) do
     calls =
       callee_frames(
@@ -545,7 +545,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
   # What the drawn flows' Script steps name to `pipeline.call`, each by the
   # id or name the script wrote, that the user can read: the step links to
-  # those. A callee is not drawn inside a Script, which runs it from code.
+  # those, and draws them inside it as a Call step does (`callee_frames/2`).
   defp script_called(flow, wrappers, calls, tenant_id, user) do
     [flow | Enum.map(wrappers, & &1.flow) ++ Enum.map(Map.values(calls), & &1.flow)]
     |> Enum.flat_map(&FlowGraph.script_targets/1)
@@ -580,17 +580,26 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
     end
   end
 
-  # The pipelines the drawn flows' Call steps call, and theirs in turn,
-  # each under its own scope, by the full path of the Call step that calls
-  # it (`call_frame()`). A callee already on the way down (a pipeline that
-  # calls itself, or back) and anything past @max_call_depth levels is
-  # not drawn: its Call step stays a plain step.
+  # The pipelines the drawn flows' Call steps call, and those their Script
+  # steps name to `pipeline.call`, and theirs in turn, each under its own
+  # scope, by the full path of the Call step that calls it or the Script's
+  # key for it (`FlowGraph.callee_nodes/1`, `call_frame()`). A Script's
+  # target is an id or a name, so the tenant's pipelines are looked up by
+  # both. A callee already on the way down (a pipeline that calls itself,
+  # or back) and anything past @max_call_depth levels is not drawn: its
+  # step stays a plain step.
   @max_call_depth 4
 
   defp callee_frames(roots, pipelines) do
+    pipelines =
+      Enum.reduce(pipelines, pipelines, fn {_id, pipeline}, by ->
+        Map.put_new(by, pipeline.name, pipeline)
+      end)
+
     queue =
       Enum.flat_map(roots, fn {pipeline, flow} ->
-        for {path, id} <- FlowGraph.call_nodes(flow), do: {path, id, [to_string(pipeline.id)], 1}
+        for {key, target} <- FlowGraph.callee_nodes(flow),
+            do: {key, target, [to_string(pipeline.id)], 1}
       end)
 
     expand_calls(queue, pipelines, %{}, 0)
@@ -598,10 +607,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
   defp expand_calls([], _pipelines, frames, _next), do: frames
 
-  defp expand_calls([{path, id, above, depth} | rest], pipelines, frames, next) do
-    case Map.fetch(pipelines, to_string(id)) do
+  defp expand_calls([{path, target, above, depth} | rest], pipelines, frames, next) do
+    case Map.fetch(pipelines, to_string(target)) do
       {:ok, callee} when depth <= @max_call_depth ->
-        if to_string(id) in above do
+        id = to_string(callee.id)
+
+        if id in above do
           expand_calls(rest, pipelines, frames, next)
         else
           scope = "c#{next}"
@@ -609,8 +620,8 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           frame = %{pipeline: callee, scope: scope, flow: flow, index: next}
 
           inner =
-            for {inner_path, inner_id} <- FlowGraph.call_nodes(flow),
-                do: {inner_path, inner_id, [to_string(id) | above], depth + 1}
+            for {inner_path, inner_target} <- FlowGraph.callee_nodes(flow),
+                do: {inner_path, inner_target, [id | above], depth + 1}
 
           expand_calls(rest ++ inner, pipelines, Map.put(frames, path, frame), next + 1)
         end
@@ -1761,13 +1772,14 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
     state.calls
     |> Enum.sort_by(fn {_path, frame} -> frame.index end)
-    |> Enum.reduce(roots, fn {call_path, frame}, runs ->
-      {caller_scope, local} = split_scope(call_path)
+    |> Enum.reduce(roots, fn {call_key, frame}, runs ->
+      {caller_scope, local_key} = split_scope(call_key)
+      local = FlowGraph.callee_owner(local_key)
       caller = if caller_scope, do: caller_scope <> ":", else: ""
 
       with {execution, steps} <- Map.get(runs, caller),
            %{} = call <- Enum.find(steps, &(to_string(step_field(&1, :path)) == local)),
-           [_ | _] = calls <- call |> step_field(:calls) |> List.wrap() |> Enum.filter(&is_map/1) do
+           [_ | _] = calls <- callee_steps(call, call_key, frame) do
         Map.put(runs, frame.scope <> ":", {execution, calls})
       else
         _not_recorded -> runs
@@ -1776,6 +1788,22 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   end
 
   defp scope_runs(_state), do: %{}
+
+  # What a step recorded of the callee drawn in `frame`: a Call step's
+  # `calls` are the callee's steps; a Script's are one entry per call,
+  # the last call to the frame's pipeline holding its steps.
+  defp callee_steps(step, call_key, frame) do
+    entries = step |> step_field(:calls) |> List.wrap() |> Enum.filter(&is_map/1)
+    local = FlowGraph.callee_owner(call_key)
+
+    if local == call_key do
+      entries
+    else
+      %{call_key => frame}
+      |> FlowGraph.script_callee_runs(local, entries)
+      |> Enum.flat_map(fn {_scope, steps} -> steps end)
+    end
+  end
 
   @doc """
   The steps the preview's exchange recorded for this pipeline (its own
@@ -2103,7 +2131,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
           draft: draft && Map.delete(draft, :document),
           unseen_draft?: unseen_draft?(read, state.pipeline)
       }
-      |> follow_calls(FlowGraph.call_nodes(state.flow), user)
+      |> follow_calls(FlowGraph.callee_nodes(state.flow), user)
       |> follow_script_calls(FlowGraph.script_targets(state.flow), user)
       |> redo_dry_run(user)
 
@@ -2114,17 +2142,20 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   # draft that moved, added or changed a Call step draws them again (the
   # tenant's pipelines read for it); any other change keeps them.
   defp follow_calls(state, calls_before, user) do
-    if FlowGraph.call_nodes(state.flow) == calls_before do
+    if FlowGraph.callee_nodes(state.flow) == calls_before do
       state
     else
       others = tenant_pipelines(state.pipeline, user)
       {calls, called} = calls_and_called(state.pipeline, state.flow, state.wrappers, others, user)
+      owners = Enum.map(Map.keys(calls), &FlowGraph.callee_owner/1)
 
       %{
         state
         | calls: calls,
           called: called,
-          call_overrides: Map.take(state.call_overrides, Map.keys(calls))
+          script_called:
+            script_called(state.flow, state.wrappers, calls, state.pipeline.tenant_id, user),
+          call_overrides: Map.take(state.call_overrides, owners)
       }
     end
   end
@@ -2387,35 +2418,53 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
   end
 
   @doc """
-  Draws the callee of the Call step at `path` inside it, or not, whatever
-  the Called pipelines switch says for the others. Closing it closes the
-  details of a step of that callee, or of a pipeline it calls in turn.
+  Draws the callee of the Call step at `path` inside it, or not (a
+  Script's callees, all of them), whatever the Called pipelines switch
+  says for the others. Closing it closes the details of a step of that
+  callee, or of a pipeline it calls in turn.
   """
   @spec toggle_call(t(), String.t()) :: t()
-  def toggle_call(%{calls: calls} = state, path) when is_map_key(calls, path) do
-    if call_open?(state, path) do
-      hidden = callee_scopes(calls, [calls[path].scope], MapSet.new())
+  def toggle_call(%{calls: calls} = state, path) do
+    case owned_calls(calls, path) do
+      [] ->
+        state
 
-      selected =
-        if state.selected && elem(split_scope(state.selected.path), 0) in hidden,
-          do: nil,
-          else: state.selected
+      [key | _] = keys ->
+        if call_open?(state, key) do
+          scopes = Enum.map(keys, &calls[&1].scope)
+          hidden = callee_scopes(calls, scopes, MapSet.new())
 
-      %{state | call_overrides: Map.put(state.call_overrides, path, false), selected: selected}
-    else
-      %{state | call_overrides: Map.put(state.call_overrides, path, true)}
+          selected =
+            if state.selected && elem(split_scope(state.selected.path), 0) in hidden,
+              do: nil,
+              else: state.selected
+
+          %{
+            state
+            | call_overrides: Map.put(state.call_overrides, path, false),
+              selected: selected
+          }
+        else
+          %{state | call_overrides: Map.put(state.call_overrides, path, true)}
+        end
     end
   end
 
-  def toggle_call(state, _path), do: state
+  # The keys of the callees the step at `path` draws: a Call step's one,
+  # a Script's one per pipeline it calls.
+  defp owned_calls(calls, path),
+    do: calls |> Map.keys() |> Enum.filter(&(FlowGraph.callee_owner(&1) == path)) |> Enum.sort()
 
   @doc """
-  Whether the callee of the Call step at `path` is drawn inside it: as
-  the step was opened or closed on its own, else as the switch says.
+  Whether the callee under `key` (`FlowGraph.callee_nodes/1`) is drawn
+  inside its step: as the step was opened or closed on its own, else as
+  the switch says.
   """
   @spec call_open?(t(), String.t()) :: boolean()
-  def call_open?(state, path),
-    do: is_map_key(state.calls, path) and Map.get(state.call_overrides, path, state.show_calls?)
+  def call_open?(state, key),
+    do:
+      is_map_key(state.calls, key) and
+        Map.get(state.call_overrides, FlowGraph.callee_owner(key), state.show_calls?)
 
   @doc "Whether every Call step draws its callee (the switch is on)."
   @spec all_calls_open?(t()) :: boolean()

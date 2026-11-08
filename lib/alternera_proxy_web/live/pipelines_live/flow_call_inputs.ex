@@ -26,6 +26,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowCallInputs do
   """
 
   alias AlterneraProxy.Pipelines.PreviewInputs
+  alias AlterneraProxyWeb.PipelinesLive.FlowGraph
   alias AlterneraProxyWeb.PipelinesLive.FlowStepChanges
   alias AlterneraProxyWeb.PipelinesLive.PreviewSetup
 
@@ -92,13 +93,28 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowCallInputs do
 
   defp called(found, %{calls: [_ | _] = steps} = step, prefix, calls) do
     case to_string(Map.get(step, :plugin)) do
-      "for_each" -> iterated(found, step, steps, prefix, calls)
-      "call" -> framed(found, step, steps, prefix, calls)
-      _plugin -> scripted(found, steps, prefix <> to_string(Map.get(step, :path)))
+      "for_each" ->
+        iterated(found, step, steps, prefix, calls)
+
+      "call" ->
+        framed(found, step, steps, prefix, calls)
+
+      _plugin ->
+        scripted_and_drawn(found, steps, prefix <> to_string(Map.get(step, :path)), calls)
     end
   end
 
   defp called(found, _step, _prefix, _calls), do: found
+
+  # A Script's own entry, and the callees drawn in it, each from its last
+  # call (`FlowGraph.script_callee_runs/3`).
+  defp scripted_and_drawn(found, steps, path, calls) do
+    calls
+    |> FlowGraph.script_callee_runs(path, steps)
+    |> Enum.reduce(scripted(found, steps, path), fn {scope, run}, found ->
+      walk(run, scope <> ":", calls, found)
+    end)
+  end
 
   # An iteration's own outcome stands at the For each's path: what ran in
   # it is under it, the steps a For each holds at their stored paths, in

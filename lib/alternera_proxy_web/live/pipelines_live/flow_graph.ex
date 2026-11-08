@@ -280,6 +280,81 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowGraph do
     end)
   end
 
+  @doc """
+  Every callee the flow can draw inside a step, at any depth, as `{key,
+  target}` in walk order: a Call step's (and a For each's) under its own
+  path with the called pipeline's id, and each pipeline a Script names to
+  `pipeline.call` under `script_call_key/2`, with the id or name the
+  script wrote. The key is what `FlowState`'s `calls` holds the callee's
+  frame by.
+  """
+  @spec callee_nodes(t()) :: [{String.t(), String.t()}]
+  def callee_nodes(%{sections: sections, on_error: on_error}) do
+    Enum.flat_map(sections ++ [on_error], &callee_nodes_in(&1.nodes))
+  end
+
+  defp callee_nodes_in(nodes) do
+    Enum.flat_map(nodes, fn node ->
+      own = if node.calls, do: [{node.path, node.calls}], else: []
+
+      scripted =
+        node.script_calls
+        |> Enum.with_index()
+        |> Enum.map(fn {target, index} -> {script_call_key(node.path, index), target} end)
+
+      own ++ scripted ++ Enum.flat_map(node.lanes, &callee_nodes_in(&1.nodes))
+    end)
+  end
+
+  @doc """
+  The key of the `index`th pipeline a Script step at `path` calls: the
+  step's path and `#index`. No step path holds a `#`.
+  """
+  @spec script_call_key(String.t(), non_neg_integer()) :: String.t()
+  def script_call_key(path, index), do: "#{path}##{index}"
+
+  @doc """
+  The path of the step a callee key (`callee_nodes/1`) belongs to: a Call
+  step's key is its path, a Script's callee's is the Script's path.
+  """
+  @spec callee_owner(String.t()) :: String.t()
+  def callee_owner(key), do: key |> String.split("#", parts: 2) |> hd()
+
+  @doc """
+  The callees a Script step at `path` ran, drawn in `calls` (`FlowState`'s
+  frames by key), as `{scope, steps}`: the steps of the last call the
+  step's recorded `entries` (one per `pipeline.call`) made to that frame's
+  pipeline. A frame the script did not call is left out.
+  """
+  @spec script_callee_runs(map(), String.t(), [map()]) :: [{String.t(), [map()]}]
+  def script_callee_runs(calls, path, entries) do
+    for {key, %{scope: scope, pipeline: pipeline}} <- calls,
+        key != path,
+        callee_owner(key) == path,
+        steps = last_call_steps(entries, to_string(pipeline.id)),
+        steps != [],
+        do: {scope, steps}
+  end
+
+  defp last_call_steps(entries, pipeline_id) do
+    entries
+    |> Enum.filter(&(is_map(&1) and to_string(entry_pipeline(&1)) == pipeline_id))
+    |> List.last()
+    |> case do
+      nil -> []
+      entry -> entry |> entry_field(:calls) |> List.wrap() |> Enum.filter(&is_map/1)
+    end
+  end
+
+  defp entry_pipeline(entry) do
+    case entry_field(entry, :summary) do
+      %{} = summary -> entry_field(summary, :pipeline_id)
+      _none -> nil
+    end
+  end
+
+  defp entry_field(map, key), do: Map.get(map, key, Map.get(map, Atom.to_string(key)))
+
   defp collect_calls(nodes) do
     Enum.flat_map(nodes, fn node ->
       own = if node.calls, do: [node.calls], else: []
