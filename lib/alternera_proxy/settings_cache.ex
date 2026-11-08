@@ -727,14 +727,28 @@ defmodule AlterneraProxy.SettingsCache do
     :ok
   end
 
-  # Every entry `put_settings/4` writes for a tenant.
+  # Every entry `put_settings/4` writes for a tenant. The per-key entries are
+  # deleted by the keys of the tenant's map, which `put_settings/4` keeps in
+  # step with them, not by a `match_delete` on `{:setting, id, :_}`: that
+  # scans the whole table, and `populate_ets/2` calls this once per tenant
+  # gone from the database. Thousands of them (a test suite's rolled-back
+  # tenants, a bulk deletion) made one refresh quadratic: 3,000 took 20 s,
+  # past `refresh_sync/1`'s call timeout, while every other caller of this
+  # process waited behind it.
   defp delete_settings(table, normalized_id) do
+    case :ets.lookup(table, {:settings, normalized_id}) do
+      [{_, settings}] ->
+        Enum.each(Map.keys(settings), &:ets.delete(table, {:setting, normalized_id, &1}))
+
+      [] ->
+        :ok
+    end
+
     :ets.delete(table, {:settings, normalized_id})
     :ets.delete(table, {:body_matching_enabled, normalized_id})
     :ets.delete(table, {:conventions, normalized_id})
     :ets.delete(table, {:recipes, normalized_id})
     drop_context_overrides_entry(table, normalized_id)
-    :ets.match_delete(table, {{:setting, normalized_id, :_}, :_})
   end
 
   # Best-effort: the settings are cached whatever happens here. A pool

@@ -221,6 +221,19 @@ if Process.whereis(AlterneraProxy.Repo) do
             :ok
         end
       end
+
+      # `mix test --repeat-until-failure N` runs this after every run, not
+      # once, and the next run starts in the same VM. Left in `:auto`, a
+      # process that finds its test's connection through `$callers` (the
+      # HTTP/2 codec's decision task, any `Task`) is handed a connection of
+      # its own instead, outside the test's transaction: it reads committed
+      # data only, sees none of the test's rows and fails the second run
+      # (found in `h2_response_cache_streaming_test.exs`, where the door
+      # cached an empty pipeline list and stored nothing). The shared
+      # recorder tenant is still gone in a later run, so the tests that use
+      # it fail there.
+      Ecto.Adapters.SQL.Sandbox.mode(AlterneraProxy.Repo, :manual)
+      Ecto.Adapters.SQL.Sandbox.mode(AlterneraProxy.TrafficRepo, :manual)
     end)
 
     Ecto.Adapters.SQL.Sandbox.mode(AlterneraProxy.TrafficRepo, :manual)

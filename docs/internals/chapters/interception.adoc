@@ -3270,8 +3270,9 @@ path reaches other pipelines' tests too, and their badges follow at their
 next stored run. A tenant-wide
 path is a tenant admin's (`Review.may_ignore_tenant_wide?/2`, the
 tenant's `:update_testing` policy; the review offers it to no one else)
-and refreshes `SettingsCache` synchronously first, since the runs read
-the tenant's paths from it. When that refresh fails the rule stays
+and writes the tenant's `SettingsCache` entry synchronously first
+(`update_tenant_settings_sync/2`, that tenant only), since the runs read
+the tenant's paths from it. When that write fails the rule stays
 written, the answer is `{:error, :settings_not_refreshed}` and nothing
 runs: a run would read the old list.
 
