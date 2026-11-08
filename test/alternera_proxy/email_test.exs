@@ -108,9 +108,11 @@ defmodule AlterneraProxy.EmailTest do
     test "raises, naming the mail, when it could not be sent" do
       SystemSettings.put_test_override(:email, %{enabled: false})
 
-      assert_raise RuntimeError, ~r/Failed to send the test mail: :email_disabled/, fn ->
-        Email.deliver!(sample_email("never sent"), "the test mail")
-      end
+      assert_raise AlterneraProxy.Email.DeliveryError,
+                   ~r/Failed to send the test mail: :email_disabled/,
+                   fn ->
+                     Email.deliver!(sample_email("never sent"), "the test mail")
+                   end
 
       assert_no_email_sent()
     end

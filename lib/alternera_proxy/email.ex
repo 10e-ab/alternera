@@ -156,6 +156,9 @@ defmodule AlterneraProxy.Email do
   between the three senders' hand-rolled copies of this block, so it is the
   only parameter.
 
+  The exception is `AlterneraProxy.Email.DeliveryError`, which survives
+  Ash's wrapping of a raise inside an action as a struct a caller can match.
+
   Returns whatever `deliver/1` returned on success. A best-effort send (one
   that must not take its caller down — see
   `AlterneraProxy.Accounts.User.Senders.SendEmailChangeConfirmationEmail.warn_previous_address/2`)
@@ -171,7 +174,7 @@ defmodule AlterneraProxy.Email do
         # `deliver/1` has already logged the failure with the secrets
         # redacted; this line adds WHICH mail it was.
         Logger.error("[Email] failed to send #{description}: #{inspect(reason)}")
-        raise "Failed to send #{description}: #{inspect(reason)}"
+        raise AlterneraProxy.Email.DeliveryError, description: description, reason: reason
     end
   end
 
