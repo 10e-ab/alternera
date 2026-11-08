@@ -167,6 +167,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   alias AlterneraProxy.Plugin.Provisional.StepHeap
   alias AlterneraProxy.Plugin.StepOutputs
   alias AlterneraProxy.Plugin.Targets
+  alias AlterneraProxy.Plugin.Template
   alias AlterneraProxy.Plugin.UnresolvedVariableError
   alias AlterneraProxy.Proxy.ExchangeMetadata
   alias AlterneraProxy.Proxy.HeldBytesBudget
@@ -3299,6 +3300,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
   # outcome's masked `changes`.
   defp trace_step(step, frame) do
     before = traced(frame)
+    templates = traced_templates(step, frame)
     recorded = length(frame.outcomes)
     result = visit_step(step, frame)
     after_frame = result_frame(result)
@@ -3311,7 +3313,7 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
     case after_frame.outcomes do
       [latest | rest] when length(after_frame.outcomes) > recorded ->
-        trace = %{phase: frame.phase, before: before, after: after_view}
+        trace = %{phase: frame.phase, before: before, after: after_view, templates: templates}
 
         put_result_frame(result, %{
           after_frame
@@ -3320,6 +3322,64 @@ defmodule AlterneraProxy.Pipelines.Runner do
 
       _none ->
         result
+    end
+  end
+
+  # What each template the step's settings hold (`templates`,
+  # `Runner.Prepare.templates/1`) gives against the view the step starts
+  # with, for the flow's editor to show on hover: `%{template => %{text,
+  # parts}}`, `parts` the value each named reference in it gave
+  # (`{namespace, name, value}`) for `Pipelines.Preview` to mask as that
+  # variable, context name or input; `%{error: message}` for one that does
+  # not resolve. Text only, never the view. A tenant variable resolves in
+  # the step's environment, a secret as its reference, as written.
+  defp traced_templates(step, frame) do
+    case Map.get(step, :templates) do
+      [_ | _] = templates ->
+        view = template_view(frame)
+        Map.new(templates, &{&1, traced_template(&1, view)})
+
+      _none ->
+        %{}
+    end
+  end
+
+  @named_reference ~r/\$\{(var|context|input)\.([^}.]+)[^}]*\}/
+
+  defp traced_template(template, view) do
+    parts =
+      for [reference, namespace, name] <- Regex.scan(@named_reference, template),
+          do: {namespace, name, Template.resolve(reference, view)}
+
+    %{text: Template.resolve(template, view), parts: parts}
+  rescue
+    error in UnresolvedVariableError ->
+      %{error: Exception.message(error)}
+
+    error ->
+      Logger.warning(
+        "Preview could not resolve template #{inspect(template)}: " <> Exception.message(error)
+      )
+
+      %{error: Exception.message(error)}
+  end
+
+  defp template_view(frame) do
+    view =
+      if head_phase?(frame), do: head_view(frame, frame.msg), else: body_view(frame, nil)
+
+    case tenant_of(frame) do
+      nil ->
+        view
+
+      tenant_id ->
+        Map.put(
+          view,
+          :tenant_vars,
+          tenant_id
+          |> TenantVars.scope(TenantVars.environment(frame.pipeline))
+          |> TenantVars.for_step()
+        )
     end
   end
 

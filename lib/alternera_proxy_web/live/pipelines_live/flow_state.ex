@@ -1305,6 +1305,45 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowState do
 
   def step_input(_state, _node), do: {:error, "there is no exchange to preview against"}
 
+  # A template's value is shown up to this many characters.
+  @template_value_chars 2_000
+
+  @doc """
+  What each template the step `node`'s settings hold gave in the dry run
+  (`Pipelines.Preview`'s `templates`, masked for the viewer), for its
+  editor's fields to show on hover: `%{template => {:ok, text} | {:error,
+  message}}`, every phase's merged, a value over a refusal; a text cut to
+  `@template_value_chars`. `%{}` without a dry run or before it reached the
+  step. Matched by the step's id as well as its path, as `step_input/2`.
+  """
+  @spec template_values(t(), map()) :: %{String.t() => {:ok, String.t()} | {:error, String.t()}}
+  def template_values(%{preview: %{dry: {:ok, result}}}, %{path: path, step_id: id})
+      when is_binary(id) do
+    result
+    |> PreviewSetup.outcomes()
+    |> Enum.filter(fn outcome ->
+      match?(%{id: ^id, templates: %{}}, outcome) and to_string(outcome.path) == path
+    end)
+    |> Enum.reduce(%{}, fn outcome, values ->
+      Map.merge(values, outcome.templates, fn
+        _template, {:ok, _text} = value, {:error, _message} -> value
+        _template, _value, later -> later
+      end)
+    end)
+    |> Map.new(fn
+      {template, {:ok, text}} -> {template, {:ok, cut_value(text)}}
+      entry -> entry
+    end)
+  end
+
+  def template_values(_state, _node), do: %{}
+
+  defp cut_value(text) do
+    if String.length(text) > @template_value_chars,
+      do: String.slice(text, 0, @template_value_chars) <> "…",
+      else: text
+  end
+
   @doc """
   The preview exchange's request or response body as recorded, when it is
   stored as text: `{:ok, body}` or `{:error, why}`.

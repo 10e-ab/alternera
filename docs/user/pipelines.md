@@ -3623,7 +3623,11 @@ In edit mode:
   **Specific hosts**) and the conditions (**Add condition...**, edit in
   place, bin).
 - A step's details hold its plugin's form; a JSON path field offers the
-  preview body's paths. **Id** and **Description** are fields too (the
+  preview body's paths, and hovering a field that holds a template
+  (`${steps.find.body.id}`, `{{NAME}}`) shows what it gives on the
+  preview exchange at that step, masked as the preview is, or why it
+  does not resolve. A template you just typed shows its value once the
+  preview has run again. **Id** and **Description** are fields too (the
   description applies as you type, the id when you leave the field; a
   duplicate id is refused with a note). **Policy** holds **On failure**
   (**on failure: fail** or **on failure: go on**, as in the

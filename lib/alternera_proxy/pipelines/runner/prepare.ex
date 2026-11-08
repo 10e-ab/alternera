@@ -1125,6 +1125,46 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
     })
   end
 
+  # Longer than this, a setting is taken for a source (a Script's Lua),
+  # not a template a field holds.
+  @max_template_bytes 4_096
+  # At most this many templates of one step are resolved for a preview.
+  @max_templates 64
+
+  @doc """
+  The templates `settings` hold, each once, in the order a walk of the
+  settings meets them: every string with a `${` or `{{` in it, at any
+  depth, up to `@max_template_bytes` long and `@max_templates` of them.
+  A preview resolves them against the view the step starts with, for the
+  flow's editor to show what each gives (`Runner`'s `traced_templates/2`).
+  """
+  @spec templates(term()) :: [String.t()]
+  def templates(settings) do
+    settings
+    |> collect_templates([])
+    |> Enum.reverse()
+    |> Enum.uniq()
+    |> Enum.take(@max_templates)
+  end
+
+  defp collect_templates(text, acc) when is_binary(text) do
+    if byte_size(text) <= @max_template_bytes and
+         (:binary.match(text, "${") != :nomatch or :binary.match(text, "{{") != :nomatch),
+       do: [text | acc],
+       else: acc
+  end
+
+  defp collect_templates(%{} = map, acc) when not is_struct(map),
+    do:
+      map
+      |> Enum.sort()
+      |> Enum.reduce(acc, fn {_key, value}, acc -> collect_templates(value, acc) end)
+
+  defp collect_templates(list, acc) when is_list(list),
+    do: Enum.reduce(list, acc, &collect_templates/2)
+
+  defp collect_templates(_other, acc), do: acc
+
   defp path_section("on_error" <> _rest), do: :on_error
   defp path_section(_path), do: :flow
 
@@ -1188,6 +1228,9 @@ defmodule AlterneraProxy.Pipelines.Runner.Prepare do
               ),
             needs: needs,
             exchange?: optional_flag(module, :exchange?, opts),
+            # The templates its settings hold, for a preview to resolve
+            # (`Runner`'s `traced_templates/2`).
+            templates: templates(settings),
             keeps_request_body?: optional_flag(module, :keeps_request_body?, opts),
             any_phase?: any_phase?,
             neutral?: neutral?,

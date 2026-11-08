@@ -2753,7 +2753,7 @@ defmodule AlterneraProxy.Pipelines.Preview do
   # header values are (`StepVars.shown/4`).
   defp mask_outcomes(outcomes, tenant_id, scope, marks) when is_list(outcomes) do
     outcomes
-    |> Enum.map(&mask_trace(&1, tenant_id, scope))
+    |> Enum.map(&mask_trace(&1, tenant_id, scope, marks))
     |> Enum.map(&mask_vars(&1, tenant_id, scope, marks))
     |> Enum.map(&mask_saved_output(&1, tenant_id, scope))
     |> Enum.map(fn
@@ -2787,13 +2787,49 @@ defmodule AlterneraProxy.Pipelines.Preview do
   # (the response head) or `%{kind: :body, side, body}` (a body, as
   # `BeforeAfterComponents.body_change/1` takes it). The flags are judged
   # on the raw values; the raw trace never leaves.
-  defp mask_trace(%{trace: trace} = outcome, tenant_id, scope) do
+  defp mask_trace(%{trace: trace} = outcome, tenant_id, scope, marks) do
     outcome
     |> Map.delete(:trace)
     |> Map.put(:changes, step_changes(trace, tenant_id, scope))
+    |> put_templates(Map.get(trace, :templates), tenant_id, scope, marks)
   end
 
-  defp mask_trace(outcome, _tenant_id, _scope), do: outcome
+  defp mask_trace(outcome, _tenant_id, _scope, _marks), do: outcome
+
+  # What the step's templates gave (`Runner`'s `traced_templates/2`), as
+  # `templates`, `%{template => {:ok, text} | {:error, message}}`, the text
+  # shown as the variables and inputs it read are: each value a named
+  # reference gave is put in masked as that variable, context name or input
+  # (`StepVars.shown/4`, by its name and the header it came from), then the
+  # whole text as a body is (`DataMasker.shown_body/3`).
+  defp put_templates(outcome, %{} = templates, tenant_id, scope, marks)
+       when map_size(templates) > 0 do
+    Map.put(
+      outcome,
+      :templates,
+      Map.new(templates, fn {template, resolved} ->
+        {template, shown_template(resolved, tenant_id, scope, marks)}
+      end)
+    )
+  end
+
+  defp put_templates(outcome, _templates, _tenant_id, _scope, _marks), do: outcome
+
+  defp shown_template(%{text: text, parts: parts}, tenant_id, scope, marks) do
+    masked =
+      Enum.reduce(parts, text, fn {namespace, name, value}, text ->
+        marks = if namespace == "context", do: StepVars.context_marks(marks), else: marks
+        shown = Map.fetch!(StepVars.shown(%{name => value}, tenant_id, scope, marks), name)
+
+        if shown != value and value != "",
+          do: String.replace(text, value, shown),
+          else: text
+      end)
+
+    {:ok, DataMasker.shown_body(masked, tenant_id, scope)}
+  end
+
+  defp shown_template(%{error: message}, _tenant_id, _scope, _marks), do: {:error, message}
 
   defp step_changes(
          %{phase: :request, before: %{msg: %{} = before}, after: after_view},

@@ -584,6 +584,129 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepChangesTest do
     refute Enum.any?(result.request_outcomes, &Map.has_key?(&1, :trace))
   end
 
+  describe "what a step's templates give" do
+    alias AlterneraProxy.Pipelines.Runner.Prepare
+
+    setup %{tenant: tenant} do
+      set = %{
+        "id" => "keep",
+        "plugin" => "set",
+        "settings" => %{
+          "values" => [
+            %{
+              "to" => %{"in" => "vars", "name" => "token"},
+              "from" => %{"in" => "request_headers", "name" => "X-Secret"}
+            }
+          ]
+        }
+      }
+
+      pipeline =
+        Pipeline
+        |> Ash.Changeset.for_create(
+          :create,
+          %{
+            tenant_id: tenant.id,
+            name: "Templates #{System.unique_integer([:positive])}",
+            host_pattern: "templates-#{tenant.id}.example.com",
+            priority: 100,
+            before: [
+              set,
+              rewrite("say", %{
+                "X-Where" => "${method} ${path}",
+                "X-Auth" => "Bearer ${var.token}",
+                "X-Empty" => "${input.missing}",
+                "X-Gone" => "{{NOT_DEFINED}}",
+                "X-Plain" => "plain"
+              })
+            ],
+            implementation: [%{"id" => "upstream", "plugin" => "upstream"}]
+          },
+          authorize?: false,
+          tenant: tenant.id
+        )
+        |> Ash.create!(tenant: tenant.id)
+
+      exchange =
+        create_http_exchange(tenant, %{
+          url: "https://templates-#{tenant.id}.example.com/a",
+          request_headers: %{"x-secret" => @secret},
+          status_code: 200,
+          response_headers: %{"content-type" => "text/plain"}
+        })
+
+      {:ok, templated: pipeline, exchange: exchange}
+    end
+
+    defp templates_of(result, id),
+      do: Enum.find(result.request_outcomes, &(&1.id == id)).templates
+
+    test "Prepare lists the templates a step's settings hold, each once" do
+      assert Prepare.templates(%{
+               "a" => "${path}",
+               "b" => ["plain", "{{NAME}}", %{"c" => "${path}"}],
+               "d" => 1
+             }) == ["${path}", "{{NAME}}"]
+    end
+
+    test "a dry run resolves them against the view the step starts with", ctx do
+      result =
+        ctx.templated
+        |> Preview.run(ctx.exchange, trace_steps: true)
+        |> Preview.mask(:unmasked)
+
+      templates = templates_of(result, "say")
+      assert templates["${method} ${path}"] == {:ok, "GET /a"}
+      assert templates["Bearer ${var.token}"] == {:ok, "Bearer #{@secret}"}
+      assert templates["${input.missing}"] == {:ok, ""}
+      assert {:error, message} = templates["{{NOT_DEFINED}}"]
+      assert message =~ "NOT_DEFINED"
+      refute Map.has_key?(templates, "plain")
+    end
+
+    test "a value a viewer sees masked stays masked in what a template gives",
+         %{tenant: tenant} = ctx do
+      result =
+        ctx.templated
+        |> Preview.run(ctx.exchange, trace_steps: true)
+        |> Preview.mask(tenant.id)
+
+      assert {:ok, text} = templates_of(result, "say")["Bearer ${var.token}"]
+      assert text =~ "Bearer "
+      refute text =~ @secret
+    end
+
+    test "a preview not asked for the steps' changes resolves none", ctx do
+      result = ctx.templated |> Preview.run(ctx.exchange) |> Preview.mask(:unmasked)
+      refute Enum.any?(result.request_outcomes, &Map.has_key?(&1, :templates))
+    end
+
+    test "the step editor carries them for its fields' hover",
+         %{conn: conn, tenant: tenant} = ctx do
+      view =
+        open_preview(
+          conn,
+          MaskingFixtures.member(tenant, "tenant_admin"),
+          ctx.templated,
+          ctx.exchange
+        )
+
+      render_hook(view, "select_node", %{"path" => "before/1"})
+
+      [json] =
+        view
+        |> element("#pipeline-flow-step-editor-form")
+        |> render()
+        |> LazyHTML.from_fragment()
+        |> LazyHTML.attribute("data-template-values")
+
+      values = Jason.decode!(json)
+      assert values["${method} ${path}"] == %{"ok" => "GET /a"}
+      assert values["${input.missing}"] == %{"ok" => ""}
+      assert %{"error" => _} = values["{{NOT_DEFINED}}"]
+    end
+  end
+
   describe "a Call step's inputs on the canvas" do
     alias AlterneraProxyWeb.PipelinesLive.FlowStepChanges
 

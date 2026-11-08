@@ -363,7 +363,16 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
           <%!-- In a form, as in the pipeline editor: a plugin editor's
                fields send their own `phx-change`, which LiveView sends
                only from inside one. Enter submits nothing. --%>
-          <form id={"#{@id}-form"} phx-submit="noop" phx-target={@myself}>
+          <%!-- `TemplateValues` (assets/js/hooks/template_values.js)
+               shows, on hovering a field that holds a template, what it
+               gave in the dry run (`FlowState.template_values/2`). --%>
+          <form
+            id={"#{@id}-form"}
+            phx-submit="noop"
+            phx-target={@myself}
+            phx-hook="TemplateValues"
+            data-template-values={template_values_json(@flow, @node)}
+          >
             <fieldset
               data-locked={to_string(not @editing?)}
               disabled={not @editing?}
@@ -436,6 +445,21 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowStepEditor do
 
   defp steps_before(pipeline, node),
     do: FlowEditing.steps_before(pipeline, Map.get(node, :step_id))
+
+  # The step's templates and what each gave in the dry run, as the
+  # `TemplateValues` hook reads them: `{template: {ok: text} | {error:
+  # message}}`; nil without a dry run, so the hook says nothing.
+  defp template_values_json(%{preview: %{dry: {:ok, _result}}} = flow, node) do
+    flow
+    |> FlowState.template_values(node)
+    |> Map.new(fn
+      {template, {:ok, text}} -> {template, %{ok: text}}
+      {template, {:error, message}} -> {template, %{error: message}}
+    end)
+    |> Jason.encode!()
+  end
+
+  defp template_values_json(_flow, _node), do: nil
 
   defp node_pipeline(flow, pipeline_id) do
     if to_string(flow.pipeline.id) == to_string(pipeline_id) do

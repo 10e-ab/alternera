@@ -847,6 +847,30 @@ that count's title, each value cut by `FlowStepChanges.cut/1` with all of
 it in the `title`. `FlowStepChanges.compact/1`, the selected step's
 result card, has no inputs row.
 
+A step editor's field that holds a template shows, on hover, what it
+gave on the preview exchange. `Runner.Prepare.templates/1` lists the
+strings of a step's settings with a `${` or `{{` in them, each once, at
+most 64 and each at most 4,096 bytes long (a longer one is taken for a
+source), on the prepared step as `templates`. Under `trace_steps?`,
+`Runner`'s `traced_templates/2` resolves each with `Template.resolve/3`
+against the view the step starts with (`head_view/2` or `body_view/2`,
+with the tenant's variables of the pipeline's environment and no
+exchange token, so a secret stays the reference as written) and puts
+`%{text, parts}` or `%{error}` on the trace; `parts` are the values each
+`${var.…}`, `${context.…}` and `${input.…}` reference gave. A step that
+runs in two phases resolves them in each. `Preview.mask/3` turns them
+into the outcome's `templates`, `{:ok, text}` or `{:error, message}`: each
+part replaced by itself as `StepVars.shown/4` shows that name, then the
+whole text through `DataMasker.shown_body/3`. `FlowState.template_values/2`
+merges a step's phases, a value over a refusal, each cut at 2,000
+characters, and `FlowStepEditor` puts them on its form as
+`data-template-values`. The `TemplateValues` hook
+(`assets/js/hooks/template_values.js`) sets a hovered text field's
+`title` from the entry whose template is the field's whole value, ahead of
+the field's own title; a template typed since the last dry run has no
+entry and says so. Only the flow's step editor carries them; the
+pipeline editor's cards do not.
+
 The frames drawn inside steps (`FlowState`'s `calls`) are keyed by
 `FlowGraph.callee_nodes/1`: a Call step's or For each's by its path, and
 each pipeline a Script names to `pipeline.call` by
