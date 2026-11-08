@@ -436,12 +436,16 @@ defmodule AlterneraProxy.Plugins.ForEachTest do
   end
 
   test "stops when the budget is spent", %{tenant: t} do
+    # Many cheap elements, not a few slow ones: a single element must end
+    # well inside the 150 ms so that For each, between elements, is what
+    # stops the run. With 300,000 steps an element, a slow CI runner spent
+    # the budget inside one script and its own limit fired instead.
     slow = %{
       "id" => "slow",
       "plugin" => "script",
       "settings" => %{
         "language" => "lua",
-        "source" => "local s = 0 for i = 1, 300000 do s = s + i end return s",
+        "source" => "local s = 0 for i = 1, 30000 do s = s + i end return s",
         "targets" => [%{"output" => "body", "to" => %{"in" => "vars", "name" => "s"}}]
       }
     }
@@ -450,7 +454,10 @@ defmodule AlterneraProxy.Plugins.ForEachTest do
 
     p =
       caller(t, %{
-        on_receive: [var("list", Jason.encode!(Enum.to_list(1..100))), for_each(%{})]
+        on_receive: [
+          var("list", Jason.encode!(Enum.to_list(1..1000))),
+          for_each(%{"max_items" => 1000})
+        ]
       })
 
     capture_log(fn ->
