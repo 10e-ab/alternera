@@ -1145,12 +1145,16 @@
   }
   /* A private pipeline (`Pipelines.Private`, `data-private`): no request
    * reaches it. A dashed indigo frame round the canvas (indigo as Call
-   * steps are), a band saying how it runs, its callers under the card,
+   * steps are), a Private tag at the preview bar's end (a band of its own
+   * in Parallel, which has no bar), its callers under the card,
    * and its parameters in the Match box's place. Always with the word
-   * Private: never the colour alone. */
+   * Private: never the colour alone. The frame is the viewport's own
+   * border, inset by a margin, so the canvas clips its steps at the frame
+   * and nothing is drawn across or outside it (the `FlowCanvas` hook
+   * measures inside the border). */
   .alternera-flow[data-private] .alternera-flow-viewport {
-    outline: 2px dashed var(--color-indigo-400);
-    outline-offset: -10px;
+    @apply m-2 rounded-md;
+    border: 2px dashed var(--color-indigo-400);
   }
   .alternera-flow-private-band {
     @apply flex flex-wrap items-center gap-2 border-b border-l-4 border-gray-200 border-l-indigo-500 bg-white px-3 py-1.5 text-xs text-gray-700 dark:border-gray-700 dark:border-l-indigo-400 dark:bg-gray-900/60 dark:text-gray-200;
@@ -2001,10 +2005,12 @@
    `fixed inset-0 z-10` layer) ends at the open sidebar's left edge, so a
    permission card can be answered with the pipeline editor open. The
    backdrop keeps the full width, so the whole navbar dims evenly behind
-   the dialog. 28rem is the sidebar's width. */
+   the dialog. 28rem is the sidebar's width; `--alternera-modal-dock`
+   hands it to the panel's gutter (below). */
 @media (min-width: 64rem) {
   body:has(#assistant-sidebar[data-state="open"]) [role="dialog"][aria-modal="true"] > .fixed.inset-0.z-10 {
     right: 28rem;
+    --alternera-modal-dock: 28rem;
   }
 }
 
@@ -2058,7 +2064,7 @@ html[data-modal-stack-frame] [data-stack-panel] {
    loads would narrow it by the scrollbar's width a moment after it opened. */
 html[data-modal-stack-frame] { scrollbar-gutter: stable; }
 @media (min-width: 640px) {
-  html[data-modal-stack-frame] [data-stack-panel] { height: calc(100dvh - 4rem); }
+  html[data-modal-stack-frame] [data-stack-panel] { height: calc(100dvh - 2 * var(--alternera-modal-gutter, 2rem)); }
   html[data-modal-stack-frame="sm"] [data-stack-panel] { max-width: 24rem !important; }
   html[data-modal-stack-frame="md"] [data-stack-panel] { max-width: 32rem !important; }
   html[data-modal-stack-frame="lg"] [data-stack-panel] { max-width: 36rem !important; }
@@ -2067,6 +2073,22 @@ html[data-modal-stack-frame] { scrollbar-gutter: stable; }
   html[data-modal-stack-frame="3xl"] [data-stack-panel] { max-width: 72rem !important; }
   html[data-modal-stack-frame="4xl"] [data-stack-panel] { max-width: 92% !important; }
   html[data-modal-stack-frame="full"] [data-stack-panel] { max-width: 98% !important; }
+}
+
+/* The gap round a modal's panel from `sm` up: 2rem above and below
+   (`sm:my-8`), unless a full-size modal sets `--alternera-modal-gutter`
+   to the gap at its sides, so it has the same on all four. Its width is
+   98% of the row (`sm:max-w-[98%]`, which from `sm` up replaces the
+   2000px cap), so the side gap is 1% of the row. The row is the viewport
+   less the docked Assistant (`--alternera-modal-dock`). The rules below that size a panel
+   by the viewport's height read the same variable. */
+@media (min-width: 640px) {
+  [data-modal-panel][data-modal-size="full"] {
+    --alternera-modal-row: calc(100vw - var(--alternera-modal-dock, 0px));
+    --alternera-modal-gutter: calc(var(--alternera-modal-row) / 100);
+    margin-block: var(--alternera-modal-gutter);
+    max-height: calc(100dvh - 2 * var(--alternera-modal-gutter));
+  }
 }
 
 /* A modal on its own is centred. Once a second one joins (a stack's second
@@ -2083,21 +2105,21 @@ html[data-modal-stack-frame] { scrollbar-gutter: stable; }
     align-items: flex-start;
   }
   html[data-modal-stack-top] [data-stack-row] [data-stack-panel] {
-    --alternera-modal-top: clamp(2rem, var(--alternera-modal-stack-top), calc(100dvh - 22rem));
+    --alternera-modal-top: clamp(var(--alternera-modal-gutter, 2rem), var(--alternera-modal-stack-top), calc(100dvh - 22rem));
   }
   html[data-modal-pin-top] [data-modal-pinned] [data-modal-panel] {
-    --alternera-modal-top: clamp(2rem, var(--alternera-modal-pin-top), calc(100dvh - 22rem));
+    --alternera-modal-top: clamp(var(--alternera-modal-gutter, 2rem), var(--alternera-modal-pin-top), calc(100dvh - 22rem));
   }
   html[data-modal-stack-top] [data-stack-row] [data-stack-panel],
   html[data-modal-pin-top] [data-modal-pinned] [data-modal-panel] {
     margin-top: var(--alternera-modal-top);
-    max-height: calc(100dvh - var(--alternera-modal-top) - 2rem);
+    max-height: calc(100dvh - var(--alternera-modal-top) - var(--alternera-modal-gutter, 2rem));
     /* The move from centred to pinned lands on the same top: it must not
        be seen to slide there from `sm:my-8`'s. */
     transition-property: opacity, transform;
   }
   html[data-modal-stack-frame][data-modal-stack-top] [data-stack-row] [data-stack-panel] {
-    height: calc(100dvh - var(--alternera-modal-top) - 2rem);
+    height: calc(100dvh - var(--alternera-modal-top) - var(--alternera-modal-gutter, 2rem));
   }
 }
 
@@ -2106,6 +2128,94 @@ html[data-modal-stack-frame] { scrollbar-gutter: stable; }
    max-height it has wherever it sits (centred, pinned). */
 #workbench:not([data-split]) [data-modal-panel]:has([data-replay-fill]) {
   height: 100dvh;
+}
+
+/* A pipeline flow on the canvas in the Workbench (one pane, Horizontal or
+   Vertical): the panel takes all the height it may and the canvas fills
+   what the rows above it leave, instead of its own 70vh, which overflowed
+   the body by a little and made it scroll. The canvas keeps 24rem, so on
+   a short screen the body scrolls as before. Each level down to the
+   canvas grows into its parent (`flex: 1`), none below its content. */
+@media (min-width: 640px) {
+  #workbench:not([data-split]) [data-modal-panel]:has(> #workbench-modal-body > [data-workbench-item] > .alternera-flow:not([data-layout="parallel"], [data-layout="text"])) {
+    height: 100dvh;
+  }
+  #workbench:not([data-split]) #workbench-modal-body:has(> [data-workbench-item] > .alternera-flow:not([data-layout="parallel"], [data-layout="text"])) {
+    display: flex;
+    flex-direction: column;
+    /* Not the body's room for the floating Close and Save: they sit over
+       the canvas's corner, or over a side column, which keeps its own
+       room at the end of its scroll. */
+    padding-bottom: 1rem;
+    & > [data-workbench-item],
+    & > [data-workbench-item] > .alternera-flow,
+    & > [data-workbench-item] > .alternera-flow > .alternera-flow-main {
+      display: flex;
+      flex: 1 1 auto;
+      flex-direction: column;
+    }
+    & > [data-workbench-item] > .alternera-flow > .alternera-flow-main > .alternera-flow-body {
+      flex: 1 1 auto;
+    }
+    & .alternera-flow-body > .alternera-flow-viewport,
+    & .alternera-flow-body > .alternera-flow-history-text {
+      height: auto;
+      min-height: 24rem;
+    }
+    /* The columns beside the canvas (a pick's details, the Tests and
+       History lists, History's text) take the row's height and scroll
+       inside; their content (a long form) must not make the row taller.
+       Each has its width set, so `contain: size` takes only their height
+       out of the sizing. Without tabs the details sit in a `contents`
+       wrapper, out of the layout but not of the selector. */
+    & :is(.alternera-flow-body, .alternera-flow-body > .contents) > :is(
+        .alternera-flow-details,
+        .alternera-flow-details-tabbed,
+        .alternera-flow-tests-list,
+        .alternera-flow-history-list,
+        .alternera-flow-history-text
+      ) {
+      max-height: none;
+      contain: size;
+    }
+  }
+}
+
+/* The same for a mock's or spy's canvas in the Workbench (the test
+   editor, `TestsLive.Editor.FlowMode`): every box between the body and
+   the canvas's row grows into its parent, a `contents` wrapper aside, and
+   the form column beside the canvas takes the row's height and scrolls
+   inside (its width is set, so `contain: size` takes only its height out
+   of the sizing). */
+@media (min-width: 640px) {
+  #workbench:not([data-split]) [data-modal-panel]:has(> #workbench-modal-body [data-flow-widths] > .alternera-flow) {
+    height: 100dvh;
+  }
+  #workbench:not([data-split]) #workbench-modal-body:has([data-flow-widths] > .alternera-flow) {
+    display: flex;
+    flex-direction: column;
+    padding-bottom: 1rem;
+    & :not(.contents):has([data-flow-widths] > .alternera-flow),
+    & [data-flow-widths] > .alternera-flow {
+      display: flex;
+      flex: 1 1 auto;
+      flex-direction: column;
+    }
+    & [data-flow-widths] {
+      flex: 1 1 auto;
+    }
+    & [data-flow-widths] > .alternera-flow > .alternera-flow-body {
+      flex: 1 1 auto;
+    }
+    & [data-flow-widths] .alternera-flow-viewport {
+      height: auto;
+      min-height: 24rem;
+    }
+    & [data-flow-widths] > fieldset {
+      max-height: none;
+      contain: size;
+    }
+  }
 }
 
 /* Replay's two columns and the handle between them: `--replay-request-share`
@@ -2192,10 +2302,10 @@ html[data-modal-stack-frame] { scrollbar-gutter: stable; }
 }
 @media (min-width: 640px) {
   #workbench[data-split] [data-modal-panel] {
-    height: calc(100dvh - 4rem);
+    height: calc(100dvh - 2 * var(--alternera-modal-gutter, 2rem));
   }
   html[data-modal-pin-top] #workbench[data-split] [data-modal-pinned] [data-modal-panel] {
-    height: calc(100dvh - var(--alternera-modal-top) - 2rem);
+    height: calc(100dvh - var(--alternera-modal-top) - var(--alternera-modal-gutter, 2rem));
   }
 }
 

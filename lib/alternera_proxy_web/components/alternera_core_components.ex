@@ -207,7 +207,9 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
            overlay: the title and the floating :actions stay on screen however
            tall the body is, so Save/Cancel never need scrolling to. The
            caps match the gutter around the panel: p-4 (2rem) on a phone,
-           sm:my-8 (4rem) above it. dvh, so a phone's collapsing address
+           sm:my-8 (4rem) above it, and for size "full" from `sm` up the
+           same gap above and below as at its sides (app.css,
+           `--alternera-modal-gutter`). dvh, so a phone's collapsing address
            bar cannot push the buttons under the browser chrome. --%>
       <div class="fixed inset-0 z-10 overflow-y-auto">
         <%!-- Centred (a phone: at the bottom), or at the top with anchor
@@ -235,6 +237,7 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
               id={"#{@id}-panel"}
               data-modal-panel
               data-stack-panel={@stack_key && "true"}
+              data-modal-size={@size}
               class={[
                 "relative flex max-h-[calc(100dvh-2rem)] transform flex-col overflow-hidden rounded border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 text-left shadow-sm transition-all w-full sm:my-8 sm:max-h-[calc(100dvh-4rem)]",
                 @size_class
@@ -268,11 +271,16 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
               </div>
               <div
                 :if={@has_title or (@close_row && !@float_header)}
-                class={[
-                  "flex shrink-0 items-center gap-x-4 gap-y-2 bg-white dark:bg-gray-800 px-4 pt-4 sm:px-6",
-                  if(@has_title, do: "justify-between", else: "justify-end"),
-                  @title_center != [] && "alternera-modal-title-row flex-wrap"
-                ]}
+                class={
+                  [
+                    "flex shrink-0 items-center gap-x-4 gap-y-2 bg-white dark:bg-gray-800 px-4 sm:px-6",
+                    # Under a tab bar (the Workbench) the bar's border is the
+                    # top already: less room above the title.
+                    if(@tab_bar != [], do: "pt-2", else: "pt-4"),
+                    if(@has_title, do: "justify-between", else: "justify-end"),
+                    @title_center != [] && "alternera-modal-title-row flex-wrap"
+                  ]
+                }
               >
                 <%!-- A title of one long word (a URL, the Workbench's exchange
                      heading) wraps anywhere rather than push the close
@@ -301,8 +309,11 @@ defmodule AlterneraProxyWeb.AlterneraCoreComponents do
                 >
                   {render_slot(@title_center)}
                 </div>
+                <%!-- Under a tab bar the controls (a 40px close button) do
+                     not make the row taller than the title. --%>
                 <div class={[
                   "ml-auto flex items-center gap-1",
+                  @tab_bar != [] && "-my-2",
                   if(@title_center != [],
                     do: "alternera-modal-title-side justify-end",
                     else: "shrink-0"

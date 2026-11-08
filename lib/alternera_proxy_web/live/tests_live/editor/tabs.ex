@@ -18,7 +18,9 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
   The tab is in the address as `?test_tab=`, written and read by the
   `LayoutAddress` hook on the buttons, and carried by `LiveLinkUrls`, so the
   next test opens on it. A new test has run nothing and has no versions, so
-  the other two are disabled, and ignored from an address. The form stays
+  Executions and History are disabled, and ignored from an address.
+  Activity is the editing session's log (`EditingPanels.activity/1`), there
+  while a session is. The form stays
   drawn under every tab, because the modal's Save submits it; the draft is
   in the editing session, so leaving Configuration loses nothing.
   """
@@ -46,6 +48,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
   @doc "The tab a click names; anything else is Configuration."
   def tab("executions"), do: :executions
   def tab("history"), do: :history
+  def tab("activity"), do: :activity
   def tab(_other), do: :configuration
 
   @doc """
@@ -156,6 +159,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
   attr :read_address, :boolean, default: true, doc: "false: the tab was asked for by a run"
   attr :saved, :boolean, required: true, doc: "the test is saved, so it can have run"
   attr :history, :boolean, required: true
+  attr :activity, :boolean, default: false, doc: "the editing session's log has a tab"
   attr :myself, :any, required: true
   attr :dom_prefix, :string, required: true
   attr :class, :any, default: "mb-4", doc: "the bar's margins"
@@ -178,7 +182,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
         aria-label="Show"
       >
         <button
-          :for={{tab, label, title} <- tabs(@saved, @history)}
+          :for={{tab, label, title} <- tabs(@saved, @history, @activity)}
           type="button"
           id={@dom_prefix <> "test-tab-#{tab}"}
           role="radio"
@@ -187,25 +191,26 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.Tabs do
           phx-click="test_tab"
           phx-value-layout={tab}
           phx-target={@myself}
-          disabled={tab != :configuration and not @saved}
+          disabled={tab in [:executions, :history] and not @saved}
           title={title}
           class="alternera-segment px-3"
         >
           {label}
         </button>
       </div>
-      <div class="ml-auto">{render_slot(@inner_block)}</div>
+      <div class="ml-auto flex flex-wrap items-center gap-2">{render_slot(@inner_block)}</div>
     </div>
     """
   end
 
-  defp tabs(saved, history) do
+  defp tabs(saved, history, activity) do
     [
       {:configuration, "Configuration", "The test itself"},
       {:executions, "Executions",
        if(saved, do: "This test's last runs", else: "A new test has not run")},
       history &&
-        {:history, "History", if(saved, do: "This test's versions", else: "A new test has none")}
+        {:history, "History", if(saved, do: "This test's versions", else: "A new test has none")},
+      activity && {:activity, "Activity", "What was changed in this draft, by whom"}
     ]
     |> Enum.filter(& &1)
   end

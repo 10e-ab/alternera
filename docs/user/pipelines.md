@@ -1369,7 +1369,8 @@ it as a call (**Run as a call** stays on), with the parameters a caller
 would pass.
 
 The flow view draws it as a call: a dashed frame round the diagram, a
-**Private** band above it saying how many pipelines call it, **Called
+**Private** tag at the right end of the bar above it saying how many
+pipelines call it (its tooltip says how it runs), **Called
 by** under the Pipeline card with a link to each caller's flow, **Call
 in** and **Return** in place of **Request** and **Response**, and a
 **Parameters** box (each parameter's type, whether it is required and,

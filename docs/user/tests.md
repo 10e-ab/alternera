@@ -562,9 +562,10 @@ turns amber: a disabled test never matches and never runs. It saves with
 the rest of the form.
 
 Under the heading is the toolbar, with the editor's tabs on the left:
-**Configuration** is the test itself, **Executions** its runs and, with
-the `version_history` gate, **History** its saved versions. The last two
-are disabled until the test is saved. Your draft stays while you look at
+**Configuration** is the test itself, **Executions** its runs, with
+the `version_history` gate **History** its saved versions, and
+**Activity** the draft's log: what was changed, by whom and when.
+**Executions** and **History** are disabled until the test is saved. Your draft stays while you look at
 another tab, and **Save**, enabled once there is something to save,
 works on **Configuration**. The tab is part of the address
 (`?test_tab=`), so a reload, a shared link and the next test you open
@@ -594,7 +595,7 @@ range. Beside the list the mock or spy is drawn in the layout picked
 the run you select, the newest at first; a failed assertion opens with
 its diff and the reason it failed, and the arrow at a row's end opens
 that run's details. On **History** the test is drawn as the version you
-pick ([History](#history)). Both tabs only show: go back to
+pick ([History](#history)). These tabs and **Activity** only show: go back to
 **Configuration** to change the test or save your draft. **Restore** on
 **History** still saves that version.
 
@@ -849,8 +850,8 @@ Click a node to edit its fields beside the canvas; **Save** stores the
 test as in any layout. **Whoever answers** and **Response** have nothing
 to edit and show what they hold, as every node does for a member who
 only reads the test. Drag to pan, Ctrl or Cmd with the wheel to zoom;
-**Fit** and **Fullscreen** are above the canvas, as on a
-[pipeline's flow](pipelines.md).
+the zoom buttons, **Fit** and **Fullscreen** are in the toolbar, before
+the layouts, as on a [pipeline's flow](pipelines.md).
 
 ### The Text layout
 
@@ -919,7 +920,7 @@ Several people, and assistants using the MCP tools, can edit one test at
 the same time, as described for
 [pipelines](pipelines.md#editing-together): everyone's chips in the
 heading, who is in which field and who is typing, their pointers and
-cursors, **Changes in this draft** and the **Activity** panel. Nothing
+cursors, **Changes in this draft** under the form and the **Activity** tab. Nothing
 is locked, and when two people change the same field the later change
 wins. One field is each field of the form, each condition, each response
 header row, and each request header or query parameter by its name, so

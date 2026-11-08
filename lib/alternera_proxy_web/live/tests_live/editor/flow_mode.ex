@@ -102,8 +102,8 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
   @doc "Whether the canvas is being edited: Edit was pressed, the form holds the node."
   def editing?(assigns), do: drawn?(assigns) and assigns[:read_only] != true
 
-  @doc "Whether the tab only shows, so the footer has no Save: Executions and History."
-  def viewing?(assigns), do: assigns[:editor_tab] in [:executions, :history]
+  @doc "Whether the tab only shows, so the footer has no Save: Executions, History, Activity."
+  def viewing?(assigns), do: assigns[:editor_tab] in [:executions, :history, :activity]
 
   @doc "Whether the canvas is drawn for someone who only reads or watches: no form."
   def reading?(assigns), do: drawn?(assigns) and assigns[:read_only] == true
@@ -273,6 +273,85 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
 
   defp canvas_node(_node, _field, _spy?), do: "test"
 
+  @doc "The id of the canvas `canvas/1` draws, for `controls/1`'s `for`."
+  @spec canvas_id(String.t(), atom(), String.t()) :: String.t()
+  def canvas_id(dom_prefix, layout, scope \\ ""),
+    do: dom_prefix <> "test-flow-#{scope}#{layout}"
+
+  @doc """
+  The canvas's zoom, Fit and Fullscreen buttons, as the pipeline flow's
+  toolbar has them. Inside the canvas without `for`; in a toolbar of the
+  page with `for` naming the canvas (`canvas_id/3`), whose `FlowCanvas`
+  hook then answers them (`data-flow-controls-for`).
+  """
+  attr :id, :string, required: true
+  attr :for, :string, default: nil
+  attr :class, :any, default: nil
+
+  attr :fullscreen_only, :boolean,
+    default: false,
+    doc: "shown only while the canvas is fullscreen (app.css sets its display, so no `flex`)"
+
+  def controls(assigns) do
+    ~H"""
+    <div
+      id={@id}
+      phx-update="ignore"
+      data-flow-controls-for={@for}
+      class={[
+        if(@fullscreen_only, do: "alternera-flow-fullscreen-only", else: "flex"),
+        "flex-wrap items-center gap-2",
+        @class
+      ]}
+    >
+      <button
+        type="button"
+        data-flow-action="zoom-out"
+        class="alternera-icon-btn"
+        aria-label="Zoom out"
+        title="Zoom out (-)"
+      >
+        <.icon name="hero-minus" class="w-4 h-4" />
+      </button>
+      <button
+        type="button"
+        data-flow-action="reset"
+        data-flow-zoom-label
+        class="alternera-btn alternera-btn-outline alternera-btn-xs min-w-[3.5rem] tabular-nums"
+        title="Actual size (0)"
+      >
+        100%
+      </button>
+      <button
+        type="button"
+        data-flow-action="zoom-in"
+        class="alternera-icon-btn"
+        aria-label="Zoom in"
+        title="Zoom in (+)"
+      >
+        <.icon name="hero-plus" class="w-4 h-4" />
+      </button>
+      <button
+        type="button"
+        data-flow-action="fit"
+        class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+        title="Fit to view (F)"
+      >
+        <.icon name="hero-arrows-pointing-in" class="w-4 h-4 mr-1" /> Fit
+      </button>
+      <button
+        type="button"
+        data-flow-action="fullscreen"
+        class="alternera-btn alternera-btn-secondary alternera-btn-xs"
+        title="Fullscreen"
+      >
+        <.icon name="hero-arrows-pointing-out" class="w-4 h-4 mr-1" />
+        <span data-flow-fullscreen-label>Fullscreen</span>
+      </button>
+    </div>
+    """
+  end
+
   attr :doc, :map, required: true
   attr :layout, :atom, required: true
   attr :run, :any, required: true
@@ -286,13 +365,17 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
   attr :myself, :any, required: true
   attr :dom_prefix, :string, required: true
 
+  attr :outer_controls, :boolean,
+    default: false,
+    doc: "the page draws the zoom controls in its toolbar (`controls/1` with `for`)"
+
   def canvas(assigns) do
     results = results(assigns.run)
 
     assigns =
       assign(assigns,
         collab: on_canvas(assigns.collab, assigns.doc),
-        id: assigns.dom_prefix <> "test-flow-#{assigns.scope}#{assigns.layout}",
+        id: canvas_id(assigns.dom_prefix, assigns.layout, assigns.scope),
         spy?: to_string(assigns.doc["type"]) == "spy",
         results: results,
         on_request: assertions(assigns.doc, :request),
@@ -312,47 +395,14 @@ defmodule AlterneraProxyWeb.TestsLive.Editor.FlowMode do
       data-flow-refit
       class="alternera-flow alternera-card mt-3"
     >
-      <%!-- The browser's alone (`FlowCanvas`). --%>
-      <div
+      <%!-- The browser's alone (`FlowCanvas`). With `outer_controls` the
+         page draws them in its toolbar (`controls/1`), and the card's
+         own row shows only in fullscreen, where the toolbar is not. --%>
+      <.controls
         id={@id <> "-controls"}
-        phx-update="ignore"
-        class="flex flex-wrap items-center justify-end gap-2 border-b border-gray-200 px-3 py-2 dark:border-gray-700"
-      >
-        <button
-          type="button"
-          data-flow-action="zoom-out"
-          class="alternera-icon-btn"
-          title="Zoom out"
-          aria-label="Zoom out"
-        >
-          <.icon name="hero-minus" class="w-4 h-4" />
-        </button>
-        <span data-flow-zoom-label class="w-12 text-center text-xs tabular-nums">100%</span>
-        <button
-          type="button"
-          data-flow-action="zoom-in"
-          class="alternera-icon-btn"
-          title="Zoom in"
-          aria-label="Zoom in"
-        >
-          <.icon name="hero-plus" class="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          data-flow-action="fit"
-          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-        >
-          <.icon name="hero-arrows-pointing-in" class="w-4 h-4 mr-1" /> Fit
-        </button>
-        <button
-          type="button"
-          data-flow-action="fullscreen"
-          class="alternera-btn alternera-btn-secondary alternera-btn-xs"
-        >
-          <.icon name="hero-arrows-pointing-out" class="w-4 h-4 mr-1" />
-          <span data-flow-fullscreen-label>Fullscreen</span>
-        </button>
-      </div>
+        fullscreen_only={@outer_controls}
+        class="justify-end border-b border-gray-200 px-3 py-2 dark:border-gray-700"
+      />
 
       <div class="alternera-flow-body">
         <div

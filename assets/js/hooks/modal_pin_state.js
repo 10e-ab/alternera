@@ -21,9 +21,10 @@ export function normalizeTop(value) {
   return Math.round(value);
 }
 
-// The gutter above a frame pinned at the top of the window: app.css's
-// smallest pinned top (2rem).
-export const TOP_GUTTER = 32;
+// The top of a frame pinned at the top of the window. app.css clamps a
+// pinned top up to the panel's gutter (`--alternera-modal-gutter`: 2rem, or
+// a full-size modal's side gap), so 0 lands on whichever gutter it has.
+export const TOP_GUTTER = 0;
 
 // The top a pinned modal takes: none while it is not pinned; the top of the
 // window while an editor is among its tabs (`atTop`: an editor needs the

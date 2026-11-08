@@ -310,11 +310,21 @@
           read_address={is_nil(assigns[:execution_asked])}
           saved={Tabs.saved?(@test)}
           history={Tabs.history?(@test)}
+          activity={@editing not in [nil, false]}
           myself={@myself}
           dom_prefix={@dom_prefix}
         >
+          <%!-- The canvas's zoom, on this row as the pipeline flow's. --%>
+          <FlowMode.controls
+            :if={FlowMode.drawn?(assigns) and Map.has_key?(assigns, :flow_doc)}
+            id={FlowMode.canvas_id(@dom_prefix, @editor_layout) <> "-outer-controls"}
+            for={FlowMode.canvas_id(@dom_prefix, @editor_layout)}
+          />
           <TextMode.layout_switch
-            :if={@editor_tab == :configuration or FlowMode.offered?(@test)}
+            :if={
+              @editor_tab == :configuration or
+                (@editor_tab != :activity and FlowMode.offered?(@test))
+            }
             layout={@editor_layout}
             for={Map.get(@test, :id)}
             flow={FlowMode.offered?(@test)}
@@ -408,6 +418,7 @@
           user={@current_user}
           myself={@myself}
           dom_prefix={@dom_prefix}
+          outer_controls
         />
         <fieldset
           :if={Tabs.fields?(assigns)}
@@ -1310,7 +1321,7 @@
     />
 
     <EditingPanels.activity
-      :if={@editing && @editor_tab == :configuration}
+      :if={@editing && @editor_tab == :activity}
       id_prefix={@dom_prefix <> "test-editing"}
       activity={@editing_activity}
       clients={@editing_clients}

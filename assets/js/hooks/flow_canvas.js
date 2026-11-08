@@ -264,6 +264,16 @@ export default {
     this.el.addEventListener("wheel", this.onWheel, { passive: false });
     this.el.addEventListener("keydown", this.onKey);
     document.addEventListener("fullscreenchange", this.onFullscreen);
+    // Controls drawn outside the hook element, in a toolbar of the page
+    // (`[data-flow-controls-for]` naming this canvas: the test editor's).
+    this.onOuterClick = (e) => {
+      const action = e.target.closest("[data-flow-action]");
+      const outer = action && action.closest("[data-flow-controls-for]");
+      if (outer && outer.dataset.flowControlsFor === this.el.id && !this.el.contains(outer)) {
+        this.action(action.dataset.flowAction);
+      }
+    };
+    document.addEventListener("click", this.onOuterClick);
 
     this.handleEvent("flow-deselect", () => {
       this.selected = null;
@@ -344,6 +354,7 @@ export default {
     this.resizeUp();
     window.removeEventListener("pointerup", this.onResultResized);
     document.removeEventListener("fullscreenchange", this.onFullscreen);
+    document.removeEventListener("click", this.onOuterClick);
     window.removeEventListener("pointermove", this.onPointerMove);
     window.removeEventListener("pointerup", this.onPointerUp);
   },
@@ -500,8 +511,8 @@ export default {
   apply() {
     const world = this.world();
     if (world) world.style.transform = `translate(${this.x}px, ${this.y}px) scale(${this.scale})`;
-    const label = this.el.querySelector("[data-flow-zoom-label]");
-    if (label) label.textContent = `${Math.round(this.scale * 100)}%`;
+    const zoom = `${Math.round(this.scale * 100)}%`;
+    this.controlEls("[data-flow-zoom-label]").forEach((label) => (label.textContent = zoom));
   },
 
   applyOrientation() {
@@ -657,10 +668,22 @@ export default {
     window.dispatchEvent(new CustomEvent("workbench:address"));
   },
 
+  // The viewport's inside, where the world is placed: its box less the
+  // border a private pipeline's frame draws (`data-private` in app.css).
+  viewRect() {
+    const vp = this.viewport;
+    const r = vp.getBoundingClientRect();
+    const left = r.left + vp.clientLeft;
+    const top = r.top + vp.clientTop;
+    const width = vp.clientWidth;
+    const height = vp.clientHeight;
+    return { left, top, width, height, right: left + width, bottom: top + height };
+  },
+
   // Zooms by `factor` keeping the point (px, py) of the viewport still;
   // the viewport's centre when none is given.
   zoom(factor, px, py) {
-    const rect = this.viewport.getBoundingClientRect();
+    const rect = this.viewRect();
     const cx = px ?? rect.width / 2;
     const cy = py ?? rect.height / 2;
     const scale = Math.min(MAX_SCALE, Math.max(MIN_SCALE, this.scale * factor));
@@ -678,7 +701,7 @@ export default {
   fit() {
     const world = this.world();
     if (!world) return;
-    const rect = this.viewport.getBoundingClientRect();
+    const rect = this.viewRect();
     const width = world.offsetWidth;
     const height = world.offsetHeight;
     if (!width || !height) return;
@@ -718,7 +741,7 @@ export default {
   reveal() {
     const node = this.selected && this.el.querySelector(`[data-flow-node="${CSS.escape(this.selected)}"]`);
     if (!node || !this.viewport) return;
-    const view = this.viewport.getBoundingClientRect();
+    const view = this.viewRect();
     const box = node.getBoundingClientRect();
     if (!view.width || !view.height) return;
     this.x += panBy(box.left, box.right, view.left, view.right);
@@ -743,28 +766,37 @@ export default {
   },
 
   fullscreenChanged() {
-    const label = this.el.querySelector("[data-flow-fullscreen-label]");
-    if (label) label.textContent = document.fullscreenElement === this.el ? "Exit fullscreen" : "Fullscreen";
+    const text = document.fullscreenElement === this.el ? "Exit fullscreen" : "Fullscreen";
+    this.controlEls("[data-flow-fullscreen-label]").forEach((label) => (label.textContent = text));
     // The viewport changed size; fit once it has been laid out.
     requestAnimationFrame(() => this.fit());
   },
 
+  // The elements matching `selector` in the hook element and in the
+  // controls drawn outside it for this canvas.
+  controlEls(selector) {
+    const outer = document.querySelectorAll(`[data-flow-controls-for="${CSS.escape(this.el.id)}"] ${selector}`);
+    return [...this.el.querySelectorAll(selector), ...outer];
+  },
+
+  action(name) {
+    switch (name) {
+      case "zoom-in":
+        return this.zoom(STEP);
+      case "zoom-out":
+        return this.zoom(1 / STEP);
+      case "reset":
+        return this.reset();
+      case "fit":
+        return this.fit();
+      case "fullscreen":
+        return this.toggleFullscreen();
+    }
+  },
+
   click(e) {
     const action = e.target.closest("[data-flow-action]");
-    if (action && this.el.contains(action)) {
-      switch (action.dataset.flowAction) {
-        case "zoom-in":
-          return this.zoom(STEP);
-        case "zoom-out":
-          return this.zoom(1 / STEP);
-        case "reset":
-          return this.reset();
-        case "fit":
-          return this.fit();
-        case "fullscreen":
-          return this.toggleFullscreen();
-      }
-    }
+    if (action && this.el.contains(action)) return this.action(action.dataset.flowAction);
 
     const orientation = e.target.closest("[data-flow-orientation]");
     if (orientation) {
@@ -952,7 +984,7 @@ export default {
   wheel(e) {
     if (!(e.ctrlKey || e.metaKey)) return;
     e.preventDefault();
-    const rect = this.viewport.getBoundingClientRect();
+    const rect = this.viewRect();
     const factor = Math.exp(-e.deltaY * 0.0025);
     this.zoom(factor, e.clientX - rect.left, e.clientY - rect.top);
   },

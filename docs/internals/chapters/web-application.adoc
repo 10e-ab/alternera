@@ -2325,8 +2325,12 @@ flow, which is edited in place and whose canvas needs the height) is
 open, from its first, the frame sits at the top of the window instead
 (`data-pin-at-top`, `Tabs.at_top?/1`). The hook writes the top to
 `--alternera-modal-pin-top` on `<html>`, which no patch touches, and `app.css`
-moves the panel from it. The page-owned modal stack does the
-same with `--alternera-modal-stack-top`.
+moves the panel from it, clamped up to the panel's gutter
+(`--alternera-modal-gutter`: 2rem, or for a `size="full"` modal such as
+the Workbench the gap at its sides, so the four gaps match). The top of
+the window is therefore written as 0 (`TOP_GUTTER` in
+`modal_pin_state.js`). The page-owned modal stack does the same with
+`--alternera-modal-stack-top`.
 
 Only the drawn tabs render, so a tab drawn again is built anew and its
 scroll areas start at the top. The hook keeps each tab's areas instead: a

@@ -268,12 +268,15 @@ defmodule AlterneraProxyWeb.TestsLive.EditorCollabTest do
 
     for view <- [a, b] do
       html = render(view)
-      assert has_element?(view, "#test-editing-activity li", "Ada set name")
-      assert has_element?(view, "#test-editing-activity li", "Bob changed a response header")
       assert has_element?(view, "#test-editing-draft-changes li", "Name")
       assert has_element?(view, "#test-editing-draft-changes li [data-change-by='Ada']")
       assert has_element?(view, "#test-editing-draft-changes li", "Response header")
       assert html =~ "content-type"
+      # Activity is a tab of its own, after History.
+      refute has_element?(view, "#test-editing-activity")
+      show_activity(view)
+      assert has_element?(view, "#test-editing-activity li", "Ada set name")
+      assert has_element?(view, "#test-editing-activity li", "Bob changed a response header")
     end
   end
 
@@ -292,6 +295,7 @@ defmodule AlterneraProxyWeb.TestsLive.EditorCollabTest do
     refute draft(ctx).dirty
     assert a |> element("#test_name") |> render() =~ ctx.mock.name
     refute has_element?(a, "#test-editing-draft-note")
+    show_activity(a)
     assert has_element?(a, "#test-editing-activity li", "Unsaved changes discarded by Bob")
   end
 
@@ -307,7 +311,13 @@ defmodule AlterneraProxyWeb.TestsLive.EditorCollabTest do
     assert has_element?(b, "#test-editor-form")
     refute has_element?(b, "#test-editing-draft-note")
     assert b |> element("#test_name") |> render() =~ "Saved by Ada"
+    show_activity(b)
     assert has_element?(b, "#test-editing-activity li", "Saved by Ada")
+  end
+
+  defp show_activity(view) do
+    view |> element("#test-tab-activity") |> render_click()
+    assert has_element?(view, "#test-tab-activity[aria-checked='true']")
   end
 
   test "a masked value the viewer does not touch stays real in the draft and the save", ctx do

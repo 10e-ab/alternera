@@ -2839,6 +2839,9 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
       {:history, true} ->
         socket |> assign(:editor_tab, :history) |> History.enter()
 
+      {:activity, _saved?} ->
+        assign(socket, :editor_tab, :activity)
+
       _configuration ->
         socket
     end
@@ -4780,6 +4783,9 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
       :history when saved? ->
         {:noreply, socket |> assign(:editor_tab, :history) |> History.enter()}
 
+      :activity ->
+        {:noreply, assign(socket, :editor_tab, :activity)}
+
       _configuration ->
         {:noreply, assign(socket, :editor_tab, :configuration)}
     end
@@ -6671,9 +6677,11 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
       |> assign(:scripted, is_binary(Map.get(assigns.test, :response_script)))
 
     ~H"""
+    <%!-- A query container: the grids below follow the column's width, not
+         the screen's, so they fit beside the canvas as in Parallel. --%>
     <div
       :if={to_string(Map.get(@test, :type)) == "mock"}
-      class="space-y-4"
+      class="@container space-y-4"
     >
       <.callout
         :if={@scripted}
@@ -6684,7 +6692,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
         <:title>The response script answers</:title>
         The script decides what is sent. Status, headers and body it leaves out of its returned table come from the stored response, which it can also read as res.*
       </.callout>
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div class="grid grid-cols-1 @xs:grid-cols-2 @lg:grid-cols-3 gap-4">
         <div class="relative" data-editing-node="meta" data-editing-field="status_code">
           <EditingPresence.in_field collab={@collab} node="meta" field="status_code" />
           <label
@@ -6757,7 +6765,7 @@ defmodule AlterneraProxyWeb.TestsLive.Editor do
       </div>
 
       <div>
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 items-end">
+        <div class="grid grid-cols-1 @xs:grid-cols-2 @2xl:grid-cols-4 gap-4 items-end">
           <div class="relative" data-editing-node="meta" data-editing-field="concurrency_limit">
             <EditingPresence.in_field collab={@collab} node="meta" field="concurrency_limit" />
             <label

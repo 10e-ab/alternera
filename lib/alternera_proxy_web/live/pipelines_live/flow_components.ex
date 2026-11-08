@@ -579,7 +579,9 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
             </button>
           <% end %>
           <span class="flex-1"></span>
-          <%!-- A private pipeline is never wrapped: nothing to say. --%>
+          <%!-- A private pipeline: in this bar's free end, not a row of
+             its own. It is never wrapped: nothing to say of wrappers. --%>
+          <.private_tag :if={FlowState.private?(@state)} id={@id} callers={@state.callers} />
           <%= if @state.wrappers == [] and not FlowState.private?(@state) do %>
             <span id={"#{@id}-no-wrappers"} class="text-xs text-gray-500 dark:text-gray-400">
               No pipeline wraps this one
@@ -636,21 +638,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
           </.alternera_button>
         </div>
 
-        <%!-- A private pipeline: how it runs, and who runs it. --%>
+        <%!-- Parallel has no preview bar: there the private tag is a
+           band of its own. --%>
         <div
-          :if={FlowState.private?(@state)}
-          id={"#{@id}-private"}
+          :if={@parallel? and FlowState.private?(@state)}
           class="alternera-flow-private-band"
         >
-          <.alternera_badge color="indigo">Private</.alternera_badge>
-          <span class="flex-1">No request reaches it: it runs only when another pipeline calls it.</span>
-          <span id={"#{@id}-private-callers"} class="text-gray-500 dark:text-gray-400">
-            {case length(@state.callers) do
-              0 -> "No pipeline calls it"
-              1 -> "Called by 1 pipeline"
-              n -> "Called by #{n} pipelines"
-            end}
-          </span>
+          <.private_tag id={@id} callers={@state.callers} />
         </div>
 
         <%!-- Parallel has the editor's bar; Executions in Parallel still
@@ -1108,6 +1102,31 @@ defmodule AlterneraProxyWeb.PipelinesLive.FlowComponents do
 
   # The ends' names: a request and its response, or for a private
   # pipeline a call into it and what it returns.
+  # A private pipeline (`Pipelines.Private`): the word, how it runs as the
+  # badge's tooltip, and who calls it.
+  attr :id, :string, required: true
+  attr :callers, :list, required: true
+
+  defp private_tag(assigns) do
+    ~H"""
+    <span id={"#{@id}-private"} class="inline-flex items-center gap-2 text-xs">
+      <.alternera_badge
+        color="indigo"
+        title="No request reaches it: it runs only when another pipeline calls it."
+      >
+        Private
+      </.alternera_badge>
+      <span id={"#{@id}-private-callers"} class="text-gray-500 dark:text-gray-400">
+        {case length(@callers) do
+          0 -> "No pipeline calls it"
+          1 -> "Called by 1 pipeline"
+          n -> "Called by #{n} pipelines"
+        end}
+      </span>
+    </span>
+    """
+  end
+
   defp terminal_name("request", true), do: "Call in"
   defp terminal_name("response", true), do: "Return"
   defp terminal_name("request", _private?), do: "Request"
