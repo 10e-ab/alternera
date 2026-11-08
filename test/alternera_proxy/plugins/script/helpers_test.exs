@@ -121,6 +121,7 @@ defmodule AlterneraProxy.Plugins.Script.HelpersTest do
             {~s|os.date("%Q", 0)|, "invalid conversion specifier '%Q'"},
             {~s|os.date("%Ez", 0)|, "invalid conversion specifier '%Ez'"},
             {~s|os.date("%", 0)|, "invalid conversion specifier '%'"},
+            {~s|os.date("%\\255", 0)|, "invalid conversion specifier '%' followed by byte 255"},
             {~s|os.date("%F", "today")|, "the time must be a number of Unix seconds"},
             {~s|os.date({})|, "the format must be text"},
             {~s|os.date("%F", 1e15)|, "1000000000000000 is out of range for a date"}

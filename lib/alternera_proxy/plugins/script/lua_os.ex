@@ -242,6 +242,10 @@ defmodule AlterneraProxy.Plugins.Script.LuaOs do
   defp conversions(<<"%">>, _datetime, _acc),
     do: {:error, "invalid conversion specifier '%'"}
 
+  # A % before a byte that is not UTF-8: no conversion, so refused too.
+  defp conversions(<<"%", byte, _rest::binary>>, _datetime, _acc),
+    do: {:error, "invalid conversion specifier '%' followed by byte #{byte}"}
+
   defp conversions(<<byte, rest::binary>>, datetime, acc),
     do: conversions(rest, datetime, [byte | acc])
 
