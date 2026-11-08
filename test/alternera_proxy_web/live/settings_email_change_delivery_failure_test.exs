@@ -62,7 +62,7 @@ defmodule AlterneraProxyWeb.SettingsEmailChangeDeliveryFailureTest do
     Logger.put_module_level(SecurityTab, :error)
     on_exit(fn -> Logger.delete_module_level(SecurityTab) end)
 
-    {:ok, view, _html} = live(conn, "/settings?settings_tab=security")
+    {:ok, view, _html} = live(conn, "/settings?settings_tab=password")
 
     log =
       capture_log(fn ->
@@ -88,7 +88,7 @@ defmodule AlterneraProxyWeb.SettingsEmailChangeDeliveryFailureTest do
     # A toast lingers for a few seconds; without a shared id, a quick
     # resubmit with a mismatched confirmation showed the earlier "Current
     # password is incorrect" beside the new error as if both were true.
-    {:ok, view, _html} = live(conn, "/settings?settings_tab=security")
+    {:ok, view, _html} = live(conn, "/settings?settings_tab=password")
 
     submit = fn current, confirmation ->
       view
