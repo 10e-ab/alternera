@@ -371,7 +371,10 @@ defmodule AlterneraProxyWeb.TenantShow.ReverseSiteForm do
   end
 
   def format_error(error) when is_binary(error), do: error
-  def format_error(error), do: inspect(error)
+
+  # Any other shape is an internal term: every caller has logged it, so the
+  # user is told where to look instead of shown it.
+  def format_error(_error), do: "Something went wrong; the details are in the server log"
 
   defp error_message(err) when is_exception(err) do
     message = Exception.message(err)
