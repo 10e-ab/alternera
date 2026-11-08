@@ -153,7 +153,13 @@ defmodule AlterneraProxyWeb do
       import AlterneraProxyWeb.Components.ActionsMenu, only: [actions_menu: 1, popover_panel: 1]
 
       import AlterneraProxyWeb.Components.Disclosure,
-        only: [disclosure_chevron: 1, fold_row: 1, collapse_toggle: 1, section_toggle: 1]
+        only: [
+          disclosure_chevron: 1,
+          fold_row: 1,
+          settings_fold: 1,
+          collapse_toggle: 1,
+          section_toggle: 1
+        ]
 
       # This project's own component set, which the generated bundle used to
       # pull in on its way past.

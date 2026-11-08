@@ -213,6 +213,31 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
     refute TenantConfig.get(tenant.id).anthropic_api_key_set?
   end
 
+  test "Fetch models asks with a key typed in and not saved", %{
+    conn: conn,
+    owner: owner,
+    tenant: tenant
+  } do
+    fake = AlterneraProxy.FakeModelApi.start([])
+    view = open(conn, owner, tenant)
+
+    view
+    |> form(@form, %{
+      "tenant_assistant" => %{
+        "openai_api_enabled" => "true",
+        "openai_api_base_url" => String.replace(fake.url, "127.0.0.1", "localhost"),
+        "openai_api_key" => "tenant-typed-key"
+      }
+    })
+    |> render_change()
+
+    view |> element("#tenant-assistant-openai_api-fetch-models") |> render_click()
+
+    assert AlterneraProxy.FakeModelApi.listed_with(fake) == ["tenant-typed-key"]
+    assert TenantConfig.api_key(tenant.id, "openai_api") == nil
+    refute render(view) =~ "tenant-typed-key"
+  end
+
   test "moving a stored key to another address asks for the key again", %{
     conn: conn,
     owner: owner,
@@ -265,7 +290,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSectionTest do
     |> form(@form, %{"tenant_assistant" => %{"openai_api_model" => "local-model"}})
     |> render_change()
 
-    assert has_element?(view, "#tenant-assistant-backend-openai_api[data-changed]")
+    assert has_element?(view, "#tenant-assistant-openai_api-model-row[data-changed]")
 
     # Leaving asks first, in the bar.
     view |> element("#tenant-nav-assistant_recipes") |> render_click()

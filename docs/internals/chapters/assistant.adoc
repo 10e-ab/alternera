@@ -377,11 +377,16 @@ sidebar's picker; allowed during a turn, applied from the next one).
 `Backends.effective_model/2` uses it while the list still has it, else
 the backend's default: the CLI gets `--model <name>`, an API backend's
 request names it. The Admin Assistant page's **Fetch models** fills the list from
-the provider (`Backends.fetch_models/1`: `Agent.Api.list_models/1`, a
+the provider (`Backends.fetch_models/3`: `Agent.Api.list_models/1`, a
 `GET` of the Anthropic API's `/v1/models` or an OpenAI-compatible
 `/models`, with no redirect followed; the coding agent uses the Anthropic
 list, as it takes any full model id, or without an Anthropic key its short
-names and `ContextWindow.known_models/0`), into the form only.
+names and `ContextWindow.known_models/0`), into the form only. It asks with
+the form as it stands: the base URL, and a key typed in and not yet
+saved, which the page keeps out of the form behind a function in
+`@typed_api_keys` until **Save** or **Discard**; a ticked **Remove the
+stored key** means no key, and a key from the environment still wins. The
+tenant's card does the same, its base URL checked as its saved one is.
 
 A conversation's reasoning level works the same way: `Conversation.effort`,
 set through `ConversationServer.set_effort/3` from the sidebar's

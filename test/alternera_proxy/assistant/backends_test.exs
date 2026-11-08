@@ -313,6 +313,128 @@ defmodule AlterneraProxy.Assistant.BackendsTest do
     end
   end
 
+  describe "Fetch models with the form's unsaved values" do
+    setup do
+      %{fake: AlterneraProxy.FakeModelApi.start([])}
+    end
+
+    defp chat_api_at(url),
+      do: %{"openai_api" => %{"enabled" => true, "base_url" => url}}
+
+    test "a typed key is used before it is saved, and the stored one otherwise", %{fake: fake} do
+      SystemSettings.put_test_override(:assistant, %{backends: chat_api_at(fake.url)})
+      {:ok, _} = SystemSettings.put_assistant(%{openai_api_key: "stored-key"})
+
+      unsaved = %{"openai_api" => %{api_key: " typed-key ", clear_api_key: false}}
+
+      assert {:ok, ["model-new", "model-old"]} =
+               Backends.fetch_models("openai_api", :installation, unsaved)
+
+      assert {:ok, _} =
+               Backends.fetch_models("openai_api", :installation, %{
+                 "openai_api" => %{api_key: "", clear_api_key: false}
+               })
+
+      assert {:ok, _} = Backends.fetch_models("openai_api")
+
+      assert AlterneraProxy.FakeModelApi.listed_with(fake) ==
+               ["typed-key", "stored-key", "stored-key"]
+    end
+
+    test "a key the form removes is not used", %{fake: fake} do
+      SystemSettings.put_test_override(:assistant, %{backends: chat_api_at(fake.url)})
+      {:ok, _} = SystemSettings.put_assistant(%{openai_api_key: "stored-key"})
+
+      assert {:ok, _} =
+               Backends.fetch_models("openai_api", :installation, %{
+                 "openai_api" => %{api_key: nil, clear_api_key: true}
+               })
+
+      assert AlterneraProxy.FakeModelApi.listed_with(fake) == [nil]
+    end
+
+    test "an unsaved base URL is asked instead of the saved one", %{fake: fake} do
+      SystemSettings.put_test_override(:assistant, %{
+        backends: chat_api_at("http://127.0.0.1:1/v1")
+      })
+
+      assert {:ok, ["model-new", "model-old"]} =
+               Backends.fetch_models("openai_api", :installation, %{
+                 "openai_api" => %{api_key: "typed-key", base_url: fake.url}
+               })
+
+      assert AlterneraProxy.FakeModelApi.listed_with(fake) == ["typed-key"]
+    end
+
+    test "the environment's key wins over a typed one", %{fake: fake} do
+      SystemSettings.put_test_override(:assistant, %{backends: chat_api_at(fake.url)})
+      Application.put_env(:alternera_proxy, :assistant_api_keys, openai: "env-key")
+
+      assert {:ok, _} =
+               Backends.fetch_models("openai_api", :installation, %{
+                 "openai_api" => %{api_key: "typed-key"}
+               })
+
+      assert AlterneraProxy.FakeModelApi.listed_with(fake) == ["env-key"]
+    end
+
+    test "the coding agent asks the Anthropic API with a typed Anthropic key", %{fake: fake} do
+      SystemSettings.put_test_override(:assistant, %{
+        backends: %{"anthropic_api" => %{"base_url" => fake.url}}
+      })
+
+      assert {:ok, ["model-new", "model-old"]} =
+               Backends.fetch_models("claude_code", :installation, %{
+                 "anthropic_api" => %{api_key: "typed-anthropic-key"}
+               })
+
+      assert AlterneraProxy.FakeModelApi.listed_with(fake) == ["typed-anthropic-key"]
+
+      # Without one, the names the proxy knows; no request.
+      assert {:ok, ["opus", "sonnet", "haiku" | _]} =
+               Backends.fetch_models("claude_code", :installation, %{})
+
+      assert AlterneraProxy.FakeModelApi.listed_with(fake) == ["typed-anthropic-key"]
+    end
+
+    test "a tenant's typed key and base URL are used, the address checked", %{fake: fake} do
+      tenant = AlterneraProxy.TestHelpers.create_tenant()
+      admin = AlterneraProxy.TestHelpers.create_user(%{is_super_admin: true})
+
+      {:ok, _} =
+        TenantConfig.put(
+          tenant.id,
+          %{
+            backends: %{
+              "openai_api" => %{"enabled" => true, "base_url" => "http://localhost:1/v1"}
+            },
+            openai_api_key: "tenant-stored-key"
+          },
+          admin
+        )
+
+      fake_url = String.replace(fake.url, "127.0.0.1", "localhost")
+
+      assert {:ok, ["model-new", "model-old"]} =
+               Backends.fetch_models("openai_api", {:tenant, tenant.id}, %{
+                 "openai_api" => %{api_key: "tenant-typed-key", base_url: fake_url}
+               })
+
+      assert {:ok, _} =
+               Backends.fetch_models("openai_api", {:tenant, tenant.id}, %{
+                 "openai_api" => %{api_key: "", base_url: fake_url}
+               })
+
+      assert AlterneraProxy.FakeModelApi.listed_with(fake) ==
+               ["tenant-typed-key", "tenant-stored-key"]
+
+      assert {:error, {:base_url, _reason}} =
+               Backends.fetch_models("openai_api", {:tenant, tenant.id}, %{
+                 "openai_api" => %{base_url: "http://169.254.169.254/v1"}
+               })
+    end
+  end
+
   describe "the coding agent's program path" do
     setup do
       configured = Application.fetch_env(:alternera_proxy, :assistant_executable)

@@ -73,7 +73,9 @@ mechanism and reasons, no marketing.
   `stateDiagram-v2` — the browser bundle is budgeted for those
   (`scripts/check_docs_bundle_size.sh`).
 - Never use customer or vendor names. The demo tenant is "Acme" and every
-  host is under `example.com`.
+  host is under `example.com`. The one exception is the assistant's
+  backends, which name the API they call: **Anthropic API** and
+  **OpenAI-compatible API**.
 
 ## Help links
 

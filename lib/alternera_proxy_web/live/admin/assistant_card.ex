@@ -17,13 +17,19 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
 
     * Admin → Assistant, whose authorization boundary is
       `AdminLive.mount/3`. There the card is an always-open form that edits
-      in place: the fields that differ from what is stored carry the blue
-      edge (`AlterneraProxyWeb.Components.SettingRow`; a backend's box takes
-      it for any of its fields), the save bar
+      in place, laid out as the Email page: one `settings_section/1` for the
+      assistant, one per backend and one for recording; each field a
+      `setting_row/1` with one line of help and **More**, carrying the blue
+      edge while it differs from what is stored
+      (`AlterneraProxyWeb.Components.SettingRow`). A switched-off backend
+      shows its header and switch only: its fields stay in the form, hidden,
+      so a save keeps them. The settings most leave alone sit in a
+      `settings_fold/1` (**Advanced**) that starts open when one of them is
+      set or refused. The save bar
       (`AlterneraProxyWeb.Components.SaveBar`) counts, saves and discards,
       and `AdminLive` is told the count (`{:admin_page_dirty, count}`) so its
-      side navigation asks before leaving. A typed key is not counted: the
-      server never sees it before a save.
+      side navigation asks before leaving. A typed key is not counted: it
+      is kept out of the form (see "The API keys").
     * The tenant page's Assistant card, its Assistant group's Settings
       entry (`AlterneraProxyWeb.TenantShow.AssistantSection`), on an
       installation without `:multi_user` (the Free edition), where that
@@ -45,10 +51,12 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
 
   ## The API keys
 
-  Never in an assign: each input sits in a `phx-update="ignore"` wrapper
-  whose id carries `@assistant_form_version` (bumped by a save and by
-  **Discard**), a blank
-  key keeps the stored one, and **Remove the stored key** is the only way
+  Never in the form or rendered: each input sits in a `phx-update="ignore"`
+  wrapper whose id carries `@assistant_form_version` (bumped by a save and
+  by **Discard**). What is typed is kept until then behind a function in
+  `@typed_api_keys`, out of an inspect's sight, for **Fetch models**, which
+  asks the provider with the form as it stands
+  (`Backends.fetch_models/3`). A blank key keeps the stored one, and **Remove the stored key** is the only way
   to clear it. A key set by the environment (`ASSISTANT_PROVIDER_API_KEY`,
   `ASSISTANT_CHAT_API_KEY`; the older `ASSISTANT_ANTHROPIC_API_KEY` and
   `ASSISTANT_OPENAI_API_KEY` are still read) wins over a stored one, and the card says so
@@ -69,7 +77,7 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
 
   import AlterneraProxyWeb.NotificationHelpers
 
-  import AlterneraProxyWeb.Components.SettingRow, only: [setting_row: 1]
+  import AlterneraProxyWeb.Components.SettingRow, only: [setting_row: 1, settings_section: 1]
   import AlterneraProxyWeb.Components.SaveBar, only: [save_bar: 1]
 
   require Logger
@@ -145,16 +153,20 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
   @impl true
   def handle_event("validate_assistant", %{"assistant" => params}, socket) do
     {:noreply,
-     socket |> assign_assistant_form(params, assistant_errors(params)) |> report_dirty()}
+     socket
+     |> keep_typed_keys(params)
+     |> assign_assistant_form(params, assistant_errors(params))
+     |> report_dirty()}
   end
 
   # Fills a backend's "Models users may pick" from its provider's list, in
-  # the form only: nothing is saved until Save.
+  # the form only: nothing is saved until Save. The provider is asked with
+  # the form as it stands, a key typed in and not yet saved included.
   def handle_event("fetch_models", %{"backend" => backend}, socket)
       when backend in ["claude_code", "anthropic_api", "openai_api"] do
     user_id = socket.assigns.current_user.id
 
-    case Backends.fetch_models(backend) do
+    case Backends.fetch_models(backend, :installation, unsaved_backends(socket)) do
       {:ok, []} ->
         Logger.warning("[Admin.AssistantCard] #{backend} model list was empty (#{user_id})")
         {:noreply, notify_error(socket, "The provider listed no models.")}
@@ -303,6 +315,7 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
 
     socket
     |> assign(:assistant_saved, saved)
+    |> assign(:typed_api_keys, fn -> %{} end)
     |> assign(:record_tenant_options, record_tenant_options())
     |> assign(:agent_configured_path, Availability.configured_executable())
     |> assign(:agent_found?, Availability.found?())
@@ -355,7 +368,35 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
     )
   end
 
-  # The typed keys never reach an assign: their inputs keep what was typed
+  # The keys typed in and not saved yet, for Fetch models. They stay out of
+  # the form (see assign_assistant_form/3) and sit behind a function, so
+  # that an inspect of the assigns, as a crash report prints them, does not
+  # show them. Save and Discard reload and forget them.
+  defp keep_typed_keys(socket, params) do
+    keys = Map.new(@api_key_fields, fn {id, {field, _clear, _env}} -> {id, params[field]} end)
+    assign(socket, :typed_api_keys, fn -> keys end)
+  end
+
+  # The form's unsaved key and address per API backend, for
+  # `Backends.fetch_models/3`.
+  defp unsaved_backends(socket) do
+    params = socket.assigns.assistant_form.params
+    typed = socket.assigns.typed_api_keys.()
+
+    %{
+      "anthropic_api" => %{
+        api_key: typed["anthropic_api"],
+        clear_api_key: params["clear_anthropic_api_key"] == "true"
+      },
+      "openai_api" => %{
+        api_key: typed["openai_api"],
+        clear_api_key: params["clear_openai_api_key"] == "true",
+        base_url: params["openai_api_base_url"]
+      }
+    }
+  end
+
+  # The typed keys never reach the form: their inputs keep what was typed
   # themselves (phx-update="ignore").
   defp assign_assistant_form(socket, params, errors) do
     params = Map.drop(params, ["anthropic_api_key", "openai_api_key"])
@@ -386,14 +427,6 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
       {:ok, _other} -> nil
       :error -> if String.ends_with?(key, "_enabled"), do: "false"
     end
-  end
-
-  # The fields of one backend's box, which carries the blue edge for any of them.
-  defp backend_fields(id, saved) do
-    [
-      "clear_#{id}_key"
-      | for(key <- Map.keys(saved), String.starts_with?(key, id <> "_"), do: key)
-    ]
   end
 
   # The page asks before leaving while this is above zero: `AdminLive`, or
@@ -858,6 +891,45 @@ defmodule AlterneraProxyWeb.Admin.AssistantCard do
     </div>
     """
   end
+
+  @doc """
+  What a backend is, in one line under its name: what it calls and what it
+  needs. The tenant page's card says the same of its own API backends.
+  """
+  @spec backend_description(String.t()) :: String.t()
+  def backend_description("claude_code"),
+    do:
+      "Runs the coding agent installed on this machine, signed in with its own login. No API key needed."
+
+  def backend_description("anthropic_api"),
+    do: "Calls Anthropic's API directly, with an Anthropic API key."
+
+  def backend_description("openai_api"),
+    do:
+      "Calls OpenAI, or any service that speaks the same protocol: a company gateway, or a model server on this machine."
+
+  @doc "What a backend's Advanced fold holds, beside its label."
+  @spec advanced_summary(String.t()) :: String.t()
+  def advanced_summary("claude_code"), do: "program path"
+  def advanced_summary("anthropic_api"), do: "tools, prompt caching"
+  def advanced_summary("openai_api"), do: "tools, context window"
+
+  # The Advanced fold starts open when something in it is set or refused,
+  # so a value that is not the default never hides.
+  defp advanced_open?(id, form, errors) do
+    fields =
+      case id do
+        "claude_code" -> [:claude_code_executable]
+        "anthropic_api" -> [:anthropic_api_tools]
+        "openai_api" -> [:openai_api_tools, :openai_api_context_window]
+      end
+
+    Enum.any?(fields, &(present_value?(form[&1].value) or errors[&1] != nil)) or
+      (id == "anthropic_api" and form[:anthropic_api_prompt_caching].value == "false")
+  end
+
+  defp present_value?(value) when is_binary(value), do: String.trim(value) != ""
+  defp present_value?(_value), do: false
 
   # A backend's status, in words.
   defp backend_status_text(:disabled), do: "Switched off"

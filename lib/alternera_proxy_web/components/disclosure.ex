@@ -56,6 +56,41 @@ defmodule AlterneraProxyWeb.Components.Disclosure do
   end
 
   @doc """
+  A group of settings folded under one line, such as a backend's
+  **Advanced** fields. A native `<details>`, as `fold_row/1`: `open` is where
+  it starts (open it when a field inside is set or has an error), and the
+  browser keeps what the person chose from then on
+  (`JS.ignore_attributes/1`). Its fields stay in the form while folded, so a
+  save posts them. `summary` names what is inside, beside the label.
+  """
+  attr :id, :string, required: true
+  attr :open, :boolean, default: false
+  attr :label, :string, default: "Advanced"
+  attr :summary, :string, default: nil
+  attr :class, :any, default: nil
+  slot :inner_block, required: true
+
+  def settings_fold(assigns) do
+    ~H"""
+    <details
+      id={@id}
+      open={@open}
+      phx-mounted={JS.ignore_attributes(["open"])}
+      class={["alternera-settings-fold", @class]}
+    >
+      <summary class="alternera-settings-fold-line">
+        <.disclosure_chevron size={:sm} spin={false} />
+        <span class="font-medium">{@label}</span>
+        <span :if={@summary} class="text-xs font-normal text-gray-500 dark:text-gray-300">
+          {@summary}
+        </span>
+      </summary>
+      <div class="mt-4 space-y-5 pl-5">{render_slot(@inner_block)}</div>
+    </details>
+    """
+  end
+
+  @doc """
   A chevron that points right when closed and down when `open`.
 
   `size` is `:md` (w-4, panel and group headers) or `:sm` (w-3.5, rows and

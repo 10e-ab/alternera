@@ -22,16 +22,16 @@ The agent runs on one of three backends:
 | Backend | What runs | Key |
 |---|---|---|
 | **Coding agent (local CLI)** | the coding agent program installed on the proxy's machine, started for each message; it can also read and change files in a working folder you set | none: it signs in with its own login on the machine |
-| **Model provider API** | the proxy calls the model API of the coding agent's provider itself, with a built-in default model unless another is set | an API key from that provider |
-| **Chat completions API** | the proxy calls a chat completions API: a hosted service, a company gateway, or a model server on the proxy's own machine (`http://127.0.0.1:11434/v1`) | the service's key; a server on the proxy's own machine needs none, nor does one on the host of a proxy in a container (`http://host.docker.internal:11434/v1`) |
+| **Anthropic API** | the proxy calls Anthropic's model API itself, with a built-in default model unless another is set | an Anthropic API key |
+| **OpenAI-compatible API** | the proxy calls a service that speaks OpenAI's chat completions protocol: OpenAI itself, a company gateway, or a model server on the proxy's own machine (`http://127.0.0.1:11434/v1`) | the service's key; a server on the proxy's own machine needs none, nor does one on the host of a proxy in a container (`http://host.docker.internal:11434/v1`) |
 
 A super admin sets up the installation's backends on the Admin page's
 [**Assistant**](app:/admin?admin_tab=assistant) page (on an
 installation with a single user, that card is on the tenant's
 [**Assistant**](app:/tenants/{tenant}?tenants_tab=assistant) page
 instead): the model, the default reasoning level (**Effort** for the
-provider API, **Reasoning** for the chat completions one), the
-**Tools** list, the address (chat completions), the API key, and the
+Anthropic API, **Reasoning** for the OpenAI-compatible one), the
+**Tools** list, the address (OpenAI-compatible), the API key, and the
 default backend. **Tools** set to **Compact** offers the model the tools
 most tasks need and lets it find the rest on demand, which makes the
 prompt about a fifth of the size: worth it for a model on the proxy's
@@ -115,7 +115,7 @@ You see the sidebar in a tenant when all of these hold:
   coding agent, ready means the program was found on the machine (on the
   proxy's `PATH`, or at the path set on the Admin Assistant page) and is signed in
   as the operating-system user the proxy runs as; for an API backend,
-  its key is set (and, for the chat completions one, a model).
+  its key is set (and, for the OpenAI-compatible one, a model).
 
 The Admin Assistant page says, per backend, whether it is
 ready and what it lacks. A newly installed coding agent is found with
@@ -151,14 +151,14 @@ counts the changes, with **Save** and **Discard**.
   super admin may always use it.
 - **Shared by the installation** lists the installation's backends that
   every member who may use the assistant can run on.
-- **This tenant's own API backends**: the **Model provider API** and the
-  **Chat completions API**, each with its own switch, API key, model,
+- **This tenant's own API backends**: the **Anthropic API** and the
+  **OpenAI-compatible API**, each with its own switch, API key, model,
   **Models members may pick**, default reasoning level and **Tools**
   list, as on the Admin Assistant page. A tenant's own backend is used instead of the
   installation's of the same kind, and its usage is billed to the
   tenant's key. A key is stored encrypted and never shown again;
   **Remove the stored key** removes it. **Fetch models** reads the
-  provider's list with the saved key, so save a new key first.
+  provider's list with the key and address as entered, before **Save**.
 - **Default backend** is what a new conversation in this tenant runs on
   for a user who has not picked one.
 - **What it may read of recorded traffic**: see
@@ -169,7 +169,7 @@ on the Assistant group's Settings page: the installation's, with its switch, the
 backends, the retention and what the assistant may read. The tenant has
 no switch, backends or default of its own there.
 
-A tenant's chat completions **Base URL** is an address the proxy
+A tenant's OpenAI-compatible **Base URL** is an address the proxy
 connects to, so it is checked like a reverse site's upstream: a loopback
 or private address (a model server on the proxy's own machine or
 network) is allowed only once a super admin lists it under **Allowed
@@ -365,7 +365,7 @@ The conversation's heading names its backend and carries these controls:
   conversation so far.
 - **Reasoning**, on an API backend, picks how much the model thinks
   before it answers in this conversation: **Default** follows the System
-  tab, **Off** (chat completions) makes a thinking model answer at
+  tab, **Off** (OpenAI-compatible) makes a thinking model answer at
   once, and higher levels think longer and answer slower. It applies
   from your next message.
 - **Permission mode**, on the coding agent; see
@@ -414,9 +414,8 @@ At every setting it may read this guide, and it is told to look an
 answer up here when you ask how something works.
 
 What the agent reads is sent to the model provider of the conversation's
-backend (the coding agent's provider for the coding agent and the
-model provider API, the service at the configured address for the
-chat completions one) under that provider's terms. That is why a tenant
+backend (Anthropic for the coding agent and the Anthropic API, the
+service at the configured address for the OpenAI-compatible one) under that provider's terms. That is why a tenant
 sends nothing of its traffic until a tenant administrator raises the
 setting. The setting applies whichever backend a user picks.
 
@@ -426,8 +425,8 @@ To see exactly what the assistant sends its model and what comes back, a
 super admin can have the proxy record it: tick **Record the assistant's
 model calls** on the Admin
 [**Assistant**](app:/admin?admin_tab=assistant) page and choose the **Tenant to
-record**. From then on each model call of the **Model provider API** and
-the **Chat completions API**, for a conversation in that tenant, goes
+record**. From then on each model call of the **Anthropic API** and
+the **OpenAI-compatible API**, for a conversation in that tenant, goes
 through the proxy and appears in that tenant's
 [**HTTP**](app:/monitor?monitor_tab=http) monitor like any other exchange:
 the request with the system prompt, the tool definitions and the

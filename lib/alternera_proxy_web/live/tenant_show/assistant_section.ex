@@ -21,13 +21,15 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
   conversation key); the rest are `TenantConfig`'s.
 
   For whoever may edit it the card is an always-open form that edits in
-  place, like the tenant page's settings pages (`TenantShow.SettingsTab`):
-  a field that differs from what is stored carries the blue edge
-  (`AlterneraProxyWeb.Components.SettingRow`; a backend's box takes it for
-  any of its fields), the save bar (`AlterneraProxyWeb.Components.SaveBar`)
+  place, laid out as Admin → Assistant (`AlterneraProxyWeb.Admin.AssistantCard`):
+  sections for the tenant's switches, the installation's shared backends
+  and each own API backend, each field a `setting_row/1` that carries the
+  blue edge while it differs from what is stored
+  (`AlterneraProxyWeb.Components.SettingRow`), a switched-off backend's
+  fields hidden but posted, and **Advanced** folded. The save bar (`AlterneraProxyWeb.Components.SaveBar`)
   counts, saves and discards, and the page is told the count
   (`{:dirty, count}`) so its side navigation asks before leaving. A typed
-  key is not counted: the server never sees it before a save.
+  key is not counted: it is kept out of the form (see "The API keys").
 
   A save stores the data access level (when it changed) and then one
   `TenantConfig.put/3` call, both acting as the current user, whose
@@ -39,7 +41,8 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
   ## The API keys
 
   The rules of Admin → Assistant (`AlterneraProxyWeb.Admin.AssistantCard`): a
-  key is never in an assign; each key input sits in a `phx-update="ignore"`
+  key is never in the form or rendered, and what is typed is kept for
+  **Fetch models** behind a function in `@typed_api_keys`; each key input sits in a `phx-update="ignore"`
   wrapper whose id carries `@form_version`, which a save bumps for an empty
   input; a blank key keeps the stored one, and **Remove the stored key** is
   the only way to clear it.
@@ -67,7 +70,7 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
 
   use AlterneraProxyWeb, :live_component
 
-  import AlterneraProxyWeb.Components.SettingRow, only: [setting_row: 1]
+  import AlterneraProxyWeb.Components.SettingRow, only: [setting_row: 1, settings_section: 1]
   import AlterneraProxyWeb.Components.SaveBar, only: [save_bar: 1]
 
   require Logger
@@ -167,16 +170,21 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
   end
 
   def handle_event("validate", %{"tenant_assistant" => params}, socket) do
-    {:noreply, socket |> assign_form(params, field_errors(params, socket)) |> report_dirty()}
+    {:noreply,
+     socket
+     |> keep_typed_keys(params)
+     |> assign_form(params, field_errors(params, socket))
+     |> report_dirty()}
   end
 
-  # Fills a backend's model list from its provider, with the SAVED settings
-  # and key; nothing is stored until Save.
+  # Fills a backend's model list from its provider, with the form as it
+  # stands, a key typed in and not yet saved included; nothing is stored
+  # until Save.
   def handle_event("fetch_models", %{"backend" => backend}, socket)
       when backend in ["anthropic_api", "openai_api"] do
     %{tenant_id: tenant_id, current_user: user} = socket.assigns
 
-    case Backends.fetch_models(backend, {:tenant, tenant_id}) do
+    case Backends.fetch_models(backend, {:tenant, tenant_id}, unsaved_backends(socket)) do
       {:ok, []} ->
         Logger.warning(
           "[TenantShow.AssistantSection] #{backend} model list of tenant #{tenant_id} was empty (#{user.id})"
@@ -296,10 +304,39 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
     )
     |> assign(:default_options, default_options(tenant_id, user, multi_user?))
     |> assign(:saved_params, form_params(config, socket.assigns.tenant))
+    |> assign(:typed_api_keys, fn -> %{} end)
     |> then(&assign_form(&1, &1.assigns.saved_params, %{}))
   end
 
-  # The typed keys never reach an assign: their inputs keep what was typed
+  # The keys typed in and not saved yet, for Fetch models. They stay out of
+  # the form (see assign_form/3) and sit behind a function, so that an
+  # inspect of the assigns, as a crash report prints them, does not show
+  # them. Save and Discard reload and forget them.
+  defp keep_typed_keys(socket, params) do
+    keys = Map.new(@key_fields, fn {id, {field, _clear}} -> {id, params[field]} end)
+    assign(socket, :typed_api_keys, fn -> keys end)
+  end
+
+  # The form's unsaved key and address per API backend, for
+  # `Backends.fetch_models/3`.
+  defp unsaved_backends(socket) do
+    params = socket.assigns.form.params
+    typed = socket.assigns.typed_api_keys.()
+
+    %{
+      "anthropic_api" => %{
+        api_key: typed["anthropic_api"],
+        clear_api_key: params["clear_anthropic_api_key"] == "true"
+      },
+      "openai_api" => %{
+        api_key: typed["openai_api"],
+        clear_api_key: params["clear_openai_api_key"] == "true",
+        base_url: params["openai_api_base_url"]
+      }
+    }
+  end
+
+  # The typed keys never reach the form: their inputs keep what was typed
   # themselves (phx-update="ignore").
   defp assign_form(socket, params, errors) do
     params = Map.drop(params, ["anthropic_api_key", "openai_api_key"])
@@ -322,11 +359,24 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
         do: key
   end
 
-  # The fields of one backend's box, which carries the blue edge for any of them.
-  defp backend_fields(id, saved) do
-    for key <- Map.keys(saved),
-        String.starts_with?(key, id <> "_") or key == "clear_#{id}_key",
-        do: key
+  # What one of the tenant's own backends is, under its name.
+  defp own_backend_description("anthropic_api"),
+    do:
+      "Calls Anthropic's API with this tenant's own key, for every member who may use the assistant here."
+
+  defp own_backend_description("openai_api"),
+    do:
+      "Calls OpenAI, or any service that speaks the same protocol, with this tenant's own settings, for every member who may use the assistant here."
+
+  # The Advanced fold starts open when something in it is set or refused,
+  # so a value that is not the default never hides.
+  defp advanced_open?(id, form, errors) do
+    fields = [:"#{id}_tools", :"#{id}_context_window"]
+
+    Enum.any?(fields, fn field ->
+      (is_binary(form[field].value) and String.trim(form[field].value) != "") or
+        errors[field] != nil
+    end) or form[:"#{id}_prompt_caching"].value in [false, "false"]
   end
 
   # The page asks before leaving while this is above zero.
@@ -666,11 +716,12 @@ defmodule AlterneraProxyWeb.TenantShow.AssistantSection do
   # The installation's backends a member who is not a super admin may run
   # on here: usable and shared (`Access.source/3`'s `:installation`).
   attr :shared_backends, :list, required: true
+  attr :titled, :boolean, default: true
 
   defp installation_backends(assigns) do
     ~H"""
     <div id="tenant-assistant-installation-backends" class="space-y-2">
-      <h3 class="text-sm font-semibold text-gray-900 dark:text-white">
+      <h3 :if={@titled} class="text-sm font-semibold text-gray-900 dark:text-white">
         Shared by the installation
       </h3>
       <%= if @shared_backends == [] do %>

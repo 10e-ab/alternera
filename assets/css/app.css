@@ -401,8 +401,22 @@
   }
 
   .alternera-chevron[data-open],
-  .alternera-fold-row[open] > summary .alternera-chevron {
+  .alternera-fold-row[open] > summary .alternera-chevron,
+  .alternera-settings-fold[open] > summary .alternera-chevron {
     @apply rotate-90;
+  }
+
+  /* `<.settings_fold>`: a group of settings (Advanced) folded under one line. */
+  .alternera-settings-fold {
+    @apply border-t border-gray-200 pt-4 dark:border-gray-700;
+  }
+
+  .alternera-settings-fold-line {
+    @apply flex w-fit cursor-pointer list-none items-center gap-1.5 text-sm text-gray-700 dark:text-gray-300;
+  }
+
+  .alternera-settings-fold-line::-webkit-details-marker {
+    display: none;
   }
 
   /* `<.fold_row>`: one line of a list that opens to the row. */

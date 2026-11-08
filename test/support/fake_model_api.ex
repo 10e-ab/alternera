@@ -23,7 +23,7 @@ defmodule AlterneraProxy.FakeModelApi do
       still on its way).
 
   `GET /v1/models` and `GET /models` list two models, `model-new` and
-  `model-old`.
+  `model-old`; `listed_with/1` gives the key each listing came with.
 
   It returns `%{url: base_url, requests: agent}`; `requests/1` lists the
   decoded request bodies.
@@ -37,7 +37,7 @@ defmodule AlterneraProxy.FakeModelApi do
 
   @doc "Starts the server with `script` (supervised by the calling test)."
   def start(script) do
-    {:ok, agent} = Agent.start_link(fn -> %{script: script, requests: []} end)
+    {:ok, agent} = Agent.start_link(fn -> %{script: script, requests: [], listings: []} end)
 
     {:ok, listener} =
       ExUnit.Callbacks.start_supervised(
@@ -51,6 +51,13 @@ defmodule AlterneraProxy.FakeModelApi do
 
   @doc "The request bodies received so far, oldest first."
   def requests(%{requests: agent}), do: Agent.get(agent, &Enum.reverse(&1.requests))
+
+  @doc """
+  The key each model listing came with, oldest first: the `x-api-key`
+  header (Anthropic), else the `authorization` bearer (OpenAI-compatible),
+  else nil.
+  """
+  def listed_with(%{requests: agent}), do: Agent.get(agent, &Enum.reverse(&1.listings))
 
   def init(agent), do: agent
 
@@ -80,6 +87,14 @@ defmodule AlterneraProxy.FakeModelApi do
   end
 
   defp models(conn) do
+    key =
+      case {get_req_header(conn, "x-api-key"), get_req_header(conn, "authorization")} do
+        {[key | _], _} -> key
+        {[], ["Bearer " <> key | _]} -> key
+        _ -> nil
+      end
+
+    Agent.update(conn.private.fake_agent, &%{&1 | listings: [key | &1.listings]})
     body = Jason.encode!(%{"data" => [%{"id" => "model-new"}, %{"id" => "model-old"}]})
     conn |> put_resp_content_type("application/json") |> send_resp(200, body)
   end

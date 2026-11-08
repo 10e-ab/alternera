@@ -681,6 +681,35 @@ defmodule AlterneraProxyWeb.AdminAssistantPageTest do
       assert SystemSettings.assistant().backends["openai_api"] == nil
     end
 
+    test "Fetch models asks with a key typed in and not saved", %{conn: conn} do
+      put_env_keys([])
+      fake = AlterneraProxy.FakeModelApi.start([])
+      {:ok, view, _html} = live(conn, @path)
+
+      view
+      |> form(@form, %{
+        "assistant" => %{
+          "openai_api_enabled" => "true",
+          "openai_api_base_url" => fake.url,
+          "openai_api_key" => "typed-key"
+        }
+      })
+      |> render_change()
+
+      view |> element("#system-assistant-openai_api-fetch-models") |> render_click()
+
+      assert AlterneraProxy.FakeModelApi.listed_with(fake) == ["typed-key"]
+
+      assert has_element?(
+               view,
+               "#system-assistant-openai_api-models[value='model-new, model-old']"
+             )
+
+      # Nothing saved, and the key is not in the page.
+      assert SystemSettings.assistant_api_key("openai_api") == nil
+      refute render(view) =~ "typed-key"
+    end
+
     test "a key set by the environment is named, with no removal box", %{conn: conn} do
       put_env_keys(anthropic: "sk-ant-env")
       SystemSettings.clear_assistant_cache()

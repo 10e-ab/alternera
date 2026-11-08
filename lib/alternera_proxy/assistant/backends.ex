@@ -48,8 +48,8 @@ defmodule AlterneraProxy.Assistant.Backends do
 
   @labels %{
     "claude_code" => "Coding agent (local CLI)",
-    "anthropic_api" => "Model provider API",
-    "openai_api" => "Chat completions API"
+    "anthropic_api" => "Anthropic API",
+    "openai_api" => "OpenAI-compatible API"
   }
 
   @doc "Every backend id, in the order the UI lists them."
@@ -259,29 +259,82 @@ defmodule AlterneraProxy.Assistant.Backends do
   offers its short names and the current model ids the proxy knows.
   """
   @spec fetch_models(String.t()) :: {:ok, [String.t()]} | {:error, term()}
-  def fetch_models("claude_code") do
-    case SystemSettings.assistant_api_key("anthropic_api") do
+  def fetch_models(id), do: fetch_models(id, :installation, %{})
+
+  @doc "The models `source`'s backend `id` offers, read with its saved settings and key."
+  @spec fetch_models(String.t(), source()) :: {:ok, [String.t()]} | {:error, term()}
+  def fetch_models(id, source), do: fetch_models(id, source, %{})
+
+  @doc """
+  The models `source`'s backend `id` offers, read with the saved settings
+  overlaid by what a settings page holds unsaved, so that **Fetch models**
+  works before **Save**. `unsaved` maps an API backend id to its form's
+  values: `:api_key`, a key typed in (nil or blank keeps the stored one),
+  `:clear_api_key`, true when the form removes the stored key, and
+  `:base_url` (nil keeps the saved address, blank is the default). A key
+  from the environment wins over a typed one, as it does over a stored
+  one. The coding agent reads the Anthropic API backend's entry.
+  """
+  @spec fetch_models(String.t(), source(), %{optional(String.t()) => map()}) ::
+          {:ok, [String.t()]} | {:error, term()}
+  def fetch_models("claude_code", :installation, unsaved) do
+    case api_key("anthropic_api", :installation, unsaved["anthropic_api"]) do
       # No API to ask: the CLI's short names and the model ids the proxy
       # knows (`ContextWindow.known_models/0`).
-      nil -> {:ok, ~w(opus sonnet haiku) ++ ContextWindow.known_models()}
-      _key -> AnthropicApi.list_models(api_config("anthropic_api"))
+      nil ->
+        {:ok, ~w(opus sonnet haiku) ++ ContextWindow.known_models()}
+
+      key ->
+        config = overlaid_config("anthropic_api", :installation, unsaved["anthropic_api"])
+        AnthropicApi.list_models(installation_api_config("anthropic_api", config, key))
     end
   end
 
-  def fetch_models(id) when id in ["anthropic_api", "openai_api"],
-    do: adapter(id).list_models(api_config(id))
-
-  @doc """
-  The models a tenant's own API backend `id` offers, for the tenant's
-  **Fetch models**, read with its saved settings and key.
-  """
-  @spec fetch_models(String.t(), source()) :: {:ok, [String.t()]} | {:error, term()}
-  def fetch_models(id, :installation), do: fetch_models(id)
-
-  def fetch_models(id, {:tenant, _tenant_id} = source)
-      when id in ["anthropic_api", "openai_api"] do
-    with {:ok, config} <- api_config(id, source), do: adapter(id).list_models(config)
+  def fetch_models(id, :installation, unsaved) when id in ["anthropic_api", "openai_api"] do
+    config = overlaid_config(id, :installation, unsaved[id])
+    key = api_key(id, :installation, unsaved[id])
+    adapter(id).list_models(installation_api_config(id, config, key))
   end
+
+  def fetch_models(id, {:tenant, _tenant_id} = source, unsaved)
+      when id in ["anthropic_api", "openai_api"] do
+    config = overlaid_config(id, source, unsaved[id])
+    key = api_key(id, source, unsaved[id])
+
+    with {:ok, config} <- tenant_api_config(id, source, config, key),
+         do: adapter(id).list_models(config)
+  end
+
+  # The saved config of `id` with the form's unsaved base URL over it.
+  defp overlaid_config(id, source, %{base_url: url}) when is_binary(url),
+    do: Map.put(config(id, source), "base_url", String.trim(url))
+
+  defp overlaid_config(id, source, _form), do: config(id, source)
+
+  # The key `id` runs with, the form's over the stored one: the
+  # environment's first (installation only), then a typed one, then none
+  # when the form clears the stored key, then the stored key.
+  defp api_key(id, :installation, form) do
+    cond do
+      SystemSettings.assistant_api_key_from_env?(id) -> SystemSettings.assistant_api_key(id)
+      typed = typed_key(form) -> typed
+      clearing?(form) -> nil
+      true -> SystemSettings.assistant_api_key(id)
+    end
+  end
+
+  defp api_key(id, {:tenant, tenant_id}, form) do
+    cond do
+      typed = typed_key(form) -> typed
+      clearing?(form) -> nil
+      true -> TenantConfig.api_key(tenant_id, id)
+    end
+  end
+
+  defp typed_key(%{api_key: key}) when is_binary(key), do: present(String.trim(key))
+  defp typed_key(_form), do: nil
+
+  defp clearing?(form), do: is_map(form) and Map.get(form, :clear_api_key) == true
 
   @doc "What the backend's default model is, for the picker's first option."
   @spec default_model_label(String.t()) :: String.t()
@@ -337,14 +390,14 @@ defmodule AlterneraProxy.Assistant.Backends do
   the installation's defaults filled in.
   """
   @spec api_config(String.t()) :: map()
-  def api_config(id) do
-    config = config(id)
-    adapter = adapter(id)
+  def api_config(id),
+    do: installation_api_config(id, config(id), SystemSettings.assistant_api_key(id))
 
-    base_url = present(config["base_url"]) || adapter.default_base_url()
+  defp installation_api_config(id, config, api_key) do
+    base_url = present(config["base_url"]) || adapter(id).default_base_url()
 
     %{
-      api_key: SystemSettings.assistant_api_key(id),
+      api_key: api_key,
       model: present(config["model"]) || default_model(id),
       base_url: base_url,
       effort: present(config["effort"]),
@@ -371,9 +424,10 @@ defmodule AlterneraProxy.Assistant.Backends do
   @spec api_config(String.t(), source()) :: {:ok, map()} | {:error, term()}
   def api_config(id, :installation), do: {:ok, api_config(id)}
 
-  def api_config(id, {:tenant, tenant_id} = source) do
-    config = config(id, source)
+  def api_config(id, {:tenant, tenant_id} = source),
+    do: tenant_api_config(id, source, config(id, source), TenantConfig.api_key(tenant_id, id))
 
+  defp tenant_api_config(id, {:tenant, tenant_id}, config, api_key) do
     base_url =
       (id == "openai_api" && present(config["base_url"])) || adapter(id).default_base_url()
 
@@ -381,7 +435,7 @@ defmodule AlterneraProxy.Assistant.Backends do
       {:ok, pinned_url, req_options} ->
         {:ok,
          %{
-           api_key: TenantConfig.api_key(tenant_id, id),
+           api_key: api_key,
            model: present(config["model"]) || default_model(id),
            base_url: pinned_url,
            effort: present(config["effort"]),

@@ -113,25 +113,25 @@ defmodule AlterneraProxy.Assistant.TenantSettings do
       argument :anthropic_api_key, :string do
         allow_nil? true
         sensitive? true
-        description "New model provider API key. Blank or omitted keeps the stored one."
+        description "New Anthropic API key. Blank or omitted keeps the stored one."
       end
 
       argument :clear_anthropic_api_key, :boolean do
         allow_nil? false
         default false
-        description "When true, removes the stored model provider API key."
+        description "When true, removes the stored Anthropic API key."
       end
 
       argument :openai_api_key, :string do
         allow_nil? true
         sensitive? true
-        description "New chat completions API key. Blank or omitted keeps the stored one."
+        description "New OpenAI-compatible API key. Blank or omitted keeps the stored one."
       end
 
       argument :clear_openai_api_key, :boolean do
         allow_nil? false
         default false
-        description "When true, removes the stored chat completions API key."
+        description "When true, removes the stored OpenAI-compatible API key."
       end
 
       change {AlterneraProxy.Accounts.Changes.SetEncryptedSecret,
@@ -253,14 +253,14 @@ defmodule AlterneraProxy.Assistant.TenantSettings do
       allow_nil? true
       sensitive? true
       public? false
-      description "Vault-encrypted model provider API key of this tenant. Never exposed."
+      description "Vault-encrypted Anthropic API key of this tenant. Never exposed."
     end
 
     attribute :openai_api_key_encrypted, :binary do
       allow_nil? true
       sensitive? true
       public? false
-      description "Vault-encrypted chat completions API key of this tenant. Never exposed."
+      description "Vault-encrypted OpenAI-compatible API key of this tenant. Never exposed."
     end
 
     timestamps()

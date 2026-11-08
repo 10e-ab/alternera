@@ -204,7 +204,7 @@ defmodule AlterneraProxy.Accounts.InstallationSettings do
         allow_nil? false
         default false
 
-        description "When true, removes the stored model provider API key regardless of `anthropic_api_key`."
+        description "When true, removes the stored Anthropic API key regardless of `anthropic_api_key`."
       end
 
       argument :openai_api_key, :string do
@@ -221,7 +221,7 @@ defmodule AlterneraProxy.Accounts.InstallationSettings do
         allow_nil? false
         default false
 
-        description "When true, removes the stored chat completions API key regardless of `openai_api_key`."
+        description "When true, removes the stored OpenAI-compatible API key regardless of `openai_api_key`."
       end
 
       change set_attribute(:id, "installation")
@@ -697,7 +697,7 @@ defmodule AlterneraProxy.Accounts.InstallationSettings do
       sensitive? true
       public? false
 
-      description "Vault(Cloak AES-GCM)-encrypted model provider API key for the assistant. NEVER exposed via the API."
+      description "Vault(Cloak AES-GCM)-encrypted Anthropic API key for the assistant. NEVER exposed via the API."
     end
 
     attribute :assistant_openai_api_key_encrypted, :binary do
@@ -705,7 +705,7 @@ defmodule AlterneraProxy.Accounts.InstallationSettings do
       sensitive? true
       public? false
 
-      description "Vault(Cloak AES-GCM)-encrypted chat completions API key for the assistant. NEVER exposed via the API."
+      description "Vault(Cloak AES-GCM)-encrypted OpenAI-compatible API key for the assistant. NEVER exposed via the API."
     end
 
     attribute :ssrf_allowlist, {:array, :string} do

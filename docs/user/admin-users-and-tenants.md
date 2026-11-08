@@ -841,13 +841,19 @@ the [assistant](assistant.md) sidebar off for the whole installation; it
 is on by default, and the sidebar shows only while at least one backend
 is ready. Each tenant also has its own switch, its rule of who may use
 the assistant and its own API backends
-([tenant settings](assistant.md#tenant-settings)). **Keep conversations
-for** sets how many days an unused conversation is kept (30 by default)
-before the hourly cleanup removes it with its messages.
+([tenant settings](assistant.md#tenant-settings)). **Default backend**
+sits under the switch, and **Keep conversations for (days)** sets how
+many days an unused conversation is kept (30 by default) before the
+hourly cleanup removes it with its messages. Each field has one line of
+help; **More** beside it opens the rest.
 
-Under **Backends** each of the three
-[backends](assistant.md#backends) has its own switch and a line saying
-whether it is ready or what it lacks. With `multi_user`, each also has
+Each of the three [backends](assistant.md#backends) has a section of its
+own: its name, a badge saying whether it is ready or what it lacks, one
+line on what it is, and **Use this backend**. A backend switched off
+shows only that; its fields come back, as they were, when it is switched
+on. The settings most installations leave alone (**Tools**, **Prompt
+caching**, **Context window**, the coding agent's **Program path**) sit
+under **Advanced**, which starts open when one of them is set. With `multi_user`, each also has
 **Share with every tenant**: super admins may always use the
 installation's backends, everyone else only the shared ones. A shared
 coding agent runs on this machine signed in as whoever signed it in
@@ -870,15 +876,15 @@ here, and a shared API backend spends the installation's key.
   operating-system user. They give the agent file and command tools, in
   super admins' conversations only; see
   [files and commands](assistant.md#files-and-commands).
-- **Model provider API** takes a **Model** (a built-in default when blank), a
+- **Anthropic API** takes a **Model** (a built-in default when blank), a
   default **Effort** (blank leaves the model's default) and an API key.
   **Prompt caching**, on by default, marks what every step of a task
   re-sends (the instructions, the tools, the conversation so far) for the
   provider's cache, which reads it again at a fraction of the price and
   sooner. Turn it off only for a gateway in front of the API that refuses
   the cache fields. A tenant's own backend has the same switch.
-- **Chat completions API** takes a **Base URL**
-  (the default hosted service when blank; `http://127.0.0.1:11434/v1`
+- **OpenAI-compatible API** takes a **Base URL**
+  (OpenAI's own service when blank; `http://127.0.0.1:11434/v1`
   for a model server on the proxy's machine, or
   `http://host.docker.internal:11434/v1` for one on the host of a
   containerised proxy), a **Model**, which it needs, a default
@@ -899,7 +905,7 @@ here, and a shared API backend spends the installation's key.
   a private network (a loopback, private, shared or link-local address,
   `localhost`, `host.docker.internal`, or a name ending in `.local`,
   `.localhost`, `.internal` or `.lan`), and All tools otherwise.
-- **Context window**, on the chat completions backend, is the model's
+- **Context window**, on the OpenAI-compatible backend, is the model's
   context in tokens, as its server runs it (the proxy cannot ask it).
   When set, old tool results are cleared once what the assistant sends
   passes 60% of it, one tool result is cut at a sixteenth of it (at
@@ -910,15 +916,15 @@ here, and a shared API backend spends the installation's key.
 A key field is never filled in again after a save: the card says a key is
 stored, and **Remove the stored key** removes it; leaving the field blank
 keeps it. A key in the proxy's environment replaces the stored one, and
-the card says so: `ASSISTANT_PROVIDER_API_KEY` for the **Model provider
-API**, `ASSISTANT_CHAT_API_KEY` for the **Chat completions API**. **Default backend** is what a new conversation runs on for a user
+the card says so: `ASSISTANT_PROVIDER_API_KEY` for the **Anthropic
+API**, `ASSISTANT_CHAT_API_KEY` for the **OpenAI-compatible API**. **Default backend** is what a new conversation runs on for a user
 who has not picked one. **Models users may pick**, per backend, is a
 comma-separated list (the coding agent's short model names for the
 coding agent, model ids for the APIs) offered in the sidebar's model
 picker next to the backend's default; empty means no picker. **Fetch
-models** fills the field from the provider's own list, with the saved
-settings (the coding agent takes the model provider API's list when
-its key is set, and otherwise its short names and the current model
+models** fills the field from the provider's own list, with the key and
+address as entered, before **Save** (the coding agent takes the
+Anthropic API's list when its key is entered, and otherwise its short names and the current model
 ids the proxy knows); remove the ones not to offer, then **Save**. A model
 removed from the list falls back to the default on the next message.
 **Effort** and **Reasoning** are defaults too: each conversation can pick
