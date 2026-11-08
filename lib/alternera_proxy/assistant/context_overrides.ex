@@ -319,16 +319,44 @@ defmodule AlterneraProxy.Assistant.ContextOverrides do
     ContextSwitch.disable(%{tenant_id: tenant_id, item: item}, actor: actor, tenant: tenant_id)
   end
 
-  @doc "Turns `item` back on: deletes its row. `:ok` without a row too."
+  @doc """
+  Turns `item` back on: deletes its row. `:ok` without a row too, and when
+  another request deleted the row between this one's read and its delete.
+  """
   @spec enable(String.t(), String.t(), term()) :: :ok | {:error, term()}
   def enable(tenant_id, item, actor) do
+    case find_switch(tenant_id, item, actor) do
+      {:ok, nil} -> :ok
+      {:ok, row} -> destroy_switch(row, tenant_id, item, actor)
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  defp find_switch(tenant_id, item, actor) do
     ContextSwitch
     |> Ash.Query.filter(item == ^item)
     |> Ash.read_one(actor: actor, tenant: tenant_id)
-    |> case do
-      {:ok, nil} -> :ok
-      {:ok, row} -> ContextSwitch.enable(row, actor: actor)
-      {:error, error} -> {:error, error}
+  end
+
+  # A row deleted under this request fails the destroy's policy filter (it
+  # matches no row), which reads as Forbidden; the item is on all the same.
+  @doc false
+  def destroy_switch(row, tenant_id, item, actor) do
+    case ContextSwitch.enable(row, actor: actor) do
+      :ok ->
+        :ok
+
+      {:error, error} ->
+        if match?({:ok, nil}, find_switch(tenant_id, item, actor)) do
+          Logger.warning(
+            "#{item} of tenant #{tenant_id} was turned back on by another request first; " <>
+              "this one's delete failed with #{inspect(error)}"
+          )
+
+          :ok
+        else
+          {:error, error}
+        end
     end
   end
 

@@ -52,6 +52,13 @@ defmodule AlterneraProxy.Assistant.ContextSwitchesTest do
       assert {:ok, []} = ContextSwitch.list(actor: admin, tenant: tenant.id)
       # On already: :ok.
       assert :ok = ContextOverrides.enable(tenant.id, "tool:list_pipelines", admin)
+
+      # Deleted by another request between the read and the delete: on.
+      {:ok, row} = ContextOverrides.disable(tenant.id, "conventions", admin)
+      :ok = ContextSwitch.enable(row, actor: admin)
+
+      assert :ok =
+               ContextOverrides.destroy_switch(row, tenant.id, "conventions", admin)
     end
 
     test "only the known keys, and never the guide's core", %{tenant: tenant, admin: admin} do
