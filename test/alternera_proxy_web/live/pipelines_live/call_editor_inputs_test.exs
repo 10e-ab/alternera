@@ -224,24 +224,79 @@ defmodule AlterneraProxyWeb.PipelinesLive.CallEditorInputsTest do
     type_into(view, "#{@card}-input-skip_package_parts", "true")
     save(view, main)
 
-    # `Call: input 1: item_number: a request step cannot read …`
+    # `Call: input 1: item_number: a request step cannot read …`, at the
+    # picker that shows where the input reads from.
     assert has_element?(
              view,
-             "##{@card}-input-item_number-error",
+             "##{@card}-input-item_number-loc-source-error",
              "A request step cannot read the response body"
            )
 
-    assert has_element?(view, "##{@card}-input-item_number.alternera-input-error")
+    assert has_element?(view, "##{@card}-input-item_number-loc-source-in.alternera-input-error")
     refute has_element?(view, "##{@card}-errors", "input 1")
 
-    # Fix it: the second entry, an input with no name, is refused next and
-    # shows above the inputs, since no field is its.
+    # Fix it: the input with no name is refused next and shows above the
+    # inputs, since no field is its. Made a template, item_number is
+    # dropped until typed and then stored last, so that one is input 1.
+    type_into(view, "#{@card}-input-item_number-loc-source-in", "value")
     type_into(view, "#{@card}-input-item_number", "${path}")
     save(view, main)
 
+    refute has_element?(view, "##{@card}-input-item_number-loc-source-error")
     refute has_element?(view, "##{@card}-input-item_number-error")
-    assert has_element?(view, "##{@card}-inputs-error-0", "Input 2: an input needs a name")
-    refute has_element?(view, "##{@card}-errors", "input 2")
+    assert has_element?(view, "##{@card}-inputs-error-0", "Input 1: an input needs a name")
+    refute has_element?(view, "##{@card}-errors", "input 1")
+  end
+
+  test "an input read from a place shows the place, which can be changed or made a template",
+       %{conn: conn, tenant: tenant} do
+    part = callee(tenant)
+
+    call = %{
+      "id" => "call",
+      "plugin" => "call",
+      "settings" => %{
+        "pipeline_id" => part.id,
+        "inputs" => [
+          %{"name" => "item_number", "from" => %{"in" => "request_headers", "name" => "X-Part"}}
+        ]
+      }
+    }
+
+    main = create_pipeline(tenant, "Main", %{before: [call]})
+    {:ok, view, _html} = live(conn, "/pipelines/#{main.id}/edit")
+
+    # The place, not an empty text field with a placeholder.
+    refute has_element?(view, "##{@card}-input-item_number")
+
+    assert has_element?(
+             view,
+             "##{@card}-input-item_number-loc-source-in option[value=request_headers][selected]"
+           )
+
+    assert has_element?(view, "##{@card}-input-item_number-loc-source-address[value=X-Part]")
+
+    type_into(view, "#{@card}-input-item_number-loc-source-address", "X-Order")
+    save(view, main)
+
+    assert [%{"settings" => %{"inputs" => [input]}}] = request_steps(main, tenant)
+
+    assert input == %{
+             "name" => "item_number",
+             "from" => %{"in" => "request_headers", "name" => "X-Order"}
+           }
+
+    # Text or a template: nothing typed passes nothing, as an emptied field
+    # does, and the field is a template field from then on.
+    type_into(view, "#{@card}-input-item_number-loc-source-in", "value")
+    refute has_element?(view, "##{@card}-input-item_number-loc-source-in")
+    assert has_element?(view, "##{@card}-input-item_number[placeholder='(not passed)']")
+
+    type_into(view, "#{@card}-input-item_number", "${path}")
+    save(view, main)
+
+    assert [%{"settings" => %{"inputs" => [input]}}] = request_steps(main, tenant)
+    assert input == %{"name" => "item_number", "value" => "${path}"}
   end
 
   test "a For each step stores its array and its limits", %{conn: conn, tenant: tenant} do

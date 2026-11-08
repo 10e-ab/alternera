@@ -95,7 +95,9 @@ caller's, so the caller passes one on as an input (`"value":
 In the editor the Call step lists the inputs the chosen pipeline reads,
 one field each, for a template; for a pipeline that
 [declares its parameters](#declared-parameters), the parameters it
-declares, the required ones first.
+declares, the required ones first. An input stored with `from` shows its
+source instead of a field, where it can be changed; choosing **Text or a
+template** as its kind makes it a template field.
 
 The **result** is what the called pipeline's
 [Return](plugin-return.md) step names or, without one, the output of

@@ -17,10 +17,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   pipeline editor computed with `Pipelines.CallInputs.refs/1` when it read
   the list). A value typed there is stored as `%{"name" => name, "value"
   => text}`, a template resolved in this exchange; an empty one removes
-  the input. An input stored with `from` (a place, set through the API)
-  shows that place as the field's placeholder and is kept until a value
-  replaces it. A stored input the pipeline no longer reads is shown too,
-  marked, so it can be cleared.
+  the input. An input stored with `from` (a place, set through the API or
+  the assistant) shows that place instead of the text field, in the
+  `LocationPicker` the inline rows use (`<prefix>-input-<name>-loc-source-…`,
+  `input_source`): its place can be changed there, and its "Text or a
+  template" kind turns it into a template field (an empty one passes
+  nothing, so it is dropped). A stored input the pipeline no longer reads
+  is shown too, marked, so it can be cleared.
 
   A callee that declares parameters (`parameters`, spec 059 FR-003,
   `Pipelines.Declarations`) gets its declaration instead of the inferred
@@ -97,7 +100,6 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   alias AlterneraProxy.Plugin.Editor.LocationPicker
   alias AlterneraProxy.Plugin.Editor.RowErrors
   alias AlterneraProxy.Plugin.Editor.TargetList
-  alias AlterneraProxy.Plugin.Location
   alias AlterneraProxy.Plugin.RowError
   alias AlterneraProxy.Plugins.Call
   alias AlterneraProxy.Plugins.ForEach
@@ -231,6 +233,44 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
 
       :error ->
         Logger.warning("CallEditor ignored a location change: #{inspect(Map.keys(params))}")
+        {:noreply, socket}
+    end
+  end
+
+  # A called pipeline's field stored with `from`: its picker
+  # (`<prefix>-input-<name>-loc-source-…`). Its "Text or a template" kind
+  # turns it into a template field; an empty one passes nothing, as an
+  # emptied field does, so it is dropped.
+  def handle_event("input_source", params, socket) do
+    %{prefix: prefix, settings: raw} = socket.assigns
+    settings = settings(raw)
+    rows = inputs(settings)
+
+    with [field] <- Map.get(params, "_target"),
+         [name, _part] <-
+           field
+           |> String.replace_prefix("#{prefix}-input-", "")
+           |> String.split("-loc-", parts: 2),
+         at when is_integer(at) <- Enum.find_index(rows, &(&1["name"] == name)),
+         {:ok, row} <-
+           change_row(
+             Enum.at(rows, at),
+             "loc-",
+             params,
+             field,
+             "#{prefix}-input-#{name}",
+             side(settings)
+           ) do
+      rows =
+        case row do
+          %{"value" => ""} -> List.delete_at(rows, at)
+          row -> List.replace_at(rows, at, row)
+        end
+
+      put_settings(socket, put_inputs(settings, rows))
+    else
+      _other ->
+        Logger.warning("CallEditor ignored an input source change: #{inspect(Map.keys(params))}")
         {:noreply, socket}
     end
   end
@@ -668,18 +708,13 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
   defp empty_targets_note(_side),
     do: "The result is only kept, for later steps to read: add a row to write it somewhere."
 
-  # A field's text and placeholder: a `from` input shows its place.
-  defp field(nil), do: {"", "(not passed)"}
+  # A field's text and placeholder. A `from` input has no text: its
+  # place shows in a picker instead (`from_of/1`).
   defp field(%{"value" => value}) when is_binary(value), do: {value, "(not passed)"}
-
-  defp field(%{"from" => from}) do
-    case Location.parse(from) do
-      {:ok, location} -> {"", "Read from the #{Location.describe(location)}"}
-      {:error, _message} -> {"", "Read from a place"}
-    end
-  end
-
   defp field(_input), do: {"", "(not passed)"}
+
+  defp from_of(%{"from" => %{} = from}), do: from
+  defp from_of(_input), do: nil
 
   # One input's field: its stored row (nil when none) and the callee's
   # declared parameter of that name (nil when it declares none).
@@ -695,6 +730,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
     %{
       name: name,
       value: value,
+      from: from_of(input),
       placeholder: placeholder,
       read?: read?,
       required?: parameter != nil and param(parameter, "required") == true,
@@ -1090,7 +1126,12 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
             class="grid grid-cols-1 sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-x-2 items-center"
           >
             <label
-              for={"#{@prefix}-input-#{field.name}"}
+              for={
+                if(field.from,
+                  do: "#{@prefix}-input-#{field.name}-loc-source-in",
+                  else: "#{@prefix}-input-#{field.name}"
+                )
+              }
               class="flex items-center gap-1 min-w-0 text-xs font-mono text-gray-700 dark:text-gray-300"
             >
               <span class="truncate">{field.name}</span>
@@ -1103,7 +1144,30 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
               </span>
             </label>
             <div>
+              <%!-- An input read from a place (`from`) shows that place in
+                   the picker the inline rows use; its "Text or a template"
+                   kind turns it into a template field. --%>
+              <LocationPicker.grid
+                :if={field.from}
+                id={"#{@prefix}-input-#{field.name}-locations"}
+              >
+                <LocationPicker.picker
+                  prefix={"#{@prefix}-input-#{field.name}"}
+                  role="source"
+                  label="From"
+                  event="input_source"
+                  error={@input_errors.fields[field.name]}
+                  kinds={@source_kinds}
+                  side={@side}
+                  settings={%{"source" => field.from}}
+                  hints={@location_hints}
+                  target={@myself}
+                  input_class={@input_class}
+                  steps_before={@steps_before}
+                />
+              </LocationPicker.grid>
               <input
+                :if={!field.from}
                 type="text"
                 id={"#{@prefix}-input-#{field.name}"}
                 name={"#{@prefix}-input-#{field.name}"}
@@ -1125,7 +1189,7 @@ defmodule AlterneraProxyWeb.PipelinesLive.Plugins.CallEditor do
                 ]}
               />
               <p
-                :if={@input_errors.fields[field.name]}
+                :if={!field.from and @input_errors.fields[field.name]}
                 id={"#{@prefix}-input-#{field.name}-error"}
                 class="mt-0.5 flex items-start gap-1 text-xs font-medium text-red-700 dark:text-red-300"
               >
