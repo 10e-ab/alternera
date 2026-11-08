@@ -137,7 +137,9 @@
       </div>
 
       <div :if={@active_tab == "pipelines"}>
-        <div class="flex justify-end mb-2">
+        <%!-- Pulled up into the tab bar's margin, so the list starts as
+              close under the tabs as on the other pages. --%>
+        <div class="flex justify-end -mt-5 mb-1">
           <.help_link topic={:pipelines_list} />
         </div>
         <.compilation_status_bar
