@@ -149,5 +149,20 @@ defmodule AlterneraProxy.Assistant.PageContextPlaceTest do
 
       assert label.(place(%{"lines" => %{"from" => 3, "to" => 9}})) =~ "Description · lines 3–9"
     end
+
+    test "is cut to what the message's place column holds" do
+      long = String.duplicate("a", 80)
+
+      raw =
+        place(%{
+          "crumbs" => [crumb(long), crumb(long), crumb(long)],
+          "field" => crumb(long),
+          "lines" => %{"from" => 100_000, "to" => 999_999}
+        })
+
+      label = raw |> PageContext.place() |> PageContext.place_label()
+      assert String.length(label) == 300
+      assert String.ends_with?(label, "…")
+    end
   end
 end

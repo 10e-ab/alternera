@@ -94,6 +94,8 @@ defmodule AlterneraProxy.Assistant.PageContext do
   @crumbs_max 10
   @ids_max 6
   @text_max 80
+  # Message.place's max_length.
+  @label_max 300
 
   @fields [
     :tenant_id,
@@ -228,6 +230,8 @@ defmodule AlterneraProxy.Assistant.PageContext do
   The place as a few words, as the chip above the message box shows it
   (`placeLabel` in `assets/js/assistant_place.js`): the last three crumbs,
   the field and the lines, `"Script › Source (at most 64 KiB) · lines 3–6"`.
+  Cut to #{@label_max} characters, what `Message.place` holds: crumbs of
+  the 80 characters `place/1` lets through can add up to more.
   """
   @spec place_label(place() | nil) :: String.t() | nil
   def place_label(nil), do: nil
@@ -243,7 +247,11 @@ defmodule AlterneraProxy.Assistant.PageContext do
         nil -> ""
       end
 
-    Enum.join(parts, " › ") <> lines
+    label = Enum.join(parts, " › ") <> lines
+
+    if String.length(label) > @label_max,
+      do: String.slice(label, 0, @label_max - 1) <> "…",
+      else: label
   end
 
   @doc """
